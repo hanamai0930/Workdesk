@@ -6,6 +6,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -24,6 +26,36 @@ func officialLoginFixture(t *testing.T, state string) (*App, string, map[string]
 	run := map[string]any{"id": ID(), "account_id": accountID, "partner_id": "codex", "release_id": release.ID, "mode": "login", "state": state, "process_instance": a.Process, "created": now()}
 	putPartnerFixture(t, a, "run", run)
 	return a, accountID, run
+}
+
+func TestPartnerAuthenticationBeforeFirstProject(t *testing.T) {
+	a := partnerFixture(t)
+	db, err := a.DB.OpenSession(true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Rollback()
+	project, workspace, err := a.partnerRunLocation(db, "run", "", "account")
+	if err != nil || project != "project" || workspace != a.Profile.ProgramRoot {
+		t.Fatalf("default project location: %q %q %v", project, workspace, err)
+	}
+	if _, err := db.Execute("DELETE FROM projects", nil); err != nil {
+		t.Fatal(err)
+	}
+	a.Profile.DefaultProjectID = ""
+	for _, mode := range []string{"login", "inspect"} {
+		project, workspace, err := a.partnerRunLocation(db, mode, "", "account")
+		want := filepath.Join(a.Profile.UserRoot, "runtime", "partner-auth", "account")
+		if err != nil || project != "" || workspace != want {
+			t.Fatalf("%s location: %q %q %v", mode, project, workspace, err)
+		}
+		if info, err := os.Stat(workspace); err != nil || !info.IsDir() {
+			t.Fatalf("%s working directory missing", mode)
+		}
+	}
+	if _, _, err := a.partnerRunLocation(db, "run", "", "account"); err == nil {
+		t.Fatal("work accepted without a registered project")
+	}
 }
 
 func TestPartnerInspectReusesExactLoginAttempt(t *testing.T) {

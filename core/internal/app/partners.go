@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -963,18 +964,11 @@ func (a *App) partnerCommandWithParent(command map[string]any, parent map[string
 					applyPartnerAuthOptions(account, validated)
 				}
 			}
-			project := str(p["project_id"])
-			if project == "" {
-				project = a.Profile.DefaultProjectID
-			}
-			r, e := s.Execute(`SELECT root FROM projects WHERE id=?`, []any{project})
+			project, workspace, e := a.partnerRunLocation(s, mode, str(p["project_id"]), str(account["id"]))
 			if e != nil {
 				return e
 			}
-			if len(r.Rows) != 1 {
-				return errors.New("请选择已登记项目")
-			}
-			run := map[string]any{"id": ID(), "partner_id": account["partner_id"], "account_id": account["id"], "secret_version": account["secret_version"], "connection_id": connection["id"], "connection_revision": connection["revision"], "connection_snapshot": connection, "release_id": release["id"], "release_snapshot": release, "mode": mode, "state": "QUEUED", "project_id": project, "workspace": r.Rows[0][0], "prompt": p["prompt"], "created": now(), "owner_epoch": a.Epoch, "process_instance": a.Process, "implementation_revision": a.Implementation, "data_root": a.Profile.DataRoot}
+			run := map[string]any{"id": ID(), "partner_id": account["partner_id"], "account_id": account["id"], "secret_version": account["secret_version"], "connection_id": connection["id"], "connection_revision": connection["revision"], "connection_snapshot": connection, "release_id": release["id"], "release_snapshot": release, "mode": mode, "state": "QUEUED", "project_id": project, "workspace": workspace, "prompt": p["prompt"], "created": now(), "owner_epoch": a.Epoch, "process_instance": a.Process, "implementation_revision": a.Implementation, "data_root": a.Profile.DataRoot}
 			if mode == "run" {
 				permission, source, err := a.freezePartnerPermission(str(account["partner_id"]), connection, p)
 				if err != nil {
@@ -1412,6 +1406,29 @@ func (a *App) failPartnerBeforeStart(id string, err error) {
 		return a.putPartnerRun(s, m)
 	})
 }
+
+// Account authentication is scoped to the account and can precede the first project.
+func (a *App) partnerRunLocation(s *storage.Session, mode, project, accountID string) (string, string, error) {
+	if mode == "login" || mode == "inspect" {
+		dir := filepath.Join(a.Profile.UserRoot, "runtime", "partner-auth", accountID)
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			return "", "", fmt.Errorf("创建账号认证工作目录失败: %w", err)
+		}
+		return "", dir, nil
+	}
+	if project == "" {
+		project = a.Profile.DefaultProjectID
+	}
+	rows, err := s.Execute(`SELECT root FROM projects WHERE id=?`, []any{project})
+	if err != nil {
+		return "", "", err
+	}
+	if len(rows.Rows) != 1 {
+		return "", "", errors.New("请选择已登记项目")
+	}
+	return project, str(rows.Rows[0][0]), nil
+}
+
 func (a *App) runPartner(run map[string]any) {
 	rid := str(run["id"])
 	ctx, cancel := context.WithCancel(context.Background())
