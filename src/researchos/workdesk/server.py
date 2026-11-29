@@ -87,6 +87,9 @@ class Handler(BaseHTTPRequestHandler):
             elif parsed.path=='/api/v1/persistence':value=self.server.service.persistence.catalog()
             elif parsed.path=='/api/v1/verification':value=self.server.service.verification.catalog()
             elif parsed.path=='/api/v1/extensions':value=self.server.service.extensions.catalog(args.get('run_id',[None])[0],args.get('task_id',[None])[0])
+            elif parsed.path=='/api/v1/research/publications':
+                from .publications import publications
+                value=publications(args)
             elif parsed.path=='/api/v1/scenes':
                 with self.server.service.store.read() as db:value=self.server.service.scenes.catalog(db)
             elif parsed.path=='/api/v1/ui-state':value=self.server.service.ui_features.catalog()
@@ -106,7 +109,7 @@ class Handler(BaseHTTPRequestHandler):
             elif parsed.path=='/api/v1/file-inspect':value=self.server.service.file_inspector.inspect(args.get('project',[''])[0],args.get('file',[''])[0])
             elif parsed.path=='/api/v1/file-selections':value=self.server.service.file_inspector.selections(args.get('project',[''])[0])
             elif parsed.path=='/api/v1/result-catalog':value=self.server.service.results.catalog(args.get('task',[None])[0])
-            elif parsed.path=='/api/v1/result-preview':value=self.server.service.results.preview(args.get('id',[''])[0],args.get('file',[''])[0],args.get('snapshot_hash',[''])[0])
+            elif parsed.path=='/api/v1/result-preview':value=self.server.service.results.preview(args.get('id',[''])[0],args.get('file',[''])[0],args.get('snapshot_hash',[''])[0],args.get('baseline_file',[None])[0])
             elif parsed.path=='/api/v1/fixed-artifact-preview':
                 value=self.server.service.work_artifacts.preview(*(args.get(k,[''])[0] for k in ('item','run','version','file')))
             elif parsed.path=='/api/v1/projects':value=self.server.service.projects_manager.catalog()

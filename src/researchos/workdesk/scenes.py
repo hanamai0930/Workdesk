@@ -14,11 +14,23 @@ DOCUMENT_PROMPT = DOCUMENT_PROMPT_V1 + (
     '需要定位内容时，只读取选定的模板。保留可编辑对象和其他页，沿用当前访问权限。'
     '根据反馈修订时从用户所指的成果版本接续，交付可编辑 PPTX 并说明改了哪一页。'
 )
+RESEARCH_PROMPT_V1 = '围绕问题开展研究，区分资料事实、推论与未验证的假设。'
+DEVELOPMENT_PROMPT_V1 = '根据目标理解代码、实施必要修改，进行与修改相称的检查。'
+RESEARCH_PROMPT = RESEARCH_PROMPT_V1 + (
+    '\n比较材料时，每项方法或结论引用本轮选定来源的题名和原文位置。把公开书目元数据和实际读到的正文分清。'
+    '交接计算时给出数据、方法和参数，分别列出文献值与实际复算结果。'
+)
+DEVELOPMENT_PROMPT = DEVELOPMENT_PROMPT_V1 + (
+    '\n从用户选择的源码版本出发，保留已有改动。记录本轮差异、运行目录、依赖、实际命令、退出状态和代表输出。'
+    '交付可复跑的代码及说明；涉及科研计算时引用选定资料、数据与方法，区分预期值和实测值。'
+)
 DEFAULTS={
- 'research':('科研探索','围绕问题开展研究，区分资料事实、推论与未验证的假设。','交付可核对的结论、依据和仍未知的事项。'),
+ 'research':('科研探索',RESEARCH_PROMPT,'交付可核对的结论、依据和仍未知的事项。'),
  'documents':('文档处理',DOCUMENT_PROMPT,'交付所需文档或总结，说明实际处理结果。'),
  'computer':('电脑操控','根据目标使用工作端已有工具操作电脑，逐步核对操作结果。','说明完成的操作、产物位置和未完成事项。'),
- 'development':('应用开发','根据目标理解代码、实施必要修改，进行与修改相称的检查。','交付修改和最小验证结果，说明未验证事项。')}
+ 'development':('应用开发',DEVELOPMENT_PROMPT,'交付修改和最小验证结果，说明未验证事项。')}
+ORIGINAL_METHODS = {'documents': DOCUMENT_PROMPT_V1, 'research': RESEARCH_PROMPT_V1,
+                    'development': DEVELOPMENT_PROMPT_V1}
 UNSET=object()
 
 
@@ -32,15 +44,21 @@ class Scenes:
                     row={'id':'scene:'+key,'revision':uid(),'scene':key,'name':name,'prompt':prompt,'output':output,
                          'capabilities':[],'extensions':[],'enabled':True,'default':True,'builtin':True,'updated':time.time()}
                     self.c.put(db,'scene_preset',row)
-                self.c.put(db,'scene_initialized',{'id':'scene-initialized','at':time.time(),'documents_method':2})
-            elif not initialized[0].get('documents_method'):
-                # Only upgrade the original preset. Saved task snapshots and user presets keep their own text.
-                for row in self.c.all(db,'scene_preset'):
-                    if (row['id']=='scene:documents' and row.get('builtin') and row['scene']=='documents'
-                            and row['name']==DEFAULTS['documents'][0] and row['prompt']==DOCUMENT_PROMPT_V1
-                            and row['output']==DEFAULTS['documents'][2] and not row['capabilities'] and not row['extensions']):
-                        self.c.put(db,'scene_preset',{**row,'prompt':DOCUMENT_PROMPT,'revision':uid(),'updated':time.time()})
-                self.c.put(db,'scene_initialized',{**initialized[0],'documents_method':2})
+                self.c.put(db,'scene_initialized',{'id':'scene-initialized','at':time.time(),
+                           **{key+'_method':2 for key in ORIGINAL_METHODS}})
+            else:
+                marker = initialized[0]
+                pending = {key for key in ORIGINAL_METHODS if not marker.get(key+'_method')}
+                if pending:
+                    for row in self.c.all(db, 'scene_preset'):
+                        key = row['scene']
+                        if key not in pending or row['id'] != 'scene:'+key or not row.get('builtin'):
+                            continue
+                        name, prompt, output = DEFAULTS[key]
+                        if (row['name'] == name and row['prompt'] == ORIGINAL_METHODS[key] and row['output'] == output
+                                and not row['capabilities'] and not row['extensions']):
+                            self.c.put(db, 'scene_preset', {**row, 'prompt':prompt, 'revision':uid(), 'updated':time.time()})
+                    self.c.put(db,'scene_initialized',{**marker, **{key+'_method':2 for key in pending}})
 
     def handlers(self):return {'scene.save':self.save,'scene.enable':self.enable,'scene.default':self.set_default,'scene.remove':self.remove}
 

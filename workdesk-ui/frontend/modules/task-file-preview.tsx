@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
+import {CodePreview,type CodeData} from './code-preview';
 import { Download } from 'lucide-react';
 import { coreClient } from '../core/client';
 import { PreviewContents } from './quick-files';
@@ -9,11 +10,13 @@ const SlidesPreview = lazy(async () => ({ default: (await import('./slides-previ
 
 export type ResultFile = {
   name: string; path: string; round: number; route: string; sha256: string;
+  snapshotRef?:{result_id:string;snapshot_hash:string;task_id:string;attempt_id:string;spec_hash:string};
   source: 'job' | 'snapshot'; mime?: string; outputKey?: string; slide?: number; pages?: { page: number; file: ResultFile }[];
 };
-type ReadFile = { bytes: Uint8Array<ArrayBuffer>; mime: string };
+type ReadFile = { bytes: Uint8Array<ArrayBuffer>; mime: string; code?:CodeData };
 
 export async function readResult(file: ResultFile, signal: AbortSignal): Promise<ReadFile> {
+  let code:CodeData|undefined;
   let bytes: Uint8Array<ArrayBuffer>;
   let mime = file.mime || 'application/octet-stream';
   if (file.source === 'job') {
@@ -22,19 +25,20 @@ export async function readResult(file: ResultFile, signal: AbortSignal): Promise
     if (!response.ok) throw Error('此版本暂时无法读取。');
     bytes = new Uint8Array(await response.arrayBuffer());
   } else {
-    const result = await coreClient.request<{ data: string; sha256: string; mime?: string; kind?: string; image?: string }>(file.route, { signal });
+    const result = await coreClient.request<{ data: string; sha256: string; mime?: string; kind?: string; image?: string } & CodeData>(file.route, { signal });
     if (result.sha256 !== file.sha256) throw Error('文件与所选版本不一致。');
+    if(Array.isArray(result.code_runs))code=result;
     bytes = Uint8Array.from(atob(result.data), char => char.charCodeAt(0));
     const imageType = result.kind === 'image' && result.image?.match(/^data:(image\/(?:png|jpeg|gif|webp));base64,/i)?.[1];
     mime = result.mime || imageType || mime;
   }
   const digest = Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256', bytes)), byte => byte.toString(16).padStart(2, '0')).join('');
   if (digest !== file.sha256) throw Error('文件与所选版本不一致。');
-  return { bytes, mime };
+  return { bytes, mime, code };
 }
 
 type Loaded = ReadFile & { url: string; text?: string };
-export function TaskFilePreview({ file, onRevisePage }: { file: ResultFile; onRevisePage?: (page:number)=>void }) {
+export function TaskFilePreview({ file, onRevisePage,onRun,blocked=false }: { file: ResultFile; onRun?:()=>Promise<string|undefined>; blocked?:boolean; onRevisePage?: (page:number)=>void }) {
   const [loaded, setLoaded] = useState<Loaded>();
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
@@ -67,7 +71,7 @@ export function TaskFilePreview({ file, onRevisePage }: { file: ResultFile; onRe
       !loaded ? <p role="status">正在读取文件…</p> :
       /\.pptx$/i.test(file.name) ? <Suspense fallback={<p role="status">正在打开演示文稿…</p>}><SlidesPreview bytes={loaded.bytes} file={file} onRevisePage={onRevisePage}/></Suspense> :
       workbook ? <Suspense fallback={<p role="status">正在打开工作簿…</p>}><WorkbookPreview bytes={loaded.bytes}/></Suspense> :
-      <div className="wk-quick-file-preview"><PreviewContents name={file.name} pdf={loaded.url}
+      <div className="wk-quick-file-preview">{loaded.code&&<CodePreview file={file} data={loaded.code} start={onRun} blocked={blocked}/>}<PreviewContents name={file.name} pdf={loaded.url}
         value={image ? { kind: 'image', image: loaded.url } : loaded.mime === 'application/pdf' ? { kind: 'pdf' } :
           loaded.text !== undefined ? { kind: 'text', content: loaded.text } : { kind: 'binary' }}/></div>}
   </section>;

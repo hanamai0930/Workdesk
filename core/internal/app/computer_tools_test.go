@@ -1,6 +1,8 @@
 package app
 
 import (
+	"crypto/sha256"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -85,5 +87,63 @@ func TestComputerSealsPartialConsole(t *testing.T) {
 	}
 	if len(job.Artifacts) != 1 || verifyArtifact(job.OutputDir, job.Artifacts[0]) != nil {
 		t.Fatal("missing partial terminal output")
+	}
+}
+
+func TestDeliveredScriptReplayChecksFrozenVersionAndReturn(t *testing.T) {
+	a := toolFixture(t)
+	root := t.TempDir()
+	script := []byte("print(2.0)")
+	sum := fmt.Sprintf("%x", sha256.Sum256(script))
+	if err := os.WriteFile(filepath.Join(root, "q.py"), script, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.write(func(s *storage.Session) error {
+		for _, sql := range []string{
+			`CREATE TABLE tasks(id TEXT,project_id TEXT,spec_hash TEXT,spec TEXT,state TEXT)`,
+			`CREATE TABLE attempts(id TEXT,task_id TEXT,state TEXT,stop_requested INT,started REAL)`,
+			`CREATE TABLE collaboration(kind TEXT,id TEXT,data TEXT)`,
+			`INSERT INTO tasks VALUES('t','project','spec','{"runtime_mode":"official","work_mode":"independent"}','COMPLETED')`,
+			`INSERT INTO attempts VALUES('a','t','COMPLETED',0,1)`,
+		} {
+			if _, err := s.Execute(sql, nil); err != nil {
+				return err
+			}
+		}
+		if _, err := s.Execute("UPDATE projects SET root=? WHERE id='project'", []any{root}); err != nil {
+			return err
+		}
+		row := fmt.Sprintf(`{"task_id":"t","attempt_id":"a","snapshot_hash":"snap","snapshot":{"spec_hash":"spec","manifest":{"q.py":{"sha256":"%s"}}}}`, sum)
+		_, err := s.Execute("INSERT INTO collaboration VALUES('work_result','r',?)", []any{row})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	params := map[string]any{"action": "terminal.run", "path": "q.py", "args": []any{}, "snapshot_hash": "snap", "result_id": "r", "source_sha256": sum}
+	payload := map[string]any{"tool_version": computerVersion, "project_id": "project", "task_id": "t", "attempt_id": "a", "spec_hash": "spec", "parameters": params, "confirm": true}
+	status, response := postToolCommand(t, a, "tool.authorize", payload)
+	if status != 200 {
+		t.Fatal(response)
+	}
+	g := response["receipt"].(map[string]any)["authorization_id"].(string)
+	params["args"] = []any{"other"}
+	if status, _ := postToolCommand(t, a, "tool.authorize", payload); status == 200 {
+		t.Fatal("accepted extra replay arguments")
+	}
+	params["args"] = []any{}
+	if err := os.WriteFile(filepath.Join(root, "q.py"), []byte("print(9)"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if status, _ := postToolCommand(t, a, "tool.authorize", payload); status == 200 {
+		t.Fatal("accepted different current bytes")
+	}
+	if err := a.write(func(s *storage.Session) error {
+		_, err := s.Execute(`UPDATE collaboration SET data=json_set(data,'$.decision.value','return')`, nil)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if status, _ := postToolCommand(t, a, "tool.run", map[string]any{"authorization_id": g}); status == 200 {
+		t.Fatal("ran returned delivery")
 	}
 }

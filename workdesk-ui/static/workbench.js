@@ -49,6 +49,10 @@
   async function command(kind,payload){
     if(kind==='independent.send'&&!payload.task_id){
       checkPartnerCapabilities();
+      if(v.formDraft?.sourcesProject===v.project&&v.formDraft.sources){
+        payload={...payload,goal:payload.goal+(v.formDraft.publicSourceNote||'')};
+        if(v.formDraft.sources.local.length)payload.knowledge_citations=v.formDraft.sources.local.map(hit=>hit.citation);
+      }
       const latest=await call('scenes'),preset=latest.presets.find(p=>p.scene===payload.work_scene&&p.default&&p.enabled);
       payload={...payload,scene_preset:preset?{id:preset.id,revision:preset.revision}:null};
       if(composerCapabilities().length)payload.composer_capabilities=structuredClone(composerCapabilities());

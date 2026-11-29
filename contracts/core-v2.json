@@ -57,6 +57,18 @@
     "archives":"/api/v2/projects/{project_id}/archives",
     "download":"/api/v2/projects/{project_id}/archive-download?archive_id={archive_id}"
   },
+  "research_workflow":{
+    "turn_input":"knowledge_citations on independent.send, rechecked under the project's active collection grant",
+    "local_sources":"knowledge/search and knowledge/verify return versioned passages; research_sources_selected records the attempt's frozen selection",
+    "references":{"import":"knowledge.bibtex-import","export":"knowledge.bibtex-export"},
+    "public_search":"/api/v1/research/publications?query={explicit query}","open_record":"/api/v1/research/publications?doi={doi}",
+    "public_provider":"Crossref; bibliographic metadata only"
+  },
+  "code_workflow":{
+    "source_preview":"/api/v1/result-preview with result id, snapshot hash, file and optional baseline_file from the frozen task inputs",
+    "comparison":"selected input bytes and source digest; a unique same-name input can be matched across directories",
+    "reproduction":{"tool_version":"computer/1","action":"terminal.run","parameters":["path","args","source_sha256","result_id","snapshot_hash"],"args":[],"requires":"human confirmation and an eligible current Python result in a registered project","evidence":"actual job, input version, interpreter, project directory, exit code and console"}
+  },
   "knowledge":{
     "scope":"/api/v1/knowledge/scope","scope_command":"knowledge.scope-save","index_command":"knowledge.reindex",
     "search":"/api/v1/knowledge/search","search_command":"knowledge.search","methods":["keyword","semantic"],

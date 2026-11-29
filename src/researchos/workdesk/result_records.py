@@ -5,11 +5,10 @@ import time
 import tempfile
 import os
 import base64
-import difflib
 import re
 from urllib.parse import unquote
 
-from . import workspace
+from . import code_evidence, workspace
 from .store import ACTIVE, UNKNOWN, canonical, digest, uid
 
 
@@ -73,9 +72,15 @@ def delivered_files(db, task, attempt, answer):
                 continue
             name = workspace.relative((target.relative_to(root) if target.is_absolute() else target).as_posix())
             parts = [part.casefold() for part in Path(name).parts]
-            if (any(part.startswith('.') or part in workspace.SKIP_DIRS for part in parts)
-                    or 'workdesk-inputs' in parts or name in task['spec'].get('materials', {})):
+            material = task['spec'].get('materials', {}).get(name)
+            if any(part.startswith('.') or part in workspace.SKIP_DIRS for part in parts):
                 continue
+            # A changed selected script may itself be the explicitly delivered file.
+            if material or 'workdesk-inputs' in parts:
+                if not material or Path(name).suffix.lower() not in code_evidence.CODE_SUFFIXES:
+                    continue
+                if workspace.read_blob(root, name)['sha256'] == material['sha256']:
+                    continue
             file = workspace.io_path(workspace.plain(root / name, root))
             if file.is_file() and attempt['started'] <= file.stat().st_mtime <= ended:
                 matched.add(path)
@@ -200,6 +205,9 @@ class Results:
                   'baseline_manifest':{name:value for name,value in task['spec'].get('materials',{}).items() if name in manifest},
                   'configuration':{k:task['spec'].get(k) for k in ('provider','model','effort','tier','work_scene','access')},
                   'native_checks':(attempt['result'] or {}).get('validation'),'independent_review':'NOT_RECORDED'}
+        if any(Path(n).suffix.lower() in code_evidence.CODE_SUFFIXES for n in manifest):
+            snapshot['code_inputs'] = {n: version for n, version in task['spec'].get('materials', {}).items()
+                                       if Path(n).suffix.lower() in code_evidence.CODE_SUFFIXES}
         row={'id':identity,'revision':uid(),'title':task['title'],'task_id':task['id'],'attempt_id':attempt['id'],
              'snapshot':snapshot,'snapshot_hash':digest(snapshot),'folder':str(folder),'created':time.time(),
              'verification':None,'decision':None,'integration':'ALREADY_EXECUTED_IN_PROJECT; NO_ADDITIONAL_WRITE'}
@@ -207,23 +215,32 @@ class Results:
         self.s.store.event(task['id'],attempt['id'],'work_result_captured',{'result_id':identity,'snapshot_hash':row['snapshot_hash'],'files':manifest,'human_acceptance':False},db)
         return {'result':row,'no_dispatch':True,'project_files_written':False}
 
-    def preview(self,identity,name,snapshot_hash):
-        with self.s.store.read() as db:row=self.c.get(db,'work_result',identity)
-        if row['snapshot_hash']!=snapshot_hash or digest(row['snapshot'])!=snapshot_hash:raise ValueError('成果快照版本不一致。')
-        expected=row['snapshot']['manifest'].get(name)
-        if not expected:raise ValueError('文件不属于该成果快照。')
-        value=preview_file(self.s.locations.data/'results'/row['id'].split(':')[-1]/'files',name,expected)
-        value['baseline']='NOT_SELECTED_OR_UNAVAILABLE'
-        baseline=row['snapshot'].get('baseline_manifest',{}).get(name)
-        if baseline:
-            try:
-                before=workspace.read_blob(self.s.locations.data/'tasks'/row['task_id']/'input',name)
-                if any(before[k]!=baseline[k] for k in ('sha256','bytes')):raise ValueError()
-                value['baseline']='UNCHANGED' if before['sha256']==value['sha256'] else 'CHANGED'
-                if value['kind']=='text' and len(before['raw'])<=workspace.MAX_FILE and b'\0' not in before['raw']:
-                    lines=list(difflib.unified_diff(before['raw'].decode('utf8').splitlines(),value['content'].splitlines(),fromfile='开始前材料',tofile='成果快照',lineterm=''))
-                    value.update(difference='\n'.join(lines[:200]),diff_truncated=len(lines)>200)
-            except (ValueError,OSError,UnicodeError):pass
+    def preview(self, identity, name, snapshot_hash, baseline_file=None):
+        with self.s.store.read() as db:
+            row = self.c.get(db, 'work_result', identity)
+            snapshot = row['snapshot']
+            if row['snapshot_hash'] != snapshot_hash or digest(snapshot) != snapshot_hash:
+                raise ValueError('成果快照版本不一致。')
+            expected = snapshot['manifest'].get(name)
+            if not expected:
+                raise ValueError('文件不属于该成果快照。')
+            value = preview_file(self.s.locations.data/'results'/identity.split(':')[-1]/'files', name, expected)
+            materials = snapshot.get('baseline_manifest', {})
+            if Path(name).suffix.lower() in code_evidence.CODE_SUFFIXES:
+                task = self.s.store.task(row['task_id'], db)
+                if 'code_inputs' in snapshot:
+                    materials = snapshot['code_inputs']
+                elif task['spec_hash'] == snapshot['spec_hash']:
+                    materials = {n: v for n, v in task['spec'].get('materials', {}).items()
+                                 if Path(n).suffix.lower() in code_evidence.CODE_SUFFIXES}
+                attempt = self.s.store.attempt(row['attempt_id'], db)
+                if attempt['task_id'] != row['task_id']:
+                    raise ValueError('成果与运行任务不符。')
+                value['code_runs'] = code_evidence.native_runs(
+                    _deepseek_turn_events(db, attempt, 'tool/call'),
+                    _deepseek_turn_events(db, attempt, 'tool/result'), name, expected['sha256'])
+                value['code_runs'].extend(code_evidence.terminal_runs(db, row, name, expected['sha256'], self.s.locations.data))
+        code_evidence.compare_input(value, materials, self.s.locations.data/'tasks'/row['task_id']/'input', baseline_file)
         return value
 
     def checked(self,db,p):

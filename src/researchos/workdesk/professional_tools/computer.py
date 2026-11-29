@@ -199,9 +199,10 @@ def terminal(p,root,out,version):
     inbox=out/'.input';inbox.mkdir()
     transcript=out/'console.txt'
     python = sys.executable
+    executed_argv = [python, '-I', '-u', '-X', 'utf8', '-c', SCRIPT_LAUNCHER, str(script), version['sha256'], *args]
     consumed=[]
     with transcript.open('wb',buffering=0) as console, subprocess.Popen(
-            [python, '-I', '-u', '-X', 'utf8', '-c', SCRIPT_LAUNCHER, str(script), version['sha256'], *args],cwd=root,env=clean_environment(),
+            executed_argv,cwd=root,env=clean_environment(),
             stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.STDOUT) as proc:
         def pump():
             remaining=1024*1024
@@ -221,7 +222,8 @@ def terminal(p,root,out,version):
         thread.join(timeout=2)
         code=proc.returncode
     if code:raise ValueError(f'选定脚本退出码 {code}，输出在终端日志。')
-    return '进程正常退出。',{'exit_code':code,'pid':proc.pid,'python':python,'args':args,'input_delivered':consumed}
+    return '进程正常退出。',{'exit_code':code,'pid':proc.pid,'python':python,'python_version':sys.version.split()[0],
+                            'executed_argv':executed_argv,'args':args,'input_delivered':consumed}
 
 
 def environment_python(root):

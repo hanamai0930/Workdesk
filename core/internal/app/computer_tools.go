@@ -130,6 +130,9 @@ func (a *App) freezeComputerGrant(g *toolGrant, p map[string]any) error {
 				return e
 			}
 			g.Inputs = append(g.Inputs, Artifact{Path: filepath.ToSlash(filepath.Clean(name)), Bytes: int64(len(data)), SHA256: fmt.Sprintf("%x", sha256.Sum256(data))})
+			if expected := g.Parameters["source_sha256"]; expected != nil && str(expected) != g.Inputs[0].SHA256 {
+				return errors.New("项目脚本已变化，无法复跑预览中的版本")
+			}
 		}
 	}
 	switch action {
@@ -148,6 +151,37 @@ func (a *App) freezeComputerGrant(g *toolGrant, p map[string]any) error {
 		if _, e = os.Lstat(dest); !os.IsNotExist(e) {
 			return errors.New("目标位置已经存在或无法核对")
 		}
+	}
+	return nil
+}
+
+// Native Work has no general task tool grant. A new human confirmation can
+// replay only the exact Python file in a completed current delivery.
+func checkScriptReplay(s *storage.Session, g toolGrant) error {
+	p := g.Parameters
+	args, ok := p["args"].([]any)
+	if !ok || len(args) != 0 || len(p) != 6 || p["action"] != "terminal.run" || g.RequestID != "" ||
+		!strings.EqualFold(filepath.Ext(str(p["path"])), ".py") || len(str(p["source_sha256"])) != 64 {
+		return errors.New("成果复跑须指定原回合交付的 Python 文件、快照及空参数")
+	}
+	rows, err := s.Execute(`SELECT 1 FROM collaboration c
+		JOIN tasks t ON t.id=json_extract(c.data,'$.task_id')
+		JOIN attempts a ON a.task_id=t.id AND a.id=json_extract(c.data,'$.attempt_id')
+		JOIN json_each(c.data,'$.snapshot.manifest') f
+		WHERE c.kind='work_result' AND c.id=? AND json_extract(c.data,'$.snapshot_hash')=?
+		AND coalesce(json_extract(c.data,'$.decision.value'),'')!='return'
+		AND coalesce(json_extract(c.data,'$.verification.state'),'')!='STALE'
+		AND t.id=? AND t.project_id=? AND t.spec_hash=? AND json_extract(c.data,'$.snapshot.spec_hash')=t.spec_hash
+		AND json_extract(t.spec,'$.runtime_mode')='official' AND json_extract(t.spec,'$.work_mode')='independent'
+		AND t.state='COMPLETED' AND a.state='COMPLETED' AND a.stop_requested=0
+		AND a.id=? AND a.id=(SELECT id FROM attempts WHERE task_id=t.id ORDER BY started DESC,id DESC LIMIT 1)
+		AND f.key=? AND json_extract(f.value,'$.sha256')=?`, []any{p["result_id"], p["snapshot_hash"],
+		g.TaskID, g.ProjectID, g.SpecHash, g.AttemptID, p["path"], p["source_sha256"]})
+	if err != nil {
+		return err
+	}
+	if len(rows.Rows) != 1 {
+		return errors.New("交付脚本、快照版本或原回合已变化，请刷新成果")
 	}
 	return nil
 }

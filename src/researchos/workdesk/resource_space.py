@@ -154,7 +154,9 @@ class ResourceSpace:
 
     def handlers(self, command_id):
         from .knowledge import save_scope, reindex, search
+        from .references import import_bibtex, export_bibtex
         return {'knowledge.scope-save': lambda db,p: save_scope(db,p,command_id), 'knowledge.reindex': reindex, 'knowledge.search': search,
+                'knowledge.bibtex-import': import_bibtex, 'knowledge.bibtex-export': export_bibtex,
                 'resource-space.collection-create': self.collection_create, 'resource-space.create': self.create,
                 'resource-space.update': self.update, 'resource-space.trash': self.trash}
 

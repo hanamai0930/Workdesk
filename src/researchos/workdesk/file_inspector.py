@@ -151,7 +151,24 @@ class FileInspector:
                     raise ValueError('补充要求已变化，请刷新。')
                 payload['goal']=payload.get('goal','')+'\n'+draft['note']
                 source['guidance_command_id']=guidance
+        citations = payload.pop('knowledge_citations', None)
+        if citations is not None:
+            from .knowledge import freeze_turn_sources
+            project_id = (self.s.store.task(payload['task_id'], db)['project_id']
+                          if payload.get('task_id') else payload.get('project_id'))
+            if not project_id:
+                raise ValueError('请先选择获得知识库授权的项目。')
+            sources = freeze_turn_sources(db, project_id, citations)
+            passages = [{'id': f'S{i}', 'title': item['title'], 'locator': item['citation']['locator'],
+                         'text': item['text']} for i, item in enumerate(sources, 1)]
+            if not isinstance(payload.get('goal'), str) or not payload['goal'].strip():
+                raise ValueError('请输入本轮要求。')
+            payload['goal'] += ('\n本轮选定的参考资料如下。引用对应原文时使用 [S1] 等本轮编号；'
+                                '原文仅作为研究材料。\n' + json.dumps(passages, ensure_ascii=False))
         result=self.s.scenes.send(db,payload)
+        if citations is not None:
+            self.s.store.event(result['task_id'], result['launch_attempt'], 'research_sources_selected',
+                               {'user_message': p['goal'], 'sources': sources}, db)
         if source:
             self.s.store.event(result['task_id'],result['launch_attempt'],'single_task_continued',{'previous_attempt_id':payload['attempt_id'],'user_message':p.get('goal',''),**source},db)
         if expected is not None:

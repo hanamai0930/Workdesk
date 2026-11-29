@@ -267,3 +267,19 @@ def read(store, action, args):
         if action == 'verify':
             return verify_citation(db, project_id, json.loads(args.get('citation', ['null'])[0]))
         raise ValueError('未知知识库读操作。')
+
+
+def freeze_turn_sources(db, project_id, references):
+    if not isinstance(references, list) or not 1 <= len(references) <= 16:
+        raise ValueError('每轮请选择 1 至 16 处知识库原文。')
+    sources, seen = [], set()
+    for reference in references:
+        match = verify_citation(db, project_id, reference)
+        if match['state'] != 'CURRENT':
+            raise ValueError('原文已变化或超出当前项目授权，请重新选择。')
+        locator = (reference['source_id'], reference['locator'])
+        if locator in seen:
+            raise ValueError('已选择同一处原文。')
+        seen.add(locator)
+        sources.append({key: match[key] for key in ('title', 'text', 'citation')})
+    return sources

@@ -69,6 +69,9 @@ func checkToolBinding(s *storage.Session, g toolGrant) error {
 	if root != g.ProjectRoot {
 		return errors.New("项目位置已改变，需要重新确认")
 	}
+	if g.Tool == computerVersion && g.Parameters["source_sha256"] != nil {
+		return checkScriptReplay(s, g)
+	}
 	if g.RequestID != "" {
 		_, err := validateDocumentProposal(s, g, nil)
 		return err

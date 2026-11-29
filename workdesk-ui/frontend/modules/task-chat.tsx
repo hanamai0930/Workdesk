@@ -12,9 +12,10 @@ import {TurnModelPicker,partnerName,turnModelName,type TurnConnection} from './t
 import type {TaskDetail,Job,Decision,Version,ToolRequest,Delivery} from './task-delivery';
 import {ComposerAdd,useTurnFiles} from './task-composer-files';
 import {WorkGoalButton} from './work-goal';
+import {WorkSources,SourcePreview,emptySources,sourceNote,type Source} from './work-sources';
 import './task-chat.css';
 
-type Snapshot={id:string;task_id:string;attempt_id:string;title:string;revision:string;snapshot_hash:string;snapshot:{manifest:Record<string,{sha256:string}>};
+type Snapshot={id:string;task_id:string;attempt_id:string;title:string;revision:string;snapshot_hash:string;snapshot:{spec_hash?:string;manifest:Record<string,{sha256:string}>};
   decision?:{value:string;note:string;command_id:string}};
 type Output={key:string;label:string;job?:Job;file?:Version;snapshot?:Snapshot;decision?:Decision};
 type Command=(kind:string,payload:Record<string,unknown>,id?:string)=>ReturnType<typeof core.command>;
@@ -54,6 +55,7 @@ function resultFiles(output:Output,round:number,request?:ToolRequest):ResultFile
   const s=output.snapshot;
   return s?Object.entries(s.snapshot.manifest).map(([file,{sha256}])=>({
     name:fileName(file),path:file,round,sha256,source:'snapshot',outputKey:output.key,
+    snapshotRef:s.snapshot.spec_hash?{result_id:s.id,snapshot_hash:s.snapshot_hash,task_id:s.task_id,attempt_id:s.attempt_id,spec_hash:s.snapshot.spec_hash}:undefined,
     route:'v1/result-preview?'+new URLSearchParams({id:s.id,snapshot_hash:s.snapshot_hash,file})
   })):[];
 }
@@ -83,7 +85,9 @@ export function TaskChat(p:Props){
   const [preview,setPreview]=useState<ResultFile>();
   const workspaceKey='work:'+task.id+':project:'+task.project_id;
   const workspace=useQuickWorkspaceView(true,workspaceKey);
-  function openFile(file:ResultFile){setPreview(file);workspace.reveal();}
+  const [sources,setSources]=useState(emptySources),[source,setSource]=useState<Source>();
+  function openFile(file:ResultFile){setSource(undefined);setPreview(file);workspace.reveal();}
+  function openSource(s:Source){setPreview(undefined);setSource(s);workspace.reveal();}
   const log=useRef<HTMLDivElement>(null),stick=useRef(true),input=useRef<HTMLTextAreaElement>(null);
   const live=useRef(true);
   useEffect(()=>{live.current=true;return()=>{live.current=false;};},[]);
@@ -117,7 +121,7 @@ export function TaskChat(p:Props){
     if(active&&/^(?:请)?(?:先)?(?:停一下|停止|停止运行|停止当前工作|暂停当前工作)$/u.test(phrase)){
       void p.act(async()=>{await currentCommand('task.stop',{task_id:task.id,attempt_id:latest.id,owner:latest.owner});if(live.current)setText('');});return;
     }
-    const accepting=!attachments.files.length&&/^(?:我)?(?:确认)?(?:验收通过|验收(?:此|这|这个|该|最新)(?:一)?版(?:本)?|接受(?:此|这|该)版(?:本)?)$/u.test(phrase);
+    const accepting=!attachments.files.length&&!sources.local.length&&!sources.public.length&&!sources.bib?.length&&/^(?:我)?(?:确认)?(?:验收通过|验收(?:此|这|这个|该|最新)(?:一)?版(?:本)?|接受(?:此|这|该)版(?:本)?)$/u.test(phrase);
     let chosen=selected;
     if(target&&!chosen){setTarget('');setAskTarget(true);return;}
     if(ended&&!chosen&&(accepting||mutation(content))&&automatic.length){
@@ -145,7 +149,8 @@ export function TaskChat(p:Props){
           feedback={feedback_snapshot:snapshotRef(decided)};
         }
         if(!live.current)return;
-        await p.command('independent.send',{task_id:task.id,attempt_id:latest.id,owner:latest.owner,goal:content,...feedback,
+        await p.command('independent.send',{task_id:task.id,attempt_id:latest.id,owner:latest.owner,goal:content+sourceNote(sources),...feedback,
+          ...(sources.local.length?{knowledge_citations:sources.local.map(h=>h.citation)}:{}),
           ...(attachments.files.length?{turn_files:attachments.files}:{}),
           ...(nextConnection?{provider:nextConnection.partner_id,connection_id:nextConnection.id,connection_revision:nextConnection.revision,model:nextConnection.model}:{}),
           ...(nextAccess?{access:nextAccess}:{}),
@@ -181,12 +186,13 @@ export function TaskChat(p:Props){
     </aside>
     <div ref={log} className="wd-talk-scroll" onScroll={e=>{const el=e.currentTarget;stick.current=el.scrollHeight-el.scrollTop-el.clientHeight<64;}}>
     <div className="wd-talk-column">
-    <Message name={nickname} user><Text value={task.spec.goal}/></Message>
+    <Message name={nickname} user><Text value={detail.events?.find(e=>e.kind==='research_sources_selected'&&e.attempt_id===attempts[0]?.id)?.payload.user_message??task.spec.goal}/></Message>
     {attempts.map((a,n)=>{
       const continuation=detail.events?.find(e=>e.attempt_id===a.id&&e.kind==='single_task_continued')?.payload;
       const recorded=detail.events?.find(e=>e.attempt_id===a.id&&e.kind==='execution_reserved')?.payload.human_note;
       const priorDecision=continuation?.feedback_command_id&&p.jobs.flatMap(j=>j.decisions||[]).find(d=>d.command_id===continuation.feedback_command_id);
-      const user=continuation?.user_message??(priorDecision?priorDecision.note:recorded);
+      const research=detail.events?.find(e=>e.attempt_id===a.id&&e.kind==='research_sources_selected')?.payload;
+      const user=n===0&&research?undefined:research?.user_message??continuation?.user_message??(priorDecision?priorDecision.note:recorded);
       const isLatest=a.id===latest.id,answer=a.result?.answer||a.result?.native_result?.text||(isLatest?(run.output||run.result?.text):'');
       const versions=outputs(a.id);
       const configuration=a.model_configuration, previous=attempts[n-1]?.model_configuration;
@@ -199,9 +205,11 @@ export function TaskChat(p:Props){
         if(seen.has(file.name))links.delete(file.name);
         else {seen.add(file.name);links.set(file.name,()=>openFile(file));}
       }
+      research?.sources?.forEach((s,index)=>links.set('S'+(index+1),()=>openSource(s)));
       return <Fragment key={a.id}>
         {before&&after&&before!==after&&<div className="wd-talk-model-change"><ArrowRightLeft size={13} aria-hidden="true"/><span>模型已从 {before} 更改为 {after}</span></div>}
         {user&&<Message name={nickname} user><Text value={user}/>{continuation?.turn_files?.map(f=><span key={f.file} className="wd-message-file"><FileText size={14}/>{fileName(f.file)}</span>)}</Message>}
+        {!!research?.sources?.length&&<div className="wd-talk-sources" aria-label="本轮科研来源">{research.sources.map((s,i)=><button type="button" key={s.citation.source_id+s.citation.locator} onClick={()=>openSource(s)}>S{i+1} · {s.title} · {s.citation.locator}</button>)}</div>}
         {answer&&<Message name={author}><Answer value={answer} files={links}/></Message>}
         {versions.map((i,index)=>{
           const accepted=i.decision?.decision==='accept'||i.snapshot?.decision?.value==='accept';
@@ -239,6 +247,7 @@ export function TaskChat(p:Props){
       {(p.error||snapshotError)&&<p role="alert">{p.error||snapshotError} <button onClick={p.onRefresh}>刷新</button></p>}
       {askTarget&&<label>请选择本轮要处理的成果：<select value={target} onChange={e=>{setTarget(e.target.value);setAskTarget(false);input.current?.focus();}}><option value="">选择文件</option>{items.map(i=><option key={i.key} value={i.key}>{i.label}</option>)}</select></label>}
       {selected&&<div>正在修改 {selected.label} <button onClick={()=>setTarget('')}>取消选择</button></div>}
+      {ended&&<WorkSources project={task.project_id} choices={sources} onChange={setSources} disabled={p.blocked}/>}
       <WorkGoalButton taskId={task.id} triggerRef={goalTrigger}/>
       <form className="wk-composer" onDragOver={e=>{if(e.dataTransfer.types.includes('Files'))e.preventDefault();}}
         onDrop={e=>{if(e.dataTransfer.types.includes('Files')){e.preventDefault();if(ended&&!p.blocked)attachments.upload(Array.from(e.dataTransfer.files));}}} onSubmit={e=>{e.preventDefault();send();}}>
@@ -254,8 +263,16 @@ export function TaskChat(p:Props){
   <aside id="wd-task-side" ref={workspace.panelRef} className="wd-task-side" aria-label="工作侧栏" hidden={!workspace.open}>
     <QuickWorkspace stateKey={workspaceKey} projectId={task.project_id} onClose={workspace.close}
       expanded={workspace.expanded} onToggleExpanded={workspace.toggleExpanded}
-      preview={preview && {request:preview,name:preview.name,onClose:()=>setPreview(undefined),
-        body:<TaskFilePreview key={preview.route+preview.sha256} file={preview} onRevisePage={ended && !p.blocked && items.some(i=>i.key===preview.outputKey) ? page=>{
+      preview={source?{request:source,name:source.title,onClose:()=>setSource(undefined),body:<SourcePreview key={JSON.stringify(source.citation)} source={source}/>} : preview && {request:preview,name:preview.name,onClose:()=>setPreview(undefined),
+        body:<TaskFilePreview key={preview.route+preview.sha256} file={preview} blocked={p.blocked}
+          onRun={ended&&/\.py$/i.test(preview.name)&&preview.snapshotRef?.attempt_id===latest.id&&preview.snapshotRef.spec_hash===task.spec_hash&&items.some(i=>i.key===preview.outputKey&&i.snapshot?.decision?.value!=='return')?async()=>{
+            let invocation:string|undefined;
+            await p.act(async()=>{const ref=preview.snapshotRef!;
+              const grant=await p.command('tool.authorize',{project_id:task.project_id,task_id:task.id,attempt_id:latest.id,spec_hash:task.spec_hash,confirm:true,tool_version:'computer/1',
+                parameters:{action:'terminal.run',path:preview.path,source_sha256:preview.sha256,result_id:ref.result_id,snapshot_hash:ref.snapshot_hash,args:[]}});
+              const job=await p.command('tool.run',{authorization_id:(grant.receipt as {authorization_id:string}).authorization_id});invocation=(job.receipt as {invocation_id:string}).invocation_id;});
+            return invocation;
+          }:undefined} onRevisePage={ended && !p.blocked && items.some(i=>i.key===preview.outputKey) ? page=>{
           setTarget(preview.outputKey!);setAskTarget(false);
           setText(draft=>draft.trim()?draft+'（第 '+page+' 页）':'请修改第 '+page+' 页：');
           if(workspace.expanded)workspace.toggleExpanded();input.current?.focus();

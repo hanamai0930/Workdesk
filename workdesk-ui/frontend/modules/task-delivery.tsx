@@ -3,6 +3,7 @@ import {coreClient as core} from '../core/client';
 import {partnerStateLabel,type PartnerRun} from '../core/partner-runtime';
 import {WorkGoalButton} from './work-goal';
 import {TaskChat} from './task-chat';
+import type {Source} from './work-sources';
 import {PartnerRunList} from '../core/partner-runtime';
 import {ArtifactPreview} from '../core/document-tools';
 
@@ -13,7 +14,7 @@ export type ToolRequest={id:string;state:string;authorization_id:string;command_
 export type Delivery={state:string;completion?:{criteria:string;command_id:string};guidance?:{command_id:string;note:string}};
 type Task={id:string;project_id:string;spec_hash:string;title:string;spec:{goal:string;materials?:Record<string,unknown>;acceptance?:string;work_mode?:string;scene_snapshot?:{name?:string}}};
 export type Attempt={id:string;state:string;owner:string;session_id?:string;model_configuration?:{provider?:string;model?:string};result?:{partner_run_id?:string;partner_id?:string;answer?:string;native_result?:{text?:string}}};
-type TaskEvent={kind:string;attempt_id:string;payload:{turn_files?:{file:string;sha256:string}[];user_message?:string;feedback_command_id?:string;human_note?:string;reason?:string;result_id?:string;chat_source?:{chat_id:string;command_id:string}}};
+type TaskEvent={kind:string;attempt_id:string;payload:{sources?:Source[];turn_files?:{file:string;sha256:string}[];user_message?:string;feedback_command_id?:string;human_note?:string;reason?:string;result_id?:string;chat_source?:{chat_id:string;command_id:string}}};
 export type TaskDetail={task:Task;attempts:Attempt[];events?:TaskEvent[]};
 const enc=encodeURIComponent;
 const basename=(name:string)=>name.split(/[\\/]/).pop();

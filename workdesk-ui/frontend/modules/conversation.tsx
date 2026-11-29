@@ -4,6 +4,7 @@ import { ArrowUp, Plus, Folder, File, Plug, Lock, ChevronDown, Workflow, Sparkle
 import { ContextMenu } from 'radix-ui';
 import { Button } from '../components/ui/button';
 import { Textarea } from '../components/ui/textarea';
+import {WorkSources,emptySources,sourceNote} from './work-sources';
 import { NativeSelect } from '../components/ui/native-select';
 import { Badge } from '../components/ui/badge';
 import { Template } from '../components/template';
@@ -184,6 +185,8 @@ function LegacyConversation({v,scenes,names,isLocked,controls,independent,cooper
           <label>交付文件（每行一个项目相对路径）<textarea id="wb-delivery-paths" defaultValue={v.formDraft?.deliveryPaths||''} onChange={e=>{v.formDraft.deliveryPaths=e.target.value;}}/></label>
           <IndependentService service={independent?.service}/></>}
         </details>}
+        {independentWork&&!selected&&<WorkSources key={v.project||'none'} project={v.project||''} disabled={v.busy||v.workLoading} choices={v.formDraft?.sourcesProject===v.project?v.formDraft.sources||emptySources:emptySources}
+          onChange={value=>bridge.selectIndependentConfig({formDraft:{...v.formDraft,sourcesProject:v.project,sources:value,publicSourceNote:sourceNote(value)}})}/>}
         <ComposerPrimitive.Root id={chat?'wb-chat-form':'wb-work-form'} onSubmit={e=>e.stopPropagation()}>
           <div className="wk-composer-group"><div className="wk-composer">
             {!chat&&!selected&&<div aria-live="polite">
