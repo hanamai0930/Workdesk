@@ -17,6 +17,8 @@
   "professional_tool": {"command": "tool.run", "cancel": "tool.cancel", "tool": "material-summary/1", "model_requests": 0, "log_segment_bytes": 4194304, "log_read_default_bytes": 65536, "log_route": "/api/v2/jobs/{id}/log"},
   "task_document_request": {"tool":"workdesk_document","native_endpoint":"kimi or deepseek with verified per-task HTTP MCP","arguments":["parameters","input_files"],"requests":"/api/v2/document-requests?task_id={task_id}","review":"tool.authorize using request.authorization_id and exact parameters plus request_id","run":"tool.run using request.command_id and authorization_id","reject":"document.reject","receipt_lookup":"/api/v1/receipt?id={id}"},
   "document_tool": {
+    "pptx_preview":{"source_sha256":"digest of the editable PPTX in the same job","preview_page":"1-based slide number on PNG artifacts"},
+    "pptx_template_edit":{"slide":"positive integer, 1-based in presentation order","replace":{"from":"existing text","to":"replacement text"},"task_request_scope":"slide required for targeted edits, or scope=presentation for an explicit whole-deck replacement","example":{"action":"edit","format":"pptx","name":"report.pptx","slide":3,"replace":{"from":"Draft","to":"Reviewed"}}},
     "version": "document/1", "catalog": "/api/v2/tools", "contexts": "/api/v2/tool-contexts?project_id={project_id}",
     "authorize": {"kind":"tool.authorize","payload":["project_id","tool_version","input_files","parameters","confirm"],"optional_parent":["task_id","attempt_id","spec_hash"],"ttl_seconds":900,"single_use":true},
     "discovery": {"capabilities_key":"format","probe_state":["CHECKED","UNKNOWN"],"per_format":["ready","missing","operations"],"operations":["render_pages","recalculate","ocr_languages","typeset_pdf"]},

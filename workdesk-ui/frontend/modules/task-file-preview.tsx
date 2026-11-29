@@ -5,13 +5,15 @@ import { PreviewContents } from './quick-files';
 
 const WorkbookPreview = lazy(async () => ({ default: (await import('./workbook-preview')).WorkbookPreview }));
 
+const SlidesPreview = lazy(async () => ({ default: (await import('./slides-preview')).SlidesPreview }));
+
 export type ResultFile = {
   name: string; path: string; round: number; route: string; sha256: string;
-  source: 'job' | 'snapshot'; mime?: string;
+  source: 'job' | 'snapshot'; mime?: string; outputKey?: string; slide?: number; pages?: { page: number; file: ResultFile }[];
 };
 type ReadFile = { bytes: Uint8Array<ArrayBuffer>; mime: string };
 
-async function readResult(file: ResultFile, signal: AbortSignal): Promise<ReadFile> {
+export async function readResult(file: ResultFile, signal: AbortSignal): Promise<ReadFile> {
   let bytes: Uint8Array<ArrayBuffer>;
   let mime = file.mime || 'application/octet-stream';
   if (file.source === 'job') {
@@ -32,7 +34,7 @@ async function readResult(file: ResultFile, signal: AbortSignal): Promise<ReadFi
 }
 
 type Loaded = ReadFile & { url: string; text?: string };
-export function TaskFilePreview({ file }: { file: ResultFile }) {
+export function TaskFilePreview({ file, onRevisePage }: { file: ResultFile; onRevisePage?: (page:number)=>void }) {
   const [loaded, setLoaded] = useState<Loaded>();
   const [error, setError] = useState('');
   const [retry, setRetry] = useState(0);
@@ -63,6 +65,7 @@ export function TaskFilePreview({ file }: { file: ResultFile }) {
     <header><span>第 {file.round} 轮</span>{loaded && <a href={loaded.url} download={file.name}><Download size={14}/>下载原件</a>}</header>
     {error ? <p role="alert">{error} <button type="button" onClick={() => setRetry(n => n + 1)}>重试</button></p> :
       !loaded ? <p role="status">正在读取文件…</p> :
+      /\.pptx$/i.test(file.name) ? <Suspense fallback={<p role="status">正在打开演示文稿…</p>}><SlidesPreview bytes={loaded.bytes} file={file} onRevisePage={onRevisePage}/></Suspense> :
       workbook ? <Suspense fallback={<p role="status">正在打开工作簿…</p>}><WorkbookPreview bytes={loaded.bytes}/></Suspense> :
       <div className="wk-quick-file-preview"><PreviewContents name={file.name} pdf={loaded.url}
         value={image ? { kind: 'image', image: loaded.url } : loaded.mime === 'application/pdf' ? { kind: 'pdf' } :

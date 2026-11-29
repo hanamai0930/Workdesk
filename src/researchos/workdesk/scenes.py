@@ -7,9 +7,16 @@ from .store import canonical, digest, uid
 from .workbench import SCENES, scene
 from .capabilities import fixed_bundle_warnings, verify_bundle
 
+DOCUMENT_PROMPT_V1 = '根据目标阅读、整理或制作文档，保留原文含义和必要结构。'
+DOCUMENT_PROMPT = DOCUMENT_PROMPT_V1 + (
+    '\n修改 PPTX 模板时，使用用户选定的源版本。已给出页码、原文和新文时，'
+    '直接用可用的 workdesk_document 提交单页替换，以其匹配和渲染回执核对修改。'
+    '需要定位内容时，只读取选定的模板。保留可编辑对象和其他页，沿用当前访问权限。'
+    '根据反馈修订时从用户所指的成果版本接续，交付可编辑 PPTX 并说明改了哪一页。'
+)
 DEFAULTS={
  'research':('科研探索','围绕问题开展研究，区分资料事实、推论与未验证的假设。','交付可核对的结论、依据和仍未知的事项。'),
- 'documents':('文档处理','根据目标阅读、整理或制作文档，保留原文含义和必要结构。','交付所需文档或总结，说明实际处理结果。'),
+ 'documents':('文档处理',DOCUMENT_PROMPT,'交付所需文档或总结，说明实际处理结果。'),
  'computer':('电脑操控','根据目标使用工作端已有工具操作电脑，逐步核对操作结果。','说明完成的操作、产物位置和未完成事项。'),
  'development':('应用开发','根据目标理解代码、实施必要修改，进行与修改相称的检查。','交付修改和最小验证结果，说明未验证事项。')}
 UNSET=object()
@@ -19,12 +26,21 @@ class Scenes:
     def __init__(self,service):
         self.s=service;self.c=service.collaboration
         with self.s.store.write() as db:
-            if not self.c.all(db,'scene_initialized'):
+            initialized=self.c.all(db,'scene_initialized')
+            if not initialized:
                 for key,(name,prompt,output) in DEFAULTS.items():
                     row={'id':'scene:'+key,'revision':uid(),'scene':key,'name':name,'prompt':prompt,'output':output,
                          'capabilities':[],'extensions':[],'enabled':True,'default':True,'builtin':True,'updated':time.time()}
                     self.c.put(db,'scene_preset',row)
-                self.c.put(db,'scene_initialized',{'id':'scene-initialized','at':time.time()})
+                self.c.put(db,'scene_initialized',{'id':'scene-initialized','at':time.time(),'documents_method':2})
+            elif not initialized[0].get('documents_method'):
+                # Only upgrade the original preset. Saved task snapshots and user presets keep their own text.
+                for row in self.c.all(db,'scene_preset'):
+                    if (row['id']=='scene:documents' and row.get('builtin') and row['scene']=='documents'
+                            and row['name']==DEFAULTS['documents'][0] and row['prompt']==DOCUMENT_PROMPT_V1
+                            and row['output']==DEFAULTS['documents'][2] and not row['capabilities'] and not row['extensions']):
+                        self.c.put(db,'scene_preset',{**row,'prompt':DOCUMENT_PROMPT,'revision':uid(),'updated':time.time()})
+                self.c.put(db,'scene_initialized',{**initialized[0],'documents_method':2})
 
     def handlers(self):return {'scene.save':self.save,'scene.enable':self.enable,'scene.default':self.set_default,'scene.remove':self.remove}
 

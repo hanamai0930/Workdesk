@@ -85,9 +85,12 @@ def convert(source: Path, outdir: Path, extension: str) -> Path:
             '</oor:items>', encoding='utf-8')
         result_dir = root / 'converted'
         result_dir.mkdir()
+        conversion = extension
+        if suffix == '.pptx' and extension == 'pdf':
+            conversion = 'pdf:impress_pdf_Export:{"ExportHiddenSlides":{"type":"boolean","value":"true"}}'
         result = subprocess.run(
             [str(program), '-env:UserInstallation=' + user.parent.as_uri(), '--headless', '--nologo',
-             '--norestore', '--nodefault', '--nofirststartwizard', '--convert-to', extension,
+             '--norestore', '--nodefault', '--nofirststartwizard', '--convert-to', conversion,
              '--outdir', str(result_dir), str(source)],
             cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             timeout=90, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))

@@ -14,6 +14,11 @@
   .wd-file-preview>p,.wd-file-preview>.wk-quick-file-preview {padding:10px 12px}
   .wd-file-preview>.wk-quick-file-preview {overflow:auto;min-height:0}
   .wd-file-preview>.wd-sheet-preview {flex:1;min-height:0}
+  .wd-slide-preview {padding:12px;overflow:auto;min-height:0}
+  .wd-slide-controls {display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:12px;color:var(--wk-muted);font-size:13px}
+  .wd-slide-controls select,.wd-slide-controls button {background:var(--wk-bg);color:var(--wk-text);border:1px solid var(--wk-line);border-radius:6px;padding:4px 8px}
+  .wd-slide-preview img {display:block;width:100%;height:auto}
+  .wd-slide-preview p {overflow-wrap:anywhere}
   @container task-layout (max-width:650px) {
     .wd-task-layout>.wd-task-side:not([hidden]) {width:100%;height:48%;border-inline-start:0;border-top:1px solid var(--wk-line)}
     .wd-task-layout:has(>.wd-task-side:not([hidden]))>.wd-task-chat {flex:0 0 100%;height:52%}

@@ -118,8 +118,13 @@ def execute(request):
     artifacts=[]
     for item in [path,*extra]:
         raw=item.read_bytes()
-        artifacts.append({'path':str(item),'bytes':len(raw),'sha256':sha256(raw).hexdigest(),
-                          'mime':MIME.get(item.suffix.lower()[1:],mimetypes.guess_type(item.name)[0] or 'application/octet-stream')})
+        artifact={'path':str(item),'bytes':len(raw),'sha256':sha256(raw).hexdigest(),
+                  'mime':MIME.get(item.suffix.lower()[1:],mimetypes.guess_type(item.name)[0] or 'application/octet-stream')}
+        if fmt=='pptx' and item!=path:
+            artifact['source_sha256']=artifacts[0]['sha256']
+            if item.suffix.lower()=='.png':
+                artifact['preview_page']=int(item.stem.removeprefix('page-'))
+        artifacts.append(artifact)
     details=[{'kind':k,'state':s,'detail':v,'sha256':artifacts[0]['sha256']} for k,s,v in checks]
     return {'state':'COMPLETED','tool_version':'document/1','real_model_requests':0,
             'summary':f'已保存 {name}，附 {len(extra)} 份预览或导出材料。','checks':details,'artifacts':artifacts}

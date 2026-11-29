@@ -6,7 +6,7 @@ import {TaskChat} from './task-chat';
 import {PartnerRunList} from '../core/partner-runtime';
 import {ArtifactPreview} from '../core/document-tools';
 
-export type Version={path:string;relative_path?:string;sha256:string;bytes:number;mime:string};
+export type Version={path:string;relative_path?:string;sha256:string;bytes:number;mime:string;source_sha256?:string;preview_page?:number};
 export type Decision={decision:string;relative_path?:string;path:string;sha256:string;command_id:string;note:string};
 export type Job={id:string;attempt_id:string;state:string;authorization_id:string;command_id:string;artifacts:Version[];decisions?:Decision[];checks?:{kind:string;state:string;detail:string;sha256?:string}[];error?:string};
 export type ToolRequest={id:string;state:string;authorization_id:string;command_id:string;invocation_id?:string;attempt_id:string;run_id:string;spec_hash:string;project_id:string;task_id:string;input_files:unknown[];parameters:Record<string,unknown>;error?:string};

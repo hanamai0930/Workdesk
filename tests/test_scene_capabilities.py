@@ -10,6 +10,27 @@ from researchos.workdesk import scene_runtime
 
 
 class SceneCapabilities(LocalFlowCase):
+    def test_document_method_upgrades_only_unmodified_preset_and_preserves_snapshot(self):
+        from researchos.workdesk.scenes import DOCUMENT_PROMPT, DOCUMENT_PROMPT_V1, Scenes
+
+        for old_prompt in (DOCUMENT_PROMPT_V1, 'Keep my own document workflow'):
+            with self.subTest(old_prompt=old_prompt):
+                with self.s.store.write() as db:
+                    preset = self.s.scenes.current(db, 'documents')
+                    preset.update(prompt=old_prompt, revision='before-upgrade')
+                    self.s.collaboration.put(db, 'scene_preset', preset)
+                    self.s.collaboration.put(db, 'scene_initialized', {'id':'scene-initialized'})
+                    prior = self.s.scenes.freeze(db, 'documents')
+                scenes = Scenes(self.s)
+                with self.s.store.read() as db:
+                    current = scenes.freeze(db, 'documents')
+                self.assertEqual(prior['prompt'], old_prompt)
+                if old_prompt == DOCUMENT_PROMPT_V1:
+                    self.assertEqual(current['prompt'], DOCUMENT_PROMPT)
+                    self.assertNotEqual(current['revision'], prior['revision'])
+                else:
+                    self.assertEqual(current, prior)
+
     def skill(self):
         folder=self.root/'example-skill';folder.mkdir()
         (folder/'SKILL.md').write_text('---\nname: example-skill\ndescription: A local connectivity fixture\n---\nRead the selected note.\n',encoding='utf-8')

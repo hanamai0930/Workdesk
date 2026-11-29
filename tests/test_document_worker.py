@@ -82,3 +82,49 @@ class DocumentWorkerTest(unittest.TestCase):
             self.assertTrue(result.paragraphs[0].runs[0].bold)
             self.assertTrue(result.paragraphs[0].runs[1].italic)
             self.assertEqual(result.paragraphs[1].text, 'bud\nget')
+
+    def test_pptx_edit_follows_display_order_preserves_other_parts_and_renders_hidden_pages(self):
+        from pptx import Presentation
+        from pypdf import PdfReader
+        from researchos.workdesk.professional_tools.document_pages import rewrite_office
+        try:
+            office_executable()
+        except FileNotFoundError:
+            self.skipTest('requires local LibreOffice')
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            template = root/'template.pptx'
+            deck = Presentation()
+            for title in ('First', 'Target', 'Middle'):
+                slide = deck.slides.add_slide(deck.slide_layouts[1])
+                slide.shapes.title.text = title
+                body = slide.placeholders[1].text_frame.paragraphs[0]
+                body.add_run().text = 'Old'
+                second = body.add_run()
+                second.text = ' title'
+                second.font.italic = True
+            deck.slides[0]._element.set('show', '0')
+            order = deck.element.sldIdLst
+            order.append(order[1])
+            deck.save(template)
+            params = dict(format='pptx', action='edit', name='deck.pptx', slide=3,
+                          replace={'from':'Old title','to':'Reviewed'})
+            with self.assertRaisesRegex(ValueError, '第 3 页'):
+                rewrite_office(template,root/'wrong.pptx',{**params,'replace':{'from':'Middle','to':'Changed'}})
+            with self.assertRaisesRegex(ValueError, '页码'):
+                rewrite_office(template,root/'wrong.pptx',{**params,'slide':0})
+            result = execute(dict(parameters=params, input_files=[str(template)],
+                                  output_dir=str(root/'out'), project_root=directory))
+            main, pdf, png = result['artifacts']
+            with ZipFile(template) as source, ZipFile(main['path']) as final:
+                self.assertEqual(source.namelist(), final.namelist())
+                differences = [n for n in source.namelist() if source.read(n) != final.read(n)]
+                self.assertEqual(differences, ['ppt/slides/slide2.xml'])
+            edited = Presentation(main['path'])
+            self.assertEqual(edited.slides[2].placeholders[1].text, 'Reviewed')
+            self.assertTrue(edited.slides[2].placeholders[1].text_frame.paragraphs[0].runs[1].font.italic)
+            self.assertEqual((png['preview_page'],png['source_sha256']), (3,main['sha256']))
+            self.assertEqual(pdf['source_sha256'], main['sha256'])
+            pages = PdfReader(pdf['path']).pages
+            self.assertEqual(len(pages), 3)
+            self.assertIn('Reviewed', pages[2].extract_text())

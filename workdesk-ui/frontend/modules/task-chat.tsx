@@ -34,26 +34,40 @@ function Answer({value,files}:{value:string;files:Map<string,()=>void>}){
   const short=opening.length<=300?opening:opening.slice(0,280)+'…';
   return <><SafeMarkdown text={short} fileLinks={files}/><details><summary>查看完整回复</summary><SafeMarkdown text={value} fileLinks={files}/></details></>;
 }
-function resultFiles(output:Output,round:number):ResultFile[]{
+function jobFile(job:Job, f:Version, round:number):ResultFile {
+  return {name:fileName(f.path),path:f.path,round,sha256:f.sha256,mime:f.mime,source:'job',
+    route:'v2/jobs/'+enc(job.id)+'/artifact?'+new URLSearchParams({path:f.path,download:'1'})};
+}
+function resultFiles(output:Output,round:number,request?:ToolRequest):ResultFile[]{
   if(output.file && output.job){
-    const f=output.file;
-    return [{name:fileName(f.path),path:f.path,round,sha256:f.sha256,mime:f.mime,source:'job',
-      route:'v2/jobs/'+enc(output.job.id)+'/artifact?'+new URLSearchParams({path:f.path,download:'1'})}];
+    const f=output.file, job=output.job;
+    const result=jobFile(job,f,round);
+    if(/\.pptx$/i.test(result.name)){
+      result.pages=job.artifacts.filter(a=>a.source_sha256===f.sha256 && a.mime==='image/png' &&
+        typeof a.preview_page==='number' && Number.isSafeInteger(a.preview_page) && a.preview_page>0)
+        .map(a=>({page:a.preview_page!, file:jobFile(job,a,round)}));
+      const slide=request?.parameters.slide;
+      if(typeof slide==='number'&&Number.isInteger(slide)&&slide>0)result.slide=slide;
+    }
+    return [{...result,outputKey:output.key}];
   }
   const s=output.snapshot;
   return s?Object.entries(s.snapshot.manifest).map(([file,{sha256}])=>({
-    name:fileName(file),path:file,round,sha256,source:'snapshot',
+    name:fileName(file),path:file,round,sha256,source:'snapshot',outputKey:output.key,
     route:'v1/result-preview?'+new URLSearchParams({id:s.id,snapshot_hash:s.snapshot_hash,file})
   })):[];
 }
 function mutation(text:string){
-  return !/[?？]|^(为什么|请问|能否|是否|如何|怎么|解释|告诉我)|(?:吗|呢)[。！!]?$/u.test(text)&&/^(请|帮我|麻烦|再|请你|我想|我需要|可以)?\s*(把|将|改为|改成|修改|修订|调整|更新|换成|删除|添加|增加|去掉|重做)|^[^。！？\n]{1,36}(改成|改为|调成|调整为)/u.test(text);
+  return !/[?？]|^(为什么|请问|能否|是否|如何|怎么|解释|告诉我)|(?:吗|呢)[。！!]?$/u.test(text)&&/^(请|帮我|麻烦|再|请你|我想|我需要|可以)?\s*(?:只|仅)?(把|将|改第|改为|改成|修改|修订|调整|更新|换成|删除|添加|增加|去掉|重做)|^(?:请)?第[零〇一二三四五六七八九十百千两\d]+页[^。！？\n]{0,24}(?:修改|替换|调整)|^[^。！？\n]{1,36}(改成|改为|调成|调整为)/u.test(text);
 }
 function summary(r:ToolRequest){
   const p=r.parameters;
   const name=typeof p.name==='string'?fileName(p.name):'文档';
   const cells=p.cells&&typeof p.cells==='object'?Object.entries(p.cells):[];
-  return <><p>请求使用文档工具生成 {name}。</p>{r.input_files.length>0&&<p>使用材料：{r.input_files.map(v=>typeof v==='string'?fileName(v):typeof v==='object'&&v&&'kind' in v&&v.kind==='job'?'所选成果版本':'所选材料').join('、')}</p>}
+  const pptEdit = p.format==='pptx' && p.action==='edit';
+  const replacement = p.replace && typeof p.replace==='object' ? p.replace as {from?:unknown;to?:unknown} : null;
+  return <><p>请求使用文档工具{p.action==='edit'?'修改':'生成'} {name}。</p>
+    {pptEdit && <p>{typeof p.slide==='number'?'第 '+p.slide+' 页':'整份演示文稿（含备注）'}{replacement && typeof replacement.from==='string' && typeof replacement.to==='string' && <>：将“{replacement.from}”替换为“{replacement.to}”</>}。</p>}{r.input_files.length>0&&<p>使用材料：{r.input_files.map(v=>typeof v==='string'?fileName(v):typeof v==='object'&&v&&'kind' in v&&v.kind==='job'?'所选成果版本':'所选材料').join('、')}</p>}
     {cells.length>0&&<p>{cells.slice(0,6).map(([cell,value])=>cell+' = '+String(value)).join('，')}{cells.length>6?' 等 '+cells.length+' 处':''}</p>}
     <details><summary>本次操作内容</summary><pre>{JSON.stringify(r.parameters,null,2)}</pre></details></>;
 }
@@ -82,7 +96,7 @@ export function TaskChat(p:Props){
     return()=>ctl.abort();
   },[task.id,captured,p.refreshKey,p.turnEnded]);
   const outputs=(id:string):Output[]=>[
-    ...p.jobs.filter(j=>j.attempt_id===id).flatMap(j=>(j.artifacts||[]).map(f=>({key:j.id+'/'+f.sha256+'/'+f.path,
+    ...p.jobs.filter(j=>j.attempt_id===id).flatMap(j=>(j.artifacts||[]).filter(f=>!f.source_sha256 || !j.artifacts.some(main=>main.sha256===f.source_sha256 && /\.pptx$/i.test(main.path))).map(f=>({key:j.id+'/'+f.sha256+'/'+f.path,
       label:fileName(f.path),job:j,file:f,decision:j.decisions?.filter(d=>d.sha256===f.sha256&&(d.path===f.path||!!f.relative_path&&f.relative_path===d.relative_path)).at(-1)}))),
     ...snapshots.filter(s=>s.attempt_id===id).map(s=>({key:s.id+'/'+s.snapshot_hash,label:Object.keys(s.snapshot.manifest).map(fileName).join('、')||'本轮回复',snapshot:s})),
   ];
@@ -107,8 +121,10 @@ export function TaskChat(p:Props){
     let chosen=selected;
     if(target&&!chosen){setTarget('');setAskTarget(true);return;}
     if(ended&&!chosen&&(accepting||mutation(content))&&automatic.length){
-      if(automatic.length>1){setAskTarget(true);return;}
-      chosen=automatic[0];
+      const previewed=workspace.open && preview && /\.pptx$/i.test(preview.name) ? preview : undefined;
+      chosen=previewed ? automatic.find(i=>i.key===previewed.outputKey) : undefined;
+      if(!chosen && (automatic.length>1 || previewed)){setAskTarget(true);return;}
+      chosen=chosen || automatic[0];
     }
     if(ended&&chosen&&accepting){accept(chosen,true);return;}
     void p.act(async()=>{
@@ -177,7 +193,7 @@ export function TaskChat(p:Props){
       const before=turnModelName(previous?.provider,previous?.model);
       const after=turnModelName(configuration?.provider,configuration?.model);
       const author=partnerName(configuration?.provider||a.result?.partner_id)||(isLatest?p.speaker:'助手');
-      const filesByVersion=versions.map(v=>resultFiles(v,n+1));
+      const filesByVersion=versions.map(v=>resultFiles(v,n+1,v.job && p.requests.find(r=>r.invocation_id===v.job!.id)));
       const links=new Map<string,()=>void>(), seen=new Set<string>();
       for(const file of filesByVersion.flat()){
         if(seen.has(file.name))links.delete(file.name);
@@ -221,7 +237,7 @@ export function TaskChat(p:Props){
     </Message>}</div></div>
     <div className="wd-talk-compose">{p.pending.length>0&&<p>有操作尚待确认。{p.pending.map(c=><button key={c.id} disabled={p.busy} onClick={()=>void p.act(async()=>{const v=await core.receipt(c.id);if(v.state!=='RECORDED')throw Error('上次操作的结果仍未确认。');attachments.apply(c.kind,v.receipt);if(c.kind==='independent.send')attachments.clear();await p.onRunChange();if(live.current&&c.kind==='independent.send')location.reload();},true)}>核对原操作</button>)}</p>}
       {(p.error||snapshotError)&&<p role="alert">{p.error||snapshotError} <button onClick={p.onRefresh}>刷新</button></p>}
-      {askTarget&&<label>请选择对应的成果：<select value={target} onChange={e=>{setTarget(e.target.value);setAskTarget(false);input.current?.focus();}}><option value="">选择文件</option>{items.map(i=><option key={i.key} value={i.key}>{i.label}</option>)}</select></label>}
+      {askTarget&&<label>请选择本轮要处理的成果：<select value={target} onChange={e=>{setTarget(e.target.value);setAskTarget(false);input.current?.focus();}}><option value="">选择文件</option>{items.map(i=><option key={i.key} value={i.key}>{i.label}</option>)}</select></label>}
       {selected&&<div>正在修改 {selected.label} <button onClick={()=>setTarget('')}>取消选择</button></div>}
       <WorkGoalButton taskId={task.id} triggerRef={goalTrigger}/>
       <form className="wk-composer" onDragOver={e=>{if(e.dataTransfer.types.includes('Files'))e.preventDefault();}}
@@ -239,6 +255,10 @@ export function TaskChat(p:Props){
     <QuickWorkspace stateKey={workspaceKey} projectId={task.project_id} onClose={workspace.close}
       expanded={workspace.expanded} onToggleExpanded={workspace.toggleExpanded}
       preview={preview && {request:preview,name:preview.name,onClose:()=>setPreview(undefined),
-        body:<TaskFilePreview key={preview.route+preview.sha256} file={preview}/>}}/>
+        body:<TaskFilePreview key={preview.route+preview.sha256} file={preview} onRevisePage={ended && !p.blocked && items.some(i=>i.key===preview.outputKey) ? page=>{
+          setTarget(preview.outputKey!);setAskTarget(false);
+          setText(draft=>draft.trim()?draft+'（第 '+page+' 页）':'请修改第 '+page+' 页：');
+          if(workspace.expanded)workspace.toggleExpanded();input.current?.focus();
+        }:undefined}/>}}/>
   </aside></div>;
 }

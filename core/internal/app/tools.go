@@ -63,6 +63,8 @@ type Artifact struct {
 	Mime         string `json:"mime"`
 	RelativePath string `json:"relative_path"`
 	OriginalPath string `json:"original_path,omitempty"`
+	SourceSHA256 string `json:"source_sha256,omitempty"` // Exact editable source of a rendered preview.
+	PreviewPage  int    `json:"preview_page,omitempty"`  // One-based slide number for a page image.
 }
 
 var uuidPattern = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)

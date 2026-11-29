@@ -78,7 +78,7 @@ func (a *App) documentMCP(ctx context.Context, run map[string]any, config map[st
 		case "ping":
 			result = map[string]any{}
 		case "tools/list":
-			result = map[string]any{"tools": []any{map[string]any{"name": "workdesk_document", "description": "Request a Workdesk document/1 create or edit operation in this task. Human reviews the parameters before execution. For XLSX edit use parameters {action:edit,format:xlsx,name:...,sheet:...,cells:{...},expected:{...}}. input_files contains a project-relative template or an exact job version {kind:job,source:invocation_id,entry:index as string,sha256:digest}. Returns job, checks and version references.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"parameters": map[string]string{"type": "object"}, "input_files": map[string]any{"type": "array", "items": map[string]any{"anyOf": []any{map[string]string{"type": "string"}, map[string]string{"type": "object"}}}}}, "required": []string{"parameters", "input_files"}, "additionalProperties": false}}}}
+			result = map[string]any{"tools": []any{map[string]any{"name": "workdesk_document", "description": "Request a Workdesk document/1 create or edit operation in this task. Human reviews the parameters before execution. For XLSX edit use parameters {action:edit,format:xlsx,name:...,sheet:...,cells:{...},expected:{...}}. For PPTX template edits, use slide (1-based presentation order) and replace:{from:old text,to:new text}; the edited slide is previewed. Only when the user requests a whole-presentation replacement use scope:presentation instead of slide. input_files contains a project-relative template or an exact job version {kind:job,source:invocation_id,entry:index as string,sha256:digest}. Returns job, checks and version references.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"parameters": map[string]string{"type": "object"}, "input_files": map[string]any{"type": "array", "items": map[string]any{"anyOf": []any{map[string]string{"type": "string"}, map[string]string{"type": "object"}}}}}, "required": []string{"parameters", "input_files"}, "additionalProperties": false}}}}
 		case "tools/call":
 			if msg.Params.Name != "workdesk_document" {
 				e = errors.New("未知文档工具")
@@ -125,6 +125,13 @@ func (a *App) proposeDocument(run, args map[string]any) (map[string]any, error) 
 	params, good := args["parameters"].(map[string]any)
 	if !ok || !good || len(args) != 2 {
 		return nil, errors.New("需要 input_files 和 parameters")
+	}
+	if params["format"] == "pptx" && params["action"] == "edit" {
+		page, targeted := params["slide"]
+		_, scoped := params["scope"]
+		if targeted && (number(page) < 1 || scoped) || !targeted && params["scope"] != "presentation" {
+			return nil, errors.New("修改 PPTX 请指定 slide（从 1 开始的页码）；整份替换请明确指定 scope=presentation")
+		}
 	}
 	raw, _ := json.Marshal(args)
 	// Reconnecting transports may allocate a different JSON-RPC id. Identical
@@ -288,7 +295,11 @@ func (a *App) waitDocument(ctx, requestCtx context.Context, q map[string]any) (a
 		switch str(r["state"]) {
 		case "PENDING", "AUTHORIZED", "QUEUED", "RUNNING", "STOP_REQUESTED":
 		case "COMPLETED", "SUCCEEDED":
-			return map[string]any{"request_id": q["id"], "invocation_id": r["invocation_id"], "checks": r["checks"], "versions": r["versions"]}, nil
+			result := map[string]any{"request_id": q["id"], "invocation_id": r["invocation_id"], "checks": r["checks"], "versions": r["versions"]}
+			if p, ok := q["parameters"].(map[string]any); ok && p["format"] == "pptx" {
+				result["delivery"] = "Workdesk 已把可编辑 PPTX 关联到本次对话，并提供预览和原件下载。请直接告知用户修改结果。只有用户另外指定了保存位置，才需要另存副本。"
+			}
+			return result, nil
 		default:
 			return nil, fmt.Errorf("原文档请求 %s 状态 %s %s", q["id"], r["state"], str(r["error"]))
 		}

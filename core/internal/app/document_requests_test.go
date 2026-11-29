@@ -1,6 +1,7 @@
 package app
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -16,6 +17,13 @@ func TestNativeDocumentRequestBoundReviewAndStop(t *testing.T) {
 		t.Fatal(err)
 	}
 	args := map[string]any{"parameters": map[string]any{"action": "edit", "format": "xlsx"}, "input_files": []any{"budget.xlsx"}}
+	// A model omitting the slide must never silently replace matching text on every slide.
+	for _, target := range []map[string]any{{}, {"slide": json.Number("0")}, {"slide": json.Number("1.5")}, {"scope": "slide"}, {"slide": json.Number("3"), "scope": "presentation"}} {
+		target["action"], target["format"] = "edit", "pptx"
+		if _, err := a.proposeDocument(run, map[string]any{"parameters": target, "input_files": args["input_files"]}); err == nil {
+			t.Fatal("accepted ambiguous slide edit", target)
+		}
+	}
 	q, err := a.proposeDocument(run, args)
 	if err != nil {
 		t.Fatal(err)

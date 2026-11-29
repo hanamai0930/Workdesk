@@ -69,6 +69,17 @@ def replace_paragraphs(tree, ns, old, new):
     return changes
 
 
+def slide_part_name(template, number):
+    from pptx import Presentation
+    deck = Presentation(template)
+    # Accessing deck.slides renumbers package parts in presentation order.
+    # Use the original relationship to locate the part in the input ZIP.
+    order = deck.element.sldIdLst
+    if type(number) is not int or order is None or not 1 <= number <= len(order):
+        raise ValueError('指定的幻灯片页码不存在。')
+    return str(deck.part.related_slide(order[number - 1].rId).part.partname).lstrip('/')
+
+
 def rewrite_office(template,path,params):
     ppt=path.suffix.lower()=='.pptx'
     word='{http://schemas.openxmlformats.org/wordprocessingml/2006/main}'
@@ -80,17 +91,26 @@ def rewrite_office(template,path,params):
     from lxml import etree
     changes={}
     matches=0
+    slide_part=None
+    if ppt:
+        if params.get('scope','presentation') != 'presentation' or ('scope' in params and 'slide' in params):
+            raise ValueError('请指定一个幻灯片页码，或选择整份演示文稿。')
+        if 'slide' in params:
+            slide_part=slide_part_name(template,params['slide'])
     with ZipFile(template) as archive:
-        for name in archive.namelist():
-            in_scope=name.startswith(('ppt/slides/slide','ppt/notesSlides/notesSlide')) if ppt else name.startswith(('word/document.xml','word/header','word/footer'))
-            if not in_scope or not name.endswith('.xml'):
-                continue
+        for name in ([slide_part] if slide_part else archive.namelist()):
+            if slide_part is None:
+                in_scope=name.startswith(('ppt/slides/slide','ppt/notesSlides/notesSlide')) if ppt else name.startswith(('word/document.xml','word/header','word/footer'))
+                if not in_scope or not name.endswith('.xml'):
+                    continue
             tree=xml(archive.read(name))
             hits=replace_paragraphs(tree,drawing if ppt else word,old,new)
             if hits:
                 matches+=hits
                 changes[name]=etree.tostring(tree,encoding='utf-8')
     if not matches:
+        if slide_part:
+            raise ValueError(f'第 {params["slide"]} 页的可编辑文字中未找到指定原文。')
         raise ValueError('在同一段的连续文字中未找到指定原文。')
     write_zip(template,path,changes)
     return matches
@@ -100,7 +120,8 @@ def office(path,template,p):
     from .office_render import convert
     if template:
         n=rewrite_office(template,path,p)
-        details=f'已替换 {n} 处，保留模板其他部件。'
+        target=f'第 {p["slide"]} 页' if path.suffix.lower()=='.pptx' and 'slide' in p else ''
+        details=f'{target}已替换 {n} 处，保留模板其他部件。'
     else:
         text=p['content']
         if path.suffix.lower()=='.docx':
@@ -119,19 +140,26 @@ def office(path,template,p):
                 slide.placeholders[1].text='\n'.join(parts[1:])
             prs.save(path)
         details='生成可编辑文件。'
+    slide_count=None
     if path.suffix.lower()=='.docx':
         from docx import Document
         Document(path)
     else:
         from pptx import Presentation
-        if not Presentation(path).slides:
+        slide_count=len(Presentation(path).slides)
+        if not slide_count:
             raise ValueError('演示文稿无幻灯片。')
     checks=[('结构回读','PASSED',details)]
     try:
         pdf=convert(path,path.parent/'preview','pdf')
     except FileNotFoundError:
         return checks+[('页面渲染','PENDING','缺少 Office 转换器。')], []
-    extra,images=preview(pdf,p)
+    if slide_count and template and 'slide' in p:
+        pages=p.get('preview_pages',[])
+        if not isinstance(pages,list):
+            raise ValueError('预览页必须是有效的页码列表。')
+        p={**p,'preview_pages':[p['slide'], *(page for page in pages if page!=p['slide'])]}
+    extra,images=preview(pdf,p,expected_pages=slide_count)
     return checks+extra,[pdf,*images]
 
 
@@ -202,9 +230,11 @@ def pdf_file(path,inputs,p):
     return checks+extra,images
 
 
-def preview(pdf,p):
+def preview(pdf,p,*,expected_pages=None):
     import pypdfium2 as pdfium
     with pdfium.PdfDocument(pdf) as doc:
+        if expected_pages is not None and len(doc)!=expected_pages:
+            raise ValueError('渲染页数与幻灯片总数不符，无法核对预览页码。')
         pages=p.get('preview_pages',[1])
         if not isinstance(pages,list) or not 1<=len(pages)<=10 or any(type(i)!=int or not 1<=i<=len(doc) for i in pages):
             raise ValueError('预览页必须是有效的 1 至 10 个页码。')
