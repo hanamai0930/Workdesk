@@ -1,0 +1,123 @@
+import {useEffect,useRef,useState} from 'react';
+import {coreClient as core} from '../core/client';
+
+type Control={control_hwnd:number;control_id:number;class_name:string;actions:string[]};
+type Receipt={action:string;work_surface:boolean;target:{title:string};control?:Control;controls?:Control[];
+  inspect_job_id?:string;value?:string;requested?:string;before?:string;after?:string;verified?:boolean};
+type Artifact={path:string;sha256:string};
+type Job={id:string;attempt_id:string;state:string;action:string;work_surface?:boolean;error?:string;
+  command_id:string;authorization_id:string;artifacts:Artifact[]};
+type Entry={job:Job;file?:Artifact;receipt?:Receipt};
+type Command=(kind:string,payload:Record<string,unknown>,id?:string)=>ReturnType<typeof core.command>;
+type Props={project:string;task:string;attempt:string;specHash:string;entries:Entry[];editable:boolean;blocked:boolean;
+  onRefresh:()=>void;act:(fn:()=>Promise<void>)=>Promise<void>;command:Command};
+const active=(job:Job)=>['QUEUED','RUNNING','STOP_REQUESTED'].includes(job.state);
+const states:Record<string,string>={QUEUED:'排队中',RUNNING:'执行中',STOP_REQUESTED:'正在停止',COMPLETED:'已完成',
+  FAILED:'失败',CANCELLED:'已取消',OUTCOME_UNKNOWN:'操作结果待核对',ORPHANED_UNKNOWN:'重启后待核对',STOP_UNKNOWN:'停止待核对'};
+const actions:Record<string,string>={'desktop.inspect':'检查窗口','desktop.read':'读取文本框','desktop.set':'填写文本框'};
+
+export function useComputerHistory(project:string,task:string,enabled:boolean,refresh:number){
+  const [entries,setEntries]=useState<Entry[]>([]),[error,setError]=useState(''),[loaded,setLoaded]=useState('');
+  const [revision,bump]=useState(0);
+  const cache=useRef(new Map<string,Receipt>());
+  const scope=JSON.stringify([project,task,refresh,revision]);
+  useEffect(()=>{cache.current.clear();},[project,task]);
+  useEffect(()=>{
+    if(!enabled)return;
+    const ctrl=new AbortController(),options={signal:ctrl.signal};
+    let timer:ReturnType<typeof setTimeout>;
+    async function load(){
+      try{
+        const query=new URLSearchParams({project_id:project,task_id:task,tool_version:'computer/1',limit:'100'});
+        const jobs:Job[]=[];
+        let more:boolean;
+        do{
+          const page=await core.request<{jobs:Job[];has_more:boolean;cursor:string}>('v2/jobs?'+query,options);
+          jobs.push(...page.jobs.filter(job=>job.work_surface));
+          more=page.has_more;
+          query.set('cursor',page.cursor);
+        }while(more&&!ctrl.signal.aborted);
+        const rows=await Promise.all([...new Map(jobs.map(job=>[job.id,job])).values()].map(async(job):Promise<Entry>=>{
+          const file=job.artifacts?.find(f=>f.path.replaceAll('\\','/').split('/').pop()==='surface-receipt.json');
+          if(!file||job.state!=='COMPLETED')return {job};
+          const key=job.id+'|'+file.sha256;
+          let receipt=cache.current.get(key);
+          if(!receipt){
+            const data=await core.request<Receipt>('v2/jobs/'+encodeURIComponent(job.id)+'/artifact?'+new URLSearchParams({path:file.path,download:'1'}),options);
+            if(data.work_surface!==true||data.action!==job.action||typeof data.target?.title!=='string')throw Error('电脑操作回执与作业不符。');
+            receipt=data;
+            if(!ctrl.signal.aborted)cache.current.set(key,data);
+          }
+          return {job,file,receipt};
+        }));
+        if(ctrl.signal.aborted)return;
+        setEntries(rows);setError('');setLoaded(scope);
+        if(jobs.some(active))timer=setTimeout(load,700);
+      }catch(e){if(!ctrl.signal.aborted){setLoaded('');setError(e instanceof Error?e.message:'电脑操作记录读取失败。');}}
+    }
+    void load();return()=>{ctrl.abort();clearTimeout(timer);};
+  },[enabled,project,task,scope]);
+  return {entries,ready:loaded===scope&&!error,error,refresh:()=>bump(n=>n+1)};
+}
+
+function controlName(c:Control){return c.class_name+' · '+c.control_id+' · HWND '+c.control_hwnd;}
+function valueLabel(value:string){return value===''?'（空文本）':value;}
+
+export function ComputerTurn(p:Props){
+  const [title,setTitle]=useState(''),[choice,setChoice]=useState(''),[value,setValue]=useState('');
+  const alive=useRef(true);
+  useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
+  const latest=p.entries[0];
+  const inspected=latest?.job.action==='desktop.inspect'?latest:p.entries.find(e=>e.job.id===latest?.receipt?.inspect_job_id);
+  const controls=inspected?.receipt?.controls?.filter(c=>c.class_name.toLowerCase()==='edit'&&c.actions.includes('desktop.set'))||[];
+  const read=latest?.job.action==='desktop.read'&&latest.job.state==='COMPLETED'?latest:undefined;
+  const selected=controls.find(c=>String(c.control_hwnd)===(choice||String(read?.receipt?.control?.control_hwnd||'')));
+  const matched=!!selected&&selected.control_hwnd===read?.receipt?.control?.control_hwnd&&typeof read.receipt.value==='string';
+  const stage=latest?.job.action;
+  const running=p.entries.some(e=>active(e.job));
+  const uncertain=p.entries.find(e=>e.job.state.includes('UNKNOWN'));
+  const locked=p.blocked||running||!!uncertain;
+  const windowTitle=inspected?.receipt?.target.title;
+  function run(action:string,parameters:Record<string,unknown>){
+    if(locked||!p.editable)return;
+    void p.act(async()=>{
+      const grant=await p.command('tool.authorize',{project_id:p.project,task_id:p.task,attempt_id:p.attempt,spec_hash:p.specHash,
+        tool_version:'computer/1',confirm:true,input_files:[],parameters:{work_surface:true,action,...parameters}});
+      const authorization=(grant.receipt as {authorization_id?:string})?.authorization_id;
+      if(!authorization)throw Error('本次授权缺少回执。');
+      if(!alive.current)return;
+      const job=await p.command('tool.run',{authorization_id:authorization});
+      if(!(job.receipt as {invocation_id?:string})?.invocation_id)throw Error('本次执行缺少作业编号，请核对原操作。');
+      if(alive.current){setValue('');setChoice('');}
+    });
+  }
+  if(!p.editable&&!p.entries.length)return null;
+  return <section className="wd-computer-turn" aria-label="本轮电脑操作">
+    {p.entries.slice().reverse().map(({job,receipt})=><article key={job.id} data-computer-job={job.id} data-state={job.state}>
+      <strong>{actions[job.action]||job.action} · {states[job.state]||job.state}</strong>
+      {receipt&&<span> · {receipt.target.title}</span>}
+      {receipt?.action==='desktop.read'&&typeof receipt.value==='string'&&<p>当前值 <samp>{valueLabel(receipt.value)}</samp></p>}
+      {receipt?.action==='desktop.set'&&<><p>{receipt.verified===true&&receipt.after===receipt.requested?'已核对填写结果':'填写结果待核对'}{receipt.control&&' · '+controlName(receipt.control)}</p>
+        <dl><dt>操作前</dt><dd>{typeof receipt.before==='string'?valueLabel(receipt.before):'缺少记录'}</dd><dt>操作后</dt><dd>{typeof receipt.after==='string'?valueLabel(receipt.after):'缺少回读'}</dd></dl></>}
+      {job.error&&<p role="alert">{job.error}</p>}
+      <details><summary>执行记录</summary><p>作业 {job.id}</p><p>命令 {job.command_id}</p><p>授权 {job.authorization_id}</p></details>
+    </article>)}
+    {p.editable&&<><fieldset disabled={locked}>
+      <label>窗口完整标题<input value={title} onChange={e=>setTitle(e.target.value)}/></label>
+      <button type="button" disabled={!title.trim()} onClick={()=>run('desktop.inspect',{window_title:title})}>检查此窗口</button>
+      {(stage==='desktop.inspect'||stage==='desktop.read')&&inspected?.receipt&&<div>
+        <p>已检查窗口 · {windowTitle}</p>
+        {controls.length?<><label>目标文本框<select value={selected?String(selected.control_hwnd):''} onChange={e=>{setChoice(e.target.value);setValue('');}}>
+          <option value="" disabled>选择文本框</option>{controls.map(c=><option key={c.control_hwnd} value={String(c.control_hwnd)}>{controlName(c)}</option>)}</select></label>
+          <button type="button" disabled={!selected} onClick={()=>selected&&run('desktop.read',{inspect_job_id:inspected.job.id,inspect_sha256:inspected.file?.sha256,
+            control_hwnd:selected.control_hwnd,control_id:selected.control_id})}>读取当前值</button></>:<p>这个窗口没有可填写的普通文本框。</p>}
+      </div>}
+      {matched&&read?.receipt&&<div><label>新值<textarea value={value} onChange={e=>setValue(e.target.value)}/></label>
+        <p>将填写「{windowTitle}」的 {controlName(selected!)}。</p>
+        <dl><dt>从</dt><dd>{valueLabel(read.receipt.value!)}</dd><dt>改为</dt><dd>{valueLabel(value)}</dd></dl>
+        <button type="button" disabled={value===read.receipt.value} onClick={()=>run('desktop.set',{inspect_job_id:inspected?.job.id,inspect_sha256:inspected?.file?.sha256,
+          read_job_id:read.job.id,read_sha256:read.file?.sha256,text:value})}>确认填写并核对</button>
+      </div>}
+    </fieldset>{uncertain&&<button type="button" onClick={p.onRefresh}>核对原作业</button>}</>}
+  </section>;
+}

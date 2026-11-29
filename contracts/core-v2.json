@@ -37,6 +37,7 @@
     "project":"registered root","parent":["task_id","attempt_id","spec_hash"],
     "example_parameters":{"action":"git.diff","path":"notes.txt"},
     "console":"/api/v2/jobs/{id}/console","input_payload":["invocation_id","text"],
+    "work_surface":{"entry":"independent computer scene, current task/attempt/spec, explicit tool.authorize then tool.run for each action","parameters":{"desktop.inspect":["work_surface=true","window_title"],"desktop.read":["work_surface=true","inspect_job_id","inspect_sha256","control_hwnd","control_id"],"desktop.set":["work_surface=true","inspect_job_id","inspect_sha256","read_job_id","read_sha256","text"]},"artifact":"surface-receipt.json","verified_set":["before","requested","after","verified"],"recovery":"look up original command and job; at most one write job for the inspected target per inspection"},
     "result":"/api/v2/jobs/{id}","lookup":"/api/v2/jobs?project_id={project_id}&tool_version=computer%2F1",
     "execution_identity":"local OS account","model_requests":0
   },
@@ -50,6 +51,7 @@
     "unknown_receipt":"/api/v1/receipt?id={command_id}"
   },
   "project_materials": {
+    "scene_member_input":{"schema":"scene-member-input/1","read":"/api/v2/projects/{project_id}/scene-member-input","query":["task_id","attempt_id","snapshot_hash","version"],"selection":"scene_load.preset.snapshot_hash plus one project material version (job, result or reply) from that attempt","returns":["method","artifact","bytes_verified","execution_authority"],"authority":"read-only; no inherited execution grants"},
     "versions":"/api/v2/projects/{project_id}/materials",
     "compare":"/api/v2/projects/{project_id}/compare?left={version_json}&right={version_json}",
     "archive_commands":["project.archive.preview","project.archive.export","project.archive.confirm","project.archive.reopen"],

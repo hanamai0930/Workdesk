@@ -72,6 +72,8 @@ func (a *App) projectMaterials(w http.ResponseWriter, r *http.Request, path stri
 	params := []any{project, project, project, project}
 	q := r.URL.Query()
 	switch parts[1] {
+	case "scene-member-input":
+		return a.sceneMemberInput(project, str(p[0]["root"]), q)
 	case "materials":
 		offset := 0
 		if q.Has("cursor") {

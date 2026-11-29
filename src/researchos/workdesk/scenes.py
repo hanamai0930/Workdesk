@@ -24,13 +24,18 @@ DEVELOPMENT_PROMPT = DEVELOPMENT_PROMPT_V1 + (
     '\n从用户选择的源码版本出发，保留已有改动。记录本轮差异、运行目录、依赖、实际命令、退出状态和代表输出。'
     '交付可复跑的代码及说明；涉及科研计算时引用选定资料、数据与方法，区分预期值和实测值。'
 )
+COMPUTER_PROMPT_V1 = '根据目标使用工作端已有工具操作电脑，逐步核对操作结果。'
+COMPUTER_PROMPT = COMPUTER_PROMPT_V1 + (
+    '\n对桌面文字修改，先让用户在原对话检查指定窗口，选择目标输入框并确认原值和新值。'
+    '根据该作业的实际回执说明前后值和读回结果。回执中断时查询原作业，保留仍待核实的状态。'
+)
 DEFAULTS={
  'research':('科研探索',RESEARCH_PROMPT,'交付可核对的结论、依据和仍未知的事项。'),
  'documents':('文档处理',DOCUMENT_PROMPT,'交付所需文档或总结，说明实际处理结果。'),
- 'computer':('电脑操控','根据目标使用工作端已有工具操作电脑，逐步核对操作结果。','说明完成的操作、产物位置和未完成事项。'),
+ 'computer':('电脑操控',COMPUTER_PROMPT,'说明完成的操作、产物位置和未完成事项。'),
  'development':('应用开发',DEVELOPMENT_PROMPT,'交付修改和最小验证结果，说明未验证事项。')}
 ORIGINAL_METHODS = {'documents': DOCUMENT_PROMPT_V1, 'research': RESEARCH_PROMPT_V1,
-                    'development': DEVELOPMENT_PROMPT_V1}
+                    'development': DEVELOPMENT_PROMPT_V1, 'computer': COMPUTER_PROMPT_V1}
 UNSET=object()
 
 

@@ -19,10 +19,15 @@ def execute(parameters, output_dir):
         raise ValueError('不支持此操作。')
     receipt, files = operate(parameters, root)
     out = root / 'surface-receipt.json'
-    out.write_text(json.dumps({'action':action, **receipt}, ensure_ascii=False, indent=2), encoding='utf-8')
-    artifacts = []
-    for path, mime in [(out, 'application/json'), *files]:
-        raw = path.read_bytes()
-        artifacts.append({'path':str(path), 'bytes':len(raw), 'sha256':hashlib.sha256(raw).hexdigest(), 'mime':mime})
+    try:
+        out.write_text(json.dumps({'action':action, **receipt}, ensure_ascii=False, indent=2), encoding='utf-8')
+        artifacts = []
+        for path, mime in [(out, 'application/json'), *files]:
+            raw = path.read_bytes()
+            artifacts.append({'path':str(path), 'bytes':len(raw), 'sha256':hashlib.sha256(raw).hexdigest(), 'mime':mime})
+    except Exception as error:
+        if action == 'desktop.set' and parameters.get('work_surface') is True:
+            raise OutcomeUnknown('已派发写入，但未能保存可核对的回执。') from error
+        raise
     return {'state':'COMPLETED','summary':receipt['summary'], 'artifacts':artifacts,
             'checks':[{'kind':'目标与回执','state':'PASSED','detail':receipt['summary'],'sha256':artifacts[0]['sha256']}]}

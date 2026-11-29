@@ -97,7 +97,7 @@ func (a *App) freezeComputerGrant(g *toolGrant, p map[string]any) error {
 		}
 	}
 	action := str(g.Parameters["action"])
-	if !slices.Contains(computerActions, action) {
+	if !slices.Contains(computerActions, action) && !(action == "desktop.read" && g.Parameters["work_surface"] == true) {
 		return errors.New("未知电脑工具动作")
 	}
 	for _, r := range append(append([]string{}, a.Profile.ProtectedRoots...), a.Profile.ProgramRoot, a.Profile.DataRoot) {
@@ -187,7 +187,14 @@ func checkScriptReplay(s *storage.Session, g toolGrant) error {
 }
 func (a *App) computerRequest(job *Job) (map[string]any, error) {
 	var g toolGrant
-	err := a.write(func(s *storage.Session) error { var e error; g, e = a.loadToolGrant(s, job.AuthorizationID); return e })
+	err := a.write(func(s *storage.Session) error {
+		var e error
+		g, e = a.loadToolGrant(s, job.AuthorizationID)
+		if e == nil && g.Parameters["work_surface"] == true {
+			g.Parameters, e = a.workSurfaceParameters(s, g)
+		}
+		return e
+	})
 	if err != nil {
 		return nil, err
 	}

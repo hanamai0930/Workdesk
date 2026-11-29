@@ -13,6 +13,7 @@ import type {TaskDetail,Job,Decision,Version,ToolRequest,Delivery} from './task-
 import {ComposerAdd,useTurnFiles} from './task-composer-files';
 import {WorkGoalButton} from './work-goal';
 import {WorkSources,SourcePreview,emptySources,sourceNote,type Source} from './work-sources';
+import {ComputerTurn,useComputerHistory} from './task-computer';
 import './task-chat.css';
 
 type Snapshot={id:string;task_id:string;attempt_id:string;title:string;revision:string;snapshot_hash:string;snapshot:{spec_hash?:string;manifest:Record<string,{sha256:string}>};
@@ -75,6 +76,9 @@ function summary(r:ToolRequest){
 }
 export function TaskChat(p:Props){
   const {detail,run,info}=p,{task,attempts}=detail,latest=attempts.at(-1)!;
+  const computer=task.spec.work_scene==='computer'&&task.spec.work_mode==='independent'&&task.spec.runtime_mode==='official'&&!task.spec.plan_only;
+  const computerStates=['RUNNING','WAITING_INPUT','WAITING_APPROVAL','COMPLETED'];
+  const computerHistory=useComputerHistory(task.project_id,task.id,computer,p.refreshKey);
   const [text,setText]=useState(''),[target,setTarget]=useState(''),[askTarget,setAskTarget]=useState(false);
   const [snapshots,setSnapshots]=useState<Snapshot[]>([]),[snapshotError,setSnapshotError]=useState('');
   const [reply,setReply]=useState<Record<string,string>>({});
@@ -211,6 +215,10 @@ export function TaskChat(p:Props){
         {user&&<Message name={nickname} user><Text value={user}/>{continuation?.turn_files?.map(f=><span key={f.file} className="wd-message-file"><FileText size={14}/>{fileName(f.file)}</span>)}</Message>}
         {!!research?.sources?.length&&<div className="wd-talk-sources" aria-label="本轮科研来源">{research.sources.map((s,i)=><button type="button" key={s.citation.source_id+s.citation.locator} onClick={()=>openSource(s)}>S{i+1} · {s.title} · {s.citation.locator}</button>)}</div>}
         {answer&&<Message name={author}><Answer value={answer} files={links}/></Message>}
+        {computer&&<ComputerTurn key={a.id+'-'+String(isLatest)} project={task.project_id} task={task.id} attempt={a.id} specHash={task.spec_hash}
+          entries={computerHistory.entries.filter(e=>e.job.attempt_id===a.id)} editable={isLatest&&computerStates.includes(task.state||'')&&computerStates.includes(a.state)&&!a.stop_requested} blocked={p.blocked||!computerHistory.ready}
+          onRefresh={computerHistory.refresh} act={p.act} command={p.command}/>}
+        {computer&&isLatest&&computerHistory.error&&<p role="alert">{computerHistory.error} <button onClick={computerHistory.refresh}>刷新电脑操作记录</button></p>}
         {versions.map((i,index)=>{
           const accepted=i.decision?.decision==='accept'||i.snapshot?.decision?.value==='accept';
           const returned=i.decision?.decision==='revise'||i.snapshot?.decision?.value==='return';

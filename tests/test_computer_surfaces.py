@@ -89,6 +89,27 @@ g.PumpMessages()
                 self.assertEqual(buffer.value,'button-received')
                 call('screenshot',target=target)
                 self.assertTrue((root/'window.png').read_bytes().startswith(b'\x89PNG'))
+                work = call('inspect', work_surface=True, window_title=title)
+                self.assertEqual([item['control_id'] for item in work['controls']], [7])
+                self.assertNotIn('button-received', json.dumps(work))
+                selection = dict(work_surface=True, target=work['target'], control_id=7, control_hwnd=edit['control_hwnd'],
+                                 inspect_job_id='inspect', inspect_sha256='i')
+                read = call('read', **selection)
+                self.assertEqual(read['value'], 'button-received')
+                action = {**selection, 'read_job_id':'read', 'read_sha256':'r', 'text':'校对😀'}
+                with self.assertRaisesRegex(ValueError, '原值已变化'):
+                    call('set', expected='stale', **action)
+                wrote = call('set', expected=read['value'], **action)
+                self.assertEqual((wrote['before'], wrote['requested'], wrote['after'], wrote['verified']),
+                                 ('button-received', '校对😀', '校对😀', True))
+                self.assertEqual(call('read', **selection)['value'], '校对😀')
+                send(edit['control_hwnd'], 0x00CF, 1, 0)  # EM_SETREADONLY
+                with self.assertRaises(ValueError):
+                    call('read', **selection)
+                send(edit['control_hwnd'], 0x00CF, 0, 0)
+                send(edit['control_hwnd'], 0x00CC, ord('*'), 0)  # EM_SETPASSWORDCHAR
+                with self.assertRaises(ValueError):
+                    call('read', **selection)
                 ui.PostMessage(target['hwnd'],0x0010,0,0)
         finally:
             child.terminate()

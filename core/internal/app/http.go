@@ -202,7 +202,7 @@ func (a *App) v2(w http.ResponseWriter, r *http.Request, path string) (any, erro
 		project := strings.TrimSuffix(strings.TrimPrefix(path, "/api/v2/projects/"), "/compare")
 		return a.compareProjectVersions(project, q)
 	}
-	if strings.HasPrefix(path, "/api/v2/projects/") && (strings.HasSuffix(path, "/materials") || strings.HasSuffix(path, "/export")) {
+	if strings.HasPrefix(path, "/api/v2/projects/") && (strings.HasSuffix(path, "/materials") || strings.HasSuffix(path, "/export") || strings.HasSuffix(path, "/scene-member-input")) {
 		return a.projectMaterials(w, r, path)
 	}
 	if path == "/api/v2/foundation-contract" {

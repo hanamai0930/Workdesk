@@ -31,18 +31,19 @@ class SceneCapabilities(LocalFlowCase):
                 else:
                     self.assertEqual(current, prior)
 
-    def test_research_and_code_methods_upgrade_from_document_batch(self):
+    def test_scene_methods_upgrade_from_document_batch(self):
         from researchos.workdesk.scenes import DEFAULTS, ORIGINAL_METHODS, Scenes
 
         with self.s.store.write() as db:
             self.s.collaboration.put(db, 'scene_initialized', {'id':'scene-initialized','documents_method':2})
-            for key in ('research', 'development'):
+            for key in ('research', 'development', 'computer'):
                 row = self.s.scenes.current(db, key)
-                row['prompt'] = ORIGINAL_METHODS[key] if key == 'research' else 'My code workflow'
+                row['prompt'] = 'My code workflow' if key == 'development' else ORIGINAL_METHODS[key]
                 self.s.collaboration.put(db, 'scene_preset', row)
         scenes = Scenes(self.s)
         with self.s.store.read() as db:
             self.assertEqual(scenes.freeze(db, 'research')['prompt'], DEFAULTS['research'][1])
+            self.assertEqual(scenes.freeze(db, 'computer')['prompt'], DEFAULTS['computer'][1])
             self.assertEqual(scenes.freeze(db, 'development')['prompt'], 'My code workflow')
 
     def skill(self):

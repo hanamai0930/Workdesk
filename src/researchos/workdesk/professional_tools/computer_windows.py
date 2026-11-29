@@ -98,6 +98,76 @@ def send(hwnd,msg,wp,lp):
     return result.value
 
 
+def work_edit(target, control):
+    ui, proc, _ = native()
+    hwnd = validated(target)
+    child = control['control_hwnd']
+    if (not ui.IsWindow(child) or not ui.IsWindowVisible(child) or not ui.IsWindowEnabled(child)
+            or ui.GetAncestor(child, 2) != hwnd or not ui.IsChild(hwnd, child)
+            or proc.GetWindowThreadProcessId(child)[1] != target['pid']
+            or ui.GetDlgCtrlID(child) != control['control_id'] or ui.GetClassName(child).lower() != 'edit'
+            or ui.GetWindowLong(child, -16) & (0x20 | 0x800)):
+        raise ValueError('指定编辑框已变化、只读或受保护。')
+    if send(child, 0x00D2, 0, 0):  # EM_GETPASSWORDCHAR also covers a runtime mask.
+        raise ValueError('密码编辑框不支持读取和写入。')
+    return child
+
+
+def read_edit(target, control):
+    child = work_edit(target, control)
+    length = send(child, 0x000E, 0, 0)  # WM_GETTEXTLENGTH counts UTF-16 units.
+    if length > 8192:
+        raise ValueError('编辑框原值超过单次核对上限。')
+    # The extra unit lets us detect growth between the length and text calls.
+    buf = ctypes.create_unicode_buffer(length + 2)
+    copied = send(child, 0x000D, len(buf), ctypes.addressof(buf))
+    value = buf.value
+    if copied != length or len(value.encode('utf-16-le')) != 2 * copied or len(value) > 4096:
+        raise ValueError('无法完整读取指定编辑框的当前值。')
+    work_edit(target, control)
+    return value
+
+
+def operate_work_edit(p, target, controls):
+    action = p['action']
+    editable = [item for item in controls if item['class_name'].lower() == 'edit']
+    receipt = {'work_surface': True, 'target': target}
+    if action == 'desktop.inspect':
+        return {**receipt, 'summary': '已按准确标题检查窗口和普通编辑框。', 'controls': editable}, []
+    if action not in ('desktop.read', 'desktop.set'):
+        raise ValueError('独立 Work 只支持读取或填写选定编辑框。')
+    matches = [item for item in editable if item['control_hwnd'] == p.get('control_hwnd')
+               and item['control_id'] == p.get('control_id')]
+    if len(matches) != 1:
+        raise ValueError('指定编辑框已不在原窗口中。')
+    control = matches[0]
+    receipt.update(control=control, inspect_job_id=p['inspect_job_id'], inspect_sha256=p['inspect_sha256'])
+    try:
+        before = read_edit(target, control)
+    except OutcomeUnknown as error:
+        raise ValueError('未能读取所选编辑框的当前值。') from error
+    if action == 'desktop.read':
+        return {**receipt, 'value': before, 'summary': '已读取所选编辑框的当前值。'}, []
+    text = p.get('text')
+    if not isinstance(text, str) or len(text) > 4096 or '\x00' in text:
+        raise ValueError('请输入最多 4096 字的普通文本。')
+    if before != p.get('expected'):
+        raise ValueError('编辑框原值已变化，需要重新检查并确认。')
+    child = work_edit(target, control)
+    data = ctypes.create_unicode_buffer(text)
+    try:
+        if not send(child, 0x000C, 0, ctypes.addressof(data)):
+            raise OutcomeUnknown('窗口未返回写入成功回执。')
+        after = read_edit(target, control)
+        if after != text:
+            raise OutcomeUnknown('编辑框写入后的回读与确认值不符。')
+    except Exception as error:
+        raise OutcomeUnknown('写入已派发，结果尚未核对。' + str(error)) from error
+    return {**receipt, 'read_job_id': p['read_job_id'], 'read_sha256': p['read_sha256'],
+            'before': before, 'requested': text, 'after': after, 'verified': True,
+            'summary': '已填写选定编辑框，回读值与确认值一致。'}, []
+
+
 def operate(p,root):
     ui,proc,_=native()
     act=p['action']
@@ -115,6 +185,8 @@ def operate(p,root):
     else:target=p.get('target')
     hwnd=validated(target)
     controls,sensitive=elements(hwnd)
+    if p.get('work_surface') is True:
+        return operate_work_edit(p, target, controls)
     if act=='desktop.inspect':
         return {'summary':'已检查准确窗口和可操作的标准控件。','target':target,'controls':controls},[]
     if act=='desktop.screenshot':

@@ -24,6 +24,7 @@ import (
 
 type runningJob struct{ cancel context.CancelFunc }
 type Job struct {
+	WorkSurface            bool             `json:"work_surface,omitempty"`
 	ScheduleID             string           `json:"schedule_id,omitempty"`
 	RoundID                string           `json:"round_id,omitempty"`
 	Action                 string           `json:"action,omitempty"`
@@ -474,6 +475,17 @@ func (a *App) runTool(ctx context.Context, cancel context.CancelFunc, job *Job) 
 	if logErr != nil {
 		job.State = "FAILED"
 		job.Error = "日志封存未通过：" + logErr.Error()
+	}
+	// A worker can disappear after WM_SETTEXT and before its verified receipt.
+	// A normal validation error from the worker happens before the write.
+	if job.WorkSurface && job.Action == "desktop.set" && owner != nil && job.State != "COMPLETED" {
+		var stopped struct {
+			State string `json:"state"`
+		}
+		if ctx.Err() != nil || json.Unmarshal(stdout.Bytes(), &stopped) != nil || stopped.State != "FAILED" {
+			job.State = "OUTCOME_UNKNOWN"
+			job.Error = "窗口写入结果尚未核对，请查看原命令和作业。" + job.Error
+		}
 	}
 	if owner != nil && !owner.ExitConfirmed() {
 		job.State = "ORPHANED_UNKNOWN"
