@@ -166,6 +166,7 @@ func New(p *instance.Profile, db *storage.Store, implementation, source string, 
 	}
 	go a.watchBridge()
 	go a.tick()
+	go a.autoBackups()
 	return a, nil
 }
 func (a *App) Shutdown() { a.stopOnce.Do(func() { close(a.Stop) }) }

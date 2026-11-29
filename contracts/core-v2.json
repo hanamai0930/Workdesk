@@ -3,7 +3,7 @@
   "control_protocol": 2,
   "single_task_delivery": {
     "status": "/api/v2/work-delivery?task_id={task_id}", "jobs": "/api/v2/jobs?task_id={task_id}",
-    "complete": {"kind":"work.complete","fields":["task_id","attempt_id","run_id","spec_hash","invocation_id","path","sha256","criteria","confirm"]},
+    "complete": {"kind":"work.complete","fields":["task_id","attempt_id","run_id","spec_hash","invocation_id","path","sha256","criteria","confirm"],"optional_additional_files":"up to 31 additional same-attempt invocation_id/path/sha256 references checked atomically; any returned member reopens completion"},
     "native_snapshot":{"complete":"result.task-complete","verify":"result.verify","decision":"result.decide","reference":["id","revision","snapshot_hash"]},
     "guidance": {"kind":"work.guidance","fields":["task_id","attempt_id","run_id","spec_hash","previous","note"],"effect":"editable until original turn continuation"},
     "continue": {"kind":"independent.send","parent":["task_id","attempt_id","owner"],"optional_model_selection":["connection_id","connection_revision","model"],"model_change":"same frozen provider, account, connection and revision; choose a model from its catalog; new official session with original goal, materials and recent conversation after confirmed completion","optional_access":"access mode supported by the current official work endpoint","optional_turn_files":["file","sha256"],"optional_sources":["feedback_command_id","feedback_snapshot","guidance_command_id"]}
@@ -17,6 +17,9 @@
   "professional_tool": {"command": "tool.run", "cancel": "tool.cancel", "tool": "material-summary/1", "model_requests": 0, "log_segment_bytes": 4194304, "log_read_default_bytes": 65536, "log_route": "/api/v2/jobs/{id}/log"},
   "task_document_request": {"tool":"workdesk_document","native_endpoint":"kimi or deepseek with verified per-task HTTP MCP","arguments":["parameters","input_files"],"requests":"/api/v2/document-requests?task_id={task_id}","review":"tool.authorize using request.authorization_id and exact parameters plus request_id","run":"tool.run using request.command_id and authorization_id","reject":"document.reject","receipt_lookup":"/api/v1/receipt?id={id}"},
   "document_tool": {
+    "office_object_edit":{"formats":["docx","pptx"],"picture":"office_object={kind:picture,index:N}, input_files=[template,replacement PNG/JPEG]","chart":"office_object={kind:chart,index:N,series:S,point:P,value:number}, input_files=[template]. Updates embedded workbook and chart cache.","indices":"1-based in document body or specified slide"},
+    "word_report":"Optional report_layout with header/footer text, toc/page_number booleans. Content supports heading lines, pipe table rows and inline-linear Office Math lines.",
+    "spreadsheet_chart":"New XLSX can include chart={kind:line or bar,range:A1:B4,title:...} with first column categories and heading row.",
     "pptx_preview":{"source_sha256":"digest of the editable PPTX in the same job","preview_page":"1-based slide number on PNG artifacts"},
     "pptx_template_edit":{"slide":"positive integer, 1-based in presentation order","replace":{"from":"existing text","to":"replacement text"},"task_request_scope":"slide required for targeted edits, or scope=presentation for an explicit whole-deck replacement","example":{"action":"edit","format":"pptx","name":"report.pptx","slide":3,"replace":{"from":"Draft","to":"Reviewed"}}},
     "version": "document/1", "catalog": "/api/v2/tools", "contexts": "/api/v2/tool-contexts?project_id={project_id}",
@@ -32,7 +35,7 @@
     "artifact":"/api/v2/jobs/{id}/artifact?path={path}&download=1","model_requests":0
   },
   "computer_tool": {
-    "version":"computer/1","discovery":"/api/v2/tools","actions":"tools[].actions",
+    "version":"computer/1","discovery":"/api/v2/tools","actions":"tools[].actions","editor":"file.editor opens a version-checked project file in VS Code","dynamic_page":"browser.dynamic-click runs inline scripts in the selected document, activates one named button and reads the named result; no external subresources or form submission",
     "authorize":"tool.authorize","run":"tool.run","cancel":"tool.cancel","input":"tool.input",
     "project":"registered root","parent":["task_id","attempt_id","spec_hash"],
     "example_parameters":{"action":"git.diff","path":"notes.txt"},
@@ -81,7 +84,7 @@
   "code_workflow":{
     "source_preview":"/api/v1/result-preview with result id, snapshot hash, file and optional baseline_file from the frozen task inputs",
     "comparison":"selected input bytes and source digest; a unique same-name input can be matched across directories",
-    "reproduction":{"tool_version":"computer/1","action":"terminal.run","parameters":["path","args","source_sha256","result_id","snapshot_hash"],"args":[],"requires":"human confirmation and an eligible current Python result in a registered project","evidence":"actual job, input version, interpreter, project directory, exit code and console"}
+    "reproduction":{"tool_version":"computer/1","action":"terminal.run","parameters":["path","args","source_sha256","result_id","snapshot_hash"],"args":[],"requires":"human confirmation and an eligible current Python or CommonJS (.cjs) result in a registered project","evidence":"actual job, input version, interpreter, project directory, exit code and console"}
   },
   "knowledge":{
     "scope":"/api/v1/knowledge/scope","scope_command":"knowledge.scope-save","index_command":"knowledge.reindex",
@@ -92,6 +95,11 @@
     "list":"/api/v2/memories?scope={scope}&project_id={project_id}","handoffs":"/api/v2/project-handoffs?scope=project&project_id={project_id}",
     "personal_scope":"personal without project_id","project_scope":"project with project_id",
     "commands":["memory.save","memory.archive","memory.delete","memory.merge","project.handoff-create"]
+  },
+  "backup_and_recovery": {
+    "schedule":"/api/v2/backup-plan","configure":"maintenance.backup-plan","configure_payload":["enabled","days","revision"],
+    "interval_days":[1,7],"missed_rounds":"coalesce","action":"backup.create","restore":"backup.restore","activate":"backup.activate",
+    "diagnostics":"/api/v2/diagnostic-summary","portable_preferences":"workdesk-preferences/1"
   },
   "scheduling": {
     "list":"/api/v2/tool-schedules?project_id={project_id}",
@@ -112,7 +120,7 @@
     "list":"/api/v2/notifications?project_id={project_id}","detail":"/api/v2/notifications?id={id}",
     "create":"notice.create","transition":"notice.state","open_round":"#planning/round/{round_id}?project_id={project_id}"
   },
-  "chat_work_handoff": {"command":"chat.work-draft","payload":["chat_id","revision","project_id","goal","message_ids","attachment_ids","confirm"],"optional":["include_link","include_prompt","pasted","local_files"],"receipt":["draft_id","selection_id","chat_source"],"dispatch":false},
+  "chat_work_handoff": {"command":"chat.work-draft","payload":["chat_id","revision","project_id","goal","message_ids","attachment_ids","confirm"],"optional":["include_link","include_prompt","pasted","local_files"],"receipt":["draft_id","selection_id","chat_source","work_type"],"dispatch":false},
   "work_goal":{"command":"planning.goal-save","optional_existing_task":{"source_task":["task_id","attempt_id","spec_hash"]},"optional_draft_materials":["files","selection_ref"],"initial_state":"PAUSED","review":"planning.goal-review"},
   "ownership": {"lock": "backend.lock", "byte_offset": 0, "byte_length": 1, "writer": "go-core", "stale_epoch_rejected": true}
 }

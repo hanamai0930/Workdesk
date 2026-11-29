@@ -68,13 +68,16 @@ def convert(source: Path, outdir: Path, extension: str) -> Path:
     if not (extension == 'pdf' and suffix in {'.docx', '.pptx', '.xlsx'} or extension == 'xlsx' and suffix == '.xlsx'):
         raise ValueError('不支持这组 Office 转换格式。')
     program = office_executable()
-    check_render_input(source)
     outdir.mkdir(parents=True, exist_ok=True)
     target = outdir / (source.stem + '.' + extension)
     if target.exists():
         raise FileExistsError('目标版本已存在。')
     with tempfile.TemporaryDirectory(prefix='workdesk-office-') as temporary:
         root = Path(temporary)
+        if suffix in ('.docx','.pptx'):
+            from .document_objects import chart_preview_source
+            source=chart_preview_source(source,root)
+        check_render_input(source)
         user = root / 'profile/user'
         user.mkdir(parents=True)
         (user / 'registrymodifications.xcu').write_text(

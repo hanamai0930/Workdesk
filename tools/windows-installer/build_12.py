@@ -24,10 +24,19 @@ def digest(path):
         return file_digest(stream, "sha256").hexdigest()
 
 
-def notices(old, modcache, go, destination):
-    if digest(old / "ui/pnpm-lock.yaml") != digest(REPO / "workdesk-ui/pnpm-lock.yaml"):
-        raise ValueError("Refresh frontend license inventory for the new lock.")
-    previous = old / "stage/第三方许可与源码"
+def notices(previous, frontend_lock, modcache, go, destination):
+    lock = REPO / "workdesk-ui/pnpm-lock.yaml"
+    if digest(frontend_lock) != digest(lock):
+        # Stage 7 imports the same JSZip release previously shipped through PptxGenJS.
+        # Keep the graph and every other direct selection pinned to the audited input.
+        import yaml
+        old = yaml.safe_load(frontend_lock.read_bytes())
+        current = yaml.safe_load(lock.read_bytes())
+        direct = current["importers"]["."]["dependencies"]
+        notice = previous / "前端许可/jszip@3.10.2"
+        if (direct.pop("jszip", None) != {"specifier": "3.10.2", "version": "3.10.2"}
+                or current != old or not notice.is_dir() or not any(notice.iterdir())):
+            raise ValueError("Refresh frontend license inventory for the new lock.")
     for name in ("前端许可", "Poppler"):
         shutil.copytree(previous / name, destination / name)
     basics = destination / "基础组件许可"
@@ -51,13 +60,13 @@ def notices(old, modcache, go, destination):
             shutil.copy2(f, target / f.name)
 
 
-def checked_program(path):
+def checked_program(path, version=VERSION):
     for rel in ("Workdesk.exe", "release.json", "tools/release_upgrade.py", "tools/partner_command.py",
                 "runtime/python/python.exe", "runtime/python/pythonw.exe", "workdesk-ui/dist/index.html"):
         if not (path / rel).is_file():
             raise ValueError("Missing program input: " + rel)
     marker = json.loads((path / "release.json").read_text(encoding="utf-8-sig"))
-    if marker.get("version") != VERSION:
+    if marker.get("version") != version:
         raise ValueError("Wrong program version")
     for f in path.rglob("*"):
         if f.is_symlink() or f.is_junction():
@@ -75,10 +84,11 @@ def build(args):
     if digest(compiler) != COMPILER_HASH or digest(deps / WEBVIEW) != WEBVIEW_HASH:
         raise ValueError("Compiler or offline WebView2 bootstrap differs from verified inputs.")
     program, selector = root / "program", root / "selector/Workdesk-Partners.exe"
-    checked_program(program)
+    checked_program(program, args.version)
     catalog = json.loads((root / "partners/catalog.json").read_text(encoding="utf-8-sig"))
     if len(catalog["partners"]) != 8 or any(not p["file"].endswith(".wdpa") for p in catalog["partners"]):
         raise ValueError("Eight current .wdpa partners required.")
+    filename = f"Workdesk-Setup-{args.version}-x64.exe"
     tmpdir = root / "setup-build"
     tmpdir.mkdir(exist_ok=True)
     # Publish only a successfully compiled EXE; the previous candidate stays usable during a build.
@@ -87,17 +97,19 @@ def build(args):
         license_dir, tools_dir = temp / "notices", temp / "tools"
         license_dir.mkdir()
         tools_dir.mkdir()
-        notices(args.previous_inputs.resolve(), args.go_cache.resolve(), args.go_home.resolve(), license_dir)
+        licenses = args.license_inputs or args.previous_inputs / "stage/第三方许可与源码"
+        frontend_lock = args.frontend_lock or args.previous_inputs / "ui/pnpm-lock.yaml"
+        notices(licenses.resolve(), frontend_lock.resolve(), args.go_cache.resolve(), args.go_home.resolve(), license_dir)
         shutil.copy2(selector, tools_dir / selector.name)
-        defs = {"ProgramRoot": program, "ToolsRoot": tools_dir, "NoticesRoot": license_dir,
+        defs = {"DisplayVersion": args.version, "FileVersion": args.file_version, "ProgramRoot": program, "ToolsRoot": tools_dir, "NoticesRoot": license_dir,
                 "OutputRoot": temp, "DependencyRoot": deps}
         command = [str(compiler), *[f"/D{k}={v}" for k, v in defs.items()], str(REPO / "tools/windows-installer/Workdesk12.iss")]
         log = root / "iscc.log"
         with log.open("wb") as stream:
             subprocess.run(command, stdout=stream, stderr=subprocess.STDOUT, check=True)
-        artifact = root / NAME
-        (temp / NAME).replace(artifact)
-    record = {"version": VERSION, "name": NAME, "sha256": digest(artifact), "bytes": artifact.stat().st_size,
+        artifact = root / filename
+        (temp / filename).replace(artifact)
+    record = {"version": args.version, "name": filename, "sha256": digest(artifact), "bytes": artifact.stat().st_size,
               "selector_sha256": digest(selector), "catalog_sha256": digest(root / "partners/catalog.json"),
               "webview_sha256": WEBVIEW_HASH, "compiler_sha256": COMPILER_HASH}
     (root / "setup-build.json").write_text(json.dumps(record, indent=2) + "\n", encoding="utf-8")
@@ -106,6 +118,14 @@ def build(args):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    for key in ("root", "dependency-root", "previous-inputs", "go-cache", "go-home"):
+    for key in ("root", "dependency-root", "go-cache", "go-home"):
         parser.add_argument("--" + key, required=True, type=Path)
-    build(parser.parse_args())
+    parser.add_argument("--previous-inputs", type=Path)
+    parser.add_argument("--license-inputs", type=Path)
+    parser.add_argument("--frontend-lock", type=Path)
+    parser.add_argument("--version", default=VERSION)
+    parser.add_argument("--file-version", default="1.2.1.0")
+    args = parser.parse_args()
+    if not args.previous_inputs and not (args.license_inputs and args.frontend_lock):
+        parser.error("supply --license-inputs and --frontend-lock or --previous-inputs")
+    build(args)

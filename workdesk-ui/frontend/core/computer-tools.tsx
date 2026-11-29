@@ -15,7 +15,7 @@ const site:Input[]=[{key:'origin',name:'授权站点',placeholder:'https://examp
 const element:Input={key:'element_id',name:'页面元素 ID'};
 const actions:Record<string,Action>={
   'file.list':{name:'列出目录',fields:[{...pathField,name:'项目内目录',optional:true}]},
-  'file.read':{name:'查看文件',fields:[pathField]},
+  'file.read':{name:'查看文件',fields:[pathField]},'file.editor':{name:'用 VS Code 打开文件',fields:[pathField]},
   'file.edit':{name:'新建或替换文件内容',fields:[pathField,{key:'content',name:'新内容',multi:true}]},
   'file.copy':{name:'复制到新文件',fields:[pathField,destField]},'file.move':{name:'移到新位置',fields:[pathField,destField]},
   'git.status':{name:'Git 工作区状态',fields:[]},'git.history':{name:'查看提交历史',fields:[]},
@@ -25,9 +25,10 @@ const actions:Record<string,Action>={
   'git.restore':{name:'从 Git 恢复指定文件',fields:[pathField]},'git.branch':{name:'建立分支',fields:[branchField]},
   'git.worktree':{name:'建立工作副本',fields:[destField,branchField]},
   'env.inspect':{name:'查看开发环境',fields:[]},'env.prepare':{name:'准备项目 Python 环境',fields:[]},
-  'terminal.run':{name:'运行项目 Python 脚本',fields:[{...pathField,name:'项目内脚本'},{key:'args',name:'脚本参数，每行一个',type:'lines',multi:true,optional:true},{key:'stdin',name:'初始输入',multi:true,optional:true}]},
+  'terminal.run':{name:'运行项目脚本（Python 或 Node.js .cjs）',fields:[{...pathField,name:'项目内脚本'},{key:'args',name:'脚本参数，每行一个',type:'lines',multi:true,optional:true},{key:'stdin',name:'初始输入',multi:true,optional:true}]},
   'browser.read':{name:'读取网页',fields:site},'browser.download':{name:'下载同站资源',fields:site},
   'browser.click':{name:'操作网页元素',fields:[...site,element,{key:'destination_url',name:'预期链接地址',optional:true}]},
+  'browser.dynamic-click':{name:'操作动态页按钮并核对结果（页内脚本）',fields:[...site,element,{key:'output_id',name:'回读结果的元素 ID'}]},
   'browser.fill':{name:'填写网页元素',fields:[...site,element,{key:'text',name:'填写内容'}]},
   'desktop.inspect':{name:'查看指定窗口与控件',fields:[{key:'window_title',name:'窗口完整标题'}]},
   'desktop.set':{name:'填写窗口控件',fields:[{key:'text',name:'填写内容'}]},

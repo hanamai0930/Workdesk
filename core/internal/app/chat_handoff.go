@@ -209,6 +209,13 @@ func saveChatCopies(root, id string, list []chatCopy) ([]map[string]any, []strin
 }
 func (a *App) chatHandoff(s *storage.Session, id string, p map[string]any) (map[string]any, error) {
 	project := str(p["project_id"])
+	mode := "independent"
+	if raw, ok := p["work_type"]; ok {
+		mode = str(raw)
+		if mode != "independent" && mode != "cooperative" {
+			return nil, errors.New("请选择独立或合作 Work")
+		}
+	}
 	goal := strings.TrimSpace(str(p["goal"]))
 	if p["confirm"] != true || goal == "" || len([]rune(goal)) > 12000 {
 		return nil, errors.New("请输入工作目标并确认所选材料")
@@ -262,9 +269,9 @@ func (a *App) chatHandoff(s *storage.Session, id string, p map[string]any) (map[
 	}
 	draftID := "chat-work-" + id
 	form := map[string]any{"fileSelection": map[string]any{"id": selectionID, "revision": id, "files": names}, "chatSource": source}
-	draft := map[string]any{"id": draftID, "revision": 1, "created": now(), "updated": now(), "value": map[string]any{"mode": "work", "type": "independent", "title": "来自 Chat · " + str(chat["title"]), "project": project, "input": goal, "files": strings.Join(texts, "\n"), "attachments": att, "formDraft": form}}
+	draft := map[string]any{"id": draftID, "revision": 1, "created": now(), "updated": now(), "value": map[string]any{"mode": "work", "type": mode, "title": "来自 Chat · " + str(chat["title"]), "project": project, "input": goal, "files": strings.Join(texts, "\n"), "attachments": att, "formDraft": form}}
 	if e = putMemoryObject(s, "ui_draft", draftID, draft); e != nil {
 		return nil, e
 	}
-	return map[string]any{"draft_id": draftID, "selection_id": selectionID, "chat_source": source, "no_dispatch": true}, nil
+	return map[string]any{"draft_id": draftID, "selection_id": selectionID, "work_type": mode, "chat_source": source, "no_dispatch": true}, nil
 }

@@ -61,6 +61,19 @@ class ComputerWorkerTests(unittest.TestCase):
         self.run_action("git.commit", path=path.name, message="accepted", version=self.version(path), repository=expected)
         self.assertIn(b"accepted", git("log", "-1", "--oneline"))
 
+    @unittest.skipUnless(shutil.which("node"), "Node.js unavailable")
+    def test_commonjs_verified_entry_dependency_and_args(self):
+        script = self.project / "square.cjs"
+        script.write_text("console.log(require('./fn.cjs')(Number(process.argv[2])))")
+        (self.project / "fn.cjs").write_text("module.exports=n=>n*n")
+        version = self.version(script)
+        result = self.run_action("terminal.run", version=version, path=script.name, args=["6"])
+        self.assertEqual(result["state"], "COMPLETED")
+        self.assertEqual((self.base / "1" / "console.txt").read_text().strip(), "36")
+        script.write_text("process.exit(1)")
+        with self.assertRaisesRegex(ValueError, "版本"):
+            self.run_action("terminal.run", version=version, path=script.name)
+
     def test_project_terminal_stream_and_input(self):
         script = self.project / "local.py"
         script.write_text("import sys\nprint('ready', flush=True)\nprint(input(), file=sys.stderr)\n", encoding="utf8")

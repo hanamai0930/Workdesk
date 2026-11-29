@@ -21,7 +21,13 @@ func TestDeliveryDecisionsAndGuidanceStayOnOriginalAttempt(t *testing.T) {
 	if err := os.WriteFile(f.Path, nil, 0600); err != nil {
 		t.Fatal(err)
 	}
-	job.Artifacts = []Artifact{f}
+	second := f
+	second.Path = filepath.Join(job.OutputDir, "other.md")
+	second.RelativePath = "results/" + job.ID + "/other.md"
+	if err := os.WriteFile(second.Path, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	job.Artifacts = []Artifact{f, second}
 	raw, _ := json.Marshal(job)
 	if err := a.write(func(s *storage.Session) error {
 		for _, sql := range []string{
@@ -61,7 +67,12 @@ func TestDeliveryDecisionsAndGuidanceStayOnOriginalAttempt(t *testing.T) {
 	cmd("work.guidance", true)
 	p["note"] = "stale"
 	cmd("work.guidance", false)
+	p["additional_files"] = []any{map[string]any{"invocation_id": job.ID, "path": second.Path, "sha256": "stale"}}
+	cmd("work.complete", false)
+	p["additional_files"] = []any{map[string]any{"invocation_id": job.ID, "path": second.Path, "sha256": second.SHA256}}
 	cmd("work.complete", true)
+	p["path"] = second.Path
+	delete(p, "additional_files")
 	check("COMPLETED")
 	p["decision"] = "revise"
 	cmd("tool.decide", true)

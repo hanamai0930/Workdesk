@@ -91,7 +91,31 @@ class Persistence:
         'backup.activate':self.activate,'project.relocate.prepare':self.relocate_prepare,
         'project.relocate.commit':self.relocate_commit}
 
+    @staticmethod
+    def coordination_idle(db):
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='core_meta'").fetchone():
+            return
+        row = db.execute("""SELECT 1 FROM core_meta m, json_each(m.value,'$.nodes') n
+            WHERE m.key LIKE 'coordination/1/%' AND
+            json_extract(n.value,'$.state') IN ('DISPATCHING','RUNNING','UNKNOWN','STOP_REQUESTED','RECONCILE') LIMIT 1""").fetchone()
+        if row:
+            raise ValueError('项目成员仍在途或结果待核对，请先回到原项目核对，再备份或恢复。')
+
+    @classmethod
+    def pause_restored_coordination(cls,db):
+        cls.coordination_idle(db)
+        if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='core_meta'").fetchone():
+            return
+        for key, raw in db.execute("SELECT key,value FROM core_meta WHERE key LIKE 'coordination/1/%' AND json_extract(value,'$.state')='ACTIVE'").fetchall():
+            plan=json.loads(raw)
+            plan.update(state='PAUSED', revision=plan['revision']+1, updated=time.time())
+            plan['decisions']=[*(plan.get('decisions') or []), {'kind':'restore.pause','reason':'已暂存恢复，核对项目、成员与预算后可继续。'}]
+            revision_key='coordination_history/1/'+plan['project_id']+'/'+format(plan['revision'],'012d')
+            db.execute('INSERT INTO core_meta VALUES(?,?)',(revision_key,canonical(plan)))
+            db.execute('UPDATE core_meta SET value=? WHERE key=?',(canonical(plan),key))
+
     def idle(self,db):
+        self.coordination_idle(db)
         if self.s.account_setup.active():raise ValueError('账号登录仍在等待，请先完成或取消后再备份或恢复。')
         resources=getattr(self.s,'resources',None)
         if resources and resources.active():raise ValueError('额度查询仍在途，请等待结束再切换凭据、备份或恢复。')
@@ -327,6 +351,7 @@ class Persistence:
             self.c.put(connection,'backup',{'id':package['id'],'root':str(root),'manifest_hash':package['manifest_hash'],'created':package['created'],'state':'READY'})
             from .library_assets import rebind_catalog
             rebind_catalog(connection,target)
+            self.pause_restored_coordination(connection)
             connection.execute("""UPDATE collaboration SET data=json_set(data,'$.state','PAUSED',
                 '$.reason','从备份恢复，请核对范围后手动继续。','$.revision',json_extract(data,'$.revision')+1)
                 WHERE kind='tool_schedule' AND json_extract(data,'$.state')='ACTIVE'""")
@@ -399,6 +424,11 @@ class Persistence:
         result={'restore_id':restore['id'],'state':'ACTIVATED','new_data':str(target),'retire_service':True,
                 'budget_not_reset':True,'grants_revoked':True,'no_model_dispatch':True}
         with restored.write() as connection:
+            if connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='core_meta'").fetchone() and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='core_meta'").fetchone():
+                # Retain the latest observed use and limits when the active ledger
+                # has advanced since this snapshot. Source records stay in its library.
+                for key,value in db.execute("SELECT key,value FROM core_meta WHERE key LIKE 'dispatch_budget/1/%' OR key LIKE 'project_budget/1/%'"):
+                    connection.execute('INSERT OR REPLACE INTO core_meta VALUES(?,?)',(key,value))
             # Bind surviving task identities before computing chain debt. Raw
             # attempts already present in the snapshot must count exactly once.
             for chain in self.c.all(db,'chain'):

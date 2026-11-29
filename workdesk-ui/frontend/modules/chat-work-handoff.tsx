@@ -33,7 +33,7 @@ export function ChatWorkHandoff({source,handle}:{source:HandoffChat;handle?:Ref<
         return {name:file.name,data};
       }));
       const project=f.get('project')||(await coreClient.command('project.scratch',{},undefined,owner)).receipt.project_id;
-      const r=await coreClient.command('chat.work-draft',{chat_id:snapshot.id,revision:snapshot.revision,project_id:project,goal:f.get('goal'),message_ids:f.getAll('message'),attachment_ids:f.getAll('attachment'),include_prompt:f.has('prompt'),include_link:f.has('link'),pasted:f.get('pasted')||'',local_files,confirm:true},undefined,owner);
+      const r=await coreClient.command('chat.work-draft',{chat_id:snapshot.id,revision:snapshot.revision,project_id:project,work_type:f.get('work_type'),goal:f.get('goal'),message_ids:f.getAll('message'),attachment_ids:f.getAll('attachment'),include_prompt:f.has('prompt'),include_link:f.has('link'),pasted:f.get('pasted')||'',local_files,confirm:true},undefined,owner);
       if(dialog.current?.open){dialog.current.close();location.hash='#work/draft/'+encodeURIComponent(r.receipt.draft_id);}
     }catch(e){setError(String(e));setPending(coreClient.uncertainCommands(owner).find(c=>['chat.work-draft','project.scratch'].includes(c.kind))?.id||'');}
     finally{lock.current=false;setBusy(false);}
@@ -43,6 +43,7 @@ export function ChatWorkHandoff({source,handle}:{source:HandoffChat;handle?:Ref<
     <dialog ref={dialog} aria-label="选材并创建工作草稿" className="wd-stage4-dialog"><h2>选材并创建工作草稿</h2>
     {snapshot&&ready&&<form key={snapshot.id+':'+snapshot.revision+':'+selected?.id} onSubmit={e=>{e.preventDefault();void save(e.currentTarget);}}>
     <label>工作目标<textarea name="goal" required maxLength={12000} defaultValue={(selected?.role==='human'?selected.content:snapshot.route==='web'?snapshot.prompt:'')?.slice(0,12000)} placeholder="希望用这份材料做什么？"/></label>
+    <label>接手方式<select name="work_type" defaultValue="independent"><option value="independent">独立 Work</option><option value="cooperative">合作 Work</option></select></label>
     <details><summary>项目与材料{selected?' · 已选一条消息':''}</summary>
     <label>目标项目<select name="project" defaultValue={snapshot.list_project||''}><option value="">项目外工作目录</option>{projects.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
     <fieldset><legend>带入工作任务的材料</legend>

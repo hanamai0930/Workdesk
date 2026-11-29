@@ -1,4 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
+import {SceneSharing} from './scene-sharing';
+import {KitEditor} from './workspace-kit';
 import { Button } from '../components/ui/button';
 import { Card } from '../components/ui/card';
 import { NativeSelect } from '../components/ui/native-select';
@@ -145,6 +147,8 @@ export function SettingsExtensions() {
         </div>
       </Card>
     </section>
+    {catalog&&<SceneSharing catalog={catalog} refresh={()=>setRefresh(n=>n+1)}/>}
+    {document.documentElement.dataset.workdeskChannel&&<KitEditor/>}
   </>;
 }
 

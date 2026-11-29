@@ -9,7 +9,7 @@ import subprocess
 from . import workspace
 
 
-CODE_SUFFIXES = frozenset(".py .r .js .jsx .ts .tsx .go .rs .java .cpp .c .cs .jl .sh .ps1 .sql .ipynb".split())
+CODE_SUFFIXES = frozenset(".py .r .cjs .js .jsx .ts .tsx .go .rs .java .cpp .c .cs .jl .sh .ps1 .sql .ipynb".split())
 
 
 def text_lines(content):
@@ -133,9 +133,9 @@ def terminal_runs(db, row, name, version, data_root):
         if receipt.get('path') != name or receipt.get('action') != 'terminal.run':
             continue
         entry = dict(source='computer/1', command=subprocess.list2cmdline(
-            [receipt['python'], name, *receipt['args']]), state='COMPLETED', call_id=job['id'],
+            [receipt.get('python') or receipt['node'], name, *receipt['args']]), state='COMPLETED', call_id=job['id'],
             sha256=version, cwd=receipt['project_root'], exit_code=receipt['exit_code'],
-            python_version=receipt.get('python_version', ''), output=evidence['console.txt'][:8000].decode('utf8', 'replace'))
+            python_version=receipt.get('python_version', ''), node_version=receipt.get('node_version', ''), output=evidence['console.txt'][:8000].decode('utf8', 'replace'))
         if 'executed_argv' in receipt:
             entry['executed_argv'] = receipt['executed_argv']
         result.append(entry)

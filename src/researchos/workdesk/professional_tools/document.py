@@ -93,7 +93,19 @@ def execute(request):
     if (not isinstance(name,str) or len(name)>140 or re.search(r'[<>:"/\\|?*\x00-\x1f]',name)
         or Path(name).suffix.lower()!='.'+fmt or name.startswith('.') or PureWindowsPath(name).is_reserved()):
         raise ValueError('请指定与文档格式一致的普通文件名。')
-    inputs=inspect_inputs(root,request.get('input_files') or [],fmt)
+    names=request.get('input_files') or []
+    object_edit=p.get('office_object')
+    asset=None
+    if object_edit is not None:
+        if not isinstance(object_edit,dict) or fmt not in {'docx','pptx'} or p['action']!='edit':
+            raise ValueError('对象修改需要指定 Word 或 PowerPoint 模板。')
+        if object_edit.get('kind')=='picture':
+            if len(names)!=2:raise ValueError('请依次选择模板和替换插图。')
+            asset=(root/names[1]).resolve(strict=True)
+            if not asset.is_relative_to(root) or not asset.is_file() or asset.suffix.lower() not in ('.png','.jpg','.jpeg') or asset.stat().st_size>16*1024*1024:
+                raise ValueError('插图应为项目内 16 MiB 以内的 PNG 或 JPEG 文件。')
+            names=names[:1]
+    inputs=inspect_inputs(root,names,fmt)
     if p['action']=='create' and inputs or p['action']=='edit' and not inputs:
         raise ValueError('创建使用空模板，修改须指定输入版本。')
     if len(inputs)>1 and fmt!='pdf':
@@ -110,7 +122,7 @@ def execute(request):
     elif fmt=='csv':
         checks,extra=csv_file(path,template,p),[]
     elif fmt in ('pptx','docx'):
-        checks,extra=office(path,template,p)
+        checks,extra=office(path,template,p,asset)
     elif fmt=='pdf':
         checks,extra=pdf_file(path,inputs,p)
     else:
@@ -120,9 +132,9 @@ def execute(request):
         raw=item.read_bytes()
         artifact={'path':str(item),'bytes':len(raw),'sha256':sha256(raw).hexdigest(),
                   'mime':MIME.get(item.suffix.lower()[1:],mimetypes.guess_type(item.name)[0] or 'application/octet-stream')}
-        if fmt=='pptx' and item!=path:
+        if fmt in {'pptx','docx','md','html','tex'} and item!=path:
             artifact['source_sha256']=artifacts[0]['sha256']
-            if item.suffix.lower()=='.png':
+            if fmt=='pptx' and item.suffix.lower()=='.png':
                 artifact['preview_page']=int(item.stem.removeprefix('page-'))
         artifacts.append(artifact)
     details=[{'kind':k,'state':s,'detail':v,'sha256':artifacts[0]['sha256']} for k,s,v in checks]

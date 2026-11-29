@@ -44,6 +44,11 @@ function resultFiles(output:Output,round:number,request?:ToolRequest):ResultFile
   if(output.file && output.job){
     const f=output.file, job=output.job;
     const result=jobFile(job,f,round);
+    if(/\.(docx|md|html|tex)$/i.test(result.name)){
+      const type=/\.(docx|tex)$/i.test(result.name)?'application/pdf':'text/html';
+      const rendered=job.artifacts.find(a=>a.source_sha256===f.sha256&&a.mime===type);
+      if(rendered)result.rendered=jobFile(job,rendered,round);
+    }
     if(/\.pptx$/i.test(result.name)){
       result.pages=job.artifacts.filter(a=>a.source_sha256===f.sha256 && a.mime==='image/png' &&
         typeof a.preview_page==='number' && Number.isSafeInteger(a.preview_page) && a.preview_page>0)
@@ -67,13 +72,16 @@ function summary(r:ToolRequest){
   const p=r.parameters;
   const name=typeof p.name==='string'?fileName(p.name):'文档';
   const cells=p.cells&&typeof p.cells==='object'?Object.entries(p.cells):[];
+  const officeObject=p.office_object as {kind?:string;index?:number;series?:number;point?:number;value?:number}|undefined;
   const pptEdit = p.format==='pptx' && p.action==='edit';
   const replacement = p.replace && typeof p.replace==='object' ? p.replace as {from?:unknown;to?:unknown} : null;
   return <><p>请求使用文档工具{p.action==='edit'?'修改':'生成'} {name}。</p>
     {pptEdit && <p>{typeof p.slide==='number'?'第 '+p.slide+' 页':'整份演示文稿（含备注）'}{replacement && typeof replacement.from==='string' && typeof replacement.to==='string' && <>：将“{replacement.from}”替换为“{replacement.to}”</>}。</p>}{r.input_files.length>0&&<p>使用材料：{r.input_files.map(v=>typeof v==='string'?fileName(v):typeof v==='object'&&v&&'kind' in v&&v.kind==='job'?'所选成果版本':'所选材料').join('、')}</p>}
+    {officeObject&&<p>{officeObject.kind==='picture'?'替换插图 '+officeObject.index:'修改图表 '+officeObject.index+' · 系列 '+officeObject.series+' 的第 '+officeObject.point+' 个值为 '+officeObject.value}</p>}
     {cells.length>0&&<p>{cells.slice(0,6).map(([cell,value])=>cell+' = '+String(value)).join('，')}{cells.length>6?' 等 '+cells.length+' 处':''}</p>}
     <details><summary>本次操作内容</summary><pre>{JSON.stringify(r.parameters,null,2)}</pre></details></>;
 }
+type TurnMethod={id:string;revision:string;name:string;prompt:string;output:string;enabled:boolean};
 export function TaskChat(p:Props){
   const {detail,run,info}=p,{task,attempts}=detail,latest=attempts.at(-1)!;
   const computer=task.spec.work_scene==='computer'&&task.spec.work_mode==='independent'&&task.spec.runtime_mode==='official'&&!task.spec.plan_only;
@@ -84,6 +92,12 @@ export function TaskChat(p:Props){
   const [reply,setReply]=useState<Record<string,string>>({});
   const [nextConnection,setNextConnection]=useState<TurnConnection|null>(null);
   const [nextAccess,setNextAccess]=useState('');
+  const [methodOptions,setMethodOptions]=useState<TurnMethod[]|null>(null);
+  const [methodIds,setMethodIds]=useState<string[]>([]);
+  async function loadMethods(){
+    const catalog=await core.request<{presets:TurnMethod[]}>('v1/scenes');
+    return catalog.presets.filter(m=>m.enabled);
+  }
   const attachments=useTurnFiles(task.id,latest.id,task.project_id,p.command,p.act);
   const goalTrigger=useRef<HTMLButtonElement>(null);
   const [preview,setPreview]=useState<ResultFile>();
@@ -125,7 +139,7 @@ export function TaskChat(p:Props){
     if(active&&/^(?:请)?(?:先)?(?:停一下|停止|停止运行|停止当前工作|暂停当前工作)$/u.test(phrase)){
       void p.act(async()=>{await currentCommand('task.stop',{task_id:task.id,attempt_id:latest.id,owner:latest.owner});if(live.current)setText('');});return;
     }
-    const accepting=!attachments.files.length&&!sources.local.length&&!sources.public.length&&!sources.bib?.length&&/^(?:我)?(?:确认)?(?:验收通过|验收(?:此|这|这个|该|最新)(?:一)?版(?:本)?|接受(?:此|这|该)版(?:本)?)$/u.test(phrase);
+    const accepting=!methodIds.length&&!attachments.files.length&&!sources.local.length&&!sources.public.length&&!sources.bib?.length&&/^(?:我)?(?:确认)?(?:验收通过|验收(?:此|这|这个|该|最新)(?:一)?版(?:本)?|接受(?:此|这|该)版(?:本)?)$/u.test(phrase);
     let chosen=selected;
     if(target&&!chosen){setTarget('');setAskTarget(true);return;}
     if(ended&&!chosen&&(accepting||mutation(content))&&automatic.length){
@@ -136,9 +150,20 @@ export function TaskChat(p:Props){
     }
     if(ended&&chosen&&accepting){accept(chosen,true);return;}
     void p.act(async()=>{
+      let instruction=content;
+      if(methodIds.length){
+        const current=await loadMethods();
+        const selectedMethods=methodIds.map(id=>{
+          const method=methodOptions?.find(m=>m.id===id);
+          if(!method||!current.some(m=>m.id===id&&m.revision===method.revision))
+            throw Error('所选方法已更新或停用，请重新打开方法列表。');
+          return method;
+        });
+        instruction+='\n\n本轮采用的方法\n'+selectedMethods.map(m=>m.name+'（'+m.id+' · '+m.revision+'）\n'+m.prompt+'\n'+m.output).join('\n\n');
+      }
       if(!ended){
         if(!active||run.state==='STOP_REQUESTED')throw Error('当前运行尚未确认可接续，请先核对原运行。');
-        await p.command('work.guidance',{...scope,previous:guidance?.command_id||'',note:guidance?.note?guidance.note+'\n'+content:content});
+        await p.command('work.guidance',{...scope,previous:guidance?.command_id||'',note:guidance?.note?guidance.note+'\n'+instruction:instruction});
       }else{
         let feedback:Record<string,unknown>={};
         if(chosen?.job&&chosen.file){
@@ -153,7 +178,7 @@ export function TaskChat(p:Props){
           feedback={feedback_snapshot:snapshotRef(decided)};
         }
         if(!live.current)return;
-        await p.command('independent.send',{task_id:task.id,attempt_id:latest.id,owner:latest.owner,goal:content+sourceNote(sources),...feedback,
+        await p.command('independent.send',{task_id:task.id,attempt_id:latest.id,owner:latest.owner,goal:instruction+sourceNote(sources),...feedback,
           ...(sources.local.length?{knowledge_citations:sources.local.map(h=>h.citation)}:{}),
           ...(attachments.files.length?{turn_files:attachments.files}:{}),
           ...(nextConnection?{provider:nextConnection.partner_id,connection_id:nextConnection.id,connection_revision:nextConnection.revision,model:nextConnection.model}:{}),
@@ -162,7 +187,7 @@ export function TaskChat(p:Props){
         attachments.clear();
         if(live.current)location.reload();
       }
-      if(live.current){setText('');setTarget('');setAskTarget(false);}
+      if(live.current){setText('');setTarget('');setAskTarget(false);setMethodIds([]);setMethodOptions(null);}
     });
   }
   function accept(i:Output,fromMessage=false){
@@ -256,6 +281,11 @@ export function TaskChat(p:Props){
       {askTarget&&<label>请选择本轮要处理的成果：<select value={target} onChange={e=>{setTarget(e.target.value);setAskTarget(false);input.current?.focus();}}><option value="">选择文件</option>{items.map(i=><option key={i.key} value={i.key}>{i.label}</option>)}</select></label>}
       {selected&&<div>正在修改 {selected.label} <button onClick={()=>setTarget('')}>取消选择</button></div>}
       {ended&&<WorkSources project={task.project_id} choices={sources} onChange={setSources} disabled={p.blocked}/>}
+      <button type="button" disabled={p.blocked} onClick={()=>{if(methodOptions){setMethodOptions(null);setMethodIds([]);}else void p.act(async()=>{const choices=await loadMethods();if(live.current)setMethodOptions(choices);});}}>{methodOptions?'取消方法选择':'选择本轮方法'}</button>
+      {methodOptions&&<fieldset disabled={p.blocked}><legend>{active?'下一回合采用的方法':'本轮采用的方法'}</legend>
+        {methodOptions.length===0&&<p>没有已启用的方法。</p>}
+        {methodOptions.map(m=><label key={m.id}><input type="checkbox" checked={methodIds.includes(m.id)} onChange={e=>{const checked=e.target.checked;setMethodIds(prev=>checked?[...prev,m.id]:prev.filter(id=>id!==m.id));}}/>{m.name}</label>)}
+        <small>发送所选版本的提示词与输出要求。工具沿用当前任务的授权。</small></fieldset>}
       <WorkGoalButton taskId={task.id} triggerRef={goalTrigger}/>
       <form className="wk-composer" onDragOver={e=>{if(e.dataTransfer.types.includes('Files'))e.preventDefault();}}
         onDrop={e=>{if(e.dataTransfer.types.includes('Files')){e.preventDefault();if(ended&&!p.blocked)attachments.upload(Array.from(e.dataTransfer.files));}}} onSubmit={e=>{e.preventDefault();send();}}>
@@ -273,7 +303,7 @@ export function TaskChat(p:Props){
       expanded={workspace.expanded} onToggleExpanded={workspace.toggleExpanded}
       preview={source?{request:source,name:source.title,onClose:()=>setSource(undefined),body:<SourcePreview key={JSON.stringify(source.citation)} source={source}/>} : preview && {request:preview,name:preview.name,onClose:()=>setPreview(undefined),
         body:<TaskFilePreview key={preview.route+preview.sha256} file={preview} blocked={p.blocked}
-          onRun={ended&&/\.py$/i.test(preview.name)&&preview.snapshotRef?.attempt_id===latest.id&&preview.snapshotRef.spec_hash===task.spec_hash&&items.some(i=>i.key===preview.outputKey&&i.snapshot?.decision?.value!=='return')?async()=>{
+          onRun={ended&&/\.(py|cjs)$/i.test(preview.name)&&preview.snapshotRef?.attempt_id===latest.id&&preview.snapshotRef.spec_hash===task.spec_hash&&items.some(i=>i.key===preview.outputKey&&i.snapshot?.decision?.value!=='return')?async()=>{
             let invocation:string|undefined;
             await p.act(async()=>{const ref=preview.snapshotRef!;
               const grant=await p.command('tool.authorize',{project_id:task.project_id,task_id:task.id,attempt_id:latest.id,spec_hash:task.spec_hash,confirm:true,tool_version:'computer/1',

@@ -2,21 +2,25 @@
 #define ProductId "Workdesk-1.2-Windows-x64"
 #define OfflineWebView "MicrosoftEdgeWebView2RuntimeInstallerX64.exe"
 
+#ifndef DisplayVersion
+#define DisplayVersion "1.2.1"
+#define FileVersion "1.2.1.0"
+#endif
 [Setup]
 AppId={#ProductId}
 AppName=Workdesk 1.2
-AppVersion=1.2.1
-AppVerName=Workdesk 1.2.1
+AppVersion={#DisplayVersion}
+AppVerName=Workdesk {#DisplayVersion}
 AppPublisher=Workdesk
 DefaultDirName={localappdata}\Programs\Workdesk-1.2
 DefaultGroupName=Workdesk 1.2
-UninstallDisplayName=Workdesk 1.2.1
+UninstallDisplayName=Workdesk {#DisplayVersion}
 UninstallDisplayIcon={app}\Workdesk.exe
-VersionInfoVersion=1.2.1.0
-VersionInfoDescription=Workdesk 1.2.1 Windows x64 Installer
+VersionInfoVersion={#FileVersion}
+VersionInfoDescription=Workdesk {#DisplayVersion} Windows x64 Installer
 VersionInfoProductName=Workdesk
 OutputDir={#OutputRoot}
-OutputBaseFilename=Workdesk-Setup-1.2.1-x64
+OutputBaseFilename=Workdesk-Setup-{#DisplayVersion}-x64
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64os
 ArchitecturesInstallIn64BitMode=x64os
@@ -54,6 +58,9 @@ Name: "{userdesktop}\Workdesk 1.2"; Filename: "{app}\Workdesk.exe"; WorkingDir: 
 [Run]
 Filename: "{app}\Workdesk-Partners.exe"; Parameters: "--package-dir ""{src}\partners"""; WorkingDir: "{app}"; Description: "选择要安装的工作伙伴"; Flags: postinstall skipifsilent; Check: ImportSucceeded
 Filename: "{app}\Workdesk.exe"; WorkingDir: "{app}"; Description: "打开 Workdesk 1.2"; Flags: postinstall nowait skipifsilent; Check: ImportSucceeded
+
+[UninstallDelete]
+Type: files; Name: "{app}\installer.sha256"
 
 [Code]
 const
@@ -194,9 +201,39 @@ begin
   if WizardSilent then Result := '' else Result := ' --notify';
 end;
 
+function InstallerProcessId: Cardinal;
+  external 'GetCurrentProcessId@kernel32.dll stdcall';
+
+procedure CacheSetupForRecovery;
+var Folder, Original, Target, Hash, Stage: String;
+begin
+  Original := ExpandConstant('{srcexe}');
+  Folder := AddBackslash(GetEnv('LOCALAPPDATA')) + 'Workdesk-v1.2\installer-cache\{#DisplayVersion}';
+  if (GetEnv('LOCALAPPDATA') = '') or HasReparseParent(Folder) then RaiseException('更新恢复包位置无效。');
+  if not ForceDirectories(Folder) then RaiseException('无法保存更新恢复包。');
+  Hash := GetSHA256OfFile(Original);
+  Target := AddBackslash(Folder) + Hash + '.exe';
+  if CompareText(ExpandFileName(Original), ExpandFileName(Target)) <> 0 then begin
+    if not FileExists(Target) then begin
+      Stage := Target + '.' + IntToStr(InstallerProcessId) + '.partial';
+      try
+        if not FileCopy(Original, Stage, False) then RaiseException('更新恢复包复制失败。');
+        if CompareText(Hash,GetSHA256OfFile(Stage)) <> 0 then RaiseException('暂存的恢复包摘要不符。');
+        if not RenameFile(Stage,Target) and not FileExists(Target) then RaiseException('保存更新恢复包失败。');
+      finally
+        if FileExists(Stage) then DeleteFile(Stage);
+      end;
+    end;
+  end;
+  if CompareText(Hash,GetSHA256OfFile(Target)) <> 0 then RaiseException('更新恢复包摘要不符。');
+  if not SaveStringToFile(ExpandConstant('{app}\installer.sha256'),Hash,False) then RaiseException('无法保存更新恢复依据。');
+end;
+
 procedure CurStepChanged(CurStep: TSetupStep);
 var Code: Integer;
 begin
+  if CurStep = ssPostInstall then
+    CacheSetupForRecovery;
   if (CurStep = ssPostInstall) and WizardIsTaskSelected('import101') then
   begin
     ImportFailed := not Exec(ExpandConstant('{app}\runtime\python\python.exe'),

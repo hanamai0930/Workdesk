@@ -6,6 +6,8 @@ import { Button } from '../components/ui/button';
 import { Card } from '../components/ui/card';
 import { Input } from '../components/ui/input';
 import { NativeSelect } from '../components/ui/native-select';
+import { CompatibilityReview } from './settings-compatibility';
+import { BackupPlanPanel, PortablePreferences, DiagnosticExport } from './settings-maintenance';
 import { AppearancePanel } from './settings-appearance';
 import { SettingsAccounts } from './settings-accounts';
 import { SettingsPartners } from './partners';
@@ -224,11 +226,23 @@ function ThemeControls({ theme }: { theme: string }) {
   )}</div>;
 }
 
+function ProgramUpdate() {
+  const [status, setStatus] = useState('');
+  async function open() {
+    try {
+      const res = await fetch('api/program-update', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'});
+      const result = await res.json();
+      setStatus(res.ok && result.opened ? '请在更新窗口选择安装包。' : result.error || '无法打开更新窗口。');
+    } catch { setStatus('无法连接当前实例。'); }
+  }
+  return <Row label="Workdesk 版本更新"><Button variant="outline" onClick={open}>选择更新包</Button><span role="status">{status}</span></Row>;
+}
+
 function Diagnostics({ data, diagnostics, busy, pending }: SettingsProps) {
   return <details className="wd-settings-diagnostics" open={diagnostics}>
     <summary><Wrench aria-hidden="true"/><span>服务与诊断</span><ChevronDown aria-hidden="true"/></summary>
     <div className="wd-settings-diagnostics-body">
-      <h3>控制服务来源与版本</h3>
+      <h3>控制服务来源与版本</h3><DiagnosticExport/>
       <dl>
         <dt>工程位置</dt><dd>{data?.health?.program_base || '未读取'}</dd>
         <dt>实现版本</dt><dd className="wd-settings-version">{data?.health?.implementation || '未读取'}</dd>
@@ -334,7 +348,8 @@ function StorageSettings() {
       <Row label="最近备份"><span>{mostRecentBackup ? new Date(mostRecentBackup * 1000).toLocaleString('zh-CN', { hour12: false }) : data ? '暂无备份' : '—'}</span></Row>
       <Row label="备份副本"><LinkButton href="#libraries">管理备份</LinkButton></Row>
     </Group>
-    <Group title="恢复与迁移" inside>
+    <Group title="自动备份" inside><BackupPlanPanel/></Group>
+    <Group title="恢复与迁移" inside><PortablePreferences/>
       <Row label="导入本机备份"><Button className="wd-settings-button" variant="outline" disabled={busy || !data} onClick={() => void saveBackup(true)}>选择备份</Button></Row>
       <Row label="恢复暂存"><span>{staged ? `${staged} 份待切换` : data ? '暂无暂存恢复' : '—'}</span><LinkButton href="#libraries">管理恢复</LinkButton></Row>
     </Group>
@@ -617,7 +632,7 @@ export function SettingsPage(props: SettingsProps) {
       break;
     case 'diagnostics':
       content = <>
-        <Group title="支持"><Row label="Workdesk 使用"><Button variant="outline" className="wd-settings-button" data-wb="help">查看使用说明</Button></Row>
+        <Group title="支持"><ProgramUpdate/><Row label="Workdesk 使用"><Button variant="outline" className="wd-settings-button" data-wb="help">查看使用说明</Button></Row>
           <Row label="运行状态与恢复"><LinkButton href="#settings/operations">查看运行</LinkButton></Row>
         </Group>
         <Group title="本地偏好">
@@ -625,6 +640,7 @@ export function SettingsPage(props: SettingsProps) {
           {preferences?.lastRecovery && <details><summary>上次恢复记录</summary><p>{new Date(preferences.lastRecovery.at * 1000).toLocaleString('zh-CN')} · {preferences.lastRecovery.source==='backup'?'使用有效副本':'使用默认设置'}</p>
             <p>原件校验值 <code style={{overflowWrap:'anywhere'}}>{preferences.lastRecovery.original}</code></p></details>}
         </Group>
+        <Group title="版本与故障"><CompatibilityReview/></Group>
         <Diagnostics {...props}/>
       </>;
       break;

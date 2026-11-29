@@ -172,7 +172,7 @@ def check_stopped(profile):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('action', choices=['start', 'status', 'stop', 'check-stopped'])
+    parser.add_argument('action', choices=['start', 'status', 'stop', 'check-stopped', 'prepare-update'])
     parser.add_argument('--no-open', action='store_true')
     args = parser.parse_args()
     if not release_marker(BASE):
@@ -195,6 +195,13 @@ def main():
             check_stopped(profile)
         return {'state': 'STOPPED'}
     with lifecycle_lock(profile):
+        if args.action == 'prepare-update':
+            backend = dev.required_backend(profile)
+            backup = dev.command(profile, backend, 'backup.create', {})
+            if backup.get('state') != 'READY' or not backup.get('backup_id'):
+                raise ValueError('资料备份尚未确认，更新已延期。')
+            stopped = dev.stop(profile)
+            return dict(stopped, backup_id=backup['backup_id'])
         if args.action == 'stop':
             return dev.stop(profile)
         return start(profile, not args.no_open)

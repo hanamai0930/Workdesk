@@ -61,6 +61,44 @@ func (a *App) workDelivery(s *storage.Session, id, kind string, p map[string]any
 	if criteria == "" || len(criteria) > 8000 || p["confirm"] != true {
 		return nil, errors.New("请明确确认完成依据")
 	}
+	refs := []map[string]any{p}
+	if other, provided := p["additional_files"]; provided {
+		extra, ok := other.([]any)
+		if !ok || len(extra) > 31 {
+			return nil, errors.New("一份完成清单最多包含 32 个文件版本")
+		}
+		for _, item := range extra {
+			ref, ok := item.(map[string]any)
+			if !ok {
+				return nil, errors.New("文件版本格式无效")
+			}
+			refs = append(refs, ref)
+		}
+	}
+	var files []map[string]any
+	seen := map[[2]string]bool{}
+	for _, ref := range refs {
+		key := [2]string{str(ref["invocation_id"]), str(ref["path"])}
+		if seen[key] {
+			return nil, errors.New("完成清单包含重复文件")
+		}
+		seen[key] = true
+		checked, err := a.checkDeliveryFile(s, task, attempt, hash, ref)
+		if err != nil {
+			return nil, err
+		}
+		files = append(files, checked)
+	}
+	for key, value := range files[0] {
+		out[key] = value
+	}
+	out["state"] = "COMPLETED"
+	out["criteria"] = criteria
+	out["files"] = files
+	return out, nil
+}
+
+func (a *App) checkDeliveryFile(s *storage.Session, task, attempt, hash string, p map[string]any) (map[string]any, error) {
 	jobs, e := s.Execute("SELECT data FROM core_tool_jobs WHERE id=? AND state='COMPLETED'", []any{str(p["invocation_id"])})
 	if e != nil {
 		return nil, e
@@ -93,14 +131,25 @@ func (a *App) workDelivery(s *storage.Session, id, kind string, p map[string]any
 				break
 			}
 		}
-		out["state"] = "COMPLETED"
-		out["criteria"] = criteria
-		out["invocation_id"] = job.ID
-		out["path"] = f.Path
-		out["sha256"] = f.SHA256
-		return out, nil
+		return map[string]any{"invocation_id": job.ID, "path": f.Path, "relative_path": f.RelativePath, "sha256": f.SHA256}, nil
 	}
 	return nil, errors.New("交付文件与版本不符")
+}
+
+func deliveryContains(completion, decision map[string]any) bool {
+	matches := func(ref map[string]any) bool {
+		return ref["invocation_id"] == decision["invocation_id"] && ref["sha256"] == decision["sha256"] &&
+			(ref["path"] == decision["path"] || str(ref["relative_path"]) != "" && ref["relative_path"] == decision["relative_path"])
+	}
+	if files, ok := completion["files"].([]any); ok {
+		for _, item := range files {
+			if ref, ok := item.(map[string]any); ok && matches(ref) {
+				return true
+			}
+		}
+		return false
+	}
+	return matches(completion)
 }
 
 func (a *App) workDeliveryView(task string) (any, error) {
@@ -126,7 +175,7 @@ func (a *App) workDeliveryView(task string) (any, error) {
 			out["state"] = "COMPLETED"
 		case "tool.decide":
 			if entry["decision"] == "revise" {
-				if c, ok := out["completion"].(map[string]any); !ok || c["invocation_id"] == entry["invocation_id"] && c["sha256"] == entry["sha256"] {
+				if c, ok := out["completion"].(map[string]any); !ok || deliveryContains(c, entry) {
 					out["state"] = "REVISION_REQUIRED"
 				}
 			}

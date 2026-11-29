@@ -181,6 +181,22 @@ func (a *App) freezeDocumentInputs(s *storage.Session, g *toolGrant, params map[
 	}
 	action := str(params["action"])
 	maxInputs := 1
+	if obj, ok := params["office_object"].(map[string]any); ok {
+		if action != "edit" || (format != "docx" && format != "pptx") {
+			return errors.New("对象修改需要 Office 模板")
+		}
+		if format == "pptx" && number(params["slide"]) < 1 {
+			return errors.New("请选择幻灯片页码")
+		}
+		if obj["kind"] == "picture" {
+			if len(files) != 2 {
+				return errors.New("请依次选择模板和插图")
+			}
+			maxInputs = 2
+		} else if obj["kind"] != "chart" {
+			return errors.New("不支持的模板对象类型")
+		}
+	}
 	if format == "pdf" {
 		maxInputs = 16
 	}

@@ -17,7 +17,7 @@ import (
 
 const computerVersion = "computer/1"
 
-var computerActions = []string{"file.list", "file.read", "file.edit", "file.copy", "file.move", "git.status", "git.history", "git.branches", "git.worktrees", "git.diff", "git.stage", "git.commit", "git.restore", "git.branch", "git.worktree", "env.inspect", "env.prepare", "terminal.run", "browser.read", "browser.fill", "browser.click", "browser.download", "desktop.inspect", "desktop.screenshot", "desktop.set", "desktop.invoke"}
+var computerActions = []string{"file.list", "file.read", "file.editor", "file.edit", "file.copy", "file.move", "git.status", "git.history", "git.branches", "git.worktrees", "git.diff", "git.stage", "git.commit", "git.restore", "git.branch", "git.worktree", "env.inspect", "env.prepare", "terminal.run", "browser.read", "browser.fill", "browser.click", "browser.dynamic-click", "browser.download", "desktop.inspect", "desktop.screenshot", "desktop.set", "desktop.invoke"}
 
 func computerPath(root, name string) (string, error) {
 	if !filepath.IsLocal(name) || strings.Contains(name, ":") || strings.TrimSpace(name) == "" {
@@ -115,7 +115,7 @@ func (a *App) freezeComputerGrant(g *toolGrant, p map[string]any) error {
 			_, e := computerPath(g.ProjectRoot, name)
 			return e
 		}
-	case "file.read", "file.edit", "file.copy", "file.move", "git.diff", "git.stage", "git.commit", "git.restore", "terminal.run":
+	case "file.read", "file.editor", "file.edit", "file.copy", "file.move", "git.diff", "git.stage", "git.commit", "git.restore", "terminal.run":
 		path, e := computerPath(g.ProjectRoot, name)
 		if e != nil {
 			return e
@@ -156,13 +156,13 @@ func (a *App) freezeComputerGrant(g *toolGrant, p map[string]any) error {
 }
 
 // Native Work has no general task tool grant. A new human confirmation can
-// replay only the exact Python file in a completed current delivery.
+// replay only the exact script file in a completed current delivery.
 func checkScriptReplay(s *storage.Session, g toolGrant) error {
 	p := g.Parameters
 	args, ok := p["args"].([]any)
 	if !ok || len(args) != 0 || len(p) != 6 || p["action"] != "terminal.run" || g.RequestID != "" ||
-		!strings.EqualFold(filepath.Ext(str(p["path"])), ".py") || len(str(p["source_sha256"])) != 64 {
-		return errors.New("成果复跑须指定原回合交付的 Python 文件、快照及空参数")
+		!slices.Contains([]string{".py", ".cjs"}, strings.ToLower(filepath.Ext(str(p["path"])))) || len(str(p["source_sha256"])) != 64 {
+		return errors.New("成果复跑须指定原回合交付的 Python 或 CommonJS 文件、快照及空参数")
 	}
 	rows, err := s.Execute(`SELECT 1 FROM collaboration c
 		JOIN tasks t ON t.id=json_extract(c.data,'$.task_id')

@@ -234,6 +234,20 @@
           else if((partnerConnections()?!available[v.provider]:connections&&!connections[v.provider])&&fallback)useWorkDefault(fallback);
         }
       }
+      if(kind==='development-request'){
+        const raw=sessionStorage.getItem('workdesk:explicit-development-request');
+        if(raw){
+          const draft=JSON.parse(raw);
+          const existing=v.input||v.files||v.attachments.length;
+          if(existing)toast('已有未发草稿。先保存或清空，再重新打开开发请求。');
+          else{
+            const project=draft.project_id&&v.data.projects.find(p=>p.id===draft.project_id&&!p.removed);
+            if(draft.project_id&&!project)throw Error('找不到开发副本登记，请返回设置核对。');
+            v.project=project?.id||'';v.type='independent';v.scene='development';v.input=draft.text;
+            sessionStorage.removeItem('workdesk:explicit-development-request');features.autosave();
+          }
+        }
+      }
       if(kind==='task'||kind==='dialogue')features.restore('work',id);
       if(generation!==v.generation)return;draw();poll();
     }catch(error){if(generation===v.generation){v.workLoading=false;$('#main').innerHTML=errorPage(error.message)+'<p class="wk-content"><a href="#settings">设置与服务状态</a></p>';renderSidebar();}}
@@ -708,7 +722,7 @@
     if(v.workPlanOnly)context.plan_only=true;
     if(composerCapabilities().length)context.composer_capabilities=structuredClone(composerCapabilities());
     const fileSelection=v.formDraft.fileSelection,files=[...new Set([...context.files,...context.attachments.map(a=>a.file)])].sort();
-    if(fileSelection&&JSON.stringify([...fileSelection.files].sort())===JSON.stringify(files)){
+    if(fileSelection&&(v.formDraft.chatSource||JSON.stringify([...fileSelection.files].sort())===JSON.stringify(files))){
       context.file_selection={id:fileSelection.id,revision:fileSelection.revision};
     }
     const pinned=Boolean(files.length||context.file_selection);

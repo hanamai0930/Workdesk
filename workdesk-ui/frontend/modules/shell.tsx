@@ -1,3 +1,4 @@
+import {WorkspaceViews} from './workspace-views';
 import { ArrowLeft, ArrowRight, PanelLeft, House, LibraryBig, ClipboardList, Plug, MoreHorizontal, Search, SquarePen, Plus, Save, Bell, Settings, CircleHelp, Gauge, RefreshCw } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { Separator } from '../components/ui/separator';
@@ -173,6 +174,7 @@ export function Shell() {
       <Button variant="ghost" size="icon" className="wk-icon" data-wb="back" aria-label="后退"><ArrowLeft/></Button>
       <Button variant="ghost" size="icon" className="wk-icon" data-wb="forward" aria-label="前进"><ArrowRight/></Button>
       <Button variant="ghost" size="icon" className="wk-icon" data-wb="sidebar" aria-label="显示或收起侧栏" aria-controls="sidebar" aria-expanded="false"><PanelLeft/></Button>
+      <WorkspaceViews/>
       <nav className="wk-menubar" aria-label="应用菜单">{[['file','文件'],['edit','编辑'],['view','视图'],['help','帮助']].map(([key,label]) => <Button key={key} variant="ghost" className="wk-top-menu" data-wb-menu={key} aria-haspopup="menu" aria-expanded="false">{label}</Button>)}</nav>
       <div className="wk-topbar-workspace"><span id="wb-title" className="wk-header-title"/>
         <div className="wk-mode-tabs" aria-label="对话模式"><a href="#chat" id="wb-chat-tab">Chat</a><a href="#work" id="wb-work-tab">Work</a></div>

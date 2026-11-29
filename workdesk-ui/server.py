@@ -188,7 +188,7 @@ class Handler(BaseHTTPRequestHandler):
         if new_route not in SETUP_POST | {'api/stop','api/v1/command','api/v1/profile-check','api/v1/resource-quota-check',
                 'api/v1/settings-qwen-quota','api/v1/settings-qwen-quota-login','api/v1/settings-qwen-quota-cancel','api/v1/coordinator-text-rework-recovery',
                 'api/v1/fixed-public-skills','api/v1/fixed-capability-preview','api/open-chat','api/pick-directory','api/pick-partner-bundle',
-                'api/preferences','api/preferences/recover','api/open-project-file','api/dev-exit'}:
+                'api/preferences','api/preferences/recover','api/open-project-file','api/dev-exit','api/program-update'}:
             self.reply(404, {'error': '此界面没有任务派发入口。'}); return
         try:
             length = int(self.headers.get('Content-Length', '0'))
@@ -197,6 +197,20 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(400, {'error': '请求格式不支持。'}); return
             data = json.loads(self.rfile.read(length))
             if not isinstance(data, dict): raise ValueError('请求格式不支持。')
+            if new_route=='api/program-update':
+                if data or not PROFILE or PROFILE['channel'] != 'release':
+                    raise ValueError('源码实例沿开发与日用集成流程更新。安装版可在此选择发行包。')
+                script = Path(PROFILE['program_root']) / 'tools/Update-Workdesk.ps1'
+                if not script.is_file():
+                    raise ValueError('当前安装缺少更新工具，请从发行渠道取得完整安装包。')
+                shell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
+                subprocess.Popen([str(shell), '-NoProfile', '-STA', '-ExecutionPolicy', 'RemoteSigned',
+                                  '-File', str(script)], cwd=Path.home(), stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                 creationflags=subprocess.CREATE_NO_WINDOW,
+                                 env={k:v for k,v in os.environ.items() if not k.upper().startswith(('WORKDESK_', 'PYTHON'))})
+                self.reply(200, {'opened': True})
+                return
             if new_route=='api/dev-exit':
                 if not PROFILE or data!={'instance_id':PROFILE['instance_id']}:
                     raise ValueError('仅允许关闭本次已核对的开发实例。')

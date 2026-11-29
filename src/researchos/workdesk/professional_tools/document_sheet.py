@@ -120,10 +120,33 @@ def xlsx_file(path, template, p):
     expected=dict((k,v) for k,v,_,_ in entries(p.get('expected',{})))
     with TemporaryDirectory() as tmp:
         scratch=Path(tmp)
+        chart_spec=p.get('chart')
+        if template and chart_spec:raise ValueError('已有模板可修改图表来源单元格。添加新图表请新建工作簿。')
         if not template:
             blank=Workbook()
             if p.get('sheet'):
                 blank.active.title=p['sheet']
+            if chart_spec:
+                from openpyxl.chart import BarChart, LineChart, Reference
+                if not isinstance(chart_spec,dict) or chart_spec.get('kind') not in ('line','bar'):
+                    raise ValueError('请选择折线图或柱状图。')
+                span=chart_spec.get('range','')
+                if not isinstance(span,str) or not re.fullmatch(r'[A-Z]{1,3}[1-9][0-9]{0,6}:[A-Z]{1,3}[1-9][0-9]{0,6}',span):
+                    raise ValueError('请填写含标题行、分类列和数值列的单元格区域。')
+                left,top,right,bottom=range_boundaries(span)
+                if not left<right<=16384 or not top<bottom<=1048576 or bottom-top>20000 or right-left>32:
+                    raise ValueError('图表需要一个分类列、1 至 32 个数值系列和 1 至 20000 行数据。')
+                anchor=chart_spec.get('anchor') or (get_column_letter(right+2)+str(top) if right+2<=16384 else 'A1')
+                if not isinstance(anchor,str) or not re.fullmatch(r'[A-Z]{1,3}[1-9][0-9]{0,6}',anchor):
+                    raise ValueError('图表放置位置应是单元格坐标。')
+                ar,ac=coordinate_to_tuple(anchor)
+                if ar>1048576 or ac>16384:raise ValueError('图表位置超出工作表。')
+                chart=LineChart() if chart_spec['kind']=='line' else BarChart()
+                chart.title=str(chart_spec.get('title',''))[:200] or None
+                sheet=blank.active
+                chart.add_data(Reference(sheet,min_col=left+1,min_row=top,max_col=right,max_row=bottom),titles_from_data=True)
+                chart.set_categories(Reference(sheet,min_col=left,min_row=top+1,max_row=bottom))
+                sheet.add_chart(chart,anchor)
             template=scratch/'empty.xlsx'
             blank.save(template)
             blank.close()

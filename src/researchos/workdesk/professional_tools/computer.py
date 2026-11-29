@@ -73,6 +73,24 @@ def file_action(p,root,version):
             if len(entries)>5000:raise ValueError('目录超过 5000 项，请缩小范围。')
         return '\n'.join(sorted(entries)),{}
     old=read_version(path,version) if version else None
+    if action=='file.editor':
+        from urllib.parse import quote
+        if version is None:raise ValueError('缺少编辑器文件版本。')
+        # Delegate to the registered editor protocol. Never execute the selected file.
+        if os.name != 'nt':
+            raise ValueError('此入口需要已注册 VS Code 协议的 Windows 桌面。')
+        try:
+            candidates=[Path(os.environ[base])/sub/'Code.exe' for base,sub in
+                        [('LOCALAPPDATA','Programs/Microsoft VS Code'),('ProgramFiles','Microsoft VS Code')]
+                        if base in os.environ]
+            editor=next((program for program in candidates if program.is_file()),None)
+            if editor:
+                os.startfile(str(editor),arguments=subprocess.list2cmdline(['--reuse-window',str(path)]))
+            else:
+                os.startfile('vscode://file/' + quote(path.as_posix(), safe='/:'))
+        except OSError as exc:
+            raise ValueError('未能打开 VS Code。请先安装编辑器并注册 vscode 协议。') from exc
+        return '已向 VS Code 发送打开请求。', {'editor':'vscode','sha256':version['sha256']}
     if action=='file.read':
         return old.decode('utf-8-sig'),{'sha256':version['sha256']}
     if action in {'file.copy','file.move'}:
@@ -190,7 +208,7 @@ exec(compile(source, filename, 'exec'), namespace)
 
 def terminal(p,root,out,version):
     script=relative(root,p['path'])
-    if script.suffix.lower()!='.py':raise ValueError('本地终端入口接受选定的 Python 脚本。')
+    if script.suffix.lower() not in ('.py', '.cjs'):raise ValueError('请选择 Python 或 Node.js CommonJS 脚本。')
     read_version(script,version)
     args=p.get('args',[])
     if not isinstance(args,list) or len(args)>64 or not all(isinstance(x,str) and len(x)<=1024 for x in args):raise ValueError('运行参数无效。')
@@ -200,6 +218,18 @@ def terminal(p,root,out,version):
     transcript=out/'console.txt'
     python = sys.executable
     executed_argv = [python, '-I', '-u', '-X', 'utf8', '-c', SCRIPT_LAUNCHER, str(script), version['sha256'], *args]
+    interpreter = {'python':python,'python_version':sys.version.split()[0]}
+    if script.suffix.lower()=='.cjs':
+        node=shutil.which('node')
+        if not node:raise ValueError('项目脚本需要 Node.js，当前环境未找到 node。')
+        launcher = """const fs=require('node:fs'),crypto=require('node:crypto'),Module=require('node:module'),path=require('node:path');
+const [file,digest,...args]=process.argv.slice(1), data=fs.readFileSync(file);
+if(crypto.createHash('sha256').update(data).digest('hex')!==digest)throw Error('Authorized script version changed');
+process.argv=[process.execPath,file,...args];const main=new Module('.',null);
+main.filename=file;main.paths=Module._nodeModulePaths(path.dirname(file));require.cache[file]=main;
+process.mainModule=main;main._compile(data.toString('utf8'),file);main.loaded=true;"""
+        executed_argv=[node,'-e',launcher,'--',str(script),version['sha256'],*args]
+        interpreter={'node':node,'node_version':subprocess.check_output([node,'--version'],env=clean_environment(),timeout=10,text=True).strip()}
     consumed=[]
     with transcript.open('wb',buffering=0) as console, subprocess.Popen(
             executed_argv,cwd=root,env=clean_environment(),
@@ -222,7 +252,7 @@ def terminal(p,root,out,version):
         thread.join(timeout=2)
         code=proc.returncode
     if code:raise ValueError(f'选定脚本退出码 {code}，输出在终端日志。')
-    return '进程正常退出。',{'exit_code':code,'pid':proc.pid,'python':python,'python_version':sys.version.split()[0],
+    return '进程正常退出。',{'exit_code':code,'pid':proc.pid,**interpreter,
                             'executed_argv':executed_argv,'args':args,'input_delivered':consumed}
 
 
@@ -266,7 +296,7 @@ def execute(req):
                     shutil.rmtree(dest)
                 raise
         details={'python':str(sys.executable),'python_version':sys.version.split()[0],
-                 'project_python':str(python) if python.is_file() else None,'git':shutil.which('git'),'pip_install_performed':False}
+                 'project_python':str(python) if python.is_file() else None,'git':shutil.which('git'),'node':shutil.which('node'),'pip_install_performed':False}
         text=json.dumps(details,ensure_ascii=False,indent=2)
     else:raise ValueError('不支持此电脑操作。')
     report=out/'receipt.json';result=out/'output.txt'

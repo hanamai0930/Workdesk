@@ -37,8 +37,13 @@ export type Capability = {ready:boolean;missing?:string[]};
 export function DocumentForm({disabled,submit,capabilities,checked,template,clearTemplate}:{template:VersionTemplate|null;clearTemplate:()=>void;disabled:boolean;submit:(input:DocumentInput)=>void;capabilities:Record<string,Capability>;checked:boolean}){
   const [format,setFormat]=useState<Format>(template?.format||'xlsx'),[action,setAction]=useState<'create'|'edit'>(template?'edit':'create');
   const [name,setName]=useState(''),[path,setPath]=useState(''),[sheet,setSheet]=useState(''),[content,setContent]=useState('');
+  const [objectMode,setObjectMode]=useState('text'),[objectIndex,setObjectIndex]=useState('1'),[assetPath,setAssetPath]=useState('');
+  const [slide,setSlide]=useState('1'),[series,setSeries]=useState('1'),[point,setPoint]=useState('1'),[chartValue,setChartValue]=useState('0');
+  const officeEdit=action==='edit'&&(format==='docx'||format==='pptx');
   const [from,setFrom]=useState(''),[to,setTo]=useState(''),[error,setError]=useState('');
   const [cells,setCells]=useState<CellRow[]>([emptyCell(1)]),[checks,setChecks]=useState<CellRow[]>([emptyCell(1)]);
+  const [report,setReport]=useState(false),[header,setHeader]=useState(''),[footer,setFooter]=useState(''),[toc,setToc]=useState(false),[pageNumber,setPageNumber]=useState(false);
+  const [chartKind,setChartKind]=useState(''),[chartRange,setChartRange]=useState('A1:B4'),[chartTitle,setChartTitle]=useState('');
   const spreadsheet=format==='xlsx'||format==='csv';
   const [pdfMode,setPdfMode]=useState('append'),[pages,setPages]=useState(''),[field,setField]=useState(''),[value,setValue]=useState('');
   const pdfEdit=action==='edit'&&format==='pdf';
@@ -57,8 +62,12 @@ export function DocumentForm({disabled,submit,capabilities,checked,template,clea
       if(spreadsheet){
         if(format==='xlsx'&&sheet.trim())parameters.sheet=sheet.trim();
         parameters.cells=cellValues(cells);
+        if(format==='xlsx'&&action==='create'&&chartKind)parameters.chart={kind:chartKind,range:chartRange,title:chartTitle};
         if(format==='xlsx')parameters.expected=cellValues(checks);
         if(!Object.keys(parameters.cells as object).length)throw Error('请填写至少一个要写入的单元格。');
+      }else if(officeEdit&&objectMode!=='text'){
+        if(format==='pptx')parameters.slide=Number(slide);
+        parameters.office_object={kind:objectMode,index:Number(objectIndex),...(objectMode==='chart'?{series:Number(series),point:Number(point),value:Number(chartValue)}:{})};
       }else if(replace){if(!from)throw Error('请填写要替换的原文。');parameters.replace={from,to};}
       else if(pdfEdit&&pdfMode==='pages'){
         const selected=pages.split(/[,，、\s]+/).filter(Boolean).map(Number);
@@ -66,6 +75,7 @@ export function DocumentForm({disabled,submit,capabilities,checked,template,clea
         parameters.pages=selected;
       }else if(pdfEdit&&pdfMode==='fields'){if(!field.trim())throw Error('请输入表单字段名称。');parameters.fields={[field]:value};}
       else if(!(pdfEdit&&['merge','read'].includes(pdfMode)))parameters.content=content;
+      if(format==='docx'&&action==='create'&&report)parameters.report_layout={header,footer,toc,page_number:pageNumber};
       if(format==='pdf'){
         const pp=previewPages.split(/[,，、\s]+/).filter(Boolean).map(Number);
         if(!pp.length||pp.length>10||pp.some(n=>!Number.isSafeInteger(n)||n<1))throw Error('请指定 1 至 10 个要预览的页码。');
@@ -73,8 +83,9 @@ export function DocumentForm({disabled,submit,capabilities,checked,template,clea
         if(ocr){parameters.ocr=true;if(lang)parameters.ocr_language=lang;}
         if(extract||pdfEdit&&pdfMode==='read'&&!ocr)parameters.extract_text=true;
       }
-      const files=template?[template.ref]:action==='create'?[]:pdfEdit&&pdfMode==='merge'?path.split(/\r?\n/).map(s=>s.trim()).filter(Boolean):[path.trim()];
+      const files:DocumentInput['files']=template?[template.ref]:action==='create'?[]:pdfEdit&&pdfMode==='merge'?path.split(/\r?\n/).map(s=>s.trim()).filter(Boolean):[path.trim()];
       if(pdfEdit&&pdfMode==='merge'&&(files.length<2||files.length>16))throw Error('合并需要 2 至 16 个项目内的 PDF 文件。');
+      if(officeEdit&&objectMode==='picture')files.push(assetPath.trim());
       submit({files,parameters});
     }catch(e){setError(e instanceof Error?e.message:'请核对输入。');}
   }
@@ -89,7 +100,21 @@ export function DocumentForm({disabled,submit,capabilities,checked,template,clea
       <label className="dt-check"><input type="checkbox" checked={ocr} onChange={e=>setOcr(e.target.checked)}/>识别预览页中的图像文字（OCR）</label>
       {ocr&&<label>识别语言<select value={lang} onChange={e=>setLang(e.target.value)}><option value="">系统默认</option><option value="zh-Hans-CN">简体中文</option><option value="en-US">英语</option></select></label>}
       <label className="dt-check"><input type="checkbox" checked={extract||pdfEdit&&pdfMode==='read'&&!ocr} disabled={pdfEdit&&pdfMode==='read'&&!ocr} onChange={e=>setExtract(e.target.checked)}/>导出已有文本层</label></>}
-    {spreadsheet?<>{format==='xlsx'&&<label>工作表（可选）<input placeholder="默认使用活动工作表" value={sheet} onChange={e=>setSheet(e.target.value)}/></label>}
+    {format==='docx'&&action==='create'&&<><label><input type="checkbox" checked={report} onChange={e=>setReport(e.target.checked)}/>按报告结构排版</label>{report&&<>
+      <label>页眉<input maxLength={1000} value={header} onChange={e=>setHeader(e.target.value)}/></label><label>页脚<input maxLength={1000} value={footer} onChange={e=>setFooter(e.target.value)}/></label>
+      <label><input type="checkbox" checked={toc} onChange={e=>setToc(e.target.checked)}/>插入可更新目录</label><label><input type="checkbox" checked={pageNumber} onChange={e=>setPageNumber(e.target.checked)}/>页脚显示页码</label>
+      <small># 开头为标题，连续的 | 单元格 | 行生成表格，$$x² + y²$$ 生成可编辑的线性公式。</small></>}</>}
+    {officeEdit&&<label>修改对象<select value={objectMode} onChange={e=>setObjectMode(e.target.value)}><option value="text">文字</option><option value="picture">替换插图</option><option value="chart">编辑图表数据点</option></select></label>}
+    {officeEdit&&objectMode!=='text'?<>
+      {format==='pptx'&&<label>幻灯片页码<input type="number" min="1" required value={slide} onChange={e=>setSlide(e.target.value)}/></label>}
+      <label>{objectMode==='picture'?'插图':'图表'}序号<input type="number" min="1" required value={objectIndex} onChange={e=>setObjectIndex(e.target.value)}/></label>
+      {objectMode==='picture'?<label>项目内的新插图路径<input required value={assetPath} placeholder="材料/新图.png" onChange={e=>setAssetPath(e.target.value)}/></label>:<>
+        <label>系列序号<input type="number" min="1" required value={series} onChange={e=>setSeries(e.target.value)}/></label>
+        <label>数据点序号<input type="number" min="1" required value={point} onChange={e=>setPoint(e.target.value)}/></label>
+        <label>新数值<input type="number" step="any" required value={chartValue} onChange={e=>setChartValue(e.target.value)}/></label></>}
+    </>:spreadsheet?<>{format==='xlsx'&&<label>工作表（可选）<input placeholder="默认使用活动工作表" value={sheet} onChange={e=>setSheet(e.target.value)}/></label>}
+      {format==='xlsx'&&action==='create'&&<><label>数据图表<select value={chartKind} onChange={e=>setChartKind(e.target.value)}><option value="">不插入</option><option value="line">折线图</option><option value="bar">柱状图</option></select></label>
+        {chartKind&&<><label>数据区域（首行为标题、首列为分类）<input required value={chartRange} onChange={e=>setChartRange(e.target.value)}/></label><label>图表标题<input value={chartTitle} onChange={e=>setChartTitle(e.target.value)}/></label></>}</>}
       <CellEditor rows={cells} change={setCells}/>{format==='xlsx'&&<CellEditor rows={checks} change={setChecks} expected/>}</>
       :replace?<><label>查找原文<textarea required value={from} onChange={e=>setFrom(e.target.value)}/></label><label>替换为<textarea value={to} onChange={e=>setTo(e.target.value)}/></label></>
       :pdfEdit&&pdfMode==='pages'?<label>要保留的页码<input required value={pages} placeholder="1, 3, 4" onChange={e=>setPages(e.target.value)}/></label>

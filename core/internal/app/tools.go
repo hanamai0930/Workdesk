@@ -98,6 +98,11 @@ func (a *App) toolCommand(command map[string]any) (any, error) {
 			return json.Unmarshal([]byte(str(row[2])), &receipt)
 		}
 		switch kind {
+		case "workspace-kit.apply":
+			receipt, e = applyWorkspaceKit(s, p)
+			if e != nil {
+				return e
+			}
 		case "work.complete", "work.guidance":
 			receipt, e = a.workDelivery(s, id, kind, p)
 			if e != nil {
@@ -115,6 +120,11 @@ func (a *App) toolCommand(command map[string]any) (any, error) {
 				return e
 			}
 			taskID, attemptID = str(receipt["task_id"]), str(receipt["attempt_id"])
+		case "maintenance.backup-plan":
+			receipt, e = a.configureBackup(s, p)
+			if e != nil {
+				return e
+			}
 		case "budget.save":
 			receipt, e = saveProjectBudget(s, id, p)
 			if e != nil {
@@ -257,6 +267,13 @@ func (a *App) toolCommand(command map[string]any) (any, error) {
 			}
 			receipt = map[string]any{"invocation_id": cancelID, "state": "STOP_REQUESTED"}
 		default:
+			if strings.HasPrefix(kind, "maintenance.") {
+				receipt, e = a.maintenanceCommand(s, id, kind, p)
+				if e != nil {
+					return e
+				}
+				break
+			}
 			if strings.HasPrefix(kind, "coordination.") {
 				receipt, e = a.coordinationCommand(s, id, kind, p)
 				if e != nil {

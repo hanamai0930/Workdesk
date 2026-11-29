@@ -116,9 +116,13 @@ def rewrite_office(template,path,params):
     return matches
 
 
-def office(path,template,p):
+def office(path,template,p,asset=None):
     from .office_render import convert
-    if template:
+    if template and 'office_object' in p:
+        from .document_objects import rewrite_object
+        rewrite_object(template,path,p,asset)
+        details='已修改指定对象并保留模板其余内容。'
+    elif template:
         n=rewrite_office(template,path,p)
         target=f'第 {p["slide"]} 页' if path.suffix.lower()=='.pptx' and 'slide' in p else ''
         details=f'{target}已替换 {n} 处，保留模板其他部件。'
@@ -127,8 +131,12 @@ def office(path,template,p):
         if path.suffix.lower()=='.docx':
             from docx import Document
             doc=Document()
-            for line in text.splitlines():
-                doc.add_paragraph(line)
+            if 'report_layout' in p:
+                from .document_word import create_report
+                create_report(doc,text,p['report_layout'])
+            else:
+                for line in text.splitlines():
+                    doc.add_paragraph(line)
             doc.save(path)
         else:
             from pptx import Presentation

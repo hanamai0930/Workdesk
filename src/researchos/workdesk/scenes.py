@@ -65,10 +65,18 @@ class Scenes:
                             self.c.put(db, 'scene_preset', {**row, 'prompt':prompt, 'revision':uid(), 'updated':time.time()})
                     self.c.put(db,'scene_initialized',{**marker, **{key+'_method':2 for key in pending}})
 
-    def handlers(self):return {'scene.save':self.save,'scene.enable':self.enable,'scene.default':self.set_default,'scene.remove':self.remove}
+    def handlers(self):return {'scene.package-export':self.share_export,'scene.package-apply':self.share_apply,'scene.save':self.save,'scene.enable':self.enable,'scene.default':self.set_default,'scene.remove':self.remove}
+
+    def share_export(self,db,p):
+        from .scene_sharing import package_for
+        return {'package':package_for(self,db,p.get('id'),p.get('revision')),'no_dispatch':True}
+
+    def share_apply(self,db,p):
+        from .scene_sharing import reviewed
+        return reviewed(self,db,p)
 
     def catalog(self,db):
-        return {'presets':self.c.all(db,'scene_preset'),'categories':[{'id':key,'name':DEFAULTS[key][0]} for key in DEFAULTS],
+        return {'shared_versions':[{k:v[k] for k in ('owner','revision','source_revision')} for v in self.c.all(db,'scene_shared_revision')], 'presets':self.c.all(db,'scene_preset'),'categories':[{'id':key,'name':DEFAULTS[key][0]} for key in DEFAULTS],
                 'loads':self.c.all(db,'scene_load')[:50],'effect':'NEW_WORK_ONLY','no_dispatch':True}
 
     def current(self,db,key):return next((p for p in self.c.all(db,'scene_preset') if p['scene']==key and p['default'] and p['enabled']),None)

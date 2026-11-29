@@ -30,7 +30,9 @@ def send(service, db, payload, *, cooperative=None):
     if not cooperative and not payload.get('task_id'):
         criteria=payload.pop('completion_criteria','')
         outputs=payload.pop('deliverable_files',[])
-        if not isinstance(criteria,str) or len(criteria)>4000 or not isinstance(outputs,list) or len(outputs)>32:
+        if isinstance(outputs,list) and len(outputs)>32:
+            raise ValueError(f'本任务列有 {len(outputs)} 个交付文件，最多 32 个。请调整文件清单或拆分任务。')
+        if not isinstance(criteria,str) or len(criteria)>4000 or not isinstance(outputs,list):
             raise ValueError('请核对完成条件与交付文件清单。')
         outputs=list(dict.fromkeys(workspace.relative(n) for n in outputs))
         if criteria.strip() or outputs:

@@ -88,10 +88,9 @@ def setup(service, db, payload, *, separated=False):
         reference = payload['file_selection']
         if not isinstance(reference, dict) or set(reference) != {'id', 'revision'}:
             raise ValueError('材料选择版本无效。')
-        chosen, expected = service.file_inspector.checked(db, reference)
-        if chosen['project_id'] != project:
-            raise ValueError('所选材料属于另一项目。')
-        configuration['file_selection'] = reference
+        names=files+[item['file'] for item in attachments.normalize(selected)]
+        chosen,expected=service.file_inspector.delivery_selection(db,reference,project,names)
+        configuration['file_selection']={key:chosen[key] for key in ('id','revision')}
     refs = {row['reference']['member_id']: row['reference'] for row in (*members.values(), lead)}
     return configuration, preparation[mode], planner, list(refs.values()), project, goal, expected
 

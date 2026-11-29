@@ -76,6 +76,15 @@ func (a *App) api(w http.ResponseWriter, r *http.Request, path string) {
 			return
 		}
 	}
+	if path == "/api/v2/workspace-kit/preview" && r.Method == "POST" {
+		kit, err := validateKit(body)
+		if err != nil {
+			failed(w, err)
+		} else {
+			response(w, 200, kit)
+		}
+		return
+	}
 	if path == "/api/v1/instance" && r.Method == "GET" {
 		response(w, 200, a.Identity())
 		return
@@ -112,7 +121,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request, path string) {
 	}
 	if path == "/api/v1/command" && r.Method == "POST" {
 		kind := str(body["kind"])
-		if strings.HasPrefix(kind, "coordination.") {
+		if strings.HasPrefix(kind, "maintenance.") || kind == "workspace-kit.apply" || strings.HasPrefix(kind, "coordination.") {
 			result, e := a.toolCommand(body)
 			if e != nil {
 				failed(w, e)
@@ -191,6 +200,12 @@ func readBody(w http.ResponseWriter, r *http.Request) ([]byte, error) {
 }
 func (a *App) v2(w http.ResponseWriter, r *http.Request, path string) (any, error) {
 	q := r.URL.Query()
+	if path == "/api/v2/maintenance-request" {
+		return a.maintenanceView(q.Get("id"))
+	}
+	if path == "/api/v2/workspace-kit" {
+		return a.workspaceKitView(q.Get("revision"))
+	}
 	if strings.HasPrefix(path, "/api/v2/projects/") && strings.HasSuffix(path, "/coordination") {
 		project := strings.TrimSuffix(strings.TrimPrefix(path, "/api/v2/projects/"), "/coordination")
 		return a.coordinationView(project, q.Get("revision"))
@@ -204,6 +219,12 @@ func (a *App) v2(w http.ResponseWriter, r *http.Request, path string) (any, erro
 	}
 	if path == "/api/v2/memories" || path == "/api/v2/project-handoffs" {
 		return a.readProjectMemory(path, q)
+	}
+	if path == "/api/v2/backup-plan" {
+		return a.readBackupPlan()
+	}
+	if path == "/api/v2/diagnostic-summary" {
+		return a.diagnosticSummary()
 	}
 	if path == "/api/v2/tool-schedules" {
 		return a.toolScheduleView(q)

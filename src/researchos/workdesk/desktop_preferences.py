@@ -170,7 +170,33 @@ def recover(user_root, request):
         return snapshot(user_root)
 
 
+PORTABLE_KEYS = ('launch', 'close', 'opener', 'notifications', 'connectionNoticeSeconds')
+
+def import_preferences(user_root, package):
+    if not isinstance(package, dict) or set(package) != {'format','values','expected'} or package['format'] != 'workdesk-preferences/1':
+        raise ValueError('请选择 Workdesk 通用偏好文件。')
+    for field in ('values','expected'):
+        if not isinstance(package[field],dict) or set(package[field]) != set(PORTABLE_KEYS):
+            raise ValueError('偏好文件范围不符。')
+    checked = {k: _checked(k,package['values'][k]) for k in PORTABLE_KEYS}
+    directory = Path(user_root) / 'config' / 'desktop'
+    directory.mkdir(parents=True, exist_ok=True)
+    with data_owner_lock(directory):
+        path = directory / 'preferences.json'
+        current = read(user_root)
+        if any(current[k] != package['expected'][k] for k in PORTABLE_KEYS):
+            raise ValueError('当前偏好已变化，请重新预览。')
+        original = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {'schema': 1, 'values': {}}
+        if path.is_file():
+            atomic_bytes(directory / 'preferences.previous.json',path.read_bytes())
+        original['values'].update(checked)
+        atomic_json(path,original)
+        return snapshot(user_root)
+
+
 def save(user_root, key, value):
+    if key == 'portable':
+        return import_preferences(user_root, value)
     value = _checked(key, value)
     if key == 'workDirectory' and value:
         value = str(_directory(value))

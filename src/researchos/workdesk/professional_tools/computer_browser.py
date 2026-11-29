@@ -49,7 +49,7 @@ def read_url(url, boundary):
 def operate(p,root):
     from playwright.sync_api import sync_playwright
     action=p['action']
-    if action not in ('browser.read','browser.fill','browser.click','browser.download'):
+    if action not in ('browser.read','browser.fill','browser.click','browser.dynamic-click','browser.download'):
         raise ValueError('不支持此浏览器操作。')
     boundary=origin(p['origin'])
     scope=urlsplit(p['origin'])
@@ -70,19 +70,27 @@ def operate(p,root):
         raise ValueError('请指定准确的页面元素 ID。')
     # Fetch only URLs explicitly named in the grant. Even same-origin images,
     # frames, scripts, forms, prefetches and redirects receive no transport.
+    dynamic=action=='browser.dynamic-click'
+    if dynamic:
+        output_id=p.get('output_id')
+        if not isinstance(output_id,str) or not re.fullmatch('[A-Za-z_][A-Za-z0-9_-]{0,99}',output_id):
+            raise ValueError('请指定回读结果的元素 ID。')
     with sync_playwright() as pw:
         browser=pw.chromium.launch(channel='msedge',headless=True)
         try:
-            ctx=browser.new_context(java_script_enabled=False,service_workers='block',accept_downloads=False)
+            ctx=browser.new_context(java_script_enabled=dynamic,service_workers='block',accept_downloads=False)
             page=ctx.new_page()
             page.set_default_timeout(5000)
             doc={'html':raw,'type':mime,'charset':charset,'url':url.split('#')[0]}
+            delivered=False
             def respond(route):
-                if route.request.is_navigation_request() and route.request.frame==page.main_frame and route.request.url.split('#')[0]==doc['url']:
+                nonlocal delivered
+                if (not dynamic or not delivered) and route.request.is_navigation_request() and route.request.frame==page.main_frame and route.request.url.split('#')[0]==doc['url']:
+                    delivered=True
                     media=doc['type']
                     encoding=doc['charset'] if re.fullmatch(r'[A-Za-z0-9_-]+',doc['charset']) else 'utf-8'
                     route.fulfill(body=doc['html'],headers={'Content-Type':media+'; charset='+encoding,
-                        'Content-Security-Policy':"default-src 'none'; form-action 'none'; base-uri 'none'; sandbox allow-same-origin"})
+                        'Content-Security-Policy':("default-src 'none'; script-src 'unsafe-inline'; form-action 'none'; base-uri 'none'; sandbox allow-scripts" if dynamic else "default-src 'none'; form-action 'none'; base-uri 'none'; sandbox allow-same-origin")})
                 else:route.abort()
             # Use Chromium's canonical URL serialization when comparing a request.
             from urllib.parse import urldefrag
@@ -96,7 +104,19 @@ def operate(p,root):
                     raise ValueError('未找到唯一可见的指定元素。')
                 tag=loc.evaluate('(el)=>el.tagName.toLowerCase()')
                 typ=(loc.get_attribute('type') or 'text').lower()
-                if action=='browser.fill':
+                if dynamic:
+                    if tag!='button' or loc.get_attribute('type') not in (None,'button'):
+                        raise ValueError('请选择页面内的普通按钮。')
+                    output=page.locator('#'+output_id)
+                    if output.count()!=1 or not output.is_visible():
+                        raise ValueError('未找到唯一可见的结果区域。')
+                    before=output.inner_text()[:8192]
+                    loc.click()
+                    page.wait_for_function('(s)=>{const el=document.getElementById(s.id); return el && el.innerText.slice(0,8192)!==s.before}',arg={'id':output_id,'before':before},timeout=5000)
+                    after=output.inner_text()[:8192]
+                    if before==after:raise ValueError('页面结果已恢复到原值，未确认变更。')
+                    receipt.update(scripts=True,before=before,after=after,output_id=output_id,summary='已操作当前页面并读回变化后的结果。')
+                elif action=='browser.fill':
                     text=p.get('text')
                     if not isinstance(text,str) or len(text)>4096 or (tag!='textarea' and (tag!='input' or typ not in ('text','search'))):
                         raise ValueError('仅支持普通文本框或搜索框中的有限文本。')
