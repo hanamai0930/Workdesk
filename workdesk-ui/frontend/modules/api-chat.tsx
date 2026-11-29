@@ -81,7 +81,7 @@ function ChatTokenUsage({ replies }: { replies: { usage?: TokenReceipt; state: s
 export function ApiChat({v,chat}:any){
   const c=v.chats.find((row:any)=>row.id===v.activeChat),rows=c?.route==='api'?c.messages:[];
   const pending=!!c?.pending,bridge=window.WorkdeskWorkbench,api=chat.api;
-  const name=api?.name?.replace(/ API$/, '')||'DeepSeek',deepseek=api?.provider!=='qwen';
+  const name=api?.name?.replace(/ API$/, '')||c?.provider||'API',deepseek=api?.provider==='deepseek';
   const display=chatDisplayNames(c?.config?.model||v.chatApiModel||name);
   const [draft,setDraft]=useState(v.chatInput||'');
   const [dragging,setDragging]=useState(false);
@@ -127,11 +127,14 @@ export function ApiChat({v,chat}:any){
     <ChatFrame record={c} records={v.chats} projectId={v.project} api filesDisabled={attachmentsBusy}>
     <div className="wd-chat-toolbar">
       <ChatRoutePicker route="api" busy={v.busy}/>
-      <NativeSelect key={api?.provider} id="wb-api-provider" aria-label="API 大模型" defaultValue={api?.provider||'deepseek'} disabled={locked||v.busy}>
-        {(chat.apiServices?.length?chat.apiServices:[{provider:'deepseek',name:'DeepSeek'}]).map((service:any)=><option key={service.provider} value={service.provider}>{service.name.replace(/ API$/, '')}</option>)}
-      </NativeSelect>
-      <NativeSelect key={v.chatApiModel} id="wb-api-model" aria-label={name+' API 模型'} defaultValue={v.chatApiModel} disabled={locked||v.busy}>{(api?.models||['deepseek-flash','deepseek-v4-pro']).map((m:string)=><option key={m} value={m}>{m}</option>)}</NativeSelect>
-      <span className="wd-api-route-label" title="当前会话和待发内容的本地估算">上下文约 {tokenNumber.format(contextTokens)} / {tokenNumber.format(limit)} Token（{(ratio*100).toFixed(1)}%）</span>
+      {(chat.apiServices.length>0||c)&&<NativeSelect key={api?.provider||c?.provider||''} id="wb-api-provider" aria-label="API 大模型" defaultValue={api?.provider||c?.provider||''} disabled={locked||v.busy}>
+        {!api&&!c&&<option value="">选择聊天 API</option>}
+        {c&&!chat.apiServices.some((row:any)=>row.provider===c.provider)&&<option value={c.provider}>{name}（当前不可用）</option>}
+        {chat.apiServices.map((service:any)=><option key={service.provider} value={service.provider}>{service.name.replace(/ API$/, '')}</option>)}
+      </NativeSelect>}
+      {(api||c)&&<NativeSelect key={v.chatApiModel} id="wb-api-model" aria-label={name+' API 模型'} defaultValue={v.chatApiModel} disabled={locked||v.busy}>{(locked?[c.config.model]:api?.models||[]).map((m:string)=><option key={m} value={m}>{m}</option>)}</NativeSelect>}
+      {!api?.ready&&<a href={'#connect/chat-api/'+encodeURIComponent(c?.provider||'')}>配置聊天 API</a>}
+      {(api?.ready||c)&&<span className="wd-api-route-label" title="当前会话和待发内容的本地估算">上下文约 {tokenNumber.format(contextTokens)} / {tokenNumber.format(limit)} Token（{(ratio*100).toFixed(1)}%）</span>}
       {locked&&<p className="wd-api-model-lock">本聊天的厂商与模型已固定。<button type="button" data-wb="new" disabled={attachmentsBusy}>新建聊天以更换模型</button></p>}
     </div>
     <ThreadPrimitive.Viewport className="wd-api-viewport" data-reading-viewport scrollToBottomOnRunStart={false} onDragOverCapture={dragOver} onDropCapture={drop}
@@ -143,9 +146,9 @@ export function ApiChat({v,chat}:any){
     <div className="wd-api-compose-area" onDragOverCapture={dragOver} onDropCapture={drop}
       onDragLeave={event=>{if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false);}}>
       <div className="wd-api-home">
-        {!rows.length&&<h2>欢迎回来，随时开始吧</h2>}
-        {warning>0&&<div className="wd-api-context-warning" role="alert" data-context-warning={warning}>上下文已达到{warning}%{warning===95?'，即将用满':'，请留意剩余空间'}。请保存或导出聊天记录，并切换新聊天；这里不会自动压缩或删减历史。<button type="button" data-wb="new">切换新聊天</button><button type="button" data-wb="export-md" disabled={!c}>导出记录</button></div>}
-        <ComposerPrimitive.Root id="wb-chat-form" onSubmit={e=>e.stopPropagation()}>
+        {!rows.length&&api?.ready&&<h2>新聊天</h2>}
+        {warning>0&&<div className="wd-api-context-warning" role="alert" data-context-warning={warning}>上下文已达到{warning}%{warning===95?'，即将用满':'，请留意剩余空间'}。请保存或导出当前记录后，新建对话。<button type="button" data-wb="new">切换新聊天</button><button type="button" data-wb="export-md" disabled={!c}>导出记录</button></div>}
+        {(api?.ready||pending)&&<ComposerPrimitive.Root id="wb-chat-form" onSubmit={e=>e.stopPropagation()}>
           <div className="wd-api-composer" data-chat-file-drop data-dragging={dragging || undefined}>
             {dragging && <div className="wd-api-drop-hint">松开即可添加附件</div>}
             {reading && <small role="status">正在读取附件…</small>}
@@ -153,16 +156,15 @@ export function ApiChat({v,chat}:any){
               <Textarea id="wb-chat-input" aria-label="Chat 消息" rows={2} maxLength={6000000} placeholder={'给 '+display.assistant+' 发送消息'} onInput={e=>setDraft(e.currentTarget.value)}/>
             </ComposerPrimitive.Input>
             {files.length>0&&<div className="wd-api-files">{files.map((f:any)=><span key={f.id}><Paperclip/>{f.name}<button type="button" data-wb="chat-api-remove-file" data-id={f.id} aria-label={'移除附件：'+f.name} disabled={attachmentsBusy}><X/></button></span>)}</div>}
-            {deepseek&&v.chatSearch&&<div className="wd-api-search-query"><label htmlFor="wb-chat-search-query">搜索词（可选）</label><input id="wb-chat-search-query" maxLength={128} defaultValue={v.chatSearchQuery||''} placeholder="问题超过128字时，在这里填写关键词" onChange={e=>bridge.chatSearchQuery(e.target.value)} disabled={attachmentsBusy}/><small>发送时调用一次官方搜索，可能产生搜索费用。</small></div>}
+            {deepseek&&v.chatSearch&&<div className="wd-api-search-query"><label htmlFor="wb-chat-search-query">搜索词（可选）</label><input id="wb-chat-search-query" maxLength={128} defaultValue={v.chatSearchQuery||''} placeholder="输入搜索关键词" onChange={e=>bridge.chatSearchQuery(e.target.value)} disabled={attachmentsBusy}/><small>发送时调用一次官方搜索，可能产生搜索费用。</small></div>}
             <input id="wb-chat-file-input" type="file" multiple hidden accept=".txt,.md,.csv,.json,.log,.py,.js,.ts,.tsx,.html,.css,.xml,.yaml,.yml,.sql,.ini,.toml,.rst,.pdf,.docx,.epub,.png,.jpg,.jpeg,.gif,.webp" onChange={e=>{const selected=Array.from(e.target.files||[]);e.target.value='';void attachFiles(selected);}}/>
             <div className="wd-api-composer-tools"><Button type="button" variant="ghost" className="wd-api-thinking" data-wb="chat-api-thinking" aria-pressed={v.chatThinking} disabled={attachmentsBusy}><Brain/>深度思考</Button>{deepseek&&<Button type="button" variant="ghost" className="wd-api-thinking" data-wb="chat-api-search" aria-pressed={v.chatSearch} disabled={attachmentsBusy}><Globe/>联网搜索</Button>}
               <Button type="button" variant="ghost" size="icon" data-wb="chat-api-upload" aria-label="上传聊天文件" title={'点击或拖入文本、PDF、DOCX、EPUB 文件。'+(deepseek?'DeepSeek Flash 也可读图片。':'')} disabled={attachmentsBusy}><Paperclip/></Button>
               {pending?<ComposerPrimitive.Cancel asChild><Button type="button" className="wd-api-send" aria-label="停止 API 回复"><Square/></Button></ComposerPrimitive.Cancel>:files.length&&!draft.trim()?<Button type="button" className="wd-api-send" aria-label="发送 Chat 消息" disabled={reading||v.busy||!api?.ready} onClick={()=>bridge.submitText('')}><ArrowUp/></Button>:<ComposerPrimitive.Send asChild><Button type="button" className="wd-api-send" aria-label="发送 Chat 消息" disabled={reading||v.busy||!api?.ready}><ArrowUp/></Button></ComposerPrimitive.Send>}
             </div>
           </div>
-        </ComposerPrimitive.Root>
-        <p className="wd-api-caption">{deepseek?'本chat由deepseek的API提供服务。TOKEN有价，请谨慎聊天':'本聊天通过 Qwen API 发送，按官方用量规则计费。'}</p>
-        {api&&<p className="wd-api-status">{!api.ready&&<>尚未配置 {name} 的 API 凭据。</>}<a href={'#connect/chat-api/'+encodeURIComponent(api.provider)}>{api.ready?'管理 API Key':'连接 API'}</a></p>}
+        </ComposerPrimitive.Root>}
+        {api?.ready&&<p className="wd-api-caption">{name} API 按用量计费。 <a href={'#connect/chat-api/'+encodeURIComponent(api.provider)}>管理 API Key</a></p>}
       </div>
     </div>
     </ChatFrame>

@@ -242,10 +242,10 @@ function Diagnostics({ data, diagnostics, busy, pending }: SettingsProps) {
   return <details className="wd-settings-diagnostics" open={diagnostics}>
     <summary><Wrench aria-hidden="true"/><span>服务与诊断</span><ChevronDown aria-hidden="true"/></summary>
     <div className="wd-settings-diagnostics-body">
-      <h3>控制服务来源与版本</h3><DiagnosticExport/>
+      <h3>服务信息</h3><DiagnosticExport/>
       <dl>
-        <dt>工程位置</dt><dd>{data?.health?.program_base || '未读取'}</dd>
-        <dt>实现版本</dt><dd className="wd-settings-version">{data?.health?.implementation || '未读取'}</dd>
+        <dt>程序目录</dt><dd>{data?.health?.program_base || '未读取'}</dd>
+        <dt>运行版本</dt><dd className="wd-settings-version">{data?.health?.implementation || '未读取'}</dd>
         <dt>资料位置</dt><dd>{data?.storage?.library || '未读取'}</dd>
       </dl>
       <div className="wd-settings-diagnostic-actions">
@@ -344,7 +344,7 @@ function StorageSettings() {
       </div>}
     </Group>
     <Group title="备份" inside>
-      <Row label="创建本地备份"><Button className="wd-settings-button wd-settings-primary" disabled={busy || !data} onClick={() => void saveBackup(false)}>创建备份</Button></Row>
+      <Row label="本地快照"><Button className="wd-settings-button wd-settings-primary" disabled={busy || !data} onClick={() => void saveBackup(false)}>创建备份</Button></Row>
       <Row label="最近备份"><span>{mostRecentBackup ? new Date(mostRecentBackup * 1000).toLocaleString('zh-CN', { hour12: false }) : data ? '暂无备份' : '—'}</span></Row>
       <Row label="备份副本"><LinkButton href="#libraries">管理备份</LinkButton></Row>
     </Group>
@@ -604,12 +604,12 @@ export function SettingsPage(props: SettingsProps) {
               </option>)}
             </NativeSelect></Row>
             {selectedAccessMode?.description && <p className="wd-settings-note">{selectedAccessMode.description}</p>}
-            {selectedAccess.modes.filter(mode => !mode.supported).map(mode => <p key={mode.id} className="wd-settings-note">{mode.name}：{mode.reason || '此工作端暂未支持。'}</p>)}
-          </> : <p className="wd-settings-note" role="status">尚未读取工作端权限，请重新读取偏好。</p>}
+            {selectedAccess.modes.filter(mode => !mode.supported).map(mode => <p key={mode.id} className="wd-settings-note">{mode.name}：{mode.reason || '该工作端不支持此模式。'}</p>)}
+          </> : <p className="wd-settings-note" role="status">无法读取工作端权限，请刷新设置。</p>}
         </Group>
         <Group title="本次工作的访问范围">
           <Row label="文件、命令与网络"><LinkButton href="#work">在 Work 中查看</LinkButton></Row>
-          <p className="wd-settings-note">默认权限用于之后的新工作；本次可用范围由所选工作端的原生权限模式决定。</p>
+          <p className="wd-settings-note">默认设置用于新任务，实际权限由所选工作端决定。</p>
         </Group>
       </> : <p role="status">暂无可用的权限偏好。</p>;
       break;
@@ -636,7 +636,7 @@ export function SettingsPage(props: SettingsProps) {
           <Row label="运行状态与恢复"><LinkButton href="#settings/operations">查看运行</LinkButton></Row>
         </Group>
         <Group title="本地偏好">
-          <Row label="偏好文件状态">{preferences?.recovery ? '损坏，等待确认恢复' : preferences ? '已就绪' : '尚未读取'}</Row>
+          <Row label="偏好文件状态">{preferences?.recovery ? '文件损坏，需恢复' : preferences ? '已就绪' : '未读取'}</Row>
           {preferences?.lastRecovery && <details><summary>上次恢复记录</summary><p>{new Date(preferences.lastRecovery.at * 1000).toLocaleString('zh-CN')} · {preferences.lastRecovery.source==='backup'?'使用有效副本':'使用默认设置'}</p>
             <p>原件校验值 <code style={{overflowWrap:'anywhere'}}>{preferences.lastRecovery.original}</code></p></details>}
         </Group>
@@ -666,7 +666,7 @@ export function SettingsPage(props: SettingsProps) {
     <section className="wd-settings" ref={root} aria-labelledby="wd-settings-title" data-react-settings>
       <header className="wd-settings-header"><h1 id="wd-settings-title" className="wd-settings-title">{active?.name || '设置'}</h1></header>
       {['general','notifications','chat','access'].includes(page) && <p className="wd-settings-save-hint">
-        {page==='general'?'下拉选项更改后立即保存；昵称需点击“保存”。':'选项更改后立即保存。'}</p>}
+        {page==='general'?'选项自动保存，修改昵称后请点击“保存”。':'选项自动保存。'}</p>}
       {message && !messageTarget && <FeedbackMessage feedback={{target:null,message,kind:messageKind}}/>}
       <details className={'wd-settings-mobile-nav' + (sidebar ? '' : ' standalone')}><summary>设置分类与搜索</summary>{navigation}</details>
       {preferences?.recovery && <section className="wd-settings-card wd-settings-group" role="alert">
@@ -681,7 +681,7 @@ export function SettingsPage(props: SettingsProps) {
           <p>审批策略：{accessOptions.length ? accessOptions.map(option => {
             const mode = restore === 'backup' ? preferences.recovery?.backup?.workAccess[option.partner_id] || option.default : option.default;
             return option.name + ' ' + (option.modes.find(item => item.id === mode)?.name || '待重新选择');
-          }).join('，') : '尚未读取工作端权限'}</p>
+          }).join('，') : '未读取工作端权限'}</p>
           <div className="wd-settings-actions"><Button disabled={pendingPreference} onClick={()=>void confirmRestore()}>{restore==='backup'?'确认恢复副本':'确认恢复默认设置'}</Button>
             <Button variant="outline" disabled={pendingPreference} onClick={()=>setRestore(null)}>取消恢复</Button></div>
         </>}

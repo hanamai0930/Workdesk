@@ -1,5 +1,5 @@
 import {WorkspaceViews} from './workspace-views';
-import { ArrowLeft, ArrowRight, PanelLeft, House, LibraryBig, ClipboardList, Plug, MoreHorizontal, Search, SquarePen, Plus, Save, Bell, Settings, CircleHelp, Gauge, RefreshCw } from 'lucide-react';
+import { ArrowLeft, ArrowRight, PanelLeft, House, LibraryBig, ClipboardList, Plug, MoreHorizontal, Search, SquarePen, Plus, Bell, Settings, CircleHelp, Gauge, RefreshCw } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { Separator } from '../components/ui/separator';
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -69,18 +69,17 @@ function DevelopmentIdentity(){
   return <>
     <section className="wd-instance-bar" data-instance-channel="development" aria-label="开发实例">
       <Button type="button" variant="outline" size="xs" aria-haspopup={instance?'dialog':undefined} aria-controls={instance?'wd-instance-dialog':undefined}
-        disabled={!instance&&!failed} onClick={()=>{if(instance){setOpen(true);panel.current?.showModal();}else reload(value=>value+1);}}>开发<span className="wd-instance-more">{instance?' · 实例详情':failed?' · 重试核对':''}</span></Button>
+        disabled={!instance&&!failed} onClick={()=>{if(instance){setOpen(true);panel.current?.showModal();}else reload(value=>value+1);}}>开发<span className="wd-instance-more">{instance?' · 实例详情':failed?' · 重新读取':''}</span></Button>
       {instance?<span className="wd-instance-location" title={instance.program_root}>开发源码目录：{instance.program_root}</span>:
-        <span role="status">{failed?'暂未核对实例身份，点击开发重试。':'正在核对开发实例…'}</span>}
+        <span role="status">{failed?'实例信息读取失败。':'正在读取实例信息…'}</span>}
     </section>
     {instance&&<dialog id="wd-instance-dialog" ref={panel} className="wd-instance-dialog" aria-labelledby="wd-instance-title" onClose={()=>setOpen(false)}>
       <header><h2 id="wd-instance-title">Workdesk · 开发实例</h2>
         <Button type="button" variant="ghost" size="sm" onClick={()=>panel.current?.close()} aria-label="关闭实例详情">关闭</Button>
       </header>
-      <dl>{fields.slice(0,3).map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value||'尚未取得'}</dd></div>)}</dl>
-      <details><summary>版本与服务身份</summary><dl>{fields.slice(3).map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value||'尚未取得'}</dd></div>)}</dl></details>
+      <dl>{fields.slice(0,3).map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value||'无记录'}</dd></div>)}</dl>
+      <details><summary>版本与服务身份</summary><dl>{fields.slice(3).map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value||'无记录'}</dd></div>)}</dl></details>
       {open&&<Suspense fallback={<p role="status">正在打开本地工具与记录…</p>}><CoreWorkspace instance={instance}/></Suspense>}
-      <p>任务执行位置以任务中选择的工作目录为准。</p>
     </dialog>}
   </>;
 }
@@ -122,7 +121,7 @@ function QuotaPopup(){
       const result=await response.json();
       if(result.observation?.status==='FAILED')throw Error();
     }));
-    if(results.some(result=>result.status==='rejected'))setMessage('部分额度刷新失败，请查看明细。');
+    if(results.some(result=>result.status==='rejected'))setMessage('部分账户额度刷新失败。请查看用量明细。');
     setLoading(false);
     reload(value=>value+1);
   }
@@ -137,7 +136,7 @@ function QuotaPopup(){
           <RefreshCw/></Button>
       </header>
       {readState==='reading'&&<p role="status">正在读取额度…</p>}
-      {readState==='failed'&&<p role="status">{data?'读取失败，以下为上次读取的额度。':'暂时无法读取额度。'} 可点击刷新重试。</p>}
+      {readState==='failed'&&<p role="status">{data?'读取失败，显示上次记录。':'额度读取失败。'}</p>}
       {models.map(model=><div key={model.id} className="wd-quota-popup-row" data-model-summary={model.id}>
         <div className="wd-quota-popup-heading"><strong>{model.model}</strong>{model.partial&&<small>部分记录</small>}</div>
         <small>来源：{model.source_label}</small><span>近 7 天已记录 {model.tokens==null?'—':quotaNumber.format(model.tokens)} Tokens</span>
@@ -147,7 +146,7 @@ function QuotaPopup(){
         {group.balance&&<span title={group.balance.exact}>{group.balance.text}</span>}
         {[...group.lines].map(line=><span key={line}>{line}</span>)}
       </div>)}
-      {readState==='ready'&&!models.length&&!balances.length&&<p>暂无用量。</p>}
+      {readState==='ready'&&!models.length&&!balances.length&&<p>近 7 天无用量记录。</p>}
       {message&&<p role="status">{message}</p>}
       <a href="#settings/usage" onClick={()=>panel.current?.hidePopover()}>用量与预算明细</a>
     </div>
@@ -171,14 +170,14 @@ function SidebarResize() {
 export function Shell() {
   return <>
     <div className="wk-topbar">
-      <Button variant="ghost" size="icon" className="wk-icon" data-wb="back" aria-label="后退"><ArrowLeft/></Button>
-      <Button variant="ghost" size="icon" className="wk-icon" data-wb="forward" aria-label="前进"><ArrowRight/></Button>
-      <Button variant="ghost" size="icon" className="wk-icon" data-wb="sidebar" aria-label="显示或收起侧栏" aria-controls="sidebar" aria-expanded="false"><PanelLeft/></Button>
+      <Button variant="ghost" size="icon" className="wk-icon" data-wb="back" aria-label="后退" title="后退"><ArrowLeft/></Button>
+      <Button variant="ghost" size="icon" className="wk-icon" data-wb="forward" aria-label="前进" title="前进"><ArrowRight/></Button>
+      <Button variant="ghost" size="icon" className="wk-icon" data-wb="sidebar" aria-label="显示或收起侧栏" title="展开或收起侧栏" aria-controls="sidebar" aria-expanded="false"><PanelLeft/></Button>
       <WorkspaceViews/>
       <nav className="wk-menubar" aria-label="应用菜单">{[['file','文件'],['edit','编辑'],['view','视图'],['help','帮助']].map(([key,label]) => <Button key={key} variant="ghost" className="wk-top-menu" data-wb-menu={key} aria-haspopup="menu" aria-expanded="false">{label}</Button>)}</nav>
       <div className="wk-topbar-workspace"><span id="wb-title" className="wk-header-title"/>
         <div className="wk-mode-tabs" aria-label="对话模式"><a href="#chat" id="wb-chat-tab">Chat</a><a href="#work" id="wb-work-tab">Work</a></div>
-        <div className="wk-header-actions" id="wb-header-actions"><Button variant="ghost" size="icon" className="wk-icon" data-wb="new" aria-label="新建对话"><Plus/></Button></div>
+        <div className="wk-header-actions" id="wb-header-actions"><Button variant="ghost" size="icon" className="wk-icon" data-wb="new" aria-label="新建对话" title="新建对话"><Plus/></Button></div>
       </div>
     </div>
     <DevelopmentIdentity/>
@@ -199,9 +198,9 @@ export function Shell() {
         </div>
       </nav>
       <aside className="wk-sidebar" id="sidebar" aria-label="项目与对话">
-        <div className="wk-brand">Workdesk<Button variant="ghost" size="icon" className="wk-icon" data-wb="search" aria-label="搜索对话"><Search/></Button><Button variant="ghost" size="icon" className="wk-icon wk-sidebar-close" data-wb="sidebar" aria-label="关闭导航侧栏"><PanelLeft/></Button></div>
+        <div className="wk-brand">Workdesk<Button variant="ghost" size="icon" className="wk-icon" data-wb="search" aria-label="搜索对话" title="搜索对话"><Search/></Button><Button variant="ghost" size="icon" className="wk-icon wk-sidebar-close" data-wb="sidebar" aria-label="关闭导航侧栏" title="收起侧栏"><PanelLeft/></Button></div>
         <Button variant="ghost" className="wk-new" data-wb="new"><SquarePen/><span id="wb-new-label">新聊天</span></Button>
-        <div id="wb-sidebar"/><div className="wk-sidebar-footer"><Save/><span>本地工作台</span></div>
+        <div id="wb-sidebar"/>
         <div id="wb-settings-sidebar" data-ui-module="settings"/>
       </aside>
       <SidebarResize/>
@@ -213,7 +212,7 @@ export function Shell() {
     </div>
     <div hidden aria-hidden="true"><span id="task-count"/><div id="recent-nav"/><span id="breadcrumb"/><span id="load-status"/><button data-action="theme"/></div>
     <dialog id="search-dialog" className="search-dialog" aria-label="搜索已保存记录"><div className="search-field"><Search/><input id="search-input" placeholder="搜索已保存记录…" aria-label="搜索已保存记录"/><kbd>Esc</kbd></div><div id="search-results" className="search-results"/><div className="search-foot">仅搜索本地记录</div></dialog>
-    <dialog id="confirm-dialog" className="confirm-dialog" aria-labelledby="wd-stop-confirm-title"><h2 id="wd-stop-confirm-title">登记停止请求？</h2><p>向所选任务登记停止意图，随后核对后台中断和退出记录。</p><div className="dialog-actions"><Button variant="outline" data-action="cancel-stop">取消</Button><Button variant="destructive" data-action="confirm-stop">登记停止请求</Button></div></dialog>
+    <dialog id="confirm-dialog" className="confirm-dialog" aria-labelledby="wd-stop-confirm-title"><h2 id="wd-stop-confirm-title">停止所选任务？</h2><p>提交请求后，可在任务详情查看进程退出状态。</p><div className="dialog-actions"><Button variant="outline" data-action="cancel-stop">取消</Button><Button variant="destructive" data-action="confirm-stop">请求停止</Button></div></dialog>
     <dialog id="wb-dialog" className="wb-dialog"/><div id="wb-overlays"/><div className="toast" id="toast" role="status" aria-live="polite"/>
   </>;
 }

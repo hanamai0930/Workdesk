@@ -14,6 +14,8 @@ window.WorkdeskChatAPI=function(B){
     const content=v.chatInput,generation=v.generation,model=v.chatApiModel,thinking=v.chatThinking,provider=v.chatApiProvider;let origin=location.hash;
     const attachments=[...(v.chatFiles||[])],search=provider==='deepseek'&&!!v.chatSearch,search_query=v.chatSearchQuery||'';
     if(!content.trim()&&!attachments.length)return;
+    const service=B.apiServices().find(row=>row.provider===provider&&row.ready);
+    if(!service||!service.models.includes(model))throw Error('请先配置并选择可用的聊天 API。');
     let row=chat();
     const created=!row||row.route!=='api';
     if(created)row=(await command('chat.create',{provider,route:'api'})).chat;

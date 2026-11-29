@@ -68,7 +68,7 @@ function Panel({context,onClose}:Props){
       await core.command('coordination.'+action,{...fields,project_id:project,revision},crypto.randomUUID(),project);
       if(!alive.current)return true;
       await reload();void Promise.all([loadMaterials(),loadLedger()]).catch(e=>{if(alive.current)setError(message(e));});
-      if(alive.current){setNotice('已保存本次操作。');if(action==='save')resetEditor(n=>n+1);}
+      if(alive.current){setNotice('已保存。');if(action==='save')resetEditor(n=>n+1);}
       return true;
     }catch(e){if(alive.current){setError(message(e));if(e instanceof CoreRequestError&&e.unknown)setPending(e.commandId||'');else await reload().catch(()=>{});}return false;}
     finally{lock.current=false;if(alive.current)setBusy(false);}
@@ -83,9 +83,9 @@ function Panel({context,onClose}:Props){
   const control=(action:string,label:string)=><button type="button" disabled={noActions} onClick={()=>void mutate(action,{confirm:true})}>{label}</button>;
   return <section className="dt-panel coord-panel" aria-label="项目统筹">
     <header><div>{context.name&&<small>{context.name}</small>}<h2>项目统筹</h2></div><div className="coord-actions"><button type="button" disabled={busy} onClick={()=>{setError('');void refresh();}}>刷新</button><button type="button" onClick={onClose}>关闭</button></div></header>
-    {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}{pending&&<p role="status">操作回执待核实 <code>{pending}</code> <button disabled={busy} onClick={()=>void receipt()}>查原回执</button></p>}
+    {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}{pending&&<p role="status">操作待核对 <code>{pending}</code> <button disabled={busy} onClick={()=>void receipt()}>查原回执</button></p>}
     {!view&&<p role="status">正在读取项目…</p>}
-    {plan&&<div className="coord-summary"><strong>{plan.goal}</strong><p>{labelState(plan.state)} · 第 {plan.revision} 版 · {levelLabels[plan.participation]}</p><small>完成标准 · {plan.criteria}</small>
+    {plan&&<div className="coord-summary"><strong>{plan.goal}</strong><p>{labelState(plan.state)} · 版本 {plan.revision} · {levelLabels[plan.participation]}</p><small>完成标准 · {plan.criteria}</small>
       <div className="coord-actions">
       {plan.state==='DRAFT'&&control('confirm','确认项目路线')}
       {plan.state==='CONFIRMED'&&control('start','授权并开始项目')}

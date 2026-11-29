@@ -139,7 +139,7 @@ export default function DocumentTools({context,onClose}:{context:Target;onClose:
       <details><summary>授权与执行记录</summary><dl>
         {[['作业',job.id],['授权',job.authorization_id],['项目',job.project_id],['任务',job.task_id],['执行尝试',job.attempt_id]].map(([k,v])=>v&&<div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
         {!!job.input_versions&&<pre>{JSON.stringify(job.input_versions,null,2)}</pre>}</details>
-      {Array.isArray(job.checks)&&job.checks.length>0&&<details open><summary>版本检查</summary><ul>{job.checks.map((check,i)=><li key={i}>
+      {Array.isArray(job.checks)&&job.checks.length>0&&<details open={job.checks.some(check=>check.state==='FAILED')}><summary>版本检查（{job.checks.length} 项）</summary><ul>{job.checks.map((check,i)=><li key={i}>
         {check.detail||check.kind} · {({PASSED:'通过',FAILED:'未通过',PENDING:'待检查',SKIPPED:'已跳过'} as Record<string,string>)[check.state]||check.state}
       </li>)}</ul></details>}
       {job.artifacts?.map((file,index)=><div className="dt-file" key={file.path}><strong>{baseName(file.path)}</strong>

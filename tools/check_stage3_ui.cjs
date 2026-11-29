@@ -44,12 +44,15 @@ const {chromium} = require(require.resolve('playwright',{paths:[
       const handoff=page.locator('details > summary').filter({hasText:'· 接续材料'}).first();
       await handoff.click();
       await page.goto('http://127.0.0.1:'+state.port+'/s/'+state.token+'/#projects');
-      await page.locator('[data-project-card="'+config.default_project_id+'"]').getByRole('button',{name:'项目版本归档'}).click();
+      const card=page.locator('[data-project-card="'+config.default_project_id+'"]');
+      await card.locator('[data-project-tools] > summary').click();
+      await card.getByRole('button',{name:'项目版本归档'}).click();
       const archive=page.getByRole('dialog',{name:'项目版本归档'});
       await archive.getByText(/已重开/).first().waitFor();
       await page.screenshot({path:path.join(fixture,'archive.png')});
     }else if(batch==='D'){
       const card=page.locator('[data-project-card="'+config.default_project_id+'"]');
+      await card.locator('[data-project-tools] > summary').click();
       await card.getByRole('button',{name:'工具预约',exact:true}).click();
       const dialog=page.getByRole('dialog',{name:'项目工具预约'});
       await dialog.getByLabel('预约操作').selectOption('env.inspect');

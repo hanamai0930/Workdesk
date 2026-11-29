@@ -65,7 +65,7 @@ function ArchivePanel({project,onClose}:{project:string;onClose:()=>void}) {
   }
   const disabled=busy||!!pending;
   return <section className="dt-panel"><header><h2>范围归档</h2><button onClick={onClose}>关闭</button></header>
-    <p>选择要保留的具体版本。导出包包含原始字节和来源清单，归档与重开均保留原位置的文件。</p>
+    <p>选定版本后可导出原文件与来源清单。归档和重开都会保留项目原件。</p>
     {error&&<p role="alert">{error}</p>}
     {pending&&<p>待核对命令 {pending} <button disabled={busy} onClick={()=>void perform(async()=>{
       const data=await core.receipt(pending);
@@ -84,7 +84,7 @@ function ArchivePanel({project,onClose}:{project:string;onClose:()=>void}) {
       })}>更多材料</button>}
       <button disabled={selection.length<1||selection.length>32} onClick={()=>submit('preview',{versions:selection})}>预览选定范围（{selection.length}/32）</button>
     </fieldset>
-    <h3>已登记范围</h3>
+    <h3>归档记录</h3>
     {scopes.map(s=><button key={s.archive_id} disabled={busy} aria-pressed={s.archive_id===focus} onClick={()=>setFocus(s.archive_id)}>
       {status[s.state]||s.state} · {s.manifest[0]?.name} · {s.manifest.length} 个版本
     </button>)}

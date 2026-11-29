@@ -37,6 +37,7 @@
     "docs/assets/workflow-overview.svg",
     "pyproject.toml",
     "tests/support.py",
+    "tests/goal_fixtures.py",
     "tests/test_stage7_recovery.py",
     "tools/check_office_template_objects.py",
     "tools/check_stage7_workspace_kit.py",

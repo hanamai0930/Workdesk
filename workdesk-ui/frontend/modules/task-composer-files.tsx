@@ -40,7 +40,7 @@ export function useTurnFiles(task:string,attempt:string,project:string,command:C
     void act(async()=>{
       const result=await command('work.files-select',{project_id:project,files:[path]});
       apply('work.files-select',result.receipt);
-      if(!(result.receipt as {selected:TurnFile[]}).selected?.length)throw Error('这里没有可添加的文件。');
+      if(!(result.receipt as {selected:TurnFile[]}).selected?.length)throw Error('无可添加的文件。');
     });
   }
   return {files,upload,select,apply,remove:(path:string)=>save(list.current.filter(f=>f.file!==path)),clear:()=>save([])};

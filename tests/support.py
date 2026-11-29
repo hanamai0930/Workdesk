@@ -58,6 +58,21 @@ class LocalFlowCase(unittest.TestCase):
         path.write_text('DEEPSEEK_API_KEY=fixture-deepseek\nQWEN_API_KEY=sk-fixture-qwen\n',encoding='utf-8')
         self.command('storage.credentials.select',{'api_env':str(path),'codex_home':str(self.loc.codex_home)})
 
+    def saved_legacy_goal(self,**fields):
+        # Exercise continuation of the on-disk pre-connection job format.
+        row={'id':uid(),'revision':uid(),'title':'Local goal','goal':'Continue local fixture',
+             'criteria':'Wait for review','project_id':self.project_id,'provider':'codex',
+             'config':self.s.profiles.defaults('codex'),'access':'workspace','checks':[],
+             'max_rounds':20,'state':'PAUSED','reason':'尚未启动','rounds':[],'task_id':None,
+             'created':time.time(),'human_paused':True,'origin_command_id':uid(),**fields}
+        row['credential_revision']=self.loc.credential_revision
+        if origin:=row.get('source_task'):
+            row.update(task_id=origin['task_id'],attempt_id=origin['attempt_id'],binding=origin['spec_hash'],
+                       reviewed_attempt_id=origin['attempt_id'])
+        with self.s.store.write() as db:
+            self.s.collaboration.put(db,'goal_job',row)
+        return row
+
     def command(self,kind,payload,identity=None):return self.s.command(kind,payload,identity or uid())['receipt']
 
     def definition(self):

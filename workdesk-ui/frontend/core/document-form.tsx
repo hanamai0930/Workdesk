@@ -121,8 +121,8 @@ export function DocumentForm({disabled,submit,capabilities,checked,template,clea
       :pdfEdit&&pdfMode==='fields'?<div className="dt-cols"><label>字段名称<input required value={field} onChange={e=>setField(e.target.value)}/></label><label>填写内容<input required value={value} onChange={e=>setValue(e.target.value)}/></label></div>
       :pdfEdit&&['merge','read'].includes(pdfMode)?null:<label>内容<textarea required value={content} onChange={e=>setContent(e.target.value)}/></label>}
     {error&&<p role="alert">{error}</p>}
-    {capability?.ready===false?<p role="alert">缺少此格式的执行依赖：{capability.missing?.join('、')||'请检查开发实例的文档组件'}。</p>
-      :(!checked||!capability)&&<p>此格式依赖状态待核对，实际操作会返回检查结果。</p>}
+    {capability?.ready===false?<p role="alert">缺少此格式的执行依赖：{capability.missing?.join('、')||'请检查文档组件'}。</p>
+      :(!checked||!capability)&&<p>此格式的组件状态待核对。</p>}
     <button type="submit" disabled={capability?.ready===false}>授权并生成新版本</button>
   </fieldset></form>;
 }

@@ -50,8 +50,6 @@ class Planning:
         with self.s.store.read() as db:
             from .partner_connections import projection
             partners=projection(db)
-            profiles=self.s.profiles.list(db)
-            legacy={p['id'] for p in profiles}
             tasks=[]
             for record in self.s.work_records.catalog(db,True)['records']:
                 if record['kind']!='task' or record['state']!='COMPLETED':continue
@@ -64,7 +62,7 @@ class Planning:
             return {**self.cooperative.catalog(db),'schedules':self.c.all(db,'scheduled_job'),'goals':self.c.all(db,'goal_job'),'legacy':self.c.all(db,'ui_schedule'),
                     'fixed_schedules':self.s.work_flows.schedule_catalog(db),
                     'projects':self.s.work_records.projects(db),'tasks':tasks,
-                    'providers':[{**p,'legacy_auto_goal_supported':p['id'] in legacy,'legacy_available':p['id'] in legacy,
+                    'providers':[{**p,
                                   'auto_goal_supported':any(c['provider']==p['id'] and c['available'] and partner_task.native_continuation(c,automatic=True) for c in partners['connections'])} for p in partners['partners']],
                     'partner_connections':[{**c,'auto_continue_supported':c['available'] and partner_task.native_continuation(c,automatic=True),
                                             'auto_goal_supported':c['available'] and partner_task.native_continuation(c,automatic=True),
@@ -133,17 +131,14 @@ class Planning:
         if any(k in p for k in ('partner_connection','resource_selection','parser_reference')) or bool(p.get('connection_id'))!=bool(p.get('connection_revision')):
             raise ValueError(PARTNER_CONTINUATION_REASON)
         project=p.get('project_id');self.s.file_inspector.project(db,project)
-        provider=p.get('provider','codex')
-        from .independent import SERVICES
-        binding=None
-        if p.get('connection_id'):
-            from .partner_connections import selected
-            binding=selected(db,p['connection_id'],p['connection_revision'])
-            if binding['provider']!=provider or not partner_task.native_continuation(binding,automatic=True):raise ValueError(PARTNER_CONTINUATION_REASON)
-            defaults={'model':binding['model'],'effort':'default','tier':'standard'}
-        else:
-            if provider not in SERVICES:raise ValueError(PARTNER_CONTINUATION_REASON)
-            defaults=self.s.profiles.defaults(provider)
+        if not p.get('connection_id') or not p.get('connection_revision'):
+            raise ValueError('请在账号与模型中配置支持自动接续的连接。')
+        from .partner_connections import selected
+        binding=selected(db,p['connection_id'],p['connection_revision'])
+        provider=binding['provider']
+        if p.get('provider',provider)!=provider or not partner_task.native_continuation(binding,automatic=True,access=p.get('access','workspace')):
+            raise ValueError(PARTNER_CONTINUATION_REASON)
+        defaults={'model':binding['model'],'effort':'default','tier':'standard'}
         from .native_permissions import choice
         access=choice(p.get('access'));checks=p.get('checks',[])
         if not isinstance(checks,list) or len(checks)>20:raise ValueError('完成文件检查最多20项。')

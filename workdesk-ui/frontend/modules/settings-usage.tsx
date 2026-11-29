@@ -125,15 +125,15 @@ function QwenQuotaDetails({ sources, snapshots, refresh }: {
         : state === 'CONNECTED' ? (isFree ? '百炼已登录' : '账单已连接')
         : state === 'CONFIGURED' ? (isFree ? '百炼已授权' : '账单已配置')
         : !state ? (statusError ? '连接状态未读取' : '正在读取连接状态…')
-        : state === 'UNKNOWN' ? '连接状态待核对'
-        : state === 'FAILED' || state === 'CHECK_FAILED' ? '连接需要核对'
-        : isFree ? '百炼尚未登录' : '账单账号尚未连接';
+        : state === 'UNKNOWN' ? '授权状态未知'
+        : state === 'FAILED' || state === 'CHECK_FAILED' ? '授权或查询失败'
+        : isFree ? '百炼未登录' : '账单账号未连接';
       const hint = messages[source] || (waiting ? '请在默认浏览器完成授权。如果未打开网页，可取消后重试。'
         : state === 'FAILED' ? '授权未完成，可重新连接。'
         : state === 'CHECK_FAILED' ? '上次查询失败，可重试查询或重新授权。'
-        : state === 'CONFIGURED' ? '已找到本机授权，可查询以验证连接。'
-        : state === 'UNKNOWN' ? '暂时无法确认本机授权，可先查询验证。'
-        : state === 'READY' ? '可先连接账号；如已在本机官方工具授权，也可直接查询验证。' : '');
+        : state === 'CONFIGURED' ? '已找到本机授权，可直接查询。'
+        : state === 'UNKNOWN' ? '可查询额度或余额以检查授权。'
+        : state === 'READY' ? '已通过官方工具授权的账号可直接查询。' : '');
       return <div key={source} role="group" aria-label={isFree ? '百炼免费额度' : '阿里云账单账号'} className="wd-settings-quota-bucket">
         <div className="wd-settings-quota-actions">
           <span className="wd-settings-quota-status" role="status" data-connected={connected || undefined} aria-busy={waiting || reading || cancelling}>

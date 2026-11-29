@@ -197,7 +197,7 @@ export function TaskChat(p:Props){
       if(fromMessage&&live.current){setText('');setTarget('');setAskTarget(false);}
     });
   }
-  const state=run.state==='STOP_REQUESTED'?'正在停止这项工作。':run.state.includes('UNKNOWN')?'上次运行的结果还没有确认。':
+  const state=run.state==='STOP_REQUESTED'?'正在停止这项工作。':run.state.includes('UNKNOWN')?'上次运行缺少完成回执。':
     run.state==='WAITING_APPROVAL'?'正在等你确认本次操作。':run.state==='WAITING_INPUT'?'需要你补充信息。':active?'正在处理你的要求…':
     ended?(info?.state==='COMPLETED'?'任务已完成。':items.length?'本轮已结束，成果可查看。':'本轮已结束。'):'本次工作已暂停。';
   const missingFile=detail.events?.some(e=>e.kind==='work_result_capture_pending'&&e.attempt_id===latest.id);
@@ -274,7 +274,7 @@ export function TaskChat(p:Props){
     {guidance?.note&&<Message name={nickname} user><p>{guidance.note}</p><small>已留给下一回合</small><button disabled={p.blocked} onClick={()=>void p.act(()=>currentCommand('work.guidance',{...scope,previous:guidance.command_id,note:''}))}>撤回</button></Message>}
     {(!ended||run.error||missingFile||(!items.length&&!run.output&&!latest.result?.answer))&&<Message name="Workdesk"><p role="status">{state}</p>{run.error&&<details><summary>查看中断说明</summary>{run.error}</details>}
       {run.state.includes('UNKNOWN')&&<button disabled={p.busy} onClick={()=>void p.act(()=>currentCommand('partner.reconcile',{run_id:run.id}),true)}>核对运行状态</button>}
-      {missingFile&&<p>有一份交付文件还没取到。<a href={'#results/'+enc(task.id)}>查看已保存成果</a></p>}
+      {missingFile&&<p>交付文件读取失败。<a href={'#results/'+enc(task.id)}>查看已保存成果</a></p>}
     </Message>}</div></div>
     <div className="wd-talk-compose">{p.pending.length>0&&<p>有操作尚待确认。{p.pending.map(c=><button key={c.id} disabled={p.busy} onClick={()=>void p.act(async()=>{const v=await core.receipt(c.id);if(v.state!=='RECORDED')throw Error('上次操作的结果仍未确认。');attachments.apply(c.kind,v.receipt);if(c.kind==='independent.send')attachments.clear();await p.onRunChange();if(live.current&&c.kind==='independent.send')location.reload();},true)}>核对原操作</button>)}</p>}
       {(p.error||snapshotError)&&<p role="alert">{p.error||snapshotError} <button onClick={p.onRefresh}>刷新</button></p>}

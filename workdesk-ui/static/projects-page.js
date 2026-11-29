@@ -12,12 +12,12 @@
   function relocation(p){
     if(v.relocate!==p.id)return '';
     return `<section class="project-relocation" aria-label="重新定位项目文件夹">
-      <p class="sp-note">先选择新文件夹，再核对指定文件的版本。历史回合保留原路径；此处不移动文件。旧目录不可用时采用已保存的材料版本。</p>
+      <p class="sp-note">选择新文件夹，用所选文件核对版本。历史记录保留原路径；旧目录不可用时使用已保存版本。</p>
       ${p.identity_files.map(n=>`<label><input type="checkbox" data-project-proof="${h(n)}"> ${h(n)}</label><br>`).join('')||'<p>尚无可核对文件；请先保存一个材料选择，或将新文件夹作为新项目添加。</p>'}
       ${S.button('选择新位置并核对',`data-project="location" data-id="${h(p.id)}"`)}
       ${v.preview?`<section class="project-location-preview"><h3 id="project-location-preview-title" tabindex="-1">目录核对预览</h3>
         <p>${h(v.preview.old_root)} → ${h(v.preview.new_root)}</p>
-        <p class="sp-note">仅核对所选文件；不代表整个文件夹相同。确认后保留项目身份并撤销旧位置的范围授权。</p>
+        <p class="sp-note">确认后保留项目身份，撤销旧位置授权。核对范围仅限所选文件。</p>
         ${S.raw(v.preview.manifest)}${S.button('确认使用新位置',`data-project="commit" data-id="${h(p.id)}"`)}
       </section>`:''}
     </section>`;
@@ -80,17 +80,19 @@
   function projectCard(p){
     const values=edited(p),dirty=changed(p),reason=removalReason(p);
     return `<article class="sp-card" data-project-card="${h(p.id)}"><div class="sp-row"><h2>${h(p.name)}</h2><span class="sp-badge">${p.exists?'目录可用':'目录不可用'}</span></div>
-      <p class="sp-note">${h(p.root)} · ${p.work_items} 个任务 · ${p.project_conversations} 条项目对话 · ${p.records} 条执行记录 · ${p.drafts} 个草稿 · ${p.goals} 个目标</p>
+      <p class="sp-note">${p.work_items} 个任务 · ${p.project_conversations} 条对话${p.drafts ? ` · ${p.drafts} 个草稿` : ''}${p.goals ? ` · ${p.goals} 个目标` : ''}</p>
       <a class="project-primary-link" href="#work-items/project/${h(p.id)}">进入项目任务与对话</a>
       ${document.documentElement.dataset.workdeskChannel?`<div class="sp-actions">
         <a href="#projects/coordination/${encodeURIComponent(p.id)}" data-coord-project="${h(p.id)}">统筹此项目</a>
         ${S.button('电脑与开发工具',`data-project="computer-tools" data-id="${h(p.id)}"`)}
         ${S.button('文档工具',`data-project="document-tools" data-id="${h(p.id)}"`)}
+        ${S.button('材料与成果版本',`data-project="versions" data-id="${h(p.id)}"`)}
+      </div><details data-project-tools="${h(p.id)}"><summary>预约与归档</summary><div class="sp-actions">
         ${S.button('工具预约',`data-project="tool-schedules" data-id="${h(p.id)}"`)}
         ${S.button('项目版本归档',`data-project="project-archive" data-id="${h(p.id)}"`)}
-        ${S.button('材料与成果版本',`data-project="versions" data-id="${h(p.id)}"`)}
-      </div><section aria-label="项目版本清单" aria-live="polite" data-project-versions></section>`:''}
-      <form data-project-edit="${h(p.id)}">
+      </div></details><section aria-label="项目版本清单" aria-live="polite" data-project-versions></section>`:''}
+      <details data-project-settings="${h(p.id)}" ${dirty||v.relocate===p.id?'open':''}><summary>项目设置与文件夹位置</summary>
+        <p class="sp-note">${h(p.root)} · ${p.records} 条执行记录</p><form data-project-edit="${h(p.id)}">
         ${S.field('项目名称','title',values.title,'required maxlength="100"')}${S.select('工作场景','scene',scenes,values.scene)}
         <div class="sp-actions"><button type="submit" ${dirty?'':'disabled'} aria-describedby="project-save-${h(p.id)}">保存名称和场景</button>
           ${S.button(p.pinned?'取消置顶':'置顶',`data-project="pin" data-id="${h(p.id)}"`)}
@@ -99,18 +101,20 @@
         </div>
         <p class="sp-note" id="project-save-${h(p.id)}" data-project-save-status aria-live="polite" ${dirty?'':'hidden'}>${dirty?'修改尚未保存。':''}</p>
         ${reason?`<p class="sp-note" id="project-remove-${h(p.id)}">${h(reason)}</p>`:''}
-      </form>${relocation(p)}
+      </form>${relocation(p)}</details>
     </article>`;
   }
   function draw(){
     if(!active()||!v.data)return;
+    const expanded = [...$('#main').querySelectorAll('[data-project-settings][open],[data-project-tools][open]')].map(el=>[el.hasAttribute('data-project-settings')?'data-project-settings':'data-project-tools',el.dataset.projectSettings||el.dataset.projectTools]);
     $('#main').innerHTML=`<section class="sp-page">${S.nav('projects')}
-      <header class="sp-heading"><div><h1>项目与工作区</h1><p>管理项目登记和文件夹位置；这些操作不会移动或删除项目文件，也不改变执行权限。</p></div></header>
+      <header class="sp-heading"><div><h1>项目与工作区</h1></div></header>
       ${v.error?`<p class="sp-error" role="alert">${h(v.error)}</p>`:''}
-      <section class="sp-card"><h2>添加项目</h2><form id="projects-add">${S.field('项目名称','name',v.name,'required maxlength="100"')}${S.select('工作场景','scene',scenes,v.scene)}
+      <details class="sp-card project-add" ${!v.data.projects.length||v.folder||v.name?'open':''}><summary>登记新项目</summary><form id="projects-add">${S.field('项目名称','name',v.name,'required maxlength="100"')}${S.select('工作场景','scene',scenes,v.scene)}
         <p class="sp-note">${h(v.folder||'请选择项目源文件夹')}</p>${S.button('选择项目文件夹','data-project="pick"')}<button type="submit" ${v.folder?'':'disabled'}>添加项目</button>
-      </form></section>${v.data.projects.map(projectCard).join('')}
+      </form></details>${v.data.projects.map(projectCard).join('')}
     </section>`;
+    for(const [attribute,id] of expanded){const section=$('#main').querySelector('['+attribute+'="'+CSS.escape(id)+'"]');if(section)section.open=true;}
   }
   function updateEdit(form){
     const p=v.data?.projects.find(p=>p.id===form.dataset.projectEdit);if(!p)return;

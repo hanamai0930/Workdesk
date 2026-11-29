@@ -140,7 +140,7 @@
       {label:'本地消息记录',value:number.format(messages.length)+' 条'}
     ];
     if(official){
-      metadata.push({label:'显示范围',value:'这里只显示 Workdesk 已保存的内容'});
+      metadata.push({label:'显示范围',value:'Workdesk 本地记录'});
     }else{
       metadata.push({label:'回复回合',value:number.format(replies.length)+' 个'});
       if(apiChat&&typeof config.config?.thinking==='boolean'){

@@ -5,15 +5,14 @@ window.WorkdeskIndependent = function(B) {
   const {v,call,command,modal,b,h,profile,project,lines,names}=B;
   let catalog=null,cache=null;
   const terminal=new Set(['COMPLETED','FAILED','FAILED_NO_SEND','INTERRUPTED','STOPPED_RUNTIME','CANCELLED']);
-  const partnerCatalog=()=>!v.detail?v.data?.partner_connections:null;
+  const partnerCatalog=()=>!v.detail?(v.data?.partner_connections||{connections:[]}):null;
   const partnerConnection=()=>partnerCatalog()?.connections.find(row=>row.id===v.connectionId&&row.partner_id===v.provider);
-  const partnerModel=connection=>connection.model||'official-default';
+  const partnerModel=connection=>connection.model;
   function install(data){catalog=data.independent_work||null;if(!v.detail&&!v.dialogue&&v.type==='independent')normalize();}
   function normalize(){
     if(partnerCatalog()){
-      if(!v.connectionId){const rows=partnerCatalog().connections.filter(row=>row.partner_id===v.provider),connection=rows.find(row=>row.available)||rows[0];if(connection){v.connectionId=connection.id;v.connectionRevision=String(connection.revision);}}
       const connection=partnerConnection();
-      if(connection)v.model=partnerModel(connection);
+      v.model=connection?.available?partnerModel(connection):'';
       v.workEffort='default';v.workTier='standard';return;
     }
     const p=profile();if(!p)return;
@@ -236,7 +235,7 @@ window.WorkdeskIndependent = function(B) {
       modal('状态核对',`<p>${r.known_local_scopes_exited?'本地运行时已确认退出。可以结束待核对回合，再继续发送新问题。':'本地运行时退出状态仍未确认，请先停止或稍后核对。'}</p><p class="wk-note">没有重发上条消息；远端是否已执行仍按记录保留。</p>`,b('关闭','close'));return true;
     }
     if(action==='runtime-close-unknown'){
-      modal('结束待核对回合','<p>确认本地运行时退出后，结束这个待核对回合，恢复后续聊天入口。</p><p class="wk-note">保留历史记录、操作和消耗，不重发上条消息，也不把未知结果改成成功。你可以随后发送新的问题。</p>',b('取消','close')+b('结束并恢复聊天入口','native-recover-confirm','',true));return true;
+      modal('结束待核对回合','<p>确认本地运行时退出后，结束这个待核对回合，恢复后续聊天入口。</p><p class="wk-note">保留历史记录、操作和消耗，不重发上条消息，也不把未知结果改成成功。可继续发送消息。</p>',b('取消','close')+b('结束并恢复聊天入口','native-recover-confirm','',true));return true;
     }
     if(action==='native-recover-confirm'){
       const a=v.detail.attempts.at(-1);await command('independent.recover',{task_id:v.detail.task.id,attempt_id:a.id,owner:a.owner});$('#wb-dialog').close();await B.rerender(v.detail.task.id);return true;

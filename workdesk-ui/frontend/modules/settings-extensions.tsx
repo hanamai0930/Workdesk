@@ -1,5 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
 import {SceneSharing} from './scene-sharing';
+import { loadLegacyModule } from '../core/legacy-loader';
 import {KitEditor} from './workspace-kit';
 import { Button } from '../components/ui/button';
 import { Card } from '../components/ui/card';
@@ -157,7 +158,28 @@ const requestStates: Record<string, string> = {
 };
 
 export function SettingsManagementSummary() {
-  const management = (window as Window & { WorkdeskManagement?: ManagementBridge }).WorkdeskManagement!;
+  const bridge = () => (window as Window & { WorkdeskManagement?: ManagementBridge }).WorkdeskManagement;
+  const [management, setManagement] = useState(bridge);
+  const [loadError, setLoadError] = useState(false);
+  const [attempt, setAttempt] = useState(0);
+  useEffect(() => {
+    if (management) return;
+    let active = true;
+    setLoadError(false);
+    void loadLegacyModule('management').then(() => {
+      if (!active) return;
+      const loaded = bridge();
+      if (loaded) setManagement(loaded);
+      else setLoadError(true);
+    }).catch(() => { if (active) setLoadError(true); });
+    return () => { active = false; };
+  }, [management, attempt]);
+  if (management) return <ManagementSummaryContent management={management}/>;
+  return <div className="wd-settings-row"><span role="status">{loadError ? '无法加载管理表单。' : '正在加载管理表单…'}</span>
+    {loadError && <Button variant="outline" onClick={() => setAttempt(n => n + 1)}>重试</Button>}</div>;
+}
+
+function ManagementSummaryContent({management}: {management: ManagementBridge}) {
   const state = useSyncExternalStore(management.subscribe, management.snapshot);
   const requests = state.data?.requests;
   useEffect(() => {

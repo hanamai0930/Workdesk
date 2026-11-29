@@ -62,6 +62,15 @@ function ScopedSearch({ project, collections }: { project: string; collections: 
   }
 
   return <>
+    <form className="wd-knowledge-controls" onSubmit={e => { e.preventDefault(); void act('search'); }}>
+      <select aria-label="检索方式" value={method} disabled={pending} onChange={e => { clearResults(); setMethod(e.target.value); }}>
+        <option value="keyword">关键词</option><option value="semantic">本地语义</option></select>
+      <Input aria-label="检索内容" value={query} maxLength={300} disabled={pending} placeholder="输入检索内容"
+        onChange={e => { clearResults(); setQuery(e.target.value); }}/>
+      <Button disabled={!authorized || !query.trim() || pending}>检索</Button>
+    </form>
+    <details open={!authorized || changed}>
+      <summary>知识库授权与索引</summary>
     <fieldset disabled={!grant || pending}><legend>可供本项目使用的知识库</legend>
       {collections.map(item => <label key={item.id}><input type="checkbox" checked={ids.includes(item.id)}
         onChange={e => { clearResults(); setIds(e.target.checked ? [...ids, item.id] : ids.filter(id => id !== item.id)); }}/>{item.title}</label>)}
@@ -70,13 +79,7 @@ function ScopedSearch({ project, collections }: { project: string; collections: 
       <Button type="button" variant="outline" size="sm" disabled={!changed || pending} onClick={() => void act('grant')}>保存项目授权</Button>
       <Button type="button" variant="outline" size="sm" disabled={!authorized || pending} onClick={() => void act('reindex')}>重建所选索引</Button>
     </div>
-    <form className="wd-knowledge-controls" onSubmit={e => { e.preventDefault(); void act('search'); }}>
-      <select aria-label="检索方式" value={method} disabled={pending} onChange={e => { clearResults(); setMethod(e.target.value); }}>
-        <option value="keyword">关键词</option><option value="semantic">本地语义</option></select>
-      <Input aria-label="检索内容" value={query} maxLength={300} disabled={pending} placeholder="输入检索内容"
-        onChange={e => { clearResults(); setQuery(e.target.value); }}/>
-      <Button disabled={!authorized || !query.trim() || pending}>检索</Button>
-    </form>
+    </details>
     {notice && <p role="status">{notice}</p>}
     {failure && <div role="alert">{failure} <Button type="button" variant="outline" size="sm" onClick={() => { clearResults(); setGrant(undefined); setReload(v => v+1); }}>重新读取授权</Button></div>}
     {limits.length > 0 && <details><summary>部分资料的索引范围有限（{limits.length}）</summary><ul>{limits.map(item =>

@@ -1,14 +1,51 @@
 @scope ([data-ui-module="workbench"]) {
- .wd-stage4-dialog {color:var(--text,CanvasText);background:var(--surface,Canvas);width:min(36rem,94vw);max-height:85vh;overflow:auto;padding:1.25rem;border:1px solid var(--border,#aaa);border-radius:.75rem;margin:auto;}
- .wd-stage4-dialog::backdrop {background:rgb(0 0 0 / .28);}
- .wd-stage4-dialog h2 {font-size:1.15rem;margin:0 0 .75rem;}
- .wd-stage4-dialog form {display:grid;gap:.65rem;}
- .wd-stage4-dialog label {display:block;}
- .wd-stage4-dialog :is(textarea,select,input:not([type=checkbox])) {display:block;width:100%;box-sizing:border-box;padding:.4rem;border:1px solid var(--border,#aaa);border-radius:.3rem;background:transparent;color:inherit;}
- .wd-stage4-dialog button[type=submit] {background:#195849;color:white;}
- .wd-stage4-dialog pre {white-space:pre-wrap;overflow-wrap:anywhere;}
- .wd-stage4-dialog fieldset {padding:.65rem;max-height:30vh;overflow:auto;}
- .wd-stage4-dialog details > label {margin-block:.45rem;}
+  .wd-stage4-dialog {
+    box-sizing: border-box;
+    width: min(540px, calc(100vw - 24px));
+    max-height: calc(100dvh - 40px);
+    margin: auto;
+    padding: clamp(16px, 3vw, 24px);
+    overflow: auto;
+    overscroll-behavior: contain;
+    border: 1px solid var(--wk-line);
+    border-radius: 12px;
+    background: var(--wk-bg);
+    color: var(--wk-text);
+    box-shadow: 0 12px 40px var(--wk-shadow);
+    line-height: 1.5;
+  }
+  .wd-stage4-dialog::backdrop { background: var(--wk-scrim); }
+  .wd-stage4-dialog h2 { margin: 0 0 16px; font-size: 18px; font-weight: 600; }
+  .wd-stage4-dialog form { display: grid; gap: 14px; min-width: 0; }
+  .wd-stage4-dialog :is(form, details, label, fieldset) { min-inline-size: 0; }
+  .wd-stage4-dialog label { display: block; font-weight: 500; }
+  .wd-stage4-dialog :is(textarea, select, input:not([type=checkbox], [type=radio])) {
+    display: block;
+    box-sizing: border-box;
+    width: 100%;
+    max-width: 100%;
+    min-height: 36px;
+    margin-block-start: 4px;
+    padding: 6px 9px;
+    border: 1px solid var(--wk-line);
+    border-radius: 6px;
+    background: var(--wk-bg);
+    color: var(--wk-text);
+    font: inherit;
+    font-weight: 400;
+  }
+  .wd-stage4-dialog textarea { min-height: 4.5em; resize: vertical; }
+  .wd-stage4-dialog :is(select, textarea, input, summary):focus-visible { outline: 2px solid var(--wk-action); outline-offset: 1px; }
+  .wd-stage4-dialog form > details { padding-block: 8px; border-block: 1px solid var(--wk-line); }
+  .wd-stage4-dialog summary { cursor: pointer; font-weight: 600; }
+  .wd-stage4-dialog details > label { margin-block: 10px; }
+  .wd-stage4-dialog p { margin: 0; color: var(--wk-muted); }
+  .wd-stage4-dialog [role="alert"] { margin-block: 8px; color: var(--wk-danger, CanvasText); }
+  .wd-stage4-dialog button[type=submit] { justify-self: end; background: var(--wk-action); color: var(--wk-inverse); }
+  .wd-goal-connect { display: grid; justify-items: start; gap: 12px; }
+  .wd-stage4-dialog > button { margin-block-start: 10px; }
+  .wd-stage4-dialog pre { white-space: pre-wrap; overflow-wrap: anywhere; }
+  .wd-stage4-dialog fieldset { padding: 10px; max-height: 30vh; overflow: auto; }
  .wd-message-work {font:inherit;font-size:.76rem;color:var(--muted-foreground);background:transparent;border:0;cursor:pointer;}
  @media (hover:hover) {
    .wd-message-work {opacity:0;}

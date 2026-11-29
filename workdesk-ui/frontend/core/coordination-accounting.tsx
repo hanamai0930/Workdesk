@@ -56,8 +56,8 @@ export function PlanHistory({project,current}:{project:string;current:number}){
     const res=await core.request<{plan:Plan}>('v2/projects/'+encodeURIComponent(project)+'/coordination?'+new URLSearchParams({revision}));
     setPast(res.plan);
   }catch(e){setError(e instanceof Error?e.message:'修订读取失败。');}};
-  return <details><summary>查阅计划历史修订</summary><label>修订号（1 至 {current}）<input type="number" min="1" max={current} value={revision} onChange={e=>setRevision(e.target.value)}/></label>
-    <button type="button" disabled={!Number.isInteger(Number(revision))||Number(revision)<1||Number(revision)>current} onClick={()=>void show()}>读取历史修订</button>
+  return <details><summary>计划版本历史</summary><label>修订号（1 至 {current}）<input type="number" min="1" max={current} value={revision} onChange={e=>setRevision(e.target.value)}/></label>
+    <button type="button" disabled={!Number.isInteger(Number(revision))||Number(revision)<1||Number(revision)>current} onClick={()=>void show()}>查看版本</button>
     {error&&<p role="alert">{error}</p>}{past&&<section><h4>第 {past.revision} 版 · {labelState(past.state)}</h4><p>{past.goal} · {past.criteria}</p>
       {past.nodes.map(n=><p key={n.id}>{n.milestone} · {n.title} · {labelState(n.state)} {n.task_id&&<a href={'#work/task/'+encodeURIComponent(n.task_id)}>原任务</a>}
         {n.mode!=='independent'&&n.item_id&&<a href={'#work-items/item/'+encodeURIComponent(n.item_id)}>原合作事项</a>}

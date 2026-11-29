@@ -9,12 +9,14 @@ import type { PartnersSnapshot } from './partners';
 import {TaskDelivery,type TaskDetail} from './task-delivery';
 import './partner-work.css';
 
+type DispatchConnection={id:string;revision:string;partner_id:string;choice_label:string;available:boolean;route:string};
 type Project = {id:string;name:string;root:string};
 type Receipt = {run_id?:string;task_id?:string};
 const errorText=(value:unknown)=>value instanceof Error?value.message:'操作未完成，请核对当前状态。';
 export function PartnerWork({runId,detail}: {runId?:string;detail?:TaskDetail}) {
   const task=detail?.task;
   const [data,setData]=useState<PartnersSnapshot|null>(null),[projects,setProjects]=useState<Project[]>([]),[run,setRun]=useState<PartnerRun|null>(null);
+  const [choices,setChoices]=useState<DispatchConnection[]>([]);
   const [connection,setConnection]=useState(''),[project,setProject]=useState(''),[prompt,setPrompt]=useState(''),[lookup,setLookup]=useState('');
   const [busy,setBusy]=useState(false),[loading,setLoading]=useState(true),[notice,setNotice]=useState(''),[error,setError]=useState('');
   const [pending,setPending]=useState(()=>coreClient.uncertainCommands());
@@ -22,9 +24,9 @@ export function PartnerWork({runId,detail}: {runId?:string;detail?:TaskDetail}) 
   const refresh=useCallback(async()=>{
     const read=reads.current.begin();
     try {
-      const [snapshot,record]=await Promise.all([coreClient.request<PartnersSnapshot>('v2/partners',{signal:read.signal}),runId?coreClient.request<{run:PartnerRun}>(`v2/partner-runs/${encodeURIComponent(runId)}`,{signal:read.signal}):Promise.resolve(null)]);
+      const [snapshot,record,workspace]=await Promise.all([coreClient.request<PartnersSnapshot>('v2/partners',{signal:read.signal}),runId?coreClient.request<{run:PartnerRun}>(`v2/partner-runs/${encodeURIComponent(runId)}`,{signal:read.signal}):Promise.resolve(null),runId?null:coreClient.request<{partner_connections?:{connections:DispatchConnection[]}}>('v1/workspace?view=workbench',{signal:read.signal})]);
       if(!alive.current||!read.isCurrent())return;
-      setData(snapshot);setRun(record?.run||null);setError('');
+      setChoices((workspace?.partner_connections?.connections||[]).filter(row=>row.available));setData(snapshot);setRun(record?.run||null);setError('');
     } catch(e){if(alive.current&&read.isCurrent())setError(errorText(e));}
     finally{if(alive.current&&read.isCurrent())setLoading(false);}
   },[runId]);
@@ -60,10 +62,8 @@ export function PartnerWork({runId,detail}: {runId?:string;detail?:TaskDetail}) 
     try{const v=await coreClient.receipt(id);if(alive.current){setNotice(v.state==='RECORDED'?'原操作回执已找到。':'原操作仍待核对，不会自动重发。');setPending(coreClient.uncertainCommands());await refresh();}}
     catch(e){if(alive.current)setError(errorText(e));}finally{lock.current=false;if(alive.current)setBusy(false);}
   }
-  const selected=data?.connections.find(item=>item.id===connection);
-  const apiName=(item:{api_provider?:string;driver_provider?:string;account_id:string})=>{const account=data?.accounts.find(account=>account.id===item.account_id),provider=item.api_provider||item.driver_provider||account?.api_provider||'deepseek';return data?.api_providers?.find(item=>item.id===provider)?.name||provider;};
-  const release=data?.components.find(item=>item.id===selected?.release_id),account=data?.accounts.find(item=>item.id===selected?.account_id),selectedProject=projects.find(item=>item.id===project);
-  const available=selected&&selected.state!=='DISABLED'&&release&&['AVAILABLE','READY','INSTALLED','VERIFIED'].includes(release.state);
+  const selected=choices.find(row=>JSON.stringify([row.id,row.revision])===connection);
+  const selectedProject=projects.find(item=>item.id===project);
   if(detail && runId && detail.task.spec.work_mode==='independent' && detail.attempts.length){
     if(!run)return <section aria-label="工作对话" role="status">{error||'正在打开对话…'} {error&&<button onClick={()=>void refresh()}>重试</button>}</section>;
     return <TaskDelivery key={detail.task.id} detail={detail} run={run} projectName={projects.find(project=>project.id===detail.task.project_id)?.name}
@@ -75,13 +75,14 @@ export function PartnerWork({runId,detail}: {runId?:string;detail?:TaskDetail}) 
     {error&&<p role="alert" className="wd-partners-error">{error}</p>}{notice&&<p role="status" className="wd-partners-note">{notice}</p>}
     {pending.length>0&&<div className="wd-partners-request" role="alert"><p>有操作回执待核对。新工作暂不发送；核对不会重复执行。</p>{pending.map(item=><Button key={item.id} variant="outline" disabled={busy} onClick={()=>void receipt(item.id)}>核对原操作 · {item.id.slice(0,8)}</Button>)}</div>}
     {loading&&<p role="status">正在读取伙伴连接与项目…</p>}
-    {!runId&&data&&<form className="wd-partner-work-composer" onSubmit={event=>{event.preventDefault();if(available&&selectedProject&&prompt.trim())void perform('independent.send',{provider:selected.partner_id,connection_id:connection,connection_revision:selected.revision,project_id:project,goal:prompt.trim()},'工作已发送至所选官方端。');}}>
-      <div className="wd-partner-work-fields"><label>使用伙伴连接<NativeSelect aria-label="使用伙伴连接" value={connection} disabled={blocked} onChange={event=>setConnection(event.currentTarget.value)}><option value="">请选择已保存的连接</option>{data.connections.map(item=><option key={item.id} value={item.id}>{data.partners.find(p=>p.id===item.partner_id)?.name||item.partner_id} · {item.route==='api'?apiName(item)+' API':'官方账号'} · {data.accounts.find(a=>a.id===item.account_id)?.label||'账号待核对'} · {partnerStateLabel(item.state)}</option>)}</NativeSelect></label>
+    {!runId&&data&&!choices.length&&<p>暂无可用连接。 <a href="#settings/accounts">配置账号与模型</a></p>}
+    {!runId&&data&&choices.length>0&&<form className="wd-partner-work-composer" onSubmit={event=>{event.preventDefault();if(selected&&selectedProject&&prompt.trim())void perform('independent.send',{provider:selected.partner_id,connection_id:selected.id,connection_revision:selected.revision,project_id:project,goal:prompt.trim()},'工作已发送至所选官方端。');}}>
+      <div className="wd-partner-work-fields"><label>使用伙伴连接<NativeSelect aria-label="使用伙伴连接" value={connection} disabled={blocked} onChange={event=>setConnection(event.currentTarget.value)}><option value="">请选择已保存的连接</option>{choices.map(item=><option key={item.id} value={JSON.stringify([item.id,item.revision])}>{item.choice_label}</option>)}</NativeSelect></label>
       <label>项目<NativeSelect aria-label="伙伴工作项目" value={project} disabled={blocked} onChange={event=>setProject(event.currentTarget.value)}><option value="">请选择已登记项目</option>{projects.map(item=><option key={item.id} value={item.id}>{item.name||item.id}</option>)}</NativeSelect></label></div>
-      {selected&&<div className="wd-partner-work-selection"><p>{data.partners.find(p=>p.id===selected.partner_id)?.name||selected.partner_id} ＋ {selected.route==='api'?apiName(selected)+' API':'官方账号'} · {selected.model||'官方默认模型'} · {account?.label} · 版本 {release?.version||'未准备'}</p><p className="wd-partners-note">{selectedProject?.root||'请明确选择本次项目。'}{!available?' · 此连接暂不可派发，请检查组件和连接状态。':''}</p></div>}
+      {selectedProject&&<p className="wd-partners-note">{selectedProject.root}</p>}
       <label>工作要求<Textarea aria-label="伙伴工作要求" value={prompt} disabled={blocked} onChange={event=>setPrompt(event.currentTarget.value)} placeholder="描述本次要完成的工作…"/></label>
       {selected?.route==='api'&&<p className="wd-partners-note">使用所选 API 凭据，会产生实际费用。</p>}
-      <div className="wd-partners-actions"><Button type="submit" disabled={blocked||!available||!selectedProject||!prompt.trim()}>开始伙伴工作</Button></div>
+      <div className="wd-partners-actions"><Button type="submit" disabled={blocked||!selected||!selectedProject||!prompt.trim()}>开始伙伴工作</Button></div>
     </form>}
     {runId&&run&&<><div className="wd-partners-actions"><Button asChild variant="outline"><a href="#work/partners">开始另一项工作</a></Button><span className="wd-partners-note">同一运行记录 · {run.id}</span></div><PartnerRunList runs={[run]} busy={busy} blocked={blocked} perform={(kind,payload,success,after)=>{const a=detail?.attempts.at(-1);return kind==='partner.stop'&&a&&detail?.task.spec.work_mode==='independent'?perform('task.stop',{task_id:detail.task.id,attempt_id:a.id,owner:a.owner},success,after):perform(kind,payload,success,after);}} apiProviders={data?.api_providers}/></>}
     {!task&&<section className="wd-partner-work-history"><h2>伙伴工作记录</h2>{!recent.length&&<p className="wd-partners-note">尚无伙伴工作记录。登录和本地检查不会作为工作列入。</p>}<ul>{recent.map(item=><li key={item.id}><a href={'#work/partners/run/'+encodeURIComponent(item.id)}>{item.prompt?.slice(0,100)||data?.partners.find(p=>p.id===item.partner_id)?.name||item.id}</a><span>{partnerStateLabel(item.state)}</span></li>)}</ul>

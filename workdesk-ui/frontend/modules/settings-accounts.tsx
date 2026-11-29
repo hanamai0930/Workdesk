@@ -130,7 +130,7 @@ export function SettingsAccounts({preferenceBlocked=false,initialProvider}: {pre
   const quota = resources?.quota_sources.find(item => item.id === connection?.quota_id);
   const accountSource = provider === 'codex' ? '订阅账号' : '官方 API Key';
   const connectionText = connection?.enabled === false ? '已停用' : checkState[provider] === false ? '检查未通过'
-    : !connection?.available ? '未连接' : checkState[provider] === true ? '已验证' : '已连接';
+    : !connection?.available ? '未连接' : checkState[provider] === true ? '连接检查通过' : '已配置';
 
   async function perform(action: () => Promise<void>, success: string, failure: string) {
     setBusy(true);

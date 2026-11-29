@@ -92,7 +92,7 @@
         <form data-monitor-message="${h(r.task_id)}" data-monitor-attempt="${h(r.attempt_id)}">
           ${S.text('补充指令','message',drafts.get(r.attempt_id)||'','required maxlength="20000"')}
           <button type="submit">提交给官方工作端</button>
-          <p class="sp-note">只提交一次。以原生操作回执为准，未知状态不会自动重发。</p>
+          <p class="sp-note">结果未知时，请先核对原操作回执。</p>
         </form>
       </details>`:''}
       ${runEvidence(r,shown)}
@@ -151,15 +151,15 @@
       </section>`;
     }).join('');
     const empty = v.scope==='all'?'暂无运行记录':'当前没有在途或待处理的回合';
-    const emptyNote = v.scope==='all'?'开始一项 Work 或发送 API 聊天后，这里会显示最近的回合。':'可切到「全部最近回合」查看已经结束的工作和 API 请求。';
+    const emptyNote = v.scope==='all'?'无运行记录。':'已结束的工作及 API 请求可在「全部最近回合」查看。';
     main.innerHTML = `<section class="sp-page wd-monitor-page">${S.nav('monitor')}${S.subnav('monitor')}
       <header class="sp-heading"><div><h1>运行监控与人工接管</h1>
-        <p>查看 Work 和 API 聊天的运行状态，处理审批、补充输入和待核对的回合。</p></div>
+        </div>
         ${S.button('刷新状态','data-monitor="refresh"')}</header>
       ${v.error?`<p class="sp-error" role="alert">${h(v.error)}</p>`:''}
       <dl class="wd-monitor-counts" aria-label="运行状态摘要">${highlights}</dl>
       <div class="wd-monitor-list-controls">
-        <p class="sp-note">本页 ${rows.length} 条最近回合 · 更新于 ${h(S.when(v.data.checked_at))}
+        <p class="sp-note">${rows.length} 条记录 · 更新于 ${h(S.when(v.data.checked_at))}
           ${v.data.limited?'<br>各类运行最多显示最近 200 项。':''}</p>
         ${S.select('显示范围','scope',[['attention','需要关注'],['all','全部最近回合']],v.scope)}
       </div>
@@ -168,7 +168,7 @@
         <summary>运行工具与历史</summary><div class="sp-actions">
           <a href="#control">后台任务</a><a href="#control/receipts">操作回执</a>
           <a href="#history">历史交接</a><a href="#settings/operations">运行与恢复</a><a href="#collab">旧版协作队列</a>
-        </div><p class="sp-note">每 3 秒刷新，填写指令时暂停。人工接管暂停 Workdesk 派发，文件和网络权限由官方工作端控制。</p>
+        </div><p class="sp-note">每 3 秒刷新，填写指令时暂停。接管后暂停派发。文件和网络权限由工作端控制。</p>
       </details>
     </section>`;
   }

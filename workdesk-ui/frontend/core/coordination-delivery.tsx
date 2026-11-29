@@ -55,7 +55,7 @@ function TaskCard({project,plan,node:n,materials,mutate,busy,moreMaterials}:Task
       <PickFiles rows={rows} selected={selected} change={setSelected}/>
       {!rows.length&&<p>当前尚无可交接版本。</p>}{moreMaterials&&<button type="button" onClick={moreMaterials}>更多项目版本</button>}
       <button type="button" disabled={busy||!selectedOutput.length} onClick={()=>void mutate('handoff',{node_id:n.id,versions:selectedOutput})}>交接选定版本</button></details>}
-    {!!subjects.length&&n.state==='DONE'&&['ACTIVE','PAUSED'].includes(plan.state)&&<details data-coord-review><summary>登记此成员的独立检查</summary>
+    {!!subjects.length&&n.state==='DONE'&&['ACTIVE','PAUSED'].includes(plan.state)&&<details data-coord-review><summary>登记独立检查</summary>
       <label>检查哪项成果<select value={subjectId} onChange={e=>{setSubject(e.target.value);setChecked([]);}}><option value="">选择已交接的前置任务</option>{subjects.map(x=><option key={x.id} value={x.id}>{x.title}</option>)}</select></label>
       <PickFiles rows={producer?.outputs||[]} selected={checked} change={setChecked}/>
       <label>检查依据或需返工的问题<textarea value={note} onChange={e=>setNote(e.target.value)}/></label>
@@ -89,7 +89,7 @@ export function DeliverPanel({plan,project,mutate,busy,materials,moreMaterials}:
       {manifest.report_markdown&&<button type="button" onClick={()=>reportDownload(manifest.report_markdown!)}>下载交付说明</button>}</div>}
     {plan.state!=='ACCEPTED'&&<><fieldset disabled={busy}><legend>{frozen?'选择需要退回的任务':'选择纳入交付的任务成果'}</legend>
       {(frozen?candidates.filter(n=>manifest.entries.some(e=>e.node_id===n.id)):candidates).map(n=><label className="coord-check" key={n.id}><input type="checkbox" checked={ids.includes(n.id)} onChange={e=>setIds(toggle(ids,n.id,e.target.checked))}/>{n.title} · {n.outputs!.length} 个版本</label>)}
-      {!candidates.length&&<small>各任务交接成果并完成独立检查后，可在此生成清单。</small>}
+      {!candidates.length&&<small>完成成果交接和独立检查后即可生成清单。</small>}
       <label>{frozen?'验收意见':'交付说明'}<textarea value={note} onChange={e=>setNote(e.target.value)}/></label>
       {frozen?<div className="coord-actions"><button type="button" onClick={()=>void mutate('decide',{manifest_id:manifest.manifest_id,decision:'accept',node_ids:[],note,confirm:true})}>接受整份清单</button>
         <button type="button" disabled={!note.trim()||!ids.length} onClick={()=>void mutate('decide',{manifest_id:manifest.manifest_id,decision:'return',node_ids:ids,note,confirm:true})}>退回所选任务</button></div>:

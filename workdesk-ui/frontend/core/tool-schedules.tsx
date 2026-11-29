@@ -97,7 +97,7 @@ export default function ToolSchedules({context,onClose}:{context:Context;onClose
       <label>重复方式<select value={frequency} onChange={e=>setFrequency(e.target.value)}>{Object.entries(frequencies).map(([k,v])=>
         <option key={k} value={k}>{v}</option>)}</select></label>
       {frequency!=='once'&&<label>最多执行次数<input type="number" min={1} max={366} value={count} required onChange={e=>setCount(Number(e.target.value))}/></label>}
-      <p>保存后，开发服务会按所选时区自动执行已授权的操作。文件版本变化时需要重新核对。</p>
+      <p>到期后按所选时区执行已授权的操作。文件版本变化时须重新核对。</p>
       <button type="submit">授权并保存预约</button>
     </fieldset></form>
     {error&&<p role="alert">{error}</p>}

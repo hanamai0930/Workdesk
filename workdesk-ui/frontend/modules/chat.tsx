@@ -79,10 +79,10 @@ export function OfficialChat({v,chat}:any){
       {c?.route==='web'&&<Button type="button" variant="ghost" size="sm" data-wb="bind-web" className="wd-chat-link">会话链接</Button>}
     </div>
     {!active?<div className="wd-chat-welcome" ref={intro}>
-      {legacy?<><p className="wd-chat-legacy-note">已保存的历史对话</p><div className="wd-chat-history">{c.messages.map((m:any,i:number)=><div key={m.id||i}><span className="wd-chat-byline">{m.role==='human'?display.user:display.assistant}</span><Template html={window.WorkdeskLegacy.markdown(m.content||'')}/></div>)}</div></>:<h2>{service?.greeting||'今天想聊点什么？'}</h2>}
+      {legacy?<><p className="wd-chat-legacy-note">已保存的历史对话</p><div className="wd-chat-history">{c.messages.map((m:any,i:number)=><div key={m.id||i}><span className="wd-chat-byline">{m.role==='human'?display.user:display.assistant}</span><Template html={window.WorkdeskLegacy.markdown(m.content||'')}/></div>)}</div></>:<h2>{service?.greeting||'新建对话'}</h2>}
       {c?.forked_from&&c.prompt&&<div className="wd-chat-history"><p className="wd-chat-legacy-note">分叉保留的开场文字</p><Template html={window.WorkdeskLegacy.markdown(c.prompt)}/></div>}
       <button type="button" className="wd-chat-entry" data-wb="chat-enter" aria-label={'开始与 '+service?.name+' 聊天'} disabled={v.busy}><Sparkles className="wd-chat-spark"/><span>{service?.placeholder||'开始聊天'}</span><span className="wd-chat-send"><ArrowUp/></span></button>
-      <p className="wd-chat-caption">{desktop.supported?'点击进入，直接在这里聊天':'请在 Workdesk 桌面窗口打开内置聊天'}</p>
+      <p className="wd-chat-caption">{desktop.supported?'打开官方聊天':'请在 Workdesk 桌面窗口打开内置聊天'}</p>
       {!desktop.supported&&<p className="wd-chat-unavailable">当前浏览器窗口不支持内置聊天。<a href={c?.web_url||service?.web_url} target="_blank" rel="noopener noreferrer">需要时在浏览器继续</a></p>}
     </div>:<div className="wd-chat-browser" ref={slot} aria-label={service?.name+' 主聊天区'}>
       <div className="wd-chat-loading" ref={intro}><span className="wd-chat-mark">{service?.name?.slice(0,1)}</span><h2>{service?.greeting}</h2><p>{desktop.status==='error'?'页面暂时未能载入，请重新载入；也可使用右上角的备用入口。':'正在准备 '+service?.name+'…'}</p></div>

@@ -130,7 +130,7 @@ func (a *App) bindPartnerAPI(partner string, account, connection map[string]any)
 	if str(capability["state"]) != "supported" {
 		reason := str(capability["reason"])
 		if reason == "" {
-			reason = "当前冻结版本尚未接通该官方工作端与 API 协议组合"
+			reason = "此工作端版本不支持所选 API 协议。请选择其他工作端或 API。"
 		}
 		return fmt.Errorf("%s：%s", str(provider["name"]), reason)
 	}

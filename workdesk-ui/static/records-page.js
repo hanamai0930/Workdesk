@@ -68,7 +68,7 @@
     const searchSelection=previous===document.activeElement?{start:previous.selectionStart,end:previous.selectionEnd}:null;
     $('#main').innerHTML=`<section class="sp-page">
       ${S.nav('records')}
-      <header class="sp-heading"><div><h1>全部对话记录</h1><p>查找 Chat、独立 Work 和合作 Work 的历史对话。</p></div></header>
+      <header class="sp-heading"><div><h1>全部对话记录</h1></div></header>
       ${S.subnav('records')}
       <div class="records-modes" role="group" aria-label="记录类型">
         ${Object.entries(modes).map(([mode,label])=>`<button type="button" data-record-mode="${mode}" aria-pressed="${mode===v.mode}">${label}</button>`).join('')}

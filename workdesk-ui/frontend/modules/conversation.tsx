@@ -135,6 +135,9 @@ function LegacyConversation({v,scenes,names,isLocked,controls,independent,cooper
   const project=v.data?.projects.find((p:any)=>p.id===v.project);
   const count=String(v.files||'').split(/\r?\n/).filter(Boolean).length+v.attachments.length;
   const independentWork=!chat&&v.type==='independent';
+  const freshWork=!chat&&!selected;
+  const choices=v.data?.partner_connections?.connections||[];
+  const needsConnection=freshWork&&(independentWork?!choices.some((row:any)=>row.available&&row.id===v.connectionId&&String(row.revision)===String(v.connectionRevision)):!choices.some((row:any)=>row.available));
   const compactWork=independentWork&&!!v.detail?.attempts.length;
   const independentConversation=independentWork&&!!v.detail;
   const workspaceKey=`work:${v.detail?.task.id||'draft'}:project:${v.detail?.task.project_id||''}`;
@@ -147,7 +150,7 @@ function LegacyConversation({v,scenes,names,isLocked,controls,independent,cooper
       {independentConversation?<IndependentConversationHeader v={v} open={workspace.open} toggleRef={workspace.toggleRef}
         onToggle={workspace.toggle} onOpenTab={(tool,entry)=>workspace.openTool(tool,entry?.file)}/>:!chat&&<div className="wk-work-toolbar">
         {independentWork?<IndependentProvider v={v} names={names} isLocked={isLocked}/>:<span className="wk-work-toolbar-label"><Workflow/>合作工作</span>}
-        {independentWork&&<WorkGoalButton defaults={{project:v.project,goal:v.input,provider:v.provider,connection:v.connectionId,access:v.workAccess,selection:v.formDraft?.fileSelection,files:[...String(v.files||'').split(/\r?\n/).filter(Boolean),...(v.attachments||[]).map((f:any)=>f.file)]}}/>}
+        {independentWork&&<WorkGoalButton defaults={{project:v.project,goal:v.input,provider:v.provider,connection:v.connectionId,connectionRevision:v.connectionRevision,access:v.workAccess,selection:v.formDraft?.fileSelection,files:[...String(v.files||'').split(/\r?\n/).filter(Boolean),...(v.attachments||[]).map((f:any)=>f.file)]}}/>}
         <WorkModeSwitch v={v} selected={selected}/>
       </div>}
       {selected&&<>
@@ -177,7 +180,7 @@ function LegacyConversation({v,scenes,names,isLocked,controls,independent,cooper
       </>}
       <div className={'wk-home'+(compactWork?' wk-home-compact':'')}>
         {independentConversation&&<IndependentRunState detail={v.detail} busy={v.busy}/>}
-        {!selected&&<div className="wk-greeting"><h1>今天想聊点什么？</h1></div>}
+        {!selected&&<div className="wk-greeting"><h1>新建对话</h1></div>}
         {!chat&&!selected&&<details className="wk-draft-options"><summary>工作设置</summary>
           <div className="wk-setup"><Scene/><Button type="button" variant="ghost" className="wk-chip" data-wb-menu="project" aria-label="选择工作区或项目" disabled={v.workLoading}><Folder/>{project?.name||'选择项目'}</Button><Button type="button" className="wk-chip" variant="ghost" data-wb="files"><File/>工作区文件</Button></div>
           {independentWork&&<>
@@ -200,7 +203,7 @@ function LegacyConversation({v,scenes,names,isLocked,controls,independent,cooper
               {v.fileError&&<div role="alert">附件未就绪：{v.fileError} <button type="button" className="wk-chip" data-wb="dismiss-file-error">忽略本次添加</button></div>}
             </div>}
             <ComposerPrimitive.Input asChild submitMode="none" addAttachmentOnPaste={false} cancelOnEscape={false} unstable_focusOnThreadSwitched={false}>
-              <Textarea id={chat?'wb-chat-input':'wb-work-input'} rows={compactWork?1:2} aria-label={chat?'Chat 消息':'工作目标'} disabled={!chat&&v.workLoading} placeholder={chat?'有什么想法，尽管聊聊…':selected?'补充要求，继续推进这项工作…':independentWork?independentBrand(v.provider).placeholder:'描述目标，或说说你想做什么…'}/>
+              <Textarea id={chat?'wb-chat-input':'wb-work-input'} rows={compactWork?1:2} aria-label={chat?'Chat 消息':'工作目标'} disabled={!chat&&v.workLoading} placeholder={chat?'输入消息':selected?'输入补充要求':independentWork?independentBrand(v.provider).placeholder:'输入任务目标'}/>
             </ComposerPrimitive.Input>
             <div className="wk-composer-tools">{!chat&&!selected&&<>
               <input id="wb-inline-files" type="file" multiple hidden disabled={v.preparingFiles||v.workLoading||v.busy}/>
@@ -219,7 +222,7 @@ function LegacyConversation({v,scenes,names,isLocked,controls,independent,cooper
                   aria-label={selected?'协作分工':'合作方式与分工'} aria-haspopup="dialog" disabled={v.workLoading}>
                   <Workflow/><span>{selected?'协作分工':cooperation}</span><ChevronDown/>
                 </Button>:<IndependentModels v={v} names={names} profile={profile} isLocked={isLocked}/>}</div>
-              {independentWork&&pending&&v.detail?.task.spec.runtime_mode==='official'&&v.detail.task.spec.qwen_runtime!=='daemon'?<Button type="button" data-wb="native-steer" disabled={v.busy||!v.input.trim()} title="通过原生接口补充指令">补充指令</Button>:<ComposerPrimitive.Send asChild><Button type="button" className="wk-send" aria-label={chat?'发送 Chat 消息':v.workPlanOnly?'发送计划请求':selected?'发送工作消息':independentWork?'开始独立工作':'准备开始工作'} disabled={v.busy||pending||(!chat&&(v.workLoading||v.preparingFiles||!!v.fileError))}><ArrowUp/></Button></ComposerPrimitive.Send>}
+              {independentWork&&pending&&v.detail?.task.spec.runtime_mode==='official'&&v.detail.task.spec.qwen_runtime!=='daemon'?<Button type="button" data-wb="native-steer" disabled={v.busy||!v.input.trim()} title="通过原生接口补充指令">补充指令</Button>:<ComposerPrimitive.Send asChild><Button type="button" className="wk-send" aria-label={chat?'发送 Chat 消息':v.workPlanOnly?'发送计划请求':selected?'发送工作消息':independentWork?'开始独立工作':'准备开始工作'} disabled={needsConnection||v.busy||pending||(!chat&&(v.workLoading||v.preparingFiles||!!v.fileError))}><ArrowUp/></Button></ComposerPrimitive.Send>}
             </div>
           </div>{!chat&&selected&&!compactWork&&<div className="wk-shelf"><Button type="button" variant="ghost" className="wk-chip wk-project-chip" data-wb-menu="project" aria-label="选择工作区或项目" disabled={selected||v.workLoading}><Folder/><span>{project?.name||'选择工作区'}</span><ChevronDown/></Button><Button type="button" variant="ghost" className="wk-chip" data-wb="files" disabled={v.workLoading}><File/>文件{count?' · '+count:''}</Button><Button type="button" variant="ghost" className="wk-chip" data-wb="skills" disabled={v.workLoading}><Plug/>插件与 Skills</Button></div>}</div>
         </ComposerPrimitive.Root>

@@ -463,9 +463,11 @@ class ExecutionResources:
                     c={**refreshed,'saved_model':c.get('saved_model',c['model']),'model':p['model']}
             elif p.get('connection_id'):
                 from .partner_connections import selected
-                c=selected(db,p.pop('connection_id'),p.pop('connection_revision',None))
+                if not p.get('connection_revision'):raise ValueError('请选择当前版本的工作连接。')
+                c=selected(db,p.pop('connection_id'),p.pop('connection_revision'))
             else:
                 c=selection['connection'] if selection else self.default_connection(db,p.get('provider','codex'))
+                if not c.get('available'):raise ValueError('没有可用的工作连接，请在账号与模型中配置。')
             self.check_connection(c,db)
             if c.get('kind') == 'partner_connection':
                 if p.get('provider', c['provider']) != c['provider'] or p.get('model', c['model']) != c['model']:

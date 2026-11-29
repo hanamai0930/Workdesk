@@ -39,11 +39,11 @@ export function ChatWorkHandoff({source,handle}:{source:HandoffChat;handle?:Ref<
     finally{lock.current=false;setBusy(false);}
   }
   const files=new Map((snapshot?.messages||[]).flatMap(m=>(m.attachments||[]).map(f=>[f.id,f] as const)));
-  return <><Button type="button" variant="outline" size="sm" disabled={!!source.pending} onClick={()=>void open()}>交给 Work</Button>
+  return <><Button type="button" variant="outline" size="sm" disabled={!!source.pending} onClick={()=>void open()}>转为工作草稿</Button>
     <dialog ref={dialog} aria-label="选材并创建工作草稿" className="wd-stage4-dialog"><h2>选材并创建工作草稿</h2>
     {snapshot&&ready&&<form key={snapshot.id+':'+snapshot.revision+':'+selected?.id} onSubmit={e=>{e.preventDefault();void save(e.currentTarget);}}>
     <label>工作目标<textarea name="goal" required maxLength={12000} defaultValue={(selected?.role==='human'?selected.content:snapshot.route==='web'?snapshot.prompt:'')?.slice(0,12000)} placeholder="希望用这份材料做什么？"/></label>
-    <label>接手方式<select name="work_type" defaultValue="independent"><option value="independent">独立 Work</option><option value="cooperative">合作 Work</option></select></label>
+    <label>工作方式<select name="work_type" defaultValue="independent"><option value="independent">独立工作</option><option value="cooperative">合作工作</option></select></label>
     <details><summary>项目与材料{selected?' · 已选一条消息':''}</summary>
     <label>目标项目<select name="project" defaultValue={snapshot.list_project||''}><option value="">项目外工作目录</option>{projects.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
     <fieldset><legend>带入工作任务的材料</legend>
@@ -52,8 +52,8 @@ export function ChatWorkHandoff({source,handle}:{source:HandoffChat;handle?:Ref<
     {Array.from(files.values()).map(f=><label key={f.id}><input type="checkbox" name="attachment" value={f.id} defaultChecked={selected?.attachments?.some(a=>a.id===f.id)}/>{f.name} · {f.kind==='image'?'图片原件':'已保存的提取文字'}</label>)}
     <label>补充本地原件<input type="file" name="local_files" multiple/></label>
     <label>补充或粘贴的材料<textarea name="pasted" maxLength={12000}/></label></fieldset></details>
-    <p>保存后在工作对话中继续，可在发送前修改。</p>
-    {pending&&<Button type="button" onClick={async()=>{try{const r=await coreClient.receipt(pending);if(r.state==='RECORDED'){setPending('');if(r.receipt?.draft_id){dialog.current?.close();location.hash='#work/draft/'+encodeURIComponent(r.receipt.draft_id);}}else setError('原命令仍待核对。');}catch(e){setError(String(e));}}}>核对原交接命令</Button>}
+    <p>保存后可在草稿中编辑目标与材料。</p>
+    {pending&&<Button type="button" onClick={async()=>{try{const r=await coreClient.receipt(pending);if(r.state==='RECORDED'){setPending('');if(r.receipt?.draft_id){dialog.current?.close();location.hash='#work/draft/'+encodeURIComponent(r.receipt.draft_id);}}else setError('原命令仍待核对。');}catch(e){setError(String(e));}}}>查询保存结果</Button>}
     <Button disabled={busy||!!pending}>保存工作草稿</Button></form>}
     {error&&<p role="alert">{error}</p>}
     <Button type="button" variant="outline" disabled={busy} onClick={()=>dialog.current?.close()}>关闭</Button></dialog></>;

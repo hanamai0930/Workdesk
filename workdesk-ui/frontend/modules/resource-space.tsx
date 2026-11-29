@@ -49,9 +49,7 @@ const destinations = [
   { route: 'trash', label: '回收站', Icon: Trash2 },
 ];
 const viewDescriptions = new Map([
-  ['', '收录值得长期保留、以后会用到的资料。任务交付可从原项目查看。'],
   ['library', '尚未归入知识库的笔记、参考文件和链接。'],
-  ['knowledge', '按主题整理笔记、参考资料和经验。'],
 ]);
 
 function href(view = '', id = '') {
@@ -116,7 +114,7 @@ function Visual({ category }: { category: Category }) {
 function Markdown({ text }: { text: string }) {
   return text.trim()
     ? <div className="wd-resource-markdown markdown"><Template html={window.WorkdeskLegacy.markdown(text)}/></div>
-    : <p className="wd-resource-muted">页面还没有正文。</p>;
+    : <p className="wd-resource-muted">无正文。</p>;
 }
 
 function Empty({ icon, title, children }: { icon: ReactNode; title: string; children?: ReactNode }) {
@@ -248,7 +246,7 @@ function ResourceDialog({ state, collectionId, collections, onClose, onSave }: {
         <label>标签<Input maxLength={1560} value={tags} placeholder="用逗号分隔" onChange={event => setTags(event.target.value)}/></label>
       </div>}
       {error && <p className="wd-resource-error" role="alert">{error}</p>}
-      {initial.restored && item && initial.text.revision !== item.revision && <p className="wd-resource-error" role="alert">已恢复旧版本的文字草稿。资料已在别处更新，请先复制需要保留的文字，再舍弃暂存、重新编辑当前资料并合并。</p>}
+      {initial.restored && item && initial.text.revision !== item.revision && <p className="wd-resource-error" role="alert">当前资料已更新。先复制要保留的草稿，再舍弃暂存并编辑最新版本。</p>}
       <footer>{dirty && <Button type="button" variant="ghost" className="wd-resource-discard" disabled={busy} onClick={() => void discard()}>舍弃暂存</Button>}<Button type="button" variant="outline" disabled={busy} onClick={() => void close()}>{dirty && draftSaved ? '关闭并保留暂存' : '关闭编辑'}</Button><Button type="submit" disabled={busy}>{busy ? '正在保存…' : submitLabel}</Button></footer>
     </form>
   </dialog>;
@@ -440,7 +438,7 @@ function ResourceCatalog({ routeKey, onNewPresentation }: { routeKey?: string; o
     setCopyError('');
     try {
       await navigator.clipboard.writeText([`参考资料：${item.title}`, reference].join('\n\n'));
-      if (location.hash === origin) setNotice('已复制引用，可以粘贴到需要使用这份资料的对话或任务。');
+      if (location.hash === origin) setNotice('已复制资料引用。');
     } catch {
       if (location.hash === origin) setCopyError('无法写入剪贴板，可以选择正文或网址复制。');
     }
@@ -506,14 +504,14 @@ function ResourceCatalog({ routeKey, onNewPresentation }: { routeKey?: string; o
       {loadedFor === listingKey && showingCollections && <ResourceKnowledge collections={catalog.collections}/>}
       {loadedFor === listingKey && !showingItem && showingCollections && (collectionRows.length ? <div className="wd-resource-grid">
         {collectionRows.map(row => <article key={row.id} className="wd-resource-card"><a href={href('knowledge', row.id)}><Visual category="page"/><strong>{row.title}</strong><small>{row.description || '知识库'}</small></a></article>)}
-      </div> : !busy && !error && <Empty icon={<BookOpen size={26}/>} title={query.trim() ? '没有匹配的知识库' : '还没有知识库'}>{query.trim() ? <Button type="button" variant="outline" onClick={() => filter('', '')}>清除筛选</Button> : <Button type="button" variant="outline" onClick={() => begin('collection')}><Plus size={15}/>新建知识库</Button>}</Empty>)}
+      </div> : !busy && !error && <Empty icon={<BookOpen size={26}/>} title={query.trim() ? '没有匹配的知识库' : '无知识库'}>{query.trim() ? <Button type="button" variant="outline" onClick={() => filter('', '')}>清除筛选</Button> : <Button type="button" variant="outline" onClick={() => begin('collection')}><Plus size={15}/>新建知识库</Button>}</Empty>)}
 
       {loadedFor === listingKey && !showingItem && !showingCollections && (rows.length ? <div className={'wd-resource-grid wd-resource-' + layout}>
         {rows.map(row => <article className="wd-resource-card" key={row.id}>
           <a href={itemHref(row.id)}><Visual category={row.category}/><span className="wd-resource-card-text"><strong>{row.title}</strong><small>{categories[row.category]?.label || '文件'} · {dateLabel(row.trashed_at || row.updated)}</small></span></a>
           <details className="wd-resource-card-menu"><summary aria-label={'更多操作：' + row.title}><Ellipsis aria-hidden="true" size={18}/></summary><div><button type="button" disabled={actionBusy} onClick={() => void changeTrash(row)}>{row.trashed ? <RotateCcw size={15}/> : <Trash2 size={15}/>} {row.trashed ? '恢复资料' : '移入回收站'}</button></div></details>
         </article>)}
-      </div> : !busy && !error && <Empty icon={inTrash ? <Trash2 size={26}/> : <FolderOpen size={26}/>} title={query.trim() || category ? '没有匹配的资料' : inTrash ? '回收站为空' : '还没有收录资料'}>
+      </div> : !busy && !error && <Empty icon={inTrash ? <Trash2 size={26}/> : <FolderOpen size={26}/>} title={query.trim() || category ? '没有匹配的资料' : inTrash ? '回收站为空' : '无收录资料'}>
         {(query.trim() || category) && <Button type="button" variant="outline" onClick={() => filter('', '')}>清除筛选</Button>}
         {!query.trim() && !category && !inTrash && <div className="wd-resource-empty-actions"><Button type="button" variant="outline" onClick={() => begin('page')}><FilePlus2 size={15}/>新建页面</Button><Button type="button" variant="ghost" onClick={() => begin('file')}><Upload size={15}/>收录文件</Button></div>}
       </Empty>)}

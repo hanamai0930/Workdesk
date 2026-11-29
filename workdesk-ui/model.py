@@ -16,18 +16,9 @@ from task_records import observation_pages
 
 READ_ERRORS = (OSError, ValueError, TypeError, KeyError, sqlite3.Error, LookupError)
 PROVIDERS = {
-    'codex': {'id': 'codex', 'name': 'Codex', 'mark': 'C', 'auth': '订阅授权',
-              'engine': 'Codex app-server', 'model': 'gpt-6-luna',
-              'summary': '读、改、测与停止、恢复已有真实样板。',
-              'reservation': '仅在限定工具范围内验证；订阅剩余额度未知。'},
-    'deepseek': {'id': 'deepseek', 'name': 'DeepSeek', 'mark': 'D', 'auth': '官方 API',
-                 'engine': 'DeepSeek Harness', 'model': 'deepseek-flash',
-                 'summary': '自主修补与 8 项检查通过，正常结束。',
-                 'reservation': '当前 SDK 不支持恢复和单会话中断；已验证专属运行时停止。'},
-    'qwen': {'id': 'qwen', 'name': 'Qwen', 'mark': 'Q', 'auth': '官方 API',
-             'engine': 'Qwen Code', 'model': 'qwen3.8-flash',
-             'summary': '修补与 8 项检查完成，独立收尾复验通过。',
-             'reservation': '原工程回合收尾失败仍保留；完整修复版与专门真实停止尚未复验。'},
+    'codex': {'id': 'codex', 'name': 'Codex', 'mark': 'C', 'auth': '订阅授权', 'engine': 'Codex app-server'},
+    'deepseek': {'id': 'deepseek', 'name': 'DeepSeek', 'mark': 'D', 'auth': '官方 API', 'engine': 'DeepSeek Harness'},
+    'qwen': {'id': 'qwen', 'name': 'Qwen', 'mark': 'Q', 'auth': '官方 API', 'engine': 'Qwen Code'},
 }
 
 
@@ -71,9 +62,15 @@ class Workspace:
                 errors.append({'source': str(path.relative_to(self.base)), 'error': str(exc)})
         entries.sort(key=lambda a: a['started'], reverse=True)
         history, history_errors = self.history_catalog()
+        recorded_providers = {}
+        for row in entries:
+            key = row['provider']
+            if key not in recorded_providers:
+                recorded_providers[key] = {**PROVIDERS[key], 'model': row.get('model'),
+                                           'summary': '', 'reservation': ''}
         return {'name': 'Workdesk', 'product': 'Workdesk · 工作台', 'revision': '界面 03',
                 'records': entries, 'sources': sources, 'errors': errors + history_errors,
-                'history': history, 'providers': list(PROVIDERS.values()),
+                'history': history, 'providers': list(recorded_providers.values()),
                 'loaded_at': stamp(time.time()), 'live_state': '未知', 'dispatch_available': False}
 
     def present(self, snap, row):

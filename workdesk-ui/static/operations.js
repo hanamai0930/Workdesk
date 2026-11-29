@@ -20,7 +20,7 @@
   const attentionStates=new Set(['WAITING_APPROVAL','WAITING_INPUT','STOP_REQUESTED','SEND_UNKNOWN','STOP_UNKNOWN','ORPHANED_UNKNOWN']);
   const incidentalReasons=new Set(['CURRENT_TURN','LOCAL_WORKER','EXIT_UNPROVED']);
   function runtimeOverview(){
-    if(v.monitorError)return section('任务状态',`<p role="status" class="op-muted">暂时无法读取运行状态。</p>${link('查看运行监控','#monitor')}`);
+    if(v.monitorError)return section('任务状态',`<p role="status" class="op-muted">暂时无法读取运行状态。请刷新或打开运行监控。</p>`);
     const monitor=v.monitor||{},rows=[
       ...(monitor.runs||[]).map(r=>({...r,href:'#control/task/'+r.task_id,tag:r.cooperative?.member_name||r.provider})),
       ...(monitor.api_chats||[]).map(c=>({...c,href:'#chat/'+c.chat_id,tag:'Chat API'}))];
@@ -41,7 +41,7 @@
   }
   function handoffTools(){
     const groups=v.operations.parallel_groups.map(g=>detail('并行组 · '+WorkdeskSupport.state(g.state),`<div class="op-actions">${button('开始已授权回合','parallel-start',g.id)}${button('暂停后续派发','parallel-pause',g.id)}</div>${g.tasks.map(id=>`<p><a href="#control/task/${h(id)}">${h(v.workspace.tasks.find(t=>t.id===id)?.title||'查看关联工作')}</a></p>`).join('')}${raw(g)}`,'parallel-'+g.id)).join('');
-    return detail('人工接管与并行安排',`<form id="op-handoff" class="op-form"><label class="ctl-field"><span>预览接管范围</span><select name="task" required><option value="">选择原任务</option>${taskOptions()}</select></label><button class="button secondary" type="submit">查看交接范围</button></form><form id="op-parallel" class="op-form"><h3>设置并行任务</h3><label class="ctl-field"><span>任务一</span><select name="a" required><option value="">选择任务</option>${taskOptions(t=>t.state==='APPROVED')}</select></label><label class="ctl-field"><span>任务二</span><select name="b" required><option value="">选择任务</option>${taskOptions(t=>t.state==='APPROVED')}</select></label><label class="ctl-field"><span>任务三（可选）</span><select name="c"><option value="">只运行两个任务</option>${taskOptions(t=>t.state==='APPROVED')}</select></label><button class="button secondary" type="submit">保存并行组</button></form>${groups}`,'handoff');
+    return detail('人工接管与并行安排',`<form id="op-handoff" class="op-form"><label class="ctl-field"><span>预览接管范围</span><select name="task" required><option value="">选择原任务</option>${taskOptions()}</select></label><button class="button secondary" type="submit">查看交接范围</button></form><form id="op-parallel" class="op-form"><h3>设置并行任务</h3><label class="ctl-field"><span>任务一</span><select name="a" required><option value="">选择任务</option>${taskOptions(t=>t.state==='APPROVED')}</select></label><label class="ctl-field"><span>任务二</span><select name="b" required><option value="">选择任务</option>${taskOptions(t=>t.state==='APPROVED')}</select></label><label class="ctl-field"><span>任务三（可选）</span><select name="c"><option value="">不添加第三项</option>${taskOptions(t=>t.state==='APPROVED')}</select></label><button class="button secondary" type="submit">保存并行组</button></form>${groups}`,'handoff');
   }
   function recoveryTools(){
     const backups=v.persistence.backups.map(b=>detail('阶段快照'+(stamp(b.created)?' · '+stamp(b.created):''),`<p>${h(b.root)}</p>${button('核对并暂存恢复','restore',b.id)}${raw(b)}`,'backup-'+b.id)).join('');
@@ -58,7 +58,7 @@
   }
   function storageSettings(){
     const s=v.persistence.storage;if(!s)return '';const r=s.credential_references||{};
-    return detail('本地保存与原账号引用',`<p>资料库：${h(s.library)}<br>保存位置：${h(s.root||'沿用当前目录')}</p>${s.root&&!s.independent?button('准备独立本地保存','storage-prepare'):''}<form id="op-credentials" class="op-form"><h3>模型账号引用</h3><p>这里选择已有登录目录或本地凭据文件。更改引用会撤销旧执行授权，并暂停后续队列。</p><p>Codex目录：${h(r.codex_home||'未设置独立引用')}<br>API凭据文件：${h(r.api_env||'未设置独立引用')}</p>${field('更改Codex登录目录（可留空）','codex_home')}${field('更改API凭据文件路径（可留空）','api_env')}<button class="button secondary" type="submit">保存引用</button></form><div class="op-actions">${button('断开Codex引用','credential-disconnect','codex_home')}${button('断开API引用','credential-disconnect','api_env')}</div>`,'legacy-storage');
+    return detail('本地保存与原账号引用',`<p>资料库：${h(s.library)}<br>保存位置：${h(s.root||'沿用当前目录')}</p>${s.root&&!s.independent?button('准备独立本地保存','storage-prepare'):''}<form id="op-credentials" class="op-form"><h3>模型账号引用</h3><p>更改登录目录或凭据文件后，旧授权撤销，后续队列暂停。</p><p>Codex目录：${h(r.codex_home||'未设置独立引用')}<br>API凭据文件：${h(r.api_env||'未设置独立引用')}</p>${field('更改Codex登录目录（可留空）','codex_home')}${field('更改API凭据文件路径（可留空）','api_env')}<button class="button secondary" type="submit">保存引用</button></form><div class="op-actions">${button('断开Codex引用','credential-disconnect','codex_home')}${button('断开API引用','credential-disconnect','api_env')}</div>`,'legacy-storage');
   }
   function storageRecovery(){
     const records=v.persistence.storage?.credential_switches||[];

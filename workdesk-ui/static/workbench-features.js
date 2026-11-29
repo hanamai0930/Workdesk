@@ -109,8 +109,8 @@ window.WorkdeskFeatures = function(B) {
     if(d.value.mode==='chat'){
       v.chatProvider=d.value.chatProvider||d.value.provider||'codex';v.chatInput=d.value.chatInput||d.value.input||'';
     }else{
+      Object.assign(v,{connectionId:'',connectionRevision:'',model:''});
       for(const k of draftFields)if(d.value[k]!==undefined)v[k]=structuredClone(d.value[k]);
-      if(!v.model)v.model=v.data?.profiles.find(p=>p.id===v.provider)?.model||'';
     }
     currentKey='composer:'+d.value.mode+':home';await queueSave(captured());
   }
@@ -218,7 +218,7 @@ window.WorkdeskFeatures = function(B) {
     fileSession={origin:location.hash,generation:v.generation,project:v.project,frozen,pending:0,files:new Map([...v.files.split(/\r?\n/).filter(Boolean),...v.attachments.map(a=>a.file)].map(name=>[name,false]))};
     const fileNote=frozen?'当前文件清单已固定。':v.type==='cooperative'?'本次材料将随合作任务交给各阶段成员。':
       '按文件格式交由 '+h(B.names[v.provider])+' 官方工作端处理，无需配置解析方式。';
-    modal('工作文件',`${!frozen?`<div class="wb-feature-actions">${b('浏览工作区文件','browse-files')}<label class="wk-button">添加本机文件<input id="wb-upload-files" type="file" multiple hidden></label></div><p class="wk-note wd-work-file-drop" id="wb-drop-zone">选择文件，或拖放到这里。原文件保留。</p><div id="wb-file-browser"></div>`:''}<div id="wb-selected-files" class="wd-work-files" aria-label="已选择的工作文件"></div><p class="wk-note">${fileNote}</p><div id="wb-file-preview"></div>`,frozen?`${v.detail?`<a class="wk-button" href="#control/edit/${v.detail.task.id}" data-wb-close-link>修订材料</a>`:`<a class="wk-button" href="#collab/dialogue/${v.dialogue.id}" data-wb-close-link>讨论材料设置</a>`}${b('完成','close')}`:b('取消','close')+b('保存选择','save-files','',true));
+    modal('工作文件',`${!frozen?`<div class="wb-feature-actions">${b('浏览工作区文件','browse-files')}<label class="wk-button">添加本机文件<input id="wb-upload-files" type="file" multiple hidden></label></div><p class="wk-note wd-work-file-drop" id="wb-drop-zone">选择或拖放文件。原文件保留。</p><div id="wb-file-browser"></div>`:''}<div id="wb-selected-files" class="wd-work-files" aria-label="已选择的工作文件"></div><p class="wk-note">${fileNote}</p><div id="wb-file-preview"></div>`,frozen?`${v.detail?`<a class="wk-button" href="#control/edit/${v.detail.task.id}" data-wb-close-link>修订材料</a>`:`<a class="wk-button" href="#collab/dialogue/${v.dialogue.id}" data-wb-close-link>讨论材料设置</a>`}${b('完成','close')}`:b('取消','close')+b('保存选择','save-files','',true));
     $('#wb-dialog').dataset.uiModule='workbench';fileList();
   }
   async function browseFiles(folder=''){

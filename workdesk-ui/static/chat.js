@@ -7,15 +7,20 @@ window.WorkdeskChat=function(B){
   const chat=()=>v.chats.find(c=>c.id===v.activeChat);
   function service(){return B.services().find(s=>s.provider===v.chatProvider);}
   function presentation(){
-    const apiServices=B.apiServices(),api=apiServices.find(row=>row.provider===v.chatApiProvider)||apiServices[0];
-    if(api&&!chat()?.messages?.length&&!api.models.includes(v.chatApiModel))v.chatApiModel=api.default_model||api.models[0];
+    const saved=chat(),services=B.apiServices(),apiServices=services.filter(row=>row.ready);
+    const provider=saved?.route==='api'?saved.provider:v.chatApiProvider;
+    const api=provider?(saved?services:apiServices).find(row=>row.provider===provider):apiServices[0];
+    if(api&&!saved){
+      v.chatApiProvider=api.provider;
+      if(!api.models.includes(v.chatApiModel))v.chatApiModel=api.default_model||api.models[0];
+    }
     return {service:service(),services:B.services(),api,apiServices};
   }
   function selection(id,value){
     if(id==='wb-api-model'){if(!chat()?.messages?.length)v.chatApiModel=value;draw();return true;}
     if(id==='wb-api-provider'){
       const next=B.apiServices().find(row=>row.provider===value);
-      if(next&&!chat()?.messages?.length){
+      if(next?.ready&&!chat()?.messages?.length){
         if(chat()?.provider!==value&&chat()){
           v.activeChat=null;B.adopt('home');window.history.replaceState(null,'','#chat');state.route='chat';
         }

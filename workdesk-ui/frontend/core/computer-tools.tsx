@@ -13,6 +13,10 @@ const destField:Input={key:'destination',name:'项目内新位置'};
 const branchField:Input={key:'branch',name:'新分支名称'};
 const site:Input[]=[{key:'origin',name:'授权站点',placeholder:'https://example.org'},{key:'url',name:'页面地址'}];
 const element:Input={key:'element_id',name:'页面元素 ID'};
+const toolCategories: Record<string,string> = {
+  file:'项目文件', git:'Git 与工作副本', env:'开发环境', terminal:'终端',
+  browser:'网页操作', desktop:'桌面窗口',
+};
 const actions:Record<string,Action>={
   'file.list':{name:'列出目录',fields:[{...pathField,name:'项目内目录',optional:true}]},
   'file.read':{name:'查看文件',fields:[pathField]},'file.editor':{name:'用 VS Code 打开文件',fields:[pathField]},
@@ -105,6 +109,12 @@ export default function ComputerTools({context,onClose}:{context:Context;onClose
     if(!receipt?.authorization_id)throw Error('授权回执缺少身份。');
     if(alive.current)await core.command('tool.run',{authorization_id:receipt.authorization_id});
   }
+  const categories = new Map<string,string[]>();
+  for (const operation of available) {
+    const category = toolCategories[operation.split('.')[0]] || '其他工具';
+    const entries = categories.get(category);
+    if (entries) entries.push(operation); else categories.set(category,[operation]);
+  }
   const blocked=busy||!!pending;
   return <section className="dt-panel"><header><h2>电脑与开发工具</h2><button onClick={onClose}>关闭</button></header>
     <p className="dt-root">{context.project_root||context.project_id}</p>
@@ -112,11 +122,11 @@ export default function ComputerTools({context,onClose}:{context:Context;onClose
       <label>关联任务<select value={attempt} onChange={e=>setAttempt(e.target.value)}>
         {!context.task_id&&<option value="">当前项目</option>}{context.task_id&&!bindings.length&&<option value="">没有可绑定的尝试</option>}
         {bindings.map(b=><option key={b.attempt_id} value={b.attempt_id}>{b.title||b.task_id} · {b.attempt_id.slice(0,8)}</option>)}</select></label>
-      <label>操作<select value={action} onChange={e=>{setAction(e.target.value);setValues({});}}>{available.map(k=><option key={k} value={k}>{actions[k].name}</option>)}</select></label>
+      <label>操作<select value={action} onChange={e=>{setAction(e.target.value);setValues({});}}>{Array.from(categories,([category,entries])=><optgroup key={category} label={category}>{entries.map(k=><option key={k} value={k}>{actions[k].name}</option>)}</optgroup>)}</select></label>
       {definition?.fields.map(f=><label key={f.key}>{f.name}{f.optional?'（可选）':''}
         {f.multi?<textarea required={!f.optional} placeholder={f.placeholder} value={values[f.key]||''} onChange={e=>setValues({...values,[f.key]:e.target.value})}/>:
         <input type={f.type==='number'?'number':'text'} required={!f.optional} placeholder={f.placeholder} value={values[f.key]||''} onChange={e=>setValues({...values,[f.key]:e.target.value})}/>}</label>)}
-      {action.startsWith('desktop.')&&action!=='desktop.inspect'&&<><p>{windowInfo?'已选窗口 · '+String(windowInfo.target.title):'请先查看指定窗口，再从作业结果中选择该窗口。'}</p>
+      {action.startsWith('desktop.')&&action!=='desktop.inspect'&&<><p>{windowInfo?'已选窗口 · '+String(windowInfo.target.title):'先检查目标窗口，再从结果中选择窗口。'}</p>
       {action!=='desktop.screenshot'&&<label>目标控件<select required value={control} onChange={e=>setControl(e.target.value)}><option value="">请选择</option>
       {windowInfo?.controls.filter(c=>c.actions.includes(action)).map(c=><option key={c.control_hwnd} value={c.control_hwnd}>{c.class_name} · {c.control_id}</option>)}</select></label>}</>}
       <button type="submit" disabled={!definition||!!context.task_id&&!selected}>授权并执行本次操作</button>
@@ -126,7 +136,7 @@ export default function ComputerTools({context,onClose}:{context:Context;onClose
     <header><h3>作业与输出</h3><button onClick={()=>setSerial(x=>x+1)}>刷新</button></header>
     {jobs.map(j=><article key={j.id}><header><strong>{labels[j.state]||j.state}</strong>{live(j)&&j.state!=='STOP_REQUESTED'&&<button disabled={blocked} onClick={()=>perform(async()=>{await core.command('tool.cancel',{invocation_id:j.id});})}>停止</button>}</header>
       <p>{j.error||j.summary}</p>
-      {j.action==='terminal.run'&&live(j)&&<><button onClick={()=>perform(async()=>{const data=await core.request('v2/jobs/'+encodeURIComponent(j.id)+'/console');setPreview({path:j.id,text:data.text||'尚无输出'});})}>读取当前输出</button>{preview?.path===j.id&&<pre>{preview.text}</pre>}</>}
+      {j.action==='terminal.run'&&live(j)&&<><button onClick={()=>perform(async()=>{const data=await core.request('v2/jobs/'+encodeURIComponent(j.id)+'/console');setPreview({path:j.id,text:data.text||'尚无输出'});})}>查看终端输出</button>{preview?.path===j.id&&<pre>{preview.text}</pre>}</>}
       {j.action==='terminal.run'&&j.state==='RUNNING'&&<label>向此进程输入<input value={input[j.id]||''} onChange={e=>setInput({...input,[j.id]:e.target.value})}/>
         <button disabled={blocked} onClick={()=>perform(async()=>{await core.command('tool.input',{invocation_id:j.id,text:(input[j.id]||'')+'\n'});setInput({...input,[j.id]:''});})}>发送一行</button></label>}
       {(j.artifacts||[]).map(f=><div key={f.path}><a download href={artifactUrl(j.id,f.path)}>{f.path.split(/[\\/]/).pop()} · {f.bytes} 字节</a>

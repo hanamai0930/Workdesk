@@ -34,6 +34,11 @@ def fixture(executable, batch):
     core_runtime.prepare_migration(chain.profile, chain.executable, fixture=True)
     subprocess.run([str(chain.executable), '--config', chain.profile['config_path'], '--base', str(BASE),
                     '--fixture', '--migrate-partners-only'], check=True, capture_output=True, timeout=30)
+    if 'D' in batch:
+        import sys
+        sys.path.insert(0,str(BASE/'tests'))
+        from goal_fixtures import seed_goal_connection
+        chain.goal_connection=seed_goal_connection(chain.root,chain.data/'tasks.sqlite3')
     try:
         chain.start()
         yield chain

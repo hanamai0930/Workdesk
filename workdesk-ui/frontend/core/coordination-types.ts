@@ -2,7 +2,7 @@ export type Version = {kind:string;source:string;entry:string;sha256:string};
 export type Material = {name:string;version:Version;task_id:string;attempt_id:string;bytes?:number;snapshot_hash?:string;node_id?:string;reviewer_node_id?:string;review_version?:Version;criteria?:string};
 export type Input = {task_id:string;attempt_id:string;snapshot_hash:string;version:Version};
 export type Member = {provider:string;model:string;connection_id:string;connection_revision:string;effort:string;tier:string};
-export type Connection = {id:string;revision:string;provider:string;partner_id:string;model:string;name:string;available:boolean;reason?:string;permission_modes?:{id:string;name:string;supported:boolean}[]};
+export type Connection = {id:string;revision:string;provider:string;partner_id:string;model:string;name:string;choice_label:string;available:boolean;reason?:string;permission_modes?:{id:string;name:string;supported:boolean}[]};
 export type Preset = Partial<Member> & {stages?:Record<string,Member>;coordinator?:Member;discussion_experts?:Member[];rounds?:number;max_work_rounds?:number;dispatch_hours?:number;access?:string;work_scene?:string;plan_only?:boolean;manual_handoff?:boolean;review_dependencies?:boolean;auto_rework_limit?:number;parallel_readonly?:boolean;deliverable_files?:string[]};
 export type Review = {outcome?:string;note?:string;node_id?:string;source?:Material;versions?:Version[]};
 export type Node = {id:string;title:string;goal:string;criteria:string;milestone:string;mode:string;depends:string[];write_paths:string[];inputs:Input[];preset:Preset;condition?:{key:string;value:string};role?:string;review_point?:string;recommendation?:string;state?:string;reason?:string;dispatch?:Record<string,unknown>;task_id?:string;attempt_id?:string;item_id?:string;outputs?:Material[];reviews?:Review[]};
@@ -24,7 +24,7 @@ export function originalDefinition(n:Node){
   return fields;
 }
 export const vkey=(v:Version)=>JSON.stringify([v.kind,v.source,v.entry,v.sha256]);
-export const member=(c:Connection):Member=>({provider:c.provider||c.partner_id,model:c.model||'official-default',connection_id:c.id,connection_revision:String(c.revision),effort:'default',tier:'standard'});
+export const member=(c:Connection):Member=>({provider:c.provider||c.partner_id,model:c.model,connection_id:c.id,connection_revision:String(c.revision),effort:'default',tier:'standard'});
 export function freshNode():Node{
   return {id:'n-'+crypto.randomUUID().slice(0,8),title:'',goal:'',criteria:'',milestone:'',mode:'independent',depends:[],write_paths:[],inputs:[],preset:{access:'workspace',work_scene:'documents'}};
 }

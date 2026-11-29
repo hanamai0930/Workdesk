@@ -177,7 +177,7 @@ export default function CoreWorkspace({instance}: {instance: InstanceIdentity}) 
 
   const detailBody = detail && [detail.goal, detail.body, detail.text, detail.content, detail.spec?.goal, detail.data?.goal]
     .find(value => typeof value === 'string');
-  if (!enabled) return <section className="core-workspace"><h3>本地核心</h3><p>当前仍使用原核心，Go 核心接手后可在这里查看记录与运行本地概要工具。</p></section>;
+  if (!enabled) return <section className="core-workspace"><h3>本地核心</h3><p>本地工具与记录需要 Go 核心。</p></section>;
   return <section className="core-workspace" data-core-workspace="">
     <div className="core-heading"><h3>本地工具与记录</h3><span>Go 核心 · 资料格式 {instance.storage_schema ?? '—'}</span></div>
     {loading && <p role="status">正在读取项目和记录…</p>}
@@ -216,11 +216,11 @@ export default function CoreWorkspace({instance}: {instance: InstanceIdentity}) 
         <div className="core-paging"><Button size="sm" variant="outline" disabled={recordCursors.length < 2} onClick={() => loadRecords(recordCursors.at(-2)!, 'previous')}>上一页</Button>
           <span>第 {recordCursors.length} 页</span><Button size="sm" variant="outline" disabled={!recordPage.has_more || recordPage.cursor == null} onClick={() => loadRecords(recordPage.cursor!, 'next')}>下一页</Button></div>
         {detail && <article className="core-preview"><strong>{detail.title || detail.name || '记录详情'}</strong>
-          {detailBody ? <><pre>{detailBody.slice(0, detailLimit)}</pre>{detailBody.length > detailLimit && <Button size="sm" variant="outline" onClick={() => setDetailLimit(limit => limit + 12000)}>继续显示正文</Button>}</> : <p>记录身份与版本已读取，正文保留在原记录中。</p>}</article>}
+          {detailBody ? <><pre>{detailBody.slice(0, detailLimit)}</pre>{detailBody.length > detailLimit && <Button size="sm" variant="outline" onClick={() => setDetailLimit(limit => limit + 12000)}>继续显示正文</Button>}</> : <p>正文保存在原记录中。</p>}</article>}
       </details>
       <details><summary>最近事件 · 已显示 {events.length} 条</summary><ol className="core-events">{events.map(row => <li key={row.seq}><span>{row.seq}</span><code>{row.kind}</code></li>)}</ol>
         {eventPage.has_more && <p>后续事件正在按页读取。</p>}</details>
-      <details><summary>工作端组件 · {components.length} 项</summary><ul className="core-components">{components.map((row, index) => { const status = row.status || row.state; return <li key={row.component_id || row.id || index}><span>{row.name || row.component_id || row.id}</span><span>{status === 'AVAILABLE' ? row.version === 'UNVERIFIED' ? '待核对' : '已准备' : status === 'MISSING' ? '未准备' : status || '待核对'}</span></li>; })}</ul></details>
+      <details><summary>工作端组件 · {components.length} 项</summary><ul className="core-components">{components.map((row, index) => { const status = row.status || row.state; return <li key={row.component_id || row.id || index}><span>{row.name || row.component_id || row.id}</span><span>{status === 'AVAILABLE' ? row.version === 'UNVERIFIED' ? '已检测到，版本未知' : '可用' : status === 'MISSING' ? '未安装' : status || '无状态记录'}</span></li>; })}</ul></details>
     </>}
   </section>;
 }

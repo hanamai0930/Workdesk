@@ -179,7 +179,7 @@ export function ConnectionSetup({ initialStatus, initialMode='work', initialChat
       void request<ConnectionStatus>().then(updated => {
         if (alive.current) setStatus(updated);
       }).catch(() => {
-        if (alive.current) setError('暂时无法读取连接状态，请刷新。');
+        if (alive.current) setError('连接状态读取失败。');
       });
     };
     chatBridge.addEventListener('message', receive);
@@ -196,7 +196,7 @@ export function ConnectionSetup({ initialStatus, initialMode='work', initialChat
       if(!keyServiceKnown)void coreClient.loadIdentity().then(()=>{if(alive.current){setKeyServiceKnown(true);setPendingKeys(readPending());}}).catch(()=>{});
       if(!status && updated.ready)onEnter(updated);
     }
-    catch { setError('暂时无法读取连接状态，请重试。'); }
+    catch { setError('连接状态读取失败。'); }
     finally { setBusy(false); }
   }
 
@@ -233,12 +233,12 @@ export function ConnectionSetup({ initialStatus, initialMode='work', initialChat
         if(kind!=='chat.api-key.reuse')acceptKey(result,result.provider);
         else setChatKeyFeedback('已核对原 Work 共用 Key 操作。');
       }else setError('原保存仍待核对，没有重发。');
-    }catch{if(alive.current)setError('暂时无法核对原保存。');}
+    }catch{if(alive.current)setError('保存回执读取失败。');}
     finally{keyLock.current=false;if(alive.current){setSavingChatKey(false);setPendingKeys(readPending());}}
   }
 
   function updateApiStatus(){
-    void request<ConnectionStatus>().then(updated=>{if(alive.current)setStatus(updated);}).catch(()=>{if(alive.current)setError('暂时无法读取连接状态，请刷新。');});
+    void request<ConnectionStatus>().then(updated=>{if(alive.current)setStatus(updated);}).catch(()=>{if(alive.current)setError('连接状态读取失败。');});
     setPartnerRefresh(value=>value+1);
   }
 
@@ -248,7 +248,7 @@ export function ConnectionSetup({ initialStatus, initialMode='work', initialChat
     try {
       const saved = await preference?.save('connectionNoticeSeconds', value);
       setSeconds(saved?.connectionNoticeSeconds ?? value);
-    } catch { setError('暂时无法保存提示时长，请重试。'); }
+    } catch { setError('提示时长保存失败。'); }
     finally { setSavingSeconds(false); }
   }
 
@@ -259,7 +259,7 @@ export function ConnectionSetup({ initialStatus, initialMode='work', initialChat
     chatLaunches.current[chatProvider]=now;
     setChatWindows(previous=>({...previous,[chatProvider]:{state:'OPENING'}}));
     try { chatBridge.postMessage({ channel: chatChannel, action: 'open', provider: chatProvider }); }
-    catch { setChatWindows(previous=>({...previous,[chatProvider]:{state:'FAILED',message:'暂时无法打开官网 Chat，请重试。'}})); }
+    catch { setChatWindows(previous=>({...previous,[chatProvider]:{state:'FAILED',message:'官方聊天页面打开失败。'}})); }
   }
 
   const locked=busy||savingChatKey;
@@ -274,8 +274,8 @@ export function ConnectionSetup({ initialStatus, initialMode='work', initialChat
     <aside className="wd-connect-intro">
       <div className="wd-connect-brand"><span>W</span> Workdesk</div>
       <div>
-        <h1>{status?'连接你的账号':'本地服务暂时不可用'}</h1>
-        <p>{status?'使用你已有的账号或 API Key。连接一项服务后，即可进入工作区。':'未能读取已有连接。重试成功后将返回原页面。'}</p>
+        <h1>{status?'账号连接':'本地服务连接失败'}</h1>
+        <p>{status?'选择服务并登录，或配置 API 密钥。':'请重新连接本地服务。'}</p>
       </div>
         <ConnectionNotices notices={notices} dismiss={dismiss} partners={partners} apiProviders={apiProviders}/>
     </aside>
@@ -303,7 +303,7 @@ export function ConnectionSetup({ initialStatus, initialMode='work', initialChat
           </NativeSelect>
         </label>
         <p>在 Workdesk 内打开 {chatProvider==='codex'?'ChatGPT':partners.find(item=>item.id===chatProvider)?.name||chatProvider} 官网。已登录的浏览器会话会在下次启动时复用。</p>
-        <p role="status">{status.chat_accounts?.[chatProvider]?'Chat 账号已连接':'Chat 账号尚未确认登录'}</p>
+        <p role="status">{status.chat_accounts?.[chatProvider]?'Chat 账号已连接':'请确认官网登录状态'}</p>
         {chatProgress&&<p className={chatFailed?'wd-connect-error':'wd-connect-login-progress'} role={chatFailed?'alert':'status'}>{chatProgress}</p>}
         {chatBridge ? <Button type="button" variant="outline" disabled={!partners.length} onClick={startChatLogin}>
           {chatFailed?'重试打开官网 Chat':chatWindow&&['OPENING','OPENED'].includes(chatWindow.state)?'继续打开官网 Chat':'打开官网 Chat'}<ArrowRight/>

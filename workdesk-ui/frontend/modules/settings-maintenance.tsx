@@ -31,18 +31,18 @@ export function BackupPlanPanel() {
     catch(e){setInfo(message(e));}
     finally{setBusy(false);setRefresh(n=>n+1);}
   }
-  return <div className="wd-settings-row"><div>
-    <label>空闲时创建本机备份 <select aria-label="自动备份周期" disabled={!plan || busy || plan.state==='RUNNING'}
+  return <div className="wd-settings-block">
+    <label>备份周期 <select aria-label="自动备份周期" disabled={!plan || busy || plan.state==='RUNNING'}
       value={plan?.enabled?String(plan.days):'off'} onChange={e=>void change(e.target.value)}>
       <option value="off">关闭</option><option value="1">每 24 小时</option><option value="7">每 7 天</option>
     </select></label>
-    <p>启用后从当前时间计。服务下次打开时合并过期轮次，保留已创建的备份。</p>
-    <p>备份资料库台账、登记的任务材料及成果。外部项目原目录、官方账号凭据和运行组件由用户单独保管。</p>
+
+    <details><summary>备份范围与时间</summary><p>在空闲时备份资料库记录、任务材料和成果。外部项目原目录、账号凭据和运行组件需单独保管。服务关闭期间错过的备份合并执行。</p></details>
     {plan && <p>{states[plan.state] ?? '待核对'}{plan.next_at>0 && ' · 下次 '+new Date(plan.next_at*1000).toLocaleString()}</p>}
-    {plan?.command_id && <p>原备份命令 <code>{plan.command_id}</code> · <a href="#control/receipts">核对回执</a></p>}
+    {plan?.command_id && <details><summary>最近备份操作</summary><code>{plan.command_id}</code> · <a href="#control/receipts">查询回执</a></details>}
     <Button variant="outline" disabled={busy} onClick={()=>setRefresh(n=>n+1)}>刷新备份状态</Button>
     {info && <p role="status">{info}</p>}
-  </div></div>;
+  </div>;
 }
 
 type Diagnostic = {format:string;observed_at:string;engine:string;control_protocol:number;storage_schema:string;implementation:string;pending_tool_jobs:number;backup_state:string};
@@ -54,9 +54,14 @@ export function DiagnosticExport() {
     try{setReport(await core.request<Diagnostic>('v2/diagnostic-summary'));}
     catch(e){setReport(undefined);setInfo(message(e));}
   }
-  return <div><p>可导出的摘要只含版本、时间、协议、备份状态和待处理工具作业数。相同会话或项目副本中的实际权限取决于所选官方工作端及授权。</p>
+  return <div className="wd-settings-block"><p>诊断摘要包含版本、采集时间、协议、备份状态和待处理作业数。</p>
     <Button variant="outline" onClick={()=>void inspect()}>预览诊断摘要</Button>
-    {report && <><pre>{JSON.stringify(report,null,2)}</pre>
+    {report && <><dl className="wd-diagnostic-values">
+      <dt>采集时间</dt><dd>{new Date(report.observed_at).toLocaleString()}</dd>
+      <dt>服务版本</dt><dd>{report.engine} · 协议 {report.control_protocol} · 数据版本 {report.storage_schema}</dd>
+      <dt>待处理作业</dt><dd>{report.pending_tool_jobs}</dd>
+      <dt>备份状态</dt><dd>{states[report.backup_state] || report.backup_state}</dd>
+    </dl><details><summary>查看完整诊断数据</summary><pre>{JSON.stringify(report,null,2)}</pre></details>
       <p>{report.pending_tool_jobs>0?'先在运行监控核对原作业，再重试需空闲的操作。':'若操作结果未知，可用原命令号查询回执。'} <a href="#monitor">运行监控</a></p>
       <Button variant="outline" onClick={()=>downloadJson(report,'workdesk-diagnostics.json')}>保存当前摘要</Button></>}
     {info && <p role="status">{info}</p>}
@@ -86,10 +91,10 @@ export function PortablePreferences() {
     setPending({...value,expected:await readPreferences()});
   }
   async function act(fn:()=>Promise<void>){setBusy(true);setInfo('');try{await fn();}catch(e){setInfo(message(e));}finally{setBusy(false);}}
-  return <div><p>迁移启动页、关闭行为、打开方式、任务提醒和连接提示时长。账号、授权与本机路径另行设置。</p>
+  return <div className="wd-settings-block"><h3>迁移通用偏好</h3><p>包括启动页、窗口关闭方式、文件打开方式和通知。账号、权限与文件路径需在本机设置。</p>
     <Button variant="outline" disabled={busy} onClick={()=>void act(async()=>downloadJson({format:'workdesk-preferences/1',values:await readPreferences()},'workdesk-preferences.json'))}>导出通用偏好</Button>
     <label> 预览偏好文件 <input type="file" disabled={busy} accept=".json" onChange={e=>{const file=e.target.files?.[0];e.target.value='';void act(()=>review(file));}}/></label>
-    {pending && <><pre>{JSON.stringify(pending.values,null,2)}</pre><Button disabled={busy} onClick={()=>void act(async()=>{
+    {pending && <><details open><summary>即将应用的偏好</summary><pre>{JSON.stringify(pending.values,null,2)}</pre></details><Button disabled={busy} onClick={()=>void act(async()=>{
       const service=bridge();if(!service)throw Error('偏好服务未就绪。');await service.save('portable',pending);setPending(undefined);setInfo('通用偏好已应用。');
     })}>应用以上偏好</Button> <Button variant="outline" disabled={busy} onClick={()=>setPending(undefined)}>取消</Button></>}
     {info && <p role="status">{info}</p>}

@@ -9,22 +9,25 @@ import './independent-work.css';
 import { WorkModelPicker } from './work-model-picker';
 
 const brands:Record<string,{initial:string;rgb:string;title:string;hint:string;placeholder:string}>={
-  codex:{initial:'C',rgb:'45,133,115',title:'从一个想法开始，把它做出来',hint:'编写代码、检查文件，让改动逐步落地。',placeholder:'描述要构建、修改或检查的内容…'},
-  deepseek:{initial:'D',rgb:'77,107,254',title:'把复杂问题拆开，一步步推进',hint:'梳理问题、分析材料，把思路转为具体工作。',placeholder:'描述问题、提供材料，或说说你的目标…'},
-  qwen:{initial:'Q',rgb:'112,81,220',title:'从材料到成果，一起完成这项工作',hint:'整理文档、处理文件，让任务有序展开。',placeholder:'描述需要整理、处理或完成的工作…'},
+  codex:{initial:'C',rgb:'45,133,115',title:'Codex 独立工作',hint:'代码编写与文件检查',placeholder:'输入任务目标'},
+  deepseek:{initial:'D',rgb:'77,107,254',title:'DeepSeek 独立工作',hint:'材料分析与任务执行',placeholder:'输入任务目标'},
+  qwen:{initial:'Q',rgb:'112,81,220',title:'Qwen 独立工作',hint:'文档整理与文件处理',placeholder:'输入任务目标'},
 };
-const genericBrand={icon:'',rgb:'92,113,142',title:'从一个想法开始，把它做出来',hint:'使用所选官方工作端，逐步完成这项工作。',placeholder:'描述要构建、修改或检查的内容…'};
+const genericBrand={icon:'',rgb:'92,113,142',title:'独立工作',hint:'使用所选工作端执行任务',placeholder:'输入任务目标'};
 export const independentBrand=(provider:string)=>brands[provider]||genericBrand;
 export function independentAppearance(provider:string){
   return {'--work-rgb':`var(--wd-work-${provider}-rgb,${independentBrand(provider).rgb})`,'--work-opacity':`var(--wd-work-${provider}-opacity,.04)`};
 }
 export function IndependentProvider({v,names,isLocked}:any){
+  const available=v.data?.partner_connections?.connections?.filter((row:any)=>row.available)||[];
+  const providers=Object.entries(names).filter(([id])=>isLocked?id===v.provider:available.some((row:any)=>row.partner_id===id));
+  const chosen=providers.some(([id])=>id===v.provider)?v.provider:'';
+  if(!isLocked&&!providers.length)return <a className="wk-independent-side-link" href="#settings/accounts">配置账号与模型</a>;
   return <div className="wk-independent-provider" data-independent-work="provider">
     {independentBrand(v.provider).icon?<span className="wk-work-brand-icon" aria-hidden="true">{independentBrand(v.provider).initial}</span>:<Terminal className="wk-work-brand-icon" aria-hidden="true"/>}
-    <NativeSelect key={v.provider} id="wb-provider" aria-label="选择工作端" className="wk-model-select" defaultValue={v.provider} disabled={isLocked||v.workLoading||v.busy}>
-      {Object.entries(names).map(([id,name]:any)=><option key={id} value={id}>{name}</option>)}
+    <NativeSelect key={v.provider} id="wb-provider" aria-label="选择工作端" className="wk-model-select" defaultValue={chosen} disabled={isLocked||v.workLoading||v.busy}>
+      {!chosen&&<option value="">选择工作端</option>}{providers.map(([id,name]:any)=><option key={id} value={id}>{name}</option>)}
     </NativeSelect>
-    {!isLocked && <a className="wk-independent-side-link" href="#work/partners">使用已保存伙伴连接</a>}
     {isLocked&&<Lock className="wk-lock" aria-label="工作端已固定"/>}
   </div>;
 }

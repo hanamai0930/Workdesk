@@ -29,7 +29,7 @@
       ${S.text('要保存的成果文件（项目相对路径，每行一个；可留空仅保存回复）','files',v.files)}
       <p class="sp-note">保存回复和所选文件的副本，项目原件保留在原处。</p>
       <button type="submit" ${a?.state==='COMPLETED'?'':'disabled'}>保存本回合成果</button>
-    </form>`:'<p>此任务使用原有候选、检查和整合流程，请在工作详情中处理。</p>';
+    </form>`:'<p>请在工作详情中检查、整合候选成果。</p>';
     return `<section class="sp-card">${name}<p class="sp-note">${h(status)}</p>${form}</section>`;
   }
 
@@ -44,12 +44,12 @@
 
   function preview(r,p){
     const source=new URLSearchParams({id:r.id,file:p.file,snapshot_hash:r.snapshot_hash,sha256:p.sha256});
-    const baseline=p.baseline==='UNCHANGED'?'与开始前已选材料一致':
-      p.baseline==='CHANGED'?'相对于开始前材料有变化':'该文件无可用的开始前材料基线';
+    const baseline=p.baseline==='UNCHANGED'?'与起始版本一致':
+      p.baseline==='CHANGED'?'与起始版本有差异':'无起始版本可比较';
     const content=p.kind==='text'?`<pre>${h(p.content)}</pre>`:p.kind==='image'?`<img src="${h(p.image)}" alt="成果原件">`:
       p.kind==='pdf'?`<iframe title="成果 PDF 原件" src="api/result-file-preview?${h(source.toString())}"></iframe>`:
       '<p>可下载原件，在对应应用中检查。</p>';
-    const difference=p.difference?`<details><summary>与开始前材料的文字差异${p.diff_truncated?'（前200行）':''}</summary><pre>${h(p.difference)}</pre></details>`:'';
+    const difference=p.difference?`<details><summary>与起始版本的文字差异${p.diff_truncated?'（前200行）':''}</summary><pre>${h(p.difference)}</pre></details>`:'';
     return `<section class="sp-preview"><h2>快照原件：${h(p.file)}</h2><p class="sp-note">${baseline}</p>
       ${content}${difference}${S.button('下载成果原件',`data-result-action="download" data-id="${h(r.id)}"`)}
     </section>`;
@@ -91,7 +91,7 @@
     if(!active(v))return;
     const task=v.detail?.task,rows=results(v);
     const title=v.embedded?'':`${S.nav('results')}${contextBack(v,task)}
-      <header class="sp-heading"><div><h1>成果检查与验收</h1><p>保存本回合的回复和指定文件版本，再由你决定接受或退回。</p></div></header>`;
+      <header class="sp-heading"><div><h1>成果检查与验收</h1></div></header>`;
     const selector=v.catalog&&!v.pinned?S.select('选择工作','task',[['','选择一项工作'],
       ...v.catalog.tasks.map(t=>[t.id,t.title+' · '+S.state(t.state)])],v.task):'';
     const error=v.error?`<p class="sp-error" role="alert">${h(v.error)}</p>`:'';

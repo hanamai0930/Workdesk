@@ -42,7 +42,7 @@ def check_notifications(chain, schedule_result):
         require(saved['source_command_id']==row['command_id'] and (kind!='reminder' or saved['due']),
                 '待办或到期提醒缺少来源')
         manual.append(saved['id'])
-    goal=chain.command('planning.goal-save',{'project_id':project,'provider':'codex','title':'阶段 D 目标',
+    goal=chain.command('planning.goal-save',{**chain.goal_connection,'project_id':project,'provider':'codex','title':'阶段 D 目标',
                        'goal':'核对样本任务','criteria':'Human 核对样本结果','access':'workspace',
                        'checks':[],'max_rounds':2,'dispatch_before':int(time())+3600,'confirm':True})
     row=goal['receipt']['job']

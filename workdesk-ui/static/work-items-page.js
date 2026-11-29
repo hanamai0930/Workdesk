@@ -39,6 +39,11 @@
   const workReturnLink=record=>record?`<a class="wi-work-return" href="${workConversation(record.id)}"><span aria-hidden="true">‹</span>返回 Work 对话</a>`:'';
   const projectName=id=>v.projects.find(p=>p.id===id)?.name||'普通任务';
   const record=r=>r.unavailable?`<p class="sp-note">${h(r.title)}</p>`:`<p><a href="${h(r.href)}">${h(r.title)}</a> <small>${r.kind==='partner_run'?'伙伴工作':r.kind==='task'?'执行记录':r.kind==='chat'?'Chat':'合作讨论'}</small></p>`;
+  function dispatchMembers(){
+    const members=v.resources?.members||[],connections=v.resources?.connections||[];
+    return members.filter(member=>member.available&&connections.some(c=>c.id===member.connection_id&&c.available&&c.kind==='partner_connection'));
+  }
+  const memberLabel=member=>member.choice_label||[member.name,member.model].filter(Boolean).join(' · ');
   function resourceRef(id){const m=v.resources.members.find(m=>m.id===id),c=v.resources.connections.find(c=>c.id===m?.connection_id),q=v.resources.quota_sources.find(q=>q.id===c?.quota_id);return m&&c&&q?{member_id:m.id,member_revision:m.revision,connection_id:c.id,connection_revision:c.revision,quota_id:q.id,quota_revision:q.revision}:null;}
   const presetValue=p=>p?JSON.stringify({id:p.id,revision:p.revision}):'';
   function presetOptions(selected){const options=[['','工作端现有配置（无任务附加预设）'],...v.presets.filter(p=>p.enabled).map(p=>[presetValue(p),p.name])];if(selected&&!options.some(o=>o[0]===presetValue(selected)))options.push([presetValue(selected),'原预设版本已变化，请重新选择']);return options;}
@@ -59,7 +64,7 @@
   }
   const fixedAccessField=(value,label='固定流程工作端权限')=>S.select(label,'access',fixedAccessModes,value);
   function teamDraft(item){if(v.teamDraft?.itemId===item.id){v.teamDraft.handoff_locked=!!item.teamwork?.handoff_configuration_locked;return v.teamDraft;}
-    const p=item.teamwork?.plan,options=(v.resources?.members||[]).filter(m=>m.available).map(m=>({id:m.id,label:m.name+' · '+m.model,ref:resourceRef(m.id)})),first=options[0]?.id||'';
+    const p=item.teamwork?.plan,options=dispatchMembers().map(m=>({id:m.id,label:memberLabel(m),ref:resourceRef(m.id)})),first=options[0]?.id||'';
     return v.teamDraft={itemId:item.id,revision:item.revision,current_plan:p?{id:p.id,version:p.version}:null,options,
       mode:p?.mode||'fixed',coordinator:p?.coordinator.reference.member_id||first,integrator:p?.integrator.reference.member_id||first,
       max_parallel:p?.max_parallel||1,hard_cash_limit_cny:p?.hard_cash_limit_cny??'',access:p?.access||'workspace',
@@ -533,7 +538,7 @@
     return `<section class="sp-card wi-delivery" data-fixed-delivery="${h(delivery.state)}">
       <div class="sp-row"><h2>${item.teamwork?.plan.mode==='host_experts'?'主持人—专家交付':item.teamwork?.plan.mode==='leader'?'负责人流程交付':'固定流程交付'}</h2><span class="sp-badge">${({CURRENT:'当前交付',SAVED:'已保存交付'})[delivery.state]||'历史交付'}</span></div>
       <p class="sp-note">保存于 ${h(S.when(delivery.recorded_at))}</p>
-      ${delivery.state==='HISTORICAL'?`<p>这里保留当时交付的版本。${h(flow.result_evidence_issues.join('；'))}</p>`:''}
+      ${delivery.state==='HISTORICAL'?`<p>历史交付版本。${h(flow.result_evidence_issues.join('；'))}</p>`:''}
       ${delivery.units.filter(unit=>unit.final).map(deliveryUnit).join('')}
       ${materials.length?`<details><summary>过程材料与运行</summary>${materials.map(deliveryUnit).join('')}</details>`:''}
       ${deliveryPreview(item,delivery.units)}</section>`;
@@ -697,7 +702,7 @@
     const held=row&&!['APPLIED','RELEASED'].includes(row.state);
     const canStart=allowStart&&!held&&!item.teamwork&&item.state==='OPEN'&&!item.runtime.driver_protected
       &&item.runtime.state!=='MANUAL'&&!runs.some(run=>run.blocked);
-    const members=(v.resources?.members||[]).filter(member=>member.available);
+    const members=dispatchMembers();
     const presets=v.presets.filter(preset=>preset.enabled);
     const labels={PREPARING:'正在准备方案',APPLIED:'方案已交给连续合作流程',BLOCKED:'方案待处理',
       NEEDS_CAPABILITY:'等待补充条件',NEEDS_RECONCILIATION:'准备回合待核对',
@@ -720,7 +725,7 @@
         ${held&&finished?S.button('释放本次准备','data-fixed-action="release"'):''}`:''}
       ${canStart?`<form id="work-item-fixed-prepare">
         ${S.select('组织方式','organization',[['fixed','固定流程'],['leader','负责人带队'],['host_experts','主持人—专家']],row?.organization||'fixed')}
-        ${S.select('准备成员','planner',[['','请选择成员'],...members.map(member=>[member.id,member.name+' · '+member.model])],'')}
+        ${S.select('准备成员','planner',[['','请选择成员'],...members.map(member=>[member.id,memberLabel(member)])],'')}
         ${members.length>1?`<fieldset class="wi-unit wi-dependencies"><legend>允许参与的其他成员</legend>
           ${members.map(member=>`<label><input type="checkbox" name="member" value="${h(member.id)}"> ${h(member.name)}</label>`).join(' ')}
           </fieldset>`:''}
@@ -776,7 +781,7 @@
     const {route,capability,native_version:observed,delegation=[],lifecycle=[],command_catalog:commands}=evidence;
     const catalogSources={QWEN_QUERY_INIT:'Qwen Query 初始化回执',NATIVE_COMMAND_REGISTRY:'DeepSeek 原生命令注册表'};
     const packages=Object.entries(route?.local_packages||{}).map(([name,version])=>name+' '+version);
-    const loads={FROZEN:'已冻结预设，待原生回执',CONFIGURED:'已提交给官方工作端，未核实服务连通',NATIVE_INPUT_ACCEPTED:'工作端已接收带预设的原生输入',
+    const loads={FROZEN:'已冻结预设，待原生回执',CONFIGURED:'已提交配置，缺少连接检查结果',NATIVE_INPUT_ACCEPTED:'工作端已接收带预设的原生输入',
       NATIVE_OBSERVED:'已收到原生目录回执',FAILED:'加载或执行失败',UNKNOWN:'回执状态待核对',UNRECORDED:'此尝试无可匹配的加载回执'};
     const components={INPUT_ACCEPTED:'工作端已接收明确的 Skill 输入',CONFIG_SUBMITTED:'已提交原生线程配置',
       NAME_IN_CATALOG:'原生 Skill 目录报告同名项',NAME_IN_COMMAND_CATALOG:'原生命令目录报告同名项',
@@ -869,7 +874,7 @@
   }
   function continuation(item,compact=false){
     return `<section ${compact?'':'class="sp-card"'}>${compact?'':'<h2>继续工作</h2>'}
-      ${S.select('执行成员','execution_member',[['','发送时自行选择模型'],...(v.resources?.members||[]).filter(m=>m.available).map(m=>[m.id,m.name+' · '+m.model])],'')}
+      ${S.select('执行成员','execution_member',[['','发送时自行选择模型'],...dispatchMembers().map(m=>[m.id,memberLabel(m)])],'')}
       <p><a href="#control/profiles">管理成员与连接</a></p>
       ${S.button('准备独立 Work',`data-item-action="prepare" ${item.runtime?.driver_protected||item.driver?.held||item.state!=='OPEN'||item.runtime?.state==='MANUAL'||item.runtime?.runs.some(r=>r.blocked)?'disabled':''}`)}
       <p class="sp-note">把本任务的目标、要求、进度及来源带入工作草稿，选择工作端后发送。</p>
@@ -1328,7 +1333,7 @@
     const queued=data.followup_pending;
     const label=(queued?.problem|| (queued&&data.state==='RUNNING'?'已保存续作安排，当前计划完成后接续。':'')||
       (data.pending?'正在整理讨论内容…':{
-      RUNNING:'团队正在工作，有进展时会在这里回复。',
+      RUNNING:'团队任务执行中。',
       PLAN_READY:'方案已保存，可在任务详情查看。',
       COMPLETED:data.handoff?'':'本次合作已完成。',
       PAUSED:data.capability_wait?'':'工作已暂停。'
@@ -1867,7 +1872,7 @@
     const sourceRun=historicalSource?cooperativeRuns(item).find(run=>run.id===historicalSource.run_id&&
       run.plan_id===historicalSource.plan_id&&run.plan_version===historicalSource.plan_version):null;
     return `${traceOverview(item)}<section class="wi-ledger-card">
-      <div class="wi-section-heading"><div><h2>执行记录</h2><p>点开一条记录可看详情，也可以按步骤筛选。</p></div></div>
+      <div class="wi-section-heading"><div><h2>执行记录</h2><p>按步骤筛选记录，选择记录查看详情。</p></div></div>
       <div class="wi-ledger-filter">${plans.length>1?S.select('方案版本','team-history-plan',versionChoices,selected.id):''}
         ${S.select('合作步骤','team-history-step',[['','全部步骤'],...selected.units.map(row=>[row.key,row.title])],filter.step)}
         ${S.select('显示','team-history-kind',[['','全部执行'],['review','评审与返工'],['attention','待处理与异常']],filter.kind)}</div>
@@ -1884,7 +1889,7 @@
           <span class="wi-ledger-state" data-tone="${tone}">${h(state)}</span><span class="wi-ledger-arrow" aria-hidden="true">›</span>
         </button></li>`;
       }).join('')}</ol>`:`<p class="wi-empty">${filter.kind==='attention'?'当前筛选下没有待处理或异常记录。':
-        stage?'此步骤暂无已加载的执行记录。':'方案已经保存，执行动作会在开始后出现在这里。'}</p>`}
+        stage?'此步骤暂无已加载的执行记录。':'方案已经保存，开始执行后记录操作。'}</p>`}
       ${rows.length>filter.limit||older?`<div class="wi-ledger-more">${S.button(rows.length>filter.limit?'显示更多记录':'加载更早动作',
         'data-team-more="'+(rows.length>filter.limit?'visible':'older')+'"')}</div>`:''}
     </section>`;
@@ -1895,7 +1900,7 @@
       unit.result?.result_available||Object.keys(unit.result?.file_artifacts?.manifest||{}).length);
     const accepted=item.state==='ACCEPTED';
     return `<section class="wi-delivery-intro"><div><h2>${accepted?'已验收':hasDelivery(item)?'交付已保存':'任务成果'}</h2>
-      <p>${accepted?'这项任务已标记验收完成。':hasDelivery(item)?'可预览或下载交付文件，检查后登记验收状态。':'已保存的步骤成果会出现在这里。'}</p></div>
+      <p>${accepted?'这项任务已标记验收完成。':hasDelivery(item)?'可预览或下载交付文件，检查后登记验收状态。':'无步骤成果。'}</p></div>
       ${['OPEN','READY_FOR_ACCEPTANCE'].includes(item.state)&&!waitingRun(item)&&
         !['RUNNING','WAITING_INPUT','NEEDS_RECONCILIATION','EXIT_UNPROVED'].includes(item.runtime?.state)&&!item.cooperation?.flow?.running&&
         (hasDelivery(item)||item.state==='READY_FOR_ACCEPTANCE')?S.button('登记验收','data-team-acceptance'):''}</section>
@@ -2015,7 +2020,7 @@
       ${cooperationPath(item)}
       <header class="wi-team-heading"><div><h1>${h(item.title)}</h1><span class="wi-state">需求讨论</span></div></header>
       <div class="wi-team-pane"><section class="wi-note-card"><h2>任务目标</h2>
-        <p class="wi-note-text">${h(item.goal)}</p><p>确认任务说明并保存方案后，可在这里查看各阶段记录。</p>
+        <p class="wi-note-text">${h(item.goal)}</p><p>保存方案后可查看阶段记录。</p>
       </section></div></section></section>`;
   }
   function workItemControls(item,project,sourceTask,origin){
@@ -2187,7 +2192,7 @@
       <div class="wi-project-layout">
         <section class="wi-project-tasks"><div class="wi-project-panel-title"><h2>项目任务</h2>
           ${tasks.length?`<span>${tasks.length} 项</span>`:''}</div>
-          ${taskLinks||'<p class="wi-project-empty">项目里还没有任务。</p>'}
+          ${taskLinks||'<p class="wi-project-empty">项目无任务。</p>'}
         </section>
         <section class="wi-project-records"><div class="wi-project-panel-title"><h2>项目记录</h2></div>
           ${discussions.length?`<div class="wi-project-record-list">${discussions.map(record).join('')}</div>`:''}

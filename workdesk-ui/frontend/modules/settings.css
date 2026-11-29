@@ -49,4 +49,31 @@
     .wd-settings .wd-appearance { padding:16px; }
     .wd-settings .wd-appearance-actions button { white-space:normal;min-height:40px;height:auto; }
   }
+  /* Personal tools, restore and compatibility */
+  .wd-settings .wd-kit-editor { min-width: 0; padding: 16px 20px; border: 1px solid var(--wk-line); border-radius: 12px; background: var(--wk-bg); }
+  .wd-settings .wd-kit-editor > h2 { font-size: 16px; font-weight: 650; margin: 0 0 12px; }
+  .wd-settings .wd-kit-editor fieldset { display: grid; grid-template-columns: minmax(0,1fr); min-width: 0; margin: 0; padding: 0; border: 0; gap: 12px; }
+  .wd-settings .wd-kit-block,.wd-settings .wd-kit-maintenance { display: grid; gap: 9px; min-width: 0; border-top: 1px solid var(--wk-line); padding-top: 12px; }
+  .wd-settings .wd-kit-maintenance:not([open]) { display: block; }
+  .wd-settings .wd-kit-maintenance section { display: grid; gap: 9px; min-width: 0; }
+  .wd-settings .wd-kit-block-title,.wd-settings .wd-kit-fields,.wd-settings .wd-kit-buttons { display: flex; flex-wrap: wrap; gap: 8px 12px; align-items: center; }
+  .wd-settings .wd-kit-block-title { justify-content: space-between; }
+  .wd-settings :is(.wd-kit-editor,.wd-settings-block) h3 { font-weight: 600; font-size: 14px; }
+  .wd-settings .wd-kit-editor button,.wd-settings .wd-kit-editor select,.wd-settings .wd-kit-editor input:not([type=checkbox]),.wd-settings .wd-kit-editor textarea { box-sizing: border-box; min-width: 0; max-width: 100%; color: var(--wk-text); border: 1px solid var(--wk-line); border-radius: 6px; background: var(--wk-bg); padding: 6px 10px; }
+  .wd-settings .wd-kit-editor :is(button,select,input:not([type=checkbox])) { min-height: 32px; }
+  .wd-settings .wd-kit-editor button { width: fit-content; }
+  .wd-settings .wd-kit-editor button:disabled { opacity: .55; }
+  .wd-settings .wd-kit-editor label { display: flex; align-items: center; flex-wrap: wrap; gap: 5px 8px; min-width: 0; }
+  .wd-settings .wd-kit-editor label:has(textarea) { display: grid; }
+  .wd-settings :is(.wd-kit-editor,.wd-settings-block) summary { cursor: pointer; padding-block: 5px; }
+  .wd-settings :is(.wd-kit-editor,.wd-settings-block) :is(pre,dd,code) { max-width: 100%; max-height: 19rem; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .wd-settings .wd-settings-block { padding: 14px 16px; display: grid; gap: 9px; min-width: 0; justify-items: start; }
+  .wd-settings .wd-settings-block > :is(p,details,pre),.wd-settings .wd-settings-block details > div { width: 100%; min-width: 0; }
+  .wd-settings .wd-compatibility > details { border-bottom: 1px solid var(--wk-line); }
+  .wd-settings .wd-compatibility details > :not(summary) { margin: 6px 0 10px; overflow-wrap: anywhere; }
+  .wd-settings .wd-partners-version-count,.wd-settings .wd-kit-block-title small { color: var(--wk-muted); font-weight: 400; font-size: 12px; margin-inline-start: 6px; }
+  @media(max-width:650px){.wd-settings .wd-kit-editor {padding:12px}.wd-settings .wd-kit-fields{align-items:stretch}.wd-settings .wd-kit-fields label{max-width:100%}}
+
+  .wd-settings .wd-diagnostic-values { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:.45rem 1rem; }
+  .wd-settings .wd-diagnostic-values dd { margin:0; overflow-wrap:anywhere; }
 }

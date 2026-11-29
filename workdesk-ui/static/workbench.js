@@ -8,14 +8,14 @@
   const urls={codex:'https://chatgpt.com/',deepseek:'https://chat.deepseek.com/',qwen:'https://chat.qwen.ai/',claude:'https://claude.ai/',grok:'https://grok.com/',gemini:'https://gemini.google.com/',kimi:'https://www.kimi.com/',glm:'https://chat.z.ai/'};
   const v={mode:'chat',scene:'research',type:'independent',provider:'codex',model:'',project:'',input:'',files:'',attachments:[],roles:{lead:'codex',execute:'deepseek',review:'qwen'},roleDraft:null,
     workAccess:'workspace',workEffort:'',workTier:'',connectionId:'',connectionRevision:'',workPlanOnly:false,data:null,co:null,extensions:null,detail:null,dialogue:null,pending:null,busy:false,timer:null,generation:0,menu:null,anchor:null,projectQuery:'',activeChat:null,
-    chats:getLocal('web-chats',[]),chatProvider:getLocal('chat-provider','codex'),chatRoute:'api',chatApiProvider:'deepseek',chatApiModel:'deepseek-flash',chatThinking:false,chatSearch:false,chatSearchQuery:'',chatFiles:[],chatModel:'',chatInput:'',chatEmbedded:false,formDraft:{},workLoading:false,side:false,sidebar:getLocal('sidebar-open',true),mobileSidebar:false};
+    chats:getLocal('web-chats',[]),chatProvider:getLocal('chat-provider','codex'),chatRoute:'api',chatApiProvider:'',chatApiModel:'',chatThinking:false,chatSearch:false,chatSearchQuery:'',chatFiles:[],chatModel:'',chatInput:'',chatEmbedded:false,formDraft:{},workLoading:false,side:false,sidebar:getLocal('sidebar-open',true),mobileSidebar:false};
   if(!Array.isArray(v.chats))v.chats=[];
   const h=esc;
   let fullSend=null,cooperationSend=null,capabilityOptions=[];
   const defaultAccess=provider=>window.WorkdeskSettingsPreferences?.get().workAccess[provider]||'workspace';
   function chatDefaults(){
     const choice=window.WorkdeskSettingsPreferences?.get().chatDefaults;
-    return choice?{chatRoute:choice.route,chatApiProvider:choice.apiProvider||'deepseek',chatApiModel:choice.model,chatProvider:choice.provider}:null;
+    return choice?{chatRoute:choice.route,chatApiProvider:choice.apiProvider||'',chatApiModel:choice.model,chatProvider:choice.provider}:null;
   }
   const b=(label,action,attrs='',primary=false)=>`<button type="button" class="wk-button ${primary?'primary':''}" data-wb="${action}" ${attrs}>${label}</button>`;
   const ib=(label,action,glyph,attrs='')=>`<button type="button" class="wk-icon" data-wb="${action}" aria-label="${h(label)}" title="${h(label)}" ${attrs}>${icon(glyph)}</button>`;
@@ -23,7 +23,7 @@
   const lines=value=>String(value||'').split(/\r?\n/).map(x=>x.trim()).filter(Boolean);
   const project=()=>v.data?.projects.find(p=>p.id===v.project);
   const profile=(id=v.provider)=>v.data?.profiles.find(p=>p.id===id);
-  const partnerConnections=()=>v.data?.partner_connections;
+  const partnerConnections=()=>v.data?.partner_connections||{partners:[],connections:[]};
   const selectedPartnerConnection=()=>partnerConnections()?.connections.find(row=>row.id===v.connectionId&&row.partner_id===v.provider);
   const isWorkRoute=()=>location.hash.startsWith('#work');
   const task=()=>v.detail?.task;
@@ -72,13 +72,8 @@
   }
   function config(id){const p=profile(id);if(!p)throw Error('尚未读取工作端配置。');return {provider:id,model:p.model,effort:p.effort,tier:p.tier,execution:id+'_native'};}
   function useWorkDefault(provider){
-    if(partnerConnections()){
-      const rows=partnerConnections().connections.filter(row=>row.partner_id===provider),connection=rows.find(row=>row.available)||rows[0];
-      Object.assign(v,{provider,connectionId:connection?.id||'',connectionRevision:connection?String(connection.revision):'',model:connection?.model||'official-default',workEffort:'default',workTier:'standard',workAccess:defaultAccess(provider)});
-      return;
-    }
-    const {model,effort,tier}=config(provider);
-    Object.assign(v,{provider,model,workEffort:effort,workTier:tier,workAccess:defaultAccess(provider)});
+    const connection=partnerConnections().connections.find(row=>row.partner_id===provider&&row.available);
+    Object.assign(v,{provider,connectionId:connection?.id||'',connectionRevision:connection?String(connection.revision):'',model:connection?.model||'',workEffort:'default',workTier:'standard',workAccess:defaultAccess(provider)});
   }
   const independent=window.WorkdeskIndependent({v,call,command,modal,b,h,profile,project,lines,scenes,names,
     startExisting:()=>features.act('existing-start'),rerender:id=>render(['task',id]),changed:()=>{draw();features.autosave();}});
@@ -88,7 +83,7 @@
   async function load({refresh=true,generation}={}){
     const [data,co]=await Promise.all([call('workspace?view=workbench'),call('collaboration?view=workbench'),...(refresh?[features.refresh()]:[])]);
     if(generation!==undefined&&generation!==v.generation)return;
-    v.data=data;v.co=co;for(const row of data.partner_connections?.partners||[])names[row.id]=row.name;if(!v.model)v.model=profile()?.model||'';independent.install(data);
+    v.data=data;v.co=co;for(const row of data.partner_connections?.partners||[])names[row.id]=row.name;independent.install(data);
   }
   const composerSizes=new WeakMap();
   function sizeComposer(el){
@@ -226,12 +221,10 @@
           if(scenes[developmentProject.scene])v.scene=developmentProject.scene;
         }
         if(v.type==='independent'&&!v.input&&!v.files&&!v.attachments.length&&!v.formDraft.resourceSelection){
-          const defaults=v.data.execution_resources?.connections||[];
-          const available=partnerConnections()?Object.fromEntries(partnerConnections().connections.filter(row=>row.available).map(row=>[row.partner_id,true])):connections||Object.fromEntries(defaults.filter(row=>row.is_default&&row.available).map(row=>[row.provider,true]));
-          const preferred=window.WorkdeskSettingsPreferences?.get().workProvider||'codex';
-          const fallback=Object.keys(names).find(id=>available[id]);
-          if(newWork||!restored)useWorkDefault(available[preferred]||!fallback?preferred:fallback);
-          else if((partnerConnections()?!available[v.provider]:connections&&!connections[v.provider])&&fallback)useWorkDefault(fallback);
+          const available=partnerConnections().connections.filter(row=>row.available);
+          const preferred=window.WorkdeskSettingsPreferences?.get().workProvider;
+          if(newWork||!restored)useWorkDefault(available.find(row=>row.partner_id===preferred)?.partner_id||available[0]?.partner_id||'');
+
         }
       }
       if(kind==='development-request'){
@@ -275,7 +268,8 @@
   function sceneControl(){return `<button class="wk-chip" data-wb-menu="scene" aria-label="选择工作场景" ${locked()?'disabled':''}>${icon(scenes[v.scene]?.icon||'folder')}<span>${scenes[v.scene]?.name||'未分类'}</span>${icon(locked()?'lock':'chevron')}</button>`;}
   function modelControl(){
     if(v.type==='cooperative')return `<button type="button" class="wk-chip" data-wb="${v.dialogue?'roles':'cooperation-settings'}" aria-label="合作方式与分工">${icon('workflow')}<span>${v.dialogue?'协作分工':h(cooperationSummary())}</span>${icon('chevron')}</button>`;
-    if(!v.detail&&partnerConnections())return `<select class="wk-model-select" id="wb-provider" aria-label="选择工作端">${partnerConnections().partners.map(row=>`<option value="${h(row.id)}" ${v.provider===row.id?'selected':''}>${h(row.name)}</option>`).join('')}</select><select class="wk-model-select" id="wb-connection" aria-label="选择工作连接与模型"><option value="">选择连接</option>${partnerConnections().connections.filter(row=>row.partner_id===v.provider).map(row=>`<option value="${h(row.id)}" ${v.connectionId===row.id?'selected':''} ${row.available?'':'disabled'}>${h((row.model_label||row.model||'官方默认模型')+' · '+(row.source_label||'官方账号')+' · '+row.account_label+(row.available?'':' · '+row.reason))}</option>`).join('')}</select>`;
+    if(!v.detail&&!partnerConnections().connections.some(row=>row.available))return '<a href="#settings/accounts">配置账号与模型</a>';
+    if(!v.detail)return `<select class="wk-model-select" id="wb-provider" aria-label="选择工作端">${partnerConnections().partners.filter(p=>partnerConnections().connections.some(c=>c.available&&c.partner_id===p.id)).map(row=>`<option value="${h(row.id)}" ${v.provider===row.id?'selected':''}>${h(row.name)}</option>`).join('')}</select><select class="wk-model-select" id="wb-connection" aria-label="选择工作连接与模型"><option value="">选择连接</option>${partnerConnections().connections.filter(row=>row.available&&row.partner_id===v.provider).map(row=>`<option value="${h(row.id)}" ${v.connectionId===row.id?'selected':''} ${row.available?'':'disabled'}>${h(row.choice_label)}</option>`).join('')}</select>`;
     const p=profile();return `<select class="wk-model-select" id="wb-provider" aria-label="选择工作端" ${locked()?'disabled':''}>${Object.entries(names).map(([k,n])=>`<option value="${k}" ${v.provider===k?'selected':''}>${n}</option>`).join('')}</select><select class="wk-model-select" id="wb-model" aria-label="选择工作模型" ${locked()?'disabled':''}>${options(p?.enabled_models||p?.models||[],v.model)}</select>${locked()?`<span class="wk-lock" title="独立工作已开始，工作端和模型固定">${icon('lock')}</span>`:''}`;
   }
   function thread(){
@@ -291,7 +285,7 @@
   function answer(text,name){return `<div class="wk-answer"><span class="wk-avatar">${icon('sparkles')}</span><div><div class="wk-byline">${h(name||'AI')}</div><div class="markdown wb-answer">${markdown(text)}</div></div></div>`;}
   function workPage(){
     const active=v.detail||v.dialogue;const isLocked=locked();
-    return `<section class="wk-conversation ${active?'':'is-empty'}" aria-label="Work 对话区">${active?`<div class="wk-active-bar">${sceneControl()}<span class="wk-faint">${v.type==='independent'?'独立工作':'合作工作'}</span>${b('工作详情','details')}${v.dialogue?`<a class="wk-button" href="#collab/dialogue/${v.dialogue.id}">方案与队列</a>`:`<a class="wk-button" href="#control/task/${task().id}">运行与控制</a>`}</div><div class="wk-thread">${thread()}</div>`:''}<div class="wk-home">${active?'':`<div class="wk-greeting"><h1>我们要做什么？</h1><p>从一个目标开始，把事情一步步完成。</p></div><div class="wk-setup">${sceneControl()}<div class="wk-work-type" aria-label="工作方式"><button data-wb-type="independent" aria-pressed="${v.type==='independent'}">独立</button><button data-wb-type="cooperative" aria-pressed="${v.type==='cooperative'}">合作</button></div></div>`}<form id="wb-work-form"><div class="wk-composer-group"><div class="wk-composer"><textarea id="wb-work-input" rows="2" aria-label="工作目标" placeholder="${active?'补充要求，继续推进这项工作…':'描述目标，或说说你想做什么…'}">${h(v.input)}</textarea><div class="wk-composer-tools">${ib('添加工作文件','files','plus')}<div class="wk-model-controls">${modelControl()}</div><button type="submit" class="wk-send" aria-label="${active?'发送工作消息':'准备开始工作'}" ${v.busy?'disabled':''}>${icon('up')}</button></div></div><div class="wk-shelf"><button class="wk-chip wk-project-chip" data-wb-menu="project" type="button" aria-label="选择工作区或项目" ${active?'disabled':''}>${icon('folder')}<span>${h(project()?.name||'选择工作区')}</span>${icon('chevron')}</button><button type="button" class="wk-chip" data-wb="files">${icon('file')}文件${lines(v.files).length+v.attachments.length?' · '+(lines(v.files).length+v.attachments.length):''}</button><button type="button" class="wk-chip" data-wb="skills">${icon('plug')}插件与 Skills</button></div></div></form><p class="wk-hint">${isLocked?'当前工作场景已固定'+(v.type==='independent'?' · 当前模型已固定':''):active?'草稿尚未开始，可修订工作配置':'开始前可调整场景与分工'}</p>${v.pending?`<p class="wk-note">最近命令 ${h(v.pending.id)} · <a href="#control/receipts">查询回执</a></p>`:''}</div></section>`;
+    return `<section class="wk-conversation ${active?'':'is-empty'}" aria-label="Work 对话区">${active?`<div class="wk-active-bar">${sceneControl()}<span class="wk-faint">${v.type==='independent'?'独立工作':'合作工作'}</span>${b('工作详情','details')}${v.dialogue?`<a class="wk-button" href="#collab/dialogue/${v.dialogue.id}">方案与队列</a>`:`<a class="wk-button" href="#control/task/${task().id}">运行与控制</a>`}</div><div class="wk-thread">${thread()}</div>`:''}<div class="wk-home">${active?'':`<div class="wk-greeting"><h1>我们要做什么？</h1><p>从一个目标开始，把事情一步步完成。</p></div><div class="wk-setup">${sceneControl()}<div class="wk-work-type" aria-label="工作方式"><button data-wb-type="independent" aria-pressed="${v.type==='independent'}">独立</button><button data-wb-type="cooperative" aria-pressed="${v.type==='cooperative'}">合作</button></div></div>`}<form id="wb-work-form"><div class="wk-composer-group"><div class="wk-composer"><textarea id="wb-work-input" rows="2" aria-label="工作目标" placeholder="${active?'输入补充要求':'输入任务目标'}">${h(v.input)}</textarea><div class="wk-composer-tools">${ib('添加工作文件','files','plus')}<div class="wk-model-controls">${modelControl()}</div><button type="submit" class="wk-send" aria-label="${active?'发送工作消息':'准备开始工作'}" ${v.busy?'disabled':''}>${icon('up')}</button></div></div><div class="wk-shelf"><button class="wk-chip wk-project-chip" data-wb-menu="project" type="button" aria-label="选择工作区或项目" ${active?'disabled':''}>${icon('folder')}<span>${h(project()?.name||'选择工作区')}</span>${icon('chevron')}</button><button type="button" class="wk-chip" data-wb="files">${icon('file')}文件${lines(v.files).length+v.attachments.length?' · '+(lines(v.files).length+v.attachments.length):''}</button><button type="button" class="wk-chip" data-wb="skills">${icon('plug')}插件与 Skills</button></div></div></form><p class="wk-hint">${isLocked?'当前工作场景已固定'+(v.type==='independent'?' · 当前模型已固定':''):active?'草稿尚未开始，可修订工作配置':'开始前可调整场景与分工'}</p>${v.pending?`<p class="wk-note">最近命令 ${h(v.pending.id)} · <a href="#control/receipts">查询回执</a></p>`:''}</div></section>`;
   }
   function recordPage(kind,id,scene){
     let rows=records().filter(r=>kind==='archives'?r.archived:!r.archived);
@@ -488,31 +482,15 @@
   const staffingFields=mode=>cooperationStaffing[mode].flatMap(group=>group.fields);
   const cooperationFamilies=names;
   const connectionModelKey=ref=>ref?.connection_id?JSON.stringify([ref.connection_id,String(ref.connection_revision),ref.model]):ref?.model||'';
-  const cooperationModelName=entry=>entry.display_name||entry.model
-    .replace(/^gpt-/i,'GPT-').replace(/-(sol|luna|astra|terra)$/i,(_,name)=>' '+name[0].toUpperCase()+name.slice(1));
+
   function cooperationModels(){
-    if(partnerConnections())return partnerConnections().partners.map(partner=>{
+    return partnerConnections().partners.map(partner=>{
       const rows=partnerConnections().connections.filter(row=>row.partner_id===partner.id);
       const models=rows.filter(row=>row.available).map(row=>{
-        const model=row.model||'official-default',ref={provider:partner.id,model,effort:'default',tier:'standard',connection_id:row.id,connection_revision:String(row.revision)};
-        return {model,key:connectionModelKey(ref),label:(row.model_label||row.model||'官方默认模型')+' · '+(row.route==='api'?(row.api_name||row.api_provider)+' API':'官方账号')+' · '+row.account_label,ref};
+        const model=row.model,ref={provider:partner.id,model,effort:'default',tier:'standard',connection_id:row.id,connection_revision:String(row.revision)};
+        return {model,key:connectionModelKey(ref),label:row.choice_label,ref};
       });
       return {id:partner.id,label:partner.name,models,defaultModel:models[0],connected:models.length>0,reason:rows.find(row=>row.reason)?.reason};
-    });
-    const resources=v.data?.execution_resources;
-    return Object.entries(cooperationFamilies).map(([id,label])=>{
-      const p=profile(id);
-      const connection=resources?.connections.find(c=>c.provider===id&&c.is_default);
-      const models=connection?.available?(p?.model_catalog?.models||[]).filter(entry=>
-        entry.runnable&&(entry.selection_efforts??entry.efforts)?.length&&entry.tiers?.length
-      ).map(entry=>{
-        const efforts=entry.selection_efforts??entry.efforts;
-        return {model:entry.model,label:cooperationModelName(entry),
-          ref:{provider:id,model:entry.model,effort:efforts.includes(p.effort)?p.effort:efforts[0],
-            tier:entry.tiers.includes(p.tier)?p.tier:entry.tiers[0],connection_id:connection.id,connection_revision:connection.revision}};
-      }):[];
-      const defaultModel=models.find(entry=>entry.model===p?.model)||models[0];
-      return {id,label,models,defaultModel,connectionId:connection?.id,connected:!!connection?.available};
     });
   }
   function cooperationConfig(){
@@ -527,13 +505,9 @@
       if(value===undefined)return defaultChoice;
       if(value&&typeof value==='object'&&Object.hasOwn(cooperationFamilies,value.provider)&&typeof value.model==='string'){
         if(value.connection_id)return {...value};
-        const matches=families.find(row=>row.id===value.provider)?.models.filter(row=>row.model===value.model)||[];
-        return matches.length===1?{...matches[0].ref}:{provider:value.provider,model:value.model};
+        return {provider:value.provider,model:value.model};
       }
-      const old=v.data?.execution_resources?.members.find(member=>member.id===value);
-      if(!old)return blank;
-      const family=families.find(row=>row.id===old.provider);
-      return {...(family?.models.find(row=>row.model===old.model&&row.ref.connection_id===old.connection_id)?.ref||{provider:old.provider,model:''})};
+      return blank;
     };
     const assignments=Object.fromEntries(Object.keys(cooperationModes).map(key=>{
       const previous=key===mode?{...saved.stages,coordinator:saved.coordinator??saved.stages?.plan}:{};
@@ -559,7 +533,7 @@
   }
   function roleModelSelect(label,key,selected,families,expertIndex){
     const family=families.find(row=>row.id===selected.provider&&row.models.length);
-    const options=families.map(row=>{
+    const options=families.filter(row=>row.models.length).map(row=>{
       const status=row.models.length?'':row.connected?' · 暂无可用型号':' · 未连接';
       return '<option value="'+row.id+'" '+(row.models.length===0?'disabled':row===family?'selected':'')+'>'+h(row.label+status)+'</option>';
     }).join('');
@@ -586,6 +560,9 @@
     });
     return '<fieldset class="wk-pdca-mode" data-pdca-mode="'+mode+'" '+(active?'':'hidden disabled')+'>'+groups.join('')+'</fieldset>';
   }
+  function connectionSetupDialog(){
+    modal('配置工作连接','<p>暂无可用连接。 <a href="#settings/accounts" data-wb-close-link>配置账号与模型</a></p>',b('关闭','close'));
+  }
   function cooperationFields({families,mode,rounds,expertCount,assignments}){
     const modes=Object.entries(cooperationModes).map(([key,label])=>'<option value="'+key+'" '+(mode===key?'selected':'')+'>'+label+'</option>').join('');
     return '<div class="wk-pdca-settings"><div class="wk-field"><div class="wk-pdca-mode-heading"><label for="wb-pdca-mode">合作方式</label>'+
@@ -593,7 +570,7 @@
       '<dl id="wb-pdca-guide" class="wk-pdca-guide" popover="auto">'+
       '<div><dt>固定流程</dt><dd>目标、交付物和验收条件已明确，可以直接交给计划阶段。</dd></div>'+
       '<div><dt>负责人带队</dt><dd>目标已明确，交付形式或优先级还需梳理。先与负责人讨论，再交给计划阶段。</dd></div>'+
-      '<div><dt>主持人—专家</dt><dd>方向或成功标准还没定，先和主持人讨论，参考专家意见共同确定任务说明。</dd></div>'+
+      '<div><dt>主持人—专家</dt><dd>主持人汇总专家意见，与用户共同确定任务说明。</dd></div>'+
       '</dl><select id="wb-pdca-mode" class="wk-input" name="mode">'+modes+'</select></div>'+
       '<label class="wk-field"><span>PDCA 轮数</span><select class="wk-input" name="rounds">'+
       [1,2,3,4].map(n=>'<option value="'+n+'" '+(n===rounds?'selected':'')+'>'+(n===1?'单轮':n+' 轮')+'</option>').join('')+'</select></label></div>'+
@@ -601,10 +578,10 @@
       Object.keys(cooperationModes).map(key=>staffingPanel(key,assignments[key],families,key===mode,expertCount)).join('');
   }
   function cooperationDialog(){
-    const config=cooperationConfig(),hasModels=config.families.some(family=>family.models.length);
+    const config=cooperationConfig();
+    if(!config.families.some(family=>family.models.length))return connectionSetupDialog();
     modal('合作方式与分工', '<form id="wb-cooperation-form" class="wk-cooperation-form">'+cooperationFields(config)+
-      (!hasModels?'<p class="wk-note">请先连接一个工作端。<a href="#settings/accounts" data-wb-close-link>账号与模型</a></p>':'')+
-      '</form>',b('取消','close')+'<button class="wk-button primary" type="submit" form="wb-cooperation-form" '+(hasModels?'':'disabled')+'>保存分工</button>');
+      '</form>',b('取消','close')+'<button class="wk-button primary" type="submit" form="wb-cooperation-form" >保存分工</button>');
     const dialog=$('#wb-dialog');
     dialog.dataset.uiModule='workbench';
     syncCooperationForm(dialog.querySelector('#wb-cooperation-form'));
@@ -672,7 +649,7 @@
       '<input type="number" max="1000" step="1" class="wk-input" name="max_work_rounds" id="wb-pdca-max-rounds" aria-describedby="wb-pdca-estimate"></div></div>'+
       '<section id="wb-pdca-budget-guide" class="wk-pdca-guide wk-pdca-budget-guide" popover="auto" aria-label="工作回合设置指南"><header><strong>工作回合设置指南</strong><button type="button" popovertarget="wb-pdca-budget-guide" popovertargetaction="hide" aria-label="关闭工作回合设置指南">关闭</button></header><dl>'+
       '<div><dt>为什么要设上限</dt><dd>每派给工作端一次工作，计一个工作回合。总数包括安排好的工作以及给补做、重试和额外核对留的余量。达到上限后保留进度，等你决定是否追加。</dd></div>'+
-      '<div><dt>准备</dt><dd>整理材料、固定分工，备好交给计划阶段的输入。只有单独派出的准备才计入这里。</dd></div>'+
+      '<div><dt>准备</dt><dd>整理材料、固定分工，备好交给计划阶段的输入。仅计入单独派发的准备任务。</dd></div>'+
       '<div><dt>阶段执行</dt><dd>每轮包含计划、执行、检查和改进，通常每个阶段各派发一次。第 0 轮需求讨论另计。</dd></div>'+
       '<div><dt>协调</dt><dd>负责人或主持人根据上一步结果判断要继续、补做还是暂停。所选方式安排了协调才列出这一项。</dd></div>'+
       '<div><dt>最终核对</dt><dd>交付前检查成品是否齐全、版本是否正确，以及是否满足你确认过的验收条件。</dd></div>'+
@@ -716,7 +693,8 @@
   function prepare(){
     if(v.type==='independent')return independent.prepare();
     checkPartnerCapabilities();
-    const config=cooperationConfig(),hasModels=config.families.some(family=>family.models.length);
+    const config=cooperationConfig();
+    if(!config.families.some(family=>family.models.length))return connectionSetupDialog();
     const context={project_id:v.project||undefined,goal:v.input.trim(),work_scene:v.scene,
       files:lines(v.files),attachments:structuredClone(v.attachments)};
     if(v.workPlanOnly)context.plan_only=true;
@@ -735,9 +713,8 @@
       '<form id="wb-start-form" class="wk-cooperation-form">'+projectField+cooperationFields(config)+
       '<label class="wk-field"><span>验收条件</span><textarea class="wk-input" name="acceptance" rows="2" maxlength="16000" placeholder="需要交付什么，如何确认完成">'+h(v.formDraft.acceptance||'')+'</textarea></label>'+
       (context.plan_only?'':cooperationAuthorization())+
-      (!hasModels?'<p class="wk-note">请先连接一个工作端。<a href="#settings/accounts" data-wb-close-link>账号与模型</a></p>':'')+
       '<label class="wk-check wk-pdca-confirmation"><input type="checkbox" name="host_permission" required><span data-pdca-confirmation></span></label></form>',
-      b('返回修改','close')+'<button class="wk-button primary" type="submit" form="wb-start-form" '+(hasModels?'':'disabled')+'>确认并开始</button>');
+      b('返回修改','close')+'<button class="wk-button primary" type="submit" form="wb-start-form" >确认并开始</button>');
     const dialog=$('#wb-dialog');
     dialog.dataset.uiModule='workbench';
     cooperationSend={generation:v.generation,context,families:config.families};
@@ -930,7 +907,7 @@
     if(features.chatSelection(el.id,el.value)){features.autosave();return;}
     if(el.id==='wb-connection'&&!v.detail&&partnerConnections()){
       const connection=partnerConnections().connections.find(row=>row.id===el.value&&row.partner_id===v.provider&&row.available);
-      if(connection){Object.assign(v,{connectionId:connection.id,connectionRevision:String(connection.revision),model:connection.model||'official-default',workEffort:'default',workTier:'standard'});draw();features.autosave();}return;
+      if(connection){Object.assign(v,{connectionId:connection.id,connectionRevision:String(connection.revision),model:connection.model,workEffort:'default',workTier:'standard'});draw();features.autosave();}return;
     }
     if(el.id==='wb-work-effort'){v.workEffort=el.value;features.autosave();return;}
     if(el.id==='wb-model'&&v.detail?.task.spec.runtime_mode==='official'){v.model=el.value;v.workEffort='';draw();features.autosave();return;}

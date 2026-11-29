@@ -5,10 +5,12 @@ import {definition,freshNode,frozenNode,originalDefinition,labelState,levelLabel
 const scenes:Record<string,string>={documents:'文档处理',research:'科研探索',development:'代码开发',computer:'电脑操作'};
 const roles:Record<string,string>={plan:'计划成员',do:'执行成员',check:'检查成员',act:'改进成员'};
 export function ConnectionPick({name,rows,value,change}:{name:string;rows:Connection[];value?:Partial<Member>;change:(ref:Member)=>void}){
-  const valid=rows.some(c=>c.id===value?.connection_id&&String(c.revision)===value.connection_revision);
+  const available=rows.filter(c=>c.available);
+  if(!available.length)return <label>{name}<a href="#settings/accounts">配置账号与模型</a></label>;
+  const valid=available.some(c=>c.id===value?.connection_id&&String(c.revision)===value.connection_revision);
   return <label>{name}<select aria-label={name} value={valid?value?.connection_id||'':''} onChange={e=>{const row=rows.find(c=>c.id===e.target.value);if(row)change(member(row));}}>
     <option value="">{value?.connection_id?'原连接已变化，请重选':'选择工作端、账号和模型'}</option>
-    {rows.map(c=><option key={c.id} value={c.id} disabled={!c.available}>{c.name} · {c.model||'官方默认模型'}{!c.available?' · '+(c.reason||'不可用'):''}</option>)}</select></label>;
+    {available.map(c=><option key={c.id} value={c.id}>{c.choice_label}</option>)}</select></label>;
 }
 function Config({n,rows,change}:{n:Node;rows:Connection[];change:(p:Preset)=>void}){
   const p=n.preset;

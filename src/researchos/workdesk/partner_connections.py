@@ -1,4 +1,5 @@
 """Read-only business projection of the versioned official partner connections."""
+from collections import Counter
 from copy import deepcopy
 import json
 from pathlib import Path
@@ -10,7 +11,7 @@ from .store import digest
 
 def turn_models(db, row, api, default_model):
     """Only models selectable with this exact saved connection and billing route."""
-    choices = {default_model: '默认' if default_model == 'official-default' else default_model}
+    choices = {default_model: '默认' if default_model == 'official-default' else default_model} if default_model else {}
     if row.get('route') == 'api':
         models = api.get('models', [])
     elif row.get('partner_id') == 'deepseek' and db.execute(
@@ -46,26 +47,35 @@ def projection(db):
         account = accounts.get(row.get('account_id'), {})
         partner, route = row.get('partner_id'), row.get('route')
         api = row.get('api_provider') or row.get('driver_provider') if route == 'api' else None
-        if route == 'api' and not api and account.get('kind') == 'deepseek_api':
-            api = 'deepseek'
+        account_api = account.get('api_provider') or ('deepseek' if account.get('kind') == 'deepseek_api' else None)
+        if route == 'api' and not api:
+            api = account_api
         release = row.get('release_snapshot') or {}
         available, reason = True, ''
-        if row.get('state') in ('DISABLED', 'REMOVED') or account.get('state') == 'DISCONNECTED':
+        if row.get('state') in ('DISABLED', 'REMOVED', 'DISCONNECTED') or account.get('state') in ('DISABLED', 'REMOVED', 'DISCONNECTED'):
             available, reason = False, '连接已停用'
         elif not account or account.get('partner_id') != partner:
             available, reason = False, '账号引用不匹配'
         elif not release.get('path') or not Path(release['path']).is_dir() or policies.get(row.get('release_id'), {}).get('state') in ('DISABLED', 'REMOVED'):
             available, reason = False, '工作端版本未就绪'
-        elif route == 'api' and (not account.get('secret_version') or api not in apis or apis[api]['compatibility'].get(partner, {}).get('state') != 'supported'):
+        elif route not in ('api', 'account'):
+            available, reason = False, '连接方式未知'
+        elif route == 'api' and (not row.get('model') or not account.get('secret_version') or account.get('key_ready') is False
+                                 or not account_api or api != account_api or (row.get('driver_provider') or api) != api
+                                 or api not in apis or apis[api]['compatibility'].get(partner, {}).get('state') != 'supported'):
             available, reason = False, 'API 凭据或连接未就绪'
         elif route == 'account' and account.get('auth_state', account.get('state')) != 'AUTHENTICATED':
             available, reason = False, '官方账号待登录或核对'
         model = row.get('model') if route == 'api' else row.get('model') or 'official-default'
         source = (apis.get(api, {}).get('name', api or '') + ' API') if route == 'api' else '官方账号'
+        # The account label is user supplied; include each visible field only once.
+        model_name = '默认模型' if model == 'official-default' else model
+        parts = (names.get(partner, partner), model_name, account.get('label'))
+        choice_label = ' · '.join(dict.fromkeys(part for part in parts if part))
         features = capabilities({'provider':partner,'route':route,'api_provider':api,
                                  'release_id':row.get('release_id'),'version':release.get('version')})
         selectable_models = turn_models(db, row, apis.get(api, {}), model)
-        row.update(turn_models=selectable_models, kind='partner_connection', execution='partner_native', provider=partner,
+        row.update(choice_label=choice_label, turn_models=selectable_models, kind='partner_connection', execution='partner_native', provider=partner,
                    revision=str(row.get('revision', '')), api_provider=api, api_name=apis.get(api, {}).get('name'),
                    account_label=account.get('label'), account_revision=account.get('revision'),
                    auth_generation=account.get('auth_generation') or account.get('login_run_id'),
@@ -81,6 +91,11 @@ def projection(db):
                    permission_modes=permission_modes.get(partner, []),
                    capabilities=features)
         connections.append(row)
+    # Give otherwise identical choices (e.g. two releases of one account) distinct labels.
+    duplicates = Counter(row['choice_label'] for row in connections if row['available'])
+    for row in connections:
+        if duplicates[row['choice_label']] > 1:
+            row['choice_label'] += ' · ' + str(row.get('version') or '') + ' (' + row['id'][-8:] + ')'
     return {'partners': partners, 'api_providers': providers, 'connections': connections, 'source': 'VERSIONED_PARTNER_RECORDS', 'no_dispatch': True}
 
 
@@ -107,7 +122,7 @@ def check_frozen(db, frozen):
 def model_member(connection):
     revision = int(digest({k:connection.get(k) for k in ('id','revision','account_id','auth_generation','secret_version','release_id')})[:13],16)+1
     return {'id': 'partner-member:' + connection['id'], 'revision': revision,
-            'name': connection['name'], 'role': '工作伙伴', 'provider': connection['provider'],
+            'name': connection['name'], 'choice_label': connection['choice_label'], 'role': '工作伙伴', 'provider': connection['provider'],
             'model': connection['model'], 'effort': 'default', 'tier': 'standard',
             'connection_id': connection['id'], 'connection_revision': connection['revision'],
             'kind': 'partner_connection', 'enabled': True, 'available': connection['available']}

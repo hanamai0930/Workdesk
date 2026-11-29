@@ -72,6 +72,13 @@ body.workdesk > #root { display:contents; }
   [data-slot="button"]:where([data-size="icon-xs"]) { width:24px;height:24px;--wd-button-icon:12px; }
   [data-slot="button"]:where([data-size="icon-sm"]) { width:28px;height:28px; }
   [data-slot="button"]:where([data-size="icon-lg"]) { width:36px;height:36px; }
+  :where(main, dialog) [data-slot="button"]:not([data-size^="icon"]) {
+    max-inline-size: 100%;
+    min-inline-size: 0;
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  :where(main, dialog) :is(label, legend, summary) { overflow-wrap: break-word; }
   [data-slot="button"] svg { width:var(--wd-button-icon);height:var(--wd-button-icon);flex:none; }
   [data-slot="button"]:where([data-variant="default"]) { background:var(--wk-action);color:var(--wk-inverse); }
   [data-slot="button"]:where([data-variant="outline"]) { border-color:var(--wk-line);background:var(--wk-bg); }

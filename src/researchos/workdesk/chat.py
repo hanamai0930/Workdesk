@@ -39,9 +39,8 @@ class ChatService:
                 'cny_per_turn':0 if provider=='codex' else 8 if provider=='deepseek' else 2}
 
     def catalog(self):
-        greetings={'codex':'今天想聊点什么？','deepseek':'欢迎回来，随时开始吧','qwen':'有什么可以帮你的吗？'}
         return {'services':[{'provider':key,**item,'default_route':'web',
-                             'greeting':greetings.get(key,'今天想聊点什么？'),'placeholder':{'codex':'询问 ChatGPT','deepseek':'给 DeepSeek 发送消息','qwen':'有什么我能帮你的吗？'}.get(key,'询问 '+item['name']),
+                             'greeting':item['name'], 'placeholder':'输入消息',
                              'brand_opacity':0.05,'view_mode':'DESKTOP_OFFICIAL_CHAT',
                              'context_mode':'OFFICIAL_WEBSITE','models_managed_by_website':True,
                              'agent_dispatch':False,'api_billing':False,'free_quota':'MANAGED_BY_OFFICIAL_ACCOUNT'}
