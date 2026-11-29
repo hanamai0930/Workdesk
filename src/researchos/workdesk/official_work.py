@@ -252,6 +252,9 @@ def run(service, identity, stop, resume_mode, note):
         service.store.event(task['id'],identity,'attempt_result_saved',result,db)
         if task['spec'].get('work_mode')=='independent' and result['state']=='COMPLETED':
             service.results.capture_delivered(db,task,service.store.attempt(identity,db))
+        elif task['spec'].get('work_mode')=='cooperative' and result['state']=='COMPLETED':
+            from .project_dispatch import capture_member
+            capture_member(service,db,task,service.store.attempt(identity,db))
 
 
 def _legacy_run(service,task,attempt,tools,stop,resume,note):

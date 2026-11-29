@@ -30,7 +30,11 @@ func resolvePartnerPermission(rows []map[string]any, hash, partner, value string
 		if str(row["partner_id"]) != partner {
 			continue
 		}
-		for _, mode := range connectionObjects(row["modes"]) {
+		modes := connectionObjects(row["modes"])
+		if special, ok := row["coordination_readonly"].(map[string]any); ok {
+			modes = append(modes, special)
+		}
+		for _, mode := range modes {
 			if str(mode["id"]) != value {
 				continue
 			}

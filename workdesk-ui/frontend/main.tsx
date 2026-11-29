@@ -49,11 +49,13 @@ const ResourceSpace = lazy(async () => ({ default: (await import('./modules/reso
 const DocumentTools = lazy(() => import('./core/document-tools'));
 const ToolSchedules = lazy(() => import('./core/tool-schedules'));
 const ProjectArchive = lazy(() => import('./core/project-archive'));
+const ProjectCoordination = lazy(() => import('./core/project-coordination'));
 const ComputerTools = lazy(() => import('./core/computer-tools'));
 for (const [eventName, title, Panel] of [
   ['workdesk-document-tools','文档工具',DocumentTools],
   ['workdesk-tool-schedules','项目工具预约',ToolSchedules],
   ['workdesk-project-archive','项目版本归档',ProjectArchive],
+  ['workdesk-project-coordination','项目统筹',ProjectCoordination],
   ['workdesk-computer-tools','电脑与开发工具',ComputerTools],
 ] as const) {
   window.addEventListener(eventName, event => {
@@ -65,7 +67,11 @@ for (const [eventName, title, Panel] of [
     dialog.dataset.uiModule = 'projects';
     dialog.setAttribute('aria-label',title);
     document.body.append(dialog);
-    dialog.addEventListener('close', () => { release(dialog); dialog.remove(); }, {once:true});
+    dialog.addEventListener('close', () => {
+      release(dialog); dialog.remove();
+      if(eventName==='workdesk-project-coordination'&&location.hash==='#projects/coordination/'+encodeURIComponent(context.project_id))
+        history.replaceState(null,'','#projects');
+    }, {once:true});
     renderInto(dialog,<Suspense fallback={<p role="status">正在读取工具…</p>}>
       <Panel context={context} onClose={()=>dialog.close()}/>
     </Suspense>);

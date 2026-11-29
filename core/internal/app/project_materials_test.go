@@ -81,6 +81,20 @@ func TestProjectVersionsExportOnlySelectedBytes(t *testing.T) {
 	if err != nil || !bytes.Equal(got, content) {
 		t.Fatal("wrong exported version")
 	}
+	route := "/api/v2/projects/" + project + "/export"
+	envelope := httptest.NewRecorder()
+	_, err = a.projectMaterials(envelope, httptest.NewRequest("GET", route+"?encoding=base64&version="+url.QueryEscape(string(ref)), nil), route)
+	var browser struct {
+		Data  []byte
+		Bytes int
+	}
+	if err != nil || json.Unmarshal(envelope.Body.Bytes(), &browser) != nil || browser.Bytes != len(browser.Data) {
+		t.Fatal("incomplete browser archive", err)
+	}
+	bundle, err := zip.NewReader(bytes.NewReader(browser.Data), int64(browser.Bytes))
+	if err != nil || len(bundle.File) != 2 || bundle.File[0].CRC32 != z.File[0].CRC32 {
+		t.Fatal("browser archive does not contain the selected material", err)
+	}
 	if _, err = export(other); err == nil {
 		t.Fatal("accepted another project's version")
 	}

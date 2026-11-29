@@ -23,6 +23,8 @@
   });
   definitions.projects.sources=['../frontend/core/tool-schedules.tsx','../frontend/core/project-archive.tsx','../frontend/core/computer-tools.tsx','../frontend/core/document-tools.tsx','../frontend/core/document-form.tsx'];
   definitions.projects.styles.push('../frontend/core/document-tools.css');
+  definitions.projects.sources.push(...['project-coordination.tsx','coordination-types.ts','coordination-editor.tsx','coordination-delivery.tsx','coordination-attach.tsx','coordination-accounting.tsx','coordination-preview.tsx','coordination-export.tsx'].map(name=>'../frontend/core/'+name));
+  definitions.projects.styles.push('../frontend/core/project-coordination.css');
   definitions.settings.sources.push('../frontend/modules/settings-token-usage.tsx','../frontend/modules/settings-inbox.tsx','../frontend/modules/settings-project-budget.tsx');
   definitions.settings.styles.push('../frontend/modules/settings-token-usage.css');
   definitions.settings.sources.push('../frontend/modules/partners.tsx');

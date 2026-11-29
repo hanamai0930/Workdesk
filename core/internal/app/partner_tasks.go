@@ -243,6 +243,17 @@ func (a *App) partnerTask(method string, p map[string]any) (any, error) {
 		if value == "" || value == "inherit" {
 			value = "workspace"
 		}
+		markers, err := a.query("SELECT data FROM collaboration WHERE kind='coord_readonly_turn' AND id=?", "coord-read:"+str(p["attempt_id"]))
+		if err != nil {
+			return nil, err
+		}
+		if len(markers) > 0 {
+			var ref map[string]any
+			if json.Unmarshal([]byte(str(markers[0]["data"])), &ref) != nil || ref["task_id"] != p["task_id"] || ref["project_id"] != parent["project_id"] || ref["connection_id"] != binding["id"] || binding["provider"] != "codex" || value == "full" {
+				return nil, errors.New("项目只读成员的端、账号或原任务范围不符")
+			}
+			value = "coordination_readonly"
+		}
 		resume, err := a.partnerTaskResume(p, parent, binding, connection, account, value)
 		if err != nil {
 			return nil, err
@@ -267,6 +278,9 @@ func (a *App) partnerTask(method string, p map[string]any) (any, error) {
 		}
 		if scene, _ := spec["scene_snapshot"].(map[string]any); scene != nil {
 			if servers, _ := scene["mcp"].([]any); len(servers) != 0 {
+				if value == "coordination_readonly" {
+					return nil, errors.New("只读并行任务不能装载外部工具")
+				}
 				if err := a.checkPartnerTaskMCP(servers, binding, value, parent["workspace"]); err != nil {
 					return nil, err
 				}

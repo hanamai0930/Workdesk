@@ -184,6 +184,8 @@ class CooperationConversation:
         return {**result, 'work_item': {'id': item['id'], 'revision': row['item_revision']}}
 
     def launch_discussion(self, db, row, item):
+        from .project_dispatch import require_active
+        require_active(db, item['id'])
         index = len(row['expert_notes'])
         expert = index < len(row['experts'])
         member = work_pdca.member(self.s, db, row['experts'][index] if expert else row['formal']['coordinator'])
@@ -409,6 +411,8 @@ class CooperationConversation:
         pending = row['pending']
         if not pending or pending['attempt_id']!=p['attempt_id']:
             return {'no_dispatch':True}
+        from .project_dispatch import require_active
+        require_active(db, row['item_id'])
         attempt = self.s.store.attempt(pending['attempt_id'],db)
         if attempt['state'] in ACTIVE or self.active(attempt['id']):
             raise ValueError('讨论仍在进行。')
@@ -455,6 +459,17 @@ class CooperationConversation:
                 row.update(brief=brief,problem=None)
             except (ValueError, TypeError, RecursionError):
                 row['problem'] = '工作端的回复格式暂时无法读取，可以补充一条消息后再试。'
+        # A project-approved task already has its goal, acceptance and member
+        # limits. Keep the host's proposal as evidence and run the approved
+        # task only when the host has finished discussion without a question.
+        from .project_dispatch import owner
+        link = owner(db, row['item_id'])
+        if (link and row.get('brief') and not row.get('problem')
+                and link[0].get('participation') in ('necessary','minimal','least')
+                and sum(m['role']=='user' for m in row['messages']) == 1):
+            row['brief_basis'] = {'project_id':link[0]['project_id'], 'node_id':link[1]['id'],
+                                  'command_id':link[1]['dispatch']['command_id']}
+            return self.start_formal(db,row,item)
         self.save(db,row)
         return {'no_dispatch':True}
 
@@ -468,6 +483,8 @@ class CooperationConversation:
                 JOIN attempts a ON a.id=json_extract(c.data,'$.pending.attempt_id')
                 WHERE c.kind=? AND """+visible+' AND a.state NOT IN ('+','.join('?' for _ in ACTIVE)+')',
                 (KIND,*ACTIVE)).fetchall()
+            from .project_dispatch import holds
+            pending = [r for r in pending if not holds(db, r['item'])]
         for row in pending:
             if not self.active(row['id']):
                 self.s.command(SETTLE, {'id':row['item'],'attempt_id':row['id']},

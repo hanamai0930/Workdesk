@@ -252,6 +252,8 @@ class WorkUnits:
             return self._send(db, p)
 
     def _send(self, db, p):
+        from .project_dispatch import require_active
+        require_active(db, p.get('id'))
         from .work_coordinator_handoff_text_rework_runtime import child
         if child(self.s.teamwork.current(db, p.get('id'))):
             from .work_coordinator_handoff_text_rework_child_commands import reserve_child

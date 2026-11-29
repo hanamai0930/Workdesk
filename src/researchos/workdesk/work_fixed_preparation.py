@@ -206,6 +206,8 @@ class WorkFixedPreparation:
         if type(auto_rework) is not bool:
             raise ValueError('自动检查返工须明确选择。')
         item = self.s.work_items.checked(db, p)
+        from .project_dispatch import require_active
+        require_active(db, item['id'])
         item_id = item['id']
         self.s.work_items.project(db, item['project_id'])
         self.s.dispatch.guard(db, item, set())

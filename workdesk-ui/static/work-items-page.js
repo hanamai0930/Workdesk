@@ -2181,6 +2181,7 @@
       <div class="wi-project-links"><a class="wi-project-back" href="#projects">‹ 所有项目</a>${workReturnLink(returnTo)}</div>
       <header class="wi-project-hero"><div><p>项目概览</p><h1>${h(name)}</h1></div><div class="wi-project-actions">
         <a class="wi-work-return" href="#files/${encodeURIComponent(project)}">项目文件</a>
+        ${document.documentElement.dataset.workdeskChannel?`<a class="wi-work-return" href="#projects/coordination/${encodeURIComponent(project)}">统筹此项目</a>`:''}
         ${S.button('新建任务','data-project-create aria-haspopup="dialog" class="wi-project-new"')}</div></header>
       ${v.error?`<p class="sp-error" role="alert">${h(v.error)}</p>`:''}
       <div class="wi-project-layout">

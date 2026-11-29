@@ -53,11 +53,23 @@
   "project_materials": {
     "scene_member_input":{"schema":"scene-member-input/1","read":"/api/v2/projects/{project_id}/scene-member-input","query":["task_id","attempt_id","snapshot_hash","version"],"selection":"scene_load.preset.snapshot_hash plus one project material version (job, result or reply) from that attempt","returns":["method","artifact","bytes_verified","execution_authority"],"authority":"read-only; no inherited execution grants"},
     "versions":"/api/v2/projects/{project_id}/materials",
+    "browser_export":"Optional encoding=base64 on project export returns the same verified ZIP as JSON {mime,bytes,data}; default response is the ZIP download.",
     "compare":"/api/v2/projects/{project_id}/compare?left={version_json}&right={version_json}",
     "archive_commands":["project.archive.preview","project.archive.export","project.archive.confirm","project.archive.reopen"],
     "archive_preview_payload":["project_id","versions"],"archive_decision_payload":["project_id","archive_id","revision","confirm"],
     "archives":"/api/v2/projects/{project_id}/archives",
     "download":"/api/v2/projects/{project_id}/archive-download?archive_id={archive_id}"
+  },
+  "project_coordination": {
+    "read":"/api/v2/projects/{project_id}/coordination",
+    "commands":"POST /api/v1/command; receipt by original command id",
+    "plan":{"save":"coordination.save","request":"coordination.plan-request","lifecycle":["coordination.confirm","coordination.start","coordination.pause","coordination.resume","coordination.stop","coordination.continue"],"decisions":["coordination.gate","coordination.decision"],"modes":["independent","fixed","leader","host_experts"],"existing_task":"coordination.attach"},
+    "identity":["project_id","revision","node_id","task_id","attempt_id","item_id","dispatch.command_id"],
+    "inputs":{"independent":"scene-member-input/1","version":["kind","source","entry","sha256"],"selection":["task_id","attempt_id","snapshot_hash","version"],"execution_authority":"receiver's own connection, native permissions and approvals"},
+    "review":{"handoff":"coordination.handoff","command":"coordination.review","fields":["project_id","revision","node_id","subject_node_id","versions","outcome","note","confirm"],"outcomes":["pass","revise"],"requires":"distinct reviewer task and run, exact subject inputs and completed evidence"},
+    "delivery":{"create":"coordination.deliver","selection":"node_ids","decision":"coordination.decide","fields":["manifest_id","decision","note"],"decisions":["accept","return"],"return_scope":"node_ids from submitted manifest","download":"project export with repeated exact version parameters"},
+    "usage":"existing project-budget and project-usage records; reconcile original native run or job",
+    "storage":"core_meta; project plan and revision history in the active library"
   },
   "research_workflow":{
     "turn_input":"knowledge_citations on independent.send, rechecked under the project's active collection grant",

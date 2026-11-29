@@ -257,6 +257,13 @@ func (a *App) toolCommand(command map[string]any) (any, error) {
 			}
 			receipt = map[string]any{"invocation_id": cancelID, "state": "STOP_REQUESTED"}
 		default:
+			if strings.HasPrefix(kind, "coordination.") {
+				receipt, e = a.coordinationCommand(s, id, kind, p)
+				if e != nil {
+					return e
+				}
+				break
+			}
 			return errors.New("工具命令不支持")
 		}
 		data, _ := json.Marshal(receipt)
@@ -280,6 +287,9 @@ func (a *App) toolCommand(command map[string]any) (any, error) {
 	}
 	if fresh && job != nil {
 		a.launchToolJob(job)
+	}
+	if fresh && kind == "coordination.plan-request" {
+		a.sendCoordPlanner(id, str(p["project_id"]))
 	}
 	if fresh && kind == "tool.input" {
 		if err := a.sendTerminalInput(str(p["invocation_id"]), id, str(p["text"])); err != nil {

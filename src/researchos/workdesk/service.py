@@ -330,6 +330,9 @@ class Service(TaskDraftCommands, TaskExecutionCommands):
                     command_scope, command_finish = text_pair
                 with (self.profiles.transaction(db) if text_pair is not None or kind==pdca_start else nullcontext()), command_scope(self, db, kind, payload):
                     routed,effective,control=self.work_runtime.route(db,payload) if kind=='work-item.control' else (kind,payload,None)
+                    if '_coord_dispatch' in effective:
+                        from .project_dispatch import checked as checked_project_dispatch
+                        effective = checked_project_dispatch(self,db,routed,effective,command_id)
                     workspace_configuration = (kind=='work-item.control' and routed=='native.control' and
                         (control.get('action')=='native-extensions' and effective.get('operation')=='plugins.workspace'
                          or control.get('action')=='native-extension-activation' and effective.get('operation') in {'plugins.enable','plugins.disable'}))
@@ -339,6 +342,9 @@ class Service(TaskDraftCommands, TaskExecutionCommands):
                     effective,work_ref=self.dispatch.before(db,effective)
                     effective,resource_ref=self.resources.before(db,routed,effective)
                     receipt=handlers[routed](db,effective)
+                    if '_coord_dispatch' in payload:
+                        from .project_dispatch import bind
+                        bind(self,db,payload['_coord_dispatch'],receipt)
                     from copy import deepcopy
                     text_self_contained = (kind == text_driver_change or kind == 'work-item.rework-apply' and
                         isinstance(receipt.get('registration'),dict) and receipt['registration'].get('id','').startswith('work_coordinator_handoff_text_rework_registration_v1:'))

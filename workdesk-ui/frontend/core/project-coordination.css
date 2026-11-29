@@ -1,0 +1,17 @@
+@scope ([data-ui-module="projects"]) {
+  :scope#project-coordination-dialog {width:min(54rem,calc(100vw - 1.5rem));max-height:91vh;}
+  .coord-panel {display:grid;gap:.85rem;}
+  .coord-panel .coord-summary,.coord-panel .coord-node-edit {background:var(--wk-bg);padding:1rem;border:1px solid var(--wk-line);border-radius:8px;}
+  .coord-tabs,.coord-actions,.coord-line {display:flex;align-items:center;gap:.5rem;flex-wrap:wrap;}
+  .coord-line {justify-content:space-between;}
+  .coord-tabs {border-bottom:1px solid var(--wk-line);padding-bottom:.65rem;}
+  .coord-tabs button[aria-pressed="true"] {font-weight:650;border-color:var(--wk-action);}
+  .coord-panel fieldset {display:grid;gap:.65rem;}
+  .coord-panel legend {font-weight:650;line-height:2;}
+  .coord-panel .coord-check {display:flex;flex-direction:row;align-items:center;gap:.5rem;overflow-wrap:anywhere;}
+  .coord-panel .coord-cols {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(15rem,100%),1fr));gap:.6rem;}
+  .coord-panel details>summary {padding-block:.35rem;}
+  .coord-panel h4,.coord-panel h3 {margin:0;}
+  .coord-panel article {overflow-wrap:anywhere;}
+  .coord-panel .coord-actions {margin-top:.4rem;}
+}

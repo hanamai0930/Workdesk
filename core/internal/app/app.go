@@ -190,6 +190,9 @@ func (a *App) tick() {
 			if err := a.tickToolSchedules(); err != nil {
 				fmt.Fprintln(a.Log, "tool schedule:", err)
 			}
+			if err := a.tickCoordination(); err != nil {
+				fmt.Fprintln(a.Log, "project coordination:", err)
+			}
 			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 			var result any
 			err := a.Legacy.Call(ctx, "legacy.tick", map[string]any{}, &result)

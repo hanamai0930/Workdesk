@@ -16,8 +16,10 @@ def definition(value, *, allow_section_length=False):
     outputs = value.get('outputs', [])
     checks = value.get('checks', [])
     gate = value.get('dependency_gate', 'result')
-    if not isinstance(outputs, list) or len(outputs) > 20:
-        raise ValueError('产物须为最多20项准确文件路径。')
+    if not isinstance(outputs, list):
+        raise ValueError('单元产物须逐项列出准确文件路径。')
+    if len(outputs) > 20:
+        raise ValueError(f"单元 {value.get('key','')} 申报了 {len(outputs)} 项产物，每单元最多 20 项。请按交付物拆分单元，或修订本单元的文件清单。")
     outputs = [workspace.relative(n) for n in outputs]
     if len({n.casefold() for n in outputs}) != len(outputs):
         raise ValueError('产物文件路径重复。')

@@ -17,6 +17,12 @@ func (a *App) sceneMemberInput(project, root string, q url.Values) (any, error) 
 		(version.Kind != "job" && version.Kind != "result" && version.Kind != "reply") {
 		return nil, errors.New("请选择原任务回合、场景快照和成果版本")
 	}
+	return a.frozenMemberInput(project, root, task, attempt, snapshot, version, "independent", "scene-member-input/1")
+}
+
+// The public stage-5 route only resolves independent turns. Coordination
+// also verifies the cooperative item's membership before calling this reader.
+func (a *App) frozenMemberInput(project, root, task, attempt, snapshot string, version projectVersion, mode, schema string) (map[string]any, error) {
 	rows, err := a.query(`SELECT json_extract(t.spec,'$.scene_snapshot.prompt') AS prompt,
 		json_extract(t.spec,'$.scene_snapshot.output') AS output,
 		json_extract(t.spec,'$.scene_snapshot.scene') AS scene,
@@ -32,12 +38,12 @@ func (a *App) sceneMemberInput(project, root string, q url.Values) (any, error) 
 			FROM json_each(t.spec,'$.scene_snapshot.mcp') m) AS tools
 		FROM tasks t JOIN attempts n ON n.task_id=t.id
 		JOIN collaboration c ON c.kind='scene_load' AND c.id='scene-load:'||n.id
-		WHERE t.project_id=? AND t.id=? AND n.id=? AND json_extract(t.spec,'$.work_mode')='independent'
+		WHERE t.project_id=? AND t.id=? AND n.id=? AND json_extract(t.spec,'$.work_mode')=?
 		AND json_extract(c.data,'$.task_id')=t.id AND json_extract(c.data,'$.attempt_id')=n.id
 		AND json_extract(c.data,'$.preset.snapshot_hash')=?
 		AND json_extract(t.spec,'$.scene_snapshot.snapshot_hash')=json_extract(c.data,'$.preset.snapshot_hash')
 		AND json_extract(t.spec,'$.scene_snapshot.id')=json_extract(c.data,'$.preset.id')
-		AND json_extract(t.spec,'$.scene_snapshot.revision')=json_extract(c.data,'$.preset.revision')`, project, task, attempt, snapshot)
+		AND json_extract(t.spec,'$.scene_snapshot.revision')=json_extract(c.data,'$.preset.revision')`, project, task, attempt, mode, snapshot)
 	if err != nil {
 		return nil, err
 	}
@@ -66,6 +72,6 @@ func (a *App) sceneMemberInput(project, root string, q url.Values) (any, error) 
 	}
 	artifact := map[string]any{"version": version, "name": filepath.Base(str(item["name"])), "bytes": item["bytes"],
 		"export": "/api/v2/projects/" + project + "/export?" + url.Values{"version": {string(encoded)}}.Encode()}
-	return map[string]any{"schema": "scene-member-input/1", "project_id": project, "task_id": task, "attempt_id": attempt,
+	return map[string]any{"schema": schema, "project_id": project, "task_id": task, "attempt_id": attempt,
 		"method": method, "artifact": artifact, "bytes_verified": true, "execution_authority": "none"}, nil
 }

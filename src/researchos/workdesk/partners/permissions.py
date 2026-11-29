@@ -36,6 +36,8 @@ def resolve(partner, value='workspace'):
     if row is None:
         raise ValueError('未知官方工作端。')
     mode = next((mode for mode in row['modes'] if mode['id'] == value), None)
+    if value == 'coordination_readonly':
+        mode = row.get('coordination_readonly')
     if mode is None:
         raise ValueError('请选择该工作端支持的审批方式。')
     if mode.get('supported') is not True:
@@ -82,7 +84,11 @@ def validate_codex_receipt(receipt, permission):
         if key in receipt and receipt[key] != expected[key]:
             raise ValueError('Codex 官方生效审批设置与本次选择不符；未发送模型请求。')
     sandbox = receipt.get('sandbox')
+    if permission.get('value') == 'coordination_readonly':
+        if (receipt.get('approvalPolicy') != 'never' or not isinstance(sandbox, dict)
+                or sandbox.get('type') != 'readOnly' or sandbox.get('networkAccess') is not False):
+            raise ValueError('官方工作端未确认只读文件权限与禁止提权，未启动并行任务。')
     if isinstance(sandbox, dict):
-        native = {'workspace-write':'workspaceWrite','danger-full-access':'dangerFullAccess'}[expected['sandbox']]
+        native = {'workspace-write':'workspaceWrite','danger-full-access':'dangerFullAccess','read-only':'readOnly'}[expected['sandbox']]
         if sandbox.get('type') != native:
             raise ValueError('Codex 官方生效文件权限与本次选择不符；未发送模型请求。')

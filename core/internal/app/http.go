@@ -112,6 +112,15 @@ func (a *App) api(w http.ResponseWriter, r *http.Request, path string) {
 	}
 	if path == "/api/v1/command" && r.Method == "POST" {
 		kind := str(body["kind"])
+		if strings.HasPrefix(kind, "coordination.") {
+			result, e := a.toolCommand(body)
+			if e != nil {
+				failed(w, e)
+			} else {
+				response(w, 200, result)
+			}
+			return
+		}
 		if partnerKind(kind) {
 			result, e := a.partnerCommand(body)
 			if e != nil {
@@ -182,6 +191,10 @@ func readBody(w http.ResponseWriter, r *http.Request) ([]byte, error) {
 }
 func (a *App) v2(w http.ResponseWriter, r *http.Request, path string) (any, error) {
 	q := r.URL.Query()
+	if strings.HasPrefix(path, "/api/v2/projects/") && strings.HasSuffix(path, "/coordination") {
+		project := strings.TrimSuffix(strings.TrimPrefix(path, "/api/v2/projects/"), "/coordination")
+		return a.coordinationView(project, q.Get("revision"))
+	}
 	if path == "/api/v2/document-requests" {
 		rows, e := a.documentRequests(q.Get("task_id"), "")
 		return map[string]any{"requests": rows}, e

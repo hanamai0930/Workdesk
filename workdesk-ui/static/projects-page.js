@@ -83,6 +83,7 @@
       <p class="sp-note">${h(p.root)} · ${p.work_items} 个任务 · ${p.project_conversations} 条项目对话 · ${p.records} 条执行记录 · ${p.drafts} 个草稿 · ${p.goals} 个目标</p>
       <a class="project-primary-link" href="#work-items/project/${h(p.id)}">进入项目任务与对话</a>
       ${document.documentElement.dataset.workdeskChannel?`<div class="sp-actions">
+        <a href="#projects/coordination/${encodeURIComponent(p.id)}" data-coord-project="${h(p.id)}">统筹此项目</a>
         ${S.button('电脑与开发工具',`data-project="computer-tools" data-id="${h(p.id)}"`)}
         ${S.button('文档工具',`data-project="document-tools" data-id="${h(p.id)}"`)}
         ${S.button('工具预约',`data-project="tool-schedules" data-id="${h(p.id)}"`)}
@@ -139,5 +140,16 @@
     if(['pin','remove','commit'].includes(a)){await S.refreshChrome();await load();}v.error='';
   }catch(e){v.error=e.message;draw();}finally{v.busy=false;}});
   document.addEventListener('submit',async e=>{const f=e.target;if(!active()||!(f.id==='projects-add'||f.dataset.projectEdit))return;e.preventDefault();if(v.busy)return;v.busy=true;try{const data=new FormData(f);if(f.id==='projects-add'){await S.command('project.create',{root:v.folder,name:data.get('name'),scene:data.get('scene')||null});v.folder='';v.name='';}else{const p=v.data.projects.find(p=>p.id===f.dataset.projectEdit);updateEdit(f);if(!changed(p))return;await S.command('work.project-record',{project_id:p.id,revision:p.revision,title:data.get('title'),scene:data.get('scene')||null});delete v.edits[p.id];}v.error='';await S.refreshChrome();await load();}catch(e){v.error=e.message;draw();}finally{v.busy=false;}});
-  WorkdeskModules.onLeave('projects',()=>++v.seq);window.WorkdeskProjectsPage={render:load};
+  async function render(){
+    await load();
+    const prefix='#projects/coordination/',current=location.hash;
+    const p=v.data?.projects.find(p=>current===prefix+encodeURIComponent(p.id));
+    const dialog=document.getElementById('project-coordination-dialog');
+    if(dialog?.open&&dialog.dataset.route!==current)dialog.close();
+    if(p&&document.documentElement.dataset.workdeskChannel&&!document.getElementById('project-coordination-dialog')){
+      window.dispatchEvent(new CustomEvent('workdesk-project-coordination',{detail:{project_id:p.id,name:p.name}}));
+      const opened=document.getElementById('project-coordination-dialog');if(opened)opened.dataset.route=current;
+    }
+  }
+  WorkdeskModules.onLeave('projects',()=>++v.seq);window.WorkdeskProjectsPage={render};
 })();

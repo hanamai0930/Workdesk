@@ -461,6 +461,9 @@ class WorkFlows:
                 try:
                     with self.s.store.write() as db:
                         current = self.current(db, row['item_id'])
+                        from .project_dispatch import holds
+                        if holds(db, row['item_id']):
+                            continue
                         if self.reference(current) != self.reference(row) or current['state'] != row['state']:
                             continue
                         if row['state'] == 'SCHEDULED' and time.time() < row['start_at']:

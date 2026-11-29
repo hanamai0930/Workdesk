@@ -83,7 +83,10 @@ func (a *App) projectMaterials(w http.ResponseWriter, r *http.Request, path stri
 			}
 		}
 		limit := bounded(q.Get("limit"), 30, 100)
-		rows, err := a.query(projectMaterialRows+" ORDER BY at DESC,kind,source,entry LIMIT ? OFFSET ?", append(params, limit+1, offset)...)
+		rows, err := a.query(`SELECT v.*, json_extract(c.data,'$.preset.snapshot_hash') AS snapshot_hash
+			FROM (`+projectMaterialRows+`) v LEFT JOIN collaboration c ON c.kind='scene_load' AND c.id='scene-load:'||v.attempt_id
+			AND json_extract(c.data,'$.task_id')=v.task_id AND json_extract(c.data,'$.attempt_id')=v.attempt_id
+			ORDER BY v.at DESC,v.kind,v.source,v.entry LIMIT ? OFFSET ?`, append(params, limit+1, offset)...)
 		if err != nil {
 			return nil, err
 		}
@@ -107,12 +110,15 @@ func (a *App) projectMaterials(w http.ResponseWriter, r *http.Request, path stri
 		}
 		return map[string]any{"project_id": project, "materials": rows, "has_more": more, "cursor": strconv.Itoa(offset + len(rows))}, nil
 	case "export":
-		return nil, a.exportProjectMaterials(w, q["version"], project, str(p[0]["root"]))
+		return nil, a.exportProjectMaterials(w, q["version"], project, str(p[0]["root"]), q.Get("encoding"))
 	}
 	return nil, errors.New("项目资料入口无效")
 }
 
-func (a *App) exportProjectMaterials(w http.ResponseWriter, refs []string, project, projectRoot string) error {
+func (a *App) exportProjectMaterials(w http.ResponseWriter, refs []string, project, projectRoot, encoding string) error {
+	if encoding != "" && encoding != "base64" {
+		return errors.New("未知导出编码")
+	}
 	if len(refs) == 0 || len(refs) > 32 {
 		return errors.New("每次请选择 1 至 32 个明确版本")
 	}
@@ -127,6 +133,12 @@ func (a *App) exportProjectMaterials(w http.ResponseWriter, refs []string, proje
 	var buffer bytes.Buffer
 	if _, err := a.projectPackage(project, projectRoot, versions, &buffer); err != nil {
 		return err
+	}
+	if encoding == "base64" {
+		// A browser fetching a download response may receive an empty body.
+		// JSON uses the same checked ZIP and leaves the download to the UI.
+		response(w, http.StatusOK, map[string]any{"mime": "application/zip", "bytes": buffer.Len(), "data": buffer.Bytes()})
+		return nil
 	}
 	w.Header().Set("Content-Disposition", `attachment; filename="workdesk-project-files.zip"`)
 	w.Header().Set("Content-Type", "application/zip")

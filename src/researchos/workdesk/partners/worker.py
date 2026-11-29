@@ -514,11 +514,20 @@ class PartnerWorker:
             params['config'] = {'mcp_servers.'+name:({'url':cfg['url']} if cfg['transport']=='http' else {k:cfg[k] for k in ('command','args','cwd')})
                                 for name,cfg in servers.items()}
         permission = self.permission or checked_permission(self.config)
+        parallel_reader = permission['value'] == 'coordination_readonly'
+        if parallel_reader:
+            if servers or self.config.get('resume'):
+                raise NativeRejected('并行读取任务需要新会话且不装载外部工具。')
+            params['config'] = {'features.apps':False,'features.plugins':False,'features.hooks':False,'web_search':'disabled'}
         params.update(permission["native"]["thread"])
         if self.config.get("resume"):
             params["threadId"] = self.session_id
         result = self.rpc.request("thread/resume" if self.config.get("resume") else "thread/start", params)
         validate_codex_receipt(result, permission)
+        if parallel_reader:
+            inventory = self.rpc.request('mcpServerStatus/list', {'detail':'full'})
+            if inventory.get('data') != [] or inventory.get('nextCursor'):
+                raise NativeRejected('当前工作端仍有外部工具或目录未核全，未启动并行成员。')
         if self.config.get("resume") and result["thread"]["id"] != self.session_id:
             raise NativeRejected("Codex 恢复回执与原线程不同；未发送消息")
         self.emit(type="event", kind="native_permission_applied", resolved_permission=permission, source="OFFICIAL_THREAD_CONFIGURATION_RECEIPT")
