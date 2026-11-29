@@ -68,7 +68,7 @@ def send(service, db, payload, *, cooperative=None):
                          'connection_revision':binding['revision']}
             else:
                 from .partner_connections import check_frozen
-                check_frozen(db, previous)
+                check_frozen(db, previous,service.locations)
                 partner_resume=partner_task.resume_reference(task,prior,access=payload.get('access'))
         if prior and not partner and not service.independent.describe(task['spec']['provider'])['native_resume']:
             raise ValueError('此工作端的原生会话恢复尚未接通，请新建独立Work；不会悄悄丢弃历史。')
@@ -83,6 +83,8 @@ def send(service, db, payload, *, cooperative=None):
                 raise ValueError('所选模型不支持当前会话的权限设置。')
             spec.update(provider=binding['provider'],partner_connection=dict(binding),independent_service=partner_task.descriptor(binding))
             spec.pop('execution_resource',None)
+        if partner:
+            spec['partner_connection']=dict(binding)
         spec['execution_connection']=payload['_connection_binding']
         for key in ('model','effort','tier'):
             if key in payload:spec[key]=payload[key]

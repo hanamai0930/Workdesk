@@ -25,7 +25,20 @@ class ExecutionResources:
     def handlers(self):
         return {'resource.member-save':self.member_save,'resource.quota-save':self.quota_save,
                 'resource.connection-save':self.connection_save,'resource.connection-register':self.connection_register,
-                'resource.planning-preview':self.planning_preview}
+                'resource.partner-defaults':self.partner_defaults,'resource.planning-preview':self.planning_preview}
+
+    def partner_defaults(self,db,p):
+        from .partner_connections import selected
+        if not p.get('connection_revision'):
+            raise ValueError('请选择当前版本的工作连接。')
+        connection=selected(db,p.get('connection_id'),p['connection_revision'],self.s.locations)
+        entry=next((model for model in connection['turn_models'] if model['id']==p.get('model')),None)
+        effort=p.get('effort') or 'default'
+        if not entry or (effort!='default' and effort not in entry['efforts']):
+            raise ValueError('型号或思考强度不在当前连接目录中，请刷新。')
+        return self.s.collaboration.put(db,'partner_model_defaults',{
+            'id':'model-defaults:'+connection['id'],'connection_id':connection['id'],
+            'revision':connection['revision'],'model':entry['id'],'effort':effort})
 
     def planning_preview(self,db,payload):
         from .resource_planning import preview
@@ -124,7 +137,7 @@ class ExecutionResources:
             c['parallel_routing']='EXPLICIT_OFFICIAL_CONNECTION'
             c['supported_routes']=['official_independent']
         from .partner_connections import projection
-        result.extend(projection(db)['connections'])
+        result.extend(projection(db,self.s.locations)['connections'])
         return result
 
     def catalog(self,db=None,profiles=None,*,pdca_members=True):
@@ -158,7 +171,7 @@ class ExecutionResources:
                     'runtime_present':p['runtime_present'],'resume':p['resume'],'interrupt':p['interrupt'],
                     'access_modes':access_catalog(p['id']),'model_catalog':p['model_catalog']} for p in profiles]
         from .partner_connections import projection
-        view=projection(db)
+        view=projection(db,self.s.locations)
         for partner in view['partners']:
             if any(endpoint['id']==partner['id'] for endpoint in endpoints):
                 continue
@@ -201,9 +214,9 @@ class ExecutionResources:
         provider, model = ref['provider'], ref['model']
         from .partner_connections import selected
         if any(c['id'] == ref['connection_id'] and c.get('kind') == 'partner_connection' for c in self.connections(db, self.s.profiles.list(db))):
-            connection = selected(db, ref['connection_id'], ref['connection_revision'])
+            connection = selected(db, ref['connection_id'], ref['connection_revision'],self.s.locations)
             if (connection['provider'] != provider or connection['model'] != model
-                    or ref['effort'] != 'default' or ref['tier'] != 'standard'):
+                    or ref['effort'] != connection.get('effort','default') or ref['tier'] != 'standard'):
                 raise ValueError('合作模型与准确伙伴连接不符，请重新选择。')
             return self.selection(db, 'partner-member:' + connection['id'])['reference']
         profile = self.s.profiles.validate(provider, model, ref['effort'], ref['tier'])
@@ -451,28 +464,33 @@ class ExecutionResources:
         if kind=='independent.send':
             if p.get('task_id'):
                 c=self.task_connection(self.s.store.task(p['task_id'],db),db)
+                if c.get('kind')=='partner_connection':
+                    from .partner_connections import check_frozen
+                    c=check_frozen(db,c,self.s.locations)
                 if 'connection_id' in p or 'connection_revision' in p:
                     ref=(p.pop('connection_id',None),str(p.pop('connection_revision',None)))
                     if ref!=(c['id'],str(c.get('revision'))) or c.get('kind')!='partner_connection':
                         raise ValueError('此对话已固定工作端和账号，只能切换当前连接的模型型号。')
-                if c.get('kind')=='partner_connection' and p.get('model',c['model'])!=c['model']:
-                    from .partner_connections import check_frozen
-                    refreshed=check_frozen(db,c)
-                    if p['model'] not in {m['id'] for m in refreshed['turn_models']}:
-                        raise ValueError('所选型号不在当前工作端与账号的模型目录中。')
-                    c={**refreshed,'saved_model':c.get('saved_model',c['model']),'model':p['model']}
             elif p.get('connection_id'):
                 from .partner_connections import selected
                 if not p.get('connection_revision'):raise ValueError('请选择当前版本的工作连接。')
-                c=selected(db,p.pop('connection_id'),p.pop('connection_revision'))
+                c=selected(db,p.pop('connection_id'),p.pop('connection_revision'),self.s.locations)
             else:
                 c=selection['connection'] if selection else self.default_connection(db,p.get('provider','codex'))
                 if not c.get('available'):raise ValueError('没有可用的工作连接，请在账号与模型中配置。')
             self.check_connection(c,db)
             if c.get('kind') == 'partner_connection':
-                if p.get('provider', c['provider']) != c['provider'] or p.get('model', c['model']) != c['model']:
-                    raise ValueError('当前工作模型与所选伙伴连接不符。')
-                p.update(provider=c['provider'],model=c['model'],effort='default',tier='standard',_connection_binding=c)
+                if p.get('provider',c['provider'])!=c['provider']:raise ValueError('工作端与所选连接不符。')
+                model=p.get('model') or c['model']
+                entry=next((m for m in c['turn_models'] if m['id']==model),None)
+                if model!=c['model'] and not entry:raise ValueError('所选型号不在当前工作端与账号的模型目录中。')
+                effort=p.get('effort') or (c.get('effort') if model==c['model'] else (entry or {}).get('default_effort')) or 'default'
+                if effort!='default' and effort not in (entry or {}).get('efforts',[]):
+                    raise ValueError('当前型号未提供所选思考强度，请重新选择。')
+                if model!=c['model']:
+                    c={**c,'saved_model':c.get('saved_model',c['model']),'model':model}
+                c={**c,'effort':effort}
+                p.update(provider=c['provider'],model=model,effort=effort,tier='standard',_connection_binding=c)
                 return p,selection
             p['_connection_binding']={k:c[k] for k in ('id','provider','credential_reference')}
             # Retain the reference when a later global default points elsewhere.
@@ -523,7 +541,7 @@ class ExecutionResources:
     def check_connection(self,c,db):
         if c.get('kind') == 'partner_connection':
             from .partner_connections import check_frozen
-            return self.context(check_frozen(db, c)).validate()
+            return self.context(check_frozen(db, c,self.s.locations)).validate()
         metadata=next((v for v in self.rows(db,'connection') if v['id']==c['id']),{})
         if not metadata.get('enabled',True):raise ValueError('原工作连接已停用，未启动执行。')
         return self.context(c).validate()

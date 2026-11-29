@@ -66,7 +66,7 @@ def descriptor(binding):
 
 def model_selection(binding):
     return {'source': 'FROZEN_PARTNER_CONNECTION', 'provider': binding['provider'],
-            'model': binding.get('model', ''), 'connection_id': binding['id'],
+            'model': binding.get('model', ''), 'effort': binding.get('effort','default'), 'connection_id': binding['id'],
             'connection_revision': binding['revision'], 'route': binding.get('route'),
             'api_provider': binding.get('api_provider'), 'account_id': binding.get('account_id'),
             'secret_version': binding.get('secret_version'), 'release_id': binding.get('release_id')}
@@ -171,7 +171,8 @@ def normalize(run, task, attempt, *, stop_requested=False):
             'owned_job': {'active_processes': 0, 'source': 'CORE_OWNED_PARTNER_EXIT'} if exited or state == 'FAILED_NO_SEND' else None,
             'remote_model_state': remote, 'native_remote_state':run.get('remote_state'),
             'connection_snapshot': deepcopy(run.get('connection_snapshot')),
-            'native_result': deepcopy(result), 'actual_model': result.get('model') or run.get('resolved_model'),
+            'native_result': deepcopy(result), 'actual_model': run.get('reported_model'),
+            'requested_model': binding.get('model'), 'selected_model': run.get('resolved_model'),
             'errors': [{'message': run['error']}] if run.get('error') else [],
             'usage_source': 'CORE_PARTNER_REQUEST_RECEIPTS', 'usage_mirrored': False,
             'stop_requested': stopped, 'ended_at': time.time(), 'specification_sha256':task['spec_hash']}

@@ -186,8 +186,26 @@ window.WorkdeskFeatures = function(B) {
   }
   async function runtimeDetail(){return v.detail||await call('task?id='+encodeURIComponent(v.dialogue?.pending||chat()?.pending));}
   function selectedNames(){return [...new Set([...v.files.split(/\r?\n/).filter(Boolean),...v.attachments.map(a=>a.file)])];}
+  const resumeDrafts=new Map();
+  const resumeKey=(task,attempt)=>'workdesk.turn-files:'+task+':'+attempt;
+  function resumeFiles(task,attempt){
+    const key=resumeKey(task,attempt);
+    if(!resumeDrafts.has(key)){
+      let files=[];
+      try{files=JSON.parse(sessionStorage.getItem(key)||'[]').filter(f=>typeof f.file==='string'&&/^[a-f0-9]{64}$/i.test(f.sha256));}catch{}
+      resumeDrafts.set(key,files);
+    }
+    return resumeDrafts.get(key);
+  }
+  function saveResumeFiles(task,attempt,files){
+    const key=resumeKey(task,attempt);
+    resumeDrafts.set(key,files);
+    try{if(files.length)sessionStorage.setItem(key,JSON.stringify(files));else sessionStorage.removeItem(key);}catch{}
+  }
   function currentFiles(session){
-    if(!session||session!==fileSession||session.origin!==location.hash||session.generation!==v.generation||session.project!==v.project)return false;
+    if(!session||session!==fileSession||session.origin!==location.hash||session.generation!==v.generation)return false;
+    if(session.attempt)return v.detail?.task?.id===session.task&&v.detail?.attempts.at(-1)?.id===session.attempt;
+    if(session.project!==v.project)return false;
     return session.inline ? v.mode==='work'&&!v.detail&&!v.dialogue : $('#wb-dialog').open&&!!$('#wb-selected-files');
   }
   function legacyScratch(project){
@@ -239,15 +257,19 @@ window.WorkdeskFeatures = function(B) {
     const upload=fileUploads.catch(()=>{}).then(async()=>{
       if(!currentFiles(session))return;
       for(const file of batch)if(file.size>8*1024*1024)throw Error('单个文件不能超过8MB：'+file.name);
-      await ensureMaterialProject(session);
+      if(!session.attempt)await ensureMaterialProject(session);
       for(const file of batch){
         if(!currentFiles(session))return;
         const raw=await new Promise((resolve,reject)=>{const r=new FileReader();r.onload=()=>resolve(String(r.result).split(',')[1]);r.onerror=reject;r.readAsDataURL(file);});
         if(!currentFiles(session))return;
         const result=await command('work.upload',{project_id:session.project,name:file.name,data:raw});
-        if(currentFiles(session)){session.files.set(result.file,false);fileList();}
+        if(session.attempt){
+          if(!result.file||!/^[a-f0-9]{64}$/i.test(result.sha256))throw Error('附件缺少准确版本。');
+          const files=resumeFiles(session.task,session.attempt).filter(f=>f.file!==result.file);
+          saveResumeFiles(session.task,session.attempt,[...files,{file:result.file,sha256:result.sha256}]);
+        }else if(currentFiles(session)){session.files.set(result.file,false);fileList();}
       }
-      if(session.inline&&currentFiles(session))await applySelection(session);
+      if(session.inline&&!session.attempt&&currentFiles(session))await applySelection(session);
     });
     fileUploads=upload;
     try{await upload;}catch(exc){if(currentFiles(session)){if(session.inline)v.fileError=exc.message;else B.error(exc);}}
@@ -258,8 +280,13 @@ window.WorkdeskFeatures = function(B) {
     }
   }
   function composerUpload(files){
-    if(!files?.length||!$('#wb-inline-files')||v.busy||v.workLoading||v.preparingFiles||v.pending)return;
-    fileSession={inline:true,origin:location.hash,generation:v.generation,project:v.project,pending:0,files:new Map(selectedNames().map(name=>[name,false]))};
+    if(!files?.length||v.busy||v.workLoading||v.preparingFiles||v.pending)return;
+    const task=v.detail?.task,attempt=v.detail?.attempts.at(-1);
+    if(task){
+      if(v.mode!=='work'||v.type!=='independent'||task.spec?.runtime_mode!=='official'||!attempt||activeStates.has(attempt.state))return;
+      fileSession={inline:true,origin:location.hash,generation:v.generation,project:task.project_id,task:task.id,attempt:attempt.id,pending:0};
+    }else if(!$('#wb-inline-files'))return;
+    else fileSession={inline:true,origin:location.hash,generation:v.generation,project:v.project,pending:0,files:new Map(selectedNames().map(name=>[name,false]))};
     v.preparingFiles=true;v.fileError='';draw();void uploadFiles(files);
   }
   async function applySelection(session){
@@ -580,5 +607,5 @@ window.WorkdeskFeatures = function(B) {
   document.addEventListener('drop',e=>{if(e.target.closest('#wb-dialog')&&$('#wb-upload-files')){e.preventDefault();uploadFiles(e.dataTransfer.files).catch(B.error);}});
   window.addEventListener('hashchange',()=>{if(side&&side.scope!==sideScope())closeSide();});
   window.addEventListener('pagehide',()=>{const item=captured();if(item)setLocal(localKey(item.key),item.value);});
-  return {recoverDraftFiles,chatPresentation:chatModule.presentation,chatSelection:chatModule.selection,chatFiles:chatModule.upload,refresh,beforeRender,suspendChatDrafts,suspendWorkDrafts,restore,autosave,special,applyDraft,chatPage,submitChat,pollChat,leave,act,submit,isSideAction,submitSide,sideConversation,searchResults,saveChat,runtimeControls};
+  return {composerUpload,resumeFiles,saveResumeFiles,recoverDraftFiles,chatPresentation:chatModule.presentation,chatSelection:chatModule.selection,chatFiles:chatModule.upload,refresh,beforeRender,suspendChatDrafts,suspendWorkDrafts,restore,autosave,special,applyDraft,chatPage,submitChat,pollChat,leave,act,submit,isSideAction,submitSide,sideConversation,searchResults,saveChat,runtimeControls};
 };

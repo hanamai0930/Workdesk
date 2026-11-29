@@ -24,6 +24,8 @@ class FileInspector:
         value={**record,'file':name,'project_id':project,'no_dispatch':True,'processing':'SELECTED_OFFICIAL_RUNTIME','comprehension':'NOT_ATTESTED'}
         if suffix=='.pdf' and raw.startswith(b'%PDF-'):
             value.update(kind='pdf',mime='application/pdf',data=base64.b64encode(raw).decode())
+        elif suffix=='.docx' and raw.startswith(b'PK'):
+            value.update(kind='docx',data=base64.b64encode(raw).decode())
         elif suffix in {'.png','.jpg','.jpeg','.gif','.webp'}:
             preview=self.s.ui_features.preview(project,name);value.update(kind='image' if preview.get('image') else 'binary',image=preview.get('image'))
         else:

@@ -31,9 +31,16 @@ export function apply(ctx) {
                    verification:'OFFICIAL_DSH_PROFILE_UNCONFIRMED'});
           return;
         }
-        const models = (await ctx.llm.listModels('deepseek-account')).map(model => ({
-          id:model.id, name:model.name, provider:model.provider,
-          ...(model.description ? {description:model.description} : {}),
+        const advertised = await ctx.llm.listModels('deepseek-account');
+        const models = await Promise.all(advertised.map(async model => {
+          const item = {id:model.id, name:model.name, provider:model.provider};
+          const resolved = await ctx.llm.resolveModelInfo('deepseek-account', model.id).catch(() => null);
+          const reasoning = resolved?.reasoning;
+          if (reasoning) {
+            item.efforts = reasoning.efforts.map(e => e.id);
+            item.default_effort = reasoning.defaultEffort;
+          }
+          return item;
         }));
         if (models.length === 0) {
           publish({state:'ACCOUNT_CATALOG_EMPTY', authenticated:true, models:[], selection:null,

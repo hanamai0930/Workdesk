@@ -1,4 +1,10 @@
 @scope ([data-ui-module="workbench"]) {
+  .wd-turn-activity {margin:8px 0 12px;min-width:0;font-size:13px;color:var(--wk-muted)}
+  .wd-turn-activity summary {cursor:pointer;padding:5px 0;font-weight:550;color:var(--wk-text)}
+  .wd-turn-activity small {color:var(--wk-muted);font-weight:400}
+  .wd-turn-activity ol {list-style:none;margin:4px 0;padding:0 12px;border-inline-start:2px solid var(--wk-line);max-height:42vh;overflow:auto;overscroll-behavior:contain}
+  .wd-turn-activity li {padding:4px 0;overflow-wrap:anywhere}
+  .wd-turn-activity li div {white-space:pre-wrap;color:var(--wk-text);line-height:1.65}
   .wd-computer-turn {margin:8px 0;padding:10px 14px;border-left:2px solid var(--wk-line);overflow-wrap:anywhere}
   .wd-computer-turn fieldset {border:0;padding:0;margin:0;min-width:0}
   .wd-computer-turn label {display:grid;gap:3px;margin:6px 0}

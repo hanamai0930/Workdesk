@@ -63,17 +63,23 @@
       if(v.formDraft?.workItem)payload.work_item=structuredClone(v.formDraft.workItem);
       if(v.formDraft?.resourceSelection)payload.resource_selection=structuredClone(v.formDraft.resourceSelection);
     }
+    const resume=kind==='independent.send'&&payload.task_id&&payload.attempt_id;
+    const turnFiles=resume?features.resumeFiles(payload.task_id,payload.attempt_id):[];
+    if(turnFiles.length)payload={...payload,turn_files:turnFiles};
     const id=crypto.randomUUID();v.pending={id,kind};
-    try{const r=await call('command',{id,kind,payload});v.pending=null;return r.receipt;}
+    try{
+      const r=await call('command',{id,kind,payload});v.pending=null;
+      if(turnFiles.length)features.saveResumeFiles(payload.task_id,payload.attempt_id,[]);
+      return r.receipt;
+    }
     catch(error){
       if(!error.unknown&&error.status>=400&&error.status<500){v.pending=null;throw error;}
       throw Error(error.message+' · 命令 '+id+'；请查操作回执，未自动重发。');
     }
   }
   function config(id){const p=profile(id);if(!p)throw Error('尚未读取工作端配置。');return {provider:id,model:p.model,effort:p.effort,tier:p.tier,execution:id+'_native'};}
-  function useWorkDefault(provider){
-    const connection=partnerConnections().connections.find(row=>row.partner_id===provider&&row.available);
-    Object.assign(v,{provider,connectionId:connection?.id||'',connectionRevision:connection?String(connection.revision):'',model:connection?.model||'',workEffort:'default',workTier:'standard',workAccess:defaultAccess(provider)});
+  function useWorkDefault(provider,connection=partnerConnections().connections.find(row=>row.partner_id===provider&&row.available)){
+    Object.assign(v,{provider,connectionId:connection?.id||'',connectionRevision:connection?String(connection.revision):'',model:connection?.model||'',workEffort:connection?.effort||'default',workTier:'standard',workAccess:defaultAccess(provider)});
   }
   const independent=window.WorkdeskIndependent({v,call,command,modal,b,h,profile,project,lines,scenes,names,
     startExisting:()=>features.act('existing-start'),rerender:id=>render(['task',id]),changed:()=>{draw();features.autosave();}});
@@ -223,7 +229,10 @@
         if(v.type==='independent'&&!v.input&&!v.files&&!v.attachments.length&&!v.formDraft.resourceSelection){
           const available=partnerConnections().connections.filter(row=>row.available);
           const preferred=window.WorkdeskSettingsPreferences?.get().workProvider;
-          if(newWork||!restored)useWorkDefault(available.find(row=>row.partner_id===preferred)?.partner_id||available[0]?.partner_id||'');
+          if(kind==='new'&&id){
+            const original=available.find(row=>row.id===id);
+            useWorkDefault(original?.partner_id||'',original||null);
+          }else if(kind==='new'||newWork||!restored)useWorkDefault(available.find(row=>row.partner_id===preferred)?.partner_id||available[0]?.partner_id||'');
 
         }
       }
@@ -320,7 +329,13 @@
     else if(kind==='work-tools'){
       const count=lines(v.files).length+v.attachments.length;
       const documents=partnerDocumentSkills(),noMcp=partnerMcpUnavailable(),capabilityHint=documents?'随本次工作读取文档':task()||v.dialogue?'查看工作已加载的能力':'随本次工作加载';
-      body=item('文件和文件夹'+(count?' · '+count:''),'files','file')+
+      const independentDraft=v.type==='independent'&&!v.detail&&!v.dialogue;
+      const materialItems=independentDraft
+        ? item('选择工作区或项目','composer-project','folder','data-wb-menu="project" aria-haspopup="dialog"')+
+          item('上传本机文件','composer-upload','file',v.preparingFiles?'disabled':'')+
+          item('科研来源','composer-sources','research')+'<div class="wk-menu-divider"></div>'
+        : item('文件和文件夹'+(count?' · '+count:''),'files','file');
+      body=materialItems+
         item((documents?'技能文档':'Skills')+'<small>'+capabilityHint+'</small>','work-capabilities','plug','data-kind="skill"')+
         item('MCP<small>'+(noMcp?'当前连接暂不支持本次加载 MCP':task()||v.dialogue?'查看已选 MCP':'随本次工作加载')+'</small>','work-capabilities','plug','data-kind="mcp"'+(noMcp?' disabled':''))+
         '<div class="wk-menu-divider"></div>'+
@@ -487,7 +502,7 @@
     return partnerConnections().partners.map(partner=>{
       const rows=partnerConnections().connections.filter(row=>row.partner_id===partner.id);
       const models=rows.filter(row=>row.available).map(row=>{
-        const model=row.model,ref={provider:partner.id,model,effort:'default',tier:'standard',connection_id:row.id,connection_revision:String(row.revision)};
+        const model=row.model,ref={provider:partner.id,model,effort:row.effort||'default',tier:'standard',connection_id:row.id,connection_revision:String(row.revision)};
         return {model,key:connectionModelKey(ref),label:row.choice_label,ref};
       });
       return {id:partner.id,label:partner.name,models,defaultModel:models[0],connected:models.length>0,reason:rows.find(row=>row.reason)?.reason};
@@ -664,6 +679,8 @@
     const discussion=mode!=='fixed';
     const label=discussion?'开始预讨论':planOnly?'生成方案':'确认并开始';
     form.ownerDocument.querySelector('button[form="wb-start-form"]').textContent=label;
+    const acceptance=form.querySelector('[data-fixed-acceptance]');
+    if(acceptance){acceptance.hidden=discussion;acceptance.querySelector('textarea').disabled=discussion;}
     form.closest('dialog').querySelector('[data-pdca-next-step]').textContent=discussion
       ?(planOnly?'先讨论并确认任务说明，再生成方案供查看。':'先讨论并确认任务说明。下方设置用于正式执行。')
       :(planOnly?'生成方案后可在合作聊天里查看，再决定何时开始执行。':'确认后开始准备和执行。');
@@ -711,7 +728,7 @@
     modal(context.plan_only?'确认生成合作方案':'确认开始合作',
       '<div class="wk-pdca-request"><p class="wb-goal">'+h(context.goal)+'</p><p class="wk-pdca-hint" data-pdca-next-step></p></div>'+
       '<form id="wb-start-form" class="wk-cooperation-form">'+projectField+cooperationFields(config)+
-      '<label class="wk-field"><span>验收条件</span><textarea class="wk-input" name="acceptance" rows="2" maxlength="16000" placeholder="需要交付什么，如何确认完成">'+h(v.formDraft.acceptance||'')+'</textarea></label>'+
+      '<label class="wk-field" data-fixed-acceptance><span>验收条件（可选）</span><textarea class="wk-input" name="acceptance" rows="2" maxlength="16000" placeholder="需要交付什么，如何确认完成">'+h(v.formDraft.acceptance||'')+'</textarea></label>'+
       (context.plan_only?'':cooperationAuthorization())+
       '<label class="wk-check wk-pdca-confirmation"><input type="checkbox" name="host_permission" required><span data-pdca-confirmation></span></label></form>',
       b('返回修改','close')+'<button class="wk-button primary" type="submit" form="wb-start-form" >确认并开始</button>');
@@ -760,7 +777,7 @@
   function fullSendContext(){
     return JSON.stringify({generation:v.generation,task:task()?.id,attempt:v.detail?.attempts.at(-1)?.id,
       provider:v.provider,model:v.model,connection_id:v.connectionId,connection_revision:v.connectionRevision,effort:v.workEffort,tier:v.workTier,access:v.workAccess,scene:v.scene,
-      input:v.input,project:v.project,files:v.files,attachments:v.attachments,formDraft:v.formDraft});
+      input:v.input,project:v.project,files:v.files,attachments:v.attachments,turnFiles:task()?features.resumeFiles(task().id,v.detail?.attempts.at(-1)?.id):[],formDraft:v.formDraft});
   }
   async function sendWork(confirmed=false){
     if(v.preparingFiles||v.fileError){toast(v.preparingFiles?'文件正在准备，请稍候。':'请先处理输入框旁的附件提示。');return;}
@@ -785,6 +802,8 @@
         modal('确认本次完全访问', '<p>工作端可以访问账号有权访问的文件、运行命令和使用网络。相关操作可能直接执行。</p>'+
           '<div class="wk-approval"><span>工作端</span><span>'+h(names[v.provider])+'</span></div>'+
           (selectedPartnerConnection()?'<div class="wk-approval"><span>连接</span><span>'+h(selectedPartnerConnection().name||selectedPartnerConnection().account_label)+'</span></div>':'')+
+          '<div class="wk-approval"><span>请求型号</span><span>'+h(v.model && v.model!=='official-default' ? v.model : '工作端默认')+'</span></div>'+
+          '<div class="wk-approval"><span>思考强度</span><span>'+h(({default:'工作端默认',none:'关闭',off:'关闭',minimal:'极低',low:'低',medium:'中',high:'高',xhigh:'很高',max:'极高',ultra:'最高'})[v.workEffort]||v.workEffort||'工作端默认')+'</span></div>'+
           '<div class="wk-approval"><span>工作位置</span><span>'+h(directory)+'</span></div>'+
           '<p class="wb-goal">'+h(v.input)+'</p>',b('返回修改','close')+b('确认并发送','confirm-full-send','',true));
         return;
@@ -813,6 +832,10 @@
     $('#wb-project-form [name=name]').focus();
   }
   async function act(action,el){
+    if(action==='composer-upload'||action==='composer-sources'){
+      const trigger=v.anchor;closeMenu();trigger?.focus();
+      $(action==='composer-upload'?'#wb-inline-files':'#main [data-wb-source-trigger]')?.click();return;
+    }
     if(action==='more-tool'){openWorkspaceTool(el?.dataset.tool);return;}
     if(action==='work-capabilities'){closeMenu();await capabilityDialog(el.dataset.kind);return;}
     if(action==='work-context'){contextDialog();return;}
@@ -883,12 +906,14 @@
     const el=e.target.closest('button,a');if(!el)return;
     if(el.matches('[data-wb-close-link]'))$('#wb-dialog').close();
     if(el.matches('#wb-overlays a'))closeMenu();
-    if(el.dataset.wbMenu){e.preventDefault();if(el.dataset.wbMenu==='project'&&!v.data)await load();openMenu(el.dataset.wbMenu,el);return;}
-    if(el.dataset.wbScene){if(!locked()){try{if(task())await configureDraft({work_scene:el.dataset.wbScene});else v.scene=el.dataset.wbScene;closeMenu();draw();}catch(exc){error(exc);}}return;}
+    if(el.dataset.wbMenu){e.preventDefault();if(el.dataset.wbMenu==='project'&&!v.data)await load();openMenu(el.dataset.wbMenu,el.dataset.wb==='composer-project'&&v.menu==='work-tools'?v.anchor:el);return;}
+    if(el.dataset.wbScene){if(!locked()){try{if(task())await configureDraft({work_scene:el.dataset.wbScene});else {v.scene=el.dataset.wbScene;features.autosave();}closeMenu();draw();requestAnimationFrame(()=>$('#main [data-wb-menu="scene"]')?.focus());}catch(exc){error(exc);}}return;}
     if(el.dataset.wbType){if(!locked()){v.type=el.dataset.wbType;draw();}return;}
     if(el.dataset.wbProject){if(v.detail||v.dialogue)return;
       if(v.project!==el.dataset.wbProject&&(v.files||v.attachments.length||v.preparingFiles)){toast('本条消息已关联材料。移除附件后可以切换工作区。');return;}
-      v.project=el.dataset.wbProject;const selected=project();if(scenes[selected?.scene])v.scene=selected.scene;closeMenu();draw();features.autosave();return;}
+      v.project=el.dataset.wbProject;const selected=project();if(scenes[selected?.scene])v.scene=selected.scene;
+      const fromComposer=v.anchor?.dataset.wbMenu==='work-tools';closeMenu();draw();features.autosave();
+      if(fromComposer)requestAnimationFrame(()=>$('#wb-work-form [data-wb-menu="work-tools"]')?.focus());return;}
     if(!el.dataset.wb)return;e.preventDefault();
     if(features.isSideAction(el.dataset.wb)){try{await features.act(el.dataset.wb,el);}catch(exc){error(exc);}return;}
     if(v.busy&&el.dataset.wb!=='close')return;
@@ -907,7 +932,7 @@
     if(features.chatSelection(el.id,el.value)){features.autosave();return;}
     if(el.id==='wb-connection'&&!v.detail&&partnerConnections()){
       const connection=partnerConnections().connections.find(row=>row.id===el.value&&row.partner_id===v.provider&&row.available);
-      if(connection){Object.assign(v,{connectionId:connection.id,connectionRevision:String(connection.revision),model:connection.model,workEffort:'default',workTier:'standard'});draw();features.autosave();}return;
+      if(connection){Object.assign(v,{connectionId:connection.id,connectionRevision:String(connection.revision),model:connection.model,workEffort:connection.effort||'default',workTier:'standard'});draw();features.autosave();}return;
     }
     if(el.id==='wb-work-effort'){v.workEffort=el.value;features.autosave();return;}
     if(el.id==='wb-model'&&v.detail?.task.spec.runtime_mode==='official'){v.model=el.value;v.workEffort='';draw();features.autosave();return;}
@@ -985,5 +1010,5 @@
       }else if(v.detail?.task.id===id||v.dialogue?.id===id){v.detail=null;v.dialogue=null;v.input='';v.formDraft={};}
     },
     suspendRecordDrafts:(kind,ids)=>kind==='chat'?features.suspendChatDrafts(ids):features.suspendWorkDrafts(ids),
-    redraw:draw,sideConversation:features.sideConversation,openWorkspaceTool};
+    resumeFiles:features.resumeFiles,removeResumeFile:(task,attempt,path)=>{features.saveResumeFiles(task,attempt,features.resumeFiles(task,attempt).filter(f=>f.file!==path));draw();},uploadComposerFiles:features.composerUpload,redraw:draw,sideConversation:features.sideConversation,openWorkspaceTool};
 })();

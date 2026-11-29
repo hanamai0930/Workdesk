@@ -513,7 +513,7 @@ func (a *App) partnersView(path string) (any, error) {
 		visibleReleases = append(visibleReleases, m)
 	}
 	if path == "/api/v2/components" {
-		return map[string]any{"components": visibleReleases, "scope": "managed-versioned-components"}, nil
+		return map[string]any{"components": visibleReleases, "partners": components.Catalog(), "scope": "managed-versioned-components"}, nil
 	}
 	accounts, e := a.partnerObjects("account")
 	if e != nil {
@@ -884,6 +884,19 @@ func (a *App) partnerCommandWithParent(command map[string]any, parent map[string
 				if model, selected := parent["turn_model"]; selected {
 					// This map is the run snapshot. The saved connection remains at its original revision.
 					connection["model"] = model
+				}
+				if effort, selected := parent["turn_effort"]; selected {
+					options, _ := connection["options"].(map[string]any)
+					updated := map[string]any{}
+					for k, v := range options {
+						updated[k] = v
+					}
+					if effort == "default" {
+						delete(updated, "reasoningEffort")
+					} else {
+						updated["reasoningEffort"] = effort
+					}
+					connection["options"] = updated
 				}
 				account, e = partnerObject(s, "account", str(connection["account_id"]))
 				if e != nil {
@@ -1439,6 +1452,8 @@ func (a *App) runPartner(run map[string]any) {
 	release, _ := run["release_snapshot"].(map[string]any)
 	config := map[string]any{"partner_id": run["partner_id"], "route": connection["route"], "mode": run["mode"], "entry": release["entry"], "home": filepath.Join(a.Profile.UserRoot, "providers", str(run["partner_id"]), "accounts", str(run["account_id"])), "workspace": run["workspace"], "model": connection["model"], "prompt": run["prompt"], "options": connection["options"], "run_id": rid, "instance_id": a.Profile.InstanceID, "owner_epoch": a.Epoch}
 	config["resolved_permission"], config["permission_source"] = run["resolved_permission"], run["permission_source"]
+	config["report_native_capabilities"] = run["mode"] == "run"
+	config["release_version"] = release["version"]
 	if str(connection["route"]) == "api" {
 		config["api_provider"], config["driver_provider"] = connectionAPIProvider(connection), connectionAPIProvider(connection)
 		config["api_provider_snapshot"], config["api_catalog_sha256"] = connection["api_provider_snapshot"], connection["api_catalog_sha256"]
@@ -1659,6 +1674,14 @@ func (a *App) partnerEvent(id string, event map[string]any) error {
 			return e
 		}
 		m["last_event"] = event
+		if model := reportedPartnerModel(event); model != "" {
+			if event["kind"] == "model_usage" {
+				m["model_report_source"] = "upstream"
+			}
+			if event["kind"] == "model_usage" || m["model_report_source"] != "upstream" {
+				m["reported_model"] = model
+			}
+		}
 		if event["kind"] == "native_model_selected" {
 			m["resolved_model"] = event["model"]
 			m["resolved_provider"] = event["provider"]
@@ -1758,10 +1781,12 @@ func (a *App) partnerRunEvents(id string, after int64) (any, error) {
 		return nil, e
 	}
 	events := []any{}
+	cursor := after
 	for _, r := range rows {
+		cursor = number(r["seq"])
 		var data any
 		_ = json.Unmarshal([]byte(str(r["data"])), &data)
 		events = append(events, map[string]any{"seq": r["seq"], "at": r["at"], "event": data})
 	}
-	return map[string]any{"events": events}, nil
+	return map[string]any{"events": events, "cursor": cursor}, nil
 }

@@ -35,7 +35,7 @@ for raw in sys.stdin:
   send({'method':'item/agentMessage/delta','params':{'threadId':'native-thread','delta':'native-result'}})
   send({'id':m['id'],'result':{'turn':{'id':'native-turn'}}})
   send({'method':'turn/completed','params':{'threadId':'native-thread','turn':{'id':'native-turn','status':'completed'}}});continue
- elif method=='session/new':result={'sessionId':'native-session','modes':{'currentModeId':'default','availableModes':[{'id':'default','name':'Manual approvals'}]}}
+ elif method=='session/new':result={'sessionId':'native-session','models':{'currentModelId':'deepseek-flash','availableModels':[{'modelId':'deepseek-flash'}]},'modes':{'currentModeId':'default','availableModes':[{'id':'default','name':'Manual approvals'}]}}
  elif method=='session/prompt':
   send({'jsonrpc':'2.0','method':'session/update','params':{'sessionId':'native-session','update':{'sessionUpdate':'agent_message_chunk','content':{'type':'text','text':'native-acp'}}}})
   result={'stopReason':'end_turn'}
@@ -86,6 +86,32 @@ for raw in sys.stdin:
 
 
 class Transports(unittest.TestCase):
+    def test_native_model_and_thought_choices_use_official_config_ids(self):
+        from unittest.mock import Mock
+        from researchos.workdesk.partners.model_options import apply_acp_models,zcode_models,claude_catalog
+        def state(model,effort):
+            return {'configOptions':[{'type':'select','id':'native-model','category':'model','currentValue':model,
+                      'options':[{'value':'one'},{'value':'two'}]},
+                    {'type':'select','id':'native-thought','category':'thought_level','currentValue':effort,
+                     'options':[{'value':'low'},{'value':'high'}]}]}
+        rpc=Mock();rpc.request.side_effect=[state('two','low'),state('two','high')]
+        entries,active=apply_acp_models(rpc,'original',state('one','low'),'two','high')
+        self.assertEqual(active,'two')
+        self.assertEqual(entries[1]['efforts'],['low','high'])
+        self.assertEqual([call.args for call in rpc.request.call_args_list],[
+            ('session/set_config_option',{'sessionId':'original','configId':'native-model','value':'two'}),
+            ('session/set_config_option',{'sessionId':'original','configId':'native-thought','value':'high'})])
+        with self.assertRaises(ValueError):
+            apply_acp_models(rpc,'original',state('two','low'),'unknown','default')
+        ref={'providerId':'official','modelId':'two'}
+        zcode={'settings':{'model':{'current':ref,'available':[{'ref':ref,'label':'Two'},
+            {'ref':{'providerId':'other','modelId':'billing'}}]},'thoughtLevel':{'enabled':True,'available':[{'value':'high'}]}}}
+        entries,active,refs=zcode_models(zcode)
+        self.assertEqual((len(entries),active,refs),(1,'two',{'two':ref}))
+        self.assertEqual(entries[0]['efforts'],['high'])
+        self.assertEqual(claude_catalog({'models':[{'value':'opus','displayName':'Opus','supportedEffortLevels':['low','medium']}]}),
+                         [{'id':'opus','name':'Opus','efforts':['low','medium']}])
+
     def test_native_resume_and_scene_mcp_keep_exact_boundaries(self):
         from types import SimpleNamespace
         from unittest.mock import Mock

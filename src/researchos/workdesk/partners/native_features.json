@@ -3,18 +3,21 @@
   "releases": {
     "codex-0.172.0-windows-amd64-e80bd26204520581": {
       "partner_id": "codex",
+      "default_skills": {"source": "Codex app-server · skills/list · system", "names": ["create-statusline", "imagegen", "openai-docs", "review-agent", "skill-creator", "skill-installer"]},
       "version": "0.172.0",
       "resume": {"method": "thread/resume", "routes": ["account", "api"], "automatic": true},
       "mcp": {"routes": ["account", "api"], "transports": ["http", "stdio"], "stdio_cwd": "configured"}
     },
     "deepseek-0.2.2-rc.5-windows-amd64-c4b343ff0602332a": {
       "partner_id": "deepseek",
+      "default_skills": {"source": "DeepSeek SDK · dsh-skill-office", "names": ["office", "office-docx", "office-pptx", "office-xlsx"]},
       "version": "0.2.2-rc.5",
       "resume": {"method": "session/resume", "routes": ["account", "api"], "automatic": true},
       "mcp": {"routes": ["account", "api"], "transports": ["http", "stdio"], "stdio_cwd": "configured"}
     },
     "qwen-0.28.4-windows-amd64-2a195c80308ee3de": {
       "partner_id": "qwen",
+      "default_skills": {"source": "Qwen Code · SkillManager · bundled", "names": ["agent-delegation", "autofix-pr", "batch", "batch-api", "coordinate", "dataviz", "extension-creator", "goal-draft", "loop", "new-app", "qc-helper", "review", "simplify", "stuck", "workflow-authoring", "workflow-creator", "zvec-grep-install"]},
       "version": "0.28.4",
       "resume": {"method": "session/load", "routes": ["account", "api"], "automatic": true},
       "mcp": {"routes": ["account", "api"], "transports": ["http", "stdio"], "stdio_cwd": "project"}
@@ -33,6 +36,7 @@
     },
     "gemini-0.71.1-windows-amd64-b5f52522c14fdd9d": {
       "partner_id": "gemini",
+      "default_skills": {"source": "Gemini CLI · skills list · Built-in", "names": ["antigravity-support", "skill-creator"]},
       "version": "0.71.1",
       "resume": {"method": "session/load", "routes": ["account", "api"], "automatic": true},
       "mcp": {"routes": ["account", "api"], "transports": ["http", "stdio"], "stdio_cwd": "project", "project_trust": true}
@@ -51,6 +55,7 @@
     },
     "glm-4.0.0-windows-amd64-be5b481588eb2cc6": {
       "partner_id": "glm",
+      "default_skills": {"source": "ZCode · skills list · system/plugin", "names": ["browser-use:control-browser", "browser-use:web-gui-tester", "documents:docx", "documents:docx-viewer", "pdf:pdf", "pdf:pdf-viewer", "plugin-creator:plugin-creator", "presentations:pptx", "presentations:pptx-viewer", "skill-creator:skill-creator", "spreadsheets:xlsx", "spreadsheets:xlsx-viewer", "zcode-guide:diagnosing-commands", "zcode-guide:diagnosing-hooks", "zcode-guide:diagnosing-mcp", "zcode-guide:diagnosing-plugins", "zcode-guide:diagnosing-skills", "zcode-guide:zcode-configuration-guide", "zcode-site:site-deploy"]},
       "version": "4.0.0",
       "resume": {"method": "session/resume", "routes": ["account", "api"], "automatic": true},
       "mcp": {"routes": ["account", "api"], "transports": ["http", "stdio"], "stdio_cwd": "configured"}

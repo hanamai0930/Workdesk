@@ -12,8 +12,14 @@ window.WorkdeskIndependent = function(B) {
   function normalize(){
     if(partnerCatalog()){
       const connection=partnerConnection();
-      v.model=connection?.available?partnerModel(connection):'';
-      v.workEffort='default';v.workTier='standard';return;
+      const models=connection?.turn_models||[];
+      if(!connection?.available){v.model='';v.workEffort='default';return;}
+      if(!v.model||(v.model==='official-default'&&String(v.connectionRevision)===String(connection.revision)&&connection.model!=='official-default')){
+        v.model=partnerModel(connection);v.workEffort=connection.effort||'default';
+      }
+      const current=models.find(row=>row.id===v.model);
+      if(!v.workEffort)v.workEffort=current?.default_effort||connection.effort||'default';
+      v.workTier='standard';return;
     }
     const p=profile();if(!p)return;
     const models=p.enabled_models||p.models||[];
@@ -40,7 +46,7 @@ window.WorkdeskIndependent = function(B) {
   }
   const row=(label,value)=>`<div class="wk-approval"><span>${label}</span><span>${h(value)}</span></div>`;
   function selectedConfiguration(){
-    if(partnerCatalog())return {connection_id:v.connectionId,connection_revision:String(v.connectionRevision),model:v.model,effort:'default',tier:'standard',access:!v.workAccess||v.workAccess==='inherit'?'workspace':v.workAccess,plan_only:!!v.workPlanOnly};
+    if(partnerCatalog())return {connection_id:v.connectionId,connection_revision:String(v.connectionRevision),model:v.model,effort:v.workEffort||'default',tier:'standard',access:!v.workAccess||v.workAccess==='inherit'?'workspace':v.workAccess,plan_only:!!v.workPlanOnly};
     const p=profile(),entry=p.model_catalog?.models.find(m=>m.model===v.model),efforts=entry?.selection_efforts||entry?.efforts||[p.effort],tiers=entry?.tiers||[p.tier];
     return {model:v.model,effort:efforts.includes(v.workEffort)?v.workEffort:efforts.includes(p.effort)?p.effort:efforts[0],tier:tiers.includes(v.workTier)?v.workTier:tiers.includes(p.tier)?p.tier:tiers[0],access:!v.workAccess||v.workAccess==='inherit'?'workspace':v.workAccess,plan_only:!!v.workPlanOnly};
   }

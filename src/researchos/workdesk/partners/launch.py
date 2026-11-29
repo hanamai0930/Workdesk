@@ -6,6 +6,7 @@ import json
 import os
 from pathlib import Path
 import re
+import sys
 import uuid
 
 from .providers import validate_binding
@@ -187,6 +188,11 @@ def build_launch(config: dict) -> LaunchSpec:
                      "kimi": ".kimi-code", "grok": ".grok", "deepseek": ".dsh", "glm": ".zcode"}[partner]
     (home / native_folder).mkdir(parents=True, exist_ok=True)
     env = _environment(home, entry)
+    if partner == "deepseek" and mode == "run":
+        # The official skill-office provider uses the user Python when no DSH
+        # primary runtime is configured. Workdesk ships its Office libraries here.
+        env["PATH"] = os.pathsep.join([str(Path(entry[0]).parent), str(Path(sys.executable).parent),
+                                      env["PATH"].partition(os.pathsep)[2]])
     options = config.get("options") or {}
     auth_options = config.get("auth_options") or {}
     allowed_auth = {"codex": {"auth_method": {"chatgpt", "chatgptDeviceCode"}},
@@ -330,6 +336,11 @@ def build_launch(config: dict) -> LaunchSpec:
             protocol = "auth-status"
         else:
             argv += ["--print", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose", "--permission-prompt-tool", "stdio"]
+            if route == "account":
+                if model and model!="official-default":
+                    argv += ["--model",model]
+                if options.get("reasoningEffort") not in (None,"default"):
+                    argv += ["--effort",options["reasoningEffort"]]
             argv += ["--permission-mode", permission["native"]["permission_mode"], "--permission-prompts", "host"]
             if permission["value"] == "full":
                 argv += ["--allow-dangerously-skip-permissions"]

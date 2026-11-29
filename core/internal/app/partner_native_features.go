@@ -19,6 +19,10 @@ type partnerNativeRule struct {
 }
 
 type partnerNativeRelease struct {
+	DefaultSkills *struct {
+		Source string   `json:"source"`
+		Names  []string `json:"names"`
+	} `json:"default_skills"`
 	Partner string            `json:"partner_id"`
 	Version string            `json:"version"`
 	Resume  partnerNativeRule `json:"resume"`

@@ -26,6 +26,8 @@
   .wk-model-picker-list svg:last-child { margin-left:auto;color:var(--work-accent,var(--wk-action)); }
   .wk-model-picker-list span { overflow-wrap:anywhere; }
   .wk-model-picker-list small { display:block;color:var(--wk-muted);font-size:11px;line-height:1.5; }
+  .wk-model-picker>label { display:grid;gap:5px;margin:8px 4px;color:var(--wk-muted);font-size:13px; }
+  .wk-model-picker>label select { width:100%;padding:6px 8px;color:var(--wk-text);background:var(--wk-bg);border:1px solid var(--wk-line);border-radius:6px;font:inherit; }
   .wk-model-picker-note { font-size:11px;color:var(--wk-muted);margin:8px 4px 0;line-height:1.5; }
   @media(max-width:640px) {
     .wk-model-picker-name { max-width:min(44vw,12rem);font-size:.8125rem;line-height:1.25;white-space:normal;overflow-wrap:anywhere; }

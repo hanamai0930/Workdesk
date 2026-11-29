@@ -20,7 +20,16 @@
   .wk-quick-file-preview img { display:block;max-width:100%;max-height:65dvh;object-fit:contain;margin-inline:auto; }
   .wk-quick-file-preview iframe { width:100%;height:60dvh;border:1px solid var(--wk-line);border-radius:8px; }
   .wk-quick-file-preview pre { margin:6px 0;padding:8px;border-radius:8px;background:var(--wk-soft);overflow:auto;white-space:pre; }
-  .wk-quick-file-markdown { min-width:0;line-height:1.65; }
+  .wk-quick-file-markdown { min-width:0;max-height:65dvh;overflow:auto;overscroll-behavior:contain;line-height:1.65; }
+  .wd-word-preview { line-height:1.6;overflow-wrap:anywhere;white-space:pre-wrap; }
+  .wd-word-preview p { margin:.45em 0; }
+  .wd-word-preview table { border-collapse:collapse; }
+  .wd-word-preview td { border:1px solid var(--wk-line);padding:3px 6px; }
+  .wd-pdf-preview { width:100%;min-width:0; }
+  .wd-pdf-preview canvas { display:block;max-width:100%;height:auto;margin:auto; }
+  .wd-pdf-preview canvas[hidden] {display:none}
+  .wd-pdf-navigation { display:flex;align-items:center;justify-content:center;gap:.8rem;padding:.35rem; }
+  .wd-pdf-navigation button { border:1px solid var(--wk-line);padding:.25rem .5rem;border-radius:4px; }
   .wk-quick-file-markdown :is(h1,h2,h3,h4) { margin:12px 0 6px;font-weight:650;line-height:1.4; }
   .wk-quick-file-markdown h1 { font-size:20px; }
   .wk-quick-file-markdown h2 { font-size:17px; }

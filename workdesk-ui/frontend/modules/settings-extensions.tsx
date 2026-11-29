@@ -2,6 +2,7 @@ import { useEffect, useState, useSyncExternalStore } from 'react';
 import {SceneSharing} from './scene-sharing';
 import { loadLegacyModule } from '../core/legacy-loader';
 import {KitEditor} from './workspace-kit';
+import {NativeCapabilities} from './native-capabilities';
 import { Button } from '../components/ui/button';
 import { Card } from '../components/ui/card';
 import { NativeSelect } from '../components/ui/native-select';
@@ -58,7 +59,7 @@ function extensionEditor(tab: typeof extensionTabs[number][0], entry?: Extension
   return `#extensions/${tab}/${entry ? `${action}/${encodeURIComponent(entry.id)}` : 'add'}`;
 }
 
-export function SettingsExtensions() {
+export function SettingsExtensions({focus}:{focus?:string}) {
   const [catalog, setCatalog] = useState<ExtensionCatalog>();
   const [tab, setTab] = useState<typeof extensionTabs[number][0]>('skills');
   const [sceneId, setSceneId] = useState('');
@@ -148,6 +149,7 @@ export function SettingsExtensions() {
         </div>
       </Card>
     </section>
+    {document.documentElement.dataset.workdeskChannel&&<NativeCapabilities key={focus} initialPartner={focus?.startsWith('native-')?focus.slice(7):undefined}/>}
     {catalog&&<SceneSharing catalog={catalog} refresh={()=>setRefresh(n=>n+1)}/>}
     {document.documentElement.dataset.workdeskChannel&&<KitEditor/>}
   </>;

@@ -28,11 +28,12 @@
   definitions.settings.sources.push('../frontend/modules/settings-token-usage.tsx','../frontend/modules/settings-inbox.tsx','../frontend/modules/settings-project-budget.tsx');
   definitions.settings.styles.push('../frontend/modules/settings-token-usage.css');
   definitions.settings.sources.push('../frontend/modules/partners.tsx');
+  definitions.settings.sources.push('../frontend/modules/native-capabilities.tsx');
   definitions.connect.sources.push('../frontend/modules/partners.tsx');
   definitions.settings.styles.push('../frontend/modules/partners.css');
   definitions.workbench.sources.push('../frontend/modules/partner-work.tsx','../frontend/modules/task-delivery.tsx');
   definitions.workbench.sources.push('../frontend/modules/chat-work-handoff.tsx','../frontend/modules/work-goal.tsx');
-  definitions.workbench.sources.push('../frontend/modules/task-chat.tsx','../frontend/modules/task-computer.tsx','../frontend/modules/task-composer-files.tsx','../frontend/modules/task-model-picker.tsx','../frontend/modules/task-file-preview.tsx','../frontend/modules/workbook-preview.tsx','../frontend/modules/office-preview-xml.ts','../frontend/modules/slides-preview.tsx');
+  definitions.workbench.sources.push('../frontend/modules/turn-activity.tsx','../frontend/modules/task-chat.tsx','../frontend/modules/task-computer.tsx','../frontend/modules/task-composer-files.tsx','../frontend/modules/task-model-picker.tsx','../frontend/modules/task-file-preview.tsx','../frontend/modules/workbook-preview.tsx','../frontend/modules/office-preview-xml.ts','../frontend/modules/document-preview.tsx','../frontend/modules/slides-preview.tsx');
   definitions.workbench.sources.push('../frontend/modules/work-sources.tsx','../frontend/modules/code-preview.tsx');
   definitions.workbench.styles.push('../frontend/modules/task-chat.css','../frontend/modules/workbook-preview.css');
   definitions.workbench.styles.push('../frontend/modules/partner-work.css','../frontend/modules/stage4-dialog.css');

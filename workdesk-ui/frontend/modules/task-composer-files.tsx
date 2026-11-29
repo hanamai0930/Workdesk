@@ -2,6 +2,16 @@ import {useEffect,useRef,useState} from 'react';
 import {ArrowLeft,ChevronRight,Folder,Paperclip,Plus,Target} from 'lucide-react';
 import {coreClient as core} from '../core/client';
 
+// Clipboard screenshots often use the same system name. Give each copy its own attachment identity.
+export function clipboardScreenshots(event:React.ClipboardEvent<HTMLTextAreaElement>,upload:(files:File[])=>void){
+  const images=Array.from(event.clipboardData.items)
+    .filter(item=>item.kind==='file'&&/^image\/(png|jpeg|webp|gif|bmp)$/i.test(item.type))
+    .map(item=>item.getAsFile()).filter((file):file is File=>!!file);
+  if(!images.length)return;
+  event.preventDefault();
+  upload(images.map(file=>new File([file],`截图-${crypto.randomUUID().slice(0,8)}.${file.type.split('/')[1].replace('jpeg','jpg')}`,{type:file.type})));
+}
+
 export type TurnFile={file:string;sha256:string};
 type Command=(kind:string,payload:Record<string,unknown>,id?:string)=>ReturnType<typeof core.command>;
 type Actor=(fn:()=>Promise<void>,recover?:boolean)=>Promise<void>;

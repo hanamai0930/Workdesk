@@ -10,10 +10,11 @@ import {independentAppearance} from './independent-work';
 import {TurnAccess} from './native-work';
 import {TurnModelPicker,partnerName,turnModelName,type TurnConnection} from './task-model-picker';
 import type {TaskDetail,Job,Decision,Version,ToolRequest,Delivery} from './task-delivery';
-import {ComposerAdd,useTurnFiles} from './task-composer-files';
+import {clipboardScreenshots,ComposerAdd,useTurnFiles} from './task-composer-files';
 import {WorkGoalButton} from './work-goal';
 import {WorkSources,SourcePreview,emptySources,sourceNote,type Source} from './work-sources';
 import {ComputerTurn,useComputerHistory} from './task-computer';
+import {TurnActivity} from './turn-activity';
 import './task-chat.css';
 
 type Snapshot={id:string;task_id:string;attempt_id:string;title:string;revision:string;snapshot_hash:string;snapshot:{spec_hash?:string;manifest:Record<string,{sha256:string}>};
@@ -84,6 +85,10 @@ function summary(r:ToolRequest){
 type TurnMethod={id:string;revision:string;name:string;prompt:string;output:string;enabled:boolean};
 export function TaskChat(p:Props){
   const {detail,run,info}=p,{task,attempts}=detail,latest=attempts.at(-1)!;
+  const [recordedModel,setRecordedModel]=useState('');
+  const reportedModel=run.reported_model || recordedModel;
+  const requestedModel=latest.model_configuration?.model || run.connection_snapshot?.model || run.model;
+  const requestName=requestedModel && requestedModel!=='official-default' ? requestedModel : '工作端默认';
   const computer=task.spec.work_scene==='computer'&&task.spec.work_mode==='independent'&&task.spec.runtime_mode==='official'&&!task.spec.plan_only;
   const computerStates=['RUNNING','WAITING_INPUT','WAITING_APPROVAL','COMPLETED'];
   const computerHistory=useComputerHistory(task.project_id,task.id,computer,p.refreshKey);
@@ -181,7 +186,7 @@ export function TaskChat(p:Props){
         await p.command('independent.send',{task_id:task.id,attempt_id:latest.id,owner:latest.owner,goal:instruction+sourceNote(sources),...feedback,
           ...(sources.local.length?{knowledge_citations:sources.local.map(h=>h.citation)}:{}),
           ...(attachments.files.length?{turn_files:attachments.files}:{}),
-          ...(nextConnection?{provider:nextConnection.partner_id,connection_id:nextConnection.id,connection_revision:nextConnection.revision,model:nextConnection.model}:{}),
+          ...(nextConnection?{provider:nextConnection.partner_id,connection_id:nextConnection.id,connection_revision:nextConnection.revision,model:nextConnection.model,effort:nextConnection.effort}:{}),
           ...(nextAccess?{access:nextAccess}:{}),
           ...(guidance?.note?{guidance_command_id:guidance.command_id}:{})});
         attachments.clear();
@@ -197,8 +202,9 @@ export function TaskChat(p:Props){
       if(fromMessage&&live.current){setText('');setTarget('');setAskTarget(false);}
     });
   }
-  const state=run.state==='STOP_REQUESTED'?'正在停止这项工作。':run.state.includes('UNKNOWN')?'上次运行缺少完成回执。':
-    run.state==='WAITING_APPROVAL'?'正在等你确认本次操作。':run.state==='WAITING_INPUT'?'需要你补充信息。':active?'正在处理你的要求…':
+  const missingModel=!!run.error && /No models are available|model catalog is empty/i.test(run.error);
+  const state=missingModel?'工作端没有可用的默认型号。请在新工作中选择模型。':run.state==='FAILED'?'工作端执行失败。':run.state==='FAILED_NO_SEND'?'工作端未能启动。':run.state==='STOP_REQUESTED'?'正在停止这项工作。':run.state.includes('UNKNOWN')?'上次运行缺少完成回执。':
+    run.state==='WAITING_APPROVAL'?'正在等你确认本次操作。':run.state==='WAITING_INPUT'?'需要你补充信息。':active?'工作端运行中。':
     ended?(info?.state==='COMPLETED'?'任务已完成。':items.length?'本轮已结束，成果可查看。':'本轮已结束。'):'本次工作已暂停。';
   const missingFile=detail.events?.some(e=>e.kind==='work_result_capture_pending'&&e.attempt_id===latest.id);
   const shortTitle=task.title.split(/[。！？\n]/u).find(part=>part.trim())||task.title;
@@ -208,7 +214,9 @@ export function TaskChat(p:Props){
       <button ref={workspace.toggleRef} className="wd-task-side-toggle" aria-label="工作侧栏" title="工作侧栏" aria-expanded={workspace.open}
         aria-controls="wd-task-side" onClick={workspace.toggle}><PanelRight size={16}/></button></header>
     <aside className="wd-talk-context" aria-label="独立工作信息">
-      <span>独立工作</span><dl><div><dt>模型</dt><dd>{turnModelName(run.partner_id,run.result?.model||run.model)}</dd></div>
+      <span>独立工作</span><dl>
+      {(!reportedModel||reportedModel!==requestedModel)&&<div><dt>请求型号</dt><dd>{requestName}</dd></div>}
+      <div><dt>执行型号</dt><dd>{reportedModel || '工作端未返回型号'}</dd></div>
       {p.projectName&&<div><dt>项目</dt><dd>{p.projectName}</dd></div>}
       {task.spec.scene_snapshot?.name&&<div><dt>场景</dt><dd>{task.spec.scene_snapshot.name}</dd></div>}</dl>
       <button type="button" onClick={p.onDetails}>任务详情</button>
@@ -239,6 +247,7 @@ export function TaskChat(p:Props){
         {before&&after&&before!==after&&<div className="wd-talk-model-change"><ArrowRightLeft size={13} aria-hidden="true"/><span>模型已从 {before} 更改为 {after}</span></div>}
         {user&&<Message name={nickname} user><Text value={user}/>{continuation?.turn_files?.map(f=><span key={f.file} className="wd-message-file"><FileText size={14}/>{fileName(f.file)}</span>)}</Message>}
         {!!research?.sources?.length&&<div className="wd-talk-sources" aria-label="本轮科研来源">{research.sources.map((s,i)=><button type="button" key={s.citation.source_id+s.citation.locator} onClick={()=>openSource(s)}>S{i+1} · {s.title} · {s.citation.locator}</button>)}</div>}
+        {(isLatest || a.result?.partner_run_id) && <TurnActivity key={isLatest ? run.id : a.result!.partner_run_id} runId={isLatest ? run.id : a.result!.partner_run_id!} active={isLatest && active} deferred={!isLatest} onModel={isLatest ? setRecordedModel : undefined}/>}
         {answer&&<Message name={author}><Answer value={answer} files={links}/></Message>}
         {computer&&<ComputerTurn key={a.id+'-'+String(isLatest)} project={task.project_id} task={task.id} attempt={a.id} specHash={task.spec_hash}
           entries={computerHistory.entries.filter(e=>e.job.attempt_id===a.id)} editable={isLatest&&computerStates.includes(task.state||'')&&computerStates.includes(a.state)&&!a.stop_requested} blocked={p.blocked||!computerHistory.ready}
@@ -272,7 +281,7 @@ export function TaskChat(p:Props){
         <button disabled={p.blocked||!reply[r.id]?.trim()} onClick={()=>void p.act(async()=>{await currentCommand('partner.input',{run_id:run.id,request_id:r.id,text:reply[r.id].trim()});if(live.current)setReply(v=>({...v,[r.id]:''}));})}>回答</button></>}
     </Message>)}
     {guidance?.note&&<Message name={nickname} user><p>{guidance.note}</p><small>已留给下一回合</small><button disabled={p.blocked} onClick={()=>void p.act(()=>currentCommand('work.guidance',{...scope,previous:guidance.command_id,note:''}))}>撤回</button></Message>}
-    {(!ended||run.error||missingFile||(!items.length&&!run.output&&!latest.result?.answer))&&<Message name="Workdesk"><p role="status">{state}</p>{run.error&&<details><summary>查看中断说明</summary>{run.error}</details>}
+    {(!ended||run.error||missingFile||(!items.length&&!run.output&&!latest.result?.answer))&&<Message name="Workdesk"><p role="status">{state}</p>{missingModel&&<a href={run.connection_id?'#work/new/'+encodeURIComponent(run.connection_id):'#work/new'}>打开新工作</a>}{run.error&&<details><summary>查看中断说明</summary>{run.error}</details>}
       {run.state.includes('UNKNOWN')&&<button disabled={p.busy} onClick={()=>void p.act(()=>currentCommand('partner.reconcile',{run_id:run.id}),true)}>核对运行状态</button>}
       {missingFile&&<p>交付文件读取失败。<a href={'#results/'+enc(task.id)}>查看已保存成果</a></p>}
     </Message>}</div></div>
@@ -290,7 +299,7 @@ export function TaskChat(p:Props){
       <form className="wk-composer" onDragOver={e=>{if(e.dataTransfer.types.includes('Files'))e.preventDefault();}}
         onDrop={e=>{if(e.dataTransfer.types.includes('Files')){e.preventDefault();if(ended&&!p.blocked)attachments.upload(Array.from(e.dataTransfer.files));}}} onSubmit={e=>{e.preventDefault();send();}}>
         {attachments.files.length>0&&<div className="wd-compose-files">{attachments.files.map(f=><span key={f.file} title={f.file}><FileText size={15}/>{fileName(f.file)}<button type="button" disabled={p.blocked} aria-label={'移除 '+fileName(f.file)} onClick={()=>attachments.remove(f.file)}>×</button></span>)}</div>}
-        <textarea ref={input} rows={2} aria-label="工作消息" placeholder="继续对话…" value={text} onChange={e=>setText(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();send();}}}/>
+        <textarea ref={input} onPaste={ended&&!p.blocked?e=>clipboardScreenshots(e,attachments.upload):undefined} rows={2} aria-label="工作消息" placeholder="继续对话…" value={text} onChange={e=>setText(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();send();}}}/>
         <div className="wd-talk-actions"><ComposerAdd project={task.project_id} disabled={p.blocked} attachDisabled={!ended} onGoal={()=>goalTrigger.current?.click()} upload={attachments.upload} select={attachments.select}/>{active&&<button type="button" disabled={p.blocked||run.state==='STOP_REQUESTED'} onClick={()=>void p.act(()=>currentCommand('task.stop',{task_id:task.id,attempt_id:latest.id,owner:latest.owner}))}>停止</button>}
         <TurnAccess spec={task.spec} run={run} choice={nextAccess} onChoose={setNextAccess} disabled={p.blocked||!ended}/>
         <TurnModelPicker run={run} choice={nextConnection} onChoose={setNextConnection} disabled={p.blocked||!ended}/>

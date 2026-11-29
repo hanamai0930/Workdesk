@@ -7,7 +7,7 @@ import { coreClient } from './client';
 type PendingRequest = { id: string; kind: string; message?: string; options?: unknown; details?: unknown; native?: unknown; params?: unknown; sensitive?: boolean; input_type?: string };
 export type PartnerRun = {
   id: string; partner_id?: string; project_id?: string; workspace?: string; connection_id?: string; state: string; mode?: string;
-  model?: string; account_label?: string; output?: string; error?: string; pending_requests?: PendingRequest[];
+  model?: string; reported_model?:string; resolved_model?:string; account_label?: string; output?: string; error?: string; pending_requests?: PendingRequest[];
   local_exit_confirmed?: boolean; remote_state?: string; explicit_local_tracking_closed?: boolean;
   connection_snapshot?: Record<string, any>; release_snapshot?: Record<string, any>; result?: Record<string, any>;
   usage?: unknown; model_request_intent_count?: number; prompt?: string; created?: number;

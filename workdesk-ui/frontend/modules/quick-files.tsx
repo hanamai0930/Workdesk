@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ComponentProps } from 'react';
+import { lazy, Suspense, useEffect, useRef, useState, type ComponentProps } from 'react';
 import { ArrowLeft, File, Folder, FolderOpen, Search } from 'lucide-react';
 import Markdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -9,7 +9,7 @@ import './quick-files.css';
 type Project = {id:string; name:string; removed?:boolean};
 type ProjectFile = {file:string; name:string; directory:boolean};
 type FolderReply = {files:ProjectFile[]; limited?:boolean};
-type Preview = {kind:'text'|'image'|'pdf'|'binary'; content?:string; image?:string; sha256?:string};
+type Preview = {kind:'text'|'image'|'pdf'|'docx'|'binary'; data?:string; buffer?:Uint8Array<ArrayBuffer>; content?:string; image?:string; sha256?:string};
 type Result<T> = {url:string; value?:T; error?:string};
 type QuickFilesProps = {projectId?:string|null; initialQuery?:string; onBack?:()=>void};
 
@@ -44,7 +44,11 @@ function useFileRequest<T>(url:string|null){
   return result?.url===url?result:null;
 }
 
+const WordPreview=lazy(async()=>({default:(await import('./document-preview')).WordPreview}));
+const PdfPreview=lazy(async()=>({default:(await import('./document-preview')).PdfPreview}));
 export function PreviewContents({value,name,pdf}:{value:Preview;name:string;pdf?:string}){
+  const source=value.buffer||value.data;
+  if(source&&(value.kind==='docx'||value.kind==='pdf'))return <Suspense fallback={<p role="status">正在打开文档…</p>}>{value.kind==='pdf'?<PdfPreview source={source} name={name}/>:<WordPreview source={source}/>}</Suspense>;
   if(value.kind==='image')return <img src={value.image} alt={name}/>;
   if(value.kind==='pdf'&&pdf)return <iframe title={`预览 ${name}`} src={pdf}/>;
   if(value.kind!=='text')return <p className="wk-note">此文件格式需要使用对应的本机应用打开。</p>;
@@ -52,7 +56,7 @@ export function PreviewContents({value,name,pdf}:{value:Preview;name:string;pdf?
   const sample=content.slice(0,previewLimit).replace(/^\uFEFF/,'');
   return <>
     {/\.(md|markdown|mdown|mdx)$/i.test(name)
-      ?<div className="wk-quick-file-markdown"><Markdown skipHtml remarkPlugins={markdownPlugins} components={markdownComponents}>{sample}</Markdown></div>
+      ?<div tabIndex={0} role="region" aria-label="Markdown 正文" className="wk-quick-file-markdown"><Markdown skipHtml remarkPlugins={markdownPlugins} components={markdownComponents}>{sample}</Markdown></div>
       :<pre tabIndex={0}><code>{sample}</code></pre>}
     {content.length>previewLimit&&<p className="wk-note">此处显示文件的前 {previewLimit.toLocaleString('zh-CN')} 个字符。</p>}
   </>;
@@ -146,6 +150,7 @@ function LocalPreview({file,onBack}:{file:File;onBack:()=>void}){
     let current=true;
     void file.arrayBuffer().then(bytes=>{
       if(!current)return;
+      if(suffix==='pdf'||suffix==='docx'){setValue({kind:suffix,buffer:new Uint8Array(bytes)});return;}
       try {
         const content=new TextDecoder('utf-8',{fatal:true}).decode(bytes);
         setValue(content.includes('\0')?{kind:'binary'}:{kind:'text',content});

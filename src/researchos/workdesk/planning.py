@@ -49,7 +49,7 @@ class Planning:
     def catalog(self):
         with self.s.store.read() as db:
             from .partner_connections import projection
-            partners=projection(db)
+            partners=projection(db,self.s.locations)
             tasks=[]
             for record in self.s.work_records.catalog(db,True)['records']:
                 if record['kind']!='task' or record['state']!='COMPLETED':continue
@@ -96,7 +96,7 @@ class Planning:
         binding=row.get('partner_connection')
         if not binding:return self.s.locations.credential_revision
         from .partner_connections import check_frozen
-        current=check_frozen(db,binding)
+        current=check_frozen(db,binding,self.s.locations)
         access=row.get('access','workspace')
         if row.get('task_id'):
             task=self.s.store.task(row['task_id'],db)
@@ -134,11 +134,11 @@ class Planning:
         if not p.get('connection_id') or not p.get('connection_revision'):
             raise ValueError('请在账号与模型中配置支持自动接续的连接。')
         from .partner_connections import selected
-        binding=selected(db,p['connection_id'],p['connection_revision'])
+        binding=selected(db,p['connection_id'],p['connection_revision'],self.s.locations)
         provider=binding['provider']
         if p.get('provider',provider)!=provider or not partner_task.native_continuation(binding,automatic=True,access=p.get('access','workspace')):
             raise ValueError(PARTNER_CONTINUATION_REASON)
-        defaults={'model':binding['model'],'effort':'default','tier':'standard'}
+        defaults={'model':binding['model'],'effort':binding.get('effort','default'),'tier':'standard'}
         from .native_permissions import choice
         access=choice(p.get('access'));checks=p.get('checks',[])
         if not isinstance(checks,list) or len(checks)>20:raise ValueError('完成文件检查最多20项。')

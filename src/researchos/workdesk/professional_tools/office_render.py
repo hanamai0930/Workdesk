@@ -1,12 +1,15 @@
 """Render Office artifacts in a private LibreOffice profile for each job."""
+from collections import OrderedDict
+from hashlib import sha256
 from pathlib import Path
 import os
 import re
 import shutil
 import subprocess
 import tempfile
+import threading
 from xml.etree import ElementTree
-from zipfile import ZipFile
+from zipfile import BadZipFile, ZipFile
 
 from ..instance import load_profile
 
@@ -103,3 +106,40 @@ def convert(source: Path, outdir: Path, extension: str) -> Path:
         with rendered.open('rb') as src, target.open('xb') as dst:
             shutil.copyfileobj(src, dst)
     return target
+
+
+# The preview cache belongs to this instance process. Only rendered PDFs are retained.
+_preview_cache = OrderedDict()
+_preview_lock = threading.Lock()
+_PREVIEW_CACHE_BYTES = 48 * 1024 ** 2
+
+
+def docx_preview_pdf(raw):
+    if not raw or len(raw) > 8 * 1024 ** 2:
+        raise ValueError('Word 预览支持 8 MB 以内的文档。')
+    key = sha256(raw).hexdigest()
+    with _preview_lock:
+        if key in _preview_cache:
+            _preview_cache.move_to_end(key)
+            return _preview_cache[key]
+        try:
+            office_executable()
+        except FileNotFoundError:
+            return None
+        with tempfile.TemporaryDirectory(prefix='workdesk-docx-preview-') as folder:
+            root = Path(folder)
+            source = root / 'document.docx'
+            source.write_bytes(raw)
+            try:
+                target = convert(source, root / 'preview', 'pdf')
+            except (BadZipFile, ElementTree.ParseError) as exc:
+                raise ValueError('Word 文档结构无效，无法生成分页预览。') from exc
+            except subprocess.TimeoutExpired as exc:
+                raise ValueError('Word 分页预览转换超时。') from exc
+            if target.stat().st_size > 24 * 1024 ** 2:
+                raise ValueError('分页预览超过 24 MB，请下载原件查看。')
+            rendered = target.read_bytes()
+        _preview_cache[key] = rendered
+        while len(_preview_cache) > 32 or sum(map(len, _preview_cache.values())) > _PREVIEW_CACHE_BYTES:
+            _preview_cache.popitem(last=False)
+        return rendered

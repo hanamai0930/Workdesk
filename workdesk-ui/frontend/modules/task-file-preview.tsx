@@ -39,20 +39,20 @@ export async function readResult(file: ResultFile, signal: AbortSignal): Promise
 
 type Loaded = ReadFile & { url: string; text?: string };
 function RenderedDocument({file}:{file:ResultFile}){
-  const [view,setView]=useState<{url?:string;error?:string}>({});
+  const [view,setView]=useState<{url?:string;bytes?:Uint8Array<ArrayBuffer>;error?:string}>({});
   useEffect(()=>{
     const controller=new AbortController();let url='';
     setView({});
     readResult(file,controller.signal).then(result=>{
       if(controller.signal.aborted)return;
       url=URL.createObjectURL(new Blob([result.bytes],{type:file.mime}));
-      setView({url});
+      setView({url,bytes:result.bytes});
     }).catch(e=>{if(!controller.signal.aborted)setView({error:String(e)});});
     return ()=>{controller.abort();if(url)URL.revokeObjectURL(url);};
   },[file.route,file.sha256,file.mime]);
   if(view.error)return <p role="alert">{view.error}</p>;
   if(!view.url)return <p role="status">正在读取排版预览…</p>;
-  return file.mime==='text/html'?<iframe title="排版预览" sandbox="" src={view.url}/>:<PreviewContents name={file.name} value={{kind:'pdf'}} pdf={view.url}/>;
+  return file.mime==='text/html'?<iframe title="排版预览" sandbox="" src={view.url}/>:<PreviewContents name={file.name} value={{kind:'pdf',buffer:view.bytes}} pdf={view.url}/>;
 }
 export function TaskFilePreview({ file, onRevisePage,onRun,blocked=false }: { file: ResultFile; onRun?:()=>Promise<string|undefined>; blocked?:boolean; onRevisePage?: (page:number)=>void }) {
   const [loaded, setLoaded] = useState<Loaded>();
@@ -86,10 +86,10 @@ export function TaskFilePreview({ file, onRevisePage,onRun,blocked=false }: { fi
     {error ? <p role="alert">{error} <button type="button" onClick={() => setRetry(n => n + 1)}>重试</button></p> :
       !loaded ? <p role="status">正在读取文件…</p> :
       /\.pptx$/i.test(file.name) ? <Suspense fallback={<p role="status">正在打开演示文稿…</p>}><SlidesPreview bytes={loaded.bytes} file={file} onRevisePage={onRevisePage}/></Suspense> :
-      file.rendered ? <RenderedDocument file={file.rendered}/> :
+      file.rendered && !/\.(md|markdown)$/i.test(file.name) ? <RenderedDocument file={file.rendered}/> :
       workbook ? <Suspense fallback={<p role="status">正在打开工作簿…</p>}><WorkbookPreview bytes={loaded.bytes}/></Suspense> :
       <div className="wk-quick-file-preview">{loaded.code&&<CodePreview file={file} data={loaded.code} start={onRun} blocked={blocked}/>}<PreviewContents name={file.name} pdf={loaded.url}
-        value={image ? { kind: 'image', image: loaded.url } : loaded.mime === 'application/pdf' ? { kind: 'pdf' } :
+        value={image ? { kind: 'image', image: loaded.url } : /\.docx$/i.test(file.name) ? {kind:'docx',buffer:loaded.bytes} : (loaded.mime === 'application/pdf'||/\.pdf$/i.test(file.name)) ? { kind: 'pdf',buffer:loaded.bytes } :
           loaded.text !== undefined ? { kind: 'text', content: loaded.text } : { kind: 'binary' }}/></div>}
   </section>;
 }

@@ -19,8 +19,10 @@ import threading
 import time
 import uuid
 
+from .model_options import apply_acp_models, claude_catalog, codex_protocol_catalog, zcode_models
 from .gateway import RunGateway
 from .launch import build_launch, scene_mcp
+from .native_inventory import codex_inventory, claude_inventory
 from .permissions import checked as checked_permission, apply_acp, validate_codex_receipt
 from .auth import LoginOutput, redact_login_chunk
 from .providers import validate_binding
@@ -449,6 +451,11 @@ class PartnerWorker:
         if permission["native"]["transport"] == "acp":
             receipt = apply_acp(self.rpc, result, self.session_id, permission)
             self.emit(type="event", kind="native_permission_applied", resolved_permission=permission, native=receipt)
+        if self.spec.route == "account":
+            models,active=apply_acp_models(self.rpc,self.session_id,result,self.config.get("model"),
+                                         (self.config.get("options") or {}).get("reasoningEffort"))
+            if models:
+                self.emit(type="event",kind="native_model_catalog",models=models,model=active)
         if self.spec.partner_id == "gemini" and self.gateway:
             aliases = {m.get("modelId") for m in (result.get("models") or {}).get("availableModels", [])}
             aliases.discard(None)
@@ -499,13 +506,29 @@ class PartnerWorker:
             result = self.rpc.request("account/read", {"refreshToken": False})
             account = result.get("account")
             state = "AUTHENTICATED" if isinstance(account, dict) and account.get("type") == "chatgpt" else "UNAUTHENTICATED" if account is None else "UNKNOWN"
+            if state=="AUTHENTICATED":
+                models=codex_protocol_catalog(self.rpc)
+                if models:
+                    self.emit(type="event",kind="native_model_catalog",models=models)
             fields = self._auth_status(state, "OFFICIAL_CODEX_ACCOUNT_READ")
             self.emit(type="result", **fields)
             self.completed = True
             self.done.set()
             return
         options = self.config.get("options") or {}
-        params = {"cwd": self.spec.cwd, "model": self.config.get("model")}
+        model=self.config.get("model")
+        if model=="official-default":
+            model=None
+        if not model and not self.config.get("resume"):
+            catalog=codex_protocol_catalog(self.rpc)
+            if not catalog and self.spec.route=="account" and self.config.get("release_version"):
+                from ..partner_connections import codex_cache_models
+                catalog=codex_cache_models(Path(self.spec.env["CODEX_HOME"])/"models_cache.json",self.config["release_version"])
+            if not catalog:
+                raise NativeRejected("当前 Codex 账号没有返回可用型号，请在账号与模型中核对连接。")
+            model=catalog[0]["id"]
+        self.config["model"]=model
+        params = {"cwd": self.spec.cwd, **({"model":model} if model else {})}
         for key in ("serviceTier", "personality"):
             if key in options:
                 params[key] = options[key]
@@ -532,10 +555,13 @@ class PartnerWorker:
             raise NativeRejected("Codex 恢复回执与原线程不同；未发送消息")
         self.emit(type="event", kind="native_permission_applied", resolved_permission=permission, source="OFFICIAL_THREAD_CONFIGURATION_RECEIPT")
         self.thread_id = self.session_id = result["thread"]["id"]
+        if self.config.get("report_native_capabilities") and not parallel_reader and not self.config.get("resume"):
+            self.emit(type="event", kind="native_capability_inventory", **codex_inventory(self.rpc, self.spec.cwd, self.thread_id))
         self._mcp_configured(servers, 'OFFICIAL_CODEX_THREAD_CONFIGURATION')
         self.emit(type="event", kind="native_session_bound", native=result)
         result = self.rpc.request("turn/start", {"threadId": self.thread_id,
-            "input": [{"type": "text", "text": self.config.get("prompt", "")}], "model": self.config.get("model")})
+            "input": [{"type": "text", "text": self.config.get("prompt", "")}], **({"model":model} if model else {}),
+            **({"effort":options["reasoningEffort"]} if options.get("reasoningEffort") not in (None,"default") else {})})
         self.turn_id = result["turn"]["id"]
         self.emit(type="event", kind="native_turn_bound", turn_id=self.turn_id)
         self.done.wait()
@@ -580,7 +606,7 @@ class PartnerWorker:
                 raise NativeRejected("DeepSeek官方账号尚未登录，或账号目录当前不可用；请先从官方登录入口连接账号")
             models = facts.get("models", [])
             requested = self.config.get("model")
-            if requested:
+            if requested and requested!="official-default":
                 if not any(model.get("id") == requested for model in models):
                     raise NativeRejected("所选模型不在本次官方账号目录中；未改用其他模型")
                 selection = {"provider": provider, "model": requested}
@@ -597,7 +623,14 @@ class PartnerWorker:
                       selection_source=source, models=models, profile_source=facts.get("profile_source"))
         params = {"cwd": self.spec.cwd, "provider": provider, "model": self.config.get("model"),
                   "approvalRequests": True, "capabilities": {"userQuestions": True}}
-        if selection and selection.get("reasoningEffort"):
+        requested_effort=(self.config.get("options") or {}).get("reasoningEffort")
+        if requested_effort and requested_effort!="default":
+            if self.spec.route=="account":
+                entry=next((m for m in models if m.get("id")==self.config["model"]),{})
+                if requested_effort not in entry.get("efforts",[]):
+                    raise NativeRejected("当前 DeepSeek 型号未确认所选思考强度。")
+            params["reasoningEffort"]=requested_effort
+        elif selection and selection.get("reasoningEffort"):
             params["reasoningEffort"] = selection["reasoningEffort"]
         result = self.rpc.request("initialize", params)
         self.emit(type="ready", native=result)
@@ -651,6 +684,30 @@ class PartnerWorker:
             result = self.rpc.request("session/setMode", {"sessionId": self.session_id, "expectedRevision": self.session_revision,
                                                           "mode": native_mode})
             session = self._zcode_snapshot(result)
+        if self.spec.route=="account":
+            models,active,refs=zcode_models(result)
+            requested=self.config.get("model")
+            if requested and requested!="official-default" and requested!=active:
+                if requested not in refs:
+                    raise NativeRejected("当前 ZCode 账号目录未提供所选型号。")
+                result=self.rpc.request("session/setModel",{"sessionId":self.session_id,"expectedRevision":self.session_revision,
+                                        "model":refs[requested],"persistAsWorkspaceLastUsed":False})
+                session=self._zcode_snapshot(result)
+                models,active,refs=zcode_models(result)
+                if active!=requested:
+                    raise NativeRejected("ZCode 未确认所选型号。")
+            effort=(self.config.get("options") or {}).get("reasoningEffort")
+            if effort and effort!="default":
+                entry=next((m for m in models if m['id']==active),{})
+                if effort not in (entry.get('efforts') or []):
+                    raise NativeRejected("当前 ZCode 型号没有提供所选思考强度。")
+                result=self.rpc.request("session/setThoughtLevel",{"sessionId":self.session_id,"expectedRevision":self.session_revision,
+                                        "thoughtLevel":effort,"persistAsWorkspaceLastUsed":False})
+                session=self._zcode_snapshot(result)
+                if (result.get("settings",{}).get("thoughtLevel") or {}).get("current")!=effort:
+                    raise NativeRejected("ZCode 未确认所选思考强度。")
+            if models:
+                self.emit(type="event",kind="native_model_catalog",models=models,model=active)
         if session.get("mode") != native_mode:
             raise NativeRejected("ZCode 官方回执的审批模式与本次选择不同；未发送消息")
         self.emit(type="event", kind="native_permission_applied", resolved_permission=permission, source="OFFICIAL_SESSION_MODE_RECEIPT")
@@ -750,9 +807,15 @@ class PartnerWorker:
             if typ == "control_response":
                 response = message.get("response") or {}
                 if response.get("request_id") == "workdesk-initialize":
+                    if self.spec.route=="account":
+                        models=claude_catalog(response.get("response") or {})
+                        if models:
+                            self.emit(type="event",kind="native_model_catalog",models=models)
                     self.claude_initialize = response.get("subtype")
                     self.claude_ready.set()
             if authoritative and typ == "system":
+                if message.get("subtype") == "init" and self.config.get("report_native_capabilities"):
+                    self.emit(type="event", kind="native_capability_inventory", **claude_inventory(message))
                 self.emit(type="event", kind="native_session_bound", source="OFFICIAL_CLAUDE_INIT",
                           resumed=self.config.get("resume") is True)
                 supplied = message.get("mcp_servers") or []

@@ -267,10 +267,14 @@ func (a *App) partnerTask(method string, p map[string]any) (any, error) {
 		if _, changed := binding["saved_model"]; changed {
 			link["turn_model"] = connection["model"]
 		}
+		if effort := str(spec["effort"]); effort != "" {
+			link["turn_effort"] = effort
+		}
 		for key, value := range resume {
 			link[key] = value
 		}
-		if spec["work_mode"] == "independent" && spec["interaction"] != "chat" && (binding["provider"] == "kimi" || binding["provider"] == "deepseek") {
+		if spec["work_mode"] == "independent" && spec["interaction"] != "chat" && value != "coordination_readonly" &&
+			(binding["provider"] == "codex" || binding["provider"] == "kimi" || binding["provider"] == "deepseek") {
 			server := map[string]any{"config": map[string]any{"transport": "http"}}
 			if a.checkPartnerTaskMCP([]any{server}, binding, value, parent["workspace"]) == nil {
 				link["document_mcp"] = true

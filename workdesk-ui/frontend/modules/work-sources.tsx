@@ -14,7 +14,7 @@ const key=(c:Citation)=>JSON.stringify([c.project_id,c.source_id,c.source_revisi
 const lookup=(route:string,params:Record<string,string>)=>route+'?'+new URLSearchParams(params);
 type Bib={key:string;type:string;fields:Record<string,string>;missing?:string[]};
 
-export function WorkSources({project,choices,onChange,disabled}:{project:string;choices:SourceChoices;onChange:(v:SourceChoices)=>void;disabled?:boolean}){
+export function WorkSources({project,choices,onChange,disabled,triggerRef}:{triggerRef?:React.RefObject<HTMLButtonElement|null>;project:string;choices:SourceChoices;onChange:(v:SourceChoices)=>void;disabled?:boolean}){
   const dlg=useRef<HTMLDialogElement>(null),[open,setOpen]=useState(false);
   const [query,setQuery]=useState(''),[hits,setHits]=useState<Hit[]>([]),[pubs,setPubs]=useState<PublicChoice[]>([]);
   const [record,setRecord]=useState<PublicChoice>(),[working,setWorking]=useState(false),[notice,setNotice]=useState('');
@@ -49,7 +49,7 @@ export function WorkSources({project,choices,onChange,disabled}:{project:string;
   }
   const bibPanel=useRef<HTMLDetailsElement>(null);
   const count=choices.local.length+choices.public.length+(choices.bib?.length||0);
-  return <><button type="button" className="wk-chip" disabled={disabled} onClick={()=>{dlg.current?.showModal();setOpen(true);}}>科研来源{count?' · '+count:''}</button>
+  return <><button ref={triggerRef} data-wb-source-trigger={triggerRef?true:undefined} hidden={!!triggerRef} style={triggerRef?{display:'none'}:undefined} type="button" className="wk-chip" disabled={disabled} onClick={()=>{dlg.current?.showModal();setOpen(true);}}>科研来源{count?' · '+count:''}</button>
     <dialog ref={dlg} className="wd-sources-dialog" aria-label="科研来源" onClose={()=>setOpen(false)}>
       <header><h2>科研来源</h2><button type="button" onClick={()=>dlg.current?.close()}>完成</button></header>
       <fieldset disabled={working||disabled}>

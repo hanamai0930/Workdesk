@@ -11,6 +11,9 @@ export default defineConfig({
   }],
   resolve: { alias: { '@': fileURLToPath(new URL('./frontend', import.meta.url)) } },
   build: { outDir: 'dist', emptyOutDir: true, manifest: true,
-    rollupOptions: { output: { manualChunks: { assistant: ['@assistant-ui/react'] } } },
+    rollupOptions: { output: {
+      assetFileNames: asset => asset.names.includes('pdf.worker.min.mjs') ? 'assets/pdf-worker-[hash].js' : 'assets/[name]-[hash][extname]',
+      manualChunks: { assistant: ['@assistant-ui/react'] },
+    } },
   },
 });

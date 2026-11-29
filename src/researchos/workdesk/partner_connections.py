@@ -9,31 +9,98 @@ from .partners.native_features import capabilities
 from .store import digest
 
 
-def turn_models(db, row, api, default_model):
-    """Only models selectable with this exact saved connection and billing route."""
-    choices = {default_model: '默认' if default_model == 'official-default' else default_model} if default_model else {}
+def codex_account_models(row, locations):
+    from uuid import UUID
+    try:
+        identity = str(UUID(row['account_id']))
+        if not locations or identity != row['account_id']:
+            return []
+        path = locations.user / 'providers' / 'codex' / 'accounts' / identity / '.codex' / 'models_cache.json'
+        return codex_cache_models(path,row.get('release_snapshot',{}).get('version'))
+    except (ValueError, OSError, KeyError, TypeError, AttributeError):
+        return []
+
+
+def codex_cache_models(path,release_version):
+    try:
+        if path.stat().st_size > 16 * 1024 * 1024:
+            return []
+        cache = json.loads(path.read_text(encoding='utf-8'))
+        if cache.get('client_version') != release_version:
+            return []
+        return [{'id':m['slug'], 'name':m.get('display_name') or m['slug'],
+                 'efforts':[r['effort'] for r in m.get('supported_reasoning_levels',[]) if isinstance(r.get('effort'),str)],
+                 'default_effort':m.get('default_reasoning_level')}
+                for m in sorted(cache['models'],key=lambda m:m.get('priority',9999))
+                if m.get('visibility')=='list' and isinstance(m.get('slug'),str) and m['slug']]
+    except (ValueError, OSError, KeyError, TypeError, AttributeError):
+        return []
+
+
+def stock_deepseek_efforts(row,locations):
+    """0.2.2-rc.5 model-info.ts publishes the same reasoning levels for its stock account and API adapters."""
+    if not locations or row.get('release_id')!='deepseek-0.2.2-rc.5-windows-amd64-c4b343ff0602332a':
+        return False
+    from uuid import UUID
+    try:
+        identity=str(UUID(row['account_id']))
+        if identity!=row['account_id']:
+            return False
+        profile=locations.user/'providers'/'deepseek'/'accounts'/identity/'.dsh'/'profiles'/'sdk'
+        if not profile.exists():
+            return True
+        manifest=json.loads((profile/'package.json').read_text(encoding='utf8'))
+        if manifest.get('dependencies') or manifest.get('dsh',{}).get('profile',{}).get('bundles')!=['@deepseek-ai/dsh-base','@deepseek-ai/dsh-sdk-app']:
+            return False
+        for filename in ('cordis.yml','cordis.patch.yml'):
+            source=(profile/filename).read_text(encoding='utf8')
+            content=''.join(line.strip() for line in source.splitlines() if not line.lstrip().startswith('#'))
+            if content!='[]':
+                return False
+        return True
+    except (OSError,ValueError,TypeError,KeyError):
+        return False
+
+
+def turn_models(db, row, api, default_model, locations=None):
+    """Read only the catalog of the selected account, release and billing route."""
+    models=[]
     if row.get('route') == 'api':
-        models = api.get('models', [])
-    elif row.get('partner_id') == 'deepseek' and db.execute(
+        models=api.get('models',[])
+    elif row.get('partner_id') == 'codex':
+        models=codex_account_models(row,locations)
+    if row.get('route')=='account' and not models and db.execute(
             "SELECT 1 FROM sqlite_master WHERE type='table' AND name='core_partner_events'").fetchone():
-        record = db.execute("""SELECT json_extract(e.data,'$.models')
-            FROM core_partner_objects r JOIN core_partner_events e ON r.id=e.run_id
-            WHERE r.kind='run' AND json_extract(r.data,'$.connection_id')=?
-            AND json_extract(r.data,'$.connection_revision')=?
+        record=db.execute("""SELECT e.data FROM core_partner_objects r
+            JOIN core_partner_events e ON r.id=e.run_id WHERE r.kind='run'
             AND json_extract(r.data,'$.account_id')=? AND json_extract(r.data,'$.release_id')=?
-            AND json_extract(e.data,'$.kind')='native_model_selected'
-            ORDER BY e.seq DESC LIMIT 1""", (row['id'], row.get('revision'), row.get('account_id'),
-                                            row.get('release_id'))).fetchone()
-        models = json.loads(record[0]) if record and record[0] else []
-    else:
-        models = []
-    for model in models:
-        if isinstance(model, dict) and isinstance(model.get('id'), str) and model['id']:
-            choices[model['id']] = model.get('name') or model['id']
-    return [{'id': model, 'name': name} for model, name in choices.items()]
+            AND (json_extract(r.data,'$.mode')='inspect' OR json_extract(r.data,'$.connection_snapshot.route')='account')
+            AND (json_array_length(e.data,'$.models')>0 OR json_array_length(e.data,'$.native.models.availableModels')>0
+                 OR json_type(e.data,'$.native.configOptions')='array' AND EXISTS (
+                 SELECT 1 FROM json_each(e.data,'$.native.configOptions') WHERE json_extract(value,'$.category')='model'))
+            ORDER BY json_extract(r.data,'$.created') DESC,e.seq DESC LIMIT 1""",
+            (row.get('account_id'),row.get('release_id'))).fetchone()
+        if record:
+            event=json.loads(record[0])
+            from .partners.model_options import acp_catalog
+            models,active,_,_=acp_catalog(event.get('native') or {}) if isinstance(event.get('native'),dict) else ([],None,None,None)
+            models=event.get('models') or models
+            active=event.get('model') or (event.get('selection') or {}).get('model') or active
+            if active:
+                models=sorted(models,key=lambda m:m.get('id')!=active)
+    entries=[{'id':m['id'],'name':m.get('name') or m['id'],
+              'efforts':m.get('efforts') or [],'default_effort':m.get('default_effort')}
+             for m in models if isinstance(m,dict) and isinstance(m.get('id'),str) and m['id']]
+    if entries and row.get('partner_id')=='deepseek' and (row.get('route')=='account' or api.get('id')=='deepseek') and stock_deepseek_efforts(row,locations):
+        for entry,native in zip(entries,(m for m in models if isinstance(m,dict) and isinstance(m.get('id'),str) and m['id'])):
+            if 'efforts' not in native:
+                entry.update(efforts=['off','low','high','max'],default_effort='high')
+    if not entries and default_model:
+        entries=[{'id':default_model,'name':'工作端默认' if default_model=='official-default' else default_model,'efforts':[]}]
+    return entries
 
 
-def projection(db):
+def projection(db, locations=None):
     partners, providers = catalog()
     from .partners.permissions import catalog as permission_catalog
     permission_modes = {row['partner_id']: row['modes'] for row in permission_catalog()}
@@ -41,6 +108,11 @@ def projection(db):
     apis = {p['id']: p for p in providers}
     accounts = {a['id']: a for a in objects(db, 'account')}
     policies = {p['id']: p for p in objects(db, 'release-policy')}
+    defaults = {}
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='collaboration'").fetchone():
+        for (data,) in db.execute("SELECT data FROM collaboration WHERE kind='partner_model_defaults'"):
+            pref = json.loads(data)
+            defaults[pref['connection_id']] = pref
     connections = []
     for raw in objects(db, 'connection'):
         row = deepcopy(raw)
@@ -68,14 +140,27 @@ def projection(db):
             available, reason = False, '官方账号待登录或核对'
         model = row.get('model') if route == 'api' else row.get('model') or 'official-default'
         source = (apis.get(api, {}).get('name', api or '') + ' API') if route == 'api' else '官方账号'
+        configured_model=model
+        selectable_models=turn_models(db,row,apis.get(api,{}),model,locations)
+        if model=='official-default' and selectable_models and selectable_models[0]['id']!='official-default':
+            model=selectable_models[0]['id']
+        pref=defaults.get(row['id'],{})
+        if str(pref.get('revision'))!=str(row.get('revision')) or not any(m['id']==pref.get('model') for m in selectable_models):
+            pref={}
+        model=pref.get('model',model)
+        entry=next((m for m in selectable_models if m['id']==model),{})
+        effort=(row.get('options') or {}).get('reasoningEffort') or entry.get('default_effort') or 'default'
+        if pref.get('effort') in ['default',*(entry.get('efforts') or [])]:
+            effort=pref['effort']
+        if model!=configured_model:
+            row['saved_model']=configured_model
         # The account label is user supplied; include each visible field only once.
         model_name = '默认模型' if model == 'official-default' else model
         parts = (names.get(partner, partner), model_name, account.get('label'))
         choice_label = ' · '.join(dict.fromkeys(part for part in parts if part))
         features = capabilities({'provider':partner,'route':route,'api_provider':api,
                                  'release_id':row.get('release_id'),'version':release.get('version')})
-        selectable_models = turn_models(db, row, apis.get(api, {}), model)
-        row.update(choice_label=choice_label, turn_models=selectable_models, kind='partner_connection', execution='partner_native', provider=partner,
+        row.update(configured_model=configured_model,effort=effort,choice_label=choice_label, turn_models=selectable_models, kind='partner_connection', execution='partner_native', provider=partner,
                    revision=str(row.get('revision', '')), api_provider=api, api_name=apis.get(api, {}).get('name'),
                    account_label=account.get('label'), account_revision=account.get('revision'),
                    auth_generation=account.get('auth_generation') or account.get('login_run_id'),
@@ -99,8 +184,8 @@ def projection(db):
     return {'partners': partners, 'api_providers': providers, 'connections': connections, 'source': 'VERSIONED_PARTNER_RECORDS', 'no_dispatch': True}
 
 
-def selected(db, identity, revision=None):
-    row = next((c for c in projection(db)['connections'] if c['id'] == identity), None)
+def selected(db, identity, revision=None, locations=None):
+    row = next((c for c in projection(db,locations)['connections'] if c['id'] == identity), None)
     if not row or revision is not None and str(revision) != row['revision']:
         raise ValueError('伙伴连接已变化，请刷新后重新选择。')
     if not row['available']:
@@ -108,22 +193,27 @@ def selected(db, identity, revision=None):
     return row
 
 
-def check_frozen(db, frozen):
-    current = selected(db, frozen.get('id'), frozen.get('revision'))
+def check_frozen(db, frozen, locations=None):
+    current = selected(db, frozen.get('id'), frozen.get('revision'),locations)
     for key in ('provider', 'account_id', 'secret_version', 'auth_generation', 'release_id', 'route', 'api_provider', 'model'):
         expected = frozen.get('saved_model', frozen.get('model')) if key == 'model' else frozen.get(key)
-        if expected != current.get(key):
+        if expected != (current.get('configured_model',current.get(key)) if key=='model' else current.get(key)):
             raise ValueError('伙伴账号、凭据、版本或模型已变化；未改用其他连接。')
-    if frozen.get('saved_model') is not None:
-        return {**current, 'saved_model': current['model'], 'model': frozen['model']}
-    return current
+    result={**current,'model':frozen['model'],'effort':frozen.get('effort','default')}
+    result.pop('saved_model',None)
+    if 'saved_model' in frozen:
+        result['saved_model']=frozen['saved_model']
+    return result
 
 
 def model_member(connection):
-    revision = int(digest({k:connection.get(k) for k in ('id','revision','account_id','auth_generation','secret_version','release_id')})[:13],16)+1
+    version={k:connection.get(k) for k in ('id','revision','account_id','auth_generation','secret_version','release_id')}
+    if connection.get('saved_model') is not None or connection.get('effort','default')!='default':
+        version.update(model=connection['model'],effort=connection.get('effort','default'))
+    revision=int(digest(version)[:13],16)+1
     return {'id': 'partner-member:' + connection['id'], 'revision': revision,
             'name': connection['name'], 'choice_label': connection['choice_label'], 'role': '工作伙伴', 'provider': connection['provider'],
-            'model': connection['model'], 'effort': 'default', 'tier': 'standard',
+            'model': connection['model'], 'effort': connection.get('effort','default'), 'tier': 'standard',
             'connection_id': connection['id'], 'connection_revision': connection['revision'],
             'kind': 'partner_connection', 'enabled': True, 'available': connection['available']}
 

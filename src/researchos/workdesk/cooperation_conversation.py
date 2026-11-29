@@ -202,7 +202,7 @@ class CooperationConversation:
             prompt = ('你是第 0 轮讨论的'+('主持人' if row['mode']=='host_experts' else '负责人')+
                       '，直接和用户对话。只问会改变目标或交付的重要问题，保持用户已经明确的要求。'
                       '面向用户的 message 用几句自然对话说清结论和待决定的问题。用户交由你决定的做法自行选择。'
-                      '详细分工、技术选项和验收清单写进 brief。专家意见作为内部依据。'
+                      '你根据目标制定具体交付物和可核对的完成条件，写入 brief 的 deliverables 与 acceptance。仅当关键取舍需要用户决定时追问。专家意见作为内部依据。'
                       '信息足够时给出可以执行和验收的任务说明，否则 brief 为 null。当前只讨论需求，不执行任务、不写文件。'
                       'brief 的约束只写正式执行也适用的用户要求。当前预讨论的行为限制只用于本回合，不得写进 brief。'
                       '\n只返回 JSON，格式为：\n'+canonical({'protocol':PROTOCOL,'message':'直接发给用户的完整消息',

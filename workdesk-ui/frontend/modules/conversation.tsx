@@ -1,10 +1,11 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactElement } from 'react';
 import { AssistantRuntimeProvider, useExternalStoreRuntime, useAuiState, ThreadPrimitive, MessagePrimitive, ComposerPrimitive, type ThreadMessageLike, type TextMessagePartProps } from '@assistant-ui/react';
-import { ArrowUp, Plus, Folder, File, Plug, Lock, ChevronDown, Workflow, Sparkles, Copy, Pencil } from 'lucide-react';
+import { ArrowUp, Plus, Folder, File, Files, Paperclip, Plug, Lock, ChevronDown, Workflow, Sparkles, Copy, Pencil } from 'lucide-react';
 import { ContextMenu } from 'radix-ui';
 import { Button } from '../components/ui/button';
 import { Textarea } from '../components/ui/textarea';
 import {WorkSources,emptySources,sourceNote} from './work-sources';
+import { clipboardScreenshots } from './task-composer-files';
 import { NativeSelect } from '../components/ui/native-select';
 import { Badge } from '../components/ui/badge';
 import { Template } from '../components/template';
@@ -144,13 +145,16 @@ function LegacyConversation({v,scenes,names,isLocked,controls,independent,cooper
   const workspace=useQuickWorkspaceView(independentConversation,workspaceKey);
   const preferences=(window as Window & {WorkdeskSettingsPreferences?:{get:()=>{userNickname?:string;assistantNickname?:string}}}).WorkdeskSettingsPreferences?.get();
   const workNames=independentConversation?{user:preferences?.userNickname?.trim()||'User',assistant:preferences?.assistantNickname?.trim()||''}:null;
-  const Scene=()=> <Button variant="ghost" className="wk-chip" data-wb-menu="scene" aria-label="选择工作场景" disabled={isLocked||v.workLoading}><Folder/><span>{scenes[v.scene]?.name||'未分类'}</span>{isLocked?<Lock/>:<ChevronDown/>}</Button>;
+  const resumeAttempt=independentConversation&&v.detail.task.spec.runtime_mode==='official'?v.detail.attempts.at(-1):undefined;
+  const resumeFiles=resumeAttempt?bridge.resumeFiles(v.detail.task.id,resumeAttempt.id):[];
+  const sourceTrigger=useRef<HTMLButtonElement>(null);
+  const Scene=()=> <Button variant="ghost" type="button" className="wk-chip" data-wb-menu="scene" aria-label="选择工作场景" disabled={isLocked||v.workLoading}><Folder/><span>{scenes[v.scene]?.name||'未分类'}</span>{isLocked?<Lock/>:<ChevronDown/>}</Button>;
   return <NativeDetail.Provider value={independentWork?v.detail:null}><WorkNames.Provider value={workNames}><ProviderName.Provider value={names[chat?(c?.provider||v.chatProvider):(v.dialogue?.config.provider||v.provider)]||'AI'}><AssistantRuntimeProvider runtime={runtime}>
     <ThreadPrimitive.Root className={`wk-conversation ${independentWork?'wk-independent':''} ${selected?'':'is-empty'} ${independentConversation?'wk-independent-active':''} ${independentConversation&&workspace.open?'wk-independent-side-open':''}`} aria-label={chat?'Chat 对话区':'Work 对话区'} aria-busy={!chat&&!!v.workLoading} data-workspace-expanded={independentConversation&&workspace.expanded} data-assistant-ui="external-store" data-work-mode={chat?'chat':v.type} data-work-provider={independentWork?v.provider:undefined} style={independentWork?independentAppearance(v.provider) as any:undefined}>
       {independentConversation?<IndependentConversationHeader v={v} open={workspace.open} toggleRef={workspace.toggleRef}
         onToggle={workspace.toggle} onOpenTab={(tool,entry)=>workspace.openTool(tool,entry?.file)}/>:!chat&&<div className="wk-work-toolbar">
         {independentWork?<IndependentProvider v={v} names={names} isLocked={isLocked}/>:<span className="wk-work-toolbar-label"><Workflow/>合作工作</span>}
-        {independentWork&&<WorkGoalButton defaults={{project:v.project,goal:v.input,provider:v.provider,connection:v.connectionId,connectionRevision:v.connectionRevision,access:v.workAccess,selection:v.formDraft?.fileSelection,files:[...String(v.files||'').split(/\r?\n/).filter(Boolean),...(v.attachments||[]).map((f:any)=>f.file)]}}/>}
+        {independentWork&&location.hash.startsWith('#work/draft/')&&<WorkGoalButton defaults={{project:v.project,goal:v.input,provider:v.provider,connection:v.connectionId,connectionRevision:v.connectionRevision,access:v.workAccess,selection:v.formDraft?.fileSelection,files:[...String(v.files||'').split(/\r?\n/).filter(Boolean),...(v.attachments||[]).map((f:any)=>f.file)]}}/>}
         <WorkModeSwitch v={v} selected={selected}/>
       </div>}
       {selected&&<>
@@ -181,15 +185,9 @@ function LegacyConversation({v,scenes,names,isLocked,controls,independent,cooper
       <div className={'wk-home'+(compactWork?' wk-home-compact':'')}>
         {independentConversation&&<IndependentRunState detail={v.detail} busy={v.busy}/>}
         {!selected&&<div className="wk-greeting"><h1>新建对话</h1></div>}
-        {!chat&&!selected&&<details className="wk-draft-options"><summary>工作设置</summary>
-          <div className="wk-setup"><Scene/><Button type="button" variant="ghost" className="wk-chip" data-wb-menu="project" aria-label="选择工作区或项目" disabled={v.workLoading}><Folder/>{project?.name||'选择项目'}</Button><Button type="button" className="wk-chip" variant="ghost" data-wb="files"><File/>工作区文件</Button></div>
-          {independentWork&&<>
-          <label>完成条件<textarea id="wb-completion-criteria" maxLength={4000} defaultValue={v.formDraft?.completionCriteria||''} onChange={e=>{v.formDraft.completionCriteria=e.target.value;}}/></label>
-          <label>交付文件（每行一个项目相对路径）<textarea id="wb-delivery-paths" defaultValue={v.formDraft?.deliveryPaths||''} onChange={e=>{v.formDraft.deliveryPaths=e.target.value;}}/></label>
-          <IndependentService service={independent?.service}/></>}
-        </details>}
-        {independentWork&&!selected&&<WorkSources key={v.project||'none'} project={v.project||''} disabled={v.busy||v.workLoading} choices={v.formDraft?.sourcesProject===v.project?v.formDraft.sources||emptySources:emptySources}
+        {independentWork&&!selected&&<WorkSources triggerRef={sourceTrigger} key={v.project||'none'} project={v.project||''} disabled={v.busy||v.workLoading} choices={v.formDraft?.sourcesProject===v.project?v.formDraft.sources||emptySources:emptySources}
           onChange={value=>bridge.selectIndependentConfig({formDraft:{...v.formDraft,sourcesProject:v.project,sources:value,publicSourceNote:sourceNote(value)}})}/>}
+        {independentWork&&!selected&&<div className="wk-new-work-scene"><Scene/></div>}
         <ComposerPrimitive.Root id={chat?'wb-chat-form':'wb-work-form'} onSubmit={e=>e.stopPropagation()}>
           <div className="wk-composer-group"><div className="wk-composer">
             {!chat&&!selected&&<div aria-live="polite">
@@ -202,13 +200,20 @@ function LegacyConversation({v,scenes,names,isLocked,controls,independent,cooper
               {v.preparingFiles&&<small>正在准备附件…</small>}
               {v.fileError&&<div role="alert">附件未就绪：{v.fileError} <button type="button" className="wk-chip" data-wb="dismiss-file-error">忽略本次添加</button></div>}
             </div>}
+            {resumeAttempt&&<div aria-live="polite">{resumeFiles.map((f:{file:string})=><button type="button" className="wk-chip" key={f.file}
+                aria-label={'移除附件 '+f.file.split('/').pop()} disabled={v.busy||v.preparingFiles} onClick={()=>bridge.removeResumeFile(v.detail.task.id,resumeAttempt.id,f.file)}><File size={15}/>{f.file.split('/').pop()} ×</button>)}
+              {v.preparingFiles&&<small>正在准备附件…</small>}{v.fileError&&<span role="alert">{v.fileError} <button type="button" data-wb="dismiss-file-error">关闭提示</button></span>}</div>}
             <ComposerPrimitive.Input asChild submitMode="none" addAttachmentOnPaste={false} cancelOnEscape={false} unstable_focusOnThreadSwitched={false}>
-              <Textarea id={chat?'wb-chat-input':'wb-work-input'} rows={compactWork?1:2} aria-label={chat?'Chat 消息':'工作目标'} disabled={!chat&&v.workLoading} placeholder={chat?'输入消息':selected?'输入补充要求':independentWork?independentBrand(v.provider).placeholder:'输入任务目标'}/>
+              <Textarea onPaste={independentWork&&(!selected||resumeAttempt&&!pending)&&!v.preparingFiles&&!v.busy&&!v.workLoading?e=>clipboardScreenshots(e,bridge.uploadComposerFiles):undefined} id={chat?'wb-chat-input':'wb-work-input'} rows={compactWork?1:2} aria-label={chat?'Chat 消息':'工作目标'} disabled={!chat&&v.workLoading} placeholder={chat?'输入消息':selected?'输入补充要求':independentWork?independentBrand(v.provider).placeholder:'输入任务目标'}/>
             </ComposerPrimitive.Input>
             <div className="wk-composer-tools">{!chat&&!selected&&<>
+              {!independentWork&&<><Scene/>
+              <Button type="button" variant="ghost" size="icon" className="wk-icon" data-wb-menu="project" aria-label="选择工作区或项目" title={'项目 · '+(project?.name||'本地临时工作区')} disabled={v.workLoading}><Folder/></Button></>}
+              <Button type="button" variant="ghost" size="icon" className="wk-icon" data-wb="files" aria-label="工作区文件" title="选择工作区文件" disabled={v.workLoading||v.preparingFiles}><Files/></Button>
+
               <input id="wb-inline-files" type="file" multiple hidden disabled={v.preparingFiles||v.workLoading||v.busy}/>
-              <Button type="button" variant="ghost" size="icon" aria-label="添加附件" title="添加附件，也可拖放到输入框" disabled={v.preparingFiles||v.workLoading||v.busy}
-                onClick={e=>e.currentTarget.form?.querySelector<HTMLInputElement>('#wb-inline-files')?.click()}><File/></Button></>}{!chat&&<Button type="button" variant="ghost" size="icon" className="wk-icon"
+              {!independentWork&&<Button type="button" variant="ghost" size="icon" aria-label="添加附件" title="添加附件，也可拖放到输入框" disabled={v.preparingFiles||v.workLoading||v.busy}
+                onClick={e=>e.currentTarget.form?.querySelector<HTMLInputElement>('#wb-inline-files')?.click()}><Paperclip/></Button>}</>}{!chat&&<Button type="button" variant="ghost" size="icon" className="wk-icon"
               data-wb-menu="work-tools" aria-haspopup="menu" aria-expanded={v.menu==='work-tools'}
               aria-label="工作功能" title="添加文件、Skill、MCP 和聊天引用" disabled={v.workLoading||v.busy}><Plus/></Button>}
               {!chat&&v.workPlanOnly&&<Button type="button" variant="ghost" className="wk-chip" data-wb="work-plan-mode"

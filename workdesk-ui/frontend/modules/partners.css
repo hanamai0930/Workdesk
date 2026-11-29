@@ -47,6 +47,8 @@
   .wd-partners-confirm p,.wd-partners-uncertain p { margin:8px 0; }
   .wd-partners-uncertain button { margin:5px 8px 0 0; }
   .wd-partners-route-status { display:flex; flex-wrap:wrap; gap:8px 24px; font-size:13px; }
+  .wd-partners-model-defaults { display:grid;gap:12px;margin-top:12px;min-width:0; }
+  .wd-partners-model-defaults>button { justify-self:start; }
   .wd-partners-fields { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:14px; }
   .wd-partners label { display:grid; gap:7px; min-width:0; color:var(--wk-text); font-size:13px; line-height:1.5; }
   .wd-partners [data-slot="native-select-wrapper"] { width:100%; min-width:0; }

@@ -20,6 +20,8 @@
   :scope .wk-independent-welcome>.wk-work-brand-icon { width:48px;height:48px;margin:0 auto 22px;font-size:26px; }
   :scope .wk-independent-welcome h1 { font-size:27px;font-weight:500;line-height:1.5;letter-spacing:0;margin:0; }
   :scope .wk-independent-welcome p { margin-top:10px;font-size:13px;color:var(--wk-muted);line-height:1.8; }
+  .wk-new-work-scene {display:flex;justify-content:flex-start;margin:0 0 6px;}
+  .wk-new-work-scene .wk-chip {max-width:100%;min-height:32px;padding-inline:8px;}
   :scope .wk-independent .wk-setup { margin:0 12px 10px; }
   :scope .wk-independent .wk-setup>.wk-chip { padding:4px 10px;background:rgba(var(--work-rgb),.035);border:1px solid rgba(var(--work-rgb),.06);border-radius:10px; }
   :scope .wk-independent .wk-composer { background:var(--wd-work-composer-bg,var(--wk-bg));border-color:rgba(var(--work-rgb),.14);box-shadow:0 5px 24px rgba(20,24,40,.04); }

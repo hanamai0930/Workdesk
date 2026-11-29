@@ -649,7 +649,7 @@ export function SettingsPage(props: SettingsProps) {
     case 'usage': content = focus === 'activity' || focus === 'calls'
       ? <SettingsTokenUsage key={focus} mode={focus}/> : <SettingsUsage/>; break;
     case 'storage': content = <StorageSettings/>; break;
-    case 'extensions': content = <SettingsExtensions/>; break;
+    case 'extensions': content = <SettingsExtensions focus={focus}/>; break;
     case 'management': content = <SettingsManagementSummary/>; break;
     case 'operations': content = <OperationsSettings/>; break;
     default:

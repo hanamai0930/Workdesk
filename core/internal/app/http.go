@@ -266,12 +266,18 @@ func (a *App) v2(w http.ResponseWriter, r *http.Request, path string) (any, erro
 	if path == "/api/v2/jobs" || (strings.HasPrefix(path, "/api/v2/jobs/") && strings.Count(path, "/") == 4) {
 		return a.documentJobs(q, strings.TrimPrefix(strings.TrimPrefix(path, "/api/v2/jobs"), "/"))
 	}
+	if path == "/api/v2/native-capabilities" {
+		return a.partnerInventory(q.Get("release"))
+	}
 	if path == "/api/v2/partners" || path == "/api/v2/components" || path == "/api/v2/accounts" || path == "/api/v2/connections" || path == "/api/v2/component-operations" || path == "/api/v2/partner-runs" {
 		return a.partnersView(path)
 	}
 	if strings.HasPrefix(path, "/api/v2/partner-runs/") && strings.HasSuffix(path, "/events") {
 		id := strings.TrimSuffix(strings.TrimPrefix(path, "/api/v2/partner-runs/"), "/events")
 		after, _ := strconv.ParseInt(q.Get("after"), 10, 64)
+		if q.Get("view") == "activity" {
+			return a.partnerActivity(id, after)
+		}
 		return a.partnerRunEvents(id, after)
 	}
 	if strings.HasPrefix(path, "/api/v2/partner-runs/") {

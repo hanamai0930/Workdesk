@@ -162,7 +162,7 @@ class Service(TaskDraftCommands, TaskExecutionCommands):
         profiles=self.profiles.list()
         from .partner_connections import projection
         with self.store.read() as db:
-            partner_connections = projection(db)
+            partner_connections = projection(db,self.locations)
         return {'protocol':PROTOCOL_VERSION,'health':self.health(),'projects':projects,'tasks':tasks,'profiles':profiles,
                 'partner_connections':partner_connections,
                 'task_catalog_scope':'RECENT_200; FULL_RECORDS_USE_RECORD_CATALOG',

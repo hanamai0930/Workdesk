@@ -188,15 +188,25 @@ class Handler(BaseHTTPRequestHandler):
         if new_route not in SETUP_POST | {'api/stop','api/v1/command','api/v1/profile-check','api/v1/resource-quota-check',
                 'api/v1/settings-qwen-quota','api/v1/settings-qwen-quota-login','api/v1/settings-qwen-quota-cancel','api/v1/coordinator-text-rework-recovery',
                 'api/v1/fixed-public-skills','api/v1/fixed-capability-preview','api/open-chat','api/pick-directory','api/pick-partner-bundle',
-                'api/preferences','api/preferences/recover','api/open-project-file','api/dev-exit','api/program-update'}:
+                'api/preferences','api/preferences/recover','api/open-project-file','api/dev-exit','api/program-update','api/docx-layout-preview'}:
             self.reply(404, {'error': '此界面没有任务派发入口。'}); return
         try:
             length = int(self.headers.get('Content-Length', '0'))
-            maximum=16*1024*1024 if new_route.startswith('api/v1/') and new_route not in SETUP_POST else 4096
+            maximum=16*1024*1024 if (new_route.startswith('api/v1/') and new_route not in SETUP_POST) or new_route=='api/docx-layout-preview' else 4096
             if length<=0 or maximum is not None and length>maximum or self.headers.get_content_type() != 'application/json':
                 self.reply(400, {'error': '请求格式不支持。'}); return
             data = json.loads(self.rfile.read(length))
             if not isinstance(data, dict): raise ValueError('请求格式不支持。')
+            if new_route=='api/docx-layout-preview':
+                from researchos.workdesk.professional_tools.office_render import docx_preview_pdf
+                if set(data)!={'data'} or not isinstance(data['data'], str):
+                    raise ValueError('Word 预览需要文档内容。')
+                rendered=docx_preview_pdf(base64.b64decode(data['data'], validate=True))
+                if rendered is None:
+                    self.reply(200, {'format':'text','reason':'未安装 LibreOffice，显示正文预览。'})
+                else:
+                    self.reply(200, rendered, mime='application/pdf')
+                return
             if new_route=='api/program-update':
                 if data or not PROFILE or PROFILE['channel'] != 'release':
                     raise ValueError('源码实例沿开发与日用集成流程更新。安装版可在此选择发行包。')
