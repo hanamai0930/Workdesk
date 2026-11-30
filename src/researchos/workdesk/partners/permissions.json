@@ -3,7 +3,7 @@
   "reviewed_at": "2026-11-27",
   "scope": "OFFICIAL_NATIVE_APPROVAL; A_WORKING_DIRECTORY_IS_NOT_EXECUTION_ISOLATION",
   "partners": [
-    {"partner_id":"codex","default":"workspace","version":"0.172.0","coordination_readonly":{"id":"coordination_readonly","supported":true,"native":{"transport":"codex","thread":{"approvalPolicy":"never","approvalsReviewer":"user","sandbox":"read-only"}}},"modes":[
+    {"partner_id":"codex","default":"workspace","version":"0.172.0","computer_only":{"id":"computer_only","name":"仅操作选定窗口","description":"每项窗口操作由你确认。此工作没有项目文件或终端环境。","requires_computer_window":true,"supported":true,"native":{"transport":"codex","thread":{"approvalPolicy":"never","approvalsReviewer":"user","permissions":":read-only","runtimeWorkspaceRoots":[]}}},"coordination_readonly":{"id":"coordination_readonly","supported":true,"native":{"transport":"codex","thread":{"approvalPolicy":"never","approvalsReviewer":"user","sandbox":"read-only"}}},"modes":[
       {"id":"workspace","name":"请求批准","description":"工作区写入模式，官方工作端按需向你请求批准。","supported":true,"native":{"transport":"codex","thread":{"approvalPolicy":"on-request","approvalsReviewer":"user","sandbox":"workspace-write"}}},
       {"id":"auto","name":"官方自动审核","description":"保留按需审批，由 Codex 官方自动审核器审核请求。","supported":true,"native":{"transport":"codex","thread":{"approvalPolicy":"on-request","approvalsReviewer":"auto_review","sandbox":"workspace-write"}}},
       {"id":"full","name":"完全访问权限","description":"使用官方完整访问模式，不再逐项请求批准。","supported":true,"native":{"transport":"codex","thread":{"approvalPolicy":"never","approvalsReviewer":"user","sandbox":"danger-full-access"}}}

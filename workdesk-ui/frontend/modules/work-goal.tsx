@@ -22,6 +22,7 @@ export function WorkGoalButton({taskId,defaults={},triggerRef}:{taskId?:string;d
    try{await coreClient.loadIdentity();setPending(pendingGoal());
     const [data,d]=await Promise.all([coreClient.request<Catalog>('v1/planning'),taskId?coreClient.request('v1/task?id='+encodeURIComponent(taskId)):null]);
     if(!dialog.current?.open)return;
+    if((d?.task.spec.access||defaults.access)==='computer_only')throw Error('仅操作选定窗口的权限仅用于本次独立工作。要设置持续目标，请从计划页单独选择连接和访问权限。');
     if(d){const t=d.task;setInitial({project:t.project_id,goal:t.spec.goal,provider:t.spec.provider,connection:t.spec.partner_connection?.id,connectionRevision:t.spec.partner_connection?.revision,access:t.spec.access,files:Object.keys(t.spec.materials||{})});setDetail(d);}
     setCatalog(data);
    }catch(e){setError(String(e));}

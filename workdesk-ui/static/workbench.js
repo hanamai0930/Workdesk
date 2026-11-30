@@ -49,6 +49,8 @@
   async function command(kind,payload){
     if(kind==='independent.send'&&!payload.task_id){
       checkPartnerCapabilities();
+      if(v.type==='independent'&&payload.work_scene==='computer'&&!payload.plan_only&&v.formDraft?.computerWindow)
+        payload={...payload,computer_window:structuredClone(v.formDraft.computerWindow)};
       if(v.formDraft?.sourcesProject===v.project&&v.formDraft.sources){
         payload={...payload,goal:payload.goal+(v.formDraft.publicSourceNote||'')};
         if(v.formDraft.sources.local.length)payload.knowledge_citations=v.formDraft.sources.local.map(hit=>hit.citation);
@@ -843,6 +845,7 @@
     if(action==='work-plan-mode'){
       closeMenu();
       if(!canPlan())return;
+      if(!v.workPlanOnly&&v.workAccess==='computer_only')throw Error('使用计划模式前，请先重新选择访问权限。');
       v.workPlanOnly=!v.workPlanOnly;
       features.autosave();
       draw();

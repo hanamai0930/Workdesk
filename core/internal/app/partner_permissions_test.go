@@ -57,3 +57,16 @@ func TestPartnerPermissionFrozenDefaultOverrideAndFullConfirmation(t *testing.T)
 		t.Fatalf("preference: %v", err)
 	}
 }
+
+func TestOnlySelectedWindowMustMatchPriorReceipt(t *testing.T) {
+	target := map[string]any{"hwnd": float64(1), "pid": float64(2), "process_start": "3", "class_name": "Fixture", "title": "Window"}
+	old := map[string]any{"resolved_permission": map[string]any{"value": "computer_only"}, "computer_window": target}
+	parent := map[string]any{"spec": `{"computer_window":{"hwnd":1,"pid":2,"process_start":"3","class_name":"Fixture","title":"Window"}}`}
+	if !sameComputerPermission(old, parent, "computer_only") || sameComputerPermission(old, parent, "workspace") {
+		t.Fatal("previous window permission did not bind the continuing task")
+	}
+	target["pid"] = float64(4)
+	if sameComputerPermission(old, parent, "computer_only") || sameComputerPermission(nil, parent, "computer_only") {
+		t.Fatal("a different window or an old general-purpose session was accepted")
+	}
+}

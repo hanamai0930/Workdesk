@@ -69,6 +69,9 @@ func (a *App) partnerTaskResume(p, parent, binding, connection, account map[stri
 		if err != nil || old == nil || old["id"] != handoff["prior_run_id"] || old["session_id"] != rows[0]["session_id"] || old["state"] != "COMPLETED" || old["local_exit_confirmed"] != true || !samePartnerWorkspace(old["workspace"], parent["workspace"]) || old["connection_id"] != binding["id"] || fmt.Sprint(old["connection_revision"]) != fmt.Sprint(binding["revision"]) || old["partner_id"] != binding["provider"] || old["account_id"] != account["id"] || old["secret_version"] != account["secret_version"] || old["release_id"] != connection["release_id"] {
 			return nil, errors.New("原模型的完成回执与切换记录不符")
 		}
+		if !sameComputerPermission(old, parent, access) {
+			return nil, errors.New("原窗口或权限边界已变化，请另开工作")
+		}
 		snapshot, _ := old["connection_snapshot"].(map[string]any)
 		if snapshot == nil || snapshot["route"] != connection["route"] || connectionAPIProvider(snapshot) != connectionAPIProvider(connection) || str(snapshot["model"]) == str(connection["model"]) {
 			return nil, errors.New("原工作端路线或所选型号与切换记录不符")
@@ -91,6 +94,9 @@ func (a *App) partnerTaskResume(p, parent, binding, connection, account map[stri
 	if e != nil || old == nil || old["state"] != "COMPLETED" || old["local_exit_confirmed"] != true || old["session_id"] != resume["resume_session"] || old["partner_id"] != binding["provider"] || old["account_id"] != account["id"] || old["secret_version"] != account["secret_version"] || old["connection_id"] != connection["id"] || number(old["connection_revision"]) != number(connection["revision"]) || old["release_id"] != connection["release_id"] || !samePartnerWorkspace(old["workspace"], parent["workspace"]) {
 		return nil, errors.New("原已完成工作、账号、凭据、版本或目录不符，未续跑")
 	}
+	if !sameComputerPermission(old, parent, access) {
+		return nil, errors.New("原窗口或权限边界已变化，请另开工作")
+	}
 	oldConnection, _ := old["connection_snapshot"].(map[string]any)
 	if oldConnection == nil || oldConnection["route"] != connection["route"] || oldConnection["model"] != connection["model"] || (connection["route"] == "api" && connectionAPIProvider(oldConnection) != connectionAPIProvider(connection)) {
 		return nil, errors.New("原会话的路线、API 厂商或模型已变化，未续跑")
@@ -99,6 +105,17 @@ func (a *App) partnerTaskResume(p, parent, binding, connection, account map[stri
 		return nil, e
 	}
 	return resume, nil
+}
+
+func sameComputerPermission(old, parent map[string]any, access string) bool {
+	previous, _ := old["resolved_permission"].(map[string]any)
+	if previous["value"] != "computer_only" && access != "computer_only" {
+		return true
+	}
+	var spec map[string]any
+	return previous["value"] == "computer_only" && access == "computer_only" &&
+		json.Unmarshal([]byte(str(parent["spec"])), &spec) == nil && old["computer_window"] != nil &&
+		sameDocumentValue(old["computer_window"], spec["computer_window"])
 }
 
 func samePartnerWorkspace(left, right any) bool {
@@ -273,17 +290,26 @@ func (a *App) partnerTask(method string, p map[string]any) (any, error) {
 		for key, value := range resume {
 			link[key] = value
 		}
-		if spec["work_mode"] == "independent" && spec["interaction"] != "chat" && value != "coordination_readonly" &&
+		if spec["work_mode"] == "independent" && spec["interaction"] != "chat" && value != "coordination_readonly" && value != "computer_only" &&
 			(binding["provider"] == "codex" || binding["provider"] == "kimi" || binding["provider"] == "deepseek") {
 			server := map[string]any{"config": map[string]any{"transport": "http"}}
 			if a.checkPartnerTaskMCP([]any{server}, binding, value, parent["workspace"]) == nil {
 				link["document_mcp"] = true
 			}
 		}
+		if target, ok := spec["computer_window"].(map[string]any); ok && spec["work_scene"] == "computer" && spec["work_mode"] == "independent" && spec["interaction"] != "chat" && spec["plan_only"] != true && value != "coordination_readonly" {
+			server := map[string]any{"config": map[string]any{"transport": "http"}}
+			if err := a.checkPartnerTaskMCP([]any{server}, binding, value, parent["workspace"]); err == nil {
+				link["computer_window"] = target
+			}
+		}
+		if value == "computer_only" && (binding["provider"] != "codex" || link["computer_window"] == nil) {
+			return nil, errors.New("仅操作选定窗口需要独立电脑工作、已绑定的窗口和支持 HTTP MCP 的 Codex 连接")
+		}
 		if scene, _ := spec["scene_snapshot"].(map[string]any); scene != nil {
 			if servers, _ := scene["mcp"].([]any); len(servers) != 0 {
-				if value == "coordination_readonly" {
-					return nil, errors.New("只读并行任务不能装载外部工具")
+				if value == "coordination_readonly" || value == "computer_only" {
+					return nil, errors.New("本次受限任务不能装载额外场景工具")
 				}
 				if err := a.checkPartnerTaskMCP(servers, binding, value, parent["workspace"]); err != nil {
 					return nil, err

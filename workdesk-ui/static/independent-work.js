@@ -7,6 +7,13 @@ window.WorkdeskIndependent = function(B) {
   const terminal=new Set(['COMPLETED','FAILED','FAILED_NO_SEND','INTERRUPTED','STOPPED_RUNTIME','CANCELLED']);
   const partnerCatalog=()=>!v.detail?(v.data?.partner_connections||{connections:[]}):null;
   const partnerConnection=()=>partnerCatalog()?.connections.find(row=>row.id===v.connectionId&&row.partner_id===v.provider);
+  function connectionAccessModes(connection){
+    const windowSelected=v.type==='independent'&&v.scene==='computer'&&!v.workPlanOnly&&!!v.formDraft?.computerWindow;
+    const supportsWindow=windowSelected&&connection?.available&&connection.partner_id==='codex'&&
+      String(connection.revision)===String(v.connectionRevision)&&connection.capabilities?.mcp_transports?.includes('http');
+    return (connection?.permission_modes||[]).filter(mode=>mode.id==='computer_only'
+      ?supportsWindow&&mode.requires_computer_window===true&&mode.supported===true:!mode.requires_computer_window);
+  }
   const partnerModel=connection=>connection.model;
   function install(data){catalog=data.independent_work||null;if(!v.detail&&!v.dialogue&&v.type==='independent')normalize();}
   function normalize(){
@@ -28,7 +35,7 @@ window.WorkdeskIndependent = function(B) {
   const service=()=>v.detail?.independent_service||v.detail?.task.spec.independent_service||catalog?.services.find(s=>s.provider===v.provider)||null;
   function presentation(){
     const connection=partnerConnection();
-    if(partnerCatalog())return {service:connection?{provider:v.provider,harness:names[v.provider]+' · '+(connection.route==='api'?(connection.api_name||connection.api_provider)+' API':'官方账号')+' · '+connection.account_label,access_modes:connection.permission_modes||[],partner_connection:true}:null,runtimePresent:!!connection?.available};
+    if(partnerCatalog())return {service:connection?{provider:v.provider,harness:names[v.provider]+' · '+(connection.route==='api'?(connection.api_name||connection.api_provider)+' API':'官方账号')+' · '+connection.account_label,access_modes:connectionAccessModes(connection),partner_connection:true}:null,runtimePresent:!!connection?.available};
     return {service:service(),runtimePresent:catalog?.services.find(s=>s.provider===v.provider)?.runtime_present??false};
   }
   function requireService(){
@@ -46,6 +53,8 @@ window.WorkdeskIndependent = function(B) {
   }
   const row=(label,value)=>`<div class="wk-approval"><span>${label}</span><span>${h(value)}</span></div>`;
   function selectedConfiguration(){
+    if(partnerCatalog()&&v.workAccess==='computer_only'&&!connectionAccessModes(partnerConnection()).some(m=>m.id==='computer_only'))
+      throw Error('当前配置无法使用“仅操作选定窗口”。请在电脑操控场景选择目标窗口，或重新选择访问权限。');
     if(partnerCatalog())return {connection_id:v.connectionId,connection_revision:String(v.connectionRevision),model:v.model,effort:v.workEffort||'default',tier:'standard',access:!v.workAccess||v.workAccess==='inherit'?'workspace':v.workAccess,plan_only:!!v.workPlanOnly};
     const p=profile(),entry=p.model_catalog?.models.find(m=>m.model===v.model),efforts=entry?.selection_efforts||entry?.efforts||[p.effort],tiers=entry?.tiers||[p.tier];
     return {model:v.model,effort:efforts.includes(v.workEffort)?v.workEffort:efforts.includes(p.effort)?p.effort:efforts[0],tier:tiers.includes(v.workTier)?v.workTier:tiers.includes(p.tier)?p.tier:tiers[0],access:!v.workAccess||v.workAccess==='inherit'?'workspace':v.workAccess,plan_only:!!v.workPlanOnly};
@@ -255,7 +264,7 @@ window.WorkdeskIndependent = function(B) {
     }
     if(action==='native-access-select'){
       const access=el.dataset.access,a=v.detail?.attempts.at(-1);
-      if(partnerCatalog()&&!partnerConnection()?.permission_modes?.some(mode=>mode.id===access&&mode.supported))throw Error('所选工作端没有支持此权限模式。');
+      if(partnerCatalog()&&!connectionAccessModes(partnerConnection()).some(mode=>mode.id===access&&mode.supported))throw Error('所选工作端或场景不支持此权限模式。');
       if(a&&['RESERVED','SEND_INTENT','RUNNING','WAITING_APPROVAL','WAITING_INPUT'].includes(a.state)){
         if(access==='full'&&el.dataset.confirmed!=='true'){
           modal('确认当前回合的完全访问','<p>工作端可以访问账号有权访问的文件、运行命令和使用网络。确认后会向当前回合提交权限变更。</p>',

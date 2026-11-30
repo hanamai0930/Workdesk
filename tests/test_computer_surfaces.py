@@ -8,6 +8,7 @@ from tempfile import TemporaryDirectory
 import threading
 import unittest
 from uuid import uuid4
+from unittest.mock import Mock, patch
 
 BASE=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(BASE/'src'))
@@ -15,6 +16,31 @@ from researchos.workdesk.professional_tools.computer_surface import execute
 
 
 class SurfaceChecks(unittest.TestCase):
+    def test_office_approval_distinguishes_identical_text_in_two_locations(self):
+        from researchos.workdesk.professional_tools import computer_office as office
+
+        window = Mock(Hwnd=11)
+        target = {'hwnd': 15}
+        window.Selection.Type = 2
+        rng = window.Selection.Range.Duplicate
+        rng.Document.FullName = 'sample.docx'
+        rng.Document.ReadOnly = False
+        rng.Document.ProtectionType = -1
+        rng.Start, rng.End, rng.Text, rng.StoryType = 2, 5, '待确认', 1
+        rng.Fields.Count = rng.InlineShapes.Count = 0
+        params = {'action': 'desktop.read', 'inspect_job_id': 'inspect', 'inspect_sha256': 'a'*64}
+        with patch.object(office, 'document_window', return_value=window):
+            read, _ = office.operate_selection(params, target, Mock())
+            params.update(action='desktop.set', read_job_id='read', read_sha256='b'*64,
+                          office_selection=read['office_selection'], expected=read['value'], text='已完成')
+            rng.Start, rng.End = 7, 10
+            with self.assertRaisesRegex(ValueError, '选区已变化'):
+                office.operate_selection(params, target, Mock())
+            self.assertEqual(rng.Text, '待确认')
+            rng.Start, rng.End = 2, 5
+            receipt, _ = office.operate_selection(params, target, Mock())
+            self.assertEqual(receipt['after'], '已完成')
+
     def test_browser_grants(self):
         visits=[]
         class Page(BaseHTTPRequestHandler):
@@ -96,10 +122,23 @@ g.PumpMessages()
                 call('screenshot',target=target)
                 self.assertTrue((root/'window.png').read_bytes().startswith(b'\x89PNG'))
                 work = call('inspect', work_surface=True, window_title=title)
-                self.assertEqual([item['control_id'] for item in work['controls']], [7])
+                self.assertEqual([item['control_id'] for item in work['controls']], [7, 8])
+                inspected_button = work['controls'][1]
+                self.assertEqual((inspected_button['name'], inspected_button['actions']), ('Check', ['desktop.click']))
+                selected_window = call('inspect', work_surface=True, target=target)
+                self.assertEqual(selected_window['target'], target)
+                with self.assertRaises(ValueError):
+                    call('inspect', work_surface=True, target={**target, 'process_start': '0'})
                 self.assertNotIn('button-received', json.dumps(work))
                 selection = dict(work_surface=True, target=work['target'], control_id=7, control_hwnd=edit['control_hwnd'],
                                  inspect_job_id='inspect', inspect_sha256='i')
+                view_scope = {k:selection[k] for k in ('work_surface', 'target', 'inspect_job_id', 'inspect_sha256')}
+                viewed = call('view', **view_scope)
+                from PIL import Image
+                with Image.open(root/'window.png') as image:
+                    self.assertEqual(list(image.size), viewed['image_size'])
+                    self.assertGreater(len(image.getcolors(image.width * image.height)), 1)
+                self.assertLessEqual((root/'window.png').stat().st_size, 4 * 1024 * 1024)
                 read = call('read', **selection)
                 self.assertEqual(read['value'], 'button-received')
                 action = {**selection, 'read_job_id':'read', 'read_sha256':'r', 'text':'校对😀'}
@@ -109,6 +148,15 @@ g.PumpMessages()
                 self.assertEqual((wrote['before'], wrote['requested'], wrote['after'], wrote['verified']),
                                  ('button-received', '校对😀', '校对😀', True))
                 self.assertEqual(call('read', **selection)['value'], '校对😀')
+                click = {**selection, 'control_id':8, 'control_hwnd':button['control_hwnd']}
+                with self.assertRaisesRegex(ValueError, '按钮名称'):
+                    call('click', **click, expected_name='other')
+                self.assertEqual(saved.read_text(encoding='utf8'), 'local sample')
+                clicked = call('click', **click, expected_name='Check')
+                self.assertTrue(clicked['dispatched'] and clicked['verified'])
+                self.assertEqual((clicked['before']['name'], clicked['after']['kind']), ('Check', 'push'))
+                self.assertEqual(saved.read_text(encoding='utf8'), '校对😀')
+                self.assertEqual(call('read', **selection)['value'], 'button-received')
                 send(edit['control_hwnd'], 0x00CF, 1, 0)  # EM_SETREADONLY
                 with self.assertRaises(ValueError):
                     call('read', **selection)
@@ -116,6 +164,10 @@ g.PumpMessages()
                 send(edit['control_hwnd'], 0x00CC, ord('*'), 0)  # EM_SETPASSWORDCHAR
                 with self.assertRaises(ValueError):
                     call('read', **selection)
+                (root/'window.png').unlink()
+                with self.assertRaisesRegex(ValueError, '密码框'):
+                    call('view', **view_scope)
+                self.assertFalse((root/'window.png').exists())
                 ui.PostMessage(target['hwnd'],0x0010,0,0)
         finally:
             child.terminate()

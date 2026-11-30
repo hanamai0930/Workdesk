@@ -987,10 +987,16 @@ func (a *App) partnerCommandWithParent(command map[string]any, parent map[string
 				if err != nil {
 					return err
 				}
+				if permission["value"] == "computer_only" && (source != "COMMAND" || parent["computer_window"] == nil || parent["parent_spec_hash"] == nil || parent["document_mcp"] == true || parent["scene_mcp"] != nil) {
+					return errors.New("仅操作选定窗口只能由已冻结窗口的独立电脑任务明确选择")
+				}
 				run["resolved_permission"], run["permission_source"] = permission, source
 				if parent != nil {
 					for _, key := range []string{"parent_task_id", "parent_attempt_id", "parent_spec_hash", "parent_prompt_sha256", "workspace"} {
 						run[key] = parent[key]
+					}
+					if target := parent["computer_window"]; target != nil {
+						run["computer_window"] = target
 					}
 					if parent["document_mcp"] == true {
 						run["document_mcp"] = true
@@ -1103,7 +1109,7 @@ func (a *App) partnerCommandWithParent(command map[string]any, parent map[string
 			}
 			receipt = map[string]any{"run_id": rid, "state": run["state"]}
 			after = func() {
-				if kind == "partner.stop" && run["document_mcp"] == true {
+				if kind == "partner.stop" && (run["document_mcp"] == true || run["computer_window"] != nil) {
 					a.cancelRunDocuments(run)
 				}
 				if e := proc.send(action); e != nil {
@@ -1451,6 +1457,9 @@ func (a *App) runPartner(run map[string]any) {
 	connection, _ := run["connection_snapshot"].(map[string]any)
 	release, _ := run["release_snapshot"].(map[string]any)
 	config := map[string]any{"partner_id": run["partner_id"], "route": connection["route"], "mode": run["mode"], "entry": release["entry"], "home": filepath.Join(a.Profile.UserRoot, "providers", str(run["partner_id"]), "accounts", str(run["account_id"])), "workspace": run["workspace"], "model": connection["model"], "prompt": run["prompt"], "options": connection["options"], "run_id": rid, "instance_id": a.Profile.InstanceID, "owner_epoch": a.Epoch}
+	if run["computer_window"] != nil {
+		config["computer_window"] = run["computer_window"]
+	}
 	config["resolved_permission"], config["permission_source"] = run["resolved_permission"], run["permission_source"]
 	config["report_native_capabilities"] = run["mode"] == "run"
 	config["release_version"] = release["version"]
@@ -1470,7 +1479,7 @@ func (a *App) runPartner(run map[string]any) {
 	if sceneMCP := run["scene_mcp"]; sceneMCP != nil {
 		config["scene_mcp"] = sceneMCP
 	}
-	if run["document_mcp"] == true {
+	if run["document_mcp"] == true || run["computer_window"] != nil {
 		closeServer, e := a.documentMCP(ctx, run, config, proc)
 		if e != nil {
 			a.failPartnerBeforeStart(rid, e)

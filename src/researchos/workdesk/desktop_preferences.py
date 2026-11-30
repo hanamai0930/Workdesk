@@ -69,6 +69,8 @@ def _checked(key, value):
         if not isinstance(value, dict) or not value or not set(value).issubset(DEFAULTS[key]):
             raise ValueError('请选择工作端支持的默认审批方式。')
         for provider, mode in value.items():
+            if mode in ('computer_only', 'coordination_readonly'):
+                raise ValueError('任务专用权限不能保存为工作端默认。')
             resolve_permission(provider, mode)
     elif key == 'chatDefaults':
         from .chat import web_providers

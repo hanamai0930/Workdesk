@@ -33,7 +33,7 @@
   definitions.settings.styles.push('../frontend/modules/partners.css');
   definitions.workbench.sources.push('../frontend/modules/partner-work.tsx','../frontend/modules/task-delivery.tsx');
   definitions.workbench.sources.push('../frontend/modules/chat-work-handoff.tsx','../frontend/modules/work-goal.tsx');
-  definitions.workbench.sources.push('../frontend/modules/turn-activity.tsx','../frontend/modules/task-chat.tsx','../frontend/modules/task-computer.tsx','../frontend/modules/task-composer-files.tsx','../frontend/modules/task-model-picker.tsx','../frontend/modules/task-file-preview.tsx','../frontend/modules/workbook-preview.tsx','../frontend/modules/office-preview-xml.ts','../frontend/modules/document-preview.tsx','../frontend/modules/slides-preview.tsx');
+  definitions.workbench.sources.push('../frontend/modules/turn-activity.tsx','../frontend/modules/task-chat.tsx','../frontend/modules/task-computer.tsx','../frontend/modules/computer-window-picker.tsx','../frontend/modules/task-composer-files.tsx','../frontend/modules/task-model-picker.tsx','../frontend/modules/task-file-preview.tsx','../frontend/modules/workbook-preview.tsx','../frontend/modules/office-preview-xml.ts','../frontend/modules/document-preview.tsx','../frontend/modules/slides-preview.tsx');
   definitions.workbench.sources.push('../frontend/modules/work-sources.tsx','../frontend/modules/code-preview.tsx');
   definitions.workbench.styles.push('../frontend/modules/task-chat.css','../frontend/modules/workbook-preview.css');
   definitions.workbench.styles.push('../frontend/modules/partner-work.css','../frontend/modules/stage4-dialog.css');

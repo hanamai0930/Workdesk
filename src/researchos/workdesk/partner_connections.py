@@ -103,7 +103,7 @@ def turn_models(db, row, api, default_model, locations=None):
 def projection(db, locations=None):
     partners, providers = catalog()
     from .partners.permissions import catalog as permission_catalog
-    permission_modes = {row['partner_id']: row['modes'] for row in permission_catalog()}
+    permission_rows = {row['partner_id']: row for row in permission_catalog()}
     names = {p['id']: p['name'] for p in partners}
     apis = {p['id']: p for p in providers}
     accounts = {a['id']: a for a in objects(db, 'account')}
@@ -160,6 +160,10 @@ def projection(db, locations=None):
         choice_label = ' · '.join(dict.fromkeys(part for part in parts if part))
         features = capabilities({'provider':partner,'route':route,'api_provider':api,
                                  'release_id':row.get('release_id'),'version':release.get('version')})
+        permission_row = permission_rows.get(partner, {})
+        modes = list(permission_row.get('modes', []))
+        if permission_row.get('computer_only') and 'http' in features.get('mcp_transports', []):
+            modes.append(permission_row['computer_only'])
         row.update(configured_model=configured_model,effort=effort,choice_label=choice_label, turn_models=selectable_models, kind='partner_connection', execution='partner_native', provider=partner,
                    revision=str(row.get('revision', '')), api_provider=api, api_name=apis.get(api, {}).get('name'),
                    account_label=account.get('label'), account_revision=account.get('revision'),
@@ -173,7 +177,7 @@ def projection(db, locations=None):
                    credential_reference={'credential_revision': account.get('secret_version') or str(account.get('revision', '')),
                                          'reference': 'partner:' + row['id'], 'file_revision': None},
                    source_label=source, auth_options=account.get('auth_options') or {},
-                   permission_modes=permission_modes.get(partner, []),
+                   permission_modes=modes,
                    capabilities=features)
         connections.append(row)
     # Give otherwise identical choices (e.g. two releases of one account) distinct labels.

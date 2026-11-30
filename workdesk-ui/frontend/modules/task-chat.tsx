@@ -7,13 +7,13 @@ import {SafeMarkdown} from '../components/safe-markdown';
 import {QuickWorkspace,useQuickWorkspaceView} from './quick-workspace';
 import {TaskFilePreview,type ResultFile} from './task-file-preview';
 import {independentAppearance} from './independent-work';
-import {TurnAccess} from './native-work';
+import {TurnAccess,WindowPermissionRecovery} from './native-work';
 import {TurnModelPicker,partnerName,turnModelName,type TurnConnection} from './task-model-picker';
 import type {TaskDetail,Job,Decision,Version,ToolRequest,Delivery} from './task-delivery';
 import {clipboardScreenshots,ComposerAdd,useTurnFiles} from './task-composer-files';
 import {WorkGoalButton} from './work-goal';
 import {WorkSources,SourcePreview,emptySources,sourceNote,type Source} from './work-sources';
-import {ComputerTurn,useComputerHistory} from './task-computer';
+import {ComputerProposal,ComputerTurn,useComputerHistory} from './task-computer';
 import {TurnActivity} from './turn-activity';
 import './task-chat.css';
 
@@ -136,7 +136,10 @@ export function TaskChat(p:Props){
   const selected=items.find(i=>i.key===target);
   const guidance=info?.guidance;
   const nickname=(window as Window & {WorkdeskSettingsPreferences?:{get:()=>{userNickname?:string}}}).WorkdeskSettingsPreferences?.get()?.userNickname||'你';
-  useEffect(()=>{const el=log.current;if(el&&stick.current)el.scrollTop=el.scrollHeight;},[run.output,run.state,latest.id,p.jobs.length,p.requests.length,snapshots.length,guidance?.command_id]);
+  const newestComputerJob=computerHistory.entries[0]?.job;
+  const pendingOperations=p.requests.filter(r=>r.run_id===run.id&&r.attempt_id===latest.id&&['PENDING','AUTHORIZED'].includes(r.state));
+  const proposalState=pendingOperations.map(r=>r.id+r.state).join('|');
+  useEffect(()=>{const el=log.current;if(el&&stick.current)el.scrollTop=el.scrollHeight;},[run.output,run.state,latest.id,p.jobs.length,p.requests.length,snapshots.length,guidance?.command_id,proposalState,newestComputerJob?.id,newestComputerJob?.state]);
   const currentCommand=async(kind:string,payload:Record<string,unknown>)=>{await p.command(kind,payload);await p.onRunChange();};
   function send(){
     const content=text.trim();if(!content||p.blocked)return;
@@ -250,7 +253,7 @@ export function TaskChat(p:Props){
         {(isLatest || a.result?.partner_run_id) && <TurnActivity key={isLatest ? run.id : a.result!.partner_run_id} runId={isLatest ? run.id : a.result!.partner_run_id!} active={isLatest && active} deferred={!isLatest} onModel={isLatest ? setRecordedModel : undefined}/>}
         {answer&&<Message name={author}><Answer value={answer} files={links}/></Message>}
         {computer&&<ComputerTurn key={a.id+'-'+String(isLatest)} project={task.project_id} task={task.id} attempt={a.id} specHash={task.spec_hash}
-          entries={computerHistory.entries.filter(e=>e.job.attempt_id===a.id)} editable={isLatest&&computerStates.includes(task.state||'')&&computerStates.includes(a.state)&&!a.stop_requested} blocked={p.blocked||!computerHistory.ready}
+          window={task.spec.computer_window} entries={computerHistory.entries.filter(e=>e.job.attempt_id===a.id)} editable={isLatest&&computerStates.includes(task.state||'')&&computerStates.includes(a.state)&&!a.stop_requested} blocked={p.blocked||!computerHistory.ready}
           onRefresh={computerHistory.refresh} act={p.act} command={p.command}/>}
         {computer&&isLatest&&computerHistory.error&&<p role="alert">{computerHistory.error} <button onClick={computerHistory.refresh}>刷新电脑操作记录</button></p>}
         {versions.map((i,index)=>{
@@ -272,8 +275,9 @@ export function TaskChat(p:Props){
         })}
       </Fragment>;
     })}
-    {p.requests.filter(r=>r.run_id===run.id&&r.attempt_id===latest.id&&['PENDING','AUTHORIZED'].includes(r.state)).map(r=><Message key={r.id} name={p.speaker}>
-      {summary(r)}<button disabled={p.blocked} onClick={()=>void p.act(()=>p.approve(r))}>允许本次操作</button>{r.state==='PENDING'&&<button disabled={p.blocked} onClick={()=>void p.act(()=>currentCommand('document.reject',{request_id:r.id}))}>拒绝</button>}
+    {pendingOperations.map(r=><Message key={r.id} name={p.speaker}>
+      {r.tool_version==='computer/1'?<ComputerProposal parameters={r.parameters} target={r.computer_window||task.spec.computer_window} entries={computerHistory.entries}/>:summary(r)}
+      <button disabled={p.blocked} onClick={()=>void p.act(()=>p.approve(r))}>{r.state==='AUTHORIZED'?'执行已授权操作':'允许本次操作'}</button>{r.state==='PENDING'&&<button disabled={p.blocked} onClick={()=>void p.act(()=>currentCommand('document.reject',{request_id:r.id}))}>拒绝</button>}
     </Message>)}
     {active&&run.pending_requests?.map(r=><Message key={r.id} name={p.speaker}><p>{r.message||'工作端需要你的确认。'}</p>
       {r.kind==='approval'?<>{!!(r.details||r.params||r.native)&&<details><summary>本次操作内容</summary><pre>{JSON.stringify(r.details||r.params||r.native,null,2)}</pre></details>}{['allow','deny'].map(d=><button key={d} disabled={p.blocked} onClick={()=>void p.act(()=>currentCommand('partner.approve',{run_id:run.id,request_id:r.id,decision:d}))}>{d==='allow'?'允许本次操作':'拒绝'}</button>)}</>:<>
@@ -282,6 +286,8 @@ export function TaskChat(p:Props){
     </Message>)}
     {guidance?.note&&<Message name={nickname} user><p>{guidance.note}</p><small>已留给下一回合</small><button disabled={p.blocked} onClick={()=>void p.act(()=>currentCommand('work.guidance',{...scope,previous:guidance.command_id,note:''}))}>撤回</button></Message>}
     {(!ended||run.error||missingFile||(!items.length&&!run.output&&!latest.result?.answer))&&<Message name="Workdesk"><p role="status">{state}</p>{missingModel&&<a href={run.connection_id?'#work/new/'+encodeURIComponent(run.connection_id):'#work/new'}>打开新工作</a>}{run.error&&<details><summary>查看中断说明</summary>{run.error}</details>}
+      {computer&&task.spec.computer_window&&run.partner_id==='codex'&&run.connection_id&&/官方生效文件权限与本次选择不符/.test(run.error||'')&&task.spec.access!=='computer_only'&&
+        <WindowPermissionRecovery connectionId={run.connection_id}/>}
       {run.state.includes('UNKNOWN')&&<button disabled={p.busy} onClick={()=>void p.act(()=>currentCommand('partner.reconcile',{run_id:run.id}),true)}>核对运行状态</button>}
       {missingFile&&<p>交付文件读取失败。<a href={'#results/'+enc(task.id)}>查看已保存成果</a></p>}
     </Message>}</div></div>

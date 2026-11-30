@@ -6,13 +6,14 @@ import {TaskChat} from './task-chat';
 import type {Source} from './work-sources';
 import {PartnerRunList} from '../core/partner-runtime';
 import {ArtifactPreview} from '../core/document-tools';
+import type {ComputerWindow} from './computer-window-picker';
 
 export type Version={path:string;relative_path?:string;sha256:string;bytes:number;mime:string;source_sha256?:string;preview_page?:number};
 export type Decision={decision:string;relative_path?:string;path:string;sha256:string;command_id:string;note:string};
 export type Job={id:string;attempt_id:string;state:string;authorization_id:string;command_id:string;artifacts:Version[];decisions?:Decision[];checks?:{kind:string;state:string;detail:string;sha256?:string}[];error?:string};
-export type ToolRequest={id:string;state:string;authorization_id:string;command_id:string;invocation_id?:string;attempt_id:string;run_id:string;spec_hash:string;project_id:string;task_id:string;input_files:unknown[];parameters:Record<string,unknown>;error?:string};
+export type ToolRequest={id:string;state:string;tool_version?:string;computer_window?:ComputerWindow;authorization_id:string;command_id:string;invocation_id?:string;attempt_id:string;run_id:string;spec_hash:string;project_id:string;task_id:string;input_files:unknown[];parameters:Record<string,unknown>;error?:string};
 export type Delivery={state:string;completion?:{criteria:string;command_id:string;files?:{path:string;sha256:string}[]};guidance?:{command_id:string;note:string}};
-type Task={id:string;state?:string;project_id:string;spec_hash:string;title:string;spec:{goal:string;materials?:Record<string,unknown>;acceptance?:string;runtime_mode?:string;plan_only?:boolean;work_mode?:string;work_scene?:string;scene_snapshot?:{name?:string}}};
+type Task={id:string;state?:string;project_id:string;spec_hash:string;title:string;spec:{goal:string;materials?:Record<string,unknown>;acceptance?:string;access?:string;runtime_mode?:string;plan_only?:boolean;work_mode?:string;work_scene?:string;computer_window?:ComputerWindow;scene_snapshot?:{name?:string}}};
 export type Attempt={id:string;state:string;stop_requested?:boolean;owner:string;session_id?:string;model_configuration?:{provider?:string;model?:string};result?:{partner_run_id?:string;partner_id?:string;answer?:string;native_result?:{text?:string}}};
 type TaskEvent={kind:string;attempt_id:string;payload:{sources?:Source[];turn_files?:{file:string;sha256:string}[];user_message?:string;feedback_command_id?:string;human_note?:string;reason?:string;result_id?:string;chat_source?:{chat_id:string;command_id:string}}};
 export type TaskDetail={task:Task;attempts:Attempt[];events?:TaskEvent[]};
@@ -65,7 +66,7 @@ export function TaskDelivery({detail,run,speaker,projectName,onRunChange}:{detai
     void act(async()=>{await command('independent.send',{task_id:task.id,attempt_id:attempt.id,owner:attempt.owner,goal,...extras});if(alive.current)location.reload();});
   }
   async function approve(r:ToolRequest){
-    if(r.state==='PENDING')await command('tool.authorize',{request_id:r.id,project_id:r.project_id,task_id:r.task_id,attempt_id:r.attempt_id,spec_hash:r.spec_hash,input_files:r.input_files,parameters:r.parameters,tool_version:'document/1',confirm:true},r.authorization_id);
+    if(r.state==='PENDING')await command('tool.authorize',{request_id:r.id,project_id:r.project_id,task_id:r.task_id,attempt_id:r.attempt_id,spec_hash:r.spec_hash,input_files:r.input_files??[],parameters:r.parameters,tool_version:r.tool_version||'document/1',confirm:true},r.authorization_id);
     await command('tool.run',{authorization_id:r.authorization_id},r.command_id);
   }
   const stateName=info?.state==='COMPLETED'?'任务已完成':info?.state==='REVISION_REQUIRED'?'等待修订':'待核定';
@@ -92,7 +93,7 @@ export function TaskDelivery({detail,run,speaker,projectName,onRunChange}:{detai
     {error&&<p role="alert">{error}</p>}{loadError&&<p role="alert">{loadError}</p>}
     <button onClick={()=>setRefresh(x=>x+1)}>刷新交付记录</button>
     {pending.map(c=><button key={c.id} disabled={busy} onClick={()=>void act(async()=>{const receipt=await core.receipt(c.id);if(receipt.state!=='RECORDED')throw Error('原回执仍待核对：'+c.id);},true)}>核对原命令 {c.id}</button>)}
-    {requests.map(r=><details key={r.id} open={['PENDING','AUTHORIZED'].includes(r.state)}><summary>文档请求 · {r.state}</summary>
+    {requests.map(r=><details key={r.id} open={['PENDING','AUTHORIZED'].includes(r.state)}><summary>{r.tool_version==='computer/1'?'窗口操作':'文档请求'} · {r.state}</summary>
       <p>原运行 {r.run_id} · 尝试 {r.attempt_id}</p><pre>{JSON.stringify({输入:r.input_files,操作:r.parameters},null,2)}</pre><p>请求 {r.id} · 授权 {r.authorization_id} · 执行命令 {r.command_id} · 作业 {r.invocation_id||'尚未派发'}</p>{r.error&&<p>{r.error}</p>}
       {r.attempt_id===attempt?.id&&r.run_id===run.id&&['PENDING','AUTHORIZED'].includes(r.state)&&<><button disabled={blocked} onClick={()=>void act(()=>approve(r))}>{r.state==='PENDING'?'确认本次参数并执行':'执行已授权请求'}</button>
       {r.state==='PENDING'&&<button disabled={blocked} onClick={()=>void act(async()=>{await command('document.reject',{request_id:r.id});})}>拒绝本次请求</button>}</>}</details>)}

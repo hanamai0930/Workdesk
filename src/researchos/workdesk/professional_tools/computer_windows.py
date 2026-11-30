@@ -1,9 +1,15 @@
 """Bind operations to one Win32 top-level window, process lifetime and child handle."""
 import ctypes
 from ctypes import wintypes
+from io import BytesIO
 from .computer_surface import OutcomeUnknown
 
 LIMIT = 160
+MAX_VIEW_BYTES = 4 * 1024 * 1024
+BUTTON_KINDS = {
+    0: 'push', 1: 'default_push', 2: 'checkbox', 3: 'auto_checkbox',
+    4: 'radio', 5: 'three_state', 6: 'auto_three_state', 9: 'auto_radio',
+}
 
 def native():
     import win32gui as ui
@@ -36,6 +42,35 @@ def validated(target):
     return hwnd
 
 
+def selectable_windows():
+    """Return top-level window identities for the local user's target picker."""
+    import sys
+    if sys.platform != 'win32':
+        return {'supported': False, 'windows': []}
+    import pywintypes
+    ui, _, _ = native()
+    windows = []
+    cloak = ctypes.windll.dwmapi.DwmGetWindowAttribute
+
+    def collect(hwnd, _):
+        try:
+            if not ui.IsWindowVisible(hwnd) or not ui.GetWindowText(hwnd).strip():
+                return True
+            hidden = wintypes.DWORD()
+            if cloak(wintypes.HWND(hwnd), 14, ctypes.byref(hidden), ctypes.sizeof(hidden)) == 0 and hidden.value:
+                return True
+            window = identity(hwnd)
+            if window['class_name'] not in ('Progman', 'WorkerW') and 0 < len(window['title']) <= 512:
+                windows.append(window)
+        except (pywintypes.error, OSError):
+            # A window may close or its process may deny inspection during enumeration.
+            pass
+        return True
+
+    ui.EnumWindows(collect, None)
+    return {'supported': True, 'windows': windows}
+
+
 def elements(hwnd):
     ui,_,_=native()
     controls=[]
@@ -46,12 +81,13 @@ def elements(hwnd):
         name=ui.GetClassName(child)
         # Native password edit controls must not be read or individually captured.
         style=ui.GetWindowLong(child,-16)
-        if name.lower()=='edit' and style&0x20:
+        if ((name.lower()=='edit' or name.lower().startswith('richedit'))
+                and (style&0x20 or send(child, 0x00D2, 0, 0))):
             sensitive=True
             return True
         actions=[]
         if name.lower()=='edit' and not style&0x800:actions=['desktop.set']
-        elif name.lower()=='button' and style&15 in (0,1,2,3,4,5,6,9):actions=['desktop.invoke']
+        elif name.lower()=='button' and style&15 in BUTTON_KINDS:actions=['desktop.invoke']
         if actions and ui.IsWindowEnabled(child):
             controls.append(dict(control_id=ui.GetDlgCtrlID(child),control_hwnd=child,class_name=name,actions=actions))
         if len(controls)>LIMIT:raise ValueError('可操作控件数量超过本次检查上限。')
@@ -60,7 +96,7 @@ def elements(hwnd):
     return controls,sensitive
 
 
-def capture(hwnd,path):
+def capture(hwnd):
     import win32ui
     from PIL import Image
     ui,_,_=native()
@@ -79,13 +115,34 @@ def capture(hwnd,path):
             try:
                 ok=ctypes.windll.user32.PrintWindow(wintypes.HWND(hwnd),wintypes.HDC(dest.GetSafeHdc()),2)
                 if not ok:raise ValueError('应用未提供指定窗口的图像。')
-                Image.frombytes('RGB',(width,height),bmp.GetBitmapBits(True),'raw','BGRX').save(path)
+                return Image.frombytes('RGB',(width,height),bmp.GetBitmapBits(True),'raw','BGRX')
             finally:dest.SelectObject(old)
         finally:
             dest.DeleteDC()
             if bmp.GetHandle():ui.DeleteObject(bmp.GetHandle())
             # CreateDCFromHandle wraps a borrowed window DC. Release it below.
     finally:ui.ReleaseDC(hwnd,dc)
+
+
+def work_view(p, target, root):
+    from PIL import Image
+    image = capture(validated(target))
+    original_size = image.size
+    image.thumbnail((2048, 2048), Image.Resampling.LANCZOS)
+    while True:
+        encoded = BytesIO()
+        image.save(encoded, format='PNG')
+        if encoded.tell() <= MAX_VIEW_BYTES:
+            break
+        image.thumbnail((max(1, image.width * 3 // 4), max(1, image.height * 3 // 4)), Image.Resampling.LANCZOS)
+    _, sensitive = elements(validated(target))
+    if sensitive:
+        raise ValueError('目标包含可见密码框，不采集图像。')
+    path = root / 'window.png'
+    path.write_bytes(encoded.getvalue())
+    return {'work_surface': True, 'target': target, 'inspect_job_id': p['inspect_job_id'],
+            'inspect_sha256': p['inspect_sha256'], 'original_size': original_size,
+            'image_size': image.size, 'summary': '已采集所选窗口图像。'}, [(path, 'image/png')]
 
 
 def send(hwnd,msg,wp,lp):
@@ -128,20 +185,72 @@ def read_edit(target, control):
     return value
 
 
-def operate_work_edit(p, target, controls):
+def button_state(target, control):
+    ui, proc, _ = native()
+    parent = validated(target)
+    hwnd = control['control_hwnd']
+    if (not ui.IsWindow(hwnd) or not ui.IsChild(parent, hwnd) or ui.GetAncestor(hwnd, 2) != parent
+            or proc.GetWindowThreadProcessId(hwnd)[1] != target['pid']
+            or ui.GetDlgCtrlID(hwnd) != control['control_id'] or ui.GetClassName(hwnd).lower() != 'button'
+            or not ui.IsWindowVisible(hwnd)):
+        raise ValueError('按钮已变化。')
+    kind = BUTTON_KINDS.get(ui.GetWindowLong(hwnd, -16) & 15)
+    if not kind:
+        raise ValueError('控件已不再是支持的标准按钮。')
+    # GetWindowText cannot read a control belonging to another process.
+    length = send(hwnd, 0x000E, 0, 0)
+    if length > 512:
+        raise ValueError('按钮名称超过检查范围。')
+    data = ctypes.create_unicode_buffer(length + 2)
+    copied = send(hwnd, 0x000D, len(data), ctypes.addressof(data))
+    if copied != length or len(data.value.encode('utf-16-le')) != 2 * copied:
+        raise ValueError('按钮名称已变化。')
+    checked = None if kind in ('push', 'default_push') else send(hwnd, 0x00F0, 0, 0)
+    return {'name': data.value, 'kind': kind, 'checked': checked, 'enabled': bool(ui.IsWindowEnabled(hwnd))}
+
+
+def operate_work_controls(p, target, controls):
+    from .computer_office import document_window, operate_selection, selection_control
     action = p['action']
-    editable = [item for item in controls if item['class_name'].lower() == 'edit']
     receipt = {'work_surface': True, 'target': target}
     if action == 'desktop.inspect':
-        return {**receipt, 'summary': '已按准确标题检查窗口和普通编辑框。', 'controls': editable}, []
-    if action not in ('desktop.read', 'desktop.set'):
-        raise ValueError('独立 Work 只支持读取或填写选定编辑框。')
-    matches = [item for item in editable if item['control_hwnd'] == p.get('control_hwnd')
+        discovered = []
+        for item in controls:
+            if item['class_name'].lower() == 'edit':
+                if send(item['control_hwnd'], 0x00D2, 0, 0) == 0:
+                    discovered.append({**item, 'actions': ['desktop.read', 'desktop.set']})
+            else:
+                state = button_state(target, item)
+                if state['enabled']:
+                    discovered.append({**item, **state, 'actions': ['desktop.click']})
+        if document_window(target) is not None:
+            discovered.append(selection_control(target))
+        validated(target)
+        return {**receipt, 'summary': '已核对目标窗口和可操作控件。', 'controls': discovered}, []
+    if action not in ('desktop.read', 'desktop.set', 'desktop.click'):
+        raise ValueError('不支持该窗口操作。')
+    if p.get('control_id') == 0 and p.get('control_hwnd') == target['hwnd']:
+        return operate_selection(p, target, validated)
+    matches = [item for item in controls if item['control_hwnd'] == p.get('control_hwnd')
                and item['control_id'] == p.get('control_id')]
     if len(matches) != 1:
-        raise ValueError('指定编辑框已不在原窗口中。')
+        raise ValueError('指定控件已不在原窗口中。')
     control = matches[0]
     receipt.update(control=control, inspect_job_id=p['inspect_job_id'], inspect_sha256=p['inspect_sha256'])
+    if action == 'desktop.click':
+        if control['class_name'].lower() != 'button':
+            raise ValueError('所选控件不是标准按钮。')
+        before = button_state(target, control)
+        if not before['enabled'] or before['name'] != p.get('expected_name'):
+            raise ValueError('按钮名称或可用状态已变化，请重新检查。')
+        send(control['control_hwnd'], 0x00F5, 0, 0)  # BM_CLICK
+        try:
+            after = button_state(target, control)
+        except Exception as error:
+            raise OutcomeUnknown('已派发点击，原按钮状态未能读回。') from error
+        receipt['control'] = {**control, 'name': before['name'], 'actions': ['desktop.click']}
+        return {**receipt, 'before': before, 'after': after, 'dispatched': True, 'verified': True,
+                'summary': '已派发点击并读回原按钮状态。'}, []
     try:
         before = read_edit(target, control)
     except OutcomeUnknown as error:
@@ -172,7 +281,12 @@ def operate(p,root):
     ui,proc,_=native()
     act=p['action']
     files=[]
-    if act=='desktop.inspect':
+    if act=='desktop.inspect' and p.get('work_surface') is True and 'target' in p:
+        target = p['target']
+        validated(target)
+        if 'window_title' in p and p['window_title'] != target['title']:
+            raise ValueError('选定窗口与检查标题不符。')
+    elif act=='desktop.inspect':
         title=p.get('window_title')
         if not isinstance(title,str) or not 1<=len(title)<=512:raise ValueError('请输入准确窗口标题。')
         found=[]
@@ -186,14 +300,18 @@ def operate(p,root):
     hwnd=validated(target)
     controls,sensitive=elements(hwnd)
     if p.get('work_surface') is True:
-        return operate_work_edit(p, target, controls)
+        if act == 'desktop.view':
+            if sensitive:
+                raise ValueError('目标包含可见密码框，不采集图像。')
+            return work_view(p, target, root)
+        return operate_work_controls(p, target, controls)
     if act=='desktop.inspect':
         return {'summary':'已检查准确窗口和可操作的标准控件。','target':target,'controls':controls},[]
     if act=='desktop.screenshot':
         if sensitive:raise ValueError('目标包含可见密码框，不采集图像。')
         validated(target)
         path=root/'window.png'
-        capture(hwnd,path)
+        capture(hwnd).save(path)
         validated(target)
         return {'summary':'已保存指定窗口的图像。','target':target},[(path,'image/png')]
     if act not in ('desktop.set','desktop.invoke'):raise ValueError('桌面操作无效。')

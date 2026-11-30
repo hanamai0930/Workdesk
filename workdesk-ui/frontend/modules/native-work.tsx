@@ -1,31 +1,48 @@
-import { useState } from 'react';
+import { useEffect,useState } from 'react';
 import { Popover } from 'radix-ui';
 import { Shield, ShieldCheck, ShieldAlert, Hand, Check, ChevronDown, Brain, Wrench, ListChecks, Activity, GitBranch } from 'lucide-react';
 import { Button } from '../components/ui/button';
+import {coreClient} from '../core/client';
 import { nativeTrace, type NativeTrace } from './native-events';
 import './native-work.css';
 
-export function NativeAccess({v}:any){
+export function NativeAccess({v,options}:{v:any;options:AccessMode[]}){
   const raw=v.workAccess||v.detail?.task.spec.access||'workspace',access=raw==='inherit'?'workspace':raw;
-  const connection=!v.detail?v.data?.partner_connections?.connections.find((row:any)=>row.id===v.connectionId&&row.partner_id===v.provider):null;
-  const service=v.detail?.independent_service||v.data?.independent_work?.services.find((s:any)=>s.provider===v.provider);
-  const options=!v.detail&&v.data?.partner_connections?connection?.permission_modes||[]:service?.access_modes||[];
   return <AccessMenu access={access} options={options} disabled={v.workLoading||v.busy} onChoose={id=>window.WorkdeskWorkbench.selectWorkAccess(id)}/>;
 }
 
-type AccessMode={id:string;name:string;description:string;supported?:boolean;reason?:string};
+type AccessMode={id:string;name:string;description:string;supported?:boolean;reason?:string;requires_computer_window?:boolean};
+type WindowConnection={id:string;partner_id:string;available:boolean;capabilities?:{mcp_transports?:string[]};permission_modes?:AccessMode[]};
+export function WindowPermissionRecovery({connectionId}:{connectionId:string}){
+  const [available,setAvailable]=useState(false);
+  useEffect(()=>{
+    const ctl=new AbortController();
+    coreClient.request<{partner_connections:{connections:WindowConnection[]}}>('v1/workspace?view=workbench',{signal:ctl.signal})
+      .then(catalog=>{
+        const conn=catalog.partner_connections.connections.find(c=>c.id===connectionId);
+        if(!ctl.signal.aborted)setAvailable(!!(conn?.available&&conn.partner_id==='codex'&&conn.capabilities?.mcp_transports?.includes('http')&&
+          conn.permission_modes?.some(m=>m.id==='computer_only'&&m.requires_computer_window&&m.supported)));
+      }).catch(()=>{if(!ctl.signal.aborted)setAvailable(false);});
+    return ()=>ctl.abort();
+  },[connectionId]);
+  if(!available)return null;
+  return <p>此回合的文件权限未通过 Codex 核对。如只需操作窗口，可新建电脑操控工作，选择窗口，再在访问权限中选择“仅操作选定窗口”。{' '}
+    <a href={'#work/new/'+encodeURIComponent(connectionId)}>打开新工作</a></p>;
+}
 type AccessSpec={goal:string;access?:string;partner_connection?:{permission_modes?:AccessMode[]};independent_service?:{access_modes?:AccessMode[]}};
 export function TurnAccess({spec,run,choice,onChoose,disabled}:{spec:AccessSpec;run:{id:string;resolved_permission?:{value?:string}};choice:string;onChoose:(id:string)=>void;disabled:boolean}){
-  const options=(spec.partner_connection?.permission_modes||spec.independent_service?.access_modes||[]).filter(m=>m.supported===true);
   const current=run.resolved_permission?.value||spec.access;
+  const windowOnly=current==='computer_only'||spec.access==='computer_only';
+  const options=(spec.partner_connection?.permission_modes||spec.independent_service?.access_modes||[]).filter(m=>m.supported===true&&!m.requires_computer_window&&m.id!=='computer_only');
+  if(windowOnly)return <span className="wk-native-access" title="此会话的权限已固定。更改访问范围需要新建工作。"><Shield size={15}/>仅操作选定窗口</span>;
   const access=choice||(current==='inherit'?'workspace':current)||'';
   return <AccessMenu access={access} options={options} disabled={disabled||!options.length} onChoose={onChoose} turn/>;
 }
 
 function AccessMenu({access,options,disabled,onChoose,turn=false}:{access:string;options:AccessMode[];disabled:boolean;onChoose:(id:string)=>void;turn?:boolean}){
   const [open,setOpen]=useState(false);
-  const short:Record<string,string>={full:'完全访问',workspace:'请求批准',auto:'自动审核'};
-  const label=(turn?short[access]:options.find(m=>m.id===access)?.name)||short[access]||'访问权限';
+  const short:Record<string,string>={full:'完全访问',workspace:'请求批准',auto:'自动审核',computer_only:'仅操作选定窗口'};
+  const label=access==='computer_only'&&!options.some(m=>m.id===access)?'请重新选择权限':(turn?short[access]:options.find(m=>m.id===access)?.name)||short[access]||'访问权限';
   const icons:Record<string,typeof Shield>={workspace:Hand,auto:ShieldCheck,full:ShieldAlert};
   const Icon=icons[access]||Shield;
   return <Popover.Root open={open&&!disabled} onOpenChange={setOpen}><Popover.Trigger asChild><Button type="button" variant="ghost" className={'wk-native-access '+(access==='full'?'is-full':'')} aria-label={'访问权限：'+label} disabled={disabled}><Icon/><span>{label}</span><ChevronDown/></Button></Popover.Trigger>

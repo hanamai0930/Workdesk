@@ -36,8 +36,8 @@ def resolve(partner, value='workspace'):
     if row is None:
         raise ValueError('未知官方工作端。')
     mode = next((mode for mode in row['modes'] if mode['id'] == value), None)
-    if value == 'coordination_readonly':
-        mode = row.get('coordination_readonly')
+    if value in ('coordination_readonly', 'computer_only'):
+        mode = row.get(value)
     if mode is None:
         raise ValueError('请选择该工作端支持的审批方式。')
     if mode.get('supported') is not True:
@@ -51,6 +51,12 @@ def checked(config):
     options = config.get('options') or {}
     value = frozen.get('value') if isinstance(frozen, dict) else options.get('work_access', 'workspace')
     expected = resolve(config['partner_id'], value)
+    # Existing release records contain the byte digest of the full catalog.
+    # Accept only its confirmed predecessor with the exact unchanged mode.
+    previous_catalog = 'cac3c16720e5527544fe09724feb9511b892652011079c0ce3ecf080b502ef00'
+    if (isinstance(frozen, dict) and value != 'computer_only' and frozen.get('catalog_sha256') == previous_catalog
+            and frozen == {**expected, 'catalog_sha256':previous_catalog}):
+        expected = frozen
     if frozen is not None and frozen != expected:
         raise ValueError('冻结的原生权限选择与当前准确目录不符；未发送模型请求。')
     native = expected['native']
@@ -84,11 +90,21 @@ def validate_codex_receipt(receipt, permission):
         if key in receipt and receipt[key] != expected[key]:
             raise ValueError('Codex 官方生效审批设置与本次选择不符；未发送模型请求。')
     sandbox = receipt.get('sandbox')
+    if permission.get('value') == 'computer_only':
+        if (receipt.get('approvalPolicy') != 'never' or receipt.get('approvalsReviewer') != 'user'
+                or (receipt.get('activePermissionProfile') or {}).get('id') != ':read-only'
+                or not isinstance(sandbox, dict) or sandbox.get('type') != 'readOnly'
+                or sandbox.get('networkAccess') is not False or receipt.get('runtimeWorkspaceRoots') != []
+                or (receipt.get('thread') or {}).get('environments') != []):
+            raise ValueError('Codex 未确认只读、无执行环境和空工作区权限；未发送消息。')
+        return
     if permission.get('value') == 'coordination_readonly':
         if (receipt.get('approvalPolicy') != 'never' or not isinstance(sandbox, dict)
                 or sandbox.get('type') != 'readOnly' or sandbox.get('networkAccess') is not False):
             raise ValueError('官方工作端未确认只读文件权限与禁止提权，未启动并行任务。')
     if isinstance(sandbox, dict):
         native = {'workspace-write':'workspaceWrite','danger-full-access':'dangerFullAccess','read-only':'readOnly'}[expected['sandbox']]
+        if native == 'workspaceWrite' and sandbox.get('type') == 'readOnly':
+            raise ValueError('所选权限需要工作区写入，Codex 此次只确认了只读权限。请核对原生沙箱设置；未发送模型请求。')
         if sandbox.get('type') != native:
             raise ValueError('Codex 官方生效文件权限与本次选择不符；未发送模型请求。')

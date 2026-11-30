@@ -97,7 +97,11 @@ func (a *App) freezeComputerGrant(g *toolGrant, p map[string]any) error {
 		}
 	}
 	action := str(g.Parameters["action"])
-	if !slices.Contains(computerActions, action) && !(action == "desktop.read" && g.Parameters["work_surface"] == true) {
+	if g.Parameters["work_surface"] == true {
+		// Window actions never open project files; their target is validated by checkWorkSurfaceBinding.
+		return nil
+	}
+	if !slices.Contains(computerActions, action) {
 		return errors.New("未知电脑工具动作")
 	}
 	for _, r := range append(append([]string{}, a.Profile.ProtectedRoots...), a.Profile.ProgramRoot, a.Profile.DataRoot) {

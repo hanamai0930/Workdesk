@@ -70,7 +70,14 @@ func checkToolBinding(s *storage.Session, g toolGrant) error {
 		return errors.New("项目位置已改变，需要重新确认")
 	}
 	if g.Tool == computerVersion && (g.Parameters["work_surface"] != nil || g.Parameters["action"] == "desktop.read") {
-		return checkWorkSurfaceBinding(s, g)
+		if err := checkWorkSurfaceBinding(s, g); err != nil {
+			return err
+		}
+		if g.RequestID != "" {
+			_, err := validateDocumentProposal(s, g, nil)
+			return err
+		}
+		return nil
 	}
 	if g.Tool == computerVersion && g.Parameters["source_sha256"] != nil {
 		return checkScriptReplay(s, g)
@@ -144,6 +151,11 @@ func (a *App) createToolGrant(s *storage.Session, id string, p map[string]any) (
 		return nil, e
 	}
 	if g.Tool == computerVersion {
+		if g.RequestID != "" {
+			if _, e = validateDocumentProposal(s, g, p); e != nil {
+				return nil, e
+			}
+		}
 		if e = a.freezeComputerGrant(&g, p); e != nil {
 			return nil, e
 		}
@@ -315,10 +327,10 @@ func (a *App) authorizedJob(s *storage.Session, commandID string, p map[string]a
 	job := a.newAuthorizedJob(g)
 	if g.Parameters["work_surface"] == true {
 		job.WorkSurface = true
-		if job.Action == "desktop.set" {
+		if job.Action == "desktop.set" || job.Action == "desktop.click" {
 			used, err := s.Execute(`SELECT j.id FROM core_tool_jobs j JOIN commands c
 				ON c.id=json_extract(j.data,'$.authorization_id') AND c.kind='tool.authorize'
-				WHERE json_extract(j.data,'$.work_surface')=1 AND json_extract(j.data,'$.action')='desktop.set'
+				WHERE json_extract(j.data,'$.work_surface')=1 AND json_extract(j.data,'$.action') IN ('desktop.set','desktop.click')
 				AND json_extract(c.receipt,'$.grant.parameters.inspect_job_id')=? LIMIT 1`, []any{g.Parameters["inspect_job_id"]})
 			if err != nil {
 				return nil, err

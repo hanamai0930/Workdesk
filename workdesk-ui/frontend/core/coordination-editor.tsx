@@ -26,7 +26,7 @@ function Config({n,rows,change}:{n:Node;rows:Connection[];change:(p:Preset)=>voi
     <label className="coord-check"><input type="checkbox" checked={!!p.manual_handoff} onChange={e=>patch({manual_handoff:e.target.checked})}/>运行完成后由我选择交接版本</label>
     {n.mode==='independent'&&<details><summary>权限、交付文件与检查方式</summary>
       <label>工作端权限<select disabled={p.parallel_readonly} value={p.access||'workspace'} onChange={e=>patch({access:e.target.value})}>
-        {(current?.permission_modes?.filter(m=>m.supported)||[{id:'workspace',name:'工作端默认审批'}]).map(m=><option key={m.id} value={m.id}>{m.name}</option>)}</select></label>
+        {(current?.permission_modes?.filter(m=>m.supported&&!m.requires_computer_window&&m.id!=='computer_only')||[{id:'workspace',name:'工作端默认审批'}]).map(m=><option key={m.id} value={m.id}>{m.name}</option>)}</select></label>
       {p.provider==='codex'&&<label className="coord-check"><input type="checkbox" checked={!!p.parallel_readonly} onChange={e=>patch({parallel_readonly:e.target.checked,...(e.target.checked?{access:'workspace'}:{})})}/>只读，可与其他账号的只读任务并行</label>}
       {!p.parallel_readonly&&<label>交付文件（相对路径，每行一项）<textarea value={(p.deliverable_files||[]).join('\n')} onChange={e=>patch({deliverable_files:e.target.value.split('\n')})}/></label>}
       {!!n.depends?.length&&<><label className="coord-check"><input type="checkbox" checked={!!p.review_dependencies} onChange={e=>patch({review_dependencies:e.target.checked})}/>独立检查所收到的前置版本，按实际结果登记结论</label>

@@ -28,15 +28,24 @@ func (a *App) documentMCP(ctx context.Context, run map[string]any, config map[st
 	secret := Token(32)
 	path := "/mcp/" + secret
 	proc.secrets = append(proc.secrets, secret)
+	target, computer := run["computer_window"].(map[string]any)
+	documents := run["document_mcp"] == true || !computer
+	name := "workdesk_documents"
+	if computer {
+		binding["computer_window"] = target
+		if !documents {
+			name = "workdesk_computer"
+		}
+	}
 	servers, _ := config["scene_mcp"].([]any)
 	for _, v := range servers {
 		row, _ := v.(map[string]any)
-		if row["name"] == "workdesk_documents" {
+		if row["name"] == name {
 			listener.Close()
-			return nil, errors.New("任务 MCP 名称 workdesk_documents 已占用")
+			return nil, fmt.Errorf("任务 MCP 名称 %s 已占用", name)
 		}
 	}
-	config["scene_mcp"] = append(append([]any{}, servers...), map[string]any{"name": "workdesk_documents", "config": map[string]any{"transport": "http", "url": "http://" + addr + path}})
+	config["scene_mcp"] = append(append([]any{}, servers...), map[string]any{"name": name, "config": map[string]any{"transport": "http", "url": "http://" + addr + path}})
 	server := &http.Server{ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 20 * time.Second, MaxHeaderBytes: 8192}
 	server.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Host != addr || !equal(r.URL.Path, path) || r.Header.Get("Origin") != "" {
@@ -74,20 +83,38 @@ func (a *App) documentMCP(ctx context.Context, run map[string]any, config map[st
 			default:
 				version = "2025-03-26"
 			}
-			result = map[string]any{"protocolVersion": version, "capabilities": map[string]any{"tools": map[string]any{}}, "serverInfo": map[string]string{"name": "Workdesk documents", "version": "1"}}
+			result = map[string]any{"protocolVersion": version, "capabilities": map[string]any{"tools": map[string]any{}}, "serverInfo": map[string]string{"name": name, "version": "1"}}
 		case "ping":
 			result = map[string]any{}
 		case "tools/list":
-			result = map[string]any{"tools": []any{map[string]any{"name": "workdesk_document", "description": "Request a Workdesk document/1 create or edit operation in this task. Human reviews the parameters before execution. For XLSX edit use parameters {action:edit,format:xlsx,name:...,sheet:...,cells:{...},expected:{...}}. For PPTX template edits, use slide (1-based presentation order) and replace:{from:old text,to:new text}; the edited slide is previewed. Only when the user requests a whole-presentation replacement use scope:presentation instead of slide. For editable Word reports use report_layout:{header,footer,toc,page_number}, with # headings, |table| rows and single-line $$equation$$ in content. For new XLSX charts use chart:{kind:bar or line,range:A1:B4,title:...}, first column labels and first row headers. For a DOCX or PPTX picture edit use office_object:{kind:picture,index:1} and input_files:[template,new PNG/JPEG]. For an embedded chart value use office_object:{kind:chart,index:1,series:1,point:1,value:number} and input_files:[template]. Indices are 1-based in document body or selected slide. input_files contains a project-relative template or an exact job version {kind:job,source:invocation_id,entry:index as string,sha256:digest}. Returns job, checks and version references.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"parameters": map[string]string{"type": "object"}, "input_files": map[string]any{"type": "array", "items": map[string]any{"anyOf": []any{map[string]string{"type": "string"}, map[string]string{"type": "object"}}}}}, "required": []string{"parameters", "input_files"}, "additionalProperties": false}}}}
+			var tools []any
+			if documents {
+				tools = append(tools, map[string]any{"name": "workdesk_document", "description": "Request a Workdesk document/1 create or edit operation in this task. Human reviews the parameters before execution. For XLSX edit use parameters {action:edit,format:xlsx,name:...,sheet:...,cells:{...},expected:{...}}. For PPTX template edits, use slide (1-based presentation order) and replace:{from:old text,to:new text}; the edited slide is previewed. Only when the user requests a whole-presentation replacement use scope:presentation instead of slide. For editable Word reports use report_layout:{header,footer,toc,page_number}, with # headings, |table| rows and single-line $$equation$$ in content. For new XLSX charts use chart:{kind:bar or line,range:A1:B4,title:...}, first column labels and first row headers. For a DOCX or PPTX picture edit use office_object:{kind:picture,index:1} and input_files:[template,new PNG/JPEG]. For an embedded chart value use office_object:{kind:chart,index:1,series:1,point:1,value:number} and input_files:[template]. Indices are 1-based in document body or selected slide. input_files contains a project-relative template or an exact job version {kind:job,source:invocation_id,entry:index as string,sha256:digest}. Returns job, checks and version references.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"parameters": map[string]string{"type": "object"}, "input_files": map[string]any{"type": "array", "items": map[string]any{"anyOf": []any{map[string]string{"type": "string"}, map[string]string{"type": "object"}}}}}, "required": []string{"parameters", "input_files"}, "additionalProperties": false}})
+			}
+			if computer {
+				tools = append(tools, surfaceToolDefinition())
+			}
+			result = map[string]any{"tools": tools}
 		case "tools/call":
-			if msg.Params.Name != "workdesk_document" {
-				e = errors.New("未知文档工具")
-			} else {
-				var request map[string]any
+			var request map[string]any
+			switch {
+			case msg.Params.Name == "workdesk_computer" && computer:
+				request, e = a.proposeSurface(binding, msg.Params.Arguments)
+			case msg.Params.Name == "workdesk_document" && documents:
 				request, e = a.proposeDocument(binding, msg.Params.Arguments)
-				if e == nil {
-					result, e = a.waitDocument(ctx, r.Context(), request)
+			default:
+				e = errors.New("未知任务工具")
+			}
+			if e == nil {
+				result, e = a.waitDocument(ctx, r.Context(), request)
+			}
+			if e == nil && msg.Params.Name == "workdesk_computer" {
+				content, err := a.surfaceMCPResult(request, result)
+				if err == nil {
+					result = map[string]any{"content": content}
+					break
 				}
+				e = err
 			}
 			text := ""
 			if e != nil {
@@ -203,10 +230,18 @@ func validateDocumentProposal(s *storage.Session, g toolGrant, p map[string]any)
 	if e != nil {
 		return nil, e
 	}
-	if q["authorization_id"] != g.ID || q["process_instance"] != g.Process || g.Tool != documentVersion || q["state"] != "PENDING" || number(q["expires_at"]) <= int64(now()) || q["task_id"] != g.TaskID || q["attempt_id"] != g.AttemptID || q["spec_hash"] != g.SpecHash || q["project_id"] != g.ProjectID {
+	tool := documentVersion
+	if q["tool_version"] != nil {
+		tool = str(q["tool_version"])
+	}
+	if q["authorization_id"] != g.ID || q["process_instance"] != g.Process || g.Tool != tool || q["state"] != "PENDING" || number(q["expires_at"]) <= int64(now()) || q["task_id"] != g.TaskID || q["attempt_id"] != g.AttemptID || q["spec_hash"] != g.SpecHash || q["project_id"] != g.ProjectID {
 		return nil, errors.New("本次文档调用的原运行或授权已变化")
 	}
-	if p != nil {
+	if tool == computerVersion {
+		if p != nil && (!sameDocumentValue(p["parameters"], q["parameters"]) || !sameDocumentValue(p["input_files"], q["input_files"])) {
+			return nil, errors.New("请求的电脑操作参数已变化")
+		}
+	} else if p != nil {
 		raw, err := json.Marshal(map[string]any{"parameters": p["parameters"], "input_files": p["input_files"]})
 		if err != nil || taskPartnerCommandID("doc-proposal", str(q["run_id"]), string(raw)) != g.RequestID {
 			return nil, errors.New("请求参数或模板已变化")

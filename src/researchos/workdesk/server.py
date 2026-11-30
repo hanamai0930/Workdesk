@@ -62,6 +62,9 @@ class Handler(BaseHTTPRequestHandler):
                 value=status(self.server.service)
             elif parsed.path=='/api/v1/workspace':value=self.server.service.catalog(args.get('view',[None])[0])
             elif parsed.path=='/api/v1/independent-work':value=self.server.service.independent.catalog()
+            elif parsed.path=='/api/v1/computer/windows':
+                from .professional_tools.computer_windows import selectable_windows
+                value=selectable_windows()
             elif parsed.path=='/api/v1/settings-qwen-quota-status':
                 value=self.server.service.resources.qwen_quota_status()
             elif parsed.path=='/api/v1/settings-network-time':

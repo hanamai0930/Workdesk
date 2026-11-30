@@ -82,6 +82,9 @@ def prompt_for(task, note='', resume=False, handoff=False):
     if references:
         text += '\n\n本次选用的技能文档，请用官方文件工具读取并按文档处理；这些路径未另作原生技能注册：\n'
         text += '\n'.join(item['name'] + ': ' + item['path'] for item in references)
+    if (task['spec'].get('computer_window') and not task['spec'].get('plan_only')
+            and 'http' in feature(task['spec'].get('partner_connection') or {},'mcp',task['spec'].get('access')).get('transports',())):
+        text += '\n\n用户已在此任务中选定电脑窗口。需要查看或操作它时，调用本回合的 workdesk_computer：先 desktop.inspect，再按回执查看图像、读取选区、填写或点击。每次操作会展示给用户确认。使用回执中的真实状态判断结果，窗口发生变化时停止并说明。'
     return text
 
 
@@ -92,6 +95,8 @@ def checked_scene_mcp(task, workdir):
     servers = scene.get('mcp', [])
     access = task['spec'].get('access') or 'workspace'
     supported = feature(task['spec'].get('partner_connection') or {}, 'mcp', 'workspace' if access == 'inherit' else access)
+    if access == 'computer_only' and (servers or any(bundle.get('skills') for bundle in scene.get('bundles', []))):
+        raise ValueError('仅操作选定窗口不能加载其他场景工具或项目技能文件。')
     if servers and not supported.get('transports'):
         raise ValueError('此场景使用 MCP；当前工作端版本、连接或权限尚未接入每任务 MCP。')
     for server in servers:

@@ -70,7 +70,14 @@ func TestWorkSurfaceBindsReadToInspectAndConsumesOneWrite(t *testing.T) {
 		}
 		return str(response["receipt"].(map[string]any)["authorization_id"])
 	}
-	first, second := authorize(), authorize()
+	first := authorize()
+	params["control_id"], params["control_hwnd"] = control["control_id"], control["control_hwnd"]
+	second := authorize()
+	params["control_id"] = -1
+	if status, _ := postToolCommand(t, a, "tool.authorize", payload); status == 200 {
+		t.Fatal("accepted a control other than the one bound to the read receipt")
+	}
+	params["control_id"] = control["control_id"]
 	for key, bad := range map[string]any{"inspect_sha256": readHash, "read_job_id": inspect, "action": "desktop.invoke", "expected": "client value"} {
 		old, had := params[key]
 		params[key] = bad

@@ -16,6 +16,7 @@ import re
 import subprocess
 import sys
 import threading
+import tempfile
 import time
 import uuid
 
@@ -123,6 +124,7 @@ class PartnerWorker:
         self.config, self.output = dict(config), emit
         self.secret_values = [str(config.get("api_key", ""))]
         self.gateway = None
+        self.window_workdir = None
         self.process = None
         self.rpc = None
         self.spec = None
@@ -192,6 +194,9 @@ class PartnerWorker:
             self.config.update(gateway_url=self.gateway.url, gateway_token=self.gateway.token)
             self.secret_values.append(self.gateway.token)
         self.spec = build_launch(self.config)
+        if self.permission and self.permission['value'] == 'computer_only':
+            self.window_workdir = tempfile.TemporaryDirectory(prefix="workdesk-window-turn-")
+            self.spec.cwd = self.window_workdir.name
         if self.config.get("mode") == "login":
             event_token = self.spec.env.get("WORKDESK_AUTH_EVENT_TOKEN", "")
             self.login_output = LoginOutput(self.config["partner_id"], event_token)
@@ -538,6 +543,28 @@ class PartnerWorker:
                                 for name,cfg in servers.items()}
         permission = self.permission or checked_permission(self.config)
         parallel_reader = permission['value'] == 'coordination_readonly'
+        window_only = permission['value'] == 'computer_only'
+        if window_only:
+            from urllib.parse import urlsplit
+            if not self.config.get('computer_window') or set(servers) != {'workdesk_computer'}:
+                raise NativeRejected('仅操作选定窗口需要本次任务的专用窗口工具。')
+            endpoint = servers['workdesk_computer']
+            url = urlsplit(endpoint.get('url', ''))
+            if (endpoint.get('transport') != 'http' or url.scheme != 'http' or url.hostname != '127.0.0.1'
+                    or not url.port or not url.path.startswith('/mcp/') or url.username or url.query or url.fragment):
+                raise NativeRejected('本次窗口工具的本地地址未通过核对。')
+            # Only this loopback capability can propose a window action. The Go
+            # owner still requires Human authorization for each proposal.
+            params['config']['mcp_servers.workdesk_computer'].update(
+                enabled_tools=['workdesk_computer'], tools={'workdesk_computer':{'approval_mode':'approve'}})
+            blocked = ('apps','plugins','hooks','shell_tool','unified_exec','computer_use','multi_agent',
+                       'browser_use','browser_use_external','in_app_browser','code_mode','code_mode_host',
+                       'multi_agent_v2','image_generation','view_image','incremental_tools','incremental_tools_legacy',
+                       'skill_search','tool_suggest','goals','sleep_tool','request_permissions_tool')
+            params['config'].update({'features.'+name:False for name in blocked})
+            params['config'].update({'web_search':'disabled','agents.max_threads':1,'agents.max_depth':0})
+            if not self.config.get('resume'):
+                params.update(environments=[], selectedCapabilityRoots=[])
         if parallel_reader:
             if servers or self.config.get('resume'):
                 raise NativeRejected('并行读取任务需要新会话且不装载外部工具。')
@@ -547,6 +574,13 @@ class PartnerWorker:
             params["threadId"] = self.session_id
         result = self.rpc.request("thread/resume" if self.config.get("resume") else "thread/start", params)
         validate_codex_receipt(result, permission)
+        if window_only:
+            inventory = self.rpc.request('mcpServerStatus/list', {'threadId':result['thread']['id'],'detail':'full'})
+            rows = inventory.get('data') or []
+            if (len(rows) != 1 or rows[0].get('name') != 'workdesk_computer' or inventory.get('nextCursor')
+                    or set(rows[0].get('tools') or {}) != {'workdesk_computer'}
+                    or rows[0].get('resources') or rows[0].get('resourceTemplates')):
+                raise NativeRejected('原生工作端未确认只有本回合的窗口 MCP 工具；未发送消息。')
         if parallel_reader:
             inventory = self.rpc.request('mcpServerStatus/list', {'detail':'full'})
             if inventory.get('data') != [] or inventory.get('nextCursor'):
@@ -555,11 +589,15 @@ class PartnerWorker:
             raise NativeRejected("Codex 恢复回执与原线程不同；未发送消息")
         self.emit(type="event", kind="native_permission_applied", resolved_permission=permission, source="OFFICIAL_THREAD_CONFIGURATION_RECEIPT")
         self.thread_id = self.session_id = result["thread"]["id"]
-        if self.config.get("report_native_capabilities") and not parallel_reader and not self.config.get("resume"):
+        if self.config.get("report_native_capabilities") and not parallel_reader and not window_only and not self.config.get("resume"):
             self.emit(type="event", kind="native_capability_inventory", **codex_inventory(self.rpc, self.spec.cwd, self.thread_id))
-        self._mcp_configured(servers, 'OFFICIAL_CODEX_THREAD_CONFIGURATION')
+        if window_only:
+            self.emit(type='event', kind='native_scene_mcp_configured', source='OFFICIAL_THREAD_TOOL_INVENTORY',
+                      servers=['workdesk_computer'], connection_state='OFFICIAL_CONNECTED')
+        else:
+            self._mcp_configured(servers, 'OFFICIAL_CODEX_THREAD_CONFIGURATION')
         self.emit(type="event", kind="native_session_bound", native=result)
-        result = self.rpc.request("turn/start", {"threadId": self.thread_id,
+        result = self.rpc.request("turn/start", {"threadId": self.thread_id, **({"environments":[]} if window_only else {}),
             "input": [{"type": "text", "text": self.config.get("prompt", "")}], **({"model":model} if model else {}),
             **({"effort":options["reasoningEffort"]} if options.get("reasoningEffort") not in (None,"default") else {})})
         self.turn_id = result["turn"]["id"]
@@ -758,6 +796,10 @@ class PartnerWorker:
                 self.done.set()
                 return
         method, params = message.get("method", ""), message.get("params") or {}
+        if (self.permission and self.permission['value'] == 'computer_only' and 'id' in message and method
+                and method != 'item/tool/requestUserInput'):
+            self.rpc.send({'id':message['id'], 'error':{'code':-32601,'message':'Selected-window work cannot approve extra native capabilities'}})
+            return
         if self.spec.protocol == "acp" and method == "session/update":
             update_kind = (params.get("update") or {}).get("sessionUpdate")
             if update_kind in {"user_message_chunk", "agent_message_chunk", "agent_thought_chunk",
@@ -1046,6 +1088,8 @@ class PartnerWorker:
             else:
                 raise NativeRejected("This native request needs its protocol-specific response")
         elif action == "native" and self.rpc:
+            if self.permission and self.permission["value"] == "computer_only":
+                raise NativeRejected("仅操作选定窗口不接受额外的原生控制命令。")
             # Go owner must gate this route to a reviewed native capability.
             method = command.get("method")
             if not isinstance(method, str) or not method:
@@ -1093,6 +1137,8 @@ class PartnerWorker:
                 except subprocess.TimeoutExpired:
                     self.process.kill()
                     self.process.wait(timeout=3)
+        if self.window_workdir:
+            self.window_workdir.cleanup()
         if self.gateway:
             self.gateway.close()
         if self.process and hasattr(self.process, "close_transport"):

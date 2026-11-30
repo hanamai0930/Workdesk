@@ -18,6 +18,7 @@ import { useQuickWorkspaceView } from './quick-workspace';
 import { ConversationScroll } from './conversation-scroll';
 import { WorkGoalButton } from './work-goal';
 import { PartnerWork } from './partner-work';
+import { ComputerWindowPicker } from './computer-window-picker';
 
 const active = new Set(['RESERVED','SEND_INTENT','RUNNING','WAITING_APPROVAL','WAITING_INPUT','STOP_REQUESTED']);
 const ProviderName=createContext('AI');
@@ -138,6 +139,7 @@ function LegacyConversation({v,scenes,names,isLocked,controls,independent,cooper
   const independentWork=!chat&&v.type==='independent';
   const freshWork=!chat&&!selected;
   const choices=v.data?.partner_connections?.connections||[];
+  const windowTools=choices.find((c:any)=>c.id===v.connectionId&&String(c.revision)===String(v.connectionRevision))?.capabilities;
   const needsConnection=freshWork&&(independentWork?!choices.some((row:any)=>row.available&&row.id===v.connectionId&&String(row.revision)===String(v.connectionRevision)):!choices.some((row:any)=>row.available));
   const compactWork=independentWork&&!!v.detail?.attempts.length;
   const independentConversation=independentWork&&!!v.detail;
@@ -187,7 +189,15 @@ function LegacyConversation({v,scenes,names,isLocked,controls,independent,cooper
         {!selected&&<div className="wk-greeting"><h1>新建对话</h1></div>}
         {independentWork&&!selected&&<WorkSources triggerRef={sourceTrigger} key={v.project||'none'} project={v.project||''} disabled={v.busy||v.workLoading} choices={v.formDraft?.sourcesProject===v.project?v.formDraft.sources||emptySources:emptySources}
           onChange={value=>bridge.selectIndependentConfig({formDraft:{...v.formDraft,sourcesProject:v.project,sources:value,publicSourceNote:sourceNote(value)}})}/>}
-        {independentWork&&!selected&&<div className="wk-new-work-scene"><Scene/></div>}
+        {independentWork&&!selected&&<div className="wk-new-work-scene"><Scene/>
+          {v.scene==='computer'&&!v.workPlanOnly&&<ComputerWindowPicker value={v.formDraft?.computerWindow} disabled={v.busy||v.workLoading}
+            onChange={computerWindow=>bridge.selectIndependentConfig({formDraft:{...v.formDraft,computerWindow}})}/>}
+        </div>}
+        {independentWork&&!selected&&v.scene==='computer'&&!v.workPlanOnly&&<p className="wk-window-hint">{
+          !v.formDraft?.computerWindow?'如需操作桌面应用，请先选择目标窗口。':
+          !windowTools?.mcp_transports?.includes('http')?'可在工作对话中手动操作此窗口。':
+          '在下方描述目标。工作端提出窗口操作后，由你逐次确认。'}{v.formDraft?.computerWindow&&windowTools?.mcp_project_trust&&' 请先在官方工作端信任当前项目目录。'}{
+          independent?.service?.access_modes?.some((m:any)=>m.id==='computer_only')&&v.workAccess!=='computer_only'&&' 只需操作窗口时，可在访问权限中选择“仅操作选定窗口”。'}</p>}
         <ComposerPrimitive.Root id={chat?'wb-chat-form':'wb-work-form'} onSubmit={e=>e.stopPropagation()}>
           <div className="wk-composer-group"><div className="wk-composer">
             {!chat&&!selected&&<div aria-live="polite">
@@ -221,7 +231,7 @@ function LegacyConversation({v,scenes,names,isLocked,controls,independent,cooper
               {!chat&&!selected&&v.formDraft.composerCapabilities?.length>0&&<Button type="button" variant="ghost"
                 className="wk-chip" data-wb="work-capabilities" data-kind="all" disabled={v.busy}>
                 <Plug/>能力 · {v.formDraft.composerCapabilities.length}</Button>}
-              {independentWork&&!v.workPlanOnly&&<NativeAccess v={v}/>}
+              {independentWork&&!v.workPlanOnly&&<NativeAccess v={v} options={independent?.service?.access_modes||[]}/>}
               <div className="wk-model-controls">{chat?<ChatModels v={v} names={names} chat={chatInfo}/>:v.type==='cooperative'?
                 <Button variant="ghost" type="button" className="wk-chip wk-cooperation-picker" data-wb={selected?'roles':'cooperation-settings'}
                   aria-label={selected?'协作分工':'合作方式与分工'} aria-haspopup="dialog" disabled={v.workLoading}>

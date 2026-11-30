@@ -15,7 +15,7 @@ import (
 // is checked at authorization, submission and dispatch, apart from agent tools.
 func checkWorkSurfaceBinding(s *storage.Session, g toolGrant) error {
 	p := g.Parameters
-	if p["work_surface"] != true || g.RequestID != "" || g.TaskID == "" || g.AttemptID == "" || g.SpecHash == "" {
+	if p["work_surface"] != true || g.TaskID == "" || g.AttemptID == "" || g.SpecHash == "" {
 		return errors.New("需要当前独立 Work 的电脑操作确认")
 	}
 	keys := []string{"action", "work_surface"}
@@ -26,6 +26,16 @@ func checkWorkSurfaceBinding(s *storage.Session, g toolGrant) error {
 			return errors.New("请输入唯一匹配的准确窗口标题")
 		}
 		keys = append(keys, "window_title")
+		if p["target"] != nil {
+			keys = append(keys, "target")
+		}
+	case "desktop.view":
+		keys = append(keys, "inspect_job_id", "inspect_sha256")
+	case "desktop.click":
+		if _, ok := p["expected_name"].(string); !ok {
+			return errors.New("缺少原检查中的按钮名称")
+		}
+		keys = append(keys, "inspect_job_id", "inspect_sha256", "control_hwnd", "control_id", "expected_name")
 	case "desktop.read":
 		keys = append(keys, "inspect_job_id", "inspect_sha256", "control_hwnd", "control_id")
 	case "desktop.set":
@@ -34,8 +44,11 @@ func checkWorkSurfaceBinding(s *storage.Session, g toolGrant) error {
 			return errors.New("请输入最多 4096 字的普通文本")
 		}
 		keys = append(keys, "inspect_job_id", "inspect_sha256", "read_job_id", "read_sha256", "text")
+		if p["control_hwnd"] != nil || p["control_id"] != nil {
+			keys = append(keys, "control_hwnd", "control_id")
+		}
 	default:
-		return errors.New("该工作链仅支持检查窗口、读取选定编辑框及单次写入")
+		return errors.New("未知的任务窗口操作")
 	}
 	if len(keys) != len(p) {
 		return errors.New("电脑操作参数与本次确认不符")
@@ -45,12 +58,12 @@ func checkWorkSurfaceBinding(s *storage.Session, g toolGrant) error {
 			return errors.New("电脑操作缺少确认参数")
 		}
 	}
-	rows, err := s.Execute(`SELECT 1 FROM tasks t JOIN attempts a ON a.task_id=t.id
+	rows, err := s.Execute(`SELECT json_extract(t.spec,'$.computer_window') FROM tasks t JOIN attempts a ON a.task_id=t.id
 		WHERE t.id=? AND t.project_id=? AND t.spec_hash=? AND a.id=?
 		AND json_extract(t.spec,'$.runtime_mode')='official' AND json_extract(t.spec,'$.work_mode')='independent'
 		AND json_extract(t.spec,'$.work_scene')='computer' AND coalesce(json_extract(t.spec,'$.plan_only'),0)=0
-		AND t.state IN ('RUNNING','WAITING_INPUT','WAITING_APPROVAL','COMPLETED')
-		AND a.state IN ('RUNNING','WAITING_INPUT','WAITING_APPROVAL','COMPLETED') AND a.stop_requested=0
+		AND t.state IN ('SEND_INTENT','RUNNING','WAITING_INPUT','WAITING_APPROVAL','COMPLETED')
+		AND a.state IN ('SEND_INTENT','RUNNING','WAITING_INPUT','WAITING_APPROVAL','COMPLETED') AND a.stop_requested=0
 		AND a.id=(SELECT id FROM attempts WHERE task_id=t.id ORDER BY started DESC,id DESC LIMIT 1)
 		AND NOT EXISTS(SELECT 1 FROM collaboration d WHERE d.kind='display' AND d.id='display:task:'||t.id
 			AND json_extract(d.data,'$.deleted')=1)`, []any{g.TaskID, g.ProjectID, g.SpecHash, g.AttemptID})
@@ -60,7 +73,28 @@ func checkWorkSurfaceBinding(s *storage.Session, g toolGrant) error {
 	if len(rows.Rows) != 1 {
 		return errors.New("电脑操作需要当前独立 Work 电脑场景及有效回合")
 	}
+	target, err := decodeSurfaceTarget(rows.Rows[0][0])
+	if err != nil {
+		return err
+	}
+	if p["action"] == "desktop.inspect" && (target != nil && str(p["window_title"]) != str(target["title"]) || target != nil && p["target"] != nil && !sameDocumentValue(p["target"], target)) {
+		return errors.New("目标必须是创建本次工作时选中的同一窗口")
+	}
+	if g.RequestID != "" && target == nil {
+		return errors.New("请先从新工作中选择目标窗口")
+	}
 	return nil
+}
+
+func decodeSurfaceTarget(value any) (map[string]any, error) {
+	if value == nil {
+		return nil, nil
+	}
+	var target map[string]any
+	if json.Unmarshal([]byte(str(value)), &target) != nil || len(target) != 5 || number(target["hwnd"]) <= 0 || number(target["pid"]) <= 0 || str(target["process_start"]) == "" || str(target["class_name"]) == "" || str(target["title"]) == "" {
+		return nil, errors.New("预选窗口的原始身份不完整")
+	}
+	return target, nil
 }
 
 func (a *App) workSurfaceReceipt(s *storage.Session, g toolGrant, prefix, action string) (map[string]any, error) {
@@ -100,14 +134,34 @@ func (a *App) workSurfaceReceipt(s *storage.Session, g toolGrant, prefix, action
 // submit receipt references, a selection observed there, and the desired text.
 func (a *App) workSurfaceParameters(s *storage.Session, g toolGrant) (map[string]any, error) {
 	p := maps.Clone(g.Parameters)
+	row, err := s.Execute("SELECT json_extract(spec,'$.computer_window') FROM tasks WHERE id=? AND spec_hash=?", []any{g.TaskID, g.SpecHash})
+	if err != nil {
+		return nil, err
+	}
+	if len(row.Rows) != 1 {
+		return nil, errors.New("原任务规格已变化")
+	}
+	target, err := decodeSurfaceTarget(row.Rows[0][0])
+	if err != nil {
+		return nil, err
+	}
 	if p["action"] == "desktop.inspect" {
+		if target != nil {
+			p["target"] = target
+		}
 		return p, nil
 	}
 	inspect, err := a.workSurfaceReceipt(s, g, "inspect", "desktop.inspect")
 	if err != nil {
 		return nil, err
 	}
+	if target != nil && !sameDocumentValue(inspect["target"], target) {
+		return nil, errors.New("原检查回执不属于预选窗口")
+	}
 	p["target"] = inspect["target"]
+	if p["action"] == "desktop.view" {
+		return p, nil
+	}
 	if p["action"] == "desktop.set" {
 		read, err := a.workSurfaceReceipt(s, g, "read", "desktop.read")
 		if err != nil {
@@ -119,13 +173,30 @@ func (a *App) workSurfaceParameters(s *storage.Session, g toolGrant) (map[string
 			!sameDocumentValue(read["target"], inspect["target"]) {
 			return nil, errors.New("所选值与原窗口检查不符")
 		}
+		if p["control_hwnd"] != nil && (!sameDocumentValue(p["control_hwnd"], control["control_hwnd"]) || !sameDocumentValue(p["control_id"], control["control_id"])) {
+			return nil, errors.New("填写目标与读取回执中的控件不符")
+		}
 		p["control_hwnd"], p["control_id"], p["expected"] = control["control_hwnd"], control["control_id"], value
+		if control["class_name"] == "OfficeSelection" {
+			selection, ok := read["office_selection"].(map[string]any)
+			if !ok || len(selection) == 0 {
+				return nil, errors.New("原办公文档选区定位回执不完整")
+			}
+			p["office_selection"] = selection
+		}
 	}
 	controls, _ := inspect["controls"].([]any)
 	for _, entry := range controls {
 		c, ok := entry.(map[string]any)
-		if ok && strings.EqualFold(str(c["class_name"]), "Edit") && sameDocumentValue(c["control_hwnd"], p["control_hwnd"]) &&
-			sameDocumentValue(c["control_id"], p["control_id"]) {
+		if !ok || !sameDocumentValue(c["control_hwnd"], p["control_hwnd"]) || !sameDocumentValue(c["control_id"], p["control_id"]) {
+			continue
+		}
+		if p["action"] == "desktop.click" {
+			name, ok := c["name"].(string)
+			if ok && strings.EqualFold(str(c["class_name"]), "Button") && name == p["expected_name"] {
+				return p, nil
+			}
+		} else if strings.EqualFold(str(c["class_name"]), "Edit") || c["class_name"] == "OfficeSelection" {
 			return p, nil
 		}
 	}

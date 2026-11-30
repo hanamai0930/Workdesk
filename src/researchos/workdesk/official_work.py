@@ -17,6 +17,37 @@ def is_official(task):
     return task['spec'].get('runtime_mode') == 'official'
 
 
+def computer_window(value):
+    fields={'title','hwnd','pid','process_start','class_name'}
+    if not isinstance(value,dict) or set(value)!=fields:
+        raise ValueError('请重新选择电脑窗口。')
+    if any(type(value[k]) is not int or value[k]<=0 or value[k]>2**53-1 for k in ('hwnd','pid')):
+        raise ValueError('窗口或进程身份无效。')
+    stamp=value['process_start']
+    if not isinstance(stamp,str) or not stamp.isascii() or not stamp.isdigit() or len(stamp)>20:
+        raise ValueError('请重新读取目标窗口进程的启动时间。')
+    for k in ('title','class_name'):
+        if not isinstance(value[k],str) or not value[k].strip() or len(value[k])>512 or chr(0) in value[k]:
+            raise ValueError('窗口标题或类型无效。')
+    return dict(value)
+
+
+def work_access(value, binding, spec):
+    from .native_permissions import choice
+    if value != 'computer_only':
+        return choice(value)
+    from .partners.native_features import feature
+    if (not partner_task.is_binding(binding) or binding.get('provider') != 'codex'
+            or spec.get('work_scene') != 'computer' or spec.get('work_mode') != 'independent'
+            or spec.get('plan_only') or spec.get('interaction') == 'chat'
+            or not computer_window(spec.get('computer_window'))
+            or 'http' not in feature(binding, 'mcp', value).get('transports', ())):
+        raise ValueError('仅操作选定窗口需要独立电脑工作、已选窗口与支持 HTTP MCP 的 Codex 连接。')
+    if spec.get('materials') or spec.get('attachments') or spec.get('deliverable_files'):
+        raise ValueError('仅操作选定窗口无法读取项目材料或交付项目文件。')
+    return value
+
+
 def send(service, db, payload, *, cooperative=None):
     if not implementation_matches(service.locations, service.implementation):
         raise ValueError('后端程序已更新，请先重载空闲控制服务。')
@@ -25,7 +56,7 @@ def send(service, db, payload, *, cooperative=None):
     # must freeze exactly the same connection before reserving an attempt.
     if '_connection_binding' not in payload:payload,_=service.resources.before(db,'independent.send',payload)
     binding=payload['_connection_binding'];partner=partner_task.is_binding(binding)
-    allowed={'task_id','attempt_id','owner','project_id','provider','model','effort','tier','goal','work_scene','files','attachments','access','_connection_binding','work_directory_confirmation','plan_only'}
+    allowed={'task_id','attempt_id','owner','project_id','provider','model','effort','tier','goal','work_scene','files','attachments','access','_connection_binding','work_directory_confirmation','plan_only','computer_window'}
     delivery={}
     if not cooperative and not payload.get('task_id'):
         criteria=payload.pop('completion_criteria','')
@@ -57,6 +88,10 @@ def send(service, db, payload, *, cooperative=None):
         if task['state'] in ACTIVE|UNKNOWN:raise ValueError('当前回合仍在运行或状态待核对。')
         from .execution_constraints import blockers
         if prior and blockers(service,db,task,prior):raise ValueError('旧执行、远端或原生控制回执未知，或退出证据不足；先核对，不重发。')
+        if 'computer_window' in payload and computer_window(payload['computer_window'])!=task['spec'].get('computer_window'):
+            raise ValueError('当前工作已绑定原窗口，请为其他窗口新建工作。')
+        if (task['spec'].get('access') == 'computer_only') != (payload.get('access', task['spec'].get('access')) == 'computer_only'):
+            raise ValueError('此对话已冻结窗口权限。请另开工作选择其他权限。')
         if partner and prior:
             previous=task['spec']['partner_connection']
             if any(previous.get(k)!=binding.get(k) for k in ('id','revision','provider','account_id','secret_version','auth_generation','release_id','route','api_provider')):
@@ -77,8 +112,7 @@ def send(service, db, payload, *, cooperative=None):
             if payload['plan_only']:spec['plan_only']=True
             else:spec.pop('plan_only',None)
         if handoff:
-            from .native_permissions import choice
-            access=choice(payload.get('access',spec.get('access')))
+            access=work_access(payload.get('access',spec.get('access')),binding,spec)
             if not any(m['id']==access and m['supported'] for m in binding.get('permission_modes',[])):
                 raise ValueError('所选模型不支持当前会话的权限设置。')
             spec.update(provider=binding['provider'],partner_connection=dict(binding),independent_service=partner_task.descriptor(binding))
@@ -88,8 +122,8 @@ def send(service, db, payload, *, cooperative=None):
         spec['execution_connection']=payload['_connection_binding']
         for key in ('model','effort','tier'):
             if key in payload:spec[key]=payload[key]
-        from .native_permissions import choice,deepseek_preset
-        spec['access']=choice(payload.get('access',spec.get('access')))
+        from .native_permissions import deepseek_preset
+        spec['access']=work_access(payload.get('access',spec.get('access')),binding,spec)
         if partner and 'access' in payload:
             from .partners.permissions import resolve
             resolve(binding['provider'],spec['access'])
@@ -132,11 +166,10 @@ def send(service, db, payload, *, cooperative=None):
             model,effort,tier=(payload.get(k) or defaults[k] for k in ('model','effort','tier'))
             selection=service.profiles.selection_snapshot(provider,model,effort,tier)
         from .workbench import scene
-        from .native_permissions import choice
         if provider=='deepseek' and not partner:
             from .native_permissions import deepseek_preset
             deepseek_preset(payload.get('access'))
-        spec={'schema':1,'runtime_mode':'official','project_id':project_id,'goal':note,'access':choice(payload.get('access')),
+        spec={'schema':1,'runtime_mode':'official','project_id':project_id,'goal':note,
               'provider':provider,'model':model,'effort':effort,'tier':tier,'model_selection':selection,
               'execution':runtime['execution'],'work_mode':'cooperative' if cooperative is not None else 'independent','work_scene':scene(payload.get('work_scene')),
               'independent_service':{**runtime,'configuration':'FROZEN_PARTNER_CONNECTION' if partner else 'VENDOR_DEFAULTS'},
@@ -146,12 +179,19 @@ def send(service, db, payload, *, cooperative=None):
         if delivery:
             spec.update(delivery,acceptance=delivery['completion_criteria'])
             spec['goal']=note+('\n完成条件：'+delivery['completion_criteria'] if delivery['completion_criteria'] else '')+('\n声明交付文件：'+'、'.join(delivery['deliverable_files']) if delivery['deliverable_files'] else '')
+        if 'computer_window' in payload:
+            if not partner or spec['work_scene']!='computer' or cooperative is not None:
+                raise ValueError('窗口选择仅用于独立 Work 的电脑场景。')
+            spec['computer_window']=computer_window(payload['computer_window'])
         if partner:spec['partner_connection']=dict(binding)
         if interface:spec['qwen_runtime']=interface
         if payload.get('plan_only'):spec['plan_only']=True
         if cooperative is not None:
             spec['cooperative']=cooperative
             spec['independent_service']['scope']='COOPERATIVE_UNIT'
+        spec['access']=work_access(payload.get('access'),binding,spec)
+        if spec['access']=='computer_only' and (payload.get('files') or payload.get('attachments')):
+            raise ValueError('仅操作选定窗口无法读取项目材料。')
         identity=uid()
         # Keep selected originals as delivery evidence. The runtime works in
         # project.root, and this manifest is never an access whitelist.
