@@ -143,7 +143,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request, path string) {
 			failed(w, errors.New("伙伴安装、登录或工作仍在途或结果未知，请先停止或核对"))
 			return
 		}
-		if kind == "work.complete" || kind == "work.guidance" || kind == "chat.work-draft" || kind == "notice.create" || kind == "notice.state" || strings.HasPrefix(kind, "schedule.tool-") || strings.HasPrefix(kind, "project.archive.") || strings.HasPrefix(kind, "memory.") || kind == "project.handoff-create" || kind == "tool.run" || kind == "tool.cancel" || kind == "tool.input" || kind == "budget.save" || kind == "tool.authorize" || kind == "tool.revoke" || kind == "tool.decide" {
+		if kind == "work.complete" || kind == "work.guidance" || kind == "chat.work-draft" || kind == "notice.create" || kind == "notice.state" || strings.HasPrefix(kind, "schedule.tool-") || strings.HasPrefix(kind, "project.archive.") || strings.HasPrefix(kind, "memory.") || kind == "project.handoff-create" || kind == "tool.run" || kind == "tool.cancel" || kind == "tool.input" || kind == "budget.save" || kind == "tool.select-window" || kind == "document.reject" || kind == "tool.authorize" || kind == "tool.revoke" || kind == "tool.decide" {
 			result, e := a.toolCommand(body)
 			if e != nil {
 				failed(w, e)

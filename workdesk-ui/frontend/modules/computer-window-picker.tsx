@@ -6,8 +6,8 @@ export type ComputerWindow={title:string;hwnd:number;pid:number;process_start:st
 type WindowList={supported:boolean;windows:ComputerWindow[]};
 export const windowIdentity=(win:ComputerWindow)=>win.class_name+' · PID '+win.pid+' · HWND '+win.hwnd;
 
-export function ComputerWindowPicker({value,onChange,disabled}:{value?:ComputerWindow;onChange:(v:ComputerWindow|undefined)=>void;disabled?:boolean}){
-  const dialog=useRef<HTMLDialogElement>(null),trigger=useRef<HTMLButtonElement>(null);
+export function ComputerWindowPicker({value,onChange,disabled,triggerRef,menuOnly=false,focusAfterClose}:{value?:ComputerWindow;onChange:(v:ComputerWindow|undefined)=>void;disabled?:boolean;triggerRef?:React.RefObject<HTMLButtonElement|null>;menuOnly?:boolean;focusAfterClose?:()=>void}){
+  const dialog=useRef<HTMLDialogElement>(null),ownTrigger=useRef<HTMLButtonElement>(null),trigger=triggerRef||ownTrigger;
   const request=useRef<AbortController|null>(null);
   const [list,setList]=useState<WindowList>(),[error,setError]=useState('');
   useEffect(()=>()=>request.current?.abort(),[]);
@@ -25,10 +25,11 @@ export function ComputerWindowPicker({value,onChange,disabled}:{value?:ComputerW
     dialog.current?.close();
     onChange(win);
   }
-  return <><button type="button" ref={trigger} className="wk-chip wk-window-trigger" disabled={disabled}
+  return <><button type="button" ref={trigger} className="wk-chip wk-window-trigger" disabled={disabled} data-wb-window-trigger={menuOnly||undefined}
+    hidden={menuOnly&&!value} style={menuOnly&&!value?{display:'none'}:undefined}
     aria-haspopup="dialog" title={value?value.title+' · '+windowIdentity(value):'选择要操作的桌面窗口'}
     onClick={()=>{dialog.current?.showModal();void load();}}><AppWindow size={15}/><span>{value?value.title:'选择目标窗口'}</span><ChevronDown size={14}/></button>
-    <dialog ref={dialog} className="wk-window-picker" aria-label="选择目标窗口" onClose={()=>{request.current?.abort();trigger.current?.focus();}}>
+    <dialog ref={dialog} className="wk-window-picker" aria-label="选择目标窗口" onClose={()=>{request.current?.abort();if(focusAfterClose)focusAfterClose();else trigger.current?.focus();}}>
       <h2>选择目标窗口</h2><p>选择当前电脑上要操作的窗口。每次操作都需要你确认。</p>
       {error?<p role="alert">{error}</p>:!list?<p role="status">正在读取窗口…</p>:!list.supported?<p role="status">当前系统不支持 Windows 桌面窗口操作。</p>:
         list.windows.length?<ul>{list.windows.map(win=><li key={win.hwnd}><button type="button" onClick={()=>choose(win)}>

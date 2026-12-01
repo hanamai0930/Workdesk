@@ -72,7 +72,7 @@ def model_selection(binding):
             'secret_version': binding.get('secret_version'), 'release_id': binding.get('release_id')}
 
 
-def prompt_for(task, note='', resume=False, handoff=False):
+def prompt_for(task, note='', resume=False, handoff=False, *, baseline=None):
     from .scene_runtime import prompt, skills
     text = prompt(task, note if resume or handoff else task['spec']['goal'], resume, mcp_label='本次选用的 MCP')
     material = task['spec'].get('materials') or {}
@@ -82,9 +82,12 @@ def prompt_for(task, note='', resume=False, handoff=False):
     if references:
         text += '\n\n本次选用的技能文档，请用官方文件工具读取并按文档处理；这些路径未另作原生技能注册：\n'
         text += '\n'.join(item['name'] + ': ' + item['path'] for item in references)
-    if (task['spec'].get('computer_window') and not task['spec'].get('plan_only')
-            and 'http' in feature(task['spec'].get('partner_connection') or {},'mcp',task['spec'].get('access')).get('transports',())):
-        text += '\n\n用户已在此任务中选定电脑窗口。需要查看或操作它时，调用本回合的 workdesk_computer：先 desktop.inspect，再按回执查看图像、读取选区、填写或点击。每次操作会展示给用户确认。使用回执中的真实状态判断结果，窗口发生变化时停止并说明。'
+    spec = task['spec']
+    baseline = baseline or {}
+    enabled = baseline.get('computer_mcp', bool(spec.get('computer_window'))
+                           and 'http' in feature(spec.get('partner_connection') or {},'mcp',spec.get('access')).get('transports',()))
+    if enabled and spec.get('work_mode') == 'independent' and spec.get('interaction') != 'chat' and not spec.get('plan_only'):
+        text += '\n\n当用户任务需要查看或操作真实应用窗口时，调用本回合 workdesk_computer。desktop.select 请用户选窗；直接 desktop.inspect 也会在需要时等待用户选窗。根据检查回执查看图像、读取选区、填写或点击。每项操作由用户确认，以回执核实结果。普通任务无需调用此工具。'
     return text
 
 
@@ -276,7 +279,7 @@ def run(service, task, attempt, stop, resume=None, note='', *, rpc=None, poll_in
                 if answer:
                     messages.append('助手：'+answer[:8000])
         note = ('原任务目标：'+task['spec']['goal']+'\n\n近期对话摘录（此前回合）：\n'+'\n'.join(messages)+'\n\n本轮用户要求：'+note)
-    text = prompt_for(task, note, bool(resume), bool(handoff))
+    text = prompt_for(task, note, bool(resume), bool(handoff), baseline=attempt.get('baseline'))
     identity = {'task_id': task['id'], 'attempt_id': attempt['id'], 'spec_hash': task['spec_hash']}
     if stop.is_set() or attempt.get('stop_requested'):
         return {'state': 'FAILED_NO_SEND', 'answer': '', 'known_tools_exited': True,

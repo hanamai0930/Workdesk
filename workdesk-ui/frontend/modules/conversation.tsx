@@ -139,7 +139,6 @@ function LegacyConversation({v,scenes,names,isLocked,controls,independent,cooper
   const independentWork=!chat&&v.type==='independent';
   const freshWork=!chat&&!selected;
   const choices=v.data?.partner_connections?.connections||[];
-  const windowTools=choices.find((c:any)=>c.id===v.connectionId&&String(c.revision)===String(v.connectionRevision))?.capabilities;
   const needsConnection=freshWork&&(independentWork?!choices.some((row:any)=>row.available&&row.id===v.connectionId&&String(row.revision)===String(v.connectionRevision)):!choices.some((row:any)=>row.available));
   const compactWork=independentWork&&!!v.detail?.attempts.length;
   const independentConversation=independentWork&&!!v.detail;
@@ -190,14 +189,10 @@ function LegacyConversation({v,scenes,names,isLocked,controls,independent,cooper
         {independentWork&&!selected&&<WorkSources triggerRef={sourceTrigger} key={v.project||'none'} project={v.project||''} disabled={v.busy||v.workLoading} choices={v.formDraft?.sourcesProject===v.project?v.formDraft.sources||emptySources:emptySources}
           onChange={value=>bridge.selectIndependentConfig({formDraft:{...v.formDraft,sourcesProject:v.project,sources:value,publicSourceNote:sourceNote(value)}})}/>}
         {independentWork&&!selected&&<div className="wk-new-work-scene"><Scene/>
-          {v.scene==='computer'&&!v.workPlanOnly&&<ComputerWindowPicker value={v.formDraft?.computerWindow} disabled={v.busy||v.workLoading}
+          {!v.workPlanOnly&&<ComputerWindowPicker value={v.formDraft?.computerWindow} menuOnly disabled={v.busy||v.workLoading}
+            focusAfterClose={()=>document.querySelector<HTMLButtonElement>('#wb-work-form [data-wb-menu="work-tools"]')?.focus()}
             onChange={computerWindow=>bridge.selectIndependentConfig({formDraft:{...v.formDraft,computerWindow}})}/>}
         </div>}
-        {independentWork&&!selected&&v.scene==='computer'&&!v.workPlanOnly&&<p className="wk-window-hint">{
-          !v.formDraft?.computerWindow?'如需操作桌面应用，请先选择目标窗口。':
-          !windowTools?.mcp_transports?.includes('http')?'可在工作对话中手动操作此窗口。':
-          '在下方描述目标。工作端提出窗口操作后，由你逐次确认。'}{v.formDraft?.computerWindow&&windowTools?.mcp_project_trust&&' 请先在官方工作端信任当前项目目录。'}{
-          independent?.service?.access_modes?.some((m:any)=>m.id==='computer_only')&&v.workAccess!=='computer_only'&&' 只需操作窗口时，可在访问权限中选择“仅操作选定窗口”。'}</p>}
         <ComposerPrimitive.Root id={chat?'wb-chat-form':'wb-work-form'} onSubmit={e=>e.stopPropagation()}>
           <div className="wk-composer-group"><div className="wk-composer">
             {!chat&&!selected&&<div aria-live="polite">

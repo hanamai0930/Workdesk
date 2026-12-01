@@ -26,15 +26,14 @@ export function WindowPermissionRecovery({connectionId}:{connectionId:string}){
     return ()=>ctl.abort();
   },[connectionId]);
   if(!available)return null;
-  return <p>此回合的文件权限未通过 Codex 核对。如只需操作窗口，可新建电脑操控工作，选择窗口，再在访问权限中选择“仅操作选定窗口”。{' '}
-    <a href={'#work/new/'+encodeURIComponent(connectionId)}>打开新工作</a></p>;
+  return <p>此回合的文件权限未通过 Codex 核对。仅需窗口操作时，发起工作前可在访问权限中选择“仅操作选定窗口”，再从“添加”菜单选窗，也可在工作端请求时选择。</p>;
 }
 type AccessSpec={goal:string;access?:string;partner_connection?:{permission_modes?:AccessMode[]};independent_service?:{access_modes?:AccessMode[]}};
 export function TurnAccess({spec,run,choice,onChoose,disabled}:{spec:AccessSpec;run:{id:string;resolved_permission?:{value?:string}};choice:string;onChoose:(id:string)=>void;disabled:boolean}){
   const current=run.resolved_permission?.value||spec.access;
   const windowOnly=current==='computer_only'||spec.access==='computer_only';
   const options=(spec.partner_connection?.permission_modes||spec.independent_service?.access_modes||[]).filter(m=>m.supported===true&&!m.requires_computer_window&&m.id!=='computer_only');
-  if(windowOnly)return <span className="wk-native-access" title="此会话的权限已固定。更改访问范围需要新建工作。"><Shield size={15}/>仅操作选定窗口</span>;
+  if(windowOnly)return <span className="wk-native-access" title="后续回合沿用此会话的窗口权限。"><Shield size={15}/>仅操作选定窗口</span>;
   const access=choice||(current==='inherit'?'workspace':current)||'';
   return <AccessMenu access={access} options={options} disabled={disabled||!options.length} onChoose={onChoose} turn/>;
 }

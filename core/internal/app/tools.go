@@ -114,6 +114,12 @@ func (a *App) toolCommand(command map[string]any) (any, error) {
 			if e != nil {
 				return e
 			}
+		case "tool.select-window":
+			receipt, e = a.selectSurfaceWindow(s, id, p)
+			if e != nil {
+				return e
+			}
+			taskID, attemptID = str(receipt["task_id"]), str(receipt["attempt_id"])
 		case "document.reject":
 			receipt, e = rejectDocument(s, str(p["request_id"]))
 			if e != nil {

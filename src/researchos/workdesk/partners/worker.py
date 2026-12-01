@@ -546,7 +546,7 @@ class PartnerWorker:
         window_only = permission['value'] == 'computer_only'
         if window_only:
             from urllib.parse import urlsplit
-            if not self.config.get('computer_window') or set(servers) != {'workdesk_computer'}:
+            if not (self.config.get('computer_mcp') or self.config.get('computer_window')) or set(servers) != {'workdesk_computer'}:
                 raise NativeRejected('仅操作选定窗口需要本次任务的专用窗口工具。')
             endpoint = servers['workdesk_computer']
             url = urlsplit(endpoint.get('url', ''))

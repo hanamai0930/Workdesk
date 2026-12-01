@@ -28,7 +28,8 @@ func (a *App) documentMCP(ctx context.Context, run map[string]any, config map[st
 	secret := Token(32)
 	path := "/mcp/" + secret
 	proc.secrets = append(proc.secrets, secret)
-	target, computer := run["computer_window"].(map[string]any)
+	target, preselected := run["computer_window"].(map[string]any)
+	computer := preselected || run["computer_mcp"] == true
 	documents := run["document_mcp"] == true || !computer
 	name := "workdesk_documents"
 	if computer {
@@ -96,34 +97,33 @@ func (a *App) documentMCP(ctx context.Context, run map[string]any, config map[st
 			}
 			result = map[string]any{"tools": tools}
 		case "tools/call":
-			var request map[string]any
-			switch {
-			case msg.Params.Name == "workdesk_computer" && computer:
-				request, e = a.proposeSurface(binding, msg.Params.Arguments)
-			case msg.Params.Name == "workdesk_document" && documents:
-				request, e = a.proposeDocument(binding, msg.Params.Arguments)
-			default:
-				e = errors.New("未知任务工具")
-			}
-			if e == nil {
-				result, e = a.waitDocument(ctx, r.Context(), request)
-			}
-			if e == nil && msg.Params.Name == "workdesk_computer" {
-				content, err := a.surfaceMCPResult(request, result)
-				if err == nil {
+			if msg.Params.Name == "workdesk_computer" && computer {
+				content, err := a.callSurface(ctx, r.Context(), binding, msg.Params.Arguments)
+				if err != nil {
+					result = map[string]any{"content": []any{map[string]string{"type": "text", "text": err.Error()}}, "isError": true}
+				} else {
 					result = map[string]any{"content": content}
-					break
 				}
-				e = err
+				break
+			}
+			var err error
+			if msg.Params.Name == "workdesk_document" && documents {
+				var q map[string]any
+				q, err = a.proposeDocument(binding, msg.Params.Arguments)
+				if err == nil {
+					result, err = a.waitDocument(ctx, r.Context(), q)
+				}
+			} else {
+				err = errors.New("未知任务工具")
 			}
 			text := ""
-			if e != nil {
-				text = e.Error()
+			if err != nil {
+				text = err.Error()
 			} else {
-				b, _ := json.Marshal(result)
-				text = string(b)
+				raw, _ := json.Marshal(result)
+				text = string(raw)
 			}
-			result = map[string]any{"content": []any{map[string]string{"type": "text", "text": text}}, "isError": e != nil}
+			result = map[string]any{"content": []any{map[string]string{"type": "text", "text": text}}, "isError": err != nil}
 		default:
 			response(w, 200, map[string]any{"jsonrpc": "2.0", "id": msg.ID, "error": map[string]any{"code": -32601, "message": "method not found"}})
 			return
@@ -281,7 +281,7 @@ func (a *App) documentRequests(task, id string) ([]map[string]any, error) {
 				versions = append(versions, map[string]any{"kind": "job", "source": j.ID, "entry": strconv.Itoa(i), "sha256": f.SHA256, "path": f.Path})
 			}
 			q["versions"] = versions
-		case q["state"] == "REJECTED":
+		case q["state"] == "REJECTED" || q["state"] == "SELECTED":
 		case number(r["revoked"]) != 0:
 			q["state"] = "REVOKED"
 		case q["process_instance"] != a.Process || number(q["expires_at"]) <= int64(now()) || number(r["stopped"]) != 0 || !documentRunOpen(str(r["run_state"])):
@@ -329,6 +329,8 @@ func (a *App) waitDocument(ctx, requestCtx context.Context, q map[string]any) (a
 		r := rows[0]
 		switch str(r["state"]) {
 		case "PENDING", "AUTHORIZED", "QUEUED", "RUNNING", "STOP_REQUESTED":
+		case "SELECTED":
+			return map[string]any{"computer_window": r["computer_window"]}, nil
 		case "COMPLETED", "SUCCEEDED":
 			result := map[string]any{"request_id": q["id"], "invocation_id": r["invocation_id"], "checks": r["checks"], "versions": r["versions"]}
 			if p, ok := q["parameters"].(map[string]any); ok && p["format"] == "pptx" {

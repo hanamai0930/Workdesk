@@ -58,32 +58,37 @@ func checkWorkSurfaceBinding(s *storage.Session, g toolGrant) error {
 			return errors.New("电脑操作缺少确认参数")
 		}
 	}
-	rows, err := s.Execute(`SELECT json_extract(t.spec,'$.computer_window') FROM tasks t JOIN attempts a ON a.task_id=t.id
+	target, err := getAttemptSurfaceTarget(s, g)
+	if err != nil {
+		return err
+	}
+	if p["action"] == "desktop.inspect" && (target != nil && str(p["window_title"]) != str(target["title"]) || target != nil && p["target"] != nil && !sameDocumentValue(p["target"], target)) {
+		return errors.New("目标必须是本回合选中的同一窗口")
+	}
+	if g.RequestID != "" && target == nil {
+		return errors.New("请先为本回合选择目标窗口")
+	}
+	return nil
+}
+
+func getAttemptSurfaceTarget(s *storage.Session, g toolGrant) (map[string]any, error) {
+	rows, err := s.Execute(`SELECT CASE WHEN json_type(a.baseline,'$.computer_window') IS NOT NULL THEN json_extract(a.baseline,'$.computer_window')
+		ELSE json_extract(t.spec,'$.computer_window') END FROM tasks t JOIN attempts a ON a.task_id=t.id
 		WHERE t.id=? AND t.project_id=? AND t.spec_hash=? AND a.id=?
 		AND json_extract(t.spec,'$.runtime_mode')='official' AND json_extract(t.spec,'$.work_mode')='independent'
-		AND json_extract(t.spec,'$.work_scene')='computer' AND coalesce(json_extract(t.spec,'$.plan_only'),0)=0
+		AND coalesce(json_extract(t.spec,'$.interaction'),'')<>'chat' AND coalesce(json_extract(t.spec,'$.plan_only'),0)=0
 		AND t.state IN ('SEND_INTENT','RUNNING','WAITING_INPUT','WAITING_APPROVAL','COMPLETED')
 		AND a.state IN ('SEND_INTENT','RUNNING','WAITING_INPUT','WAITING_APPROVAL','COMPLETED') AND a.stop_requested=0
 		AND a.id=(SELECT id FROM attempts WHERE task_id=t.id ORDER BY started DESC,id DESC LIMIT 1)
 		AND NOT EXISTS(SELECT 1 FROM collaboration d WHERE d.kind='display' AND d.id='display:task:'||t.id
 			AND json_extract(d.data,'$.deleted')=1)`, []any{g.TaskID, g.ProjectID, g.SpecHash, g.AttemptID})
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if len(rows.Rows) != 1 {
-		return errors.New("电脑操作需要当前独立 Work 电脑场景及有效回合")
+		return nil, errors.New("电脑操作需要当前独立 Work 及有效回合")
 	}
-	target, err := decodeSurfaceTarget(rows.Rows[0][0])
-	if err != nil {
-		return err
-	}
-	if p["action"] == "desktop.inspect" && (target != nil && str(p["window_title"]) != str(target["title"]) || target != nil && p["target"] != nil && !sameDocumentValue(p["target"], target)) {
-		return errors.New("目标必须是创建本次工作时选中的同一窗口")
-	}
-	if g.RequestID != "" && target == nil {
-		return errors.New("请先从新工作中选择目标窗口")
-	}
-	return nil
+	return decodeSurfaceTarget(rows.Rows[0][0])
 }
 
 func decodeSurfaceTarget(value any) (map[string]any, error) {
@@ -134,14 +139,7 @@ func (a *App) workSurfaceReceipt(s *storage.Session, g toolGrant, prefix, action
 // submit receipt references, a selection observed there, and the desired text.
 func (a *App) workSurfaceParameters(s *storage.Session, g toolGrant) (map[string]any, error) {
 	p := maps.Clone(g.Parameters)
-	row, err := s.Execute("SELECT json_extract(spec,'$.computer_window') FROM tasks WHERE id=? AND spec_hash=?", []any{g.TaskID, g.SpecHash})
-	if err != nil {
-		return nil, err
-	}
-	if len(row.Rows) != 1 {
-		return nil, errors.New("原任务规格已变化")
-	}
-	target, err := decodeSurfaceTarget(row.Rows[0][0])
+	target, err := getAttemptSurfaceTarget(s, g)
 	if err != nil {
 		return nil, err
 	}

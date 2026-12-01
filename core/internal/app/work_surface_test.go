@@ -17,10 +17,10 @@ func TestWorkSurfaceBindsReadToInspectAndConsumesOneWrite(t *testing.T) {
 	if err := a.write(func(s *storage.Session) error {
 		for _, sql := range []string{
 			`CREATE TABLE tasks(id TEXT,project_id TEXT,spec_hash TEXT,spec TEXT,state TEXT)`,
-			`CREATE TABLE attempts(id TEXT,task_id TEXT,state TEXT,stop_requested INT,started REAL)`,
+			`CREATE TABLE attempts(id TEXT,task_id TEXT,state TEXT,stop_requested INT,started REAL,baseline TEXT)`,
 			`CREATE TABLE collaboration(kind TEXT,id TEXT,data TEXT)`,
 			`INSERT INTO tasks VALUES('t','project','spec','{"runtime_mode":"official","work_mode":"independent","work_scene":"computer"}','COMPLETED')`,
-			`INSERT INTO attempts VALUES('a','t','COMPLETED',0,1)`,
+			`INSERT INTO attempts VALUES('a','t','COMPLETED',0,1,NULL)`,
 		} {
 			if _, err := s.Execute(sql, nil); err != nil {
 				return err
@@ -101,12 +101,53 @@ func TestWorkSurfaceBindsReadToInspectAndConsumesOneWrite(t *testing.T) {
 		if _, err = a.authorizedJob(s, ID(), map[string]any{"authorization_id": second}); err == nil {
 			t.Error("duplicate set dispatched")
 		}
-		_, err = s.Execute(`INSERT INTO attempts VALUES('new','t','COMPLETED',0,2)`, nil)
+		_, err = s.Execute(`INSERT INTO attempts VALUES('new','t','COMPLETED',0,2,NULL)`, nil)
 		return err
 	}); err != nil {
 		t.Fatal(err)
 	}
 	if status, _ := postToolCommand(t, a, "tool.authorize", payload); status == 200 {
 		t.Fatal("accepted a superseded turn")
+	}
+}
+
+func TestWorkSurfaceUsesTurnWindowBeforeLegacySpec(t *testing.T) {
+	a, p, _ := taskPartnerFixture(t)
+	g := toolGrant{TaskID: str(p["task_id"]), AttemptID: str(p["attempt_id"]), ProjectID: "project", SpecHash: str(p["spec_hash"]), RequestID: "proposal",
+		Parameters: map[string]any{"action": "desktop.inspect", "work_surface": true, "window_title": "Original"}}
+	original := map[string]any{"hwnd": 1, "pid": 2, "process_start": "3", "class_name": "Fixture", "title": "Original"}
+	selected := map[string]any{"hwnd": 4, "pid": 5, "process_start": "6", "class_name": "Fixture", "title": "Next"}
+	spec, _ := json.Marshal(map[string]any{"runtime_mode": "official", "work_mode": "independent", "work_scene": "research", "computer_window": original})
+	if err := a.write(func(s *storage.Session) error {
+		if _, err := s.Execute("CREATE TABLE IF NOT EXISTS collaboration(kind TEXT,id TEXT,data TEXT)", nil); err != nil {
+			return err
+		}
+		if _, err := s.Execute("UPDATE tasks SET spec=? WHERE id=?", []any{string(spec), g.TaskID}); err != nil {
+			return err
+		}
+		if err := checkWorkSurfaceBinding(s, g); err != nil {
+			return err
+		}
+		frozen, _ := json.Marshal(map[string]any{"computer_window": selected})
+		if _, err := s.Execute("UPDATE attempts SET baseline=? WHERE id=?", []any{string(frozen), g.AttemptID}); err != nil {
+			return err
+		}
+		if err := checkWorkSurfaceBinding(s, g); err == nil {
+			t.Error("legacy grant still targets a superseded window")
+		}
+		g.Parameters["window_title"] = "Next"
+		params, err := a.workSurfaceParameters(s, g)
+		if err != nil || !sameDocumentValue(params["target"], selected) {
+			t.Errorf("turn target %v, %v", params, err)
+		}
+		if _, err := s.Execute(`UPDATE attempts SET baseline='{"computer_window":null}' WHERE id=?`, []any{g.AttemptID}); err != nil {
+			return err
+		}
+		if err := checkWorkSurfaceBinding(s, g); err == nil {
+			t.Error("unselected turn bound a legacy window")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
 	}
 }

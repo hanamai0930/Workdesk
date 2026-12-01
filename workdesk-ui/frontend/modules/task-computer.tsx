@@ -65,6 +65,17 @@ export function useComputerHistory(project:string,task:string,enabled:boolean,re
 function controlName(c:Control){return (c.label||c.name||c.class_name)+' · '+c.control_id+' · HWND '+c.control_hwnd;}
 function valueLabel(value:string){return value===''?'（空文本）':value;}
 
+export function WindowSelectionRequest({disabled,onConfirm,onReject,triggerRef}:{disabled:boolean;onConfirm:(win:ComputerWindow)=>void;onReject:()=>void;triggerRef?:React.RefObject<HTMLButtonElement|null>}){
+  const [choice,setChoice]=useState<ComputerWindow>();
+  return <div className="wd-computer-turn" aria-label="回合内选择窗口"><strong>工作端请求选择目标窗口</strong>
+    <p>选择本轮要操作的窗口。后续读取、填写或点击会另行请求确认。</p>
+    <ComputerWindowPicker value={choice} onChange={setChoice} disabled={disabled} triggerRef={triggerRef}/>
+    {choice&&<small>{windowIdentity(choice)}</small>}
+    <button type="button" disabled={disabled||!choice} onClick={()=>choice&&onConfirm(choice)}>确认使用此窗口</button>
+    <button type="button" disabled={disabled} onClick={onReject}>拒绝</button>
+  </div>;
+}
+
 export function ComputerProposal({parameters:p,target,entries}:{parameters:Record<string,unknown>;target?:ComputerWindow;entries:Entry[]}){
   const inspection=entries.find(e=>e.job.id===p.inspect_job_id)?.receipt;
   const read=entries.find(e=>e.job.id===p.read_job_id)?.receipt;

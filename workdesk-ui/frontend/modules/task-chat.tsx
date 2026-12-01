@@ -9,11 +9,12 @@ import {TaskFilePreview,type ResultFile} from './task-file-preview';
 import {independentAppearance} from './independent-work';
 import {TurnAccess,WindowPermissionRecovery} from './native-work';
 import {TurnModelPicker,partnerName,turnModelName,type TurnConnection} from './task-model-picker';
-import type {TaskDetail,Job,Decision,Version,ToolRequest,Delivery} from './task-delivery';
+import type {TaskDetail,Job,Decision,Version,ToolRequest,Delivery,Attempt} from './task-delivery';
 import {clipboardScreenshots,ComposerAdd,useTurnFiles} from './task-composer-files';
 import {WorkGoalButton} from './work-goal';
 import {WorkSources,SourcePreview,emptySources,sourceNote,type Source} from './work-sources';
-import {ComputerProposal,ComputerTurn,useComputerHistory} from './task-computer';
+import {ComputerProposal,ComputerTurn,WindowSelectionRequest,useComputerHistory} from './task-computer';
+import {ComputerWindowPicker,type ComputerWindow} from './computer-window-picker';
 import {TurnActivity} from './turn-activity';
 import './task-chat.css';
 
@@ -21,7 +22,7 @@ type Snapshot={id:string;task_id:string;attempt_id:string;title:string;revision:
   decision?:{value:string;note:string;command_id:string}};
 type Output={key:string;label:string;job?:Job;file?:Version;snapshot?:Snapshot;decision?:Decision};
 type Command=(kind:string,payload:Record<string,unknown>,id?:string)=>ReturnType<typeof core.command>;
-type Props={detail:TaskDetail;run:PartnerRun;jobs:Job[];requests:ToolRequest[];info:Delivery|null;speaker:string;projectName?:string;turnEnded:boolean;
+type Props={detail:TaskDetail;run:PartnerRun&{computer_window?:ComputerWindow|null};jobs:Job[];requests:ToolRequest[];info:Delivery|null;speaker:string;projectName?:string;turnEnded:boolean;
   blocked:boolean;busy:boolean;error:string;pending:{id:string;kind:string}[];refreshKey:number;act:(fn:()=>Promise<void>,recover?:boolean)=>Promise<void>;
   command:Command;approve:(r:ToolRequest)=>Promise<void>;onRunChange:()=>Promise<void>;onDetails:()=>void;onRefresh:()=>void};
 const enc=encodeURIComponent;
@@ -89,9 +90,20 @@ export function TaskChat(p:Props){
   const reportedModel=run.reported_model || recordedModel;
   const requestedModel=latest.model_configuration?.model || run.connection_snapshot?.model || run.model;
   const requestName=requestedModel && requestedModel!=='official-default' ? requestedModel : '工作端默认';
-  const computer=task.spec.work_scene==='computer'&&task.spec.work_mode==='independent'&&task.spec.runtime_mode==='official'&&!task.spec.plan_only;
+  const computer=task.spec.work_mode==='independent'&&task.spec.runtime_mode==='official'&&!task.spec.plan_only;
+  function windowFor(attempt:Attempt){
+    if(attempt.id===latest.id&&run.computer_window)return run.computer_window;
+    const selected=p.requests.find(r=>r.attempt_id===attempt.id&&r.tool_version==='computer/1'&&r.parameters.action==='desktop.select'&&r.state==='SELECTED');
+    if(selected?.computer_window)return selected.computer_window;
+    if(attempt.baseline&&Object.hasOwn(attempt.baseline,'computer_window'))return attempt.baseline.computer_window||undefined;
+    return task.spec.computer_window;
+  }
+  const boundWindow=windowFor(latest);
+  const [nextWindow,setNextWindow]=useState<ComputerWindow|null>();
+  const nextWindowTrigger=useRef<HTMLButtonElement>(null),requestWindowTrigger=useRef<HTMLButtonElement>(null);
+  const hasComputerHistory=computer&&(task.spec.work_scene==='computer'||attempts.some(a=>!!windowFor(a))||p.requests.some(r=>r.tool_version==='computer/1'));
   const computerStates=['RUNNING','WAITING_INPUT','WAITING_APPROVAL','COMPLETED'];
-  const computerHistory=useComputerHistory(task.project_id,task.id,computer,p.refreshKey);
+  const computerHistory=useComputerHistory(task.project_id,task.id,hasComputerHistory,p.refreshKey);
   const [text,setText]=useState(''),[target,setTarget]=useState(''),[askTarget,setAskTarget]=useState(false);
   const [snapshots,setSnapshots]=useState<Snapshot[]>([]),[snapshotError,setSnapshotError]=useState('');
   const [reply,setReply]=useState<Record<string,string>>({});
@@ -138,6 +150,7 @@ export function TaskChat(p:Props){
   const nickname=(window as Window & {WorkdeskSettingsPreferences?:{get:()=>{userNickname?:string}}}).WorkdeskSettingsPreferences?.get()?.userNickname||'你';
   const newestComputerJob=computerHistory.entries[0]?.job;
   const pendingOperations=p.requests.filter(r=>r.run_id===run.id&&r.attempt_id===latest.id&&['PENDING','AUTHORIZED'].includes(r.state));
+  const windowRequest=pendingOperations.find(r=>r.tool_version==='computer/1'&&r.parameters.action==='desktop.select');
   const proposalState=pendingOperations.map(r=>r.id+r.state).join('|');
   useEffect(()=>{const el=log.current;if(el&&stick.current)el.scrollTop=el.scrollHeight;},[run.output,run.state,latest.id,p.jobs.length,p.requests.length,snapshots.length,guidance?.command_id,proposalState,newestComputerJob?.id,newestComputerJob?.state]);
   const currentCommand=async(kind:string,payload:Record<string,unknown>)=>{await p.command(kind,payload);await p.onRunChange();};
@@ -190,7 +203,7 @@ export function TaskChat(p:Props){
           ...(sources.local.length?{knowledge_citations:sources.local.map(h=>h.citation)}:{}),
           ...(attachments.files.length?{turn_files:attachments.files}:{}),
           ...(nextConnection?{provider:nextConnection.partner_id,connection_id:nextConnection.id,connection_revision:nextConnection.revision,model:nextConnection.model,effort:nextConnection.effort}:{}),
-          ...(nextAccess?{access:nextAccess}:{}),
+          ...(nextAccess?{access:nextAccess}:{}),...(computer&&nextWindow!==undefined?{computer_window:nextWindow}:{}),
           ...(guidance?.note?{guidance_command_id:guidance.command_id}:{})});
         attachments.clear();
         if(live.current)location.reload();
@@ -252,8 +265,10 @@ export function TaskChat(p:Props){
         {!!research?.sources?.length&&<div className="wd-talk-sources" aria-label="本轮科研来源">{research.sources.map((s,i)=><button type="button" key={s.citation.source_id+s.citation.locator} onClick={()=>openSource(s)}>S{i+1} · {s.title} · {s.citation.locator}</button>)}</div>}
         {(isLatest || a.result?.partner_run_id) && <TurnActivity key={isLatest ? run.id : a.result!.partner_run_id} runId={isLatest ? run.id : a.result!.partner_run_id!} active={isLatest && active} deferred={!isLatest} onModel={isLatest ? setRecordedModel : undefined}/>}
         {answer&&<Message name={author}><Answer value={answer} files={links}/></Message>}
-        {computer&&<ComputerTurn key={a.id+'-'+String(isLatest)} project={task.project_id} task={task.id} attempt={a.id} specHash={task.spec_hash}
-          window={task.spec.computer_window} entries={computerHistory.entries.filter(e=>e.job.attempt_id===a.id)} editable={isLatest&&computerStates.includes(task.state||'')&&computerStates.includes(a.state)&&!a.stop_requested} blocked={p.blocked||!computerHistory.ready}
+        {p.requests.filter(r=>r.attempt_id===a.id&&r.tool_version==='computer/1'&&r.parameters.action==='desktop.select'&&r.state==='SELECTED'&&r.computer_window)
+          .map(r=><p key={r.id}>本轮已选择窗口 · {r.computer_window!.title}（HWND {r.computer_window!.hwnd}）</p>)}
+        {computer&&(windowFor(a)||computerHistory.entries.some(e=>e.job.attempt_id===a.id)||task.spec.work_scene==='computer'&&isLatest)&&<ComputerTurn key={a.id+'-'+String(isLatest)} project={task.project_id} task={task.id} attempt={a.id} specHash={task.spec_hash}
+          window={windowFor(a)} entries={computerHistory.entries.filter(e=>e.job.attempt_id===a.id)} editable={isLatest&&computerStates.includes(task.state||'')&&computerStates.includes(a.state)&&!a.stop_requested} blocked={p.blocked||!computerHistory.ready}
           onRefresh={computerHistory.refresh} act={p.act} command={p.command}/>}
         {computer&&isLatest&&computerHistory.error&&<p role="alert">{computerHistory.error} <button onClick={computerHistory.refresh}>刷新电脑操作记录</button></p>}
         {versions.map((i,index)=>{
@@ -275,8 +290,12 @@ export function TaskChat(p:Props){
         })}
       </Fragment>;
     })}
-    {pendingOperations.map(r=><Message key={r.id} name={p.speaker}>
-      {r.tool_version==='computer/1'?<ComputerProposal parameters={r.parameters} target={r.computer_window||task.spec.computer_window} entries={computerHistory.entries}/>:summary(r)}
+    {pendingOperations.map(r=>r.tool_version==='computer/1'&&r.parameters.action==='desktop.select'?<Message key={r.id} name={p.speaker}>
+      <WindowSelectionRequest disabled={p.blocked} triggerRef={r===windowRequest?requestWindowTrigger:undefined}
+        onConfirm={win=>void p.act(async()=>{await p.command('tool.select-window',{request_id:r.id,computer_window:win},r.command_id);await p.onRunChange();})}
+        onReject={()=>void p.act(()=>currentCommand('document.reject',{request_id:r.id}))}/>
+    </Message>:<Message key={r.id} name={p.speaker}>
+      {r.tool_version==='computer/1'?<ComputerProposal parameters={r.parameters} target={r.computer_window||boundWindow} entries={computerHistory.entries}/>:summary(r)}
       <button disabled={p.blocked} onClick={()=>void p.act(()=>p.approve(r))}>{r.state==='AUTHORIZED'?'执行已授权操作':'允许本次操作'}</button>{r.state==='PENDING'&&<button disabled={p.blocked} onClick={()=>void p.act(()=>currentCommand('document.reject',{request_id:r.id}))}>拒绝</button>}
     </Message>)}
     {active&&run.pending_requests?.map(r=><Message key={r.id} name={p.speaker}><p>{r.message||'工作端需要你的确认。'}</p>
@@ -286,7 +305,7 @@ export function TaskChat(p:Props){
     </Message>)}
     {guidance?.note&&<Message name={nickname} user><p>{guidance.note}</p><small>已留给下一回合</small><button disabled={p.blocked} onClick={()=>void p.act(()=>currentCommand('work.guidance',{...scope,previous:guidance.command_id,note:''}))}>撤回</button></Message>}
     {(!ended||run.error||missingFile||(!items.length&&!run.output&&!latest.result?.answer))&&<Message name="Workdesk"><p role="status">{state}</p>{missingModel&&<a href={run.connection_id?'#work/new/'+encodeURIComponent(run.connection_id):'#work/new'}>打开新工作</a>}{run.error&&<details><summary>查看中断说明</summary>{run.error}</details>}
-      {computer&&task.spec.computer_window&&run.partner_id==='codex'&&run.connection_id&&/官方生效文件权限与本次选择不符/.test(run.error||'')&&task.spec.access!=='computer_only'&&
+      {computer&&run.partner_id==='codex'&&run.connection_id&&/官方生效文件权限与本次选择不符/.test(run.error||'')&&task.spec.access!=='computer_only'&&
         <WindowPermissionRecovery connectionId={run.connection_id}/>}
       {run.state.includes('UNKNOWN')&&<button disabled={p.busy} onClick={()=>void p.act(()=>currentCommand('partner.reconcile',{run_id:run.id}),true)}>核对运行状态</button>}
       {missingFile&&<p>交付文件读取失败。<a href={'#results/'+enc(task.id)}>查看已保存成果</a></p>}
@@ -302,11 +321,16 @@ export function TaskChat(p:Props){
         {methodOptions.map(m=><label key={m.id}><input type="checkbox" checked={methodIds.includes(m.id)} onChange={e=>{const checked=e.target.checked;setMethodIds(prev=>checked?[...prev,m.id]:prev.filter(id=>id!==m.id));}}/>{m.name}</label>)}
         <small>发送所选版本的提示词与输出要求。工具沿用当前任务的授权。</small></fieldset>}
       <WorkGoalButton taskId={task.id} triggerRef={goalTrigger}/>
+      {computer&&ended&&<ComputerWindowPicker triggerRef={nextWindowTrigger} menuOnly value={nextWindow===undefined?boundWindow:nextWindow||undefined}
+        disabled={p.blocked} onChange={win=>setNextWindow(win||null)} focusAfterClose={()=>input.current?.focus()}/>}
+      {computer&&ended&&nextWindow===null&&<small>下一轮由工作端按需请求选窗。</small>}
       <form className="wk-composer" onDragOver={e=>{if(e.dataTransfer.types.includes('Files'))e.preventDefault();}}
         onDrop={e=>{if(e.dataTransfer.types.includes('Files')){e.preventDefault();if(ended&&!p.blocked)attachments.upload(Array.from(e.dataTransfer.files));}}} onSubmit={e=>{e.preventDefault();send();}}>
         {attachments.files.length>0&&<div className="wd-compose-files">{attachments.files.map(f=><span key={f.file} title={f.file}><FileText size={15}/>{fileName(f.file)}<button type="button" disabled={p.blocked} aria-label={'移除 '+fileName(f.file)} onClick={()=>attachments.remove(f.file)}>×</button></span>)}</div>}
         <textarea ref={input} onPaste={ended&&!p.blocked?e=>clipboardScreenshots(e,attachments.upload):undefined} rows={2} aria-label="工作消息" placeholder="继续对话…" value={text} onChange={e=>setText(e.target.value)} onKeyDown={e=>{if(e.key==='Enter'&&!e.shiftKey&&!e.nativeEvent.isComposing){e.preventDefault();send();}}}/>
-        <div className="wd-talk-actions"><ComposerAdd project={task.project_id} disabled={p.blocked} attachDisabled={!ended} onGoal={()=>goalTrigger.current?.click()} upload={attachments.upload} select={attachments.select}/>{active&&<button type="button" disabled={p.blocked||run.state==='STOP_REQUESTED'} onClick={()=>void p.act(()=>currentCommand('task.stop',{task_id:task.id,attempt_id:latest.id,owner:latest.owner}))}>停止</button>}
+        <div className="wd-talk-actions"><ComposerAdd project={task.project_id} disabled={p.blocked} attachDisabled={!ended} onGoal={()=>goalTrigger.current?.click()}
+          onWindow={computer?()=>{(windowRequest?requestWindowTrigger:nextWindowTrigger).current?.click();}:undefined} windowDisabled={!ended&&!windowRequest}
+          upload={attachments.upload} select={attachments.select}/>{active&&<button type="button" disabled={p.blocked||run.state==='STOP_REQUESTED'} onClick={()=>void p.act(()=>currentCommand('task.stop',{task_id:task.id,attempt_id:latest.id,owner:latest.owner}))}>停止</button>}
         <TurnAccess spec={task.spec} run={run} choice={nextAccess} onChoose={setNextAccess} disabled={p.blocked||!ended}/>
         <TurnModelPicker run={run} choice={nextConnection} onChoose={setNextConnection} disabled={p.blocked||!ended}/>
         <button className="wk-send" aria-label="发送工作消息" disabled={p.blocked||!text.trim()||(!active&&!ended)||run.state==='STOP_REQUESTED'}><ArrowUp size={18}/></button></div>

@@ -110,6 +110,10 @@ export function SettingsExtensions({focus}:{focus?:string}) {
     <section className="wd-settings-group">
       <Card className="wd-settings-card gap-0 py-0 shadow-none">
         <h2 className="wd-settings-card-title">{panelTitle}</h2>
+        {tab === 'mcp' && <div className="wd-settings-row">
+          <div className="wd-settings-copy"><h3>电脑操作（Computer Use）</h3><p>在独立 Work 对话中按需操作选定的 Windows 窗口。</p></div>
+          <div className="wd-settings-value">内置 MCP</div>
+        </div>}
         {!catalog && !error && <p className="wd-settings-empty" role="status">正在读取扩展…</p>}
         {catalog && (tab === 'scenes' ? <>
           <div className="wd-settings-row">
@@ -136,7 +140,7 @@ export function SettingsExtensions({focus}:{focus?:string}) {
                 checked={row.enabled} disabled={busy} onChange={() => void toggle(row, tab === 'mcp' ? 'extension' : 'capability')}/>
             </div>
           </div>;
-        }) : <p className="wd-settings-empty">{tab === 'skills' ? '暂无 Skills。' : '暂无 MCP 连接。'}</p>)}
+        }) : tab === 'skills' ? <p className="wd-settings-empty">暂无 Skills。</p> : null)}
       </Card>
     </section>
     <section className="wd-settings-group">

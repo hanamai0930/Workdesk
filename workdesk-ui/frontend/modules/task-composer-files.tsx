@@ -1,5 +1,5 @@
 import {useEffect,useRef,useState} from 'react';
-import {ArrowLeft,ChevronRight,Folder,Paperclip,Plus,Target} from 'lucide-react';
+import {AppWindow,ArrowLeft,ChevronRight,Folder,Paperclip,Plus,Target} from 'lucide-react';
 import {coreClient as core} from '../core/client';
 
 // Clipboard screenshots often use the same system name. Give each copy its own attachment identity.
@@ -56,8 +56,8 @@ export function useTurnFiles(task:string,attempt:string,project:string,command:C
   return {files,upload,select,apply,remove:(path:string)=>save(list.current.filter(f=>f.file!==path)),clear:()=>save([])};
 }
 
-export function ComposerAdd({project,attachDisabled,disabled,onGoal,upload,select}:{
-  project:string;attachDisabled:boolean;disabled:boolean;onGoal:()=>void;upload:(items:File[])=>void;select:(path:string)=>void
+export function ComposerAdd({project,attachDisabled,disabled,onGoal,onWindow,windowDisabled,upload,select}:{
+  project:string;attachDisabled:boolean;disabled:boolean;onGoal:()=>void;onWindow?:()=>void;windowDisabled?:boolean;upload:(items:File[])=>void;select:(path:string)=>void
 }){
   const [pane,setPane]=useState<''|'main'|'project'>(''),[folder,setFolder]=useState('');
   const [entries,setEntries]=useState<{name:string;file:string;directory:boolean}[]>([]),[error,setError]=useState('');
@@ -85,6 +85,8 @@ export function ComposerAdd({project,attachDisabled,disabled,onGoal,upload,selec
       {pane==='main'?<><small>添加</small>
         <button type="button" disabled={attachDisabled} onClick={()=>{setPane('');picker.current?.click();}}><Paperclip size={16}/>本机文件</button>
         <button type="button" disabled={attachDisabled} onClick={()=>{setFolder('');setPane('project');}}><Folder size={16}/>项目文件和文件夹</button>
+        {onWindow&&<button type="button" disabled={windowDisabled} title={windowDisabled?'工作端请求选窗时可选择，本轮结束后可更换':undefined}
+          onClick={()=>{setPane('');trigger.current?.focus();onWindow();}}><AppWindow size={16}/>电脑操作</button>}
         <button type="button" onClick={()=>{setPane('');onGoal();}}><Target size={16}/>持续目标</button></>:
         <><button type="button" onClick={()=>folder?setFolder(folder.split('/').slice(0,-1).join('/')):setPane('main')}><ArrowLeft size={14}/>{folder||'项目文件'}</button>
         {folder&&<button type="button" onClick={()=>pick(folder)}><Plus size={15}/>添加此文件夹</button>}

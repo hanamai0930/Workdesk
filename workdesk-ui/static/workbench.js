@@ -49,7 +49,7 @@
   async function command(kind,payload){
     if(kind==='independent.send'&&!payload.task_id){
       checkPartnerCapabilities();
-      if(v.type==='independent'&&payload.work_scene==='computer'&&!payload.plan_only&&v.formDraft?.computerWindow)
+      if(v.type==='independent'&&!payload.plan_only&&v.formDraft?.computerWindow)
         payload={...payload,computer_window:structuredClone(v.formDraft.computerWindow)};
       if(v.formDraft?.sourcesProject===v.project&&v.formDraft.sources){
         payload={...payload,goal:payload.goal+(v.formDraft.publicSourceNote||'')};
@@ -335,7 +335,8 @@
       const materialItems=independentDraft
         ? item('选择工作区或项目','composer-project','folder','data-wb-menu="project" aria-haspopup="dialog"')+
           item('上传本机文件','composer-upload','file',v.preparingFiles?'disabled':'')+
-          item('科研来源','composer-sources','research')+'<div class="wk-menu-divider"></div>'
+          item('科研来源','composer-sources','research')+
+          (v.workPlanOnly?'':item('电脑操作','composer-window','pointer'))+'<div class="wk-menu-divider"></div>'
         : item('文件和文件夹'+(count?' · '+count:''),'files','file');
       body=materialItems+
         item((documents?'技能文档':'Skills')+'<small>'+capabilityHint+'</small>','work-capabilities','plug','data-kind="skill"')+
@@ -834,9 +835,9 @@
     $('#wb-project-form [name=name]').focus();
   }
   async function act(action,el){
-    if(action==='composer-upload'||action==='composer-sources'){
+    if(action==='composer-upload'||action==='composer-sources'||action==='composer-window'){
       const trigger=v.anchor;closeMenu();trigger?.focus();
-      $(action==='composer-upload'?'#wb-inline-files':'#main [data-wb-source-trigger]')?.click();return;
+      $({'composer-upload':'#wb-inline-files','composer-sources':'#main [data-wb-source-trigger]','composer-window':'#main [data-wb-window-trigger]'}[action])?.click();return;
     }
     if(action==='more-tool'){openWorkspaceTool(el?.dataset.tool);return;}
     if(action==='work-capabilities'){closeMenu();await capabilityDialog(el.dataset.kind);return;}

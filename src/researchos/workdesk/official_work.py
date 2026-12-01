@@ -38,11 +38,10 @@ def work_access(value, binding, spec):
         return choice(value)
     from .partners.native_features import feature
     if (not partner_task.is_binding(binding) or binding.get('provider') != 'codex'
-            or spec.get('work_scene') != 'computer' or spec.get('work_mode') != 'independent'
+            or spec.get('work_mode') != 'independent'
             or spec.get('plan_only') or spec.get('interaction') == 'chat'
-            or not computer_window(spec.get('computer_window'))
             or 'http' not in feature(binding, 'mcp', value).get('transports', ())):
-        raise ValueError('仅操作选定窗口需要独立电脑工作、已选窗口与支持 HTTP MCP 的 Codex 连接。')
+        raise ValueError('仅操作选定窗口需要独立 Work 与支持 HTTP MCP 的 Codex 连接。')
     if spec.get('materials') or spec.get('attachments') or spec.get('deliverable_files'):
         raise ValueError('仅操作选定窗口无法读取项目材料或交付项目文件。')
     return value
@@ -88,8 +87,6 @@ def send(service, db, payload, *, cooperative=None):
         if task['state'] in ACTIVE|UNKNOWN:raise ValueError('当前回合仍在运行或状态待核对。')
         from .execution_constraints import blockers
         if prior and blockers(service,db,task,prior):raise ValueError('旧执行、远端或原生控制回执未知，或退出证据不足；先核对，不重发。')
-        if 'computer_window' in payload and computer_window(payload['computer_window'])!=task['spec'].get('computer_window'):
-            raise ValueError('当前工作已绑定原窗口，请为其他窗口新建工作。')
         if (task['spec'].get('access') == 'computer_only') != (payload.get('access', task['spec'].get('access')) == 'computer_only'):
             raise ValueError('此对话已冻结窗口权限。请另开工作选择其他权限。')
         if partner and prior:
@@ -117,9 +114,11 @@ def send(service, db, payload, *, cooperative=None):
                 raise ValueError('所选模型不支持当前会话的权限设置。')
             spec.update(provider=binding['provider'],partner_connection=dict(binding),independent_service=partner_task.descriptor(binding))
             spec.pop('execution_resource',None)
-        if partner:
-            spec['partner_connection']=dict(binding)
-        spec['execution_connection']=payload['_connection_binding']
+        changed_partner = partner and (handoff or any(spec.get(k) != binding.get(k) for k in ('model','effort')))
+        if changed_partner:
+            spec['partner_connection'] = dict(binding)
+        if not partner or changed_partner:
+            spec['execution_connection'] = binding
         for key in ('model','effort','tier'):
             if key in payload:spec[key]=payload[key]
         from .native_permissions import deepseek_preset
@@ -130,7 +129,8 @@ def send(service, db, payload, *, cooperative=None):
         if partner and prior and (handoff or 'access' in payload):
             partner_task.checked_scene_mcp(task,prior['workspace'])
         if spec['provider']=='deepseek':deepseek_preset(spec['access'])
-        spec['model_selection']=partner_task.model_selection(binding) if partner else service.profiles.selection_snapshot(spec['provider'],spec['model'],spec['effort'],spec['tier'])
+        if not partner or changed_partner:
+            spec['model_selection']=partner_task.model_selection(binding) if partner else service.profiles.selection_snapshot(spec['provider'],spec['model'],spec['effort'],spec['tier'])
         if digest(spec)!=before:
             db.execute('UPDATE tasks SET spec=?,spec_hash=?,updated=? WHERE id=?',(canonical(spec),digest(spec),time.time(),task['id']))
             service.store.event(task['id'],None,'native_configuration_selected',{'model':spec['model'],'effort':spec['effort'],'tier':spec['tier'],'access':spec.get('access','inherit'),'effect':'NEXT_NATIVE_TURN','source':'HUMAN_UI'},db)
@@ -179,10 +179,6 @@ def send(service, db, payload, *, cooperative=None):
         if delivery:
             spec.update(delivery,acceptance=delivery['completion_criteria'])
             spec['goal']=note+('\n完成条件：'+delivery['completion_criteria'] if delivery['completion_criteria'] else '')+('\n声明交付文件：'+'、'.join(delivery['deliverable_files']) if delivery['deliverable_files'] else '')
-        if 'computer_window' in payload:
-            if not partner or spec['work_scene']!='computer' or cooperative is not None:
-                raise ValueError('窗口选择仅用于独立 Work 的电脑场景。')
-            spec['computer_window']=computer_window(payload['computer_window'])
         if partner:spec['partner_connection']=dict(binding)
         if interface:spec['qwen_runtime']=interface
         if payload.get('plan_only'):spec['plan_only']=True
@@ -214,6 +210,25 @@ def send(service, db, payload, *, cooperative=None):
     if not root.is_dir():raise ValueError('工作区目录不存在。')
     if prior and (partner or task['spec'].get('qwen_runtime')=='daemon') and root.resolve()!=Path(prior['workspace']).resolve():
         raise ValueError('原会话的项目目录已变化；请在原目录继续或新建工作。')
+    spec = task['spec']
+    baseline = {'runtime_mode':'official'}
+    if partner_resume:
+        baseline['partner_resume'] = partner_resume
+    if handoff:
+        baseline['partner_handoff'] = handoff
+    if partner and spec.get('work_mode') == 'independent' and spec.get('interaction') != 'chat' and not spec.get('plan_only'):
+        prior_baseline = (prior or {}).get('baseline') or {}
+        target = payload.get('computer_window', prior_baseline.get('computer_window', spec.get('computer_window')))
+        baseline['computer_window'] = computer_window(target) if target is not None else None
+        from .partners.native_features import feature
+        transport = feature(binding, 'mcp', spec.get('access'))
+        baseline['computer_mcp'] = 'http' in transport.get('transports', ())
+        if baseline['computer_mcp'] and transport.get('project_trust'):
+            from .partners.launch import _gemini_mcp_workspace_trusted
+            home = Path(service.locations.user) / 'providers' / binding['provider'] / 'accounts' / binding['account_id']
+            baseline['computer_mcp'] = _gemini_mcp_workspace_trusted(home, root)
+    elif payload.get('computer_window') is not None:
+        raise ValueError('当前工作方式不能绑定窗口。')
     identity,owner=uid(),uid();now=time.time()
     fork=task['spec'].get('native_fork') if not prior else None
     session=prior['session_id'] if prior and not handoff else fork['session_id'] if fork else uid()
@@ -221,7 +236,7 @@ def send(service, db, payload, *, cooperative=None):
     from .project_usage import check_native_budget
     check_native_budget(db, task)
     db.execute('INSERT INTO attempts VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
-               (identity,task['id'],uid(),owner,'RESERVED',now,0,str(root),session,None,0,None,None,canonical({'runtime_mode':'official',**({'partner_handoff':handoff} if handoff else {}),**({'partner_resume':partner_resume} if partner_resume else {})}),None,service.instance))
+               (identity,task['id'],uid(),owner,'RESERVED',now,0,str(root),session,None,0,None,None,canonical(baseline),None,service.instance))
     db.execute("UPDATE tasks SET state='RESERVED',updated=? WHERE id=?",(now,task['id']))
     service.store.event(task['id'],identity,'execution_reserved',{'owner':owner,'runtime_mode':'official','human_note':note if prior or fork else '',**({'partner_resume':partner_resume} if partner_resume else {}),
         'implementation_revision':service.implementation,'resume_mode':resume_mode,
