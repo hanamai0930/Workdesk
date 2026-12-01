@@ -20,7 +20,7 @@ import tempfile
 import time
 import uuid
 
-from .model_options import apply_acp_models, claude_catalog, codex_protocol_catalog, zcode_models
+from .model_options import ModelSelectionRejected, apply_acp_models, claude_catalog, codex_protocol_catalog, zcode_models
 from .gateway import RunGateway
 from .launch import build_launch, scene_mcp
 from .native_inventory import codex_inventory, claude_inventory
@@ -34,6 +34,10 @@ SENSITIVE_NAMES = {"api_key", "apikey", "access_token", "refresh_token", "author
 
 class NativeRejected(RuntimeError):
     pass
+
+
+class NativeModelUnavailable(NativeRejected):
+    """The local model selection failed before the first native send."""
 
 
 class ReceiptUnknown(RuntimeError):
@@ -312,7 +316,8 @@ class PartnerWorker:
                 if self.config.get("mode") in {"login", "inspect"}:
                     self._auth_status("UNKNOWN", "OFFICIAL_AUTH_OPERATION_NOT_CONFIRMED")
                 self.emit(type="error", error=str(exc), error_class=type(exc).__name__,
-                          receipt_unknown=isinstance(exc, ReceiptUnknown), no_resend=True)
+                          receipt_unknown=isinstance(exc, ReceiptUnknown), no_resend=True,
+                          **({"model_preflight_rejected": True} if isinstance(exc, (NativeModelUnavailable,ModelSelectionRejected)) else {}))
             self.done.set()
 
     def _plain(self):
@@ -530,7 +535,7 @@ class PartnerWorker:
                 from ..partner_connections import codex_cache_models
                 catalog=codex_cache_models(Path(self.spec.env["CODEX_HOME"])/"models_cache.json",self.config["release_version"])
             if not catalog:
-                raise NativeRejected("当前 Codex 账号没有返回可用型号，请在账号与模型中核对连接。")
+                raise NativeModelUnavailable("当前 Codex 账号没有返回可用型号，请在账号与模型中核对连接。")
             model=catalog[0]["id"]
         self.config["model"]=model
         params = {"cwd": self.spec.cwd, **({"model":model} if model else {})}
@@ -572,7 +577,11 @@ class PartnerWorker:
         params.update(permission["native"]["thread"])
         if self.config.get("resume"):
             params["threadId"] = self.session_id
+        elif model:
+            params["allowProviderModelFallback"] = False
         result = self.rpc.request("thread/resume" if self.config.get("resume") else "thread/start", params)
+        if model and result.get('model') and result['model'] != model:
+            raise NativeModelUnavailable('Codex 线程返回的型号与本回合明确选择不一致；未发送消息。')
         validate_codex_receipt(result, permission)
         if window_only:
             inventory = self.rpc.request('mcpServerStatus/list', {'threadId':result['thread']['id'],'detail':'full'})
@@ -646,16 +655,16 @@ class PartnerWorker:
             requested = self.config.get("model")
             if requested and requested!="official-default":
                 if not any(model.get("id") == requested for model in models):
-                    raise NativeRejected("所选模型不在本次官方账号目录中；未改用其他模型")
+                    raise NativeModelUnavailable("所选模型不在本次官方账号目录中；未改用其他模型")
                 selection = {"provider": provider, "model": requested}
                 source = "EXPLICIT_CONNECTION_ACCOUNT_MODEL"
             else:
                 selection = facts.get("selection")
                 source = facts.get("source")
                 if facts.get("state") == "MODEL_SELECTION_REQUIRED":
-                    raise NativeRejected("官方已保存的账号默认模型当前不可用；请在官方模型设置中调整后重试，未覆盖原默认")
+                    raise NativeModelUnavailable("官方已保存的账号默认模型当前不可用；请在官方模型设置中调整后重试，未覆盖原默认")
             if not selection or selection.get("provider") != provider or not selection.get("model"):
-                raise NativeRejected("官方账号没有可用模型选择；请在官方模型设置中选择后重试")
+                raise NativeModelUnavailable("官方账号没有可用模型选择；请在官方模型设置中选择后重试")
             self.config["model"] = selection["model"]
             self.emit(type="event", kind="native_model_selected", model=selection["model"], provider=provider,
                       selection_source=source, models=models, profile_source=facts.get("profile_source"))
@@ -666,7 +675,7 @@ class PartnerWorker:
             if self.spec.route=="account":
                 entry=next((m for m in models if m.get("id")==self.config["model"]),{})
                 if requested_effort not in entry.get("efforts",[]):
-                    raise NativeRejected("当前 DeepSeek 型号未确认所选思考强度。")
+                    raise NativeModelUnavailable("当前 DeepSeek 型号未确认所选思考强度。")
             params["reasoningEffort"]=requested_effort
         elif selection and selection.get("reasoningEffort"):
             params["reasoningEffort"] = selection["reasoningEffort"]
@@ -727,23 +736,23 @@ class PartnerWorker:
             requested=self.config.get("model")
             if requested and requested!="official-default" and requested!=active:
                 if requested not in refs:
-                    raise NativeRejected("当前 ZCode 账号目录未提供所选型号。")
+                    raise NativeModelUnavailable("当前 ZCode 账号目录未提供所选型号。")
                 result=self.rpc.request("session/setModel",{"sessionId":self.session_id,"expectedRevision":self.session_revision,
                                         "model":refs[requested],"persistAsWorkspaceLastUsed":False})
                 session=self._zcode_snapshot(result)
                 models,active,refs=zcode_models(result)
                 if active!=requested:
-                    raise NativeRejected("ZCode 未确认所选型号。")
+                    raise NativeModelUnavailable("ZCode 未确认所选型号。")
             effort=(self.config.get("options") or {}).get("reasoningEffort")
             if effort and effort!="default":
                 entry=next((m for m in models if m['id']==active),{})
                 if effort not in (entry.get('efforts') or []):
-                    raise NativeRejected("当前 ZCode 型号没有提供所选思考强度。")
+                    raise NativeModelUnavailable("当前 ZCode 型号没有提供所选思考强度。")
                 result=self.rpc.request("session/setThoughtLevel",{"sessionId":self.session_id,"expectedRevision":self.session_revision,
                                         "thoughtLevel":effort,"persistAsWorkspaceLastUsed":False})
                 session=self._zcode_snapshot(result)
                 if (result.get("settings",{}).get("thoughtLevel") or {}).get("current")!=effort:
-                    raise NativeRejected("ZCode 未确认所选思考强度。")
+                    raise NativeModelUnavailable("ZCode 未确认所选思考强度。")
             if models:
                 self.emit(type="event",kind="native_model_catalog",models=models,model=active)
         if session.get("mode") != native_mode:

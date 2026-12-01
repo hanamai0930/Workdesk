@@ -7,6 +7,28 @@ import './work-model-picker.css';
 export const effortNames:Record<string,string>={default:'工作端默认',off:'关闭思考',none:'关闭思考',minimal:'极低',low:'低',medium:'中',high:'高',xhigh:'很高',max:'极高',ultra:'最高'};
 const modelName=(id:string)=>id.replace(/^gpt-/i,'GPT-').replace(/-(sol|luna|astra|terra)$/i,(_,name)=>' '+name[0].toUpperCase()+name.slice(1));
 
+export type WorkModel={id:string;name:string;efforts?:string[];default_effort?:string};
+export function modelEffort(model:WorkModel|undefined,requested?:string){
+  if(requested&&(requested==='default'||model?.efforts?.includes(requested)))return requested;
+  return model?.default_effort&&model.efforts?.includes(model.default_effort)?model.default_effort:'default';
+}
+export function ModelChoices({models,selected,effort,onChoose,listLabel}:{models:WorkModel[];selected:string;effort:string;
+  onChoose:(m:WorkModel,effort:string)=>void;listLabel:string}){
+  const current=models.find(m=>m.id===selected);
+  const strength=modelEffort(current,effort);
+  return <><div className="wk-model-picker-note">型号</div>
+    <div className="wk-model-picker-list" role="listbox" aria-label={listLabel}>
+      {models.map(m=><button key={m.id} type="button" role="option" aria-selected={m.id===selected}
+        onClick={()=>onChoose(m,m.id===selected?strength:modelEffort(m))}><span>{m.name}</span>{m.id===selected&&<Check/>}</button>)}
+    </div>
+    {!models.length&&<p className="wk-model-picker-note" role="status">当前连接没有可选型号。</p>}
+    <label className="wk-picker-effort">思考强度<select aria-label="思考强度" value={strength} disabled={!current?.efforts?.length}
+      onChange={e=>current&&onChoose(current,e.currentTarget.value)}>
+      <option value="default">{!current?'先选择型号':current.efforts?.length?'工作端默认':'由工作端管理'}</option>
+      {current?.efforts?.filter(id=>id!=='default').map(id=><option key={id} value={id}>{effortNames[id]||id}</option>)}
+    </select></label></>;
+}
+
 function PartnerConnectionPicker({v,disabled}:any){
   const [open,setOpen]=useState(false);
   const rows=(v.data?.partner_connections?.connections||[]).filter((row:any)=>row.available&&row.partner_id===v.provider);
@@ -17,18 +39,14 @@ function PartnerConnectionPicker({v,disabled}:any){
     provider:row.partner_id,connectionId:row.id,connectionRevision:String(row.revision),model:model.id,
     workEffort:effort||model.default_effort||'default',workTier:'standard'});
   return <Popover.Root open={open} onOpenChange={setOpen}>
-    <Popover.Trigger asChild><Button id="wb-model" type="button" variant="ghost" role="combobox" aria-label="选择工作连接与模型" aria-expanded={open} disabled={disabled} className="wk-model-picker-trigger">
-      <span className="wk-model-picker-level">{changed?'连接已更新':effortNames[v.workEffort]||v.workEffort||'工作端默认'}</span>
-      <span className="wk-model-picker-name">{current?.name||v.model||'选择连接'}<ChevronRight/></span>
+    <Popover.Trigger asChild><Button id="wb-model" type="button" variant="ghost" role="combobox" aria-haspopup="dialog" aria-label="选择工作连接与模型" aria-expanded={open} disabled={disabled} className="wk-model-picker-trigger">
+      <span className="wk-model-picker-level">{changed?'连接已更新':current?.efforts?.length?'思考 · '+(effortNames[v.workEffort]||v.workEffort||'工作端默认'):'型号'}</span>
+      <span className="wk-model-picker-name">{current?.name||(v.model==='official-default'?'工作端默认':v.model)||'选择连接'}<ChevronRight/></span>
     </Button></Popover.Trigger>
     <Popover.Portal><Popover.Content data-ui-module="workbench" className="wk-model-picker" side="top" align="end" sideOffset={10} collisionPadding={12} aria-label="工作连接与模型">
       <label>工作连接<select value={changed?'':selected?.id||''} onChange={e=>{const row=rows.find((c:any)=>c.id===e.target.value);if(row)choose(row,{id:row.model,default_effort:row.effort});}}>
         <option value="">选择连接</option>{rows.map((row:any)=><option key={row.id} value={row.id}>{row.choice_label}</option>)}</select></label>
-      <div className="wk-model-picker-list" role="listbox" aria-label="模型型号">
-        {models.map((m:any)=><button type="button" key={m.id} role="option" aria-selected={current?.id===m.id&&!changed} onClick={()=>choose(selected,m)}><Brain/>{m.name}{current?.id===m.id&&<Check/>}</button>)}
-      </div>
-      <label>思考强度<select aria-label="思考强度" value={v.workEffort||'default'} disabled={!current?.efforts?.length} onChange={e=>choose(selected,current,e.target.value)}>
-        <option value="default">工作端默认</option>{(current?.efforts||[]).map((id:string)=><option key={id} value={id}>{effortNames[id]||id}</option>)}</select></label>
+      {selected&&<ModelChoices models={models} selected={changed?'':v.model} effort={v.workEffort||'default'} listLabel="模型型号" onChoose={(m,effort)=>choose(selected,m,effort)}/>}
       {!rows.length&&<p className="wk-model-picker-note">请先配置工作连接。</p>}
       <p className="wk-model-picker-note"><a href="#settings/accounts">账号与模型</a></p>
     </Popover.Content></Popover.Portal>

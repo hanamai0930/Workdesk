@@ -39,6 +39,52 @@ def completed_reference(task, prior):
     return {'resume_session': session_id, 'resume_run_id': run_id, 'resume_attempt_id': prior['id']}
 
 
+def model_recovery(db, task, prior):
+    """Identify a model preflight rejection before the first native turn."""
+    import json
+    if (not prior or prior.get('state') != 'FAILED' or prior.get('stop_requested') or not selected(task)
+            or task['spec'].get('interaction') == 'chat' or task['spec'].get('work_mode') != 'independent'):
+        return None
+    result = prior.get('result') or {}
+    rid = result.get('partner_run_id')
+    if (not rid or result.get('state') != 'FAILED' or result.get('known_tools_exited') is not True
+            or (result.get('owned_job') or {}).get('active_processes') != 0 or result.get('actual_model')
+            or result.get('stop_requested') or result.get('native_result')):
+        return None
+    row = db.execute("SELECT data FROM core_partner_objects WHERE kind='run' AND id=?", (rid,)).fetchone()
+    if not row:
+        return None
+    run = json.loads(row[0])
+    if (run.get('mode') != 'run' or run.get('state') != 'FAILED' or run.get('partner_id') != task['spec']['provider']
+            or run.get('parent_task_id') != task['id'] or run.get('parent_attempt_id') != prior['id']
+            or run.get('session_id') != prior.get('session_id') or run.get('local_exit_confirmed') is not True
+            or any(run.get(k) for k in ('stop_requested','result','reported_model','usage','turn_id'))):
+        return None
+    reference = {'prior_attempt_id':prior['id'],'prior_run_id':rid,'prior_session_id':prior['session_id']}
+    if run.get('model_preflight_rejected') is True:
+        return reference
+    if run.get('partner_id') != 'codex':
+        return None
+    legacy_error = 'No models are available. Set `model` explicitly or check your model catalog configuration.'
+    if run.get('error') != legacy_error:
+        return None
+    found = False
+    # The old worker recorded a generated session ID even before thread/start.
+    # Require its exact initialization-only transcript, including the rejection.
+    for row in db.execute('SELECT data FROM core_partner_events WHERE run_id=? ORDER BY seq', (rid,)):
+        event = json.loads(row[0])
+        kind = event.get('kind')
+        if event.get('type') == 'error':
+            if (found or event.get('receipt_unknown') is not False
+                    or event.get('error_class') != 'NativeRejected' or event.get('error') != legacy_error):
+                return None
+            found = True
+        elif not (event.get('type') == 'ready' or kind in ('native_process_started','native_permission_configured','native_diagnostic')
+                  or kind == 'native_event' and (event.get('native') or {}).get('method') in ('remoteControl/status/changed','account/updated')):
+            return None
+    return reference if found else None
+
+
 def is_binding(value):
     return isinstance(value, dict) and value.get('execution') == 'partner_native'
 
@@ -263,7 +309,7 @@ def run(service, task, attempt, stop, resume=None, note='', *, rpc=None, poll_in
     if previous != (attempt.get('baseline') or {}).get('partner_resume', {}):
         raise ValueError('原生续跑与本次预订记录不符，未派发。')
     checked_scene_mcp(task, attempt['workspace'])
-    handoff = (attempt.get('baseline') or {}).get('partner_handoff')
+    handoff = (attempt.get('baseline') or {}).get('partner_handoff') or (attempt.get('baseline') or {}).get('partner_model_recovery')
     if handoff:
         from .result_records import delivered_answer
         with service.store.read() as db:

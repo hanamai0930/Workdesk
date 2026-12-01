@@ -1713,6 +1713,10 @@ func (a *App) partnerEvent(id string, event map[string]any) error {
 			m["state"] = "RESULT_RECEIVED"
 			m["result"] = event
 		case "error":
+			if event["model_preflight_rejected"] == true && event["receipt_unknown"] == false &&
+				(event["error_class"] == "NativeModelUnavailable" || event["error_class"] == "ModelSelectionRejected") {
+				m["model_preflight_rejected"] = true
+			}
 			m["state"] = "ERROR_RECEIVED"
 			if event["receipt_unknown"] == true {
 				m["state"] = "ORPHANED_UNKNOWN"

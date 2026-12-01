@@ -72,6 +72,7 @@ const groups: { title: string; items: Destination[] }[] = [
     { name: 'Chat 接入', href: '#settings/chat', Icon: MessageSquare, aliases: '渠道 DeepSeek API 官网 聊天 历史' },
     { name: 'Work 权限', href: '#settings/access', Icon: ShieldCheck, aliases: '审批 执行权限 文件 网络 命令 PowerShell 默认 工作端' },
     { name: '账号与模型', href: '#settings/accounts', Icon: Cpu, aliases: '账号 连接 工作端 安装 卸载 登录 API 模型 Codex Qwen DeepSeek Claude Grok Gemini Kimi GLM' },
+    { name: '新工作默认模型', href: '#settings/models', Icon: Cpu, aliases: '官方工作端 模型型号 默认型号 切换模型 选择模型 思考强度 推理 默认设置 Codex Qwen DeepSeek Claude Grok Gemini Kimi GLM' },
     { name: '用量与预算', href: '#settings/usage', Icon: History, aliases: '额度 费用 使用情况 账单 预留' },
   ] },
   { title: '资料与扩展', items: [
@@ -645,6 +646,7 @@ export function SettingsPage(props: SettingsProps) {
       </>;
       break;
     case 'accounts': content = focus === 'legacy' ? <SettingsAccounts key={'legacy'+(preferences?.recovery?.revision||'ready')} preferenceBlocked={blocked}/> : <SettingsPartners key={focus || 'accounts'} initialPartner={focus}/>; break;
+    case 'models': content = <SettingsPartners key={'models-'+(focus||'')} initialPartner={focus} mode="defaults"/>; break;
     case 'partners': content = <SettingsPartners key={focus || 'partners'} initialPartner={focus}/>; break;
     case 'usage': content = focus === 'activity' || focus === 'calls'
       ? <SettingsTokenUsage key={focus} mode={focus}/> : <SettingsUsage/>; break;

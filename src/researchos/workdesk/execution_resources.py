@@ -462,6 +462,10 @@ class ExecutionResources:
             for key in ('provider','model','effort','tier'):
                 if p.get(key)!=selection['member'][key]:raise ValueError('草稿模型配置与所选成员不一致，请重新准备。')
         if kind=='independent.send':
+            if 'recover_model' in p and (p['recover_model'] is not True or not p.get('task_id')
+                    or not p.get('connection_id') or not p.get('connection_revision') or not p.get('model')
+                    or p['model']=='official-default'):
+                raise ValueError('请在原任务中明确选择当前连接的具体型号后发送。')
             if p.get('task_id'):
                 c=self.task_connection(self.s.store.task(p['task_id'],db),db)
                 if c.get('kind')=='partner_connection':
@@ -483,7 +487,7 @@ class ExecutionResources:
                 if p.get('provider',c['provider'])!=c['provider']:raise ValueError('工作端与所选连接不符。')
                 model=p.get('model') or c['model']
                 entry=next((m for m in c['turn_models'] if m['id']==model),None)
-                if model!=c['model'] and not entry:raise ValueError('所选型号不在当前工作端与账号的模型目录中。')
+                if (model!=c['model'] or p.get('recover_model')) and not entry:raise ValueError('所选型号不在当前工作端与账号的模型目录中。')
                 effort=p.get('effort') or (c.get('effort') if model==c['model'] else (entry or {}).get('default_effort')) or 'default'
                 if effort!='default' and effort not in (entry or {}).get('efforts',[]):
                     raise ValueError('当前型号未提供所选思考强度，请重新选择。')

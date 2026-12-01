@@ -55,7 +55,7 @@ def send(service, db, payload, *, cooperative=None):
     # must freeze exactly the same connection before reserving an attempt.
     if '_connection_binding' not in payload:payload,_=service.resources.before(db,'independent.send',payload)
     binding=payload['_connection_binding'];partner=partner_task.is_binding(binding)
-    allowed={'task_id','attempt_id','owner','project_id','provider','model','effort','tier','goal','work_scene','files','attachments','access','_connection_binding','work_directory_confirmation','plan_only','computer_window'}
+    allowed={'task_id','attempt_id','owner','project_id','provider','model','effort','tier','goal','work_scene','files','attachments','access','_connection_binding','work_directory_confirmation','plan_only','computer_window','recover_model'}
     delivery={}
     if not cooperative and not payload.get('task_id'):
         criteria=payload.pop('completion_criteria','')
@@ -72,7 +72,7 @@ def send(service, db, payload, *, cooperative=None):
     note=bounded_text(payload.get('goal'),'消息')
     if cooperative is not None and payload.get('task_id'):
         raise ValueError('合作单元使用独立的准确执行记录。')
-    prior=None;partner_resume={};handoff={}
+    prior=None;partner_resume={};handoff={};recovery=None
     if payload.get('task_id'):
         task=service.store.task(payload['task_id'],db)
         if task['spec'].get('work_mode')=='cooperative':raise ValueError('合作单元须通过合作派发明确安排；不能从独立发送接续绕过累计授权。')
@@ -86,19 +86,26 @@ def send(service, db, payload, *, cooperative=None):
             raise ValueError('运行身份已变化，请刷新后发送。')
         if task['state'] in ACTIVE|UNKNOWN:raise ValueError('当前回合仍在运行或状态待核对。')
         from .execution_constraints import blockers
-        if prior and blockers(service,db,task,prior):raise ValueError('旧执行、远端或原生控制回执未知，或退出证据不足；先核对，不重发。')
+        if payload.get('recover_model'):
+            recovery=partner_task.model_recovery(db,task,prior)
+            if not recovery:
+                raise ValueError('原回合没有可核实的型号预检失败记录，未创建新尝试。')
+        remaining=blockers(service,db,task,prior) if prior else []
+        if recovery:
+            remaining=[reason for reason in remaining if reason!='REMOTE_UNKNOWN']
+        if remaining:raise ValueError('旧执行、远端或原生控制回执未知，或退出证据不足；先核对，不重发。')
         if (task['spec'].get('access') == 'computer_only') != (payload.get('access', task['spec'].get('access')) == 'computer_only'):
             raise ValueError('此对话已冻结窗口权限。请另开工作选择其他权限。')
         if partner and prior:
             previous=task['spec']['partner_connection']
             if any(previous.get(k)!=binding.get(k) for k in ('id','revision','provider','account_id','secret_version','auth_generation','release_id','route','api_provider')):
                 raise ValueError('此对话只能在原工作端、账号和连接内切换型号。')
-            if previous['model'] != binding['model']:
+            if not recovery and previous['model'] != binding['model']:
                 reference=partner_task.completed_reference(task,prior)
                 handoff={'prior_attempt_id':prior['id'],'prior_run_id':reference['resume_run_id'],
                          'prior_session_id':reference['resume_session'],'connection_id':binding['id'],
                          'connection_revision':binding['revision']}
-            else:
+            elif not recovery:
                 from .partner_connections import check_frozen
                 check_frozen(db, previous,service.locations)
                 partner_resume=partner_task.resume_reference(task,prior,access=payload.get('access'))
@@ -216,6 +223,8 @@ def send(service, db, payload, *, cooperative=None):
         baseline['partner_resume'] = partner_resume
     if handoff:
         baseline['partner_handoff'] = handoff
+    if recovery:
+        baseline['partner_model_recovery'] = recovery
     if partner and spec.get('work_mode') == 'independent' and spec.get('interaction') != 'chat' and not spec.get('plan_only'):
         prior_baseline = (prior or {}).get('baseline') or {}
         target = payload.get('computer_window', prior_baseline.get('computer_window', spec.get('computer_window')))
@@ -231,8 +240,8 @@ def send(service, db, payload, *, cooperative=None):
         raise ValueError('当前工作方式不能绑定窗口。')
     identity,owner=uid(),uid();now=time.time()
     fork=task['spec'].get('native_fork') if not prior else None
-    session=prior['session_id'] if prior and not handoff else fork['session_id'] if fork else uid()
-    resume_mode='handoff' if handoff else 'native' if prior else 'native_fork' if fork else None
+    session=prior['session_id'] if prior and not (handoff or recovery) else fork['session_id'] if fork else uid()
+    resume_mode='model_recovery' if recovery else 'handoff' if handoff else 'native' if prior else 'native_fork' if fork else None
     from .project_usage import check_native_budget
     check_native_budget(db, task)
     db.execute('INSERT INTO attempts VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',

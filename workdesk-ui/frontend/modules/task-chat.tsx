@@ -88,7 +88,7 @@ export function TaskChat(p:Props){
   const {detail,run,info}=p,{task,attempts}=detail,latest=attempts.at(-1)!;
   const [recordedModel,setRecordedModel]=useState('');
   const reportedModel=run.reported_model || recordedModel;
-  const requestedModel=latest.model_configuration?.model || run.connection_snapshot?.model || run.model;
+  const requestedModel=latest.model_configuration?.model||task.spec.model||run.connection_snapshot?.model||run.model;
   const requestName=requestedModel && requestedModel!=='official-default' ? requestedModel : '工作端默认';
   const computer=task.spec.work_mode==='independent'&&task.spec.runtime_mode==='official'&&!task.spec.plan_only;
   function windowFor(attempt:Attempt){
@@ -154,8 +154,17 @@ export function TaskChat(p:Props){
   const proposalState=pendingOperations.map(r=>r.id+r.state).join('|');
   useEffect(()=>{const el=log.current;if(el&&stick.current)el.scrollTop=el.scrollHeight;},[run.output,run.state,latest.id,p.jobs.length,p.requests.length,snapshots.length,guidance?.command_id,proposalState,newestComputerJob?.id,newestComputerJob?.state]);
   const currentCommand=async(kind:string,payload:Record<string,unknown>)=>{await p.command(kind,payload);await p.onRunChange();};
+  const modelRecovery=latest.model_recovery===true&&!active&&!ended;
+  function chooseModel(choice:TurnConnection){
+    if(modelRecovery&&!nextConnection&&!text.trim()){
+      const prior=detail.events?.find(e=>e.attempt_id===latest.id&&e.kind==='single_task_continued')?.payload.user_message
+        ||detail.events?.find(e=>e.attempt_id===latest.id&&e.kind==='execution_reserved')?.payload.human_note||task.spec.goal;
+      setText(prior);
+    }
+    setNextConnection(choice);
+  }
   function send(){
-    const content=text.trim();if(!content||p.blocked)return;
+    const content=text.trim();if(!content||p.blocked||(modelRecovery&&!nextConnection))return;
     const phrase=content.replace(/[。！!\s]+$/u,'');
     if(active&&/^(?:请)?(?:先)?(?:停一下|停止|停止运行|停止当前工作|暂停当前工作)$/u.test(phrase)){
       void p.act(async()=>{await currentCommand('task.stop',{task_id:task.id,attempt_id:latest.id,owner:latest.owner});if(live.current)setText('');});return;
@@ -182,7 +191,7 @@ export function TaskChat(p:Props){
         });
         instruction+='\n\n本轮采用的方法\n'+selectedMethods.map(m=>m.name+'（'+m.id+' · '+m.revision+'）\n'+m.prompt+'\n'+m.output).join('\n\n');
       }
-      if(!ended){
+      if(!ended&&!modelRecovery){
         if(!active||run.state==='STOP_REQUESTED')throw Error('当前运行尚未确认可接续，请先核对原运行。');
         await p.command('work.guidance',{...scope,previous:guidance?.command_id||'',note:guidance?.note?guidance.note+'\n'+instruction:instruction});
       }else{
@@ -203,6 +212,7 @@ export function TaskChat(p:Props){
           ...(sources.local.length?{knowledge_citations:sources.local.map(h=>h.citation)}:{}),
           ...(attachments.files.length?{turn_files:attachments.files}:{}),
           ...(nextConnection?{provider:nextConnection.partner_id,connection_id:nextConnection.id,connection_revision:nextConnection.revision,model:nextConnection.model,effort:nextConnection.effort}:{}),
+          ...(modelRecovery?{recover_model:true}:{}),
           ...(nextAccess?{access:nextAccess}:{}),...(computer&&nextWindow!==undefined?{computer_window:nextWindow}:{}),
           ...(guidance?.note?{guidance_command_id:guidance.command_id}:{})});
         attachments.clear();
@@ -219,7 +229,7 @@ export function TaskChat(p:Props){
     });
   }
   const missingModel=!!run.error && /No models are available|model catalog is empty/i.test(run.error);
-  const state=missingModel?'工作端没有可用的默认型号。请在新工作中选择模型。':run.state==='FAILED'?'工作端执行失败。':run.state==='FAILED_NO_SEND'?'工作端未能启动。':run.state==='STOP_REQUESTED'?'正在停止这项工作。':run.state.includes('UNKNOWN')?'上次运行缺少完成回执。':
+  const state=modelRecovery?'本轮未能使用原型号。请在输入框下方选择型号，确认后可在此任务中重试。':missingModel?'工作端未返回可用型号。':run.state==='FAILED'?'工作端执行失败。':run.state==='FAILED_NO_SEND'?'工作端未能启动。':run.state==='STOP_REQUESTED'?'正在停止这项工作。':run.state.includes('UNKNOWN')?'上次运行缺少完成回执。':
     run.state==='WAITING_APPROVAL'?'正在等你确认本次操作。':run.state==='WAITING_INPUT'?'需要你补充信息。':active?'工作端运行中。':
     ended?(info?.state==='COMPLETED'?'任务已完成。':items.length?'本轮已结束，成果可查看。':'本轮已结束。'):'本次工作已暂停。';
   const missingFile=detail.events?.some(e=>e.kind==='work_result_capture_pending'&&e.attempt_id===latest.id);
@@ -304,7 +314,7 @@ export function TaskChat(p:Props){
         <button disabled={p.blocked||!reply[r.id]?.trim()} onClick={()=>void p.act(async()=>{await currentCommand('partner.input',{run_id:run.id,request_id:r.id,text:reply[r.id].trim()});if(live.current)setReply(v=>({...v,[r.id]:''}));})}>回答</button></>}
     </Message>)}
     {guidance?.note&&<Message name={nickname} user><p>{guidance.note}</p><small>已留给下一回合</small><button disabled={p.blocked} onClick={()=>void p.act(()=>currentCommand('work.guidance',{...scope,previous:guidance.command_id,note:''}))}>撤回</button></Message>}
-    {(!ended||run.error||missingFile||(!items.length&&!run.output&&!latest.result?.answer))&&<Message name="Workdesk"><p role="status">{state}</p>{missingModel&&<a href={run.connection_id?'#work/new/'+encodeURIComponent(run.connection_id):'#work/new'}>打开新工作</a>}{run.error&&<details><summary>查看中断说明</summary>{run.error}</details>}
+    {(!ended||run.error||missingFile||(!items.length&&!run.output&&!latest.result?.answer))&&<Message name="Workdesk"><p role="status">{state}</p>{run.error&&<details><summary>查看中断说明</summary>{run.error}</details>}
       {computer&&run.partner_id==='codex'&&run.connection_id&&/官方生效文件权限与本次选择不符/.test(run.error||'')&&task.spec.access!=='computer_only'&&
         <WindowPermissionRecovery connectionId={run.connection_id}/>}
       {run.state.includes('UNKNOWN')&&<button disabled={p.busy} onClick={()=>void p.act(()=>currentCommand('partner.reconcile',{run_id:run.id}),true)}>核对运行状态</button>}
@@ -332,8 +342,10 @@ export function TaskChat(p:Props){
           onWindow={computer?()=>{(windowRequest?requestWindowTrigger:nextWindowTrigger).current?.click();}:undefined} windowDisabled={!ended&&!windowRequest}
           upload={attachments.upload} select={attachments.select}/>{active&&<button type="button" disabled={p.blocked||run.state==='STOP_REQUESTED'} onClick={()=>void p.act(()=>currentCommand('task.stop',{task_id:task.id,attempt_id:latest.id,owner:latest.owner}))}>停止</button>}
         <TurnAccess spec={task.spec} run={run} choice={nextAccess} onChoose={setNextAccess} disabled={p.blocked||!ended}/>
-        <TurnModelPicker run={run} choice={nextConnection} onChoose={setNextConnection} disabled={p.blocked||!ended}/>
-        <button className="wk-send" aria-label="发送工作消息" disabled={p.blocked||!text.trim()||(!active&&!ended)||run.state==='STOP_REQUESTED'}><ArrowUp size={18}/></button></div>
+        <TurnModelPicker run={run} choice={nextConnection} onChoose={chooseModel} disabled={p.blocked||(!ended&&!modelRecovery)} recover={modelRecovery}
+          currentModel={requestedModel} currentEffort={latest.model_configuration?.effort||task.spec.effort} binding={task.spec.partner_connection}/>
+        <button className="wk-send" aria-label={modelRecovery?'使用所选型号重试':'发送工作消息'} title={modelRecovery?'使用所选型号重试':undefined}
+          disabled={p.blocked||!text.trim()||(!active&&!ended&&!(modelRecovery&&nextConnection))||run.state==='STOP_REQUESTED'}><ArrowUp size={18}/></button></div>
       </form>
     </div>
   </section>

@@ -61,6 +61,33 @@ func (a *App) partnerTaskResume(p, parent, binding, connection, account map[stri
 	if len(rows) == 0 && len(resume) == 0 {
 		return nil, nil
 	}
+	if recovery, ok := baseline["partner_model_recovery"].(map[string]any); ok {
+		if len(rows) != 1 || len(resume) != 0 || rows[0]["state"] != "FAILED" || number(rows[0]["stop_requested"]) != 0 ||
+			rows[0]["id"] != recovery["prior_attempt_id"] || rows[0]["session_id"] != recovery["prior_session_id"] ||
+			!samePartnerWorkspace(rows[0]["workspace"], parent["workspace"]) || str(binding["model"]) == "" || binding["model"] == "official-default" {
+			return nil, errors.New("型号恢复与原失败回合或本次具体型号不符")
+		}
+		old, err := a.boundPartnerTaskRun(map[string]any{"task_id": p["task_id"], "attempt_id": rows[0]["id"], "run_id": recovery["prior_run_id"]})
+		if err != nil || old == nil || old["id"] != recovery["prior_run_id"] || old["mode"] != "run" || old["state"] != "FAILED" ||
+			old["local_exit_confirmed"] != true || old["stop_requested"] == true || old["result"] != nil ||
+			str(old["reported_model"]) != "" || old["usage"] != nil || str(old["turn_id"]) != "" ||
+			old["session_id"] != rows[0]["session_id"] || old["partner_id"] != binding["provider"] ||
+			old["connection_id"] != connection["id"] || number(old["connection_revision"]) != number(connection["revision"]) ||
+			old["account_id"] != account["id"] || old["secret_version"] != account["secret_version"] ||
+			old["release_id"] != connection["release_id"] || !samePartnerWorkspace(old["workspace"], parent["workspace"]) || !sameComputerPermission(old, access) {
+			return nil, errors.New("原工作端、连接或型号失败回执不符")
+		}
+		if old["model_preflight_rejected"] != true {
+			if old["partner_id"] != "codex" || old["error"] != legacyCodexModelRejection {
+				return nil, errors.New("原失败回执并非型号预检拒绝")
+			}
+			events, err := a.query("SELECT data FROM core_partner_events WHERE run_id=? ORDER BY seq", old["id"])
+			if err != nil || !modelPreflightRejected(events) {
+				return nil, errors.New("未确认原工作在型号预检阶段结束")
+			}
+		}
+		return nil, nil
+	}
 	if handoff, ok := baseline["partner_handoff"].(map[string]any); ok {
 		if len(resume) != 0 || len(rows) != 1 || rows[0]["id"] != handoff["prior_attempt_id"] || rows[0]["session_id"] != handoff["prior_session_id"] || rows[0]["state"] != "COMPLETED" || number(rows[0]["stop_requested"]) != 0 || !samePartnerWorkspace(rows[0]["workspace"], parent["workspace"]) || binding["id"] != handoff["connection_id"] || fmt.Sprint(binding["revision"]) != fmt.Sprint(handoff["connection_revision"]) {
 			return nil, errors.New("新模型接续记录与原尝试或所选连接不符")
@@ -105,6 +132,34 @@ func (a *App) partnerTaskResume(p, parent, binding, connection, account map[stri
 		return nil, e
 	}
 	return resume, nil
+}
+
+const legacyCodexModelRejection = "No models are available. Set `model` explicitly or check your model catalog configuration."
+
+func modelPreflightRejected(events []map[string]any) bool {
+	found := false
+	for _, row := range events {
+		var event map[string]any
+		if json.Unmarshal([]byte(str(row["data"])), &event) != nil {
+			return false
+		}
+		switch {
+		case event["type"] == "error":
+			if found || event["receipt_unknown"] != false || event["error_class"] != "NativeRejected" || event["error"] != legacyCodexModelRejection {
+				return false
+			}
+			found = true
+		case event["type"] == "ready", event["kind"] == "native_process_started", event["kind"] == "native_permission_configured", event["kind"] == "native_diagnostic":
+		case event["kind"] == "native_event":
+			native, _ := event["native"].(map[string]any)
+			if native["method"] != "remoteControl/status/changed" && native["method"] != "account/updated" {
+				return false
+			}
+		default:
+			return false
+		}
+	}
+	return found
 }
 
 func sameComputerPermission(old map[string]any, access string) bool {

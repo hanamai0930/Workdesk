@@ -212,6 +212,10 @@ class Service(TaskDraftCommands, TaskExecutionCommands):
             if task['spec']['provider']=='deepseek':independent_service['native_resume']=False
         if task['spec'].get('execution')=='partner_native':
             with self.store.read() as db:
+                if attempts and attempts[-1]['state'] == 'FAILED':
+                    from .partner_task import model_recovery
+                    if model_recovery(db,task,attempts[-1]):
+                        attempts[-1]['model_recovery'] = True
                 linked=db.execute("SELECT id FROM core_partner_objects WHERE kind='run' AND json_extract(data,'$.parent_task_id')=? AND json_extract(data,'$.parent_attempt_id')=?",(identity,attempts[-1]['id'] if attempts else None)).fetchone()
             if linked:
                 task['partner_run_id']=linked[0]

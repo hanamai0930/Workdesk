@@ -201,3 +201,42 @@ func TestPartnerTaskMCPRequiresExactTransportAndProjectScope(t *testing.T) {
 		t.Fatal("same version without exact release evidence was accepted")
 	}
 }
+
+func TestPartnerTaskModelRecoveryValidatesOldRunBeforeHandoff(t *testing.T) {
+	a, p, _ := taskPartnerFixture(t)
+	old := map[string]any{"id": ID(), "mode": "run", "state": "FAILED", "partner_id": "codex", "parent_task_id": p["task_id"], "parent_attempt_id": "failed",
+		"session_id": "placeholder", "workspace": p["workspace"], "local_exit_confirmed": true, "release_id": "release", "account_id": "account", "secret_version": "secret-ref",
+		"connection_id": p["connection_id"], "connection_revision": 7, "error": legacyCodexModelRejection}
+	putPartnerFixture(t, a, "run", old)
+	if err := a.write(func(s *storage.Session) error {
+		if _, err := s.Execute("INSERT INTO attempts VALUES(?,?,?,?,?,?,?,?,?)", []any{"failed", p["task_id"], "FAILED", p["workspace"], 0, a.Process, "{}", "placeholder", 1}); err != nil {
+			return err
+		}
+		event, _ := json.Marshal(map[string]any{"type": "error", "error_class": "NativeRejected", "receipt_unknown": false, "error": legacyCodexModelRejection})
+		_, err := s.Execute("INSERT INTO core_partner_events(run_id,at,data) VALUES(?,?,?)", []any{old["id"], now(), string(event)})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	ref, _ := json.Marshal(map[string]any{"partner_model_recovery": map[string]any{"prior_attempt_id": "failed", "prior_run_id": old["id"], "prior_session_id": "placeholder"}})
+	parent := map[string]any{"workspace": p["workspace"], "baseline": string(ref)}
+	binding := map[string]any{"provider": "codex", "model": "chosen"}
+	connection := map[string]any{"id": p["connection_id"], "revision": 7, "release_id": "release"}
+	account := map[string]any{"id": "account", "secret_version": "secret-ref"}
+	check := func() error {
+		_, err := a.partnerTaskResume(p, parent, binding, connection, account, "workspace")
+		return err
+	}
+	if err := check(); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.write(func(s *storage.Session) error {
+		_, err := s.Execute("INSERT INTO core_partner_events(run_id,at,data) VALUES(?,?,?)", []any{old["id"], now(), `{"kind":"native_turn_bound","type":"event"}`})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if check() == nil {
+		t.Fatal("a turn-bound failure was accepted as a model preflight")
+	}
+}

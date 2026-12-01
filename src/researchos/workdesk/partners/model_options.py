@@ -26,27 +26,31 @@ def acp_catalog(session):
     return models,active,model,effort
 
 
+class ModelSelectionRejected(ValueError):
+    """The account session rejected a local selection before session/prompt."""
+
+
 def apply_acp_models(rpc,session_id,session,requested,effort):
     entries,active,model_option,effort_option=acp_catalog(session)
     if requested and requested!='official-default' and requested!=active:
         if not any(item['id']==requested for item in entries):
-            raise ValueError('当前官方会话没有提供所选型号。')
+            raise ModelSelectionRejected('当前官方会话没有提供所选型号。')
         if model_option:
             receipt=rpc.request('session/set_config_option',{'sessionId':session_id,'configId':model_option['id'],'value':requested})
             entries,active,_,effort_option=acp_catalog(receipt)
             if active!=requested:
-                raise ValueError('官方会话未确认所选型号。')
+                raise ModelSelectionRejected('官方会话未确认所选型号。')
         else:
             rpc.request('session/set_model',{'sessionId':session_id,'modelId':requested})
             active=requested
             effort_option={}
     if effort and effort!='default' and effort!=effort_option.get('currentValue'):
         if effort not in [c['id'] for c in choices(effort_option)]:
-            raise ValueError('当前官方会话没有提供所选思考强度。')
+            raise ModelSelectionRejected('当前官方会话没有提供所选思考强度。')
         receipt=rpc.request('session/set_config_option',{'sessionId':session_id,'configId':effort_option['id'],'value':effort})
         entries,active,_,resolved=acp_catalog(receipt)
         if resolved.get('currentValue')!=effort:
-            raise ValueError('官方会话未确认所选思考强度。')
+            raise ModelSelectionRejected('官方会话未确认所选思考强度。')
     return entries,active
 
 
