@@ -21,10 +21,11 @@ OPEN = 'work-item.cooperation-open'
 MESSAGE = 'work-item.cooperation-message'
 CONFIRM = 'work-item.cooperation-confirm'
 SETTLE = 'work-item.cooperation-discussion-settle'
+RESTORE = 'work-item.cooperation-discussion-restore'
 RESUME = 'work-item.cooperation-resume'
 INTERVENE = 'work-item.cooperation-intervene'
 ORGANIZE = 'work-item.cooperation-organize'
-COMMANDS = {OPEN, MESSAGE, CONFIRM, SETTLE, RESUME, INTERVENE, *FOLLOWUP_COMMANDS}
+COMMANDS = {OPEN, MESSAGE, CONFIRM, SETTLE, RESTORE, RESUME, INTERVENE, *FOLLOWUP_COMMANDS}
 PROTOCOL = 'WORKDESK_COOPERATION_REQUIREMENTS_V1'
 BRIEF_FIELDS = ('goal', 'deliverables', 'constraints', 'acceptance')
 
@@ -106,7 +107,7 @@ class CooperationConversation:
 
     def handlers(self):
         return {OPEN: self.open, MESSAGE: self.message, CONFIRM: self.confirm, SETTLE: self.settle,
-                RESUME:self.resume,INTERVENE:self.intervene,ORGANIZE:self.organize,**self.followup.handlers()}
+                RESTORE:self.restore_discussion,RESUME:self.resume,INTERVENE:self.intervene,ORGANIZE:self.organize,**self.followup.handlers()}
 
     def exists(self, db, identity):
         return db.execute('SELECT 1 FROM collaboration WHERE id=? AND kind=?',(key(identity),KIND)).fetchone() is not None
@@ -280,6 +281,18 @@ class CooperationConversation:
         if row['state']!='DISCUSSING' or row['pending']:
             raise ValueError('当前讨论正在运行或已进入正式计划。')
         return row,item
+
+    def restore_discussion(self,db,p):
+        from .cooperation_discussion_receipt import preview
+        row,item=self.checked(db,p,('receipt_id',))
+        status,contents=preview(self.s,db,row,item)
+        if not contents or not status or p['receipt_id']!=status['id']:
+            raise ValueError('原讨论回执已变化或没有可恢复的公开回复。')
+        source,message,brief=contents
+        row['messages'].append({**new_message('host',message),'model':source['model'],'source_attempt_id':source['attempt_id']})
+        row.update(brief=brief,problem=None,discussion_receipt_source=source)
+        self.save(db,row)
+        return {'id':item['id'],'revision':row['revision'],'receipt_id':status['id'],'no_dispatch':True}
 
     def message(self, db, p):
         row,item = self.checked(db,p,('text',))
@@ -684,6 +697,10 @@ class CooperationConversation:
                         stages[position] = {'id':run['id'],'round':number,'stage':stage[1],
                                             **({'round_goal':unit['round_goal']} if unit.get('round_goal') else {}),
                             'text':answer[:4000],'member':(unit.get('member') or {}).get('name'),'provider':task['spec']['provider'],'model':task['spec']['model'],'task_id':task['id']}
+            from .cooperation_discussion_receipt import preview as discussion_receipt
+            restore,_=discussion_receipt(self.s,db,row,item)
+            if restore:
+                problem=restore['reason']
             can_send = state=='DISCUSSING' and row['pending'] is None and item['revision']==row['item_revision'] and item['state']=='OPEN'
             return {'id':identity,'project_id':item['project_id'],'title':record.get('title') or item['title'],'mode':row['mode'],'state':state,
                     'record':{'revision':record.get('revision',0),'pinned':record.get('pinned',False),
@@ -692,7 +709,7 @@ class CooperationConversation:
                                   (not pending_followup or bool(pending_followup.get('problem')))},
                     'revision':row['revision'],'rounds':total_rounds(row),'pending':bool(row['pending']),
                     **({'round_configs':row['formal']['round_configs'],'round_offset':row.get('round_offset',0)} if 'round_configs' in row['formal'] else {}),
-                    'problem':problem,'brief':row['brief'],'messages':row['messages'],'discussion_model':discussion_model,
+                    'discussion_recovery':restore,'problem':problem,'brief':row['brief'],'messages':row['messages'],'discussion_model':discussion_model,
                     'stages':[stages[k] for k in sorted(stages)],'can_send':can_send,
                     'can_confirm':can_send and row['brief'] is not None, 'plan_only':row['formal'].get('plan_only',False),
                     'discussion_task_id':attention if state=='DISCUSSING' else None,

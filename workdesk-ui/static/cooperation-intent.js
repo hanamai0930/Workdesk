@@ -9,7 +9,9 @@ window.WorkdeskCooperationIntent = (() => {
   const roleGroup = roles + '(?:\\s*(?:和|与|及|、|/|\\+)\\s*' + roles + ')*';
   const assign = new RegExp('^(?:的)?\\s*('+roleGroup+')\\s*(?:阶段|环节)?\\s*(?:均|都|分别)?\\s*(?:交给|交由|分给|指定为|指定|安排给|使用|选用|用|由|给|为|是|[:=：])\\s*(.+)$','i');
   const reverse = new RegExp('^(?:由|让|请)?\\s*(.+?)\\s*(?:来)?(?:负责|承担|执行)\\s*('+roleGroup+')(?:阶段|环节)?$','i');
-  const ordinal = /第\s*([一二两三四五六七八九十\d]+)\s*轮/g;
+  // Start a round only at a clause heading. A goal can refer back to another round's output.
+  const roundHeading = /^(?:(?:也就是说|也就是|换句话说|我希望|我想|其中|然后|接下来|请|即)\s*)?第\s*([一二两三四五六七八九十\d]+)\s*轮/;
+  const anotherHeading = /(?:[、及与和]|以及|然后|接下来|随后|\s+)\s*第\s*[一二两三四五六七八九十\d]+\s*轮/;
   const modePattern = /(?:采用|选择|切换(?:到|为)?|使用|启用|改为|进入|按|用|以)?\s*(负责人带队|负责人模式|主持人[—\-与和]?专家|主持人模式|固定流程)/g;
   const modeId = text => text.startsWith('主持')?'host_experts':text.startsWith('负责')?'leader':'fixed';
   function routingHints(text) {
@@ -83,9 +85,12 @@ window.WorkdeskCooperationIntent = (() => {
         if(result.experts.length>4)result.issues.push('本次专家人数超过四人，请确定参会成员。');
         continue;
       }
-      const markers=[...clause.matchAll(ordinal)];
-      if(markers.length>1){result.issues.push('请核对同一句中指定的多个轮次。');}
-      if(markers.length){current=number(markers[0][1]);result.matched=true;clause=clause.slice(markers[0].index+markers[0][0].length).replace(/^[\s:：]+/,'');}
+      const heading=clause.match(roundHeading);
+      if(heading){
+        current=number(heading[1]);result.matched=true;
+        clause=clause.slice(heading[0].length).replace(/^[\s:：]+/,'');
+        if(anotherHeading.test(clause))result.issues.push('请核对同一句中指定的多个轮次。');
+      }
       if(!Number.isInteger(current)||current>4||current<0){result.issues.push('请确认合作轮数（1 至 4 轮）。');continue;}
       if(current)row(current);
       const stage=clause.match(assign);
@@ -95,7 +100,7 @@ window.WorkdeskCooperationIntent = (() => {
         for(const name of names)setRole(current?row(current).stages:shared,stages[name],stage?stage[2]:back[1]);
       }else if(/(?:交给|交由|担任|分配给)/.test(clause)){
         result.issues.push('请核对这项分工：'+clause);
-      }else if(markers.length&&clause){
+      }else if(heading&&clause){
         const goal=clause.replace(/^(?:的目标(?:是|为)?|主要负责|主要|负责|执行|目标[:：]?|[:：])\s*/,'').trim();
         if(goal)row(current).goal=[...new Set([row(current).goal,goal].filter(Boolean))].join('，');
       }

@@ -42,6 +42,17 @@ for raw in sys.stdin:
  elif method=='account/read':result={'account':None}
  elif method=='session/query':
   assert m['params']['contentBlocks'][0]['text']=='hello'
+  parent=m['params']['sessionId']
+  def event(kind,data,session=parent):
+   send({'jsonrpc':'2.0','method':'session.event','params':{'sessionId':session,'event':{'type':kind,'data':data}}})
+  def assistant(content):
+   return {'turn':1,'message':{'role':'assistant','content':content},'stream':[{'type':'reasoning-chunks','texts':['private']}]}
+  event('turn/start',{'turn':1})
+  event('user/message',{'role':'user','source':{'kind':'user'},'id':'native-message'})
+  event('assistant/message',assistant([{'type':'text','text':'progress'},{'type':'tool-call','arguments':'private'}]))
+  event('assistant/message',assistant([{'type':'reasoning','text':'private'},{'type':'text','text':'public '},{'type':'text','text':'reply'}]))
+  event('assistant/message',assistant([{'type':'text','text':'foreign'}]),'child-session')
+  event('turn/end',{'turn':1,'reason':{'kind':'completed'}})
   result={'kind':'prompt','messageId':'native-message'}
  elif method=='session/wait':result={}
  elif method=='shutdown':result={}
@@ -115,7 +126,7 @@ class Transports(unittest.TestCase):
     def test_native_resume_and_scene_mcp_keep_exact_boundaries(self):
         from types import SimpleNamespace
         from unittest.mock import Mock
-        from researchos.workdesk.partners.worker import NativeRejected, PartnerWorker
+        from researchos.workdesk.partners.worker import NativeRejected, PartnerWorker, ReceiptUnknown
         with tempfile.TemporaryDirectory() as tmp:
             servers=[{'name':'fixture_server','config':{'transport':'http','url':'https://example.com/mcp'}}]
             def worker(partner):
@@ -141,7 +152,9 @@ class Transports(unittest.TestCase):
             self.assertEqual(config['threadId'],'same-session')
             self.assertEqual(config['config'],{'mcp_servers.fixture_server':{'url':'https://example.com/mcp'}})
 
-            dsh=worker('deepseek');dsh.rpc.request.side_effect=[{}, {}, {}, {}];dsh._deepseek()
+            dsh=worker('deepseek');dsh.rpc.request.side_effect=[{}, {}, {'messageId':'current-message'}, {}]
+            with self.assertRaises(ReceiptUnknown):
+                dsh._deepseek()
             self.assertEqual([c.args[0] for c in dsh.rpc.request.call_args_list],['initialize','session/resume','session/query','session/wait'])
             self.assertEqual(dsh.rpc.request.call_args_list[1].args[1],{'sessionId':'same-session'})
             launch=build_launch({**dsh.config,'entry':[sys.executable],'home':str(Path(tmp)/'home'),'workspace':tmp})
@@ -533,6 +546,8 @@ sys.exit(7)
                 code=process.wait(timeout=10)
                 self.assertEqual(code,0,(partner,events,process.stderr.read()))
                 self.assertEqual(len([e for e in events if e['type']=='result']),1,(partner,events))
+                if partner == 'deepseek':
+                    self.assertEqual(next(e['text'] for e in events if e['type']=='result'), 'public reply')
                 self.assertFalse([e for e in events if e['type']=='error'],events)
                 process.stdin.close();process.stdout.close();process.stderr.close()
 

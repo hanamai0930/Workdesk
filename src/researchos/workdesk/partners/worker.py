@@ -26,6 +26,7 @@ from .launch import build_launch, scene_mcp
 from .native_inventory import codex_inventory, claude_inventory
 from .permissions import checked as checked_permission, apply_acp, validate_codex_receipt
 from .auth import LoginOutput, redact_login_chunk
+from .deepseek_reply import DeepSeekTurnReply
 from .providers import validate_binding
 
 MAX_FRAME = 32 * 1024 * 1024
@@ -151,6 +152,7 @@ class PartnerWorker:
         self.acp_history_updates = 0
         self.deepseek_account_selection = None
         self.deepseek_account_ready = threading.Event()
+        self.deepseek_reply = None
         self.claude_initialize = None
         self.claude_ready = threading.Event()
         self.claude_mcp_requested = {}
@@ -691,11 +693,16 @@ class PartnerWorker:
             if restored.get("sessionId", self.session_id) != self.session_id:
                 raise NativeRejected("DeepSeek 恢复回执与原会话不同；未发送消息")
         self._mcp_configured(scene_mcp(self.config, self.spec.cwd), 'OFFICIAL_DEEPSEEK_SDK_PROFILE_PATCH')
+        self.deepseek_reply = DeepSeekTurnReply(self.session_id)
         query = self.rpc.request("session/query", {"sessionId": self.session_id,
             "contentBlocks": [{"type": "text", "text": self.config.get("prompt", "")}]}, timeout=86400)
         self.emit(type="event", kind="native_prompt_receipt", native=query)
         self.rpc.request("session/wait", {"sessionId": self.session_id}, timeout=86400)
         if not self.stop_requested.is_set():
+            text = self.deepseek_reply.completed_text(query.get('messageId'))
+            if text is None:
+                raise ReceiptUnknown("DeepSeek 的等待已结束，但尚未收到与本次消息匹配的成功终态。")
+            self.last_text = [text]
             self._finish(native=query)
         self.done.set()
 
@@ -805,6 +812,8 @@ class PartnerWorker:
                 self.done.set()
                 return
         method, params = message.get("method", ""), message.get("params") or {}
+        if self.spec.protocol == 'deepseek' and self.deepseek_reply is not None:
+            self.deepseek_reply.observe(message)
         if (self.permission and self.permission['value'] == 'computer_only' and 'id' in message and method
                 and method != 'item/tool/requestUserInput'):
             self.rpc.send({'id':message['id'], 'error':{'code':-32601,'message':'Selected-window work cannot approve extra native capabilities'}})

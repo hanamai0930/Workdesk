@@ -1019,7 +1019,7 @@
   const cooperationComposers={DISCUSSING:'message',RUNNING:'intervene',PAUSED:'resume'};
   const cooperationFormKinds={
     'wi-cooperation-message':'message','wi-cooperation-intervene':'intervene',
-    'wi-cooperation-resume':'resume','wi-cooperation-confirm':'confirm',
+    'wi-cooperation-resume':'resume','wi-cooperation-confirm':'confirm','wi-cooperation-discussion-restore':'discussion-restore',
     'wi-cooperation-followup':'followup','wi-cooperation-followup-confirm':'followup-confirm'
   };
   function updateCooperationActions(view,form){
@@ -1254,7 +1254,7 @@
                 <div data-cooperation-proposal></div><div data-cooperation-capability-wait hidden></div>
                 <small class="wd-chat-byline" data-cooperation-system-name hidden>Workdesk</small>
                 <p class="wi-chat-status" data-cooperation-status role="status" hidden></p>
-                <p class="wi-chat-error" data-cooperation-problem role="alert" hidden></p><p data-cooperation-discussion-run hidden></p>
+                <p class="wi-chat-error" data-cooperation-problem role="alert" hidden></p><div data-cooperation-discussion-run hidden></div>
                 <div class="wd-reading-position" data-cooperation-reading hidden><span class="wd-reading-announcement" role="status" aria-live="polite"></span><button type="button" class="wd-reading-latest" data-cooperation-latest>回到最新</button></div>
               </div><footer data-cooperation-composer></footer>
             </div>
@@ -1350,10 +1350,12 @@
     const discussionTask=discussing?(data.pending||data.problem?data.discussion_task_id:null):
       data.attention_task_id||data.recovery?.task_id;
     const linkText=discussing?'查看讨论回合与审批':data.attention_task_id?'打开工作端审批与输入':'查看中断回合';
-    const linkKey=discussionTask?discussionTask+':'+linkText:'';
+    const restoreId=data.discussion_recovery?.id;
+    const linkKey=discussionTask?discussionTask+':'+linkText+':'+(restoreId||''):'';
     if(discussionRun.dataset.task!==linkKey){
       discussionRun.dataset.task=linkKey;
       discussionRun.innerHTML=discussionTask?`<a href="${runHref({task_id:discussionTask})}">${linkText}</a>`:'';
+      if(restoreId)discussionRun.insertAdjacentHTML('beforeend','<form id="wi-cooperation-discussion-restore"><button type="submit">恢复原讨论回复</button></form>');
       discussionRun.hidden=!discussionTask;
     }
     if(nearEnd||!view.reading.initialized)viewport.scrollTop=viewport.scrollHeight;
@@ -1593,6 +1595,9 @@
         ((proposal.requires_full_confirmation??(proposal.kind==='continue'&&data.access==='full'))&&!values.has('confirm_full')))return;
       command='work-item.cooperation-followup-confirm';
       payload={...scope,proposal_id:proposal.id,confirm_full:values.has('confirm_full')};
+    }else if(kind==='discussion-restore'){
+      if(!data.discussion_recovery?.id||data.pending)return;
+      command='work-item.cooperation-discussion-restore';payload={...scope,receipt_id:data.discussion_recovery.id};
     }else if(kind==='message'){
       if(!data.can_send||data.pending||!text)return;
       command='work-item.cooperation-message';payload={...scope,text};
