@@ -14,11 +14,11 @@ type Catalog={connections:Connection[];endpoints:{id:string;model_catalog:{model
 type Link={href:string;title?:string;label?:string};
 type ReferenceKey={kind:string;id:string;mode:'related'|'whole'|'current';revision?:number|string};
 type Reference={kind:string;id:string;title:string;href:string;project_id?:string;state?:string;revision?:number|string;reference?:ReferenceKey;mode?:ReferenceKey['mode'];captured_at?:number;snapshot_hash?:string;unavailable?:boolean;availability?:string;anchors?:{id:string;revision?:number;text_sha256:string;excerpt?:string}[]};
-type Message={id:string;role:string;text:string;at:number;member?:Selection;command_id?:string;links?:Link[];kind?:string;references?:Reference[];source?:{task_id?:string;attempt_id?:string;run_id?:string}};
+type Message={id:string;role:string;text:string;at:number;member?:Selection;command_id?:string;links?:Link[];kind?:string;references?:Reference[];mentions?:Selection[];source?:{task_id?:string;attempt_id?:string;run_id?:string}};
 type Draft={id:string;text:string;at?:number;member?:Selection;work_item_id?:string;linked_item_id?:string};
 type Room={id:string;revision:number;title:string;participants:Selection[];messages:Message[];display_messages?:Message[];drafts?:Draft[];updated:number;problem?:string;pending?:{member:Selection;task_id:string;attempt_id:string;kind:string;run_id?:string;source?:Message['source']}};
-type LocalDraft={text:string;participants:Selection[];references?:Reference[];draftTexts?:Record<string,string>;[key:string]:unknown};
-type Mention={start:number;end:number;query:string};
+type LocalDraft={text:string;participants:Selection[];references?:Reference[];mentions?:Selection[];draftTexts?:Record<string,string>;[key:string]:unknown};
+type Mention={kind:'reference'|'partner';start:number;end:number;query:string};
 const emptySelection:Selection={provider:'',model:'',effort:'default',tier:'standard',connection_id:'',connection_revision:''};
 const emptyCatalog:Catalog={connections:[],endpoints:[]};
 const memberName=(m?:Selection,catalog?:Catalog)=>m?partnerModelLabel(m.provider,m.model,models(catalog?.connections.find(c=>c.id===m.connection_id),catalog||emptyCatalog).find(model=>model.id===m.model)?.name):'';
@@ -35,10 +35,13 @@ function appLink(href:string){return /^#(?:work-items\/(?:conversation|item)\/|w
 const referenceName=(kind:string)=>({cooperation:'合作任务',task:'任务',chat:'聊天',dialogue:'工作对话',discussion:'讨论'} as Record<string,string>)[kind]||'来源';
 const referenceState=(state:string)=>({COMPLETED:'已完成',RESULTS_AVAILABLE:'已交付',RUNNING:'执行中',OPEN:'未关闭',CLOSED:'已关闭',PAUSED:'已暂停',ARCHIVED:'已归档',FAILED:'失败',WAITING_INPUT:'等待输入'} as Record<string,string>)[state]||state;
 const referenceKey=(ref:Reference)=>JSON.stringify([ref.kind,ref.id,ref.reference?.mode||ref.mode||'related']);
+const partnerKey=(partner:Selection)=>JSON.stringify(wire(partner));
 function mentionAt(text:string,caret:number):Mention|null{
-  const start=text.lastIndexOf('@',caret-1);if(start<0||start>0&&/[A-Za-z0-9._%+-]/.test(text[start-1]))return null;
-  const query=text.slice(start+1,caret);if(query.length>80||/[\n@]/.test(query))return null;
-  return {start,end:caret,query};
+  const start=Math.max(text.lastIndexOf('@',caret-1),text.lastIndexOf('/',caret-1));
+  if(start<0||start>0&&!/[\s（(，,。；;：]/.test(text[start-1]))return null;
+  const query=text.slice(start+1,caret);if(query.length>80||/[\n@/\\:?#]/.test(query))return null;
+  if(text[start]==='@'&&/[\s？!！，,。；;]/.test(query))return null;
+  return {kind:text[start]==='@'?'partner':'reference',start,end:caret,query};
 }
 function MemberPicker({index,value,catalog,onChange,disabled,onRemove}:{index:number;value:Selection;catalog:Catalog;onChange:(value:Selection)=>void;disabled:boolean;onRemove:()=>void}){
   const label='接话伙伴 '+(index+1),c=catalog.connections.find(c=>c.available&&c.id===value.connection_id&&String(c.revision)===String(value.connection_revision));
@@ -88,19 +91,38 @@ export function DiscussionRoom({roomId}:{roomId?:string}){
   },[refresh]);
   useEffect(()=>{if(!room?.pending)return;const timer=setTimeout(()=>void refresh(),1600);return()=>clearTimeout(timer);},[room,refresh]);
   useEffect(()=>{
-    if(!mention){setCandidates([]);setReferenceLoading(false);return;}
+    if(!mention||mention.kind!=='reference'){setCandidates([]);setReferenceLoading(false);setCandidateIndex(0);return;}
     const ctl=new AbortController();setReferenceLoading(true);setReferenceError('');setCandidates([]);setCandidateIndex(0);
     const timer=setTimeout(()=>{void coreClient.request<{references:Reference[]}>('v1/discussion-references?'+new URLSearchParams({q:mention.query}),{signal:ctl.signal})
       .then(result=>{if(!ctl.signal.aborted){setCandidates(result.references);setReferenceLoading(false);}})
       .catch(e=>{if(!ctl.signal.aborted){setReferenceError(e instanceof Error?e.message:'读取本机引用失败');setReferenceLoading(false);}});},130);
     return()=>{clearTimeout(timer);ctl.abort();};
-  },[mention?.query]);
-  useEffect(()=>{if(mention)document.getElementById('wd-room-reference-option-'+candidateIndex)?.scrollIntoView({block:'nearest'});},[candidateIndex,mention?.query]);
+  },[mention?.kind,mention?.query]);
+  const partnerCandidates=local.participants.filter((partner,index,all)=>valid(partner,catalog)&&all.findIndex(other=>partnerKey(other)===partnerKey(partner))===index).filter(partner=>{
+    const query=mention?.query.toLocaleLowerCase()||'';return [partner.name,memberName(partner,catalog),partner.provider,partner.model,catalog.connections.find(c=>c.id===partner.connection_id)?.name].filter(Boolean).some(value=>String(value).toLocaleLowerCase().includes(query));
+  });
+  const candidateCount=mention?.kind==='partner'?partnerCandidates.length:candidates.length;
+  useEffect(()=>{if(mention)document.getElementById('wd-room-reference-option-'+candidateIndex)?.scrollIntoView({block:'nearest'});},[candidateIndex,mention?.kind,mention?.query]);
   function chooseReference(ref:Reference){
     const current=localValue.current;if(!mention)return;
     const existing=current.references||[],present=existing.some(row=>referenceKey(row)===referenceKey(ref));if(!present&&existing.length>=8)return;
     const text=current.text.slice(0,mention.start)+current.text.slice(mention.end),position=mention.start;
     setLocal({...current,text,references:present?existing:[...existing,ref]});dismissedMention.current={text,caret:position};setMention(null);
+    requestAnimationFrame(()=>{input.current?.focus();input.current?.setSelectionRange(position,position);});
+  }
+  function choosePartner(partner:Selection){
+    const current=localValue.current;if(!mention)return;
+    const existing=current.mentions||[],text=current.text.slice(0,mention.start)+current.text.slice(mention.end),position=mention.start;
+    setLocal({...current,text,mentions:existing.some(member=>partnerKey(member)===partnerKey(partner))?existing:[...existing,partner]});dismissedMention.current={text,caret:position};setMention(null);
+    requestAnimationFrame(()=>{input.current?.focus();input.current?.setSelectionRange(position,position);});
+  }
+  function openLookup(kind:'reference'|'partner'){
+    const current=localValue.current,start=input.current?.selectionStart??current.text.length,end=input.current?.selectionEnd??start;
+    const active=start===end?mentionAt(current.text,start):null;
+    if(active?.kind===kind){dismissedMention.current=null;setMention(active);setCandidateIndex(0);input.current?.focus();return;}
+    const prefix=start>0&&!/\s/.test(current.text[start-1])?' ':'';
+    const text=current.text.slice(0,start)+prefix+(kind==='partner'?'@':'/')+current.text.slice(end),position=start+prefix.length+1;
+    setLocal({...current,text});dismissedMention.current=null;setMention({kind,start:start+prefix.length,end:position,query:''});setCandidateIndex(0);
     requestAnimationFrame(()=>{input.current?.focus();input.current?.setSelectionRange(position,position);});
   }
   const messages:Message[]=[...(room?.display_messages||[
@@ -114,21 +136,22 @@ export function DiscussionRoom({roomId}:{roomId?:string}){
     if(newest!==lastMessage.current&&(!lastMessage.current||el.scrollHeight-el.scrollTop-el.clientHeight<180))el.scrollTop=el.scrollHeight;lastMessage.current=newest;
   },[room]);
   const waiting=!!room?.pending,blocked=busy||uncertain.length>0,recipientsValid=local.participants.length>0&&local.participants.length<=8&&local.participants.every(m=>valid(m,catalog));
+  const unresolvedPartner=mention?.kind==='partner'||mentionAt(local.text,local.text.length)?.kind==='partner';
   async function send(){
-    if(lock.current||blocked||waiting||!recipientsValid||!local.text.trim())return;
-    const text=local.text.trim(),participants=structuredClone(local.participants),references=structuredClone(local.references||[]);let created:Room|undefined,sent=false,failure='';
+    if(lock.current||blocked||waiting||!recipientsValid||!local.text.trim()||unresolvedPartner)return;
+    const text=local.text.trim(),participants=structuredClone(local.participants),references=structuredClone(local.references||[]),mentions=structuredClone(local.mentions||[]);let created:Room|undefined,sent=false,failure='';
     lock.current=true;setBusy(true);setError('');
     try{
       let target=room;
       if(!target){const response=await coreClient.command<{room:Room;id:string}>('discussion.create',{title:text.slice(0,40),participants:participants.map(wire)},crypto.randomUUID(),'discussion:new');created=target=response.receipt.room;
-        if(!target?.id)throw Error('新讨论回执缺少房间身份，请核对原操作。');storeDraft({...localValue.current,text,participants,references},target.id);}
-      await coreClient.command('discussion.message',{id:target.id,revision:target.revision,text,participants:participants.map(wire),...(references.length?{references:references.map(ref=>ref.reference||{kind:ref.kind,id:ref.id,mode:ref.mode||'related'})}:{})},crypto.randomUUID(),target.id);sent=true;
-      if(created)storeDraft({...localValue.current,text:'',participants,references:[],lastError:undefined},created.id);
-      if(alive.current){setLocal(old=>old.text.trim()===text?{...old,text:'',references:[],lastError:undefined}:old);if(!created)await refresh();}
+        if(!target?.id)throw Error('新讨论回执缺少房间身份，请核对原操作。');storeDraft({...localValue.current,text,participants,references,mentions},target.id);}
+      await coreClient.command('discussion.message',{id:target.id,revision:target.revision,text,participants:participants.map(wire),...(references.length?{references:references.map(ref=>ref.reference||{kind:ref.kind,id:ref.id,mode:ref.mode||'related'})}:{}),...(mentions.length?{mentions:mentions.map(wire)}:{})},crypto.randomUUID(),target.id);sent=true;
+      if(created)storeDraft({...localValue.current,text:'',participants,references:[],mentions:[],lastError:undefined},created.id);
+      if(alive.current){setLocal(old=>old.text.trim()===text?{...old,text:'',references:[],mentions:[],lastError:undefined}:old);if(!created)await refresh();}
     }catch(e){failure=e instanceof Error?e.message:'操作回执待核对。';if(alive.current)setError(failure);}
     finally{
       lock.current=false;
-      if(alive.current){setBusy(false);setUncertain(coreClient.uncertainCommands(roomId||'discussion:new'));if(created){if(!sent)storeDraft({...localValue.current,text,participants,references,lastError:failure},created.id);location.hash='#discussion/'+encodeURIComponent(created.id);}}
+      if(alive.current){setBusy(false);setUncertain(coreClient.uncertainCommands(roomId||'discussion:new'));if(created){if(!sent)storeDraft({...localValue.current,text,participants,references,mentions,lastError:failure},created.id);location.hash='#discussion/'+encodeURIComponent(created.id);}}
     }
   }
   async function checkReceipt(id:string){
@@ -137,7 +160,7 @@ export function DiscussionRoom({roomId}:{roomId?:string}){
       if(result.state==='RECORDED'){setError('');setLocal(old=>({...old,lastError:undefined}));}
       const created=result.state==='RECORDED'&&result.kind==='discussion.create'?result.receipt?.room:undefined;
       if(created?.id){storeDraft(localValue.current,created.id);location.hash='#discussion/'+encodeURIComponent(created.id);return;}
-      if(result.state==='RECORDED'&&roomId){const current=await coreClient.request<{room:Room}>('v1/discussion-rooms?id='+encodeURIComponent(roomId));if(alive.current){if(current.room.messages.some(m=>m.command_id===id&&m.text===localValue.current.text.trim()))setLocal(old=>({...old,text:'',references:[]}));setRoom(current.room);}}
+      if(result.state==='RECORDED'&&roomId){const current=await coreClient.request<{room:Room}>('v1/discussion-rooms?id='+encodeURIComponent(roomId));if(alive.current){if(current.room.messages.some(m=>m.command_id===id&&m.text===localValue.current.text.trim()))setLocal(old=>({...old,text:'',references:[],mentions:[]}));setRoom(current.room);}}
       if(alive.current)await refresh();
     }catch(e){if(alive.current)setError(e instanceof Error?e.message:'原回执读取失败');}
     finally{lock.current=false;if(alive.current)setBusy(false);}
@@ -150,8 +173,9 @@ export function DiscussionRoom({roomId}:{roomId?:string}){
       {messages.map(m=><article key={m.id} className="wd-room-message" data-role={m.role}>
         <header><strong>{m.role==='user'?'你':memberName(m.member,catalog)||'Workdesk'}{m.kind==='draft'?' · 草稿':m.kind==='local_draft'?' · 本窗口保留的草稿文字':''}</strong>{m.at>0&&<time>{new Date(m.at*1000).toLocaleString('zh-CN')}</time>}</header>
         {m.source?.run_id&&<TurnActivity runId={m.source.run_id} active={false} deferred/>}<SafeMarkdown text={m.text}/>
+        {!!m.mentions?.length&&<div className="wd-room-message-mentions" aria-label="本条消息点名伙伴">{m.mentions.map(partner=><span key={partnerKey(partner)}>@{memberName(partner,catalog)}</span>)}</div>}
         {!!m.references?.length&&<div className="wd-room-message-references" aria-label="本条消息引用来源">{m.references.map(ref=><div key={referenceKey(ref)} className="wd-room-source-reference">
-          {!ref.unavailable&&appLink(ref.href)?<a href={ref.href} title={referenceName(ref.kind)+(ref.revision?' · r'+ref.revision:'')}>@{ref.title}</a>:<span>@{ref.title}</span>}
+          {!ref.unavailable&&appLink(ref.href)?<a href={ref.href} title={referenceName(ref.kind)+(ref.revision?' · r'+ref.revision:'')}>/{ref.title}</a>:<span>/{ref.title}</span>}
           {ref.unavailable&&<small>{ref.availability||'来源已不可用。'}</small>}
           {!ref.unavailable&&!!ref.anchors?.some(anchor=>anchor.excerpt)&&<details><summary>引用时的片段</summary>{ref.anchors.filter(anchor=>anchor.excerpt).map((anchor,index)=><blockquote key={anchor.id+':'+index}>{anchor.excerpt}</blockquote>)}</details>}
         </div>)}</div>}
@@ -169,36 +193,42 @@ export function DiscussionRoom({roomId}:{roomId?:string}){
           {!loading&&!catalog.connections.some(c=>c.available)&&<p>暂无可用伙伴连接。<a href="#settings/accounts">配置账号与模型</a></p>}
         </details>
         {!!local.references?.length&&<div className="wd-room-reference-chips" aria-label="待发送引用">{local.references.map(ref=><span key={referenceKey(ref)} className="wd-room-reference-chip">
-          {appLink(ref.href)?<a href={ref.href} title={referenceName(ref.kind)}>@{ref.title}</a>:<span>@{ref.title}</span>}
+          {appLink(ref.href)?<a href={ref.href} title={referenceName(ref.kind)}>/{ref.title}</a>:<span>/{ref.title}</span>}
           <button type="button" aria-label={'移除引用 '+ref.title} disabled={blocked||waiting} onClick={()=>{setLocal(old=>({...old,references:old.references?.filter(row=>referenceKey(row)!==referenceKey(ref))}));requestAnimationFrame(()=>input.current?.focus());}}>×</button>
         </span>)}</div>}
-        <div className="wd-room-input-wrap"><label className="wd-room-input-label"><span className="sr-only">消息</span><Textarea ref={input} id="wd-room-message" aria-label="消息" aria-autocomplete="list" aria-haspopup="listbox" aria-controls={mention?'wd-room-reference-list':undefined} aria-activedescendant={mention&&candidates.length?'wd-room-reference-option-'+candidateIndex:undefined}
-          value={local.text} maxLength={16000} disabled={blocked||waiting} placeholder="和伙伴聊聊，输入 @ 引用任务或聊天…"
+        {!!local.mentions?.length&&<div className="wd-room-reference-chips wd-room-mention-chips" aria-label="待发送点名">{local.mentions.map(partner=><span key={partnerKey(partner)} className="wd-room-reference-chip">
+          <span>@{memberName(partner,catalog)}</span><button type="button" aria-label={'移除点名 '+memberName(partner,catalog)} disabled={blocked||waiting} onClick={()=>{setLocal(old=>({...old,mentions:old.mentions?.filter(member=>partnerKey(member)!==partnerKey(partner))}));requestAnimationFrame(()=>input.current?.focus());}}>×</button>
+        </span>)}</div>}
+        <div className="wd-room-input-wrap"><label className="wd-room-input-label"><span className="sr-only">消息</span><Textarea ref={input} id="wd-room-message" aria-label="消息" aria-autocomplete="list" aria-haspopup="listbox" aria-controls={mention?'wd-room-reference-list':undefined} aria-activedescendant={mention&&candidateCount?'wd-room-reference-option-'+candidateIndex:undefined}
+          value={local.text} maxLength={16000} disabled={blocked||waiting} placeholder="和伙伴聊聊，/ 引用任务或聊天，@ 点名伙伴…"
           onChange={e=>{dismissedMention.current=null;setLocal({...local,text:e.target.value});setMention(mentionAt(e.target.value,e.target.selectionStart));}}
           onSelect={e=>{const field=e.currentTarget;if(field.selectionStart!==field.selectionEnd)return;if(dismissedMention.current?.text===field.value&&dismissedMention.current.caret===field.selectionStart)return;dismissedMention.current=null;setMention(mentionAt(field.value,field.selectionStart));}}
           onBlur={()=>setMention(null)}
           onKeyDown={e=>{
             if(e.nativeEvent.isComposing)return;
             if(mention){
-              if((e.key==='ArrowDown'||e.key==='ArrowUp')&&candidates.length){e.preventDefault();setCandidateIndex(index=>(index+(e.key==='ArrowDown'?1:-1)+candidates.length)%candidates.length);return;}
-              if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();if(candidates[candidateIndex])chooseReference(candidates[candidateIndex]);else setMention(null);return;}
+              if((e.key==='ArrowDown'||e.key==='ArrowUp')&&candidateCount){e.preventDefault();setCandidateIndex(index=>(index+(e.key==='ArrowDown'?1:-1)+candidateCount)%candidateCount);return;}
+              if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();if(mention.kind==='partner'){if(partnerCandidates[candidateIndex])choosePartner(partnerCandidates[candidateIndex]);}else if(candidates[candidateIndex])chooseReference(candidates[candidateIndex]);return;}
               if(e.key==='Escape'){e.preventDefault();dismissedMention.current={text:localValue.current.text,caret:e.currentTarget.selectionStart};setMention(null);return;}
               if(e.key==='Tab')setMention(null);
             }
             if(e.key==='Enter'&&!e.shiftKey){e.preventDefault();if(!e.repeat)void send();}
           }}/></label>
-          {mention&&<div className="wd-room-reference-picker"><div className="wd-room-reference-picker-heading">引用任务或聊天 <small>↑↓ 选择 · Enter 引用 · Esc 关闭</small></div>
-            {referenceLoading&&<p role="status">正在查找本机来源…</p>}{referenceError&&<p role="status">{referenceError}</p>}
-            {!referenceLoading&&!referenceError&&!candidates.length&&<p role="status">没有匹配的本机任务或聊天。</p>}
-            <div id="wd-room-reference-list" role="listbox" aria-label="引用任务或聊天">{candidates.map((ref,index)=>{
+          {mention&&<div className="wd-room-reference-picker"><div className="wd-room-reference-picker-heading">{mention.kind==='partner'?'点名房间伙伴':'引用任务或聊天'} <small>↑↓ 选择 · Enter {mention.kind==='partner'?'点名':'引用'} · Esc 关闭</small></div>
+            {mention.kind==='reference'&&referenceLoading&&<p role="status">正在查找本机来源…</p>}{mention.kind==='reference'&&referenceError&&<p role="status">{referenceError}</p>}
+            {mention.kind==='reference'&&!referenceLoading&&!referenceError&&!candidates.length&&<p role="status">没有匹配的本机任务或聊天。</p>}
+            {mention.kind==='partner'&&!partnerCandidates.length&&<p role="status">没有匹配的已选伙伴。</p>}
+            <div id="wd-room-reference-list" role="listbox" aria-label={mention.kind==='partner'?'点名房间伙伴':'引用任务或聊天'}>{mention.kind==='partner'?partnerCandidates.map((partner,index)=><button id={'wd-room-reference-option-'+index} key={partnerKey(partner)} type="button" role="option" tabIndex={-1} aria-selected={index===candidateIndex} onMouseDown={e=>e.preventDefault()} onMouseEnter={()=>setCandidateIndex(index)} onClick={()=>choosePartner(partner)}>
+              <span>{memberName(partner,catalog)}</span><small>{catalog.connections.find(connection=>connection.id===partner.connection_id)?.choice_label||catalog.connections.find(connection=>connection.id===partner.connection_id)?.name}{partner.effort!=='default'?' · '+partner.effort:''}{local.mentions?.some(member=>partnerKey(member)===partnerKey(partner))?' · 已点名':''}</small>
+            </button>):candidates.map((ref,index)=>{
               const limit=(local.references?.length||0)>=8&&!local.references?.some(row=>referenceKey(row)===referenceKey(ref));
               return <button id={'wd-room-reference-option-'+index} key={referenceKey(ref)} type="button" role="option" tabIndex={-1} aria-selected={index===candidateIndex} aria-disabled={limit} onMouseDown={e=>e.preventDefault()} onMouseEnter={()=>setCandidateIndex(index)} onClick={()=>{if(!limit)chooseReference(ref);}}>
                 <span>{ref.title}</span><small>{referenceName(ref.kind)}{ref.state?' · '+referenceState(ref.state):''}</small>
               </button>;
-            })}</div>{(local.references?.length||0)>=8&&<p role="status">每条消息最多引用 8 项。</p>}
+            })}</div>{mention.kind==='reference'&&(local.references?.length||0)>=8&&<p role="status">每条消息最多引用 8 项。</p>}
           </div>}
         </div>
-        <div className="wd-room-send"><Button disabled={blocked||waiting||!recipientsValid||!local.text.trim()}>发送</Button></div>
+        <div className="wd-room-send"><div className="wd-room-input-actions"><button type="button" aria-label="引用任务或聊天" title="引用任务或聊天 /" disabled={blocked||waiting} onMouseDown={e=>e.preventDefault()} onClick={()=>openLookup('reference')}>/</button><button type="button" aria-label="点名房间伙伴" title="点名房间伙伴 @" disabled={blocked||waiting} onMouseDown={e=>e.preventDefault()} onClick={()=>openLookup('partner')}>@</button></div><Button disabled={blocked||waiting||!recipientsValid||!local.text.trim()||unresolvedPartner}>发送</Button></div>
       </form>
     </footer>
   </div></section>;

@@ -61,6 +61,8 @@ def chat_history(row,current_id,budget=28000):
         value={k:deepcopy(original[k]) for k in ('id','revision','role','at','source','command_id') if k in original}
         if original.get('member'):
             value['member']={k:original['member'][k] for k in ('name','provider','model') if k in original['member']}
+        if original.get('mentions'):
+            value['mentions']=[{k:m[k] for k in ('name','provider','model') if k in m} for m in original['mentions']]
         value['text'],cut=(original['text'],None) if full else excerpt(original['text'],terms)
         if cut:
             value['excerpt']=cut
@@ -131,9 +133,12 @@ class DiscussionRooms:
                     return
                 texts=[m['text'] for m in row['messages'] if m['id'] in pending.get('message_ids',[])]
                 topic='\n'.join(texts)
+                selected=[request['member'] for request in row['queue']]
             else:
                 topic=payload.get('text','')
-            selected=payload.get('participants',row['participants'])
+                selected=payload.get('mentions',payload.get('participants',row['participants']))
+            if not isinstance(selected,list):
+                return
             providers={p.get('provider','') for p in selected if isinstance(p,dict)}
             if not all(providers):
                 providers={p['provider'] for p in row['participants']}
@@ -281,7 +286,7 @@ class DiscussionRooms:
                     continue
                 for provider,aliases in ALIASES.items():
                     positions=[m.start() for alias in aliases for m in re.finditer(
-                        r'(?:让|请|邀请|换(?:成|为)?|交给|找|叫|@)\s*'+re.escape(alias)+
+                        r'(?:让|请|邀请|换(?:成|为)?|交给|找|叫)\s*'+re.escape(alias)+
                         r'(?!\s*(?:API|接口))|'+re.escape(alias)+r'(?!\s*(?:API|接口))'
                         r'[^。；;!?！？\n]{0,24}(?:接话|接着|来说|聊聊|回答)',clause,re.I)]
                     if positions and provider not in request_text:
@@ -319,14 +324,48 @@ class DiscussionRooms:
             resolved.append(choice(self.member(db,value)))
         return resolved
 
+    def typed_mentions(self,text,participants):
+        providers=[]
+        for sentence in _sentences(text):
+            clauses=[part[3] for part in sentence]
+            if any(re.search(r'假如|假设|如果|例如|比如|要是|下次|以后|明天|稍后|\b(?:if|unless|suppose|later|tomorrow)\b',c,re.I) for c in clauses):
+                continue
+            for clause in clauses:
+                if re.search(r'不要|不用|不必|别|不希望|不想|\b(?:do not|never)\b',clause,re.I):
+                    continue
+                matches=[]
+                for provider,aliases in ALIASES.items():
+                    for alias in aliases:
+                        token=r'(?<![A-Za-z0-9_./%:@+\-])@'+re.escape(alias)
+                        if alias.isascii():
+                            token+=r'(?![A-Za-z0-9_./%:@+\-])'
+                        matches.extend((m.start(),provider) for m in re.finditer(token,clause,re.I))
+                providers.extend(p for _,p in sorted(matches))
+        result=[]
+        for provider in dict.fromkeys(providers):
+            members=[m for m in participants if m['provider']==provider]
+            if len(members)!=1:
+                raise ValueError(f'请在 @ 列表中选择 {provider} 对应的接话伙伴。')
+            result.extend(members)
+        return result
+
     def message(self,db,p):
-        fields=('text',*(('participants',) if 'participants' in p else ()),*(('references',) if 'references' in p else ()))
+        fields=('text',*(field for field in ('participants','references','mentions') if field in p))
         row=self.checked(db,p,fields)
         self.ready(db,row)
         text=bounded_text(p['text'],'讨论消息',16000)
-        selected=self.members(db,p.get('participants',row['participants']))
-        selected=self.recipients(db,text,selected)
+        participants=self.members(db,p.get('participants',row['participants']))
+        if 'mentions' in p:
+            mentions=self.members(db,p['mentions'])
+            eligible={digest(m['reference']) for m in participants}
+            if any(digest(m['reference']) not in eligible for m in mentions):
+                raise ValueError('点名的伙伴已变更，请在 @ 列表中重新选择。')
+        else:
+            mentions=self.typed_mentions(text,participants)
+        selected=mentions or self.recipients(db,text,participants)
         msg={'id':uid(),'revision':1,'role':'user','text':text,'at':time.time(),'command_id':self.s.command_identity}
+        if mentions:
+            msg['mentions']=mentions
         from .discussion_references import resolve
         msg['references']=resolve(self.s,db,row,msg,text,p.get('references'))
         row['messages'].append(msg)
