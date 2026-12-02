@@ -98,6 +98,8 @@ class Connection:
     def _execute(self, sql, parameters=()):
         if self._closed:
             raise sqlite3.ProgrammingError('核心事务已经结束。')
+        if isinstance(parameters, dict):
+            raise sqlite3.ProgrammingError('核心数据库桥接仅支持位置参数；请使用 ? 占位符和参数序列。')
         result = call('db.execute', {'session': self.session, 'sql': sql, 'args': list(parameters)})
         self.total_changes = result.get('total_changes', self.total_changes + max(0, result.get('rowcount', 0)))
         self.in_transaction = result.get('in_transaction', self.in_transaction)

@@ -10,6 +10,8 @@
   .wd-token-metric span,.wd-token-detail,.wd-token-page { color:var(--wk-muted);font-size:13px; }
   .wd-token-metric strong { font-size:clamp(15px,2vw,21px);line-height:1.4;overflow-wrap:anywhere;font-variant-numeric:tabular-nums; }
   .wd-token-section { display:grid;gap:13px;min-width:0;padding:14px 16px; }
+  .wd-token-section > details { min-width:0;max-width:100%; }
+  .wd-token-section summary { white-space:normal;overflow-wrap:anywhere; }
   .wd-token-scroll { min-width:0;max-width:100%;overflow-x:auto;padding:3px 2px; }
   .wd-token-plot { min-width:0; }
   .wd-token-axis-unit { margin:0 0 4px;color:var(--wk-muted);font-size:12px; }

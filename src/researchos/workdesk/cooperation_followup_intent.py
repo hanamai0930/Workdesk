@@ -151,6 +151,8 @@ def _number(token):
 
 
 def _mentions_settings(clause):
+    # A reference to an earlier delivery is not an additive dispatch grant.
+    clause = re.sub(r'(?:上|前|这|本|下|第\s*)\s*(?:[零〇一二两三四五六七八九十百千0-9]+)?\s*轮(?:次)?', '', clause)
     return _CONTROL.search(clause) or _CONTROL_WITH_QUANTITY.search(clause)
 
 

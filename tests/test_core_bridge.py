@@ -122,6 +122,12 @@ class BridgeTests(unittest.TestCase):
             self.assertIsNone(db.row_factory)
         self.assertFalse(db.in_transaction)
 
+    def test_named_parameters_are_rejected_before_sending_dictionary_keys(self):
+        with self.store.read() as db:
+            with self.assertRaisesRegex(sqlite3.ProgrammingError, '位置参数'):
+                db.execute('SELECT :identity', {'identity': 'exact-id'})
+            self.assertEqual(db.execute('SELECT ?', ('exact-id',)).fetchone()[0], 'exact-id')
+
     def test_legacy_receipt_route_uses_proxy_without_http_listener(self):
         from researchos.workdesk.bridge.__main__ import Legacy
         legacy = Legacy()

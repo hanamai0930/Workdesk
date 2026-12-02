@@ -943,6 +943,33 @@
   const discussionRole=data=>({leader:'负责人',host_experts:'主持人'})[data.mode]||'Workdesk';
   const cooperationUser=prefs=>prefs.userNickname||'你';
   const cooperationAI=(...names)=>[...new Set(names.filter(Boolean))].join(' · ');
+  const cooperationPhases={...cooperationStageNames,discussion:'讨论',preparation:'方案准备',coordinate:'协调'};
+  const cooperationTurnStates={RUNNING:'执行中',RESERVED:'等待执行',SEND_INTENT:'正在派发',WAITING_APPROVAL:'等待审批',
+    WAITING_INPUT:'等待输入',STOP_REQUESTED:'正在停止',COMPLETED:'已完成',FAILED:'失败',FAILED_NO_SEND:'未派发',
+    INTERRUPTED:'已中断',STOPPED_RUNTIME:'已停止',CANCELLED:'已取消',SEND_UNKNOWN:'派发待核对',STOP_UNKNOWN:'停止待核对',ORPHANED_UNKNOWN:'状态待核对'};
+  function cooperationDuration(seconds){
+    const value=Math.max(0,Math.floor(Number(seconds)||0)),hours=Math.floor(value/3600),minutes=Math.floor(value%3600/60);
+    return [hours?hours+' 小时':'',minutes?minutes+' 分':'',value%60+' 秒'].filter(Boolean).join(' ');
+  }
+  function cooperationTurnMeta(turn){
+    if(!turn)return '';
+    const label=[turn.round?'第 '+turn.round+' 轮':'',cooperationPhases[turn.stage]||turn.stage,
+      cooperationTurnStates[turn.state]||turn.state,turn.retry?'重试':''].filter(Boolean).join(' · ');
+    const elapsed=turn.ended_at!=null?turn.elapsed_seconds:Date.now()/1000-turn.started_at;
+    return `<p class="wi-turn-meta">${h(label)}${!turn.active&&turn.ended_at==null?' · 耗时未记录':turn.started_at?` · <span data-cooperation-turn-clock="${h(turn.id)}"
+      data-started="${h(turn.started_at)}" ${turn.ended_at!=null?`data-elapsed="${h(turn.elapsed_seconds)}"`:''}>${turn.ended_at!=null?'运行耗时':'已运行'} ${h(cooperationDuration(elapsed))}</span>`:''}</p>
+      ${turn.run_id?`<div data-cooperation-turn-activity="${h(turn.run_id)}" data-turn-active="${!!turn.active}"></div>`:''}`;
+  }
+  function updateCooperationClocks(view,page){
+    clearTimeout(view.clockTimer);
+    let ticking=false;
+    for(const clock of page.querySelectorAll('[data-cooperation-turn-clock]')){
+      const fixed=clock.hasAttribute('data-elapsed');
+      clock.textContent=(fixed?'运行耗时':'已运行')+' '+cooperationDuration(fixed?clock.dataset.elapsed:Date.now()/1000-Number(clock.dataset.started));
+      ticking ||= !fixed;
+    }
+    if(ticking&&activeCooperation(view))view.clockTimer=setTimeout(()=>updateCooperationClocks(view,page),1000);
+  }
   function readableReply(text,label){
     const value=String(text||'').trim();
     if(value.length<=240)return markdown(value);
@@ -972,6 +999,7 @@
       <h2>${h(speaker)} · ${round}交付说明</h2>
       <div class="wi-chat-bubble">
         <p><strong>${round?`已保存${round}交付。`:'本次合作的成果已就绪。'}${rows.length?`为你保存了 ${rows.length} 份最终文件。`:''}</strong></p>
+        ${handoff.elapsed_seconds!=null?`<p class="wi-turn-meta">全程耗时 ${h(cooperationDuration(handoff.elapsed_seconds))} · 含等待与重试</p>`:''}
         ${summaries.map(unit=>`<div class="markdown wi-handoff-summary">${summaries.length>1?`<h3>${h(unit.title)}</h3>`:''}${readableReply(unit.summary,'完整交付说明')}</div>`).join('')}
         ${rows.length?`<h3>交付文件${handoff.project_name?` <small>· ${h(handoff.project_name)} 项目</small>`:''}</h3>
           <ul class="wi-handoff-files">${rows.map(({unit,name})=>`<li>
@@ -985,7 +1013,8 @@
     const messages=(data.messages||[]).filter(message=>['user','host'].includes(message.role)).map((message,index)=>{
       const user=message.role==='user';
       return `<article class="wi-chat-message" data-chat-role="${user?'user':'host'}" data-cooperation-message-key="discussion:${h(message.id||index)}" data-reading-reply="${!user&&!!message.text?.trim()}">
-        <h2>${h(user?cooperationUser(prefs):cooperationAI(discussionRole(data),message.member,message.model))}</h2>
+        <h2>${user?h(cooperationUser(prefs)):h(cooperationAI(discussionRole(data),message.member||message.activity?.member,message.activity?.provider))+` · <span data-cooperation-model>${h(message.activity?.model||message.model||'')}</span>`}</h2>
+        ${user?'':cooperationTurnMeta(message.activity)}
         <div class="wi-chat-bubble ${user?'':'markdown'}">
           ${user?`<p>${h(message.text)}</p>`:readableReply(message.text,'查看完整发言')}</div></article>`;
     }).join('');
@@ -994,11 +1023,13 @@
       if(!timeline.has(round))timeline.set(round,[]);
       timeline.get(round).push(body);
     }
-    for(const stage of (data.stages||[]).filter(stage=>Object.hasOwn(cooperationStageNames,stage.stage))){
+    for(const stage of (data.turns||data.stages||[]).filter(stage=>!stage.represented_by_message)){
       const member=stage.member||stage.model||stage.provider||'合作成员';
-      append(stage.round,`<article class="wi-chat-message" data-chat-role="member" data-cooperation-stage="${h(stage.id)}" data-cooperation-message-key="stage:${h(stage.id)}" data-reading-reply="true">
-        <h2>${h(cooperationAI(member,stage.model))}</h2>
-        <div class="wi-chat-bubble markdown">${readableReply(stage.text||'这一阶段已完成。','查看完整发言')}</div></article>`);
+      const body=stage.text||stage.error||cooperationTurnStates[stage.state]||'这一阶段已完成。';
+      append(stage.round||0,`<article class="wi-chat-message" data-chat-role="member" data-cooperation-stage="${h(stage.id)}" data-cooperation-message-key="stage:${h(stage.id)}" data-reading-reply="${!!stage.text}">
+        <h2>${h(cooperationAI(member,stage.provider))} · <span data-cooperation-model>${h(stage.model)}</span></h2>
+        ${cooperationTurnMeta(stage)}
+        <div class="wi-chat-bubble markdown">${readableReply(body,'查看完整发言')}</div></article>`);
     }
     for(const handoff of cooperationDeliveries(data))
       append(handoff.after_round??data.rounds,cooperationHandoff(data,handoff));
@@ -1148,6 +1179,35 @@
     </section>`;
     host.dataset.signature=signature;
   }
+  const followupValue=(object,path)=>path.split('.').reduce((value,key)=>value?.[key],object);
+  function followupSelection(view,path,label){
+    const selected=followupValue(view.assignmentDraft,path),connections=view.proposal.connections||[];
+    const connection=connections.find(row=>row.id===selected?.connection_id&&String(row.revision)===String(selected?.connection_revision));
+    const models=connection?.turn_models||[],model=models.find(row=>row.id===selected?.model);
+    const efforts=model?.efforts||[];
+    const options=(rows,value)=>rows.map(([key,name])=>`<option value="${h(key)}" ${key===value?'selected':''}>${h(name)}</option>`).join('');
+    const key=connection?connection.id+'@'+connection.revision:'';
+    return `<div class="wi-followup-selection" data-followup-selection="${h(path)}"><strong>${h(label)}</strong>
+      <label>连接<select data-followup-field="connection" required aria-label="${h(label)}连接">
+        ${options([['','选择连接'],...connections.map(c=>[c.id+'@'+c.revision,c.choice_label||c.name||c.provider])],key)}</select></label>
+      <label>型号<select data-followup-field="model" required aria-label="${h(label)}型号">
+        ${options([['','选择型号'],...models.map(m=>[m.id,m.name||m.id])],model?.id||'')}</select></label>
+      <label>思考强度<select data-followup-field="effort" aria-label="${h(label)}思考强度">
+        ${options(efforts.length?efforts.map(e=>[typeof e==='string'?e:e.id,typeof e==='string'?e:e.name||e.id]):[['default','默认']],selected?.effort||model?.default_effort||'default')}</select></label>
+      ${selected?.name?`<span class="wi-followup-warning">${h(selected.name)}</span>`:''}
+      ${(view.proposal.assignment_warnings||[]).filter(w=>w.path===path).map(w=>
+        `<p class="wi-followup-warning">${h(!followupValue(view.proposal.assignments,path)&&model?'已补选连接与型号。':w.message)}</p>`).join('')}</div>`;
+  }
+  function followupAssignments(view){
+    const draft=view.assignmentDraft;
+    if(!draft)return '';
+    const fixed=view.proposal.mode==='fixed';
+    return `<div class="wi-followup-assignments">${fixed?'<p class="wi-followup-warning">负责人随新增首轮的 P · 计划成员调整。</p>':
+      followupSelection(view,'coordinator',view.proposal.mode==='host_experts'?'主持人':'负责人')}
+      ${draft.round_configs.map((round,index)=>`<fieldset><legend>第 ${h(round.round)} 轮</legend>
+        ${Object.entries(cooperationStageNames).map(([stage,label])=>followupSelection(view,`round_configs.${index}.stages.${stage}`,`第 ${round.round} 轮 ${label}`)).join('')}
+      </fieldset>`).join('')}</div>`;
+  }
   function paintCooperationProposal(view,host){
     const proposal=view.proposal;
     if(!proposal){
@@ -1172,6 +1232,7 @@
         <h2 id="wi-followup-heading" tabindex="-1">${continuing?'确认续作安排':'确认派发设置'}</h2>
         ${continuing&&proposal.feedback?`<p class="wi-chat-followup-goal">${h(proposal.feedback)}</p>`:''}
         <dl>${rows.map(([label,value])=>`<div><dt>${label}</dt><dd>${value}</dd></div>`).join('')}</dl>
+        <div data-followup-assignments>${followupAssignments(view)}</div>
         ${proposal.renew_hours?`<p class="wi-chat-intervention-help">原派发已到期，本次安排预留 ${h(proposal.renew_hours)} 小时。</p>`:''}
         ${proposal.queue?'<p class="wi-chat-intervention-help">已安排的轮次完成后，再开始这次续作。</p>':''}
         ${(proposal.requires_full_confirmation??(continuing&&data.access==='full'))?`<label class="wi-chat-full-access"><input name="confirm_full" type="checkbox" required>
@@ -1184,7 +1245,12 @@
     }
     const edited=cooperationDraft(view).note.trim()!==view.proposalText||data.revision!==proposal.revision;
     host.querySelector('[data-followup-stale]').hidden=!edited;
-    host.querySelector('[type=submit]').disabled=view.submitting||edited;
+    const selections=view.assignmentDraft?[
+      ...(proposal.mode==='fixed'?[]:[view.assignmentDraft.coordinator]),
+      ...view.assignmentDraft.round_configs.flatMap(round=>Object.values(round.stages))]:[];
+    const missing=selections.some(selection=>!selection?.connection_id||!selection?.model||
+      !(proposal.connections||[]).some(c=>c.id===selection.connection_id&&String(c.revision)===String(selection.connection_revision)&&c.turn_models?.some(m=>m.id===selection.model)));
+    host.querySelector('[type=submit]').disabled=view.submitting||edited||missing;
     host.querySelector('[data-cooperation-followup-cancel]').disabled=view.submitting;
   }
   function cooperationReadingAnchor(viewport){
@@ -1259,6 +1325,8 @@
   function stopCooperationReading(view){
     view?.reading?.observer?.disconnect();
     if(view?.reading?.frame!=null)cancelAnimationFrame(view.reading.frame);
+    clearTimeout(view?.clockTimer);
+    $('#main')?.querySelectorAll('[data-cooperation-turn-activity]').forEach(window.WorkdeskReact.release);
   }
   function updateCooperationReading(view,page,anchor){
     const reading=view.reading,viewport=page.querySelector('.wi-chat-scroll');
@@ -1343,17 +1411,31 @@
     const readingAnchor=nearEnd?null:view.reading.relayout&&view.reading.anchor?view.reading.anchor:cooperationReadingAnchor(viewport);
     const prefs=window.WorkdeskSettingsPreferences?.get()||{};
     const signature=JSON.stringify([data.messages,data.discussion_model,data.state==='DISCUSSING'?null:data.brief,
-      data.stages,data.mode,data.resume_notes,data.handoff,data.handoff_history,prefs.userNickname,prefs.assistantNickname]);
+      data.stages,data.turns,data.mode,data.resume_notes,data.handoff,data.handoff_history,prefs.userNickname,prefs.assistantNickname]);
     if(signature!==view.transcript){
       const transcript=page.querySelector('[data-cooperation-transcript]');
       const detailsKey=node=>node.closest('[data-cooperation-message-key]').dataset.cooperationMessageKey+':'+
         Array.from(node.closest('[data-cooperation-message-key]').querySelectorAll('.wi-message-more')).indexOf(node);
       const expanded=new Set(Array.from(transcript.querySelectorAll('.wi-message-more[open]'),detailsKey));
+      const activities=new Map(Array.from(transcript.querySelectorAll('[data-cooperation-turn-activity]'),host=>[host.dataset.cooperationTurnActivity,host]));
       if(!view.reading.follow)view.reading.relayout=true;
       transcript.innerHTML=cooperationTranscript(data,prefs);
       for(const node of transcript.querySelectorAll('.wi-message-more'))node.open=expanded.has(detailsKey(node));
+      for(let host of transcript.querySelectorAll('[data-cooperation-turn-activity]')){
+        const runId=host.dataset.cooperationTurnActivity,active=host.dataset.turnActive==='true',previous=activities.get(runId);
+        if(previous){host.replaceWith(previous);host=previous;activities.delete(runId);}
+        if(!host.cooperationModelCallback)host.cooperationModelCallback=name=>{
+          host.cooperationReportedModel=name;
+          const label=host.closest('[data-cooperation-message-key]')?.querySelector('[data-cooperation-model]');
+          if(label)label.textContent=name;
+        };
+        if(host.cooperationReportedModel)host.cooperationModelCallback(host.cooperationReportedModel);
+        window.WorkdeskReact.turnActivity(host,{runId,active,deferred:!active,onModel:host.cooperationModelCallback});
+      }
+      for(const host of activities.values())window.WorkdeskReact.release(host);
       view.transcript=signature;
     }
+    updateCooperationClocks(view,page);
     const discussing=data.state==='DISCUSSING';
     const draft=cooperationDraft(view);
     const brief=page.querySelector('[data-cooperation-brief]');
@@ -1385,9 +1467,11 @@
       COMPLETED:data.handoff?'':'本次合作已完成。',
       PAUSED:data.capability_wait?'':'工作已暂停。'
     }[data.state]))||'';
-    if(status.textContent!==label)status.textContent=label;
-    status.hidden=!label;
-    systemName.hidden=!label&&!error;
+    const refreshed=view.staleNoticeRevision!=null&&view.staleNoticeRevision===data.revision;
+    const statusText=[label,refreshed?'已刷新合作进度。刚才的操作因版本过期未执行。':''].filter(Boolean).join(' ');
+    if(status.textContent!==statusText)status.textContent=statusText;
+    status.hidden=!statusText;
+    systemName.hidden=!statusText&&!error;
     const discussionRun=page.querySelector('[data-cooperation-discussion-run]');
     const discussionTask=discussing?(data.pending||data.problem?data.discussion_task_id:null):
       data.attention_task_id||data.recovery?.task_id;
@@ -1415,6 +1499,14 @@
         if(!activeCooperation(view)||request!==view.request)return;
         if(data.id!==view.id)throw Error('合作聊天与当前任务不匹配。');
         view.data=data;
+        const stale=view.staleRejection;
+        if(stale&&Number.isInteger(data.revision)&&data.revision>stale.revision){
+          if(view[stale.field]===stale.message){
+            view[stale.field]='';
+            view.staleNoticeRevision=data.revision;
+          }
+          view.staleRejection=null;
+        }
         if(view.error&&view.refreshError)view.error='';
         view.refreshError=false;
       }catch(error){
@@ -1610,6 +1702,30 @@
       draft.brief.edited=true;
     }
   });
+  document.addEventListener('change',event=>{
+    const view=cooperationView,input=event.target,row=input.closest('[data-followup-selection]');
+    if(!activeCooperation(view)||view.submitting||!row||!view.assignmentDraft)return;
+    const path=row.dataset.followupSelection,keys=path.split('.'),field=keys.pop();
+    const parent=keys.reduce((value,key)=>value[key],view.assignmentDraft),old=parent[field];
+    let selected=old?{...old}:null;
+    if(input.dataset.followupField==='connection'){
+      const connection=(view.proposal.connections||[]).find(c=>c.id+'@'+c.revision===input.value);
+      selected=connection?{provider:connection.provider,connection_id:connection.id,connection_revision:String(connection.revision),
+        model:connection.turn_models.length===1?connection.turn_models[0].id:'',effort:connection.turn_models.length===1?connection.turn_models[0].default_effort||'default':'default',
+        tier:connection.tier||old?.tier||'standard'}:null;
+    }else if(selected&&input.dataset.followupField==='model'){
+      const connection=view.proposal.connections.find(c=>c.id===selected.connection_id),model=connection?.turn_models.find(m=>m.id===input.value);
+      selected={...selected,model:input.value,effort:model?.default_effort||'default'};delete selected.reference;delete selected.name;
+    }else if(selected&&input.dataset.followupField==='effort'){
+      selected.effort=input.value;delete selected.reference;delete selected.name;
+    }
+    parent[field]=selected;
+    if(view.proposal.mode==='fixed')view.assignmentDraft.coordinator=structuredClone(view.assignmentDraft.round_configs[0].stages.plan);
+    const container=$('#main [data-followup-assignments]');container.innerHTML=followupAssignments(view);
+    const updated=Array.from(container.querySelectorAll('[data-followup-selection]')).find(node=>node.dataset.followupSelection===path);
+    updated?.querySelector(`[data-followup-field="${input.dataset.followupField}"]`)?.focus({preventScroll:true});
+    paintCooperationProposal(view,$('#main [data-cooperation-proposal]'));
+  });
   document.addEventListener('click',event=>{
     const view=cooperationView,button=event.target.closest('[data-cooperation-followup-cancel]');
     if(!activeCooperation(view)||!button||view.submitting||!$('#main').contains(button))return;
@@ -1638,7 +1754,8 @@
       if(!proposal||proposal.revision!==data.revision||draft.note.trim()!==view.proposalText||
         ((proposal.requires_full_confirmation??(proposal.kind==='continue'&&data.access==='full'))&&!values.has('confirm_full')))return;
       command='work-item.cooperation-followup-confirm';
-      payload={...scope,proposal_id:proposal.id,confirm_full:values.has('confirm_full')};
+      payload={...scope,proposal_id:proposal.id,confirm_full:values.has('confirm_full'),
+        ...(view.assignmentDraft?{assignments:structuredClone(view.assignmentDraft)}:{})};
     }else if(kind==='discussion-restore'){
       if(!data.discussion_recovery?.id||data.pending)return;
       command='work-item.cooperation-discussion-restore';payload={...scope,receipt_id:data.discussion_recovery.id};
@@ -1663,6 +1780,7 @@
       command='work-item.cooperation-intervene';payload={...scope,action,note};
     }
     view.submitting=true;view.error='';view.actionError='';view.refreshError=false;
+    view.staleRejection=null;view.staleNoticeRevision=null;
     clearTimeout(view.timer);view.request++;
     paintCooperation(view);
     try{
@@ -1674,6 +1792,7 @@
           proposal.revision!==scope.revision||!['continue','budget'].includes(proposal.kind))
           throw Error('未能读取本次调整的预览。');
         view.proposal=proposal;
+        view.assignmentDraft=proposal.assignments?structuredClone(proposal.assignments):null;
         view.proposalText=note;
       }else if(kind==='followup-confirm'){
         if(draft.note.trim()===view.proposalText){
@@ -1691,8 +1810,11 @@
       }
       if(kind==='confirm')draft.brief=null;
     }catch(error){
-      if(kind==='intervene'||kind==='resume'||kind==='followup'||kind==='followup-confirm')view.actionError=error.message;
-      else view.error=error.message;
+      const field=['intervene','resume','followup','followup-confirm'].includes(kind)?'actionError':'error';
+      view[field]=error.message;
+      const rejection=error.cause;
+      if(rejection?.status===409&&rejection.unknown===false&&rejection.message==='聊天已更新，请重新核对后操作。')
+        view.staleRejection={field,revision:scope.revision,message:error.message};
     }
     finally{view.submitting=false;}
     if(activeCooperation(view)){

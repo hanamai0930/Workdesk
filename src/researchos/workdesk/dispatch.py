@@ -3,7 +3,7 @@ from pathlib import Path
 import time
 
 from .store import ACTIVE, UNKNOWN
-from .execution_constraints import blockers,snapshot
+from .execution_constraints import snapshot
 from .desktop_preferences import default_work_directory
 
 
@@ -39,13 +39,23 @@ class Dispatch:
             observed=self.s.store.attempt_row(last) if last else None
             reasons=[]
             if observed:
-                if unit_run:
-                    from .cooperation_stage_member import stage_blockers
-                    reasons=stage_blockers(self.s,db,item['id'],task,observed)
-                else:
-                    reasons=blockers(self.s,db,task,observed)
+                # Preparation and stage dispatch must agree about the same
+                # verified, locally exited subscription rejection. This helper
+                # only relaxes REMOTE_UNKNOWN for an exact cooperative stage.
+                from .cooperation_stage_member import stage_blockers
+                reasons=stage_blockers(self.s,db,item['id'],task,observed)
             if task['state'] in ACTIVE|UNKNOWN or reasons:
-                raise ValueError('关联执行仍活动、状态未知、原生控制在途或退出证据不足，请先在运行与控制中核对。')
+                unit=(task['spec'].get('cooperative') or {}).get('unit_key','')
+                scope=f"{unit} · {task['spec']['provider']}" if unit else task['id']
+                if unit.startswith('pdca_') and len(unit.split('_'))==3:
+                    from .work_pdca import LABELS
+                    _,stage,number=unit.split('_')
+                    scope=f"第 {number} 轮 · {LABELS.get(stage,stage)} · {task['spec']['provider']}"
+                descriptions={'REMOTE_UNKNOWN':'远端状态未知','EXIT_UNPROVED':'缺少本地退出证据',
+                    'CURRENT_TURN':'回合仍活动或状态未知','LOCAL_WORKER':'本地执行仍活动',
+                    'REQUEST_UNKNOWN':'调用结果未知','NATIVE_OPERATION':'原生控制在途','NATIVE_REPLY':'原生回复在途'}
+                detail='、'.join(descriptions.get(r,r) for r in reasons) or task['state']
+                raise ValueError(f'关联执行仍活动、状态未知、原生控制在途或退出证据不足：{scope}（{detail}），请先在运行与控制中核对。')
         # Native controls may outlive a turn; their queued replies also block a handoff.
         for r in db.execute("SELECT record_id FROM work_item_records WHERE item_id=? AND kind='task'",(item['id'],)):
             if any(op['state'] in {'QUEUED','SEND_INTENT','DELIVERY_UNKNOWN','UNKNOWN_AFTER_RESTART'} for op in self.s.native_controls.rows(db,r[0])):

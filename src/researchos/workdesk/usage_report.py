@@ -277,6 +277,53 @@ def period_records(db, start, end, provider='all', partner_id='all', api_provide
             yield row
 
 
+def work_context(db, service):
+    """Resolve persisted call ownership without turning manual links into ownership."""
+    plans = {}
+    for entry in db.execute("SELECT id,data FROM collaboration WHERE kind='teamwork_plan'"):
+        value = json.loads(entry['data'])
+        plans[entry['id']] = {unit['key']: unit['title'] for unit in value.get('units', [])}
+    visible = service.work_records.visible('task', 't.id')
+    item_visible = service.work_records.visible('item', 'i.id')
+    contexts = {}
+    for row in db.execute(f"""
+        WITH dispatches AS (
+            SELECT json_extract(data,'$.task_id') AS task_id,
+                   min(json_extract(data,'$.item_id')) AS item_id
+            FROM collaboration WHERE kind='work_dispatch' GROUP BY task_id
+            HAVING count(DISTINCT json_extract(data,'$.item_id'))=1
+        )
+        SELECT t.id,t.title,t.spec,p.name AS project,i.id AS item_id,i.title AS item_title
+        FROM tasks t LEFT JOIN dispatches ON dispatches.task_id=t.id
+        LEFT JOIN work_items i ON i.id=coalesce(json_extract(t.spec,'$.cooperative.item_id'),dispatches.item_id)
+        LEFT JOIN projects p ON p.id=coalesce(i.project_id,t.project_id)
+        WHERE {visible} AND (i.id IS NULL OR {item_visible})
+    """):
+        spec = json.loads(row['spec'])
+        cooperative = spec.get('cooperative') or {}
+        stage = plans.get(cooperative.get('plan_id'), {}).get(cooperative.get('unit_key'))
+        stage = {'expert': '第 0 轮 · 专家讨论', 'host': '第 0 轮 · 需求澄清'}.get(cooperative.get('discussion')) or stage
+        if cooperative.get('preparation_id'):
+            stage = '方案准备'
+        contexts[row['id']] = {'business_task_id': row['item_id'] or row['id'],
+            'task_title': row['item_title'] or row['title'], 'project': row['project'],
+            'stage': stage or (row['title'] if cooperative else '独立工作')}
+    from .partner_usage import objects
+    project_names = {row['id']: row['name'] for row in db.execute('SELECT id,name FROM projects')}
+    for run in objects(db, 'run'):
+        if run.get('mode') == 'run' and not run.get('parent_task_id'):
+            contexts[run['id']] = {'business_task_id': run['id'],
+                'task_title': str(run.get('prompt') or '伙伴工作')[:160],
+                'project': project_names.get(run.get('project_id')), 'stage': '独立工作'}
+    return contexts
+
+
+def call_context(row, contexts):
+    context = contexts.get(row.get('parent_task_id') or row.get('task_id'), {})
+    return {**row, **context, 'granularity': row.get('usage_scope') or
+            ('REQUEST_RECEIPT' if row['source'] in ('api_chat', 'gateway', 'search') else 'NATIVE_CUMULATIVE')}
+
+
 def report(service,provider='all',days='365',page='1',partner_id='all',api_provider='all',account_id='all',route='all'):
     if provider not in ('all',*PROVIDERS) or str(days) not in ('7','30','90','365'):
         raise ValueError('请选择支持的厂商和日期范围。')
@@ -293,11 +340,12 @@ def report(service,provider='all',days='365',page='1',partner_id='all',api_provi
     by_day=defaultdict(empty)
     rows=[]
     with service.store.read() as db:
+        contexts = work_context(db, service)
         for row in period_records(db, start.timestamp(), end.timestamp(), provider,partner_id,api_provider,account_id,route):
             day=datetime.fromtimestamp(row['at'],LOCAL).date().isoformat()
             add(total,row)
             add(by_day[day],row)
-            rows.append(row)
+            rows.append(call_context(row, contexts))
     rows.sort(key=lambda row:(row['at'],row['id']),reverse=True)
     from .partner_usage import model_rows
     return {'rate_basis': RATE_BASIS, 'provider':provider,'partner_id':partner_id,'api_provider':api_provider,'account_id':account_id,'route':route,

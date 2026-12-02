@@ -5,8 +5,8 @@
   const stateSettings={data:null,sequence:0,busy:false,pending:null,diagnostics:false,route:null};
   const isSettings=()=>location.hash.split('/')[0]==='#settings';
   function paint(){
-    const [,page='',focus]=location.hash.split('/');
-    if(window.WorkdeskReact)window.WorkdeskReact.settings($('#main'),{...stateSettings,page,focus,theme:state.themePreference||state.theme,appearance:window.WorkdeskAppearance?.snapshot()});
+    const [,page='',focus,detail]=location.hash.split('/');
+    if(window.WorkdeskReact)window.WorkdeskReact.settings($('#main'),{...stateSettings,page,focus,detail,theme:state.themePreference||state.theme,appearance:window.WorkdeskAppearance?.snapshot()});
     else $('#main').innerHTML=view();
   }
   function focusSearch(){

@@ -9,8 +9,9 @@ import './settings-token-usage.css';
 type Tokens = { input: number | null; cache_hit: number | null; cache_miss: number | null; output: number | null; tokens: number | null };
 type Counts = Tokens & { calls: number; native: number; records: number; cache_receipts: number; estimated_records: number; amount: string|null;unknown_usage_records?:number };
 type Bucket = Counts & { date: string };
-type UsageIdentity = {partner_id?:string;api_provider?:string;account_id?:string;account_label?:string;route?:'account'|'api';run_id?:string;usage_note?:string;usage_complete?:boolean};
+type UsageIdentity = {partner_id?:string;api_provider?:string;account_id?:string;account_label?:string;route?:'account'|'api';run_id?:string;run_ids?:string[];usage_note?:string;usage_complete?:boolean};
 type Call = Tokens & UsageIdentity & { id: string; at: number; provider: string; model: string; source: string; status: string;
+  task_id?:string;business_task_id?:string;task_title?:string;project?:string;stage?:string;granularity?:string;
   estimate: { amount: string|null; period: 'peak' | 'off_peak'; time_basis: string; currency: string } | null };
 type Report = {partners?:Partner[];api_providers?:APIProvider[];partner_id?:string; rate_basis?: {version:string;reference_date:string;source:string}; days: number; provider: string; page: number; page_size: number; count: number;
   date_first: string; date_last: string; totals: Counts; daily: Bucket[];
@@ -82,6 +83,8 @@ const sources: Record<string, string> = {
   api_chat: 'API Chat', gateway: 'Work API', search: '搜索 API',
   deepseek_native: '原生模型响应', qwen_native: '原生回合', codex_native: '原生回合',
   partner_native: '官方工作端回执',
+  partner_gateway: '工作端 API 请求', partner_request_unknown: 'API 请求待核',
+  partner_native_unknown: '原生用量待核',
 };
 const statuses: Record<string, string> = {
   COMPLETE: '完成', COMPLETED: '完成', FAILED: '失败', INTERRUPTED: '已停止',
@@ -208,12 +211,19 @@ function TokenActivity({ report }: { report: Report }) {
       {view==='daily'?<Heatmap key={report.provider+report.days} report={report}/>:
         <Bars key={view+report.provider+report.days} bars={tokenBars(report,view==='cumulative')} label={view==='weekly'?'每周 Token 柱状图':'累计 Token 柱状图'} unit="Tokens"/>}
     </section>
+    <p className="wd-settings-note">每日、每周和累计均按当前所选周期及伙伴统计。</p>
+  </>;
+}
+
+function ModelSummary({ report }: { report: Report }) {
+  return <>
+    <Metrics items={fields.map(([key,label])=>[label,token(report.totals[key])])}/>
     <section className="wd-settings-card wd-token-section" aria-label="按模型统计">
       <h3>按模型统计</h3>
       {report.models.length?<div className="wd-token-scroll"><table className="wd-token-table">
         <thead><tr><th>伙伴 / 型号</th><th>来源 / 账号</th><th>输入</th>{fields.slice(1).map(([key,label])=><th key={key}>{label}</th>)}<th>总计</th></tr></thead>
         <tbody>{report.models.map(row=><tr key={identityKey(row)}><th scope="row">{partnerName(report,row.partner_id||row.provider)} / {row.model}</th><td>{origin(report,row)}{row.usage_note&&<small className="wd-token-usage-note">{row.usage_note}</small>}</td>
-          <td>{token(row.input)}</td>{fields.slice(1).map(([key])=><td key={key}>{token(row[key])}</td>)}<td>{token(row.tokens)}</td></tr>)}</tbody>
+          <td>{token(row.input)}</td>{fields.slice(1).map(([key])=><td key={key}>{token(row[key])}</td>)}<td>{token(row.tokens)}{row.run_ids?.length ? <details><summary>{row.run_ids.length} 次原生运行</summary>{row.run_ids.map(id=><p key={id}><a href={'#work/partners/run/'+encodeURIComponent(id)}>{id}</a></p>)}</details>:null}</td></tr>)}</tbody>
       </table></div>:<p className="wd-token-detail">这一周期暂无用量记录。</p>}
     </section>
     <p className="wd-settings-note">缓存拆分覆盖 {count.format(report.totals.cache_receipts)} / {count.format(report.totals.records)} 条用量记录。缺失的字段显示为「—」。</p>
@@ -251,10 +261,12 @@ function CallDetails({ report, setPage }: { report: Report; setPage: (page: numb
     <section className="wd-settings-card wd-token-section" aria-label="调用明细">
       <h3>调用明细</h3>
       {report.rows.length?<div className="wd-token-scroll"><table className="wd-token-table wd-token-call-table">
-        <thead><tr><th>时间</th><th>伙伴 / 型号</th><th>来源 / 账号</th><th>渠道 / 状态</th><th>命中输入</th><th>未命中输入</th><th>输出</th><th>总 Tokens</th><th>参考费用</th></tr></thead>
+        <thead><tr><th>时间</th><th>伙伴 / 型号</th><th>来源 / 账号</th><th>所属任务 / 阶段</th><th>渠道 / 状态</th><th>命中输入</th><th>未命中输入</th><th>输出</th><th>总 Tokens</th><th>参考费用</th></tr></thead>
         <tbody>{report.rows.map(row=><tr key={identityKey(row)+row.source+row.id}>
           <td><time dateTime={new Date(row.at*1000).toISOString()}>{clock.format(row.at*1000)}</time></td>
-          <th scope="row">{row.run_id?<a href={'#work/partners/run/'+encodeURIComponent(row.run_id)}>{partnerName(report,row.partner_id||row.provider)} / {row.model}</a>:<>{partnerName(report,row.partner_id||row.provider)} / {row.model}</>}</th><td>{origin(report,row)}{row.usage_note&&<small className="wd-token-usage-note">{row.usage_note}</small>}</td><td>{sources[row.source]||(row.run_id?'官方工作端回执':row.source)} · {statuses[row.status]||'待核对'}</td>
+          <th scope="row">{row.run_id?<a href={'#work/partners/run/'+encodeURIComponent(row.run_id)}>{partnerName(report,row.partner_id||row.provider)} / {row.model}</a>:<>{partnerName(report,row.partner_id||row.provider)} / {row.model}</>}</th><td>{origin(report,row)}{row.usage_note&&<small className="wd-token-usage-note">{row.usage_note}</small>}</td>
+          <td>{row.business_task_id?<a href={'#settings/usage/tasks/'+encodeURIComponent(row.business_task_id)}>{row.task_title||row.business_task_id}</a>:row.source==='api_chat'?'API Chat':'未关联工作任务'}{row.project&&<small className="wd-token-usage-note">{row.project}</small>}{row.stage&&<small className="wd-token-usage-note">{row.stage}</small>}</td>
+          <td>{sources[row.source]||(row.run_id?'官方工作端回执':row.source)} · {statuses[row.status]||row.status||'待核对'}<small className="wd-token-usage-note">{row.granularity==='REQUEST_RECEIPT'?'逐请求回执':row.granularity==='NATIVE_CUMULATIVE'?'原生运行汇总':row.granularity==='NATIVE_MESSAGE'?'原生消息用量':row.granularity==='NO_USAGE_RECEIPT'?'缺少用量回执':'原生观测记录'}</small></td>
           <td>{token(row.cache_hit)}</td><td>{token(row.cache_miss)}</td><td>{token(row.output)}</td>
           <td>{token(row.tokens)}</td><td title={row.estimate ? '原始估算 '+row.estimate.currency+' '+row.estimate.amount+' · '+(timeBasis[row.estimate.time_basis] || '') : undefined}>{row.estimate?<>{price(row.estimate.amount,row.estimate.currency)} <small>{row.estimate.period==='peak'?'高峰':'空闲'}</small></>:'—'}</td>
         </tr>)}</tbody>
@@ -269,7 +281,7 @@ function CallDetails({ report, setPage }: { report: Report; setPage: (page: numb
   </>;
 }
 
-export function SettingsTokenUsage({ mode }: { mode: 'activity' | 'calls' }) {
+export function SettingsTokenUsage({ mode }: { mode: 'models' | 'activity' | 'calls' }) {
   const [provider,setProvider]=useState('all');
   const [days,setDays]=useState(mode==='activity'?365:30);
   const [page,setPage]=useState(1);
@@ -290,7 +302,7 @@ export function SettingsTokenUsage({ mode }: { mode: 'activity' | 'calls' }) {
     <div className="wd-token-heading">
       <div className="wd-token-heading"><Button asChild size="sm" variant="outline" className="wd-settings-button">
         <a href="#settings/usage"><ArrowLeft aria-hidden="true"/>账户额度</a></Button>
-        <h2>{mode==='activity'?'Token 活动':'调用消耗'}</h2>
+        <h2>{mode==='models'?'按伙伴／模型':mode==='activity'?'按日期':'按调用'}</h2>
         {mode==='calls' && <BeijingClock/>}
       </div>
       <div className="wd-token-filters">
@@ -304,6 +316,6 @@ export function SettingsTokenUsage({ mode }: { mode: 'activity' | 'calls' }) {
     </div>
     {!current?(error?<p className="wd-token-detail" role="status">暂时无法读取记录。 <Button type="button" variant="outline" onClick={()=>setRetry(retry+1)}>重试</Button></p>:
       <p className="wd-token-detail" role="status">正在读取本地用量…</p>):
-      mode==='activity'?<TokenActivity report={current}/>:<CallDetails report={current} setPage={setPage}/>}
+      mode==='models'?<ModelSummary report={current}/>:mode==='activity'?<TokenActivity report={current}/>:<CallDetails report={current} setPage={setPage}/>}
   </div>;
 }

@@ -135,13 +135,18 @@ class CooperationFollowup:
                     'deadline_before': previous_deadline,'deadline': deadline,'renew_hours': renew_hours or None,
                     'access': row['authorization']['access'],
                     'requires_full_confirmation': row['authorization']['access']=='full' and (bool(count) or phase=='active')}
+        if count:
+            from .cooperation_followup_members import initial
+            assignments,connections,warnings=initial(self.s,db,row,plan,count,intent['feedback'])
+            proposal.update(assignments=assignments,connections=connections,assignment_warnings=warnings,mode=row['mode'])
         self.s.collaboration.put(db, PROPOSAL, {'id': 'cooperation-followup:' + proposal['id'],
             'item_id': item['id'],'proposal': proposal,'plan': plan_ref(plan),'generation': flow['generation'],
             'authorization': self.s.work_units.auth_ref(auth),'expires': now + 600})
         return {'proposal': proposal,'no_dispatch': True}
 
     def confirm(self, db, payload):
-        row, item, flow, plan, driver, auth, phase = self.scope(db, payload, ('proposal_id','confirm_full'))
+        row, item, flow, plan, driver, auth, phase = self.scope(db, payload,
+            ('proposal_id','confirm_full', *(('assignments',) if 'assignments' in payload else ())))
         if not isinstance(payload['proposal_id'],str) or type(payload['confirm_full']) is not bool:
             raise ValueError('请确认当前续作安排。')
         record = self.s.collaboration.get(db, PROPOSAL, 'cooperation-followup:' + payload['proposal_id'])
@@ -156,6 +161,10 @@ class CooperationFollowup:
         if (p.get('requires_full_confirmation') or (p['access']=='full' and phase=='active')) and not payload['confirm_full']:
             raise ValueError('请明确确认新的派发安排使用完全访问权限。')
         if p['kind']=='continue':
+            from .cooperation_followup_members import freeze
+            if 'assignments' not in p:
+                raise ValueError('续作预览格式已更新，请重新查看续作安排。')
+            p['confirmed_assignments']=freeze(self.s,db,row,p,payload.get('assignments',p['assignments']))
             count = p['rounds_after'] - p['rounds_before']
             if not auth.get('run_until_complete') and (prepared + len(runs) + self.minimum(row['mode'], count) > p['limit_after']
                                                        or p['deadline'] <= time.time()):
@@ -231,7 +240,12 @@ class CooperationFollowup:
         row['round_offset'] = proposal['rounds_before']
         row['followup_cycle'] = {'prior_plan':plan_ref(plan),'round_offset':row['round_offset']}
         row['formal'] = {key:value for key,value in row['formal'].items() if key not in ('file_selection','plan_only')}
-        if row['formal'].get('round_configs'):
+        confirmed=proposal.get('confirmed_assignments')
+        if confirmed:
+            from copy import deepcopy
+            row['formal'].update(deepcopy(confirmed))
+            row['formal']['stages']=row['formal']['round_configs'][0]['stages']
+        elif row['formal'].get('round_configs'):
             last_stages = row['formal']['round_configs'][-1]['stages']
             row['formal']['round_configs'] = [{'goal':proposal['feedback'],'stages':last_stages} for _ in range(count)]
             row['formal']['stages'] = last_stages

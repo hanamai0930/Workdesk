@@ -242,16 +242,23 @@ def run_records(db, start=0, end=None, *, partner_id='all', api_provider='all', 
 def model_rows(records):
     from .usage_report import add, empty, summary
     groups = {}
+    metadata = {}
+    keys = ('provider', 'partner_id', 'api_provider', 'account_id', 'route', 'model')
     for row in records:
-        keys = ('provider', 'partner_id', 'api_provider', 'account_id', 'account_label', 'route', 'run_id', 'model')
         identity = tuple(row.get(key) for key in keys)
         group = groups.setdefault(identity, empty())
         add(group, row)
-    return [{**dict(zip(keys, identity)), **summary(value)} for identity, value in groups.items()]
+        info = metadata.setdefault(identity, {'account_label': row.get('account_label'), 'run_ids': []})
+        if row.get('run_id') and row['run_id'] not in info['run_ids']:
+            info['run_ids'].append(row['run_id'])
+    return [{**dict(zip(keys, identity)), **metadata[identity],
+             'run_id': metadata[identity]['run_ids'][0] if len(metadata[identity]['run_ids']) == 1 else None,
+             **summary(value)} for identity, value in groups.items()]
 
 
 def work_report(db, identity=None, records=None):
     runs = {row['id']: row for row in objects(db, 'run') if row.get('mode') == 'run'}
+    projects = {row['id']: row['name'] for row in db.execute('SELECT id,name FROM projects')}
     bounded = records is not None
     records = list(run_records(db, run_id=identity)) if records is None else records
     by_run = {}
@@ -269,11 +276,12 @@ def work_report(db, identity=None, records=None):
         models = model_rows(rows)
         dimensions = {key: (rows[0].get(key) if rows else None) for key in ('partner_id', 'api_provider', 'account_id', 'account_label', 'route', 'run_id')}
         groups.append({'id': run['id'], 'kind': 'partner_run', 'title': str(run.get('prompt') or '伙伴工作')[:160],
-                       'project_id': run.get('project_id'), 'project': run.get('project_id'), 'mode': 'independent',
+                'project_id': run.get('project_id'), 'project': projects.get(run.get('project_id')), 'mode': 'independent',
                        'state': run.get('state'), 'updated': run.get('updated') or run.get('created') or 0,
                        **dimensions, 'models': models, 'steps': [{'id': run['id'], 'task_id': run['id'], **dimensions,
                        'title': '官方伙伴运行', 'started': run.get('created'), 'ended': run.get('updated') if run.get('local_exit_confirmed') else None,
-                       'state': run.get('state'), 'reserved': None, 'models': models}] if identity is not None else []})
+                       'state': run.get('state'), 'reserved': None, 'models': models,
+                       'calls': [{**row, 'granularity': row.get('usage_scope') or 'NATIVE_CUMULATIVE'} for row in rows]}] if identity is not None else []})
     return sorted(groups, key=lambda row: (-row['updated'], row['id']))
 
 

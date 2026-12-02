@@ -519,7 +519,8 @@ class CooperationConversation:
         else:
             try:
                 text,brief=discussion_reply(answer,allow_prose=bool(row['authorization'].get('run_until_complete')))
-                row['messages'].append({**new_message('host',text), 'member':pending.get('member'), 'model':task['spec']['model']})
+                row['messages'].append({**new_message('host',text), 'member':pending.get('member'), 'model':task['spec']['model'],
+                                        'source_attempt_id':attempt['id']})
                 row.update(brief=brief,problem=None)
             except (ValueError, TypeError, RecursionError) as exc:
                 row['brief']=None
@@ -529,7 +530,8 @@ class CooperationConversation:
                                         r'|\b(?:please (?:clarify|provide|specify|confirm|choose)|could you|can you)\b',answer,re.I)
                     if asks_user:
                         if len(answer)<=1000 and not any(c in answer for c in '{}[]`'):
-                            row['messages'].append({**new_message('host',answer.strip()),'member':pending.get('member'),'model':task['spec']['model']})
+                            row['messages'].append({**new_message('host',answer.strip()),'member':pending.get('member'),'model':task['spec']['model'],
+                                                    'source_attempt_id':attempt['id']})
                             row['problem']=None
                         else:
                             row['problem']='讨论回执含待确认的问题；请核对本回合回复，在原对话补充。'
@@ -611,7 +613,9 @@ class CooperationConversation:
             summary, labels = delivery_reply(answer, entry['manifest'])
             final_units.append({**entry, 'summary': summary, 'file_labels': labels})
         project = db.execute('SELECT name FROM projects WHERE id=?', (item['project_id'],)).fetchone()
-        return {'project_name': project['name'] if project else None, 'units': final_units}
+        return {'project_name': project['name'] if project else None, 'units': final_units,
+                'started_at':item['created'],'ended_at':delivery['recorded_at'],
+                'elapsed_seconds':max(0,delivery['recorded_at']-item['created'])}
 
     def view(self, identity):
         with self.s.lock, self.s.store.lock, self.s.store.read() as db:
@@ -713,6 +717,8 @@ class CooperationConversation:
             if restore:
                 problem=restore['reason']
             can_send = state=='DISCUSSING' and row['pending'] is None and item['revision']==row['item_revision'] and item['state']=='OPEN'
+            from .cooperation_activity import transcript
+            public_messages,turns = transcript(self.s,db,item,row['messages'])
             return {'id':identity,'project_id':item['project_id'],'title':record.get('title') or item['title'],'mode':row['mode'],'state':state,
                     'record':{'revision':record.get('revision',0),'pinned':record.get('pinned',False),
                               'archived':record.get('archived',False),'project':record.get('project',item['project_id']),
@@ -720,7 +726,8 @@ class CooperationConversation:
                                   (not pending_followup or bool(pending_followup.get('problem')))},
                     'revision':row['revision'],'rounds':total_rounds(row),'pending':bool(row['pending']),
                     **({'round_configs':row['formal']['round_configs'],'round_offset':row.get('round_offset',0)} if 'round_configs' in row['formal'] else {}),
-                    'discussion_recovery':restore,'problem':problem,'brief':row['brief'],'messages':row['messages'],'discussion_model':discussion_model,
+                    'discussion_recovery':restore,'problem':problem,'brief':row['brief'],'messages':public_messages,'discussion_model':discussion_model,
+                    'turns':turns,
                     'stages':[stages[k] for k in sorted(stages)],'can_send':can_send,
                     'can_confirm':can_send and row['brief'] is not None, 'plan_only':row['formal'].get('plan_only',False),
                     'discussion_task_id':attention if state=='DISCUSSING' else None,

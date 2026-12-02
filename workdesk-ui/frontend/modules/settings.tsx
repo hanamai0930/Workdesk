@@ -14,6 +14,7 @@ import { SettingsPartners } from './partners';
 import { SettingsUsage } from './settings-usage';
 import { SettingsInbox } from './settings-inbox';
 import { SettingsTokenUsage } from './settings-token-usage';
+import { SettingsWorkUsage } from './settings-work-usage';
 import { SettingsExtensions, SettingsManagementSummary } from './settings-extensions';
 
 type Destination = { name: string; href: string; Icon: ComponentType; aliases: string };
@@ -59,6 +60,7 @@ type SettingsProps = {
   appearance?: any;
   page?: string;
   focus?: string;
+  detail?: string;
 };
 
 const groups: { title: string; items: Destination[] }[] = [
@@ -648,8 +650,9 @@ export function SettingsPage(props: SettingsProps) {
     case 'accounts': content = focus === 'legacy' ? <SettingsAccounts key={'legacy'+(preferences?.recovery?.revision||'ready')} preferenceBlocked={blocked}/> : <SettingsPartners key={focus || 'accounts'} initialPartner={focus}/>; break;
     case 'models': content = <SettingsPartners key={'models-'+(focus||'')} initialPartner={focus} mode="defaults"/>; break;
     case 'partners': content = <SettingsPartners key={focus || 'partners'} initialPartner={focus}/>; break;
-    case 'usage': content = focus === 'activity' || focus === 'calls'
-      ? <SettingsTokenUsage key={focus} mode={focus}/> : <SettingsUsage/>; break;
+    case 'usage': content = focus === 'activity' || focus === 'calls' || focus === 'models'
+      ? <SettingsTokenUsage key={focus} mode={focus}/> : focus === 'tasks'
+      ? <SettingsWorkUsage key={props.detail||'tasks'} identity={props.detail?decodeURIComponent(props.detail):''}/> : <SettingsUsage/>; break;
     case 'storage': content = <StorageSettings/>; break;
     case 'extensions': content = <SettingsExtensions focus={focus}/>; break;
     case 'management': content = <SettingsManagementSummary/>; break;
