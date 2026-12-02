@@ -767,9 +767,12 @@ class WorkUnits:
 
     def usage(self, db, rows):
         usages = [self.s.store.usage(attempt=r['attempt_id'], db=db) for r in rows]
-        numeric = ('model_requests', 'reserved_cny', 'tool_calls', 'elapsed_observed_seconds', 'api_known_input_tokens',
+        numeric = ('model_requests', 'tool_calls', 'elapsed_observed_seconds', 'api_known_input_tokens',
                    'api_known_output_tokens', 'api_requests_without_token_receipt', 'unknown_requests')
         usage = {k: round(sum(u[k] for u in usages), 3) for k in numeric}
+        # The cooperative reservation ledger reports the known subtotal. An
+        # official account may omit prices, so the actual charge remains unknown.
+        usage['reserved_cny'] = round(sum(u['reserved_cny_known'] for u in usages), 3)
         usage.update(attempts=len(rows), account_charge='UNKNOWN', subscription_remaining='UNKNOWN',
                      native_model_requests='UNKNOWN', request_count_scope='LOCAL_REQUEST_LEDGER_ONLY_NOT_NATIVE_TOTAL',
                      scope='ALL_COOPERATIVE_ATTEMPTS_FOR_BUSINESS_ITEM')
