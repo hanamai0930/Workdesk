@@ -2,11 +2,16 @@
 from .bridge import binding, call
 
 
-def context(db, spec, topic):
+def context(db, spec, topic, *, frozen_refs=None):
     if not binding():
         return {'state': 'NOT_CONNECTED', 'memories': []}
     params = {'topic': topic, 'project_id': spec.get('project_id') or '',
               'partner_id': spec.get('provider') or '', 'limit': 6}
+    if spec.get('dialogue_id'):
+        params['dialogue_id'] = spec['dialogue_id']
+        params['strict_project'] = True
+    if frozen_refs is not None:
+        params['frozen_refs'] = frozen_refs
     if getattr(db, 'session', None):
         params['session'] = db.session
     try:
@@ -34,11 +39,11 @@ def prompt(text, selected):
         + canonical({'memories': selected['memories'], 'policy': selected.get('policy')}))
 
 
-def refresh(project):
+def refresh(project=None, *, dialogue=None):
     if not binding():
         return
     try:
-        call('memory.ingest', {'project_id': project or ''})
+        call('memory.ingest', {'project_id': project or '', **({'room_id': dialogue} if dialogue else {})})
     except (ConnectionError, ValueError, RuntimeError):
         # The next project opening can retry this idempotent local index update.
         # The original work result is already committed and remains authoritative.

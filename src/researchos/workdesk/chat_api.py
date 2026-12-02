@@ -14,12 +14,24 @@ from .chat_context import CONTEXT_WINDOW, MAX_OUTPUT, count, status, text_tokens
 from .model_catalog import ENDPOINTS
 from .network_time import pricing_now
 from .chat_api_credentials import resolve as resolve_credential
+from . import memory_runtime
 
 MODELS=('deepseek-flash','deepseek-v4-pro')
 API_MODELS={'deepseek':MODELS,'qwen':('qwen3.8-flash','qwen3.8-max','qwen3.8-max-0902')}
 API_NAMES={'deepseek':'DeepSeek','qwen':'Qwen'}
 CONTEXT_WINDOWS={'deepseek':CONTEXT_WINDOW,'qwen':1_000_000}
 ENDPOINT='https://api.deepseek.com/chat/completions'
+
+
+def messages_with_memory(messages, selected):
+    if not selected.get('memories'):
+        return messages
+    system = {**messages[0], 'content': memory_runtime.prompt(messages[0]['content'], selected)}
+    return [system, *messages[1:]]
+
+
+def memory_refs(memories):
+    return [{'id': row['id'], 'revision': row['revision']} for row in memories]
 
 
 def deepseek_stream(secret, body, stop, opened):
@@ -124,24 +136,49 @@ class ChatAPI:
                 attached=self.files.resolve(db,m.get('attachment_ids',[]),row['id'],model) if m['role']=='human' else []
                 messages.append({'role':'user' if m['role']=='human' else 'assistant','content':user_content(m.get('api_text',m['content']),attached)})
         messages.append({'role':'user','content':user_content(content or '请阅读附件。',files)})
-        tokens=count(messages)
+        memory_scope = self.memory_scope(db, row)
+        topic = content[:2500]
+        selected = memory_runtime.context(db, memory_scope, topic)
+        candidate = messages_with_memory(messages, selected)
+        tokens=count(candidate)
         input_limit=CONTEXT_WINDOW-128 if provider=='deepseek' else 983616 if thinking else 991808
-        if tokens>=input_limit:raise ValueError('上下文已接近模型输入上限，请保存记录并新建聊天；没有删减历史。')
-        if len(canonical(messages).encode())>47*1024*1024:raise ValueError('图片与历史超过官方请求大小限制，请保存记录并新建聊天。')
+        if tokens>=input_limit or len(canonical(candidate).encode())>47*1024*1024:
+            # The original input retains priority near the model's limit.
+            selected = {'memories': []}
+            tokens = count(messages)
+            if tokens>=input_limit:raise ValueError('上下文已接近模型输入上限，请保存记录并新建聊天；没有删减历史。')
+            if len(canonical(messages).encode())>47*1024*1024:raise ValueError('图片与历史超过官方请求大小限制，请保存记录并新建聊天。')
         identity=uid();config={'model':model,'thinking':thinking}
-        turn={'id':identity,'chat_id':row['id'],'provider':provider,'state':'RESERVED','created':time.time(),'text':'','reasoning':'',
+        created = time.time()
+        turn={'id':identity,'chat_id':row['id'],'provider':provider,'state':'RESERVED','created':created,'text':'','reasoning':'',
               'config':config,'messages':messages,'stop_requested':False,'usage':None,'error':None,
               'search':search,'search_query':query if search else None,'sources':[],'search_state':'RESERVED' if search else None,
               'input_estimate':tokens,
+              'memory_selection':memory_refs(selected['memories']), 'memory_scope':memory_scope, 'memory_topic':topic,
               'credential_revision':self.s.locations.credential_revision,'chat_api_key_binding':key_binding,'instance':self.s.instance}
         for f in files:f['chat_id']=row['id'];self.c.put(db,'ui_chat_attachment',f)
-        row['messages'] += [{'id':uid(),'turn_id':identity,'role':'human','content':content or '请阅读附件。','state':'RESERVED',
+        row['messages'] += [{'id':uid(),'turn_id':identity,'role':'human','content':content or '请阅读附件。','state':'RESERVED','created':created,
                              'attachment_ids':[f['id'] for f in files],'attachments':[metadata(f) for f in files]},
                             {'id':uid(),'turn_id':identity,'role':'assistant','content':'','state':'RESERVED'}]
         row.update(config=config,pending=identity,revision=row['revision']+1,context=status(tokens,CONTEXT_WINDOWS[provider]))
         if row['title']=='新聊天':row['title']=(content or files[0]['name'])[:60]
         self.c.put(db,'ui_chat',row);self.c.put(db,'ui_chat_turn',turn)
         return {'chat':row,'launch_chat_turn':identity,'api_billing':True,'agent_dispatch':False}
+
+    def memory_scope(self, db, row):
+        return {'project_id': self.s.ui_features.chats.project_scope(db, row['id']),
+                'provider': row['provider'], 'dialogue_id': row['id']}
+
+    def request_memory(self, turn):
+        """Re-read only the reserved references against the current scope and policy."""
+        if not turn.get('memory_selection'):
+            return {'memories': []}
+        with self.s.store.read() as db:
+            chat = self.c.get(db, 'ui_chat', turn['chat_id'])
+            scope = self.memory_scope(db, chat)
+            if scope != turn['memory_scope']:
+                return {'memories': []}
+            return memory_runtime.context(db, scope, turn['memory_topic'], frozen_refs=turn['memory_selection'])
 
     def stop(self,db,p):
         row=self.c.get(db,'ui_chat',p.get('id'));identity=p.get('turn_id')
@@ -171,7 +208,10 @@ class ChatAPI:
         for m in row['messages']:
             if m.get('turn_id')!=turn['id']:continue
             m['state']=turn['state']
-            if m['role']=='assistant':m.update(content=turn['text'],reasoning=turn['reasoning'],error=turn['error'],usage=turn['usage'],sources=turn.get('sources',[]),search_state=turn.get('search_state'))
+            if m['role']=='assistant':
+                m.update(content=turn['text'],reasoning=turn['reasoning'],error=turn['error'],usage=turn['usage'],sources=turn.get('sources',[]),search_state=turn.get('search_state'))
+                if turn['state']=='COMPLETED':
+                    m.update(created=turn.get('ended', turn['created']), memory_references=turn.get('memory_used', []))
             elif turn.get('search_text'):m['api_text']=m['content']+turn['search_text']
         if turn['state'] not in ACTIVE and row.get('pending')==turn['id']:row['pending']=None
         if turn['state']=='COMPLETED':
@@ -216,15 +256,20 @@ class ChatAPI:
                 with self.s.store.write() as db:
                     t=self.c.get(db,'ui_chat_turn',identity)
                     t.update({k:turn[k] for k in ('sources','search_text','search_state','input_estimate','messages')});self._save(db,t)
-            remaining=CONTEXT_WINDOWS[provider]-count(turn['messages'])
+            selected = self.request_memory(turn)
+            messages = messages_with_memory(turn['messages'], selected)
+            if selected['memories'] and (count(messages) >= CONTEXT_WINDOWS[provider]-128 or len(canonical(messages).encode()) > 47*1024*1024):
+                selected = {'memories': []}
+                messages = turn['messages']
+            remaining=CONTEXT_WINDOWS[provider]-count(messages)
             if remaining<128:raise ValueError('加入搜索资料后上下文已满，请新建聊天；未发送模型请求。')
-            body={'model':turn['config']['model'],'messages':turn['messages'],'stream':True,
+            body={'model':turn['config']['model'],'messages':messages,'stream':True,
                   'stream_options':{'include_usage':True},
                   'max_tokens':min(65536 if turn['config']['thinking'] else 8192,remaining)}
             if provider=='deepseek':body['thinking']={'type':'enabled' if turn['config']['thinking'] else 'disabled'}
             else:body['enable_thinking']=turn['config']['thinking']
             if worker['stop'].is_set():state='INTERRUPTED';return
-            self.publish(identity,'SEND_INTENT',text,reasoning,usage,None);sent=True
+            self.publish(identity,'SEND_INTENT',text,reasoning,usage,None,memory_used=memory_refs(selected['memories']));sent=True
             transport=self.transport if provider=='deepseek' else self.qwen_transport
             for chunk in transport(secret,body,worker['stop'],opened):
                 if worker['stop'].is_set():break
@@ -262,18 +307,21 @@ class ChatAPI:
             worker['abort']=None
             self.publish(identity,state,text,reasoning,usage,error,final=True,provider_created=provider_created)
 
-    def publish(self,identity,state,text,reasoning,usage,error,final=False,provider_created=None):
+    def publish(self,identity,state,text,reasoning,usage,error,final=False,provider_created=None,memory_used=None):
         with self.s.store.write() as db:
             turn=self.c.get(db,'ui_chat_turn',identity)
             if turn['state'] not in ACTIVE:return
             if state=='SEND_INTENT':
                 turn['model_requested_at']=pricing_now() if turn.get('provider')=='deepseek' else time.time()
+                turn['memory_used'] = memory_used or []
             if provider_created is not None:
                 turn['provider_requested_at']=provider_created
             turn.update(state=('INTERRUPTED' if final else 'STOP_REQUESTED') if turn['stop_requested'] else state,
                         text=text,reasoning=reasoning,usage=usage,error=error)
             if final:turn['ended']=time.time()
             self._save(db,turn)
+        if final and turn['state']=='COMPLETED':
+            memory_runtime.refresh(dialogue=turn['chat_id'])
 
     def close(self):
         for identity in list(self.workers):self.signal(identity)

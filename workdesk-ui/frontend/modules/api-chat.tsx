@@ -164,7 +164,7 @@ export function ApiChat({v,chat}:any){
             </div>
           </div>
         </ComposerPrimitive.Root>}
-        {api?.ready&&<p className="wd-api-caption">{name} API 按用量计费。 <a href={'#connect/chat-api/'+encodeURIComponent(api.provider)}>管理 API Key</a></p>}
+        {api?.ready&&<p className="wd-api-caption">{name} API 按用量计费。 <a href={'#connect/chat-api/'+encodeURIComponent(api.provider)}>管理 API Key</a> · 发送时可取用<a href="#resources/memory">本机记忆</a></p>}
       </div>
     </div>
     </ChatFrame>

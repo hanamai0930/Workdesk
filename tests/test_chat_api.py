@@ -57,6 +57,47 @@ class ChatAPIFlows(LocalFlowCase):
         with self.assertRaises(ValueError):self.send(c)
         self.assertEqual(self.row(c['id'])['messages'],[]);self.assertEqual(self.bodies,[])
 
+    def test_shared_memory_is_checked_before_send_and_kept_out_of_saved_request(self):
+        from researchos.workdesk import memory_runtime
+
+        original = {'id': 'memory:fixture', 'revision': 3, 'body': 'Origin is unavailable on this device.'}
+        refs = [{'id': original['id'], 'revision': 3}]
+        ingested = []
+        recall = True
+        chat = self.create()
+
+        def callback(method, params):
+            if method == 'memory.ingest':
+                self.assertEqual(params['room_id'], chat['id'])
+                ingested.append(params['room_id'])
+                return {'created': 0}
+            self.assertEqual(method, 'memory.context')
+            self.assertEqual(params['dialogue_id'], chat['id'])
+            self.assertEqual(params['partner_id'], 'deepseek')
+            if 'frozen_refs' in params:
+                self.assertEqual(params['frozen_refs'], refs)
+                return {'memories': [original] if recall else []}
+            return {'memories': [original]}
+
+        with patch.object(memory_runtime, 'binding', return_value=True), patch.object(memory_runtime, 'call', side_effect=callback):
+            first = self.send(chat, 'Origin drawing')
+            chat = self.wait(chat['id'])
+            self.api.workers[first['launch_chat_turn']]['thread'].join(2)
+            self.assertIn(original['body'], self.bodies[0]['messages'][0]['content'])
+            self.assertEqual(chat['messages'][-1]['memory_references'], refs)
+            with self.s.store.read() as db:
+                saved = self.s.collaboration.get(db, 'ui_chat_turn', first['launch_chat_turn'])
+                self.assertNotIn(original['body'], json.dumps(saved))
+                self.assertEqual(saved['memory_used'], refs)
+            recall = False
+            second = self.send(chat, 'Origin retry conditions')
+            chat = self.wait(chat['id'])
+            self.api.workers[second['launch_chat_turn']]['thread'].join(2)
+            self.assertNotIn(original['body'], self.bodies[-1]['messages'][0]['content'])
+            self.assertEqual(chat['messages'][-1]['memory_references'], [])
+        self.assertEqual(len(ingested), 4)
+        self.assertEqual(len(self.bodies), 2)
+
     def test_qwen_uses_its_own_transport_and_records_usage(self):
         class QwenSecret(Secret):
             billing_kind='general_api'

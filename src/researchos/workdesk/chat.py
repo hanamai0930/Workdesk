@@ -190,6 +190,8 @@ class ChatService:
             if row['revision']!=expected.get('revision'):raise ValueError('聊天在确认期间已有新消息，请重新选择后删除。')
             if self.chat_view(db,row).get('pending'):raise ValueError('所选聊天仍在回复，请先停止或等待结束后再删除。')
         turns=self.c.all(db,'ui_chat_turn')
+        from .discussion_references import purge_chat_references
+        purge_chat_references(self.s, db, ids)
         for identity in ids:
             if identity not in existing:continue
             own=[t for t in turns if t['chat_id']==identity]
@@ -236,6 +238,10 @@ class ChatService:
         if row['route']!='web':raise ValueError('这是旧agent文本聊天记录，已保留历史；请改用官方网页，未发送付费请求。')
         if p.get('revision')!=row['revision']:raise ValueError('聊天已更新，请刷新后保存。')
         content=bounded_text(p.get('content'),'开场文字',12000)
+        saved = row.setdefault('saved_openings', [])
+        if not any(message['content'] == content for message in saved):
+            saved.append({'id': uid(), 'revision': 1, 'role': 'human',
+                          'content': content, 'created': time.time()})
         row['prompt']=content;row['title']=content[:60] if row['title']=='新聊天' else row['title']
         row['revision']+=1;self.c.put(db,'ui_chat',row)
         return {'chat':row,'no_dispatch':True,'api_billing':False,'send_on_official_page':True}

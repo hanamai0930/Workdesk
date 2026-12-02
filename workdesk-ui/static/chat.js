@@ -50,6 +50,19 @@ window.WorkdeskChat=function(B){
       return true;
     }
     if(action==='chat-reload'){window.chrome?.webview?.postMessage({channel:'workdesk.chat',action:'reload',provider:v.chatProvider});return true;}
+    if(action==='chat-web-memory'){
+      const row=chat();
+      modal('为官网聊天准备消息',`<form id="wb-web-memory-form">
+        <label class="wk-field">要发送的消息<textarea class="wk-input" name="content" rows="5" maxlength="12000" required>${h(v.chatInput||row?.prompt||'')}</textarea></label>
+        ${row?.route==='web'?'<label><input type="checkbox" name="save"> 把我的原文留在本机聊天记录</label>':''}
+        <p class="wk-note">预览本机相关记忆，再把你选定的文字复制到官网发送。</p>
+        <button class="wk-button primary" type="submit">预览消息</button></form>`);
+      return true;
+    }
+    if(action==='chat-web-copy-memory'){
+      await copyText($('#wb-web-memory-preview').value);
+      return true;
+    }
     if(action==='official-web'){await create();return true;}
     if(action==='chat-save-opening'){
       const c=chat();await command('chat.send',{id:c.id,revision:c.revision,content:v.chatInput});await refresh();draw();toast('开场文字已保存在本地，需在官网发送。');return true;
@@ -62,7 +75,32 @@ window.WorkdeskChat=function(B){
     }
     return false;
   }
-  async function submit(form){if(form.id!=='wb-bind-web-form')return false;await command('chat.bind-web',{id:v.activeChat,url:new FormData(form).get('url')});$('#wb-dialog').close();await refresh();draw();return true;}
+  async function submit(form){
+    const values=new FormData(form);
+    if(form.id==='wb-web-memory-form'){
+      const content=String(values.get('content')||'').trim(),row=chat(),provider=v.chatProvider;
+      if(!content)throw Error('请输入要发给官网的消息。');
+      const origin=location.hash;
+      const params=new URLSearchParams({topic:content.slice(0,1200),project_id:row?.list_project||'',
+        partner_id:provider,dialogue_id:row?.id||'',strict_project:'true',limit:'6'});
+      const context=await api('v2/memory-context?'+params);
+      if(!form.isConnected||location.hash!==origin||v.chatProvider!==provider||!$('#wb-dialog').open)return true;
+      if(values.has('save')&&row?.route==='web'){
+        await command('chat.send',{id:row.id,revision:row.revision,content});
+        await refresh();
+      }
+      if(!form.isConnected||location.hash!==origin||v.chatProvider!==provider||!$('#wb-dialog').open)return true;
+      const memories=(context.memories||[]).map(m=>({title:m.title,body:m.body,condition:m.condition,type:m.record_type}));
+      const appendix=memories.length?'\n\n[Workdesk 本机相关记忆]\n以下是这条消息的参考资料。以当前请求为准。\n'+memories.map(m=>
+        `${m.title}（${m.type==='user_instruction'?'用户原话':'相关记录'}）\n${m.body}${m.condition?'\n适用条件：'+m.condition:''}`).join('\n\n'):'';
+      modal('核对要复制的消息',`<label class="wk-field">${memories.length?'消息与 '+memories.length+' 条相关记忆':'消息 · 没有选入记忆'}<textarea id="wb-web-memory-preview" class="wk-input" rows="10">${h(content+appendix)}</textarea></label>`,
+        b('关闭','close')+b('复制消息','chat-web-copy-memory','',true));
+      return true;
+    }
+    if(form.id!=='wb-bind-web-form')return false;
+    await command('chat.bind-web',{id:v.activeChat,url:values.get('url')});
+    $('#wb-dialog').close();await refresh();draw();return true;
+  }
   async function prepare(){if(v.chatRoute==='api')return apiChat.send();await act('chat-enter');}
   function leave(){apiChat.leave();window.chrome?.webview?.postMessage({channel:'workdesk.chat',action:'hide'});}
   return {page:()=>'',prepare,poll:apiChat.poll,upload:apiChat.upload,leave,act,submit,presentation,selection};

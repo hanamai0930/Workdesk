@@ -77,6 +77,7 @@ export function OfficialChat({v,chat}:any){
       <div className="wd-chat-switch"><NativeSelect key={v.chatProvider} id="wb-chat-provider" aria-label="Chat 大模型" defaultValue={v.chatProvider}>{chat.services.map((s:any)=><option key={s.provider} value={s.provider}>{s.name}</option>)}</NativeSelect><ChevronDown aria-hidden="true"/></div>
       {active&&service?.web_url&&<span className="wd-chat-origin">{desktop.status==='loading'?'正在载入…':new URL(service.web_url).host}</span>}
       {c?.route==='web'&&<Button type="button" variant="ghost" size="sm" data-wb="bind-web" className="wd-chat-link">会话链接</Button>}
+      {!legacy&&<Button type="button" variant="ghost" size="sm" data-wb="chat-web-memory">用记忆准备消息</Button>}
     </div>
     {!active?<div className="wd-chat-welcome" ref={intro}>
       {legacy?<><p className="wd-chat-legacy-note">已保存的历史对话</p><div className="wd-chat-history">{c.messages.map((m:any,i:number)=><div key={m.id||i}><span className="wd-chat-byline">{m.role==='human'?display.user:display.assistant}</span><Template html={window.WorkdeskLegacy.markdown(m.content||'')}/></div>)}</div></>:<h2>{service?.greeting||'新建对话'}</h2>}
