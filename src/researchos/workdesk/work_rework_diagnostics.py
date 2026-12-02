@@ -1,6 +1,4 @@
 """Explicit diagnostic coordinator revisions; failures remain original evidence."""
-import time
-
 from .contracts import bounded_text
 from .store import digest, uid
 from .work_adjustments import prior_frontier
@@ -48,7 +46,7 @@ class WorkReworkDiagnostics:
         if (not auth or auth['plan_id'] != plan['id'] or auth['plan_version'] != plan['version'] or
                 auth['driver_generation'] != driver['generation']):
             raise ValueError(self.label + '诊断须使用当前方案和责任的准确授权。')
-        if len(rows) >= auth['max_attempts_total'] or time.time() >= auth['dispatch_before']:
+        if self.s.work_flows.dispatch_block(auth, rows):
             raise ValueError('原累计次数或派发截止已耗尽，不能登记诊断回合。')
         for run in rows:
             raw = self.s.work_units.evidence(db, run)

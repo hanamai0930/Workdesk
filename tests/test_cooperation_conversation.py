@@ -223,6 +223,9 @@ class CooperationConversationTests(LocalFlowCase):
         self.assertIn('主持人决策协议不符', view['problem'])
         self.assertIn('从原工作进度继续', view['problem'])
         self.assertEqual(len(errors_sent), 2)
+        controls = self.s.work_items.catalog(identity=identity)['work_items'][0]['cooperation']
+        self.assertTrue(controls['authorization']['run_until_complete'])
+        self.assertEqual(controls['flow']['record']['state'], 'PAUSED')
         completed_plan = [s['task_id'] for s in view['stages'] if s['stage'] == 'plan']
         self.assertEqual(len(completed_plan), 1)
         calls = len(self.calls)

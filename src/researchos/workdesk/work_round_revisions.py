@@ -1,6 +1,4 @@
 """Explicit next coordinator execution revision, retaining exact ordinary results."""
-import time
-
 from .contracts import bounded_text
 from .store import digest, uid
 from .work_transitions import plan_ref, source_ref
@@ -23,7 +21,7 @@ class WorkRoundRevisions:
         if (not auth or auth['plan_id'] != plan['id'] or auth['plan_version'] != plan['version'] or
                 auth['driver_generation'] != driver['generation']):
             raise ValueError('须使用当前方案和责任的准确派发授权。')
-        if len(rows) >= auth['max_attempts_total'] or time.time() >= auth['dispatch_before']:
+        if self.s.work_flows.dispatch_block(auth, rows):
             raise ValueError('原累计次数或派发截止已耗尽，不能登记新提案回合。')
         sources = [r for r in rows if r['plan_id'] == plan['id'] and r['generation'] == driver['generation']
                    and r['input']['unit']['role'] == 'coordinate']
