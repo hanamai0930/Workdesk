@@ -40,7 +40,7 @@ def connection_choices(service, db, access):
                      'efforts':m.get('selection_efforts',m.get('efforts',[])),
                      'default_effort':m.get('default_effort','default')}
                     for m in endpoints[c['provider']]['model_catalog']['models'] if m.get('runnable')]
-        result.append({k:c.get(k) for k in ('id','revision','provider','name','choice_label','model','effort')} |
+        result.append({k:c.get(k) for k in ('id','revision','provider','name','choice_label','model','effort','route','api_provider','api_name')} |
                       {'tier':'standard' if c.get('kind')=='partner_connection' else None,'turn_models':models})
     return result
 
@@ -112,9 +112,9 @@ def apply_language(assignments, text, connections, warnings, *, fixed=False):
         provider=min(mentions)[1] if mentions else None
         candidates=[c for c in connections if c['provider']==provider]
         if any(k in wanted for k in ('api','接口')):
-            candidates=[c for c in candidates if 'api' in str(c.get('choice_label','')).lower()]
+            candidates=[c for c in candidates if c.get('route')=='api' or 'api' in str(c.get('choice_label','')).lower()]
         elif any(k in wanted for k in ('官方账号','官方登录','订阅')):
-            candidates=[c for c in candidates if 'api' not in str(c.get('choice_label','')).lower()]
+            candidates=[c for c in candidates if c.get('route')=='account' or not c.get('route') and 'api' not in str(c.get('choice_label','')).lower()]
         named=[c for c in candidates if str(c.get('name') or '').lower() in wanted or
                str(c.get('choice_label') or '\x00').lower() in wanted]
         candidates=named or candidates

@@ -84,6 +84,7 @@ class Handler(BaseHTTPRequestHandler):
                 from .work_usage import report
                 value=report(self.server.service,args.get('id',[None])[0])
             elif parsed.path=='/api/v1/collaboration':value=self.server.service.collaboration.catalog(args.get('view',[None])[0])
+            elif parsed.path=='/api/v1/discussion-rooms':value=self.server.service.discussion_rooms.catalog(args.get('id',[None])[0])
             elif parsed.path=='/api/v1/integration-preview':value=self.server.service.collaboration.integration_preview(args.get('id',[''])[0])
             elif parsed.path=='/api/v1/operations':value=self.server.service.operations.catalog()
             elif parsed.path=='/api/v1/handoff-preview':value=self.server.service.operations.preview(args.get('id',[''])[0])

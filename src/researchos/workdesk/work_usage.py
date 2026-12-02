@@ -43,17 +43,20 @@ def report(service, identity=None):
                     json_extract(spec,'$.cooperative.plan_id') AS plan_id,
                     json_extract(spec,'$.cooperative.unit_key') AS unit_key,
                     json_extract(spec,'$.cooperative.discussion') AS discussion,
+                    json_extract(spec,'$.cooperative.room_id') AS room_id,
+                    json_extract(spec,'$.cooperative.room_operation') AS room_operation,
                     json_extract(spec,'$.cooperative.preparation_id') AS preparation_id,
                     json_extract(spec,'$.work_mode') AS work_mode,
                     json_extract(spec,'$.provider') AS provider,json_extract(spec,'$.model') AS model
                 FROM tasks AS t LEFT JOIN dispatches ON dispatches.task_id=t.id
                 WHERE coalesce(json_extract(spec,'$.interaction'),'')!='chat'
             )
-            SELECT t.*,coalesce(i.id,d.id,t.id) AS group_id,
-                coalesce(nullif(json_extract(display.data,'$.title'),''),i.title,json_extract(d.data,'$.title'),t.title) AS group_title,
+            SELECT t.*,coalesce(i.id,room.id,d.id,t.id) AS group_id,
+                coalesce(nullif(json_extract(display.data,'$.title'),''),i.title,json_extract(room.data,'$.title'),json_extract(d.data,'$.title'),t.title) AS group_title,
                 p.name AS project,p.id AS group_project_id,COALESCE(i.updated,t.updated) AS group_updated,
                 json_extract(conversation.data,'$.mode') AS conversation_mode
             FROM owned t LEFT JOIN work_items i ON i.id=t.item_id
+            LEFT JOIN collaboration room ON room.kind='discussion_room' AND room.id=t.room_id
             LEFT JOIN collaboration conversation ON conversation.kind='work_cooperation_conversation'
                 AND conversation.id='cooperation-conversation:'||i.id
             LEFT JOIN collaboration link ON link.id=t.id AND link.kind='link'
@@ -62,7 +65,8 @@ def report(service, identity=None):
             LEFT JOIN collaboration display ON display.kind='display' AND display.id=CASE
                 WHEN i.id IS NOT NULL THEN 'display:item:'||i.id
                 WHEN d.id IS NOT NULL THEN 'display:dialogue:'||d.id ELSE 'display:task:'||t.id END
-            LEFT JOIN projects p ON p.id=coalesce(i.project_id,json_extract(d.data,'$.project_id'),t.project_id)
+            LEFT JOIN projects p ON p.id=CASE WHEN room.id IS NOT NULL THEN json_extract(room.data,'$.project_id')
+                ELSE coalesce(i.project_id,json_extract(d.data,'$.project_id'),t.project_id) END
             WHERE (i.id IS NULL OR {item_visible})
               AND (i.id IS NOT NULL OR (d.id IS NOT NULL AND {dialogue_visible})
                    OR (d.id IS NULL AND {task_visible}))
@@ -97,7 +101,7 @@ def report(service, identity=None):
             plan_mode = plans.get(row['plan_id'],(None,{}))[0]
             group = groups.setdefault(row['group_id'], {'id':row['group_id'],'title':row['group_title'],
                 'project':row['project'],'project_id':row['group_project_id'],
-                'mode':row['conversation_mode'] or plan_mode or row['work_mode'] or 'independent',
+                'mode':'discussion' if row['room_id'] else row['conversation_mode'] or plan_mode or row['work_mode'] or 'independent',
                 'updated':row['group_updated'],'models':defaultdict(empty),'steps':[]})
             group['updated'] = max(group['updated'], row['updated'])
 
@@ -145,7 +149,8 @@ def report(service, identity=None):
                 group['models'].setdefault(key, empty())
             if identity is not None:
                 units = plans.get(task['plan_id'], (None,{}))[1]
-                discussion = {'expert':'第 0 轮 · 专家讨论','host':'第 0 轮 · 需求澄清'}.get(task['discussion'])
+                discussion = ('讨论整理草稿' if task['room_operation']=='organize' else '自由讨论') if task['room_id'] else {
+                    'expert':'第 0 轮 · 专家讨论','host':'第 0 轮 · 需求澄清'}.get(task['discussion'])
                 started, ended = attempt['started'], attempt['ended']
                 ended = ended if type(ended) in (int,float) and ended >= started else None
                 group['steps'].append({'id': attempt['id'], 'task_id': task['id'],

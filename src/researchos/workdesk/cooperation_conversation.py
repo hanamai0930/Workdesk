@@ -719,7 +719,13 @@ class CooperationConversation:
             can_send = state=='DISCUSSING' and row['pending'] is None and item['revision']==row['item_revision'] and item['state']=='OPEN'
             from .cooperation_activity import transcript
             public_messages,turns = transcript(self.s,db,item,row['messages'])
+            room_origin=row.get('discussion_origin')
+            origin_discussion=None
+            if room_origin:
+                room=self.s.discussion_rooms.row(db,room_origin['room_id'])
+                origin_discussion={'id':room['id'],'title':room['title'],'href':'#discussion/'+room['id']}
             return {'id':identity,'project_id':item['project_id'],'title':record.get('title') or item['title'],'mode':row['mode'],'state':state,
+                    'origin_discussion':origin_discussion,
                     'record':{'revision':record.get('revision',0),'pinned':record.get('pinned',False),
                               'archived':record.get('archived',False),'project':record.get('project',item['project_id']),
                               'can_archive_or_move':state=='COMPLETED' and row['pending'] is None and

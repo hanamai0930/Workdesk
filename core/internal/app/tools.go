@@ -73,6 +73,9 @@ var localToolSlot = make(chan struct{}, 1)
 
 func now() float64 { return float64(time.Now().UnixMilli()) / 1000 }
 func (a *App) toolCommand(command map[string]any) (any, error) {
+	return a.toolCommandMemoryAccess(command, 0)
+}
+func (a *App) toolCommandMemoryAccess(command map[string]any, memoryAccess int) (any, error) {
 	id, kind := str(command["id"]), str(command["kind"])
 	p, ok := command["payload"].(map[string]any)
 	if !uuidPattern.MatchString(id) || !ok {
@@ -146,8 +149,8 @@ func (a *App) toolCommand(command map[string]any) (any, error) {
 			if e != nil {
 				return e
 			}
-		case "memory.save", "memory.archive", "memory.delete", "memory.merge", "project.handoff-create":
-			receipt, e = applyMemory(s, id, kind, p)
+		case "memory.save", "memory.observe", "memory.append-correction", "memory.policy-save", "memory.refresh", "memory.change-prepare", "memory.change-confirm", "memory.archive", "memory.delete", "memory.merge", "project.handoff-create":
+			receipt, e = memoryCommand(s, id, kind, p, memoryAccess)
 			if e != nil {
 				return e
 			}

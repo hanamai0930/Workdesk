@@ -106,7 +106,8 @@
     composerSizes.set(el,signature);
   }
   function shell(){
-    $('#wb-new-label').textContent=v.mode==='chat'?'新聊天':'新工作';
+    const inDiscussion=/^#discussion(?:\/|$)/.test(location.hash);
+    $('#wb-new-label').textContent=inDiscussion?'新讨论':v.mode==='chat'?'新聊天':'新工作';
     const showing=['work','chat','home'].includes(location.hash.slice(1).split('/')[0]);
     const conversationPage=showing||/^#work-items\/view-(?:chat|work)\//.test(location.hash);
     for(const mode of ['chat','work']){
@@ -131,7 +132,7 @@
     $('#sidebar').setAttribute('aria-label',inSettings?'设置分类':inResources?'资料导航':'项目与对话');
     const section=$('#wb-section-label');
     const page=location.hash.slice(1).split('/')[0];
-    const sectionNames={settings:'设置',resources:'资料空间',operations:'恢复工具与诊断',control:'工作端与执行控制',collab:'协作队列',history:'历史交接',libraries:'资料库管理',extensions:'扩展管理'};
+    const sectionNames={settings:'设置',resources:'资料空间',discussion:'讨论室',operations:'恢复工具与诊断',control:'工作端与执行控制',collab:'协作队列',history:'历史交接',libraries:'资料库管理',extensions:'扩展管理'};
     if(section){section.textContent=sectionNames[page]||(managementSection?'工作与记录':'');section.hidden=!section.textContent;}
     const railLinks=[...document.querySelectorAll('.wk-rail a')];
     const matching=railLinks.filter(a=>{const href=a.getAttribute('href');return href&&(location.hash===href||location.hash.startsWith(href+'/'));}).sort((a,b)=>b.getAttribute('href').length-a.getAttribute('href').length)[0];
@@ -152,6 +153,15 @@
   const insideProjectChat=()=>v.chats.some(c=>c.id===v.activeChat&&c.list_project);
   function renderSidebar(){
     if(!$('#wb-sidebar'))return;
+    if(/^#discussion(?:\/|$)/.test(location.hash)){
+      shell();
+      window.WorkdeskReact?.release($('#wb-sidebar'));
+      const rooms=v.co?.discussion_rooms||[];
+      $('#wb-sidebar').title='讨论室';
+      $('#wb-sidebar').innerHTML='<nav class="wk-records" aria-label="讨论房间">'+
+        (rooms.length?rooms.map(room=>`<a class="wk-record ${location.hash==='#discussion/'+encodeURIComponent(room.id)?'active':''}" href="#discussion/${encodeURIComponent(room.id)}" ${location.hash==='#discussion/'+encodeURIComponent(room.id)?'aria-current="page"':''}>${icon('chat')}<span>${h(room.title)}</span>${room.pending?'<small>回复中</small>':''}</a>`).join(''):'<p class="sp-note">创建讨论室，选择想一起聊天的伙伴。</p>')+'</nav>';
+      return;
+    }
     const projectTree=v.mode==='work'||insideProjectChat();
     $('#wb-sidebar').title=projectTree?'项目与对话；全部记录目录支持全量搜索和分页。':'';
     shell();
@@ -217,6 +227,7 @@
       }else if(kind==='dialogue'){
         v.dialogue=v.co.dialogues.find(d=>d.id===id);if(!v.dialogue)throw Error('讨论记录不存在。');v.scene=v.dialogue.work_scene||'research';v.project=v.dialogue.project_id;v.type='cooperative';v.roles={...v.roles,...v.dialogue.work_roles};v.provider=v.dialogue.config.provider;v.files=v.dialogue.files.join('\n');v.attachments=v.dialogue.attachments||[];v.dialogueRuntime=v.dialogue.pending?await call('task?id='+encodeURIComponent(v.dialogue.pending)):null;
       }else if(kind==='records'||kind==='project'||kind==='archives'){
+        if(kind==='project'&&id)void window.WorkdeskReact?.projectMemory(id);
         $('#main').innerHTML=recordPage(kind,id,scene);renderSidebar();return;
       }else if(kind==='draft'){await features.applyDraft(id);}
       else{
@@ -949,6 +960,11 @@
     $('#wb-project-form [name=name]').focus();
   }
   async function act(action,el){
+    if(action==='new'&&/^#discussion(?:\/|$)/.test(location.hash)){
+      if(location.hash==='#discussion')window.dispatchEvent(new Event('workdesk-new-discussion'));
+      else location.hash='#discussion';
+      return;
+    }
     if(action==='composer-upload'||action==='composer-sources'||action==='composer-window'){
       const trigger=v.anchor;closeMenu();trigger?.focus();
       $({'composer-upload':'#wb-inline-files','composer-sources':'#main [data-wb-source-trigger]','composer-window':'#main [data-wb-window-trigger]'}[action])?.click();return;
@@ -1030,6 +1046,7 @@
     if(el.dataset.wbProject){if(v.detail||v.dialogue)return;
       if(v.project!==el.dataset.wbProject&&(v.files||v.attachments.length||v.preparingFiles)){toast('本条消息已关联材料。移除附件后可以切换工作区。');return;}
       v.project=el.dataset.wbProject;const selected=project();if(scenes[selected?.scene])v.scene=selected.scene;
+      void window.WorkdeskReact?.projectMemory(v.project);
       const fromComposer=v.anchor?.dataset.wbMenu==='work-tools';closeMenu();draw();features.autosave();
       if(fromComposer)requestAnimationFrame(()=>$('#wb-work-form [data-wb-menu="work-tools"]')?.focus());return;}
     if(!el.dataset.wb)return;e.preventDefault();

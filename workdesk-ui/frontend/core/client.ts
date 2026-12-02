@@ -54,6 +54,7 @@ function updatePending(command: CommandContext, retain: boolean, scope: string) 
 }
 
 const protectedCommands: Readonly<Record<string,string>> = {
+  'v2/memory-change/confirm': 'memory.change-confirm',
   'v1/chat-api-key': 'chat.api-key.save',
   'v1/chat-api-key/reuse': 'chat.api-key.reuse',
   'v1/chat-api-key/select': 'chat.api-key.select',

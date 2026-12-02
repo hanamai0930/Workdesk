@@ -4,6 +4,7 @@
   const definitions=Object.freeze({
     connect:{routes:['connect'],scripts:[],styles:['../frontend/modules/connection-setup.css'],sources:['../frontend/modules/connection-setup.tsx']},
     resources:{routes:['resources'],scripts:[],styles:['../frontend/modules/resource-space.css'],sources:['../frontend/modules/resource-space.tsx','../frontend/modules/resource-knowledge.tsx','../frontend/modules/project-memory.tsx']},
+    discussion:{routes:['discussion'],scripts:[],styles:['../frontend/modules/discussion-room.css'],sources:['../frontend/modules/discussion-room.tsx']},
     workitems:{routes:['work-items'],scripts:['work-items-page.js','cooperation-toolbar.js'],styles:['work-items-page.css','cooperation-toolbar.css','conversation-detail.css'],sources:['../frontend/modules/work-item-file-preview.tsx','conversation-detail.js','chat-detail-data.js','work-detail-data.js']},
     files:{routes:['files'],scripts:['files-page.js'],styles:['files-page.css']},
     records:{routes:['records'],scripts:['records-page.js'],styles:['records-page.css']},
@@ -25,6 +26,7 @@
   definitions.projects.styles.push('../frontend/core/document-tools.css');
   definitions.projects.sources.push(...['project-coordination.tsx','coordination-types.ts','coordination-editor.tsx','coordination-delivery.tsx','coordination-attach.tsx','coordination-accounting.tsx','coordination-preview.tsx','coordination-export.tsx'].map(name=>'../frontend/core/'+name));
   definitions.projects.styles.push('../frontend/core/project-coordination.css');
+  definitions.resources.styles.push('../frontend/modules/project-memory.css');
   definitions.settings.sources.push('../frontend/modules/settings-token-usage.tsx','../frontend/modules/settings-inbox.tsx','../frontend/modules/settings-project-budget.tsx');
   definitions.settings.sources.push('../frontend/modules/settings-work-usage.tsx');
   definitions.settings.styles.push('../frontend/modules/settings-token-usage.css');
@@ -85,7 +87,7 @@
     shared:{scripts:['app.js','appearance.js','ui-modules.js','ui-dialogs.js','support-common.js','settings-preferences.js'],styles:['style.css','workbench.css','appearance.css','management-navigation.css','../frontend/modules/conversation-scroll.css'],
       sources:['../index.html','../package.json','../pnpm-lock.yaml','../pnpm-workspace.yaml','../components.json','../tsconfig.json','../vite.config.ts',
         '../frontend/main.tsx','../frontend/bridge.d.ts','../frontend/styles.css','../frontend/lib/utils.ts','../frontend/lib/render.tsx',
-        '../frontend/core/client.ts','../frontend/core/legacy-loader.ts','../frontend/core/workspace.tsx','../frontend/core/workspace.css','../frontend/core/partner-runtime.tsx',
+        '../frontend/core/client.ts','../frontend/core/project-context.ts','../frontend/core/legacy-loader.ts','../frontend/core/workspace.tsx','../frontend/core/workspace.css','../frontend/core/partner-runtime.tsx',
         '../frontend/modules/shell.tsx','../frontend/components/template.tsx','../frontend/lib/format.ts',
         '../frontend/modules/conversation-scroll.tsx',
         '../frontend/components/safe-markdown.tsx','../frontend/components/safe-markdown.css',

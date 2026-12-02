@@ -85,6 +85,23 @@ func (a *App) api(w http.ResponseWriter, r *http.Request, path string) {
 		}
 		return
 	}
+	if path == "/api/v2/memory-change/confirm" && r.Method == "POST" {
+		if !memoryUIRequest(r) {
+			response(w, 403, map[string]any{"error": "记忆高权限操作须从产品界面确认"})
+			return
+		}
+		if e := a.verifySources(); e != nil {
+			failed(w, e)
+			return
+		}
+		value, e := a.toolCommandMemoryAccess(map[string]any{"id": str(body["id"]), "kind": "memory.change-confirm", "payload": body}, memoryConfirmAccess)
+		if e != nil {
+			failed(w, e)
+		} else {
+			response(w, 200, value)
+		}
+		return
+	}
 	if path == "/api/v1/instance" && r.Method == "GET" {
 		response(w, 200, a.Identity())
 		return
@@ -122,7 +139,11 @@ func (a *App) api(w http.ResponseWriter, r *http.Request, path string) {
 	if path == "/api/v1/command" && r.Method == "POST" {
 		kind := str(body["kind"])
 		if strings.HasPrefix(kind, "maintenance.") || kind == "workspace-kit.apply" || strings.HasPrefix(kind, "coordination.") {
-			result, e := a.toolCommand(body)
+			access := 0
+			if memoryUIRequest(r) {
+				access = memoryUIAccess
+			}
+			result, e := a.toolCommandMemoryAccess(body, access)
 			if e != nil {
 				failed(w, e)
 			} else {
@@ -144,7 +165,11 @@ func (a *App) api(w http.ResponseWriter, r *http.Request, path string) {
 			return
 		}
 		if kind == "work.complete" || kind == "work.guidance" || kind == "chat.work-draft" || kind == "notice.create" || kind == "notice.state" || strings.HasPrefix(kind, "schedule.tool-") || strings.HasPrefix(kind, "project.archive.") || strings.HasPrefix(kind, "memory.") || kind == "project.handoff-create" || kind == "tool.run" || kind == "tool.cancel" || kind == "tool.input" || kind == "budget.save" || kind == "tool.select-window" || kind == "document.reject" || kind == "tool.authorize" || kind == "tool.revoke" || kind == "tool.decide" {
-			result, e := a.toolCommand(body)
+			access := 0
+			if memoryUIRequest(r) {
+				access = memoryUIAccess
+			}
+			result, e := a.toolCommandMemoryAccess(body, access)
 			if e != nil {
 				failed(w, e)
 			} else {
@@ -200,6 +225,9 @@ func readBody(w http.ResponseWriter, r *http.Request) ([]byte, error) {
 }
 func (a *App) v2(w http.ResponseWriter, r *http.Request, path string) (any, error) {
 	q := r.URL.Query()
+	if path == "/api/v2/memory-context" || path == "/api/v2/memory-sources" || path == "/api/v2/memory-policy" || path == "/api/v2/memory-change" {
+		return a.memoryRead(path, q)
+	}
 	if path == "/api/v2/maintenance-request" {
 		return a.maintenanceView(q.Get("id"))
 	}
@@ -483,7 +511,7 @@ func (a *App) UIHandler(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if strings.HasPrefix(route, "api/v1/") || strings.HasPrefix(route, "api/v2/") {
-		a.api(w, r, "/"+route)
+		a.api(w, withMemoryUI(r), "/"+route)
 		return
 	}
 	if route == "api/dev-exit" {

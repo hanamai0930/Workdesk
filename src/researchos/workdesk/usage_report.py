@@ -293,10 +293,13 @@ def work_context(db, service):
             FROM collaboration WHERE kind='work_dispatch' GROUP BY task_id
             HAVING count(DISTINCT json_extract(data,'$.item_id'))=1
         )
-        SELECT t.id,t.title,t.spec,p.name AS project,i.id AS item_id,i.title AS item_title
+        SELECT t.id,t.title,t.spec,p.name AS project,i.id AS item_id,i.title AS item_title,
+            room.id AS room_id,json_extract(room.data,'$.title') AS room_title
         FROM tasks t LEFT JOIN dispatches ON dispatches.task_id=t.id
         LEFT JOIN work_items i ON i.id=coalesce(json_extract(t.spec,'$.cooperative.item_id'),dispatches.item_id)
-        LEFT JOIN projects p ON p.id=coalesce(i.project_id,t.project_id)
+        LEFT JOIN collaboration room ON room.kind='discussion_room' AND room.id=json_extract(t.spec,'$.cooperative.room_id')
+        LEFT JOIN projects p ON p.id=CASE WHEN room.id IS NOT NULL THEN json_extract(room.data,'$.project_id')
+            ELSE coalesce(i.project_id,t.project_id) END
         WHERE {visible} AND (i.id IS NULL OR {item_visible})
     """):
         spec = json.loads(row['spec'])
@@ -305,8 +308,10 @@ def work_context(db, service):
         stage = {'expert': '第 0 轮 · 专家讨论', 'host': '第 0 轮 · 需求澄清'}.get(cooperative.get('discussion')) or stage
         if cooperative.get('preparation_id'):
             stage = '方案准备'
-        contexts[row['id']] = {'business_task_id': row['item_id'] or row['id'],
-            'task_title': row['item_title'] or row['title'], 'project': row['project'],
+        if row['room_id']:
+            stage = '讨论整理草稿' if cooperative.get('room_operation')=='organize' else '自由讨论'
+        contexts[row['id']] = {'business_task_id': row['item_id'] or row['room_id'] or row['id'],
+            'task_title': row['item_title'] or row['room_title'] or row['title'], 'project': row['project'],
             'stage': stage or (row['title'] if cooperative else '独立工作')}
     from .partner_usage import objects
     project_names = {row['id']: row['name'] for row in db.execute('SELECT id,name FROM projects')}

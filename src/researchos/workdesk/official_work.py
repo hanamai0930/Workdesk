@@ -236,6 +236,9 @@ def send(service, db, payload, *, cooperative=None):
             baseline['computer_mcp'] = _gemini_mcp_workspace_trusted(home, root)
     elif payload.get('computer_window') is not None:
         raise ValueError('当前工作方式不能绑定窗口。')
+    if not (spec.get('cooperative') or {}).get('room_id'):
+        from .memory_runtime import context as memory_context
+        baseline['memory_context'] = memory_context(db, spec, note)
     identity,owner=uid(),uid();now=time.time()
     fork=task['spec'].get('native_fork') if not prior else None
     session=prior['session_id'] if prior and not (handoff or recovery) else fork['session_id'] if fork else uid()
@@ -288,6 +291,11 @@ class RuntimeControl:
 
 def run(service, identity, stop, resume_mode, note):
     attempt=service.store.attempt(identity);task=service.store.task(attempt['task_id'])
+    frozen = (attempt.get('baseline') or {}).get('memory_context')
+    if frozen:
+        from .memory_runtime import current as current_memory
+        with service.store.read() as db:
+            task['_memory_context'] = current_memory(db, task['spec'], note or task['spec']['goal'], frozen)
     tools=RuntimeControl(service,task,attempt,stop)
     prior=[a for a in service.store.attempts(task['id']) if a['id']!=identity]
     resume=prior[-1] if prior and resume_mode=='native' else task['spec'].get('native_fork') if resume_mode=='native_fork' else None
@@ -321,6 +329,8 @@ def run(service, identity, stop, resume_mode, note):
         elif task['spec'].get('work_mode')=='cooperative' and result['state']=='COMPLETED':
             from .project_dispatch import capture_member
             capture_member(service,db,task,service.store.attempt(identity,db))
+    from .memory_runtime import refresh as refresh_memory
+    refresh_memory(task['project_id'])
 
 
 def _legacy_run(service,task,attempt,tools,stop,resume,note):

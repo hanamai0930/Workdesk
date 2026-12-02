@@ -1,0 +1,22 @@
+@scope ([data-ui-module="discussion"]) {
+  .wd-discussion-room{display:grid;grid-template-columns:220px minmax(0,1fr);min-height:100%;color:var(--wk-text);background:var(--wk-bg);font-size:14px}
+  .wd-room-index{border-right:1px solid var(--wk-line);padding:20px 14px;display:flex;flex-direction:column;gap:12px;min-width:0}
+  .wd-room-index h1{font-size:18px;margin:0}.wd-room-index nav{display:grid;gap:7px}.wd-room-index nav a{display:grid;gap:5px;padding:9px;border-radius:8px;overflow-wrap:anywhere}
+  .wd-room-index nav a[aria-current]{background:var(--wk-hover)}.wd-room-index small,.wd-room-muted{color:var(--wk-muted);font-size:12px}
+  .wd-room-main{min-width:0;padding:20px clamp(16px,4vw,48px);display:grid;align-content:start;gap:16px;max-width:1200px;width:100%;margin-inline:auto}
+  .wd-room-heading{display:flex;align-items:start;justify-content:space-between;gap:12px}.wd-room-heading h1{font-size:20px;margin:0}.wd-room-heading p{color:var(--wk-muted);margin:7px 0}
+  .wd-room-card,.wd-room-message{border:1px solid var(--wk-line);border-radius:12px;padding:16px;min-width:0;background:var(--wk-panel,var(--wk-bg));overflow-wrap:anywhere}
+  .wd-room-card h2,.wd-room-drafts h2{font-size:16px;margin:0 0 10px}.wd-room-card h3{font-size:14px;margin:0 0 8px}.wd-room-card p{margin:8px 0;line-height:1.65}
+  .wd-room-card label,.wd-room-composer>label{display:grid;gap:6px;margin-block:10px}.wd-room-card textarea,.wd-room-composer textarea{min-height:100px;width:100%}
+  .wd-room-card select,.wd-room-member select{font:inherit;min-width:0;width:100%;border:1px solid var(--wk-line);padding:7px;border-radius:6px;background:var(--wk-bg);color:var(--wk-text)}
+  .wd-room-card fieldset{min-width:0;border:0;margin:0;padding:0}.wd-room-card .wd-room-member,.wd-room-member{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1fr) minmax(80px,.7fr);gap:9px;border:1px solid var(--wk-line);padding:10px;margin:9px 0;border-radius:8px;min-width:0}
+  .wd-room-member legend{font-size:12px;padding:0 4px}.wd-room-member label{display:grid;gap:5px;margin:0;font-size:12px;min-width:0}.wd-room-recipients{display:grid;gap:8px;margin-block:10px}
+  .wd-room-actions{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin-top:10px}.wd-room-actions a,.wd-room-card a{text-decoration:underline;text-underline-offset:3px}
+  .wd-room-messages{display:grid;align-content:start;gap:14px;height:clamp(260px,55vh,600px);min-height:260px;overflow:auto;padding:3px;overscroll-behavior:contain;scrollbar-gutter:stable}
+  .wd-room-message[data-role="user"]{margin-left:8%;background:color-mix(in srgb,var(--wk-work-accent,#2d6755) 5%,var(--wk-bg))}.wd-room-message header{display:flex;justify-content:space-between;align-items:start;gap:12px;font-size:12px;color:var(--wk-muted);margin-bottom:10px}
+  .wd-room-check,.wd-room-card .wd-room-check{display:flex;align-items:start;gap:7px;line-height:1.6}.wd-room-check input{margin-top:4px;flex:none}.wd-room-message time{font-size:11px;flex:none}
+  .wd-room-composer{padding:14px;border:1px solid var(--wk-line);border-radius:12px}.wd-room-composer summary,.wd-room-card summary{cursor:pointer;font-size:13px}
+  .wd-room-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px 12px}.wd-room-drafts{display:grid;gap:12px}.wd-room-card blockquote{border-left:2px solid var(--wk-line);padding:8px 12px;margin:8px 0;white-space:pre-wrap;max-height:35vh;overflow:auto}
+  .wd-room-error{color:var(--danger,#a02d35)}.wd-turn-activity{font-size:12px;color:var(--wk-muted);margin:8px 0}.wd-turn-activity summary{cursor:pointer}.wd-turn-activity ol{padding-left:18px;max-height:35vh;overflow:auto}.wd-turn-activity li div{white-space:pre-wrap;line-height:1.6}
+  @media(max-width:800px){.wd-discussion-room{grid-template-columns:minmax(0,1fr)}.wd-room-index{border-right:0;border-bottom:1px solid var(--wk-line);padding:12px 16px}.wd-room-index nav{display:flex;overflow:auto;max-height:100px}.wd-room-index nav a{min-width:160px;max-width:220px}.wd-room-main{padding:16px}.wd-room-member,.wd-room-card .wd-room-member{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.wd-room-message header{flex-direction:column;gap:4px}.wd-room-card,.wd-room-message{padding:12px}}
+}

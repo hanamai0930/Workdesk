@@ -102,6 +102,10 @@ class Collaboration(PlanCommands, CandidateCommands, CollaborationScheduler):
                         'display_records':self.all(db,'display'),'work_records':organized['records'],'work_projects':organized['projects'],
                         'sidebar_work_records':organized['sidebar_records'],
                         'sidebar_cooperation_conversations':self.s.cooperation_conversation.sidebar_entries(db),
+                        'sidebar_discussion_rooms':[{k:r[k] for k in ('id','title','project_id','revision','updated')}
+                            for r in self.all(db,'discussion_room')],
+                        'discussion_rooms':[{k:r[k] for k in ('id','title','project_id','updated','pending')}
+                            for r in self.all(db,'discussion_room')],
                         'no_dispatch':True,'view':'workbench'}
             plans=self.all(db,'plan')
             for p in plans:p['items']=self.items_view(db,p)

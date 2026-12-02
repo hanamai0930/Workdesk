@@ -16,6 +16,8 @@ def selected(task):
 
 
 def prompt(task,text,resume=False,*,mcp_label='已加载的 MCP'):
+    from .memory_runtime import prompt as memory_prompt
+    text = memory_prompt(text, task.get('_memory_context'))
     data=selected(task)
     if task['spec'].get('plan_only'):
         text='【计划模式】本回合只分析与形成方案。请勿修改项目、运行会改变状态的操作或开始实施。\n\n'+text

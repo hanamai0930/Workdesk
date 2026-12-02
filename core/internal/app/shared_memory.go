@@ -1,0 +1,1347 @@
+package app
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/url"
+	"sort"
+	"strconv"
+	"strings"
+	"unicode"
+
+	"workdesk/core/internal/storage"
+)
+
+// Access comes from a private HTTP context, never a header or model payload.
+type memoryUIKey struct{}
+
+const memoryUIAccess = 1
+const memoryConfirmAccess = 2
+
+type memoryLinkRef struct {
+	Kind string `json:"kind"`
+	ID   string `json:"id"`
+}
+type memoryPolicy struct {
+	Revision  int64 `json:"revision"`
+	Automatic bool  `json:"automatic"`
+	Recall    bool  `json:"recall"`
+}
+type memoryChange struct {
+	ID         string           `json:"proposal_id"`
+	Hash       string           `json:"proposal_hash"`
+	Operation  string           `json:"operation"`
+	Parameters map[string]any   `json:"parameters"`
+	Targets    []map[string]any `json:"targets"`
+	Effects    []string         `json:"effects"`
+	State      string           `json:"state"`
+	Created    float64          `json:"created"`
+}
+
+func memoryUIRequest(r *http.Request) bool { v, _ := r.Context().Value(memoryUIKey{}).(bool); return v }
+func withMemoryUI(r *http.Request) *http.Request {
+	return r.WithContext(context.WithValue(r.Context(), memoryUIKey{}, true))
+}
+func memoryHash(v any) string {
+	raw, _ := json.Marshal(v)
+	return fmt.Sprintf("%x", sha256.Sum256(raw))
+}
+func textMemoryHash(v string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(v))) }
+func memorySourceKey(ref memorySource) string {
+	id := ref.ID
+	if ref.Version != nil {
+		id = ref.Version.Source + "/" + ref.Version.Entry
+	}
+	if ref.Citation != nil {
+		id = ref.Citation.Source + "/" + ref.Citation.Locator
+	}
+	return memoryHash([]string{ref.Kind, ref.Room, id})
+}
+func blockedMemorySource(s *storage.Session, ref memorySource) bool {
+	rows, e := s.Execute("SELECT id FROM collaboration WHERE kind='memory_source_suppression' AND id=?", []any{"memory-source:" + memorySourceKey(ref)})
+	return e != nil || len(rows.Rows) > 0
+}
+func memoryMetadata(row *memoryRecord, p map[string]any) error {
+	for key, target := range map[string]*string{"record_type": &row.RecordType, "formation": &row.Formation, "condition": &row.Condition, "lifecycle": &row.Lifecycle, "source_quote": &row.SourceQuote} {
+		if v, exists := p[key]; exists {
+			*target = str(v)
+		}
+	}
+	if row.RecordType == "" {
+		row.RecordType = "user_note"
+	}
+	if row.Formation == "" {
+		row.Formation = "explicit"
+	}
+	if row.Lifecycle == "" {
+		row.Lifecycle = "active"
+	}
+	if !strings.Contains("|user_note|user_instruction|historical_fact|observation|inference|project_short_term|project_long_term|conversation|", "|"+row.RecordType+"|") {
+		return errors.New("记忆内容类型无效")
+	}
+	if !strings.Contains("|explicit|observed|automatic|", "|"+row.Formation+"|") {
+		return errors.New("记忆形成方式无效")
+	}
+	if !strings.Contains("|active|deferred|abandoned|", "|"+row.Lifecycle+"|") || len([]rune(row.Condition)) > 2000 {
+		return errors.New("适用条件或暂缓状态无效")
+	}
+	if raw, exists := p["links"]; exists {
+		b, _ := json.Marshal(raw)
+		var links []memoryLinkRef
+		if json.Unmarshal(b, &links) != nil || len(links) > 32 {
+			return errors.New("记忆关联过多或无效")
+		}
+		seen := map[string]bool{}
+		row.Links = nil
+		for _, l := range links {
+			if l.ID == "" || len(l.ID) > 256 || !strings.Contains("|project|partner|room|dialogue|", "|"+l.Kind+"|") {
+				return errors.New("记忆关联须为准确项目、伙伴、房间或对话")
+			}
+			key := l.Kind + ":" + l.ID
+			if !seen[key] {
+				seen[key] = true
+				row.Links = append(row.Links, l)
+			}
+		}
+	}
+	return nil
+}
+func readMemoryPolicy(s *storage.Session) (memoryPolicy, error) {
+	policy := memoryPolicy{Automatic: true, Recall: true}
+	rows, e := s.Execute("SELECT data FROM collaboration WHERE kind='memory_policy' AND id='memory-policy'", nil)
+	if e != nil {
+		return policy, e
+	}
+	if len(rows.Rows) > 0 {
+		e = json.Unmarshal([]byte(str(rows.Rows[0][0])), &policy)
+	}
+	return policy, e
+}
+func memoryJSON(s *storage.Session, kind, id string) (map[string]any, error) {
+	rows, e := s.Execute("SELECT data FROM collaboration WHERE kind=? AND id=?", []any{kind, id})
+	if e != nil {
+		return nil, e
+	}
+	if len(rows.Rows) != 1 {
+		return nil, errors.New("本机来源不存在或已删除")
+	}
+	var v map[string]any
+	e = json.Unmarshal([]byte(str(rows.Rows[0][0])), &v)
+	return v, e
+}
+func anyRows(v any) []map[string]any {
+	raw, _ := json.Marshal(v)
+	var rows []map[string]any
+	_ = json.Unmarshal(raw, &rows)
+	return rows
+}
+func resolveLocalMemorySource(s *storage.Session, project string, ref memorySource) (memorySource, error) {
+	return resolveLocalMemorySourceDepth(s, project, ref, 0)
+}
+func resolveLocalMemorySourceDepth(s *storage.Session, project string, ref memorySource, depth int) (memorySource, error) {
+	if depth > 16 {
+		return ref, errors.New("来源血缘过深，停止自动提炼")
+	}
+	var text, role, title, href string
+	var at float64
+	var revision int64 = 1
+	switch ref.Kind {
+	case "discussion_message":
+		room, e := memoryJSON(s, "discussion_room", ref.Room)
+		if e != nil {
+			return ref, e
+		}
+		if str(room["state"]) == "DELETED" || room["deleted"] == true {
+			return ref, errors.New("讨论来源已删除")
+		}
+		if project != "" && str(room["project_id"]) != project {
+			return ref, errors.New("讨论来源不属于当前项目")
+		}
+		found := false
+		for _, m := range anyRows(room["messages"]) {
+			if str(m["id"]) == ref.ID {
+				text = str(m["text"])
+				role = str(m["role"])
+				if role == "assistant" {
+					if source, ok := m["source"].(map[string]any); ok {
+						if e := memoryReferencesAvailable(s, anyRows(source["memory_references"]), depth+1); e != nil {
+							return ref, e
+						}
+						if str(source["task_id"]) != "" {
+							if e := memoryDerivedAncestry(s, str(source["task_id"]), str(source["attempt_id"]), depth+1); e != nil {
+								return ref, e
+							}
+						}
+					}
+				}
+				member, _ := m["member"].(map[string]any)
+				ref.Partner = str(member["provider"])
+				revision = number(m["revision"])
+				if revision < 1 {
+					revision = 1
+				}
+				at, _ = m["at"].(float64)
+				found = true
+				break
+			}
+		}
+		if !found {
+			return ref, errors.New("讨论消息已不存在")
+		}
+		title = str(room["title"])
+		href = "#discussion/" + url.PathEscape(ref.Room)
+	case "chat_message", "dialogue_message":
+		kind := "ui_chat"
+		if ref.Kind == "dialogue_message" {
+			kind = "dialogue"
+		}
+		chat, e := memoryJSON(s, kind, ref.Room)
+		if e != nil {
+			return ref, e
+		}
+		if chat["deleted"] == true {
+			return ref, errors.New("对话来源已删除")
+		}
+		if project != "" && str(chat["project"]) != project && str(chat["project_id"]) != project {
+			return ref, errors.New("对话不属于当前项目")
+		}
+		found := false
+		for _, m := range anyRows(chat["messages"]) {
+			if str(m["id"]) == ref.ID {
+				text = str(m["content"])
+				role = str(m["role"])
+				at, _ = m["at"].(float64)
+				if at == 0 {
+					at, _ = m["created"].(float64)
+				}
+				found = true
+				break
+			}
+		}
+		if !found {
+			return ref, errors.New("本机未保存该条对话正文")
+		}
+		if role == "human" {
+			role = "user"
+		}
+		title = str(chat["title"])
+		href = "#chat/" + url.PathEscape(ref.Room)
+		if kind == "dialogue" {
+			href = "#work/dialogue/" + url.PathEscape(ref.Room)
+		}
+	case "task_prompt", "task_reply":
+		rows, e := s.Execute("SELECT title,project_id,spec FROM tasks WHERE id=? AND NOT EXISTS(SELECT 1 FROM collaboration WHERE kind='display' AND id='display:task:'||tasks.id AND json_extract(data,'$.deleted'))", []any{ref.Room})
+		if e != nil {
+			return ref, e
+		}
+		if len(rows.Rows) != 1 || (project != "" && str(rows.Rows[0][1]) != project) {
+			return ref, errors.New("本机工作来源已删除或范围不符")
+		}
+		title = str(rows.Rows[0][0])
+		href = "#work/task/" + url.PathEscape(ref.Room)
+		role = "system"
+		if ref.Kind == "task_prompt" {
+			if ref.ID != ref.Room {
+				return ref, errors.New("工作输入来源身份不符")
+			}
+			var spec map[string]any
+			_ = json.Unmarshal([]byte(str(rows.Rows[0][2])), &spec)
+			text = str(spec["goal"])
+		} else {
+			if e := memoryDerivedAncestry(s, ref.Room, ref.ID, depth+1); e != nil {
+				return ref, e
+			}
+			r, e := s.Execute("SELECT result,started FROM attempts WHERE id=? AND task_id=?", []any{ref.ID, ref.Room})
+			if e != nil {
+				return ref, e
+			}
+			if len(r.Rows) != 1 {
+				return ref, errors.New("工作回复来源不存在")
+			}
+			var result map[string]any
+			_ = json.Unmarshal([]byte(str(r.Rows[0][0])), &result)
+			text = str(result["answer"])
+			at, _ = r.Rows[0][1].(float64)
+			role = "assistant"
+			if text == "" {
+				events, e := s.Execute("SELECT json_extract(payload,'$.text') FROM events WHERE task_id=? AND attempt_id=? AND kind='model_delta' ORDER BY seq", []any{ref.Room, ref.ID})
+				if e != nil {
+					return ref, e
+				}
+				for _, event := range events.Rows {
+					text += str(event[0])
+				}
+			}
+		}
+	case "user_input":
+		input, e := memoryJSON(s, "memory_user_input", ref.ID)
+		if e != nil {
+			return ref, e
+		}
+		text = str(input["text"])
+		role = "user"
+		at, _ = input["at"].(float64)
+		title = "用户在记忆库中保存的原文"
+		href = "#resources/memory"
+	case "project_snapshot":
+		if project == "" || ref.ID != project {
+			return ref, errors.New("项目快照范围无效")
+		}
+		rows, e := s.Execute("SELECT name,root FROM projects WHERE id=?", []any{project})
+		if e != nil {
+			return ref, e
+		}
+		if len(rows.Rows) != 1 {
+			return ref, errors.New("项目已不存在")
+		}
+		text = "项目：" + str(rows.Rows[0][0]) + "\n目录：" + str(rows.Rows[0][1])
+		role = "system"
+		title = str(rows.Rows[0][0])
+		href = "#projects/" + url.PathEscape(project)
+	case "work_item_snapshot":
+		rows, e := s.Execute("SELECT project_id FROM work_items WHERE id=? AND NOT EXISTS(SELECT 1 FROM collaboration WHERE kind='display' AND id='display:item:'||work_items.id AND json_extract(data,'$.deleted'))", []any{ref.ID})
+		if e != nil {
+			return ref, e
+		}
+		if len(rows.Rows) != 1 || (project != "" && str(rows.Rows[0][0]) != project) {
+			return ref, errors.New("工作来源已删除或不属于当前项目")
+		}
+		snapshot, e := memoryJSON(s, "memory_source_snapshot", memorySnapshotKey(ref))
+		if e != nil {
+			return ref, e
+		}
+		text = str(snapshot["text"])
+		role = "system"
+		revision = number(snapshot["revision"])
+		title = str(snapshot["title"])
+		at, _ = snapshot["at"].(float64)
+		href = "#work-items/item/" + url.PathEscape(ref.ID)
+	default:
+		return ref, errors.New("本地来源类型不支持")
+	}
+	if strings.TrimSpace(text) == "" || ref.Revision != revision || ref.Hash == "" || ref.Hash != textMemoryHash(text) {
+		return ref, errors.New("来源修订、原文或摘要不符，请重新选择本机来源")
+	}
+	ref.Quote = text
+	ref.Role = role
+	ref.At = at
+	ref.Title = title
+	ref.Href = href
+	return ref, nil
+}
+func liveMemory(s *storage.Session, row memoryRecord, depth int) bool {
+	if row.State == "DELETED" || depth > 12 {
+		return false
+	}
+	for _, ref := range row.Sources {
+		if blockedMemorySource(s, ref) {
+			return false
+		}
+		if ref.Kind == "memory" {
+			source, e := getMemory(s, row.Project, ref.ID, ref.Revision, true)
+			if e != nil || !liveMemory(s, source, depth+1) {
+				return false
+			}
+		} else if ref.Kind == "discussion_message" || ref.Kind == "chat_message" || ref.Kind == "dialogue_message" || ref.Kind == "task_prompt" || ref.Kind == "task_reply" || ref.Kind == "user_input" || ref.Kind == "project_snapshot" || ref.Kind == "work_item_snapshot" {
+			if _, e := resolveLocalMemorySourceDepth(s, row.Project, ref, depth+1); e != nil {
+				return false
+			}
+		} else {
+			if _, e := validateMemorySources(s, row.Project, []memorySource{ref}); e != nil {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// A result may repeat text received before a withdrawal. Only persisted exact
+// references establish ancestry; original task and room transcripts stay intact.
+func memoryDerivedAncestry(s *storage.Session, task, attempt string, depth int) error {
+	if depth > 16 {
+		return errors.New("记忆来源血缘过深，停止自动提炼")
+	}
+	query := "SELECT t.spec,a.baseline FROM tasks t JOIN attempts a ON a.task_id=t.id WHERE t.id=?"
+	args := []any{task}
+	if attempt != "" {
+		query += " AND a.id=?"
+		args = append(args, attempt)
+	} else {
+		query += " ORDER BY a.started DESC LIMIT 1"
+	}
+	rows, e := s.Execute(query, args)
+	if e != nil {
+		return e
+	}
+	if len(rows.Rows) != 1 {
+		return errors.New("派生回复的准确工作来源不存在")
+	}
+	var spec, baseline map[string]any
+	if json.Unmarshal([]byte(str(rows.Rows[0][0])), &spec) != nil {
+		return errors.New("工作来源配置不可核对")
+	}
+	if str(rows.Rows[0][1]) != "" && json.Unmarshal([]byte(str(rows.Rows[0][1])), &baseline) != nil {
+		return errors.New("工作来源的记忆基线不可核对")
+	}
+	context, _ := baseline["memory_context"].(map[string]any)
+	cooperative, _ := spec["cooperative"].(map[string]any)
+	refs := append(anyRows(context["memories"]), anyRows(cooperative["memory_references"])...)
+	return memoryReferencesAvailable(s, refs, depth)
+}
+func memoryReferencesAvailable(s *storage.Session, refs []map[string]any, depth int) error {
+	for _, ref := range refs {
+		id, revision := str(ref["id"]), number(ref["revision"])
+		if id == "" || revision < 1 {
+			return errors.New("派生来源的记忆引用身份不完整")
+		}
+		raw, e := memoryJSON(s, memoryKind, id)
+		if e != nil {
+			return errors.New("派生回复引用的记忆已撤回")
+		}
+		b, _ := json.Marshal(raw)
+		var memory memoryRecord
+		if json.Unmarshal(b, &memory) != nil {
+			return errors.New("派生记忆无法核对")
+		}
+		if memory.State == "DELETED" || memory.Revision != revision || blockedMemorySource(s, memorySource{Kind: "memory", ID: id}) || !liveMemory(s, memory, depth+1) {
+			return errors.New("派生回复引用的记忆已撤回或变更，不能重新提炼")
+		}
+		if project, ok := ref["project_id"]; ok && str(project) != memory.Project {
+			return errors.New("派生记忆引用范围不符")
+		}
+	}
+	return nil
+}
+func memoryCommand(s *storage.Session, command, kind string, p map[string]any, access int) (map[string]any, error) {
+	switch kind {
+	case "memory.policy-save":
+		if access < memoryUIAccess {
+			return nil, errors.New("记忆开关只能在产品界面设置")
+		}
+		policy, e := readMemoryPolicy(s)
+		if e != nil {
+			return nil, e
+		}
+		automatic, ok := p["automatic"].(bool)
+		recall, ok2 := p["recall"].(bool)
+		if !ok || !ok2 || number(p["revision"]) != policy.Revision {
+			return nil, errors.New("记忆设置已变化，请刷新")
+		}
+		policy.Revision++
+		policy.Automatic = automatic
+		policy.Recall = recall
+		e = putMemoryObject(s, "memory_policy", "memory-policy", policy)
+		return map[string]any{"policy": policy}, e
+	case "memory.refresh":
+		return refreshMemory(s, command, str(p["project_id"]), str(p["room_id"]))
+	case "memory.change-prepare":
+		return prepareMemoryChange(s, command, p)
+	case "memory.change-confirm":
+		if access != memoryConfirmAccess {
+			return nil, errors.New("须在记忆库的高权限确认界面完成操作")
+		}
+		return confirmMemoryChange(s, command, p)
+	case "memory.append-correction":
+		if access < memoryUIAccess {
+			return nil, errors.New("用户更正须在记忆界面提交；伙伴可追加观察")
+		}
+		old, e := getMemory(s, str(p["project_id"]), str(p["id"]), number(p["revision"]), false)
+		if e != nil {
+			return nil, e
+		}
+		next := map[string]any{}
+		for k, v := range p {
+			next[k] = v
+		}
+		delete(next, "id")
+		delete(next, "revision")
+		next["title"] = old.Title + " · 用户补充"
+		next["area"] = old.Area
+		next["record_type"] = "user_note"
+		next["formation"] = "explicit"
+		next["links"] = old.Links
+		next["sources"] = []memorySource{{Kind: "memory", ID: old.ID, Revision: old.Revision}}
+		return memoryCommand(s, command, "memory.save", next, access)
+	case "memory.observe":
+		policy, e := readMemoryPolicy(s)
+		if e != nil {
+			return nil, e
+		}
+		if !policy.Automatic {
+			return nil, errors.New("自动记忆已暂停；用户可在记忆库显式保存")
+		}
+		p2 := map[string]any{}
+		for k, v := range p {
+			p2[k] = v
+		}
+		p2["formation"] = "observed"
+		if str(p2["record_type"]) != "inference" {
+			p2["record_type"] = "observation"
+		}
+		delete(p2, "id")
+		delete(p2, "revision")
+		delete(p2, "source_quote")
+		return createSharedMemory(s, command, p2, 0)
+	case "memory.save":
+		if str(p["id"]) != "" {
+			return nil, errors.New("覆盖记忆须先预览范围并在界面确认")
+		}
+		return createSharedMemory(s, command, p, access)
+	case "memory.archive", "memory.delete", "memory.merge":
+		return nil, errors.New("此操作会改变已有记忆，须先预览并在记忆库确认")
+	case "project.handoff-create":
+		return applyMemory(s, command, kind, p)
+	}
+	return nil, errors.New("记忆操作无效")
+}
+func createSharedMemory(s *storage.Session, command string, p map[string]any, access int) (map[string]any, error) {
+	copy := map[string]any{}
+	for k, v := range p {
+		copy[k] = v
+	}
+	p = copy
+	refs, e := sourceList(p["sources"])
+	if e != nil {
+		return nil, e
+	}
+	if access < memoryUIAccess {
+		policy, e := readMemoryPolicy(s)
+		if e != nil {
+			return nil, e
+		}
+		if !policy.Automatic {
+			return nil, errors.New("自动记忆已暂停")
+		}
+		if len(refs) == 0 {
+			return nil, errors.New("伙伴观察必须引用已保存的本机来源")
+		}
+		if str(p["record_type"]) != "inference" {
+			p["record_type"] = "observation"
+		}
+		p["formation"] = "observed"
+		delete(p, "source_quote")
+	} else {
+		if str(p["formation"]) == "" {
+			p["formation"] = "explicit"
+		}
+		if len(refs) == 0 {
+			text := strings.TrimSpace(str(p["body"]))
+			input := map[string]any{"id": command, "text": text, "role": "user", "at": now(), "command_id": command}
+			if e = putMemoryObject(s, "memory_user_input", command, input); e != nil {
+				return nil, e
+			}
+			refs = []memorySource{{Kind: "user_input", ID: command, Revision: 1, Hash: textMemoryHash(text)}}
+		}
+	}
+	resolved, e := validateMemorySources(s, str(p["project_id"]), refs)
+	if e != nil {
+		return nil, e
+	}
+	p["sources"] = resolved
+	if str(p["record_type"]) == "user_instruction" {
+		if access < memoryUIAccess || str(p["formation"]) != "explicit" {
+			return nil, errors.New("用户指令必须由用户显式保存")
+		}
+		quote := str(p["source_quote"])
+		if quote == "" && len(resolved) == 1 && resolved[0].Kind == "user_input" {
+			quote = resolved[0].Quote
+			p["source_quote"] = quote
+		}
+		verified := false
+		for _, ref := range resolved {
+			if ref.Role == "user" && quote != "" && ref.Quote == quote {
+				verified = true
+			}
+		}
+		if !verified {
+			return nil, errors.New("用户原话须与已保存的用户消息一致；伙伴发言不能成为用户指令")
+		}
+	}
+	return applyMemory(s, command, "memory.save", p)
+}
+func prepareMemoryChange(s *storage.Session, command string, p map[string]any) (map[string]any, error) {
+	operation := str(p["operation"])
+	params, ok := p["parameters"].(map[string]any)
+	if !ok {
+		return nil, errors.New("请提供具体变更内容")
+	}
+	if !strings.Contains("|memory.save|memory.delete|memory.archive|memory.merge|", "|"+operation+"|") {
+		return nil, errors.New("该操作不支持高权限确认")
+	}
+	project := str(params["project_id"])
+	if e := memoryScope(s, str(params["scope"]), project); e != nil {
+		return nil, e
+	}
+	targets := []map[string]any{}
+	refs, e := sourceList(params["sources"])
+	if e != nil {
+		return nil, e
+	}
+	if operation != "memory.merge" {
+		refs = []memorySource{{Kind: "memory", ID: str(params["id"]), Revision: number(params["revision"])}}
+	}
+	if operation == "memory.merge" && len(refs) < 2 {
+		return nil, errors.New("合并须选择至少两条记忆")
+	}
+	for _, ref := range refs {
+		if ref.Kind != "memory" {
+			return nil, errors.New("请选择准确的当前记忆")
+		}
+		row, e := getMemory(s, project, ref.ID, ref.Revision, false)
+		if e != nil {
+			return nil, e
+		}
+		if !liveMemory(s, row, 0) {
+			return nil, errors.New("来源已撤回，不能改变或重新整理")
+		}
+		targets = append(targets, map[string]any{"id": row.ID, "title": row.Title, "revision": row.Revision, "project_id": row.Project, "record_type": row.RecordType})
+	}
+	effects := []string{"保留可查回的操作命令与修订依据。"}
+	switch operation {
+	case "memory.delete":
+		effects = append(effects, "删除所选记忆及其历史正文和记忆库独占输入；抑制相同来源再次自动整理。", "引用这些来源的派生记忆、合并和项目接续将停止提供正文；相关待确认变更撤销，仅保留无正文的命令与摘要审计。", "原始本机任务或谈话、已经发送给官方工作端的内容仍保留；删除记忆不会清除已有会话上下文。")
+	case "memory.save":
+		effects = append(effects, "覆盖所选记忆的当前文本，旧修订保留；已有来源引用须仍有效。")
+	case "memory.merge":
+		effects = append(effects, "新增合并记忆并归档所选来源；保留原修订和来源关系。")
+	case "memory.archive":
+		effects = append(effects, "改变所选记忆在话题取用中的有效状态。")
+	}
+	proposal := memoryChange{ID: "memory-change:" + ID(), Operation: operation, Parameters: params, Targets: targets, Effects: effects, State: "PREPARED", Created: now()}
+	proposal.Hash = memoryHash([]any{proposal.Operation, proposal.Parameters, proposal.Targets, proposal.Effects})
+	if e = putMemoryObject(s, "memory_change", proposal.ID, proposal); e != nil {
+		return nil, e
+	}
+	return map[string]any{"proposal_id": proposal.ID, "proposal_hash": proposal.Hash, "operation": operation, "targets": targets, "effects": effects}, nil
+}
+func confirmMemoryChange(s *storage.Session, command string, p map[string]any) (map[string]any, error) {
+	raw, e := memoryJSON(s, "memory_change", str(p["proposal_id"]))
+	if e != nil {
+		return nil, e
+	}
+	b, _ := json.Marshal(raw)
+	var proposal memoryChange
+	_ = json.Unmarshal(b, &proposal)
+	if p["confirm"] != true || proposal.State != "PREPARED" || str(p["proposal_hash"]) != proposal.Hash {
+		return nil, errors.New("确认内容已变化或已经执行，请刷新预览")
+	}
+	params := proposal.Parameters
+	project := str(params["project_id"])
+	for _, target := range proposal.Targets {
+		row, e := getMemory(s, project, str(target["id"]), number(target["revision"]), false)
+		if e != nil {
+			return nil, e
+		}
+		if !liveMemory(s, row, 0) {
+			return nil, errors.New("预览后来源已撤回或变更，请重新核对")
+		}
+	}
+	if proposal.Operation == "memory.save" {
+		old, e := getMemory(s, project, str(params["id"]), number(params["revision"]), false)
+		if e != nil {
+			return nil, e
+		}
+		if str(params["record_type"]) == "" {
+			params["record_type"] = old.RecordType
+		}
+		params["formation"] = "explicit"
+		params["source_quote"] = ""
+		// Confirmation is a new direct user input. Preserve earlier evidence and
+		// bind the edited instruction to the exact text approved in this UI step.
+		text := strings.TrimSpace(str(params["body"]))
+		input := map[string]any{"id": command, "text": text, "role": "user", "at": now(), "command_id": command}
+		if e = putMemoryObject(s, "memory_user_input", command, input); e != nil {
+			return nil, e
+		}
+		refs := old.Sources
+		if selected, ok := params["sources"]; ok {
+			refs, e = sourceList(selected)
+			if e != nil {
+				return nil, e
+			}
+		}
+		refs = append(refs, memorySource{Kind: "user_input", ID: command, Revision: 1, Hash: textMemoryHash(text)})
+		params["sources"] = refs
+		if str(params["record_type"]) == "user_instruction" {
+			params["source_quote"] = text
+		}
+	}
+	if proposal.Operation == "memory.merge" {
+		params["record_type"] = "user_note"
+		params["formation"] = "explicit"
+		params["source_quote"] = ""
+	}
+	if proposal.Operation == "memory.delete" {
+		row, e := getMemory(s, project, str(params["id"]), number(params["revision"]), false)
+		if e != nil {
+			return nil, e
+		}
+		refs, e := memoryRemovalSources(s, row)
+		if e != nil {
+			return nil, e
+		}
+		for _, ref := range refs {
+			if e = putMemoryObject(s, "memory_source_suppression", "memory-source:"+memorySourceKey(ref), map[string]any{"source_kind": ref.Kind, "source_id": ref.ID, "room_id": ref.Room, "source_hash": ref.Hash, "command_id": command, "at": now()}); e != nil {
+				return nil, e
+			}
+			if ref.Kind == "user_input" {
+				if _, e = s.Execute("DELETE FROM collaboration WHERE kind='memory_user_input' AND id=?", []any{ref.ID}); e != nil {
+					return nil, e
+				}
+			}
+			if ref.Kind == "work_item_snapshot" {
+				if _, e = s.Execute("DELETE FROM collaboration WHERE kind='memory_source_snapshot' AND json_extract(data,'$.source_id')=?", []any{ref.ID}); e != nil {
+					return nil, e
+				}
+			}
+		}
+		if e = scrubMemoryDependents(s, row, command); e != nil {
+			return nil, e
+		}
+		params["confirm"] = true
+	}
+	receipt, e := applyMemory(s, command, proposal.Operation, params)
+	if e != nil {
+		return nil, e
+	}
+	proposal.State = "CONFIRMED"
+	if proposal.Operation == "memory.delete" {
+		proposal.Parameters = map[string]any{"id": params["id"], "project_id": project, "scope": params["scope"], "revision": params["revision"]}
+		for _, target := range proposal.Targets {
+			delete(target, "title")
+		}
+	}
+	if e = putMemoryObject(s, "memory_change", proposal.ID, proposal); e != nil {
+		return nil, e
+	}
+	receipt["proposal_id"] = proposal.ID
+	return receipt, nil
+}
+
+func (a *App) memoryRead(path string, q url.Values) (any, error) {
+	s, e := a.DB.OpenSession(false)
+	if e != nil {
+		return nil, e
+	}
+	defer s.Rollback()
+	policy, e := readMemoryPolicy(s)
+	if e != nil {
+		return nil, e
+	}
+	if path == "/api/v2/memory-policy" {
+		return policy, nil
+	}
+	if path == "/api/v2/memory-change" {
+		return memoryJSON(s, "memory_change", q.Get("id"))
+	}
+	if path == "/api/v2/memory-sources" {
+		refs, e := localMemorySources(s, q.Get("project_id"), q.Get("room_id"))
+		return map[string]any{"sources": refs}, e
+	}
+	return memoryContext(s, q, policy)
+}
+func (a *App) memoryCallback(method string, p map[string]any) (any, error) {
+	if method == "memory.ingest" {
+		var receipt map[string]any
+		e := a.write(func(s *storage.Session) error {
+			var e error
+			receipt, e = refreshMemory(s, "memory-auto:"+ID(), str(p["project_id"]), str(p["room_id"]))
+			return e
+		})
+		return receipt, e
+	}
+	q := url.Values{}
+	for _, key := range []string{"project_id", "topic", "partner_id", "room_id", "dialogue_id", "limit"} {
+		if v, ok := p[key]; ok {
+			q.Set(key, fmt.Sprint(v))
+		}
+	}
+	var s *storage.Session
+	if id := str(p["session"]); id != "" {
+		a.mu.Lock()
+		s = a.sessions[id]
+		a.mu.Unlock()
+		if s == nil {
+			return nil, errors.New("记忆读取事务已结束")
+		}
+	} else {
+		var e error
+		s, e = a.DB.OpenSession(false)
+		if e != nil {
+			return nil, e
+		}
+		defer s.Rollback()
+	}
+	policy, e := readMemoryPolicy(s)
+	if e != nil {
+		return nil, e
+	}
+	return memoryContext(s, q, policy)
+}
+func memoryContext(s *storage.Session, q url.Values, policy memoryPolicy) (map[string]any, error) {
+	result := map[string]any{"memories": []memoryRecord{}, "policy": policy, "usage": "context_only; recall_history_only_if_user_asks"}
+	if !policy.Recall {
+		return result, nil
+	}
+	limit, _ := strconv.Atoi(q.Get("limit"))
+	if limit < 1 {
+		limit = 6
+	}
+	if limit > 12 {
+		limit = 12
+	}
+	topic := strings.TrimSpace(q.Get("topic"))
+	project := q.Get("project_id")
+	partner := q.Get("partner_id")
+	room := q.Get("room_id")
+	dialogue := q.Get("dialogue_id")
+	rows, e := s.Execute("SELECT data FROM collaboration WHERE kind=? ORDER BY updated DESC LIMIT 2000", []any{memoryKind})
+	if e != nil {
+		return nil, e
+	}
+	type hit struct {
+		row   memoryRecord
+		score int
+	}
+	hits := []hit{}
+	globalCount := 0
+	parsed := []memoryRecord{}
+	superseded := map[string]bool{}
+	for _, raw := range rows.Rows {
+		var row memoryRecord
+		if json.Unmarshal([]byte(str(raw[0])), &row) == nil {
+			parsed = append(parsed, row)
+			if row.Supersedes != "" {
+				superseded[row.Supersedes] = true
+			}
+		}
+	}
+	for _, row := range parsed {
+		if row.State != "ACTIVE" || superseded[row.ID] || !liveMemory(s, row, 0) {
+			continue
+		}
+		globalInstruction := row.RecordType == "user_instruction" && row.Formation == "explicit" && row.Project == ""
+		for _, link := range row.Links {
+			if link.Kind == "project" || link.Kind == "room" || link.Kind == "dialogue" || link.Kind == "partner" {
+				globalInstruction = false
+			}
+		}
+		if globalInstruction && globalCount >= 2 && memoryRelevance(topic, row.Title+" "+row.Body+" "+row.Condition) == 0 {
+			continue
+		}
+		score := memoryRelevance(topic, row.Title+" "+row.Body+" "+row.Condition)
+		sameProject := project != "" && row.Project == project
+		matchedLink := false
+		if sameProject {
+			score += 5
+		}
+		for _, link := range row.Links {
+			if link.Kind == "project" && link.ID == project && project != "" {
+				sameProject = true
+				score += 5
+			}
+			if link.Kind == "partner" && link.ID == partner && partner != "" {
+				score += 3
+				matchedLink = true
+			}
+			if link.Kind == "room" && link.ID == room && room != "" {
+				score += 3
+				matchedLink = true
+			}
+			if link.Kind == "dialogue" && link.ID == dialogue && dialogue != "" {
+				score += 3
+				matchedLink = true
+			}
+		}
+		if topic != "" && memoryRelevance(topic, row.Title+" "+row.Body+" "+row.Condition) == 0 && !sameProject && !globalInstruction {
+			continue
+		}
+		if topic == "" && !sameProject && !matchedLink && row.RecordType != "user_instruction" {
+			continue
+		}
+		if row.RecordType == "user_instruction" {
+			score += 2
+		}
+		if globalInstruction {
+			score += 20
+			globalCount++
+		}
+		hits = append(hits, hit{row, score})
+	}
+	sort.SliceStable(hits, func(i, j int) bool {
+		if hits[i].score != hits[j].score {
+			return hits[i].score > hits[j].score
+		}
+		return hits[i].row.Updated > hits[j].row.Updated
+	})
+	selected := []memoryRecord{}
+	runes := 0
+	for _, h := range hits {
+		if len(selected) >= limit {
+			break
+		}
+		size := len([]rune(h.row.Body))
+		if size > 1200 {
+			if h.row.RecordType == "user_instruction" {
+				continue
+			} // Do not truncate a condition out of an explicit instruction.
+			h.row.Body = memoryExcerpt(h.row.Body, topic, 1200)
+			size = len([]rune(h.row.Body))
+		}
+		if runes+size > 7200 {
+			continue
+		}
+		runes += size
+		h.row.SourceQuote = ""
+		for i := range h.row.Sources {
+			h.row.Sources[i].Quote = ""
+		}
+		if len(h.row.Sources) > 4 {
+			h.row.Sources = h.row.Sources[:4]
+		}
+		if len(h.row.Links) > 8 {
+			h.row.Links = h.row.Links[:8]
+		}
+		selected = append(selected, h.row)
+	}
+	result["memories"] = selected
+	return result, nil
+}
+func memoryRelevance(topic, text string) int {
+	topic = strings.ToLower(topic)
+	text = strings.ToLower(text)
+	if topic == "" {
+		return 0
+	}
+	score := 0
+	for _, word := range strings.FieldsFunc(topic, func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
+		if strings.Contains(text, word) {
+			score += 8
+		}
+		chars := []rune(word)
+		if len(chars) > 2 {
+			for i := 0; i+1 < len(chars); i++ {
+				if strings.Contains(text, string(chars[i:i+2])) {
+					score++
+				}
+			}
+		}
+	}
+	return score
+}
+func memoryExcerpt(body, topic string, limit int) string {
+	chars := []rune(body)
+	if len(chars) <= limit {
+		return body
+	}
+	at := 0
+	lower := strings.ToLower(body)
+	for _, word := range strings.FieldsFunc(strings.ToLower(topic), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
+		index := strings.Index(lower, word)
+		if index < 0 {
+			r := []rune(word)
+			if len(r) > 2 {
+				index = strings.Index(lower, string(r[:2]))
+			}
+		}
+		if index >= 0 {
+			at = len([]rune(body[:index])) - limit/3
+			if at < 0 {
+				at = 0
+			}
+			break
+		}
+	}
+	limit -= 2
+	end := at + limit
+	if end > len(chars) {
+		end = len(chars)
+	}
+	prefix, suffix := "", ""
+	if at > 0 {
+		prefix = "…"
+	}
+	if end < len(chars) {
+		suffix = "…"
+	}
+	return prefix + string(chars[at:end]) + suffix
+}
+func memorySourceOwner(s *storage.Session, ref memorySource) string {
+	switch ref.Kind {
+	case "discussion_message", "chat_message", "dialogue_message":
+		kind := map[string]string{"discussion_message": "discussion_room", "chat_message": "ui_chat", "dialogue_message": "dialogue"}[ref.Kind]
+		if obj, e := memoryJSON(s, kind, ref.Room); e == nil {
+			owner := str(obj["project_id"])
+			if owner == "" {
+				owner = str(obj["project"])
+			}
+			return owner
+		}
+	case "task_prompt", "task_reply":
+		rows, e := s.Execute("SELECT project_id FROM tasks WHERE id=?", []any{ref.Room})
+		if e == nil && len(rows.Rows) == 1 {
+			return str(rows.Rows[0][0])
+		}
+	}
+	return ""
+}
+func memorySnapshotKey(ref memorySource) string {
+	return "memory-snapshot:" + memoryHash([]any{ref.Kind, ref.ID, ref.Revision, ref.Hash})
+}
+func projectWorkMemorySource(s *storage.Session, project string, r []any) (memorySource, error) {
+	text := "目标：" + str(r[3]) + "\n下一步：" + str(r[4]) + "\n约束：" + str(r[5]) + "\n进展：" + str(r[6]) + "\n状态：" + str(r[7])
+	ref := memorySource{Kind: "work_item_snapshot", ID: str(r[0]), Revision: number(r[2]), Hash: textMemoryHash(text)}
+	if blockedMemorySource(s, ref) {
+		return ref, nil
+	}
+	e := putMemoryObject(s, "memory_source_snapshot", memorySnapshotKey(ref), map[string]any{"source_id": ref.ID, "revision": ref.Revision, "text_sha256": ref.Hash, "text": text, "title": str(r[1]), "at": r[8], "project_id": project})
+	return ref, e
+}
+func redactMemoryHandoff(s *storage.Session, project string, raw []byte) (json.RawMessage, error) {
+	var handoff map[string]any
+	if e := json.Unmarshal(raw, &handoff); e != nil {
+		return nil, e
+	}
+	sections, _ := handoff["sections"].(map[string]any)
+	removed := 0
+	for key, value := range sections {
+		lines := []map[string]any{}
+		for _, line := range anyRows(value) {
+			refs, e := sourceList([]any{line["source"]})
+			if e != nil || !liveMemory(s, memoryRecord{Project: project, Sources: refs}, 0) {
+				removed++
+				continue
+			}
+			lines = append(lines, line)
+		}
+		sections[key] = lines
+	}
+	refs, _ := sourceList(handoff["sources"])
+	kept := []memorySource{}
+	for _, ref := range refs {
+		if liveMemory(s, memoryRecord{Project: project, Sources: []memorySource{ref}}, 0) {
+			kept = append(kept, ref)
+		}
+	}
+	handoff["sources"] = kept
+	handoff["withdrawn_sources"] = removed
+	b, e := json.Marshal(handoff)
+	return b, e
+}
+func scrubMemoryDependents(s *storage.Session, deleted memoryRecord, command string) error {
+	rows, e := s.Execute("SELECT id,data FROM collaboration WHERE kind='memory_change'", nil)
+	if e != nil {
+		return e
+	}
+	for _, raw := range rows.Rows {
+		var proposal memoryChange
+		if json.Unmarshal([]byte(str(raw[1])), &proposal) != nil {
+			continue
+		}
+		affected := false
+		for _, target := range proposal.Targets {
+			if str(target["id"]) == deleted.ID {
+				affected = true
+			}
+		}
+		refs, _ := sourceList(proposal.Parameters["sources"])
+		for _, ref := range refs {
+			if blockedMemorySource(s, ref) {
+				affected = true
+			}
+		}
+		if affected {
+			proposal.State = "REVOKED"
+			proposal.Parameters = map[string]any{"redacted": true, "withdrawn_by": command}
+			for _, target := range proposal.Targets {
+				delete(target, "title")
+			}
+			if e = putMemoryObject(s, "memory_change", str(raw[0]), proposal); e != nil {
+				return e
+			}
+			clean, _ := json.Marshal(map[string]any{"proposal_id": proposal.ID, "state": "REVOKED", "withdrawn_by": command})
+			if _, e = s.Execute("UPDATE commands SET receipt=? WHERE kind='memory.change-prepare' AND json_extract(receipt,'$.proposal_id')=?", []any{string(clean), proposal.ID}); e != nil {
+				return e
+			}
+			if _, e = s.Execute("UPDATE events SET payload=json_set(payload,'$.receipt',json(?)) WHERE kind='memory.change-prepare' AND json_extract(payload,'$.receipt.proposal_id')=?", []any{string(clean), proposal.ID}); e != nil {
+				return e
+			}
+		}
+	}
+	return nil
+}
+func memoryRemovalSources(s *storage.Session, row memoryRecord) ([]memorySource, error) {
+	refs := append([]memorySource{{Kind: "memory", ID: row.ID}}, row.Sources...)
+	versions, e := s.Execute("SELECT data FROM collaboration WHERE kind=? AND json_extract(data,'$.id')=?", []any{memoryHistory, row.ID})
+	if e != nil {
+		return nil, e
+	}
+	for _, raw := range versions.Rows {
+		var old memoryRecord
+		if json.Unmarshal([]byte(str(raw[0])), &old) == nil {
+			refs = append(refs, old.Sources...)
+		}
+	}
+	seen := map[string]bool{}
+	unique := []memorySource{}
+	for _, ref := range refs {
+		key := memorySourceKey(ref)
+		if !seen[key] {
+			seen[key] = true
+			unique = append(unique, ref)
+		}
+	}
+	return unique, nil
+}
+func explicitMemoryRequest(ref memorySource) bool {
+	if ref.Role != "user" {
+		return false
+	}
+	text := strings.TrimSpace(ref.Quote)
+	for _, prefix := range []string{"请记住：", "请记住:", "记住：", "记住:", "请保存为记忆：", "请保存为记忆:"} {
+		if strings.HasPrefix(text, prefix) && strings.TrimSpace(strings.TrimPrefix(text, prefix)) != "" {
+			return true
+		}
+	}
+	return false
+}
+
+func localMemorySources(s *storage.Session, project, room string) ([]memorySource, error) {
+	refs := []memorySource{}
+	kinds := []string{"discussion_room", "ui_chat", "dialogue"}
+	for _, kind := range kinds {
+		rows, e := s.Execute("SELECT data FROM collaboration WHERE kind=? ORDER BY updated DESC LIMIT 300", []any{kind})
+		if e != nil {
+			return nil, e
+		}
+		for _, raw := range rows.Rows {
+			var obj map[string]any
+			if json.Unmarshal([]byte(str(raw[0])), &obj) != nil || obj["deleted"] == true || str(obj["state"]) == "DELETED" {
+				continue
+			}
+			id := str(obj["id"])
+			if room != "" && room != id {
+				continue
+			}
+			owner := str(obj["project_id"])
+			if owner == "" {
+				owner = str(obj["project"])
+			}
+			if project != "" && owner != project {
+				continue
+			}
+			for _, m := range anyRows(obj["messages"]) {
+				text := str(m["text"])
+				refKind := "discussion_message"
+				if kind == "ui_chat" || kind == "dialogue" {
+					text = str(m["content"])
+					refKind = "chat_message"
+					if kind == "dialogue" {
+						refKind = "dialogue_message"
+					}
+				}
+				if text == "" || str(m["id"]) == "" {
+					continue
+				}
+				ref := memorySource{Kind: refKind, ID: str(m["id"]), Room: id, Revision: 1, Hash: textMemoryHash(text)}
+				if blockedMemorySource(s, ref) {
+					continue
+				}
+				resolved, e := resolveLocalMemorySource(s, project, ref)
+				if e == nil {
+					refs = append(refs, resolved)
+				}
+			}
+		}
+	}
+	if room == "" {
+		exists, e := s.Execute("SELECT name FROM sqlite_master WHERE type='table' AND name='tasks'", nil)
+		if e != nil {
+			return nil, e
+		}
+		if len(exists.Rows) > 0 {
+			query := "SELECT id,spec FROM tasks WHERE NOT EXISTS(SELECT 1 FROM collaboration WHERE kind='display' AND id='display:task:'||tasks.id AND json_extract(data,'$.deleted'))"
+			args := []any{}
+			if project != "" {
+				query += " AND project_id=?"
+				args = append(args, project)
+			}
+			tasks, e := s.Execute(query+" ORDER BY updated DESC LIMIT 200", args)
+			if e != nil {
+				return nil, e
+			}
+			for _, task := range tasks.Rows {
+				id := str(task[0])
+				var spec map[string]any
+				_ = json.Unmarshal([]byte(str(task[1])), &spec)
+				prompt := str(spec["goal"])
+				if prompt != "" {
+					ref := memorySource{Kind: "task_prompt", ID: id, Room: id, Revision: 1, Hash: textMemoryHash(prompt)}
+					if !blockedMemorySource(s, ref) {
+						if source, e := resolveLocalMemorySource(s, project, ref); e == nil {
+							refs = append(refs, source)
+						}
+					}
+				}
+				attempts, e := s.Execute("SELECT id,result FROM attempts WHERE task_id=? ORDER BY started", []any{id})
+				if e != nil {
+					return nil, e
+				}
+				for _, attempt := range attempts.Rows {
+					var result map[string]any
+					_ = json.Unmarshal([]byte(str(attempt[1])), &result)
+					answer := str(result["answer"])
+					if answer == "" {
+						events, e := s.Execute("SELECT json_extract(payload,'$.text') FROM events WHERE task_id=? AND attempt_id=? AND kind='model_delta' ORDER BY seq", []any{id, attempt[0]})
+						if e != nil {
+							return nil, e
+						}
+						for _, event := range events.Rows {
+							answer += str(event[0])
+						}
+					}
+					if answer == "" {
+						continue
+					}
+					ref := memorySource{Kind: "task_reply", ID: str(attempt[0]), Room: id, Revision: 1, Hash: textMemoryHash(answer)}
+					if !blockedMemorySource(s, ref) {
+						if source, e := resolveLocalMemorySource(s, project, ref); e == nil {
+							refs = append(refs, source)
+						}
+					}
+				}
+			}
+		}
+	}
+	return refs, nil
+}
+func autoMemory(s *storage.Session, command string, row memoryRecord) (bool, error) {
+	if len(row.Sources) == 0 {
+		return false, errors.New("自动记忆缺少来源")
+	}
+	for _, ref := range row.Sources {
+		if blockedMemorySource(s, ref) {
+			return false, nil
+		}
+	}
+	key := row.AutoKey
+	rows, e := s.Execute("SELECT data FROM collaboration WHERE kind=? AND json_extract(data,'$.auto_key')=? ORDER BY updated DESC LIMIT 1", []any{memoryKind, key})
+	if e != nil {
+		return false, e
+	}
+	if len(rows.Rows) > 0 {
+		var prior memoryRecord
+		_ = json.Unmarshal([]byte(str(rows.Rows[0][0])), &prior)
+		if prior.State == "DELETED" {
+			return false, nil
+		}
+		if memoryHash(prior.Sources) == memoryHash(row.Sources) && prior.Body == row.Body {
+			return false, nil
+		}
+		row.Supersedes = prior.ID
+	}
+	row.ID = "memory:" + ID()
+	row.State = "ACTIVE"
+	if row.Formation == "" {
+		row.Formation = "automatic"
+	}
+	if row.Lifecycle == "" {
+		row.Lifecycle = "active"
+	}
+	if row.Area == "" {
+		row.Area = "note"
+	}
+	if e = writeMemory(s, &row, command); e != nil {
+		return false, e
+	}
+	return true, nil
+}
+func refreshMemory(s *storage.Session, command, project, room string) (map[string]any, error) {
+	policy, e := readMemoryPolicy(s)
+	if e != nil {
+		return nil, e
+	}
+	count := 0
+	if project != "" && policy.Automatic {
+		if e = memoryScope(s, "project", project); e != nil {
+			return nil, e
+		}
+		rows, e := s.Execute("SELECT id,title,revision,goal,next_step,constraints_text,progress,state,updated FROM work_items WHERE project_id=? AND NOT EXISTS(SELECT 1 FROM collaboration WHERE kind='display' AND id='display:item:'||work_items.id AND json_extract(data,'$.deleted')) ORDER BY updated DESC LIMIT 100", []any{project})
+		if e != nil {
+			return nil, e
+		}
+		for _, r := range rows.Rows {
+			ref, e := projectWorkMemorySource(s, project, r)
+			if e != nil {
+				return nil, e
+			}
+			for _, item := range []struct{ typ, area, title, body string }{{"project_short_term", "next_step", str(r[1]) + " · 当前进展", "状态：" + str(r[7]) + "\n进展：" + str(r[6]) + "\n下一步：" + str(r[4])}, {"project_long_term", "decision", str(r[1]) + " · 目标与约定", "目标：" + str(r[3]) + "\n约束：" + str(r[5])}} {
+				created, e := autoMemory(s, command, memoryRecord{Project: project, RecordType: item.typ, Area: item.area, Title: item.title, Body: item.body, AutoKey: project + ":" + str(r[0]) + ":" + item.typ, Sources: []memorySource{ref}, Links: []memoryLinkRef{{"project", project}}})
+				if e != nil {
+					return nil, e
+				}
+				if created {
+					count++
+				}
+			}
+		}
+	}
+	refs, e := localMemorySources(s, project, room)
+	if e != nil {
+		return nil, e
+	}
+	for _, ref := range refs {
+		explicit := explicitMemoryRequest(ref)
+		if !policy.Automatic && !explicit {
+			continue
+		}
+		// Conversation extraction is a faithful local excerpt. Interpretations can
+		// be appended separately through memory.observe with the same exact source.
+		body := ref.Quote
+		if len([]rune(body)) > 16000 {
+			body = string([]rune(body)[:16000])
+		}
+		links := []memoryLinkRef{{"room", ref.Room}, {"dialogue", ref.Room}}
+		if ref.Partner != "" {
+			links = append(links, memoryLinkRef{"partner", ref.Partner})
+		}
+		if ref.Kind == "discussion_message" {
+			if r, e := memoryJSON(s, "discussion_room", ref.Room); e == nil {
+				for _, member := range anyRows(r["participants"]) {
+					if partner := str(member["provider"]); partner != "" {
+						links = append(links, memoryLinkRef{"partner", partner})
+					}
+				}
+			}
+		}
+		if project != "" {
+			links = append(links, memoryLinkRef{"project", project})
+		}
+		typ, formation, quote := "conversation", "automatic", ""
+		if explicit {
+			typ = "user_instruction"
+			formation = "explicit"
+			quote = ref.Quote
+			body = ref.Quote
+		}
+		owner := project
+		if owner == "" {
+			owner = memorySourceOwner(s, ref)
+		}
+		if owner != "" && project == "" {
+			links = append(links, memoryLinkRef{"project", owner})
+		}
+		created, e := autoMemory(s, command, memoryRecord{Project: owner, RecordType: typ, Formation: formation, SourceQuote: quote, Title: ref.Title + " · " + ref.Role + "原文", Body: body, AutoKey: ref.Kind + ":" + ref.Room + ":" + ref.ID, Sources: []memorySource{ref}, Links: links, Condition: "本机已留存的原文；仅在用户问起时回顾"})
+		if e != nil {
+			return nil, e
+		}
+		if created {
+			count++
+		}
+	}
+	return map[string]any{"created": count, "paused": !policy.Automatic, "policy": policy, "source_scope": "local_records_only"}, nil
+}

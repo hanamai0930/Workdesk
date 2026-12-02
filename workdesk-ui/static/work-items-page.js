@@ -1395,11 +1395,12 @@
     window.WorkdeskCooperationToolbar.update(page.querySelector('[data-cooperation-toolbar]'));
     renderCooperationSummary(view,page.querySelector('[data-cooperation-summary-host]'));
     const taskFacts=page.querySelector('[data-cooperation-task-facts]');
-    const facts=JSON.stringify([data.mode,data.rounds,data.authorization,data.brief,reason]);
+    const facts=JSON.stringify([data.mode,data.rounds,data.authorization,data.brief,reason,data.origin_discussion]);
     if(facts!==view.taskFacts){
       view.taskFacts=facts;
       const auth=data.authorization;
       taskFacts.innerHTML=`<strong>${h(teamworkModes[data.mode]||'合作工作')}</strong>
+        ${data.origin_discussion?`<p><a href="#discussion/${encodeURIComponent(data.origin_discussion.id)}">返回讨论：${h(data.origin_discussion.title)}</a></p>`:''}
         <p>共 ${h(data.rounds)} 轮${auth?.run_until_complete?' · 运行至完成 · 已派发 '+h(auth.used??0)+' 次':auth?' · 派发 '+h(auth.used??0)+' / '+h(auth.limit)+' 次':''}
         ${auth?.deadline?' · 截止 '+h(S.when(auth.deadline)):''}</p>
         ${Object.entries(cooperationBriefFields).filter(([key])=>data.brief?.[key]).map(([key,label])=>

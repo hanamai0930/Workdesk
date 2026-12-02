@@ -16,6 +16,7 @@ import { ManagementPage } from './modules/management';
 import { ConnectionSetup } from './modules/connection-setup';
 import { renderInto, renderTemplate, ownHost, release } from './lib/render';
 import { coreClient } from './core/client';
+import { projectMemory } from './core/project-context';
 import { loadLegacyModule, loadScript } from './core/legacy-loader';
 import './styles.css';
 import './modules/work-projects.css';
@@ -47,6 +48,7 @@ window.WorkdeskCore = coreClient;
 window.WorkdeskLegacyModules = loadLegacyModule;
 const WorkItemFilePreview = lazy(() => import('./modules/work-item-file-preview'));
 const ResourceSpace = lazy(async () => ({ default: (await import('./modules/resource-space')).ResourceSpace }));
+const DiscussionRoom = lazy(async () => ({ default: (await import('./modules/discussion-room')).DiscussionRoom }));
 const DocumentTools = lazy(() => import('./core/document-tools'));
 const ToolSchedules = lazy(() => import('./core/tool-schedules'));
 const ProjectArchive = lazy(() => import('./core/project-archive'));
@@ -62,6 +64,7 @@ for (const [eventName, title, Panel] of [
   window.addEventListener(eventName, event => {
     const context = (event as CustomEvent).detail;
     if (typeof context?.project_id !== 'string' || !context.project_id || document.querySelector('dialog[data-project-tool]')) return;
+    void projectMemory(context.project_id);
     const dialog = document.createElement('dialog');
     dialog.id = eventName.slice('workdesk-'.length)+'-dialog';
     dialog.dataset.projectTool = '';
@@ -85,6 +88,7 @@ window.WorkdeskReact = {
   version: 'react19-assistant-ui-shadcn-v1',
   ownHost, renderTemplate, release,
   markdownTemplate,
+  projectMemory,
   conversation(host:HTMLElement, props:any) {
     renderInto(host,<Conversation key={`${props.v.mode}:${props.v.activeChat||props.v.detail?.task.id||props.v.dialogue?.id||'home'}`} {...props}/>);
   },
@@ -102,6 +106,11 @@ window.WorkdeskReact = {
           location.hash = '#resources/item/' + encodeURIComponent(item.id);
         });
       }}/>
+    </Suspense>);
+  },
+  discussionRoom(host:HTMLElement, props:{roomId?:string}) {
+    renderInto(host,<Suspense fallback={<p className="loading" role="status">正在打开讨论室…</p>}>
+      <DiscussionRoom key={props.roomId||'new'} {...props}/>
     </Suspense>);
   },
   connectionSetup(host:HTMLElement, props:any) { renderInto(host,<ConnectionSetup key={props.routeKey} {...props}/>); },

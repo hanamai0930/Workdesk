@@ -100,6 +100,8 @@ class Service(TaskDraftCommands, TaskExecutionCommands):
         self.host_preparation=WorkHostExpertsPreparation(self)
         from .cooperation_conversation import CooperationConversation
         self.cooperation_conversation=CooperationConversation(self)
+        from .discussion_rooms import DiscussionRooms
+        self.discussion_rooms=DiscussionRooms(self)
         from .work_management import WorkManagement
         self.management=WorkManagement(self)
         from .work_proposals import WorkProposals
@@ -283,6 +285,8 @@ class Service(TaskDraftCommands, TaskExecutionCommands):
         handlers[pdca_start] = lambda db, payload: start_pdca(self, db, payload)
         from .cooperation_conversation import COMMANDS as cooperation_conversation_commands
         handlers.update(self.cooperation_conversation.handlers())
+        from .discussion_rooms import COMMANDS as discussion_room_commands
+        handlers.update(self.discussion_rooms.handlers())
         handlers.update(self.host_experts.handlers())
         handlers.update(self.leader_revisions.handlers())
         handlers.update(self.work_proposals.handlers())
@@ -317,6 +321,8 @@ class Service(TaskDraftCommands, TaskExecutionCommands):
             self.command_identity=command_id
             self.command_kind=kind;self.command_payload_hash=digest(payload)
             self.local_storage.reconcile()
+            if kind in discussion_room_commands:
+                self.discussion_rooms.prepare_context(kind,payload)
             def perform(db):
                 from .work_coordinator_handoff_post_round_successor_commands import command as successor_command, finish as successor_finish
                 from .work_coordinator_handoff_post_round_v2_command_scope import command as v2_command
@@ -369,7 +375,7 @@ class Service(TaskDraftCommands, TaskExecutionCommands):
                     if routed in {'work-item.unit-send',text_review_send}:work_ref=self.work_units.work_ref(db,receipt)
                     from .work_fixed_preparation import START as fixed_prepare
                     # Preparation binds the exact dispatch before acquiring its driver in the same transaction.
-                    if routed not in {fixed_prepare, self.leader_preparation.start_kind, self.host_preparation.start_kind, pdca_start, *cooperation_conversation_commands}:
+                    if routed not in {fixed_prepare, self.leader_preparation.start_kind, self.host_preparation.start_kind, pdca_start, *cooperation_conversation_commands, *discussion_room_commands}:
                         receipt=self.dispatch.complete(db,routed,effective,receipt,work_ref)
                     receipt=responsibility_guard(receipt)
                     if routed=='work-item.unit-send':receipt=self.work_units.bound(db,receipt)
@@ -387,7 +393,7 @@ class Service(TaskDraftCommands, TaskExecutionCommands):
                     return receipt
             from .work_coordinator_handoff_post_round_materials import transaction as post_material_transaction
             from .workspace import task_snapshot_transaction
-            pdca_snapshot = kind == pdca_start or kind in cooperation_conversation_commands
+            pdca_snapshot = kind == pdca_start or kind in cooperation_conversation_commands or kind in discussion_room_commands
             if kind == 'work-item.unit-send' and isinstance(payload.get('id'), str):
                 with self.store.read() as db:
                     plan = self.teamwork.current(db, payload['id'])
@@ -405,6 +411,8 @@ class Service(TaskDraftCommands, TaskExecutionCommands):
                     raise ValueError('另一写入命令尚未结束；本次未提交，请稍后使用同一命令身份核对。') from exc
                 raise
             self.local_storage.reconcile()
+            if fresh and kind=='discussion.message':
+                self.discussion_rooms.capture_current(payload['id'])
             launches=receipt.get('launch_attempts',[]) or ([receipt['launch_attempt']] if receipt.get('launch_attempt') else [])
             for identity in launches if fresh else []:
                 stop=threading.Event()

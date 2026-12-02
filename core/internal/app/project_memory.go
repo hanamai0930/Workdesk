@@ -29,18 +29,32 @@ type memorySource struct {
 	Citation *knowledgeCitation `json:"citation,omitempty"`
 	Title    string             `json:"title,omitempty"`
 	Href     string             `json:"href,omitempty"`
+	Room     string             `json:"room_id,omitempty"`
+	Hash     string             `json:"text_sha256,omitempty"`
+	Quote    string             `json:"quote,omitempty"`
+	Role     string             `json:"role,omitempty"`
+	At       float64            `json:"at,omitempty"`
+	Partner  string             `json:"partner_id,omitempty"`
 }
 type memoryRecord struct {
-	ID       string         `json:"id"`
-	Project  string         `json:"project_id"`
-	Revision int64          `json:"revision"`
-	State    string         `json:"state"`
-	Area     string         `json:"area,omitempty"`
-	Title    string         `json:"title,omitempty"`
-	Body     string         `json:"body,omitempty"`
-	Sources  []memorySource `json:"sources,omitempty"`
-	Command  string         `json:"command_id"`
-	Updated  float64        `json:"updated"`
+	ID          string          `json:"id"`
+	Project     string          `json:"project_id"`
+	Revision    int64           `json:"revision"`
+	State       string          `json:"state"`
+	Area        string          `json:"area,omitempty"`
+	Title       string          `json:"title,omitempty"`
+	Body        string          `json:"body,omitempty"`
+	Sources     []memorySource  `json:"sources,omitempty"`
+	Command     string          `json:"command_id"`
+	Updated     float64         `json:"updated"`
+	RecordType  string          `json:"record_type,omitempty"`
+	Formation   string          `json:"formation,omitempty"`
+	Links       []memoryLinkRef `json:"links,omitempty"`
+	Condition   string          `json:"condition,omitempty"`
+	Lifecycle   string          `json:"lifecycle,omitempty"`
+	SourceQuote string          `json:"source_quote,omitempty"`
+	Supersedes  string          `json:"supersedes,omitempty"`
+	AutoKey     string          `json:"auto_key,omitempty"`
 }
 type handoffLine struct {
 	Text   string       `json:"text"`
@@ -107,6 +121,15 @@ func getMemory(s *storage.Session, project, id string, revision int64, historica
 	if row.State == "DELETED" || (revision > 0 && row.Revision != revision) {
 		return row, errors.New("记忆已变更或删除，请刷新")
 	}
+	if historical {
+		current, e := s.Execute("SELECT json_extract(data,'$.state') FROM collaboration WHERE kind=? AND id=?", []any{memoryKind, id})
+		if e != nil {
+			return row, e
+		}
+		if len(current.Rows) != 1 || str(current.Rows[0][0]) == "DELETED" {
+			return row, errors.New("记忆已撤回，历史正文不可再读取")
+		}
+	}
 	return row, nil
 }
 func memoryLink(project, id string, rev int64) string {
@@ -134,7 +157,16 @@ func validateMemorySources(s *storage.Session, project string, refs []memorySour
 	result := make([]memorySource, 0, len(refs))
 	seen := map[string]bool{}
 	for _, ref := range refs {
+		if blockedMemorySource(s, ref) {
+			return nil, errors.New("来源已撤回，不能重新提炼或合并")
+		}
 		switch ref.Kind {
+		case "discussion_message", "chat_message", "dialogue_message", "task_prompt", "task_reply", "user_input", "project_snapshot", "work_item_snapshot":
+			resolved, e := resolveLocalMemorySource(s, project, ref)
+			if e != nil {
+				return nil, e
+			}
+			ref = resolved
 		case "memory":
 			if ref.Revision <= 0 {
 				return nil, errors.New("请选择记忆修订")
@@ -142,6 +174,9 @@ func validateMemorySources(s *storage.Session, project string, refs []memorySour
 			row, err := getMemory(s, project, ref.ID, ref.Revision, true)
 			if err != nil {
 				return nil, err
+			}
+			if !liveMemory(s, row, 0) {
+				return nil, errors.New("记忆来源已撤回，不能用于新记忆或项目接续")
 			}
 			ref = memorySource{Kind: "memory", ID: row.ID, Revision: row.Revision, Title: row.Title, Href: memoryLink(project, row.ID, row.Revision)}
 		case "work_item", "resource":
@@ -290,6 +325,9 @@ func applyMemory(s *storage.Session, command, kind string, p map[string]any) (ma
 		row.Title = title
 		row.Body = body
 		row.Area = area
+		if e := memoryMetadata(&row, p); e != nil {
+			return nil, e
+		}
 	case "memory.archive":
 		archived, ok := p["archived"].(bool)
 		if !ok {
@@ -312,6 +350,8 @@ func applyMemory(s *storage.Session, command, kind string, p map[string]any) (ma
 		row.Title = ""
 		row.Body = ""
 		row.Sources = nil
+		row.SourceQuote = ""
+		row.Condition = ""
 	default:
 		return nil, errors.New("记忆操作无效")
 	}
@@ -398,6 +438,9 @@ func (a *App) readProjectMemory(path string, q url.Values) (any, error) {
 		if e != nil {
 			return nil, e
 		}
+		if !liveMemory(s, row, 0) {
+			return nil, errors.New("记忆来源已撤回；该版本的正文停止提供")
+		}
 		history, e := s.Execute("SELECT json_extract(data,'$.revision'),json_extract(data,'$.command_id') FROM collaboration WHERE kind=? AND json_extract(data,'$.id')=? ORDER BY updated DESC", []any{memoryHistory, id})
 		if e != nil {
 			return nil, e
@@ -423,7 +466,19 @@ func (a *App) readProjectMemory(path string, q url.Values) (any, error) {
 	}
 	values := []json.RawMessage{}
 	for _, r := range rows.Rows {
-		values = append(values, json.RawMessage(str(r[0])))
+		if kind == memoryKind {
+			var memory memoryRecord
+			if json.Unmarshal([]byte(str(r[0])), &memory) != nil || !liveMemory(s, memory, 0) {
+				continue
+			}
+			values = append(values, json.RawMessage(str(r[0])))
+		} else {
+			clean, e := redactMemoryHandoff(s, project, []byte(str(r[0])))
+			if e != nil {
+				return nil, e
+			}
+			values = append(values, clean)
+		}
 	}
 	if id != "" {
 		if len(values) != 1 {

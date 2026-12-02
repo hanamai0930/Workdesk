@@ -1,0 +1,12 @@
+@scope ([data-ui-module="resources"]) {
+  .wd-memory-content{display:grid;align-content:start;gap:16px;min-width:0}.wd-memory-content h2{font-size:17px;margin:0 0 12px}.wd-memory-content h3{font-size:15px;margin:0}
+  .wd-memory-actions,.wd-memory-links{display:flex;align-items:center;gap:8px;flex-wrap:wrap}.wd-memory-actions{margin-top:10px}.wd-memory-links{font-size:12px;margin:8px 0}.wd-memory-links a{text-decoration:underline}
+  .wd-memory-meta{font-size:12px;color:var(--wk-muted)}.wd-memory-text,.wd-memory-content blockquote{white-space:pre-wrap;overflow-wrap:anywhere;line-height:1.8}.wd-memory-content blockquote{border-left:2px solid var(--wk-line);padding:8px 12px;margin:8px 0;max-height:45vh;overflow:auto}
+  .wd-memory-content .wd-resource-detail-card{margin:0 0 12px}.wd-memory-content label:not(.wd-memory-check){display:grid;gap:6px;margin-block:10px}.wd-memory-content textarea{min-height:110px;width:100%}
+  .wd-memory-content select{font:inherit;min-width:0;width:100%;padding:7px;border:1px solid var(--wk-line);border-radius:6px;background:var(--wk-bg);color:var(--wk-text)}
+  .wd-memory-content fieldset{min-width:0}.wd-memory-check{display:flex;align-items:start;gap:7px;line-height:1.65;margin:10px 0}.wd-memory-check input{flex:none;margin-top:5px}
+  .wd-memory-search{display:flex;align-items:center;gap:8px}.wd-memory-search input{min-width:0;flex:1}.wd-memory-fields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+  .wd-memory-link-editor{display:grid;grid-template-columns:130px minmax(0,1fr) auto;gap:8px;align-items:center;margin:8px 0}.wd-memory-change{border-color:var(--wk-work-accent,#2d6755);border-width:2px}.wd-memory-change li{line-height:1.75;overflow-wrap:anywhere}
+  .wd-memory-content summary{cursor:pointer;line-height:1.75}.wd-memory-space .wd-resource-index details a{display:block;padding:7px 0}
+  @media(max-width:650px){.wd-memory-fields{grid-template-columns:1fr}.wd-memory-link-editor{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.wd-memory-search{flex-wrap:wrap}.wd-memory-search input{flex-basis:100%}.wd-memory-content .wd-resource-header{align-items:start;flex-direction:column}}
+}
