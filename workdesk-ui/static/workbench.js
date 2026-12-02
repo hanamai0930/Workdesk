@@ -513,6 +513,18 @@
   const staffingFields=mode=>cooperationStaffing[mode].flatMap(group=>group.fields);
   const cooperationFamilies=names;
   const connectionModelKey=ref=>ref?.connection_id?JSON.stringify([ref.connection_id,String(ref.connection_revision),ref.model]):ref?.model||'';
+  const cooperationEffortLabel=value=>({default:'默认',none:'无',minimal:'最低',low:'低',medium:'中',high:'高',xhigh:'超高',max:'最高'}[value]||value);
+  function cooperationEfforts(entry){
+    const raw=entry?.selection_efforts??entry?.efforts;
+    const values=Array.isArray(raw)?raw.map(value=>typeof value==='string'?value:value?.id||value?.value).filter(value=>typeof value==='string'&&value):[];
+    return values.length?[...new Set(values)]:['default'];
+  }
+  function effortOptions(entry,selected,requested){
+    if(!entry)return '<option value="">先选型号与连接</option>';
+    const unavailable=selected===''||!entry.efforts.includes(selected);
+    return (unavailable?'<option value="" selected>'+(requested?'原文要求'+h(cooperationEffortLabel(requested))+'，请选择可用强度':'请选择可用思考强度')+'</option>':'')+
+      entry.efforts.map(value=>'<option value="'+h(value)+'" '+(value===selected?'selected':'')+'>'+h(cooperationEffortLabel(value))+'</option>').join('');
+  }
 
   function cooperationModels(catalog=partnerConnections()){
     return catalog.partners.map(partner=>{
@@ -525,10 +537,12 @@
         if(!entries.length&&row.model)entries.push({id:row.model});
         return entries.filter(entry=>entry.id).map(entry=>{
           const model=entry.id,isDefault=model===row.model;
-          const effort=(entry.configuredOnly?'default':isDefault?row.effort:entry.default_effort)||'default';
+          const efforts=cooperationEfforts(entry);
+          const preferred=(entry.configuredOnly?'default':isDefault?row.effort||entry.default_effort:entry.default_effort)||'default';
+          const effort=efforts.includes(preferred)?preferred:efforts.includes('default')?'default':efforts[0];
           const ref={provider:partner.id,model,effort,tier:'standard',connection_id:row.id,connection_revision:String(row.revision)};
           const label=[entry.name||model,row.name||row.choice_label||row.account_label||row.id].join(' · ');
-          return {model,name:entry.name||model,key:connectionModelKey(ref),label,ref,isDefault,route:row.route,api_provider:row.api_provider,account_label:row.account_label};
+          return {model,name:entry.name||model,key:connectionModelKey(ref),label,ref,efforts,isDefault,route:row.route,api_provider:row.api_provider,account_label:row.account_label};
         });
       });
       const duplicateLabels=new Set(models.map(entry=>entry.label).filter((label,index,all)=>all.indexOf(label)!==index));
@@ -550,7 +564,7 @@
       if(value?.requested)return {provider:value.provider||'',model:'',requested:value.requested,reason:value.reason||''};
       if(value&&typeof value==='object'&&Object.hasOwn(cooperationFamilies,value.provider)&&typeof value.model==='string'){
         if(value.connection_id)return {...value};
-        return {provider:value.provider,model:value.model};
+        return {provider:value.provider,model:value.model,...(value.effort!==undefined?{effort:value.effort}:{}),...(value.requested_effort?{requested_effort:value.requested_effort}:{})};
       }
       return blank;
     };
@@ -566,16 +580,30 @@
         const row=saved.roundConfigs?.[key]?.[index];
         return {goal:row?.goal||'',stages:Object.fromEntries(pdcaStages.map(stage=>[stage,choice(row?.stages?.[stage]??assignments[key][stage])]))};
       })]));
-    const config={families,mode,rounds,expertCount,assignments,roundConfigs,issues:saved.issues||[],intentText:saved.intentText||''};
+    const config={families,mode,rounds,expertCount,assignments,roundConfigs,issues:saved.issues||[],intentText:saved.intentText||'',effortSelectionVersion:1};
     const text=v.input.trim();
     if(!text)return config;
-    if(text===config.intentText&&saved.authorization){
+    if(text===config.intentText&&saved.authorization&&saved.effortSelectionVersion===1){
       config.authorization=saved.authorization;
       return config;
     }
     const intent=window.WorkdeskCooperationIntent?.parse(text,families);
-    config.authorization={access:intent?.access==='full'?'full':'workspace',run_until_complete:intent?.run_until_complete===true};
-    if(text===config.intentText)return config;
+    config.authorization=text===config.intentText&&saved.authorization?saved.authorization:{access:intent?.access==='full'?'full':'workspace',run_until_complete:intent?.run_until_complete===true};
+    const withEffort=(selected,effort)=>{
+      if(!effort||!selected?.model)return selected;
+      const entry=families.find(family=>family.id===selected.provider)?.models.find(entry=>connectionModelKey(entry.ref)===connectionModelKey(selected));
+      return {...selected,effort:entry?.efforts.includes(effort)?effort:'',requested_effort:entry?.efforts.includes(effort)?undefined:effort};
+    };
+    const applyEfforts=()=>{
+      const active=config.mode,staff=assignments[active],global=intent?.effort;
+      for(const [key,selected] of Object.entries(staff))staff[key]=withEffort(selected,global);
+      for(const row of roundConfigs[active])for(const stage of pdcaStages)row.stages[stage]=withEffort(row.stages[stage],global);
+      if(intent?.coordinator?.effort)staff.coordinator=withEffort(staff.coordinator,intent.coordinator.effort);
+      intent?.experts?.slice(0,4).forEach((slot,index)=>{if(slot.effort)staff['expert_'+(index+1)]=withEffort(staff['expert_'+(index+1)],slot.effort);});
+      for(const row of intent?.round_configs||[]){const target=roundConfigs[active][row.round-1];if(target)for(const stage of pdcaStages)if(row.stages?.[stage]?.effort)target.stages[stage]=withEffort(target.stages[stage],row.stages[stage].effort);}
+      Object.assign(staff,roundConfigs[active][0].stages);
+    };
+    if(text===config.intentText){if(saved.effortSelectionVersion!==1)applyEfforts();return config;}
     config.intentText=text;
     config.issues=[];
     if(!intent?.matched)return config;
@@ -583,7 +611,7 @@
     config.rounds=intent.rounds>=1&&intent.rounds<=4?intent.rounds:rounds;
     config.issues=intent.issues||[];
     const staff=assignments[config.mode];
-    const slotChoice=slot=>slot.ref||{provider:slot.provider||'',model:'',requested:slot.text,reason:slot.reason};
+    const slotChoice=slot=>slot.ref?withEffort({...slot.ref},slot.effort||intent.effort):{provider:slot.provider||'',model:'',requested:slot.text,reason:slot.reason};
     if(intent.coordinator)staff.coordinator=slotChoice(intent.coordinator);
     if(intent.experts?.length){
       config.expertCount=Math.min(4,Math.max(2,intent.experts.length));
@@ -596,6 +624,7 @@
       for(const stage of pdcaStages)if(row.stages?.[stage])target.stages[stage]=slotChoice(row.stages[stage]);
     }
     Object.assign(staff,roundConfigs[config.mode][0].stages);
+    applyEfforts();
     return config;
   }
   const loopLabel=rounds=>rounds===1?'单轮':'循环 '+rounds+' 轮';
@@ -613,6 +642,7 @@
   }
   function roleModelSelect(label,key,selected,families,expertIndex){
     const family=families.find(row=>row.id===selected.provider&&row.models.length);
+    const entry=family?.models.find(model=>connectionModelKey(model.ref)===connectionModelKey(selected));
     const options=families.map(row=>{
       const status=row.models.length?'':row.connected?' · 暂无可用型号':' · 未连接';
       return '<option value="'+row.id+'" '+(row.models.length===0?'disabled':row===family?'selected':'')+'>'+h(row.label+status)+'</option>';
@@ -621,8 +651,9 @@
     return '<div class="wk-pdca-model-row" data-pdca-role="'+key+'" '+(expertIndex?'data-pdca-expert="'+expertIndex+'"':'')+'><span class="wk-pdca-role-label">'+h(label)+'</span>'+
       '<select aria-label="'+h(label+' · 工作端')+'" class="wk-input" data-pdca-family required>'+
         '<option value="">选择工作端</option>'+options+'</select>'+
-      '<select aria-label="'+h(label+' · 型号与连接')+'" class="wk-input" data-pdca-model required '+(family?'':'disabled')+'>'+
-        modelOptions(family,selected)+'</select>'+(note?'<small class="wk-pdca-slot-note" data-slot-request="'+h(selected.requested)+'" data-slot-reason="'+h(selected.reason||'')+'">'+h(note)+'</small>':'')+'</div>';
+      '<div class="wk-field"><select aria-label="'+h(label+' · 型号与连接')+'" class="wk-input" data-pdca-model required '+(family?'':'disabled')+'>'+
+        modelOptions(family,selected)+'</select><label class="wk-field"><span>思考强度</span><select aria-label="'+h(label+' · 思考强度')+'" class="wk-input" data-pdca-effort required '+(entry?'':'disabled')+'>'+
+        effortOptions(entry,selected.effort??entry?.ref.effort,selected.requested_effort)+'</select></label></div>'+(selected.requested_effort?'<small class="wk-pdca-slot-note" data-slot-effort-request="'+h(selected.requested_effort)+'">原文要求'+h(cooperationEffortLabel(selected.requested_effort))+'思考强度；当前型号未提供，请选择可用强度或更换型号。</small>':'')+(note?'<small class="wk-pdca-slot-note" data-slot-request="'+h(selected.requested)+'" data-slot-reason="'+h(selected.reason||'')+'">'+h(note)+'</small>':'')+'</div>';
   }
   function staffingPanel(mode,staff,families,active,expertCount,rounds,roundConfigs){
     const host=mode==='host_experts';
@@ -662,7 +693,7 @@
       '</dl><select id="wb-pdca-mode" class="wk-input" name="mode">'+modes+'</select></div>'+
       '<label class="wk-field"><span>PDCA 轮数</span><select class="wk-input" name="rounds">'+
       [1,2,3,4].map(n=>'<option value="'+n+'" '+(n===rounds?'selected':'')+'>'+(n===1?'单轮':n+' 轮')+'</option>').join('')+'</select></label></div>'+
-      '<div class="wk-pdca-columns" aria-hidden="true"><span>角色</span><span>工作端</span><span>型号与连接</span></div>'+
+      '<div class="wk-pdca-columns" aria-hidden="true"><span>角色</span><span>工作端</span><span>型号、连接与思考强度</span></div>'+
       Object.keys(cooperationModes).map(key=>staffingPanel(key,assignments[key],families,key===mode,expertCount,rounds,roundConfigs[key])).join('')+
       (issues.length?'<div class="wk-pdca-issues"><strong>请核对原文中的分工</strong><ul>'+issues.map(issue=>'<li>'+h(issue)+'</li>').join('')+
         '</ul><label class="wk-check"><input type="checkbox" required name="intent_review"><span>已核对上述要求和本次分工</span></label></div>':'');
@@ -677,11 +708,16 @@
     syncCooperationForm(dialog.querySelector('#wb-cooperation-form'));
   }
   function syncCooperationForm(form,input){
+    const families=form.id==='wb-start-form'?cooperationSend.families:cooperationModels();
     if(input?.hasAttribute('data-pdca-family')){
-      const families=form.id==='wb-start-form'?cooperationSend.families:cooperationModels();
       const family=families.find(row=>row.id===input.value&&row.models.length);
       const model=input.closest('[data-pdca-role]').querySelector('[data-pdca-model]');
       model.innerHTML=modelOptions(family);
+    }
+    if(input?.matches('[data-pdca-family],[data-pdca-model]')){
+      const row=input.closest('[data-pdca-role]'),family=row.querySelector('[data-pdca-family]').value,key=row.querySelector('[data-pdca-model]').value;
+      const entry=families.find(candidate=>candidate.id===family)?.models.find(candidate=>connectionModelKey(candidate.ref)===key);
+      row.querySelector('[data-pdca-effort]').innerHTML=effortOptions(entry,entry?.ref.effort);
     }
     const mode=form.elements.mode.value;
     const expertCount=Number(form.elements.expert_count.value);
@@ -698,12 +734,16 @@
       const model=row.querySelector('[data-pdca-model]');
       model.disabled=row.hidden||!family.value;
       model.title=model.selectedOptions[0]?.textContent||'';
+      const effort=row.querySelector('[data-pdca-effort]');
+      effort.disabled=row.hidden||!model.value;
+      const effortNote=row.querySelector('[data-slot-effort-request]');
+      if(effortNote)effortNote.hidden=!!effort.value;
       const note=row.querySelector('[data-slot-request]');
       if(note)note.hidden=!!model.value;
     }
     for(const group of form.querySelectorAll('.wk-pdca-group')){
       const roles=[...group.querySelectorAll('[data-pdca-role]:not([hidden]) [data-pdca-model]')];
-      const models=roles.map(el=>el.value?el.selectedOptions[0].textContent:'待选');
+      const models=roles.map(el=>el.value?el.selectedOptions[0].textContent+' · '+(el.closest('[data-pdca-role]').querySelector('[data-pdca-effort]').value?cooperationEffortLabel(el.closest('[data-pdca-role]').querySelector('[data-pdca-effort]').value):'待选强度'):'待选');
       group.querySelector('[data-pdca-group-models]').textContent=models.join('、');
     }
     if(form.id==='wb-start-form')syncCooperationAuthorization(form);
@@ -718,7 +758,8 @@
       const provider=row.querySelector('[data-pdca-family]').value,key=row.querySelector('[data-pdca-model]').value;
       const ref=families.find(family=>family.id===provider)?.models.find(entry=>connectionModelKey(entry.ref)===key)?.ref;
       const note=row.querySelector('[data-slot-request]');
-      return ref?{...ref}:{provider,model:'',...(note?{requested:note.dataset.slotRequest,reason:note.dataset.slotReason}:{})};
+      const effort=row.querySelector('[data-pdca-effort]').value,effortNote=row.querySelector('[data-slot-effort-request]');
+      return ref?{...ref,effort,...(!effort&&effortNote?{requested_effort:effortNote.dataset.slotEffortRequest}:{})}:{provider,model:'',...(note?{requested:note.dataset.slotRequest,reason:note.dataset.slotReason}:{})};
     };
     const assignments={},roundConfigs={};
     for(const panel of form.querySelectorAll('[data-pdca-mode]')){
@@ -737,7 +778,7 @@
       expertCount:Number(form.elements.expert_count.value),assignments,roundConfigs,
       ...(form.elements.run_policy?{authorization:{run_until_complete:form.elements.run_policy.value==='until_complete',access:form.elements.access.value}}:
         v.formDraft.cooperation?.intentText===v.input.trim()?{authorization:v.formDraft.cooperation.authorization}:{}),
-      issues:[...form.querySelectorAll('.wk-pdca-issues li')].map(el=>el.textContent),intentText:v.input.trim()};
+      issues:[...form.querySelectorAll('.wk-pdca-issues li')].map(el=>el.textContent),intentText:v.input.trim(),effortSelectionVersion:1};
   }
   function saveCooperation(form){
     v.formDraft.cooperation=readCooperation(form);
@@ -862,11 +903,16 @@
        JSON.stringify([...fields])!==JSON.stringify([...new FormData(form)]))throw Error('合作分工或授权已变化，请重新确认。');
     const families=cooperationModels(latest);
     const resolve=selected=>{
-      const ref=families.find(row=>row.id===selected.provider)?.models.find(row=>connectionModelKey(row.ref)===connectionModelKey(selected))?.ref;
-      if(!ref||ref.effort!==selected.effort){
+      const entry=families.find(row=>row.id===selected.provider)?.models.find(row=>connectionModelKey(row.ref)===connectionModelKey(selected));
+      if(!entry){
         v.data.partner_connections=latest;
         throw Error('角色连接或型号已变化，请返回后重新核对分工。');
       }
+      if(!entry.efforts.includes(selected.effort)){
+        v.data.partner_connections=latest;
+        throw Error('所选角色的思考强度不再可用，请返回后选择当前型号支持的强度。');
+      }
+      const ref={...entry.ref,effort:selected.effort};
       if(ready.context.composer_capabilities?.some(item=>item.kind==='mcp')&&!latest.connections.find(row=>row.id===ref.connection_id)?.capabilities?.per_task_mcp)
         throw Error('所选角色连接不支持本次加载 MCP，请调整分工或移除 MCP。');
       return ref;

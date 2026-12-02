@@ -14,6 +14,14 @@ window.WorkdeskCooperationIntent = (() => {
   const anotherHeading = /(?:[、及与和]|以及|然后|接下来|随后|\s+)\s*第\s*[一二两三四五六七八九十\d]+\s*轮/;
   const modePattern = /(?:采用|选择|切换(?:到|为)?|使用|启用|改为|进入|按|用|以)?\s*(负责人带队|负责人模式|主持人[—\-与和]?专家|主持人模式|固定流程)/g;
   const modeId = text => text.startsWith('主持')?'host_experts':text.startsWith('负责')?'leader':'fixed';
+  const effortWords={低:'low',中:'medium',高:'high',low:'low',medium:'medium',high:'high',xhigh:'xhigh',max:'max',ultra:'ultra',off:'off'};
+  const effortValue='(low|medium|high|xhigh|max|ultra|off|低|中|高)';
+  const effortPhrase='(?:(?:思考强度|推理强度)\\s*(?:为|设为|用|[:=：])?\\s*'+effortValue+'|'+effortValue+'\\s*(?:思考强度|推理强度))';
+  const effortTail=new RegExp('(?:\\s*[（(]?\\s*(?:思考强度|推理强度)|\\s+(?:使用|采用|用|开)?\\s*'+effortValue+'\\s*(?:思考强度|推理强度))','i');
+  function readEffort(text){
+    const hit=text.match(new RegExp(effortPhrase,'i'));
+    return hit&&effortWords[(hit[1]||hit[2]).toLowerCase()];
+  }
   function routingHints(text) {
     const hints={};
     for(const match of text.matchAll(/(?:给|为)\s*(codex|deepseek|kimi|claude|grok|gemini|qwen|glm)\s*(?:配置|设置|接入|连接|使用)(?:了)?\s*([a-z0-9-]+)\s*(?:的)?\s*API/gi)){
@@ -24,7 +32,10 @@ window.WorkdeskCooperationIntent = (() => {
     return hints;
   }
   function resolve(raw,families,hints) {
-    const text=raw.trim().replace(/[。；;]+$/,'').replace(/(?:来)?(?:担任|负责|执行|处理)$/,'').trim();
+    const full=raw.trim().replace(/[。；;]+$/,'').replace(/(?:来)?(?:担任|负责|执行|处理)$/,'').trim();
+    const effort=readEffort(full);
+    const split=effort&&full.match(effortTail);
+    const text=split&&split.index>0?full.slice(0,split.index).replace(/\s*(?:使用|采用|用|开)\s*$/,'').trim():full;
     const want=compact(text.replace(/(?:的)?官方(?:端|账号|账户)|工作端|客户端|模型|型号/gi,''));
     const explicit=families.find(f=>[f.id,f.label].some(s=>s&&want.startsWith(compact(s))));
     const hint=explicit?hints[explicit.id]:null;
@@ -46,7 +57,7 @@ window.WorkdeskCooperationIntent = (() => {
     }
     const unique=new Map(choices.map(({m})=>[m.key||JSON.stringify(m.ref),m.ref]));
     const providers=new Set(choices.map(({f})=>f.id));
-    return {text,provider:explicit?.id||(providers.size===1?[...providers][0]:undefined),ref:unique.size===1?[...unique.values()][0]:null,
+    return {text,provider:explicit?.id||(providers.size===1?[...providers][0]:undefined),ref:unique.size===1?[...unique.values()][0]:null,...(effort?{effort}:{}),
       reason:unique.size===1?'':unique.size?'有多个匹配的型号或连接，请选择。':'当前连接目录没有对应型号，请选择。'};
   }
   function parse(text,families) {
@@ -59,9 +70,9 @@ window.WorkdeskCooperationIntent = (() => {
     if(explicitlyCooperative)result.matched=true;
     function setRole(target,key,value) {
       const slot=resolve(value,families,hints),old=target[key];
-      if(old&&compact(old.text)!==compact(slot.text)){
+      if(old&&(compact(old.text)!==compact(slot.text)||old.effort&&slot.effort&&old.effort!==slot.effort)){
         target[key]={text:old.text+' / '+slot.text,ref:null,reason:'同一角色有不同指派，请选择。'};
-      }else target[key]=slot;
+      }else target[key]=slot.effort||!old?.effort?slot:{...slot,effort:old.effort};
       result.matched=true;
     }
     function setMode(mode) {
@@ -74,6 +85,14 @@ window.WorkdeskCooperationIntent = (() => {
       if(/(?:不要|不用|取消|而非|不选|避免)/.test(clause))continue;
       if(/^(?:请)?(?:持续)?(?:运行|执行)(?:到|至|直到)完成[。！! ]*$/.test(clause))result.run_until_complete=true;
       if(/^(?:请)?(?:使用|开启|选择|以|授予|开的是)?完全(?:访问)?权限(?:运行|执行)?$/.test(clause))result.access='full';
+      const globalEffort=clause.match(/^(?:请)?(?:所有阶段|所有伙伴|各阶段|各伙伴|所有角色|思考强度|推理强度|全部|统一|全程)(.*)$/);
+      const effort=globalEffort&&readEffort(/^(?:思考强度|推理强度)/.test(clause)?clause:globalEffort[1]);
+      if(effort){
+        if(result.effort&&result.effort!==effort)result.issues.push('存在不同的全局思考强度，请核对各角色。');
+        result.effort=effort;
+        result.matched=true;
+        continue;
+      }
       for(const match of clause.matchAll(modePattern))setMode(modeId(match[1]));
       const count=clause.match(/(?:总共|总计|一共|共计|共|执行|进行|安排|运行)\s*(?:执行|进行)?\s*([一二两三四五六七八九十\d]+)\s*轮/);
       if(count){result.matched=true;result.rounds=number(count[1]);}
