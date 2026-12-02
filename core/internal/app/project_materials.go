@@ -119,8 +119,8 @@ func (a *App) exportProjectMaterials(w http.ResponseWriter, refs []string, proje
 	if encoding != "" && encoding != "base64" {
 		return errors.New("未知导出编码")
 	}
-	if len(refs) == 0 || len(refs) > 32 {
-		return errors.New("每次请选择 1 至 32 个明确版本")
+	if len(refs) == 0 {
+		return errors.New("请选择至少一个明确版本")
 	}
 	versions := make([]projectVersion, 0, len(refs))
 	for _, raw := range refs {
@@ -187,8 +187,8 @@ func (a *App) projectVersionBytes(project, projectRoot string, v projectVersion,
 // With no writer, produce the same manifest and verify the same source bytes
 // without creating an archive. This is the preview used for confirmation.
 func (a *App) projectPackage(project, root string, refs []projectVersion, dest io.Writer) ([]map[string]any, error) {
-	if len(refs) == 0 || len(refs) > 32 {
-		return nil, errors.New("每次请选择 1 至 32 个明确版本")
+	if len(refs) == 0 {
+		return nil, errors.New("请选择至少一个明确版本")
 	}
 	var zipper *zip.Writer
 	if dest != nil {

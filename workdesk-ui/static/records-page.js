@@ -25,7 +25,10 @@
     const parts=[r.project_name,r.provider,cooperationModes[r.cooperation_mode],cooperationStates[r.state]||S.state(r.state)];
     if(isCooperation(r)&&progress){
       if(Number.isInteger(progress.round_count)&&progress.round_count>0)parts.push('计划 '+progress.round_count+' 轮');
-      if(Number.isInteger(progress.dispatches)&&Number.isInteger(progress.limit)&&progress.limit>0){
+      if(progress.run_until_complete){
+        parts.push('运行至完成');
+        if(Number.isInteger(progress.dispatches))parts.push('已派发 '+progress.dispatches+' 次');
+      }else if(Number.isInteger(progress.dispatches)&&Number.isInteger(progress.limit)&&progress.limit>0){
         parts.push('派发 '+progress.dispatches+' / '+progress.limit+' 次');
       }
     }

@@ -19,6 +19,8 @@ def summary(configuration):
         'stages': {stage: member_summary(member)
                    for stage, member in stages.items()},
         'coordinator': configuration['coordinator'],
+        **({'round_configs':[{'goal':row['goal'],'stages':{k:member_summary(v) for k,v in row['stages'].items()}}
+                             for row in configuration['round_configs']]} if 'round_configs' in configuration else {}),
     }
 
 
@@ -38,7 +40,7 @@ def member(service, db, ref):
 
 def setup(service, db, payload, *, separated=False):
     if set(payload) - {'project_id', 'goal', 'acceptance', 'mode', 'stages', 'coordinator',
-                       'rounds', 'files', 'attachments', 'file_selection', 'work_scene',
+                       'rounds', 'round_configs', 'files', 'attachments', 'file_selection', 'work_scene',
                        'composer_capabilities', 'plan_only'}:
         raise ValueError('合作任务的输入字段不支持。')
     preparation = {'fixed': service.fixed_preparation, 'leader': service.leader_preparation,
@@ -49,11 +51,37 @@ def setup(service, db, payload, *, separated=False):
     rounds = payload.get('rounds')
     if type(rounds) is not int or not 1 <= rounds <= 4:
         raise ValueError('PDCA 执行轮数须为 1 至 4。')
-    refs = payload.get('stages')
-    if not isinstance(refs, dict) or set(refs) != set(STAGES):
-        raise ValueError('请选择计划、执行、检查和改进使用的模型。')
-    members = {stage: member(service, db, refs[stage]) for stage in STAGES}
-    coordinator = member(service, db, payload['coordinator']) if 'coordinator' in payload else None
+    selected_members = {}
+    def resolve(ref):
+        key = canonical(ref)
+        if key not in selected_members:
+            selected_members[key] = member(service,db,ref)
+        return selected_members[key]
+
+    def assignments(refs):
+        if not isinstance(refs, dict) or set(refs) != set(STAGES):
+            raise ValueError('每轮须选择计划、执行、检查和改进使用的成员。')
+        return {stage: resolve(refs[stage]) for stage in STAGES}
+
+    round_configs = []
+    if 'round_configs' in payload:
+        configs = payload['round_configs']
+        if not isinstance(configs,list) or len(configs)!=rounds:
+            raise ValueError('逐轮设置数量须与执行轮数一致。')
+        for row in configs:
+            if not isinstance(row,dict) or set(row)-{'goal','stages'} or not isinstance(row.get('goal',''),str):
+                raise ValueError('轮次目标或阶段成员设置无效。')
+            goal = row.get('goal','').strip()
+            if goal:
+                goal = bounded_text(goal,'轮次目标',16000)
+            round_configs.append({'goal':goal,'stages':assignments(row.get('stages'))})
+        members = round_configs[0]['stages']
+        if 'stages' in payload and payload['stages']!=configs[0]['stages']:
+            if any(chosen['reference']!=members[stage]['reference'] for stage,chosen in assignments(payload['stages']).items()):
+                raise ValueError('第一轮成员与顶层阶段设置不一致。')
+    else:
+        members = assignments(payload.get('stages'))
+    coordinator = resolve(payload['coordinator']) if 'coordinator' in payload else None
     planner = members['plan'] if mode == 'fixed' or separated else coordinator
     if planner is None:
         raise ValueError('请为负责人或主持人选择模型。')
@@ -73,6 +101,8 @@ def setup(service, db, payload, *, separated=False):
     configuration = {'rounds': rounds, 'stages': members,
                      'coordinator': member_summary(lead),
                      'work_scene': scene(source_scene), 'files': files, 'attachments': selected}
+    if round_configs:
+        configuration['round_configs'] = round_configs
     if separated:
         configuration['confirmed_discussion'] = True
     if payload.get('composer_capabilities'):
@@ -91,7 +121,8 @@ def setup(service, db, payload, *, separated=False):
         names=files+[item['file'] for item in attachments.normalize(selected)]
         chosen,expected=service.file_inspector.delivery_selection(db,reference,project,names)
         configuration['file_selection']={key:chosen[key] for key in ('id','revision')}
-    refs = {row['reference']['member_id']: row['reference'] for row in (*members.values(), lead)}
+    all_members = [m for row in round_configs for m in row['stages'].values()] if round_configs else list(members.values())
+    refs = {m['reference']['member_id']: m['reference'] for m in (*all_members, lead)}
     return configuration, preparation[mode], planner, list(refs.values()), project, goal, expected
 
 
@@ -102,9 +133,11 @@ def new_item(service, db, payload, project, goal):
     })['work_item']
 
 
-def start(service, db, payload, *, item=None, authorization=None, material_manifest=None, continuation=None):
+def start(service, db, payload, *, item=None, authorization=None, material_manifest=None, continuation=None, run_until_complete=False):
     configuration, preparation, planner, refs, project, goal, expected = setup(
         service, db, payload, separated=authorization is not None and payload['mode'] != 'fixed')
+    if run_until_complete:
+        configuration['run_until_complete']=True
     if item is None:
         project = project if project is not None else scratch(service, db, {})['project_id']
         item = new_item(service, db, payload, project, goal)
@@ -134,12 +167,13 @@ def structure(configuration):
     first = configuration.get('round_offset', 0) + 1
     units = []
     for number in range(first, first + rounds):
+        stages = configuration['round_configs'][number-first]['stages'] if 'round_configs' in configuration else configuration['stages']
         for stage in STAGES:
             role = {'plan': 'plan' if number == first else 'execute', 'do': 'execute',
                     'check': 'review', 'act': 'integrate' if number == first + rounds - 1 else 'execute'}[stage]
             units.append({
                 'key': f'pdca_{stage}_{number}', 'title': f'第 {number} 轮 · {LABELS[stage]}',
-                'role': role, 'member_id': configuration['stages'][stage]['reference']['member_id'],
+                'role': role, 'member_id': stages[stage]['reference']['member_id'],
                 'depends': [units[-1]['key']] if units else [],
             })
     return units
@@ -180,6 +214,8 @@ def delivery_prompt(frozen, root):
         f"阶段目标：{unit['goal']}",
         f"验收条件：{unit['acceptance']}",
     ]
+    if unit.get('round_goal'):
+        lines.append('本轮目标：'+unit['round_goal'])
     if inputs:
         lines.append('已登记的只读前置产物：' + '；'.join(inputs))
     if unit['key'].startswith('pdca_act_'):

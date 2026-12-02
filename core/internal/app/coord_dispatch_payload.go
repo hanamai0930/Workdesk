@@ -151,6 +151,7 @@ func (a *App) coordInputs(p *coordPlan, n *coordNode, root, id string) ([]map[st
 	}
 	resolved := []map[string]any{}
 	copies := []chatCopy{}
+	totalBytes := 0
 	seen := map[projectVersion]bool{}
 	for _, r := range refs {
 		v, e := coordReadVersion(r["version"])
@@ -164,6 +165,10 @@ func (a *App) coordInputs(p *coordPlan, n *coordNode, root, id string) ([]map[st
 		item, bytes, e := a.projectVersionBytes(p.ProjectID, root, v, 8<<20)
 		if e != nil {
 			return nil, nil, nil, e
+		}
+		totalBytes += len(bytes)
+		if totalBytes > 8<<20 {
+			return nil, nil, nil, errors.New("交接材料合计超过 8 MiB")
 		}
 		if r["task_id"] != nil && r["task_id"] != item["task_id"] || r["attempt_id"] != nil && r["attempt_id"] != item["attempt_id"] {
 			return nil, nil, nil, errors.New("输入版本与原回合不符")
@@ -196,9 +201,6 @@ func (a *App) coordInputs(p *coordPlan, n *coordNode, root, id string) ([]map[st
 	}
 	if len(copies) == 0 {
 		return resolved, []string{}, []map[string]string{}, nil
-	}
-	if len(copies) > 32 {
-		return nil, nil, nil, errors.New("单次任务交接超过 32 份，请拆分")
 	}
 	records, files, attachments, e := saveChatCopies(root, id, copies)
 	if e != nil {

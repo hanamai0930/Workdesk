@@ -33,8 +33,6 @@ def scope(plan, affected):
             if key != other and (key in affected or other in affected) and (
                     name == path or name.startswith(path + '/') or path.startswith(name + '/')):
                 raise ValueError('跨单元同路径或目录写入重叠须另行整合：' + name)
-    if sum(map(len, targets.values())) > workspace.MAX_FILES:
-        raise ValueError('写前基线最多200份准确文件。')
     return targets
 
 

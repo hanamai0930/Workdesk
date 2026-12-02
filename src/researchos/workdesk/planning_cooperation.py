@@ -119,6 +119,8 @@ class CooperativePlanning:
             if datetime.fromtimestamp(due, tz).replace(tzinfo=None) != local:
                 raise ValueError('首次时间落在夏令时跳过区间。')
         auth = self.s.work_units.authorization(db, driver)
+        if auth and auth.get('run_until_complete'):
+            raise ValueError('当前授权仅运行至本次合作交付；重复计划需要独立的有限授权。')
         if type(p.get('long_term', False)) is not bool:
             raise ValueError('长期派发选项无效。')
         authorization = p['authorization']
@@ -253,7 +255,7 @@ class CooperativePlanning:
             if item['id'] in occupied or not plan or plan['mode'] != 'fixed' or not driver or driver['state'] != 'RESERVED':
                 continue
             view = self.s.work_units.view(db, item)
-            if view['flow']['can_start']:
+            if view['flow']['can_start'] and not (view.get('authorization') or {}).get('run_until_complete'):
                 fixed_candidates.append({'id': item['id'], 'title': item['title']})
                 if not item['project_id'] or plan.get('file_handoffs'):
                     continue

@@ -175,9 +175,6 @@ func saveChatCopies(root, id string, list []chatCopy) ([]map[string]any, []strin
 		if len(c.bytes) == 0 || len(c.bytes) > 8<<20 || (!c.native && len(c.bytes) > 1<<20) || total > 8<<20 {
 			return nil, nil, nil, errors.New("选段与附件合计最多 8 MiB，每份可读文本最多 1 MiB，请缩小范围")
 		}
-		if c.native && len(attachments) >= 8 {
-			return nil, nil, nil, errors.New("每个任务最多接收 8 份原始附件")
-		}
 		name := fmt.Sprintf("%02d-%s", i+1, c.name)
 		if len([]rune(filepath.ToSlash(filepath.Join("workdesk-inputs", id, name)))) > 240 {
 			return nil, nil, nil, errors.New("材料路径超过 240 字符，请缩短名称")

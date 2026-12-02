@@ -64,7 +64,7 @@ func (a *App) coordApplyReviewReport(plan *coordPlan, n *coordNode) {
 	var result struct {
 		Checks []coordVerdict `json:"checks"`
 	}
-	if json.Unmarshal([]byte(original), &result) != nil || len(result.Checks) == 0 || len(result.Checks) > 128 {
+	if json.Unmarshal([]byte(original), &result) != nil || len(result.Checks) == 0 {
 		n.Reason = "检查者已返回原文，请在任务中登记具体版本的结论"
 		return
 	}

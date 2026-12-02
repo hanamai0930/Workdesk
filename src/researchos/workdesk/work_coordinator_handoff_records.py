@@ -72,7 +72,7 @@ def versioned(value):
 
 
 def manifest(value):
-    if not isinstance(value, dict) or len(value) > workspace.MAX_FILES:
+    if not isinstance(value, dict):
         raise ValueError('新根材料manifest无效。')
     total = 0
     for name, record in value.items():
@@ -92,7 +92,7 @@ def observation(value):
     if str(Path(value['root']).absolute()) != value['root']:
         raise ValueError('新根观察须为准确绝对目录。')
     names, missing = value['paths'], value['missing']
-    if (not isinstance(names, list) or not names or len(names) > workspace.MAX_FILES or
+    if (not isinstance(names, list) or not names or
             any(not isinstance(n, str) for n in names) or names != sorted(set(names)) or
             not isinstance(missing, list) or any(not isinstance(n, str) for n in missing) or
             missing != sorted(set(missing))):

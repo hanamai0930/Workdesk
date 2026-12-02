@@ -45,8 +45,10 @@ def single_step_supported(plan):
 
 
 def write_paths(values,root):
-    if not isinstance(values,list) or len(values)>40:raise ValueError('写入范围须为最多40项相对路径。')
+    if not isinstance(values,list):raise ValueError('写入范围须逐项列出相对路径。')
     result=[]
+    seen=set()
+    root=root.resolve()
     for value in values:
         if not isinstance(value,str) or not value or len(value)>500:raise ValueError('写入路径无效。')
         value=value.replace('\\','/')
@@ -56,9 +58,10 @@ def write_paths(values,root):
                    re.search(r'[\x00-\x1f<>:"|?*]',part) or
                    re.fullmatch(r'(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?',part,re.I) for part in parts):
                 raise ValueError('写入范围须为工作目录内的明确相对路径，不能含通配符或路径别名。')
-        try:value=(root/value).resolve().relative_to(root.resolve()).as_posix()
+        try:value=(root/value).resolve().relative_to(root).as_posix()
         except (OSError,ValueError,RuntimeError):raise ValueError('写入路径超出工作目录或无法核对。')
-        if value.casefold() in {p.casefold() for p in result}:raise ValueError('写入路径重复。')
+        if value.casefold() in seen:raise ValueError('写入路径重复。')
+        seen.add(value.casefold())
         result.append(value)
     return result
 
@@ -158,6 +161,9 @@ class Teamwork:
                 'role':role,'member':self.member(db,definition.get('member')),'depends':deps,
                 'write_paths':write_paths(definition.get('write_paths',[]),root),
                 **artifact_definition(definition, allow_section_length=(mode=='fixed' or daily) and not p.get('file_handoffs'))})
+            if pdca and pdca.get('round_configs') and key.startswith('pdca_'):
+                number=int(key.rsplit('_',1)[-1])
+                units[-1]['round_goal']=pdca['round_configs'][number-pdca.get('round_offset',0)-1]['goal']
             if definition.get('scene_preset') is not None:
                 snapshot=self.s.scenes.freeze_selection(db,definition['scene_preset'],fixed=mode=='fixed' or daily)
                 units[-1]['scene_preset']={k:snapshot[k] for k in ('id','revision','snapshot_hash')}

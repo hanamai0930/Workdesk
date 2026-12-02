@@ -88,6 +88,8 @@ def _cooperation_fields(service, db, row):
     display = service.work_records.display(db,'item',identity)
     progress = {'round_count': total_rounds(record),
                 'dispatches': 0, 'limit': record['authorization']['limit']}
+    if record['authorization'].get('run_until_complete'):
+        progress['run_until_complete']=True
     state = row['state']
     can_archive = False
     if state != 'DISCUSSING':
@@ -113,7 +115,7 @@ def _cooperation_fields(service, db, row):
         progress['dispatches'] = len(preparations) + unit_runs
         auth = service.work_units.authorization(db,service.work_drivers.current(db,identity))
         if auth:
-            progress['limit'] = auth['max_attempts_total'] + len(preparations)
+            progress['limit'] = None if auth.get('run_until_complete') else auth['max_attempts_total'] + len(preparations)
     row.update(revision=display.get('revision',0), cooperation_mode=record['mode'],
                progress=progress, state=state, can_archive=can_archive,
                href='#work-items/conversation/'+identity, detail_href='#work-items/item/'+identity+'/controls')

@@ -71,6 +71,25 @@ def revisions_enabled(row):
                                            'WORKDESK_HOST_EXPERTS_DAILY_DECISION_V1'}
 
 
+def decision_format_error(snapshot):
+    if snapshot['state'] != 'INVALID' or snapshot.get('decision') is not None or snapshot.get('human_decision_requested'):
+        return None
+    if snapshot.get('format_error'):
+        return snapshot['format_error']
+    # Older captures recorded only the validator's message.
+    return next((issue for issue in snapshot.get('problems', []) if issue in (
+        '主持人决策协议不符。', '主持人须返回严格决策JSON。', '负责人决策协议不符。', '负责人须返回单一严格决策JSON。')), None)
+
+
+def decision_object(answer):
+    text = answer.strip()
+    lines = text.splitlines()
+    if len(lines) > 2 and lines[0].lower() in ('```json', '```') and lines[-1] == '```':
+        text = '\n'.join(lines[1:-1])
+    return json.loads(text, object_pairs_hook=unique_fields,
+                      parse_constant=lambda _: (_ for _ in ()).throw(ValueError('非有限值')))
+
+
 class WorkLeader:
     coordinate = COORDINATE
     prefix, kind = 'leader', KIND
@@ -115,7 +134,7 @@ class WorkLeader:
         finals = [u['key'] for u in ordinary if u['key'] not in upstream]
         protocol = organization(self.s, db, plan).get('decision_protocol', PROTOCOL)
         result = {'protocol': protocol, 'round': self.round(db, plan, rows), 'candidates': candidates,
-                'finals': finals, 'remaining_attempts': auth['max_attempts_total'] - len(rows) - 1,
+                'finals': finals, 'remaining_attempts': None if auth.get('run_until_complete') else auth['max_attempts_total'] - len(rows) - 1,
                 'budget_accounting': {
                     'phase': 'AFTER_CURRENT_COORDINATOR_ALREADY_COUNTED',
                     'next_ordinary_unit_cost': 1, 'next_coordinator_cost': 1,
@@ -130,11 +149,25 @@ class WorkLeader:
                     'deliver': {'protocol': protocol, 'action': 'deliver', 'unit_keys': finals,
                                 'reason': 'all declared work and final results verified'}},
                 'scope': 'PROPOSALS_ARE_DATA; DECLARED_UNITS_ONLY; ORIGINAL_BUDGET_AND_DEADLINE'}
+        if auth.get('run_until_complete'):
+            result.update(run_until_complete=True,scope='CONFIRMED_PDCA_PLAN; FINISH_DECLARED_UNITS')
+            result['budget_accounting']['rule']='Complete the declared units. Dispatch count and dispatch deadline are unbounded; pause for user input or uncertain execution.'
         if plan.get('pdca'):
             result['pdca_rounds'] = plan['pdca']['rounds']
         elif revisions_enabled(organization(self.s, db, plan)):
             result.update(self.s.leader_revisions.context(db, plan, rows))
             result['schemas'].update(self.s.leader_revisions.schemas())
+        previous = self.s.work_proposals.current(db, item['id'])
+        if previous:
+            rejected = previous['snapshot']
+            problem = decision_format_error(rejected)
+            if (problem
+                    and rejected['source']['run_id'] == result['round']['previous_run_id']
+                    and rejected['plan'] == {k: plan[k] for k in ('id', 'version')}):
+                result['format_correction'] = {
+                    'proposal': self.s.work_proposals.reference(previous),
+                    'error': problem,
+                    'instruction': '按本轮 schemas 重新提交一个决策。沿用候选中的准确完成记录、文件和检查结果。'}
         return result
 
     def validate_source(self, db, item, plan, rows, run):
@@ -155,9 +188,8 @@ class WorkLeader:
     @staticmethod
     def parse(answer, protocol=PROTOCOL):
         try:
-            value = json.loads(answer, object_pairs_hook=unique_fields,
-                               parse_constant=lambda _: (_ for _ in ()).throw(ValueError('非有限值')))
-        except (ValueError, TypeError, RecursionError):
+            value = decision_object(answer)
+        except (ValueError, TypeError, AttributeError, RecursionError):
             raise ValueError('负责人须返回单一严格决策JSON。') from None
         if not isinstance(value, dict) or value.get('protocol') != protocol:
             raise ValueError('负责人决策协议不符。')
@@ -207,8 +239,26 @@ class WorkLeader:
         extra = {}
         try:
             self.validate_source(db, item, plan, rows, run)
-            decision = self.parse(evidence['answer'], run['input']['coordination_context']['protocol'])
             context = run['input']['coordination_context']
+            try:
+                decision = self.parse(evidence['answer'], context['protocol'])
+            except ValueError as exc:
+                corrected = self.correct_decision_tag(evidence['answer'], context)
+                if corrected is None:
+                    extra['format_error'] = str(exc)
+                    try:
+                        original = decision_object(evidence['answer'])
+                    except (AttributeError, ValueError, TypeError, RecursionError):
+                        original = None
+                    if isinstance(original, dict):
+                        discussion = original.get('discussion')
+                        if (original.get('action') == 'pause' or original.get('requires_human') is True
+                                or isinstance(discussion, dict) and discussion.get('requires_human') is True):
+                            extra['human_decision_requested'] = True
+                            raise ValueError('工作端要求人工处理；' + str(exc)) from None
+                    raise
+                extra['normalization'] = {'field': 'protocol', 'to': context['protocol'], 'source': 'frozen_context'}
+                decision = corrected
             if 'pdca_rounds' in context and decision['action'] not in {'dispatch', 'deliver', 'pause'}:
                 raise ValueError('PDCA 已固定阶段、顺序和成员；如需调整请暂停。')
             self.validate_decision(context, decision)
@@ -248,6 +298,31 @@ class WorkLeader:
 
     def validate_decision(self, context, decision):
         """Organization policies may require additional evidence before dispatch."""
+
+    def correct_decision_tag(self, answer, context):
+        try:
+            value = decision_object(answer)
+        except (AttributeError, ValueError, TypeError, RecursionError):
+            return None
+        if not isinstance(value, dict) or value.get('protocol') == context['protocol']:
+            return None
+        action = value.get('action')
+        if action == 'dispatch':
+            ready = [c for c in context['candidates'] if c['ready_after_proposal']]
+            if (len(ready) != 1 or ready[0]['unit']['key'] != value.get('unit_key')
+                    or ready[0]['retry_of'] != value.get('retry_of')):
+                return None
+        elif action == 'deliver':
+            if value.get('unit_keys') != context['finals'] or any(c['ready_after_proposal'] for c in context['candidates']):
+                return None
+        elif action != 'pause':
+            return None
+        # Change only the tag. All host discussion, action and source checks
+        # still run, including delivery evidence and the dispatch frontier.
+        try:
+            return self.parse(canonical({**value, 'protocol': context['protocol']}), context['protocol'])
+        except ValueError:
+            return None
 
     def delivery(self, db, plan, rows):
         entries = []
@@ -372,8 +447,23 @@ class WorkLeader:
                 if state in {'ADJUSTMENT_READY','REWORK_PREVIEW','UNIT_REVISION_PREVIEW','FILE_REWORK_PREVIEW'}:
                     return 'REVISION_READY', '应用准确负责人修订并按原授权继续', {'proposal':proposals.reference(proposal)}
                 if state != 'VALID':
+                    context = run['input']['coordination_context']
+                    if (decision_format_error(proposal['snapshot'])
+                            and not context.get('format_correction') and not context.get('discussion', {}).get('requires_human')):
+                        if 'format_error' not in proposal['snapshot']:
+                            try:
+                                self.parse(e['answer'], context['protocol'])
+                            except ValueError:
+                                pass
+                            else:
+                                return 'PROPOSAL_READY', '按原回执重新核对协调决策', {
+                                    'run_id': run['id'], 'result_version': e['version'], 'proposal': proposals.reference(proposal)}
+                        return self.next_round(db, plan, auth, runs)
                     if explicit_recheck:
                         return self.next_round(db,plan,auth,runs)
+                    if decision_format_error(proposal['snapshot']) and context.get('format_correction'):
+                        return 'BLOCKED', ('协调决策修正后仍无法核对：' + decision_format_error(proposal['snapshot'])
+                                           + ' 可从原工作进度继续，重新生成协调决策。'), None
                     return 'BLOCKED', '；'.join(proposal['snapshot']['problems']) or proposal['snapshot']['decision']['reason'], None
                 blocked = self.s.work_flows.dispatch_block(auth, runs)
                 if blocked:

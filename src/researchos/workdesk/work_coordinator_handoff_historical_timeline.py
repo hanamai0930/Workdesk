@@ -123,8 +123,8 @@ class HistoricalTimeline:
         # The runtime's final resolve() enforces its live root. Here the root is
         # a historical string, so validate the same canonical relative grammar
         # without probing the original project, symlinks or directory bytes.
-        if not isinstance(paths, list) or len(paths) > 40:
-            raise ValueError('历史写入声明超过原范围。')
+        if not isinstance(paths, list):
+            raise ValueError('历史写入声明须为路径列表。')
         seen = set()
         for path in paths:
             if not isinstance(path, str) or not 1 <= len(path) <= 500 or '\\' in path:

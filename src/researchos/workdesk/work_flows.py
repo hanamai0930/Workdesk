@@ -1,4 +1,5 @@
 """Explicit, restart-paused fixed workflows using the ordinary unit command."""
+import errno
 import json
 import time
 import uuid
@@ -117,9 +118,9 @@ class WorkFlows:
 
     @staticmethod
     def dispatch_block(auth, runs):
-        if time.time() >= auth['dispatch_before']:
+        if (not auth.get('run_until_complete') and time.time() >= auth['dispatch_before']):
             return '新增派发授权已到期；在途回合仍可核对或停止'
-        if len(runs) >= auth['max_attempts_total']:
+        if not auth.get('run_until_complete') and len(runs) >= auth['max_attempts_total']:
             return '合作累计尝试次数已到授权上限'
         return None
 
@@ -260,6 +261,8 @@ class WorkFlows:
             if state not in READY_TO_START | {'PROPOSAL_READY','REVISION_READY'}:
                 raise ValueError('连续流程尚不可启动：' + reason)
             if action == 'schedule':
+                if auth.get('run_until_complete'):
+                    raise ValueError('运行至完成授权仅用于当前合作任务；预约任务须另设派发上限。')
                 start_at = p.get('start_at')
                 if type(start_at) not in (int, float) or not time.time() + 2 <= start_at < auth['dispatch_before']:
                     raise ValueError('预约时间须至少在两秒后，并早于当前派发授权截止。')
@@ -440,7 +443,7 @@ class WorkFlows:
             return '工作端凭据引用已变化，预约已暂停'
         driver = self.s.work_drivers.current(db, item['id'])
         auth = self.s.work_units.authorization(db, driver)
-        if not auth or time.time() >= auth['dispatch_before']:
+        if not auth or (not auth.get('run_until_complete') and time.time() >= auth['dispatch_before']):
             return '原派发授权已失效，预约已暂停'
         if row['started_frontier'] != self.s.work_units.frontier(db, item['id']):
             return '单元执行前沿已变化，预约已暂停'
@@ -510,10 +513,23 @@ class WorkFlows:
                               'workdesk-flow-proposal:' if command == 'work-item.proposal-check' else
                               'workdesk-flow-capture:' if command == 'work-item.unit-check' else 'workdesk-flow-step:')
                     command_id = str(uuid.uuid5(uuid.NAMESPACE_URL, prefix + digest(payload)))
-                    self.s.command(command, payload, command_id)
+                    if command == 'work-item.unit-check':
+                        self.capture_with_retry(payload, command_id)
+                    else:
+                        self.s.command(command, payload, command_id)
                 except Exception as exc:
                     with self.s.store.write() as db:
                         current = self.current(db, row['item_id'])
                         if self.reference(current) == self.reference(row) and current['state'] in ACTIVE_FLOWS:
                             action = '产物保存未完成' if command == 'work-item.unit-check' else '流程推进未完成'
                             self.save(db, {**row, 'state': 'PAUSED', 'reason': f'{action}：{str(exc)[:1200]}'}, 'error_paused')
+
+    def capture_with_retry(self, payload, command_id):
+        for delay in (0.05, 0.15, None):
+            try:
+                return self.s.command('work-item.unit-check', payload, command_id)
+            except OSError as error:
+                if delay is None or (getattr(error, 'winerror', None) not in (32, 33)
+                                     and error.errno not in (errno.EBUSY, errno.EAGAIN, errno.ETXTBSY)):
+                    raise
+                time.sleep(delay)

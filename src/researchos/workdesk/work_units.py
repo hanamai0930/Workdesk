@@ -54,7 +54,7 @@ class WorkUnits:
             raise ValueError('固定流程可直接派发；负责人和主持人模式须先配置提案单元。')
         return item, driver, plan
 
-    def authorize(self, db, p):
+    def authorize(self, db, p, *, run_until_complete=False):
         if set(p) - {'id', 'revision', 'current_driver', 'plan', 'authorization', 'max_attempts_total', 'dispatch_before',
                      'auto_rework_checks', 'long_term'}:
             raise ValueError('合作授权字段不支持。')
@@ -77,10 +77,13 @@ class WorkUnits:
         if type(long_term) is not bool:
             raise ValueError('长期派发授权须明确选择。')
         days = 365 if long_term else 7
-        if type(limit) is not int or not count < limit <= 1000:
+        if run_until_complete and (not (plan.get('pdca') or {}).get('run_until_complete')
+                or limit is not None or expires is not None or long_term):
+            raise ValueError('运行至完成仅用于本次已确认轮次的合作任务。')
+        if not run_until_complete and (type(limit) is not int or not count < limit <= 1000):
             raise ValueError('累计尝试上限须为已用次数以上、最多1000次。')
         now = time.time()
-        if type(expires) not in (int, float) or not math.isfinite(expires) or not now < expires <= now + days * 86400:
+        if not run_until_complete and (type(expires) not in (int, float) or not math.isfinite(expires) or not now < expires <= now + days * 86400):
             raise ValueError(f'新增派发截止须在未来{days}天内。')
         row = {'id': 'unit-auth:' + driver['generation'], 'revision': uid(), 'item_id': item['id'],
                'driver_generation': driver['generation'], 'plan_id': plan['id'], 'plan_version': plan['version'],
@@ -90,6 +93,8 @@ class WorkUnits:
                'native_permissions': 'VENDOR_DEFAULTS', 'command_id': self.s.command_identity}
         if foundation(self.s, db, plan) and not plan.get('file_handoffs'):
             row['auto_rework_checks'] = auto_rework
+        if run_until_complete:
+            row.update(run_until_complete=True,scope='CONFIRMED_PDCA_PLAN',deadline_enforcement='NO_DISPATCH_DEADLINE')
         if long_term:
             row.update(long_term=True, authorization_duration_limit_days=365, supersedes=self.auth_ref(old))
         self.s.collaboration.put(db, 'work_unit_authorization', row)
@@ -280,9 +285,9 @@ class WorkUnits:
         if not auth or p.get('authorization') != self.auth_ref(auth):
             raise ValueError('请先明确授权本驱动的累计次数和新增派发截止。')
         rows = self.rows(db, item['id'])
-        if len(rows) >= auth['max_attempts_total']:
+        if not auth.get('run_until_complete') and len(rows) >= auth['max_attempts_total']:
             raise ValueError('合作累计尝试次数已到授权上限。')
-        if time.time() >= auth['dispatch_before']:
+        if not auth.get('run_until_complete') and time.time() >= auth['dispatch_before']:
             raise ValueError('新增派发授权已到期；在途回合按原工作端运行。')
         if p.get('frontier') != self.frontier(db, item['id']):
             raise ValueError('单元执行前沿已变化，请刷新，不重复派发。')
@@ -485,8 +490,11 @@ class WorkUnits:
                 if daily_revision else '')
             prompt = ('你是本任务负责人。读取准确候选及成果，决定下一分工；全部普通工作及整合成果可用后才交付。'
                       f'{ownership}'
-                      '预算字段是当前协调已计数后的剩余次数；下一普通单元和其后协调各消耗一次。'
-                      '规划阶段2*N+1是开始协调前的合计，执行时按当前budget_accounting核对。'
+                      + ('运行至所选轮次完成。仅遇到需要用户决定的问题或执行结果待核对时暂停。'
+                         if frozen['coordination_context'].get('run_until_complete') else
+                         '预算字段是当前协调已计数后的剩余次数；下一普通单元和其后协调各消耗一次。'
+                         '规划阶段2*N+1是开始协调前的合计，执行时按当前budget_accounting核对。') +
+
                       '单元成果验收只核对用户要求的实际内容、文件和检查；组织计数由程序授权负责。'
                       '仅返回coordination_context.schemas中一个严格JSON对象，不写文件，不附围栏。'
                       '使用protocol ' + frozen['coordination_context']['protocol'] + '。输入快照：\n' + canonical(frozen))
@@ -665,7 +673,7 @@ class WorkUnits:
         continuous = bool(foundation(self.s, db, plan) and not plan.get('file_handoffs'))
         base = supported and driver and driver['state'] == 'RESERVED' and not issues['stale'] and not issues['issues']
         manual = base and not flow['holds_dispatch']
-        allowed = bool(manual and auth and len(rows) < auth['max_attempts_total'] and time.time() < auth['dispatch_before'])
+        allowed = bool(manual and auth and (auth.get('run_until_complete') or len(rows) < auth['max_attempts_total'] and time.time() < auth['dispatch_before']))
         proposal = self.s.work_proposals.view(db, item)
         units = []
         for u in plan['units'] if plan else []:

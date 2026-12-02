@@ -11,8 +11,8 @@ from .teamwork import overlaps
 
 
 def file_paths(value):
-    if not isinstance(value, list) or not 1 <= len(value) <= 20:
-        raise ValueError('交接路径须为1至20项明确文件。')
+    if not isinstance(value, list) or not value:
+        raise ValueError('交接路径须为非空的明确文件列表。')
     for name in value:
         if workspace.relative(name) != name:
             raise ValueError('交接路径不能含别名。')
@@ -20,9 +20,10 @@ def file_paths(value):
                re.fullmatch(r'(CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\..*)?', part, re.I)
                for part in name.split('/')):
             raise ValueError('交接路径须为明确文件，不能含通配符或保留名。')
-    if len({n.casefold() for n in value}) != len(value):
+    names = {n.casefold() for n in value}
+    if len(names) != len(value):
         raise ValueError('交接文件路径重复。')
-    if any(overlaps([name], [other]) for i, name in enumerate(value) for other in value[i + 1:]):
+    if any(name[:index] in names for name in names for index, char in enumerate(name) if char == '/'):
         raise ValueError('交接文件集合不能包含祖先路径冲突。')
     return sorted(value)
 

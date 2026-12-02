@@ -215,10 +215,17 @@ class ExecutionResources:
         from .partner_connections import selected
         if any(c['id'] == ref['connection_id'] and c.get('kind') == 'partner_connection' for c in self.connections(db, self.s.profiles.list(db))):
             connection = selected(db, ref['connection_id'], ref['connection_revision'],self.s.locations)
-            if (connection['provider'] != provider or connection['model'] != model
-                    or ref['effort'] != connection.get('effort','default') or ref['tier'] != 'standard'):
-                raise ValueError('合作模型与准确伙伴连接不符，请重新选择。')
-            return self.selection(db, 'partner-member:' + connection['id'])['reference']
+            self.check_partner_pdca_choice(connection,ref)
+            frozen={key:connection.get(key) for key in (
+                'id','revision','provider','account_id','secret_version','auth_generation','release_id','route','api_provider')}
+            frozen.update(model=model,effort=ref['effort'])
+            if model != connection['configured_model']:
+                frozen['saved_model']=connection['configured_model']
+            identity='pdca-model:'+digest({'choice':ref,'binding':frozen})
+            if not db.execute("SELECT 1 FROM collaboration WHERE id=? AND kind='resource_pdca_member'",(identity,)).fetchone():
+                self.save(db,'pdca_member',{**ref,'id':identity,'revision':1,'name':model,'role':'PDCA',
+                    'enabled':True,'managed':'pdca_model','kind':'partner_connection','partner_connection':frozen})
+            return self.selection(db,identity)['reference']
         profile = self.s.profiles.validate(provider, model, ref['effort'], ref['tier'])
         entry = next((row for row in profile['model_catalog']['models'] if row['model'] == model), None)
         if not entry or not entry['runnable']:
@@ -240,6 +247,16 @@ class ExecutionResources:
                 'enabled': True, 'managed': 'pdca_model',
             })
         return self.selection(db, identity)['reference']
+
+    @staticmethod
+    def check_partner_pdca_choice(connection,ref):
+        model=ref['model']
+        entry=next((row for row in connection['turn_models'] if row['id']==model),None)
+        if (connection['provider']!=ref['provider'] or ref['tier']!='standard' or
+                not entry and (model!=connection['configured_model'] or model=='official-default')):
+            raise ValueError('所选合作型号不在这个工作端与账号的可用目录中。')
+        if ref['effort']!='default' and ref['effort'] not in (entry or {}).get('efforts',[]):
+            raise ValueError('此合作型号未提供所选思考强度。')
 
     def quota_check(self,p):
         if set(p)-{'connection_id','connection_revision'}:raise ValueError('额度查询字段不支持。')
@@ -443,6 +460,10 @@ class ExecutionResources:
         if m.get('kind') != 'partner_connection':
             self.s.profiles.validate(m['provider'],m['model'],m['effort'],m['tier'])
         c=next(c for c in data['connections'] if c['id']==m['connection_id'])
+        if m.get('managed')=='pdca_model' and m.get('partner_connection'):
+            from .partner_connections import check_frozen
+            c=check_frozen(db,m['partner_connection'],self.s.locations)
+            self.check_partner_pdca_choice(c,m)
         q=next(q for q in data['quota_sources'] if q['id']==c['quota_id'])
         return {'reference':{'member_id':m['id'],'member_revision':m['revision'],'connection_id':c['id'],
                     'connection_revision':c['revision'],'quota_id':q['id'],'quota_revision':q['revision']},

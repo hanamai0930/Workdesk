@@ -213,7 +213,7 @@ func (a *App) toolCommand(command map[string]any) (any, error) {
 				files := []string{}
 				if v, exists := p["input_files"]; exists {
 					arr, ok := v.([]any)
-					if !ok || len(arr) > 200 {
+					if !ok {
 						return errors.New("材料列表无效")
 					}
 					for _, x := range arr {

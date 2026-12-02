@@ -87,7 +87,7 @@ def scratch(service, db, payload):
     service.work_records.guard_project(db, payload['legacy_project_id'])
     workspace.plain(old, service.locations.data)
     files = payload['files']
-    if not isinstance(files, list) or len(files) > workspace.MAX_FILES:
+    if not isinstance(files, list):
         raise ValueError('旧草稿材料清单无效。')
     # Only recover individual uploads that the original command acknowledged.
     # Leave historical projects, task scopes and the original bytes in place.

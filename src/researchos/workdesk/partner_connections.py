@@ -37,6 +37,28 @@ def codex_cache_models(path,release_version):
         return []
 
 
+def kimi_account_models(row, locations):
+    """Kimi Code names ACP models by the keys of the managed account catalog."""
+    import tomllib
+    from uuid import UUID
+    if not locations or row.get('release_snapshot', {}).get('version') != '2.8.0':
+        return []
+    try:
+        identity = str(UUID(row['account_id']))
+        if identity != row['account_id']:
+            return []
+        path = locations.user / 'providers' / 'kimi' / 'accounts' / identity / '.kimi-code' / 'config.toml'
+        with path.open('rb') as stream:
+            config = tomllib.load(stream)
+        entries = [{'id': key, 'name': model.get('display_name') or key}
+                   for key, model in config.get('models', {}).items()
+                   if isinstance(model, dict) and model.get('provider') == 'managed:kimi-code'
+                   and key.startswith('kimi-code/') and isinstance(model.get('model'), str)]
+        return sorted(entries, key=lambda entry: entry['id'] != config.get('default_model'))
+    except (OSError, KeyError, ValueError, TypeError, AttributeError):
+        return []
+
+
 def stock_deepseek_efforts(row,locations):
     """0.2.2-rc.5 model-info.ts publishes the same reasoning levels for its stock account and API adapters."""
     if not locations or row.get('release_id')!='deepseek-0.2.2-rc.5-windows-amd64-c4b343ff0602332a':
@@ -88,6 +110,8 @@ def turn_models(db, row, api, default_model, locations=None):
             active=event.get('model') or (event.get('selection') or {}).get('model') or active
             if active:
                 models=sorted(models,key=lambda m:m.get('id')!=active)
+    if not models and row.get('route')=='account' and row.get('partner_id')=='kimi':
+        models=kimi_account_models(row,locations)
     entries=[{'id':m['id'],'name':m.get('name') or m['id'],
               'efforts':m.get('efforts') or [],'default_effort':m.get('default_effort')}
              for m in models if isinstance(m,dict) and isinstance(m.get('id'),str) and m['id']]

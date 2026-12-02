@@ -338,12 +338,9 @@ func (a *App) coordAutoOutputs(p *coordPlan, n *coordNode) ([]map[string]any, er
 		sql += ` AND attempt_id=(SELECT json_extract(u.data,'$.attempt_id') FROM collaboration flow JOIN json_each(flow.data,'$.delivery') final JOIN collaboration u ON u.kind='work_unit_run' AND u.id=json_extract(final.value,'$.run_id') JOIN collaboration plan ON plan.kind='teamwork_plan' AND plan.id=json_extract(u.data,'$.plan_id') JOIN json_each(plan.data,'$.units') stage ON json_extract(stage.value,'$.key')=json_extract(u.data,'$.unit_key') WHERE flow.kind='work_flow' AND flow.id='work-flow:'||? AND json_extract(flow.data,'$.state')='RESULTS_AVAILABLE' AND flow.id='work-flow:'||json_extract(u.data,'$.item_id') AND json_extract(final.value,'$.key')=json_extract(stage.value,'$.key') AND json_extract(stage.value,'$.role')='integrate' ORDER BY u.updated DESC LIMIT 1)`
 		args = append(args, n.ItemID)
 	}
-	rows, e := a.query(sql+" ORDER BY at DESC,source,entry LIMIT 65", args...)
+	rows, e := a.query(sql+" ORDER BY at DESC,source,entry", args...)
 	if e != nil {
 		return nil, e
-	}
-	if len(rows) > 64 {
-		return nil, errors.New("该回合有多个成果，请选择准确版本")
 	}
 	out := []map[string]any{}
 	seen := map[string]bool{}

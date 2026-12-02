@@ -184,7 +184,7 @@ class WorkProposals:
             return list(dict.fromkeys(i['message'] for i in issues))
         if snapshot['frontier'] != self.s.work_units.frontier(db, item['id']):
             return ['准确执行、结果或文件证据前沿已变化']
-        if not auth or time.time() >= auth['dispatch_before']:
+        if not auth or (not auth.get('run_until_complete') and time.time() >= auth['dispatch_before']):
             return ['新增派发授权已到期']
         try:
             rows = self.s.work_units.rows(db, item['id'])

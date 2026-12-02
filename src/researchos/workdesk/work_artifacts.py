@@ -18,18 +18,17 @@ def definition(value, *, allow_section_length=False):
     gate = value.get('dependency_gate', 'result')
     if not isinstance(outputs, list):
         raise ValueError('单元产物须逐项列出准确文件路径。')
-    if len(outputs) > 20:
-        raise ValueError(f"单元 {value.get('key','')} 申报了 {len(outputs)} 项产物，每单元最多 20 项。请按交付物拆分单元，或修订本单元的文件清单。")
     outputs = [workspace.relative(n) for n in outputs]
     if len({n.casefold() for n in outputs}) != len(outputs):
         raise ValueError('产物文件路径重复。')
     if gate not in ('result', 'files', 'checked'):
         raise ValueError('依赖解除条件无效。')
-    if not isinstance(checks, list) or len(checks) > 40:
-        raise ValueError('本地检查最多40项。')
+    if not isinstance(checks, list):
+        raise ValueError('本地检查须逐项列出。')
+    declared_outputs = set(outputs)
     normalized = []
     for c in checks:
-        if not isinstance(c, dict) or c.get('file') not in outputs:
+        if not isinstance(c, dict) or not isinstance(c.get('file'), str) or c['file'] not in declared_outputs:
             raise ValueError('检查须引用本单元明确产物。')
         kind = c.get('kind')
         if kind == 'utf8_section_length' and allow_section_length:
@@ -223,12 +222,16 @@ class WorkArtifacts:
         root = Path(self.s.store.attempt(run['attempt_id'], db)['workspace'])
         records = {}
         missing = []
+        total_bytes = 0
         auth = self.s.work_units.authorization(db, driver)
         record_missing = bool(p.get('flow') and foundation(self.s, db, plan) and auth and auth.get('auto_rework_checks'))
         for name in unit['outputs']:
             try:
                 workspace.select_files(root, [name], self.s.locations.data)
                 records[name] = workspace.read_blob(root, name)
+                total_bytes += records[name]['bytes']
+                if total_bytes > workspace.MAX_ATTACHMENT_TOTAL:
+                    raise ValueError('文件产物合计超过32MB。')
             except ValueError as exc:
                 if (record_missing or plan.get('pdca')) and str(exc) == '文件不存在。':
                     missing.append(name)
@@ -236,8 +239,6 @@ class WorkArtifacts:
                 raise ValueError(f'产物 {name}：{exc}') from exc
         if missing and not record_missing:
             raise ValueError('产物 ' + '、'.join(missing) + '：文件不存在。')
-        if sum(r['bytes'] for r in records.values()) > workspace.MAX_ATTACHMENT_TOTAL:
-            raise ValueError('文件产物合计超过32MB。')
         observations = []
         for c in unit.get('checks', []):
             if c['file'] in missing:

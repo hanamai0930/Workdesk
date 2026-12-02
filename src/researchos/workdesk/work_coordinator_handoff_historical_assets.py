@@ -123,8 +123,8 @@ class FrozenAssets:
         return record['raw']
 
     def manifest(self, prefix, manifest):
-        if not isinstance(manifest, dict) or len(manifest) > workspace.MAX_FILES:
-            raise ValueError('历史资产材料清单无效或超过上限。')
+        if not isinstance(manifest, dict):
+            raise ValueError('历史资产材料清单无效。')
         if len({name.casefold() for name in manifest}) != len(manifest):
             raise ValueError('历史资产材料路径重复。')
         total = 0
@@ -134,8 +134,8 @@ class FrozenAssets:
                 raise ValueError('历史资产材料路径不是准确规范路径。')
             blobs[name] = self.read(prefix + name, expected)
             total += len(blobs[name])
-        if total > workspace.MAX_ATTACHMENT_TOTAL:
-            raise ValueError('历史资产材料合计超过32MiB。')
+            if total > workspace.MAX_ATTACHMENT_TOTAL:
+                raise ValueError('历史资产材料合计超过32MiB。')
         return blobs
 
     def baseline(self, value):

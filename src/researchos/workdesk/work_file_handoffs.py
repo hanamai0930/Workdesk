@@ -54,7 +54,7 @@ class WorkFileHandoffs:
                 source['artifact'] != evidence['file_artifacts']['reference']):
             raise ValueError('前版结果或当前文件快照已变化；旧选择不能重新绑定。')
         paths = p.get('paths')
-        if (not isinstance(paths, list) or not paths or len(paths) > 20 or
+        if (not isinstance(paths, list) or not paths or
                 any(not isinstance(n, str) or workspace.relative(n) != n for n in paths) or
                 len({n.casefold() for n in paths}) != len(paths) or
                 set(paths) != set(original['outputs'])):
@@ -80,9 +80,9 @@ class WorkFileHandoffs:
         context = work_file_sources.source_context(self.s, db, plan, rows, files)
         if any(not r['valid'] for r in context['resources']):
             blockers.append('原成员、连接或额度来源已变化')
-        if not auth or len(rows) >= auth['max_attempts_total']:
+        if not auth or (not auth.get('run_until_complete') and len(rows) >= auth['max_attempts_total']):
             blockers.append('原累计授权次数不足；预览不增加授权')
-        if not auth or time.time() >= auth['dispatch_before']:
+        if not auth or (not auth.get('run_until_complete') and time.time() >= auth['dispatch_before']):
             blockers.append('原新增派发截止已到期；预览不延长截止')
         return {'protocol': PROTOCOL, 'item_id': item['id'], 'item_revision': item['revision'],
                 'plan': plan_ref(plan), 'driver': driver, 'authorization': auth,

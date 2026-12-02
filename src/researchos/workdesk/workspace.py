@@ -39,7 +39,6 @@ MAX_FILE = 1024 * 1024
 MAX_BINARY = 8 * MAX_FILE
 MAX_ATTACHMENT_TOTAL = 32 * MAX_FILE
 MAX_TOTAL = 8 * MAX_FILE
-MAX_FILES = 200
 PRIVATE = {'.git','.env','.codex','.qwen','auth.json','credentials.json','backend.json','backend.lock',
            'tasks.sqlite3','tasks.sqlite3-wal','tasks.sqlite3-shm'}
 SKIP_DIRS = {'build','node_modules','.venv','venv','__pycache__','.pytest_cache'}
@@ -117,7 +116,7 @@ def material_view(root,name):
 def select_files(root, names, forbidden=None, *, directories=True):
     root=Path(root).absolute()
     if not root.is_dir():raise ValueError('项目目录不存在。')
-    if not isinstance(names,list) or len(names)>MAX_FILES:raise ValueError('选定材料列表过大。')
+    if not isinstance(names,list):raise ValueError('选定材料须逐项列出。')
     files,excluded=set(),[]
     def add(name, explicit=True):
         try:name=relative(name)
@@ -134,7 +133,6 @@ def select_files(root, names, forbidden=None, *, directories=True):
                     excluded.append(child.relative_to(io_path(root)).as_posix());continue
                 add(child.relative_to(io_path(root)).as_posix(),False)
         else:files.add(name)
-        if len(files)>MAX_FILES:raise ValueError('最多支持200份文本材料，请缩小范围。')
     for name in names:add(name)
     return sorted(files),excluded
 

@@ -25,7 +25,8 @@ SOURCES={'codex':'https://learn.chatgpt.com/docs/app-server',
 def requested(spec):return [{k:i[k] for k in ('file','route','pages') if k in i} for i in spec.get('attachments',[])]
 
 def normalize(value):
-    if not isinstance(value,list) or len(value)>8:raise ValueError('每个任务最多8份显式附件。')
+    if not isinstance(value, list):
+        raise ValueError('显式附件须逐项列出。')
     result=[];seen=set()
     for item in value:
         if not isinstance(item,dict) or set(item)-{'file','route','pages'}:raise ValueError('附件只接受file、route及可选pages。')

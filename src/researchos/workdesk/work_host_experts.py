@@ -4,7 +4,7 @@ import time
 
 from .contracts import bounded_text
 from .store import canonical, digest, uid
-from .work_leader import WorkLeader, unique_fields, organization
+from .work_leader import WorkLeader, unique_fields, organization, decision_object
 
 PROTOCOL = 'WORKDESK_HOST_EXPERTS_DAILY_DECISION_V1'
 EXPERT_PROTOCOL = 'WORKDESK_EXPERT_DISCUSSION_V1'
@@ -150,9 +150,8 @@ class WorkHostExperts(WorkLeader):
     @staticmethod
     def parse(answer, protocol=PROTOCOL):
         try:
-            value = json.loads(answer, object_pairs_hook=unique_fields,
-                               parse_constant=lambda _: (_ for _ in ()).throw(ValueError('非有限值')))
-        except (ValueError, TypeError, RecursionError):
+            value = decision_object(answer)
+        except (ValueError, TypeError, AttributeError, RecursionError):
             raise ValueError('主持人须返回严格决策JSON。') from None
         if not isinstance(value, dict) or value.get('protocol') != PROTOCOL or protocol != PROTOCOL:
             raise ValueError('主持人决策协议不符。')

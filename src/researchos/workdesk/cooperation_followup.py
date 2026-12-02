@@ -83,7 +83,7 @@ class CooperationFollowup:
     def ledger(self, db, row, auth):
         prepared = len(self.chat.preparation(row).records(db, row['item_id']))
         runs = self.s.work_units.rows(db, row['item_id'])
-        return prepared, runs, auth['max_attempts_total'] + prepared
+        return prepared, runs, None if auth.get('run_until_complete') else auth['max_attempts_total'] + prepared
 
     @staticmethod
     def minimum(mode, rounds):
@@ -103,31 +103,35 @@ class CooperationFollowup:
             raise ValueError('请填写要修改的内容，或明确增加的工作回合或时长。')
         prepared, runs, before = self.ledger(db, row, auth)
         used = prepared + len(runs)
-        after = before + intent['add_attempts']
+        continuous = bool(auth.get('run_until_complete'))
+        if continuous and not count:
+            raise ValueError('本次合作已获准运行至完成；可补充工作要求或明确追加 PDCA 轮次。')
+        after = None if continuous else before + intent['add_attempts']
         required = used + self.minimum(row['mode'], count)
-        if count and after < required:
+        if not continuous and count and after < required:
             if intent['add_attempts']:
                 raise ValueError(f'本次续作的累计派发上限至少需 {required} 次，请增加工作回合后再确认。')
             after = required
-        if after > 1000:
+        if not continuous and after > 1000:
             raise ValueError('累计派发上限最多 1,000 次。')
 
         now = time.time()
         previous_deadline = auth['dispatch_before']
         deadline = previous_deadline
         renew_hours = 0
-        if intent['add_hours']:
+        if not continuous and intent['add_hours']:
             deadline = max(now, previous_deadline) + intent['add_hours'] * 3600
-        elif deadline <= now and (count or phase == 'active'):
+        elif not continuous and deadline <= now and (count or phase == 'active'):
             renew_hours = row['authorization']['hours']
             deadline = now + renew_hours * 3600
-        if deadline > now + 168 * 3600:
+        if not continuous and deadline > now + 168 * 3600:
             raise ValueError('派发截止最多可设在未来 168 小时。')
         old_round = total_rounds(row)
         proposal = {'id': uid(),'revision': row['revision'], 'text': text, 'feedback': intent['feedback'],
                     'kind': 'continue' if count else 'budget','queue': bool(count and phase == 'active'),
                     'rounds_before': old_round,'rounds_after': old_round + count,
                     'limit_before': before,'limit_after': after,'used': used,
+                    **({'run_until_complete':True} if continuous else {}),
                     'deadline_before': previous_deadline,'deadline': deadline,'renew_hours': renew_hours or None,
                     'access': row['authorization']['access'],
                     'requires_full_confirmation': row['authorization']['access']=='full' and (bool(count) or phase=='active')}
@@ -153,7 +157,8 @@ class CooperationFollowup:
             raise ValueError('请明确确认新的派发安排使用完全访问权限。')
         if p['kind']=='continue':
             count = p['rounds_after'] - p['rounds_before']
-            if prepared + len(runs) + self.minimum(row['mode'], count) > p['limit_after'] or p['deadline'] <= time.time():
+            if not auth.get('run_until_complete') and (prepared + len(runs) + self.minimum(row['mode'], count) > p['limit_after']
+                                                       or p['deadline'] <= time.time()):
                 raise ValueError('剩余派发次数或时长已经不足，请重新预览。')
         if p['kind']=='continue' and phase=='complete':
             return self.launch(db,row,item,flow,plan,driver,p,runs)
@@ -168,6 +173,8 @@ class CooperationFollowup:
         return {'proposal':p,'queued': p['kind']=='continue','no_dispatch': True}
 
     def update_budget(self, db, row, auth, proposal, prepared):
+        if auth.get('run_until_complete'):
+            return
         if (proposal['limit_after'] - prepared != auth['max_attempts_total']
                 or proposal['deadline'] != auth['dispatch_before']):
             record = {'id':'dispatch-extension:' + auth['revision'],
@@ -191,9 +198,10 @@ class CooperationFollowup:
 
     def launch(self, db, row, item, flow, plan, driver, proposal, runs):
         count = proposal['rounds_after'] - proposal['rounds_before']
-        remaining = proposal['limit_after'] - len(runs) - len(self.chat.preparation(row).records(db,item['id']))
-        if remaining < self.minimum(row['mode'],count) or proposal['deadline'] <= time.time():
-            raise ValueError('剩余派发次数或时长不足以开始续作，请重新安排。')
+        if not row['authorization'].get('run_until_complete'):
+            remaining = proposal['limit_after'] - len(runs) - len(self.chat.preparation(row).records(db,item['id']))
+            if remaining < self.minimum(row['mode'],count) or proposal['deadline'] <= time.time():
+                raise ValueError('剩余派发次数或时长不足以开始续作，请重新安排。')
         delivery = self.s.work_flows.saved_delivery(db,flow,runs)
         if not delivery:
             raise ValueError('原交付版本未能核对，请先查看成果与验收。')
@@ -223,6 +231,12 @@ class CooperationFollowup:
         row['round_offset'] = proposal['rounds_before']
         row['followup_cycle'] = {'prior_plan':plan_ref(plan),'round_offset':row['round_offset']}
         row['formal'] = {key:value for key,value in row['formal'].items() if key not in ('file_selection','plan_only')}
+        if row['formal'].get('round_configs'):
+            last_stages = row['formal']['round_configs'][-1]['stages']
+            row['formal']['round_configs'] = [{'goal':proposal['feedback'],'stages':last_stages} for _ in range(count)]
+            row['formal']['stages'] = last_stages
+            if row['mode']=='fixed' and 'coordinator' in row['formal']:
+                row['formal']['coordinator']=last_stages['plan']
         row['formal'].update(rounds=count,files=[name for name in manifest if name not in attached_paths],attachments=attachments)
         row['manifest'] = manifest
         row['deadline'] = proposal['deadline']

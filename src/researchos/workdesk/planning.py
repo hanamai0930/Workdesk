@@ -141,7 +141,7 @@ class Planning:
         defaults={'model':binding['model'],'effort':binding.get('effort','default'),'tier':'standard'}
         from .native_permissions import choice
         access=choice(p.get('access'));checks=p.get('checks',[])
-        if not isinstance(checks,list) or len(checks)>20:raise ValueError('完成文件检查最多20项。')
+        if not isinstance(checks,list):raise ValueError('完成文件检查须逐项列出。')
         for check in checks:
             if not isinstance(check,dict) or set(check)-{'file','contains'}:raise ValueError('完成条件仅接受文件路径及应包含的文字。')
             workspace.relative(check.get('file',''))

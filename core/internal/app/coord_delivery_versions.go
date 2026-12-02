@@ -99,8 +99,8 @@ func coordVersionList(raw any) ([]projectVersion, error) {
 	if err != nil {
 		return nil, err
 	}
-	if err = json.Unmarshal(data, &list); err != nil || len(list) == 0 || len(list) > 128 {
-		return nil, errors.New("请选择一至 128 个准确成果版本")
+	if err = json.Unmarshal(data, &list); err != nil || len(list) == 0 {
+		return nil, errors.New("请选择至少一个准确成果版本")
 	}
 	seen := map[projectVersion]bool{}
 	for _, v := range list {

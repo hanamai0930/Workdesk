@@ -104,7 +104,7 @@ class FileInspector:
         source={}
         turn_files=payload.pop('turn_files',None)
         if turn_files is not None:
-            if not payload.get('task_id') or not isinstance(turn_files,list) or not 0<len(turn_files)<=workspace.MAX_FILES:
+            if not payload.get('task_id') or not isinstance(turn_files,list) or not turn_files:
                 raise ValueError('请核对此回合的附件。')
             if any(not isinstance(f,dict) or not isinstance(f.get('file'),str) or not isinstance(f.get('sha256'),str) for f in turn_files):
                 raise ValueError('附件缺少准确的文件版本。')

@@ -15,16 +15,15 @@ def execute(request):
     if not selected:
         selected = [p.name for p in sorted(root.iterdir())
                     if p.is_file() and not p.is_symlink()
-                    and p.suffix.lower() in {'.txt', '.md', '.csv', '.json', '.py', '.go', '.ts', '.toml'}][:40]
-    if len(selected) > 200:
-        raise ValueError('一次最多选择200份本地材料。')
+                    and p.suffix.lower() in {'.txt', '.md', '.csv', '.json', '.py', '.go', '.ts', '.toml'}]
     rows = []
     for name in selected:
         candidate = Path(name)
         path = (root / candidate).resolve(strict=True)
         if not path.is_relative_to(root) or not path.is_file():
             raise ValueError('材料必须是所选项目内的正常文件。')
-        raw = path.read_bytes()
+        with path.open('rb') as stream:
+            raw = stream.read(8 * 1024 * 1024 + 1)
         if len(raw) > 8 * 1024 * 1024:
             raise ValueError('单份概要材料超过8MiB，请另选材料。')
         try:

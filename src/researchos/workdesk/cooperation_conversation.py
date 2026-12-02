@@ -33,6 +33,25 @@ def key(identity):
     return 'cooperation-conversation:' + identity
 
 
+def discussion_reply(answer, *, allow_prose):
+    raw=answer.strip()
+    if raw.startswith('```json\n') and raw.endswith('```'):
+        raw=raw[len('```json\n'):-3].strip()
+    try:
+        value=json.loads(raw,object_pairs_hook=unique_fields)
+    except json.JSONDecodeError:
+        if not allow_prose:
+            raise
+        start,end=raw.find('{'),raw.rfind('}')
+        if (start<0 or end<=start or raw.startswith(('[','"'))
+                or any(char in raw[:start]+raw[end+1:] for char in '{}[]')):
+            raise ValueError('未找到唯一的讨论对象。') from None
+        value=json.loads(raw[start:end+1],object_pairs_hook=unique_fields)
+    if not isinstance(value,dict) or set(value)!={'protocol','message','brief'} or value['protocol']!=PROTOCOL:
+        raise ValueError('讨论结构无效。')
+    return bounded_text(value['message'],'讨论回复',16000), brief_value(value['brief']) if value['brief'] is not None else None
+
+
 def brief_value(value):
     if not isinstance(value, dict) or set(value) != set(BRIEF_FIELDS):
         raise ValueError('请核对目标、交付物、约束和验收条件。')
@@ -148,6 +167,16 @@ class CooperationConversation:
 
     @staticmethod
     def authorization(payload, mode, rounds):
+        continuous = payload.get('run_until_complete',False)
+        if type(continuous) is not bool:
+            raise ValueError('请明确选择是否运行至完成。')
+        access = payload.get('access', 'workspace')
+        if access not in ('workspace', 'full'):
+            raise ValueError('请选择请求批准或完全访问权限。')
+        if continuous:
+            if 'dispatch_hours' in payload or 'max_work_rounds' in payload:
+                raise ValueError('运行至完成与指定派发时长、次数不可同时选择。')
+            return {'hours':None,'limit':None,'access':access,'run_until_complete':True}
         hours = payload.get('dispatch_hours', 24)
         if type(hours) not in (int, float) or not math.isfinite(hours) or not 0 < hours <= 168:
             raise ValueError('派发时长须为大于 0、最多 168 小时。')
@@ -155,17 +184,20 @@ class CooperationConversation:
         limit = payload.get('max_work_rounds', minimum + 5 if mode == 'fixed' else 20 + 10 * (rounds - 1))
         if type(limit) is not int or not minimum <= limit <= 1000:
             raise ValueError(f'工作回合上限须为 {minimum} 至 1,000 的整数。')
-        access = payload.get('access', 'workspace')
-        if access not in ('workspace', 'full'):
-            raise ValueError('请选择请求批准或完全访问权限。')
         return {'hours': hours, 'limit': limit, 'access': access}
 
     def open(self, db, payload):
         formal = dict(payload)
-        options = {field: formal.pop(field) for field in ('dispatch_hours','max_work_rounds','access') if field in formal}
+        options = {field: formal.pop(field) for field in ('dispatch_hours','max_work_rounds','access','run_until_complete') if field in formal}
         experts = formal.pop('discussion_experts', [])
         configuration, _, _, _, project, goal, expected = work_pdca.setup(
             self.s, db, formal, separated=formal.get('mode') != 'fixed')
+        if 'round_configs' in configuration:
+            formal['round_configs'] = [{'goal':r['goal'],'stages':{k:v['reference'] for k,v in r['stages'].items()}}
+                                       for r in configuration['round_configs']]
+            formal['stages'] = formal['round_configs'][0]['stages']
+            if 'coordinator' in formal:
+                formal['coordinator'] = configuration['coordinator']['reference']
         mode = formal['mode']
         authorization = self.authorization(options, mode, configuration['rounds'])
         if not isinstance(experts,list) or (not 1 <= len(experts) <= 4 if mode=='host_experts' else bool(experts)):
@@ -183,21 +215,32 @@ class CooperationConversation:
         result = self.start_formal(db, row, item) if mode=='fixed' else self.launch_discussion(db, row, item)
         return {**result, 'work_item': {'id': item['id'], 'revision': row['item_revision']}}
 
-    def launch_discussion(self, db, row, item):
+    def launch_discussion(self, db, row, item, *, correction=None):
         from .project_dispatch import require_active
         require_active(db, item['id'])
         index = len(row['expert_notes'])
         expert = index < len(row['experts'])
-        member = work_pdca.member(self.s, db, row['experts'][index] if expert else row['formal']['coordinator'])
+        ref=row['experts'][index] if expert else row['formal']['coordinator']
+        if correction:
+            if expert:
+                raise ValueError('只有主持讨论的工作端可修正自己的回复。')
+            ref=correction['member_reference']
+        member = work_pdca.member(self.s, db, ref)
         self.s.dispatch.guard(db, item, set())
         context = {'confirmed_by_user': row['formal'].get('acceptance', ''),
                    'conversation': [{'role': msg['role'],'text':msg['text']} for msg in row['messages']]}
+        if 'round_configs' in row['formal']:
+            context['round_goals'] = [r['goal'] for r in row['formal']['round_configs']]
         if expert:
             prompt = ('WORKDESK_COOPERATION_EXPERT_V1\n作为主持人邀请的第 '+str(index+1)+
                       ' 位讨论专家，提供独立建议。前两位分别着重任务范围与成果结构、证据与验收，'
                       '其他专家补充交叉领域、可行性和遗漏。说明需用户决定的关键取舍。'
                       '只提交内部建议，不执行任务、不写文件。\n'+canonical(context))
         else:
+            if correction:
+                context['format_correction']={'source_attempt_id':correction['attempt_id'],
+                    'previous_reply':correction['answer'],'validation_error':correction['error'],
+                    'instruction':'仅整理先前主持回复为下方唯一有效的 JSON 对象，保留原要求、待回答的问题和结论。需用户补充时使用 brief:null。只修正回复格式，不召集专家、不执行正式任务。'}
             context['private_expert_notes'] = [note['text'] for note in row['expert_notes']]
             prompt = ('你是第 0 轮讨论的'+('主持人' if row['mode']=='host_experts' else '负责人')+
                       '，直接和用户对话。只问会改变目标或交付的重要问题，保持用户已经明确的要求。'
@@ -214,13 +257,16 @@ class CooperationConversation:
                    'resource_selection':member['reference'],'goal':prompt,'access':'workspace','plan_only':True}
         payload, resource = self.s.resources.before(db, 'independent.send', payload)
         meta = {'item_id':item['id'],'discussion': 'expert' if expert else 'host', 'expert_index':index if expert else None}
+        if correction:
+            meta['format_correction_of']=correction['attempt_id']
         launch = self.s.scenes.send(db, payload, cooperative=meta, fixed=True)
         result = self.s.resources.complete(db, launch, resource)
         result = self.s.dispatch.complete(db, 'work-item.cooperation-discussion', payload, result,
                                           {k:item[k] for k in ('id','revision')})
         row.update(item_revision=result['work_item']['revision'], problem=None,
                    pending={'task_id':launch['task_id'], 'attempt_id':launch['launch_attempt'],
-                            'kind':meta['discussion'], 'member':member['name']})
+                            'kind':meta['discussion'], 'member':member['name'],'member_reference':member['reference'],
+                            **({'format_correction_of':correction['attempt_id']} if correction else {})})
         self.save(db, row)
         return result
 
@@ -242,10 +288,10 @@ class CooperationConversation:
 
     def start_formal(self, db, row, item):
         settings = row['authorization']
-        deadline = row.get('deadline') or time.time() + settings['hours']*3600
+        deadline = None if settings.get('run_until_complete') else row.get('deadline') or time.time() + settings['hours']*3600
         result = work_pdca.start(self.s, db, row['formal'], item=item, material_manifest=row['manifest'],
             authorization={'max_attempts_total':settings['limit'],'dispatch_before':deadline,'access':settings['access']},
-            continuation=row.get('followup_cycle'))
+            continuation=row.get('followup_cycle'),run_until_complete=settings.get('run_until_complete',False))
         row.update(state='RUNNING', deadline=deadline, item_revision=result['work_item']['revision'],
                    preparation=result['preparation']['id'], problem=None)
         self.save(db,row)
@@ -255,7 +301,9 @@ class CooperationConversation:
         row,item = self.checked(db,p,('brief',))
         if not row['brief']:
             raise ValueError('请先讨论并生成可确认的任务说明。')
-        summary = brief_value(p['brief'])
+        return self.apply_brief(db,row,item,brief_value(p['brief']))
+
+    def apply_brief(self,db,row,item,summary):
         # Preserve the original user text in the conversation and freeze the
         # exact edited brief in the work item consumed by PDCA preparation.
         goal = summary['goal'] + ('\n\n交付物\n'+summary['deliverables'] if summary['deliverables'] else '')
@@ -363,11 +411,11 @@ class CooperationConversation:
         driver = self.s.work_drivers.current(db,item['id'])
         if self.s.work_drivers.execution_issues(db,item['id'],driver) or saved['item_revision']!=item['revision']:
             return {**result,'message':'请先在任务详情核对准备回合和任务版本。'},None
-        if row['deadline']<=time.time():
+        if not row['authorization'].get('run_until_complete') and row['deadline']<=time.time():
             return {**result,'message':'新增派发授权已到期。'},None
         minimum = 1 + (4 if row['mode']=='fixed' else 8)*row['formal']['rounds'] + (row['mode']!='fixed')
         finish_existing = (saved['state']=='PREPARING' and saved['instance']==self.s.instance and a['state']=='COMPLETED')
-        if not finish_existing and len(records)+len(self.s.work_units.rows(db,item['id']))+minimum>row['authorization']['limit']:
+        if not row['authorization'].get('run_until_complete') and not finish_existing and len(records)+len(self.s.work_units.rows(db,item['id']))+minimum>row['authorization']['limit']:
             return {**result,'message':'剩余回合不足以重新准备并执行当前方案。'},None
         return {**result,'id':digest({'saved':preparation.reference(saved),'end':a['state']}),
                 'can_resume':True,'message':'从方案准备继续，沿用本次授权。'},(preparation,saved,finish_existing)
@@ -424,9 +472,10 @@ class CooperationConversation:
         meta = task['spec'].get('cooperative') or {}
         exact = (attempt['task_id']==task['id'] and meta.get('item_id')==row['item_id']
                  and meta.get('discussion')==pending['kind']
+                 and meta.get('format_correction_of')==pending.get('format_correction_of')
                  and all(result.get(k)==v for k,v in (
                      ('task_id',task['id']),('attempt_id',attempt['id']),('owner',attempt['owner']))))
-        if not exact or attempt['state']!='COMPLETED' or result.get('known_tools_exited') is not True or not isinstance(answer,str) or not answer.strip():
+        if not exact or attempt['stop_requested'] or attempt['state']!='COMPLETED' or result.get('known_tools_exited') is not True or not isinstance(answer,str) or not answer.strip():
             row['problem'] = '这个讨论回合未保存完整回复。请在任务详情核对后继续。'
             self.save(db,row)
             return {'no_dispatch':True}
@@ -447,18 +496,35 @@ class CooperationConversation:
                 db.execute('RELEASE next_cooperation_discussion')
         else:
             try:
-                answer = answer.strip()
-                if answer.startswith('```json\n') and answer.endswith('```'):
-                    answer = answer[len('```json\n'):-3]
-                value = json.loads(answer, object_pairs_hook=unique_fields)
-                if not isinstance(value,dict) or set(value)!={'protocol','message','brief'} or value['protocol']!=PROTOCOL:
-                    raise ValueError('讨论结构无效。')
-                text = bounded_text(value['message'],'讨论回复',16000)
-                brief = brief_value(value['brief']) if value['brief'] is not None else None
+                text,brief=discussion_reply(answer,allow_prose=bool(row['authorization'].get('run_until_complete')))
                 row['messages'].append({**new_message('host',text), 'member':pending.get('member'), 'model':task['spec']['model']})
                 row.update(brief=brief,problem=None)
-            except (ValueError, TypeError, RecursionError):
-                row['problem'] = '工作端的回复格式暂时无法读取，可以补充一条消息后再试。'
+            except (ValueError, TypeError, RecursionError) as exc:
+                row['brief']=None
+                row['problem']='工作端的讨论回复格式无效。可在原对话发送消息继续。'
+                if row['authorization'].get('run_until_complete'):
+                    asks_user=re.search(r'[?？]|请(?:您|你)?(?:补充|确认|说明|选择|提供)|需要(?:您|你|用户)(?:决定|确认|提供)'
+                                        r'|\b(?:please (?:clarify|provide|specify|confirm|choose)|could you|can you)\b',answer,re.I)
+                    if asks_user:
+                        if len(answer)<=1000 and not any(c in answer for c in '{}[]`'):
+                            row['messages'].append({**new_message('host',answer.strip()),'member':pending.get('member'),'model':task['spec']['model']})
+                            row['problem']=None
+                        else:
+                            row['problem']='讨论回执含待确认的问题；请核对本回合回复，在原对话补充。'
+                    elif pending.get('kind')=='host' and not pending.get('format_correction_of') and pending.get('member_reference'):
+                        from .workspace import task_snapshot_transaction
+                        db.execute('SAVEPOINT correct_host_reply')
+                        try:
+                            with task_snapshot_transaction(self.s.locations.data/'tasks'):
+                                return self.launch_discussion(db,row,item,correction={'attempt_id':attempt['id'],
+                                    'member_reference':pending['member_reference'],'answer':answer,'error':str(exc)[:300]})
+                        except ValueError as cause:
+                            db.execute('ROLLBACK TO correct_host_reply')
+                            row['problem']='主持回复需要格式修正，当前无法启动：'+str(cause)
+                        finally:
+                            db.execute('RELEASE correct_host_reply')
+                    elif pending.get('format_correction_of'):
+                        row['problem']='原主持回复及一次格式修正均已保存；可在原对话发送消息继续。'
         # A project-approved task already has its goal, acceptance and member
         # limits. Keep the host's proposal as evidence and run the approved
         # task only when the host has finished discussion without a question.
@@ -470,6 +536,22 @@ class CooperationConversation:
             row['brief_basis'] = {'project_id':link[0]['project_id'], 'node_id':link[1]['id'],
                                   'command_id':link[1]['dispatch']['command_id']}
             return self.start_formal(db,row,item)
+        if (not link and row['authorization'].get('run_until_complete') and not row.get('problem')
+                and pending['kind']=='host' and row.get('brief')):
+            if row['brief']['deliverables'] and row['brief']['acceptance']:
+                from copy import deepcopy
+                from .workspace import task_snapshot_transaction
+                db.execute('SAVEPOINT start_approved_cooperation')
+                try:
+                    with task_snapshot_transaction(self.s.locations.data/'tasks'):
+                        return self.apply_brief(db,deepcopy(row),item,row['brief'])
+                except ValueError as exc:
+                    db.execute('ROLLBACK TO start_approved_cooperation')
+                    row['problem']='任务说明已保存，进入正式执行前须核对：'+str(exc)
+                finally:
+                    db.execute('RELEASE start_approved_cooperation')
+            else:
+                row['problem']='还需补充交付物或验收条件，才能开始正式执行。'
         self.save(db,row)
         return {'no_dispatch':True}
 
@@ -578,7 +660,7 @@ class CooperationConversation:
                 auth = self.s.work_units.authorization(db,self.s.work_drivers.current(db,identity))
                 if auth:
                     deadline = auth['dispatch_before']
-                    limit = auth['max_attempts_total'] + prepared['attempts_used']
+                    limit = None if auth.get('run_until_complete') else auth['max_attempts_total'] + prepared['attempts_used']
                 followup_phase = self.followup.state(db,row,item,flow,plan)
                 for run in runs:
                     attempt,task,result,exact = self.s.work_units.recorded_attempt(db,run)
@@ -600,6 +682,7 @@ class CooperationConversation:
                             except ValueError:
                                 continue
                         stages[position] = {'id':run['id'],'round':number,'stage':stage[1],
+                                            **({'round_goal':unit['round_goal']} if unit.get('round_goal') else {}),
                             'text':answer[:4000],'member':(unit.get('member') or {}).get('name'),'provider':task['spec']['provider'],'model':task['spec']['model'],'task_id':task['id']}
             can_send = state=='DISCUSSING' and row['pending'] is None and item['revision']==row['item_revision'] and item['state']=='OPEN'
             return {'id':identity,'project_id':item['project_id'],'title':record.get('title') or item['title'],'mode':row['mode'],'state':state,
@@ -608,6 +691,7 @@ class CooperationConversation:
                               'can_archive_or_move':state=='COMPLETED' and row['pending'] is None and
                                   (not pending_followup or bool(pending_followup.get('problem')))},
                     'revision':row['revision'],'rounds':total_rounds(row),'pending':bool(row['pending']),
+                    **({'round_configs':row['formal']['round_configs'],'round_offset':row.get('round_offset',0)} if 'round_configs' in row['formal'] else {}),
                     'problem':problem,'brief':row['brief'],'messages':row['messages'],'discussion_model':discussion_model,
                     'stages':[stages[k] for k in sorted(stages)],'can_send':can_send,
                     'can_confirm':can_send and row['brief'] is not None, 'plan_only':row['formal'].get('plan_only',False),
@@ -621,4 +705,4 @@ class CooperationConversation:
                     'followup_pending':({'text':pending_followup['proposal']['text'],
                         'rounds':pending_followup['proposal']['rounds_after'],'problem':pending_followup.get('problem')}
                         if pending_followup else None),
-                    'authorization':{'limit':limit,'used':used,'hours':row['authorization']['hours'],'deadline':deadline}}
+                    'authorization':{**({'run_until_complete':True} if row['authorization'].get('run_until_complete') else {}),'limit':limit,'used':used,'hours':row['authorization']['hours'],'deadline':deadline}}

@@ -64,8 +64,8 @@ func (a *App) workDelivery(s *storage.Session, id, kind string, p map[string]any
 	refs := []map[string]any{p}
 	if other, provided := p["additional_files"]; provided {
 		extra, ok := other.([]any)
-		if !ok || len(extra) > 31 {
-			return nil, errors.New("一份完成清单最多包含 32 个文件版本")
+		if !ok {
+			return nil, errors.New("交付清单应逐项列出文件版本")
 		}
 		for _, item := range extra {
 			ref, ok := item.(map[string]any)

@@ -123,7 +123,7 @@ for(const id of ['wb-sidebar','wb-header-actions','wb-dialog','wb-overlays','sea
 // Retain audited command/state controllers as classic scripts during the view
 // migration. They cannot render before React and the module boundary exist.
 async function boot() {
-  for(const name of ['ui-modules','app','appearance','ui-dialogs','support-common','settings-preferences','chat-api','chat','chat-records','work-records','workbench-features','independent-work','workbench']) {
+  for(const name of ['ui-modules','app','appearance','ui-dialogs','support-common','settings-preferences','chat-api','chat','chat-records','work-records','workbench-features','independent-work','cooperation-intent','workbench']) {
     await loadScript(name);
   }
   await window.WorkdeskLegacy.startPreferences();

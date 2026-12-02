@@ -61,6 +61,9 @@ class CooperationConversationTests(LocalFlowCase):
                 'goal': USER_GOAL, 'deliverables': '附引用的综述', 'constraints': '两千字',
                 'acceptance': '引用可核对',
             }}
+            if getattr(self,'clarify_next',False):
+                self.clarify_next=False
+                answer.update(brief=None,message='请补充范围。')
         elif key in {'leader_coordinate', 'host_coordinate'}:
             phase = 'coordination'
             context = json.loads(goal.split('输入快照：\n', 1)[1])['coordination_context']
@@ -132,6 +135,147 @@ class CooperationConversationTests(LocalFlowCase):
                 break
         self.assertEqual(view['state'],'COMPLETED',view.get('problem'))
         return view
+
+    def test_discussion_corrects_host_once_then_uses_the_valid_object(self):
+        inputs=[]
+        def engine(service,task,attempt,tools,stop,resume,note):
+            result=self.engine(service,task,attempt,tools,stop,resume,note)
+            if self.dispatches[-1][0]=='discussion':
+                inputs.append(attempt['id'])
+                result['answer']=('malformed-stage-zero-response' if len(inputs)==1 else
+                                  '整理如下\n```json\n'+result['answer']+'\n```\n以上为本轮结论。')
+            return result
+        self.s.engine=engine
+        identity=self.command(OPEN,self.payload('host_experts',run_until_complete=True))['work_item']['id']
+        view=self.discussion(identity)
+        self.assertEqual(view['state'],'RUNNING',view['problem'])
+        self.assertEqual([phase for phase,_ in self.dispatches if phase!='preparation'],
+                         ['expert','expert','discussion','discussion'])
+        corrected=[spec for phase,spec in self.dispatches if phase=='discussion'][1]
+        self.assertTrue(corrected['plan_only'])
+        self.assertEqual(corrected['cooperative']['format_correction_of'],inputs[0])
+        self.assertIn('malformed-stage-zero-response',corrected['goal'])
+        self.assertEqual([m['text'] for m in view['messages']],[USER_GOAL,PUBLIC_REPLY])
+
+    def test_discussion_waits_after_second_bad_reply_or_question_and_resumes_in_place(self):
+        responses=['{invalid','{still-invalid','请补充材料范围。']
+        def engine(service,task,attempt,tools,stop,resume,note):
+            result=self.engine(service,task,attempt,tools,stop,resume,note)
+            if self.dispatches[-1][0]=='discussion' and responses:
+                result['answer']=responses.pop(0)
+            return result
+        self.s.engine=engine
+        identity=self.command(OPEN,self.payload('leader',run_until_complete=True))['work_item']['id']
+        view=self.discussion(identity)
+        self.assertEqual((view['state'],len(self.calls)),('DISCUSSING',2))
+        self.assertIn('一次格式修正',view['problem'])
+        self.s.cooperation_conversation.tick()
+        self.assertEqual(len(self.calls),2)
+        self.command(MESSAGE,{'id':identity,'revision':view['revision'],'text':'重新整理已有要求。'})
+        view=self.discussion(identity)
+        self.assertEqual((view['state'],view['messages'][-1]['text'],len(self.calls)),('DISCUSSING','请补充材料范围。',3))
+        self.command(MESSAGE,{'id':identity,'revision':view['revision'],'text':'本项目现有材料。'})
+        self.assertEqual(self.discussion(identity)['state'],'RUNNING')
+
+    def test_discussion_stopped_or_unknown_cannot_trigger_a_format_request(self):
+        for state in ('STOPPED_RUNTIME','SEND_UNKNOWN'):
+            def engine(service,task,attempt,tools,stop,resume,note):
+                result=self.engine(service,task,attempt,tools,stop,resume,note)
+                return {**result,'state':state,'answer':'unreadable'}
+            self.s.engine=engine
+            opened=self.command(OPEN,self.payload('leader',run_until_complete=True))
+            self.settled(opened['launch_attempt'])
+            self.s.cooperation_conversation.tick()
+            view=self.s.cooperation_conversation.view(opened['work_item']['id'])
+            self.assertEqual(view['state'],'DISCUSSING')
+            self.assertFalse(view['pending'])
+            self.assertIn('核对',view['problem'])
+        self.assertEqual(len(self.calls),2)
+
+    def test_host_repeated_malformed_decision_resumes_in_original_chat(self):
+        errors_sent = []
+        normalized = []
+        def engine(service, task, attempt, tools, stop, resume, note):
+            result = self.engine(service, task, attempt, tools, stop, resume, note)
+            if self.dispatches[-1][0] != 'coordination':
+                return result
+            decision = json.loads(result['answer'])
+            if decision.get('unit_key') == 'pdca_do_1' and len(errors_sent) < 2:
+                errors_sent.append(attempt['id'])
+                result['answer'] = '{"protocol":"unrecognized"}'
+            elif decision.get('unit_key') == 'pdca_check_1':
+                normalized.append(attempt['id'])
+                decision['protocol'] = 'incorrect_tag'
+                result['answer'] = json.dumps(decision)
+            return result
+        self.s.engine = engine
+        identity = self.command(OPEN, self.payload('host_experts', run_until_complete=True))['work_item']['id']
+        view = self.discussion(identity)
+        self.assertEqual(view['state'], 'RUNNING', view.get('problem'))
+        self.formal_preparation(identity)
+        for _ in range(24):
+            self.s.work_flows.tick()
+            self.settle_workers()
+            view = self.s.cooperation_conversation.view(identity)
+            if view['state'] == 'PAUSED':
+                break
+        self.assertEqual(view['state'], 'PAUSED', view.get('problem'))
+        self.assertIn('主持人决策协议不符', view['problem'])
+        self.assertIn('从原工作进度继续', view['problem'])
+        self.assertEqual(len(errors_sent), 2)
+        completed_plan = [s['task_id'] for s in view['stages'] if s['stage'] == 'plan']
+        self.assertEqual(len(completed_plan), 1)
+        calls = len(self.calls)
+        self.s.work_flows.tick()
+        self.assertEqual(len(self.calls), calls)
+        self.assertTrue(view['recovery']['can_resume'], view['recovery'])
+        self.command('work-item.cooperation-resume', {'id': identity, 'revision': view['revision'],
+                     'recovery_id': view['recovery']['id'], 'note': ''})
+        done = self.complete_flow(identity)
+        self.assertEqual([s['stage'] for s in done['stages']], list(STAGES))
+        self.assertEqual([s['task_id'] for s in done['stages'] if s['stage'] == 'plan'], completed_plan)
+        self.assertEqual([label for label,_ in self.dispatches if label.startswith('pdca_')],
+                         ['pdca_' + stage + '_1' for stage in STAGES])
+        self.assertEqual(len(normalized), 1)
+        self.assertEqual(sum(label == 'coordination' for label,_ in self.dispatches), 7)
+
+    def test_two_rounds_dispatch_independent_goals_and_members(self):
+        for mode in ('leader','host_experts'):
+            with self.subTest(mode=mode):
+                first={stage:self.members[stage] for stage in STAGES}
+                second=dict(zip(STAGES,reversed(list(first.values()))))
+                rounds=[{'goal':'整理基线证据','stages':first},{'goal':'复核关键误差','stages':second}]
+                payload=self.payload(mode,rounds=2,round_configs=rounds,run_until_complete=True)
+                del payload['stages']
+                self.clarify_next=(mode=='leader')
+                identity=self.command(OPEN,payload)['work_item']['id']
+                view=self.discussion(identity)
+                if mode=='leader':
+                    self.assertEqual(view['state'],'DISCUSSING')
+                    self.assertIsNone(view['brief'])
+                    self.assertTrue(view['can_send'])
+                    self.command(MESSAGE,{'id':identity,'revision':view['revision'],'text':'聚焦可核对的误差。'})
+                    view=self.discussion(identity)
+                self.assertEqual(view['state'],'RUNNING')
+                self.assertEqual(view['round_configs'],rounds)
+                self.assertTrue(view['authorization']['run_until_complete'])
+                self.assertIsNone(view['authorization']['deadline'])
+                self.assertIsNone(view['authorization']['limit'])
+                prep=self.formal_preparation(identity)
+                self.assertTrue(prep['run_until_complete'])
+                self.assertIsNone(prep['max_attempts_total'])
+                after=self.complete_flow(identity,2)
+                self.assertIsNone(after['authorization']['deadline'])
+                self.assertGreaterEqual(after['authorization']['used'],17)
+                self.assertEqual([(r['round'],r['stage']) for r in after['stages']],
+                                 [(i,stage) for i in (1,2) for stage in STAGES])
+                for result in after['stages']:
+                    expected=rounds[result['round']-1]
+                    self.assertEqual(result['round_goal'],expected['goal'])
+                    task=self.s.store.task(result['task_id'])
+                    inputs=json.loads(task['spec']['goal'].split('输入快照 JSON：\n',1)[1])
+                    self.assertEqual(inputs['unit']['round_goal'],expected['goal'])
+                    self.assertEqual(inputs['unit']['member']['reference'],expected['stages'][result['stage']])
 
     def test_followup_uses_same_chat_and_cumulative_grant(self):
         opened = self.command(OPEN,self.payload('fixed',rounds=2,max_work_rounds=30))

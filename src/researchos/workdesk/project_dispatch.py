@@ -46,7 +46,7 @@ def bind(service, db, guard, receipt):
         service.collaboration.put(db, 'coordination_owner', {'id':'project-node:' + item,
             'item_id':item, 'project_id':guard['project_id'], 'node_id':guard['node_id']})
         conversation = service.cooperation_conversation.stored(db, item)
-        if conversation and not conversation.get('deadline'):
+        if conversation and not conversation['authorization'].get('run_until_complete') and not conversation.get('deadline'):
             import time
             conversation['deadline'] = time.time() + conversation['authorization']['hours'] * 3600
             service.cooperation_conversation.save(db, conversation)

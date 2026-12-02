@@ -228,12 +228,15 @@ class WorkFixedPreparation:
         prior = self.records(db, item_id)
         unit_attempts_used = len(self.s.work_units.rows(db, item_id)) if continuation is not None else 0
         limit, deadline = p.get('max_attempts_total'), p.get('dispatch_before')
-        if type(limit) is not int or not len(prior) + unit_attempts_used + 1 < limit <= 1000:
+        continuous = bool(pdca and pdca.get('run_until_complete'))
+        if continuous and (limit is not None or deadline is not None):
+            raise ValueError('本任务的运行至完成授权与派发上限不一致。')
+        if not continuous and (type(limit) is not int or not len(prior) + unit_attempts_used + 1 < limit <= 1000):
             raise ValueError('累计尝试上限须覆盖已有准备、一次新准备和至少一个执行单元，最多1000次。')
-        if continuation is not None and 4 * pdca['rounds'] > self.unit_limit(limit - len(prior) - unit_attempts_used - 1):
+        if not continuous and continuation is not None and 4 * pdca['rounds'] > self.unit_limit(limit - len(prior) - unit_attempts_used - 1):
             raise ValueError('累计尝试上限须覆盖已用回合、本次准备和追加轮次的所有工作。')
         now = time.time()
-        if type(deadline) not in (float, int) or not math.isfinite(deadline) or not now < deadline <= now + 7 * 86400:
+        if not continuous and (type(deadline) not in (float, int) or not math.isfinite(deadline) or not now < deadline <= now + 7 * 86400):
             raise ValueError('新增派发截止须在未来7天内。')
         members, presets = self.inputs(db, p)
         access, overrides = member_permissions(p.get('access', 'workspace'), p.get('member_access', {}), members)
@@ -241,6 +244,7 @@ class WorkFixedPreparation:
         planner = members[planner_id]
         preparation = {
             **recovered,
+            **({'run_until_complete':True} if continuous else {}),
             'id': self.prefix + '-preparation:' + uid(), 'item_id': item_id, 'requested_revision': item['revision'],
             'requirements': {key: item[key] for key in ('title', 'goal', 'constraints_text', 'acceptance')},
             'planner_id': planner_id, 'members': members, 'presets': presets, 'organization': self.mode,
@@ -342,11 +346,16 @@ class WorkFixedPreparation:
         if configuration := preparation.get('pdca'):
             from .work_pdca import structure
             inputs['pdca_units'] = structure(configuration)
+            if configuration.get('run_until_complete'):
+                inputs['run_until_complete']=True
+            if 'round_configs' in configuration:
+                inputs['round_goals'] = {str(i):r['goal'] for i,r in enumerate(
+                    configuration['round_configs'],configuration.get('round_offset',0)+1) if r['goal']}
             inputs['selected_materials'] = {'files': configuration['files'],
                                             'attachments': [row['file'] for row in configuration['attachments']]}
             pdca_instructions = (
                 'pdca_units 是用户选择的准确阶段、轮次、职责、成员及最低依赖。逐项按原顺序使用给定 key、role、'
-                'member_id，并保留列出的 depends。可补充更早单元的依赖以领取其准确产物。'
+                'member_id，并保留列出的 depends。round_goals 中指定的轮次目标须体现在对应轮的阶段任务与验收中。可补充更早单元的依赖以领取其准确产物。'
                 '不要拆分、合并、重新分配或减少这些单元。计划明确验收和分工目标，执行形成可检查的实际结果，'
                 '检查反馈发现和实测证据，改进按检查结果修正问题。进入下一轮时先根据上一轮的改进成果调整计划。'
                 '有交付文件时，改进阶段直接领取同轮执行稿及检查记录，使用独立路径保存修订版。'
@@ -514,7 +523,7 @@ class WorkFixedPreparation:
             return self.outcome(db, row, 'BLOCKED', reason='准备回合已结束，未取得可应用方案。')
         if item['revision'] != row['item_revision'] or item['state'] != 'OPEN':
             return self.outcome(db, row, 'BLOCKED', reason='任务要求或状态已变化，请释放本次准备后重新开始。')
-        if time.time() >= row['dispatch_before']:
+        if not row.get('run_until_complete') and time.time() >= row['dispatch_before']:
             return self.outcome(db, row, 'BLOCKED', reason='新增派发授权已到期，请重新安排。')
         evidence = {}
         db.execute('SAVEPOINT apply_fixed_preparation')
@@ -590,9 +599,9 @@ class WorkFixedPreparation:
         })['driver']['reference']
         scope.update(current_driver=reserved, plan=plan_ref)
         grant = self.s.work_units.authorize(db, {
-            **scope, 'authorization': None, 'max_attempts_total': row['max_attempts_total'] - row['preparations_used'],
+            **scope, 'authorization': None, 'max_attempts_total': None if row.get('run_until_complete') else row['max_attempts_total'] - row['preparations_used'],
             'dispatch_before': row['dispatch_before'], 'auto_rework_checks': row.get('auto_rework_checks', False),
-        })['authorization']
+        },run_until_complete=row.get('run_until_complete',False))['authorization']
         flow = self.s.work_flows.change(db, {
             **scope, 'action': 'start', 'flow': self.s.work_flows.reference(self.s.work_flows.current(db, item['id'])),
             'frontier': self.s.work_units.frontier(db, item['id']), 'authorization': self.s.work_units.auth_ref(grant),
@@ -604,6 +613,10 @@ class WorkFixedPreparation:
 
     @staticmethod
     def remaining_units(row):
+        if row.get('run_until_complete'):
+            # Sizing the plan reserves exactly the requested PDCA structure, without a dispatch budget.
+            ordinary = 4 * row['pdca']['rounds']
+            return ordinary if row['organization']=='fixed' else 2*ordinary+1
         return row['max_attempts_total'] - row['preparations_used'] - row.get('unit_attempts_used', 0)
 
     def normalize_definitions(self, definitions, *, pdca=None):
@@ -788,6 +801,8 @@ class WorkFixedPreparation:
                 state = 'PAUSED_AFTER_RESTART'
             result['record'] = {key: row[key] for key in (
                 'task_id', 'attempt_id', 'max_attempts_total', 'dispatch_before', 'runtime_route')}
+            if row.get('run_until_complete'):
+                result['record']['run_until_complete']=True
             result['record'].update(reference=self.reference(row), state=state, reason=row.get('reason'),
                                     auto_rework_checks=row.get('auto_rework_checks', False),
                                     access=row.get('access', 'workspace'),

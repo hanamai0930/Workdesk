@@ -32,8 +32,9 @@
   function partnerMcpRules(){
     if(!partnerDocumentSkills())return null;
     if(v.type!=='cooperative')return [selectedPartnerConnection()?.capabilities];
-    const {mode,assignments,expertCount}=cooperationConfig();
-    const refs=Object.entries(assignments[mode]).filter(([key])=>!key.startsWith('expert_')||Number(key.slice(7))<=expertCount).map(([,ref])=>ref);
+    const {mode,assignments,expertCount,roundConfigs,rounds}=cooperationConfig();
+    const refs=Object.entries(assignments[mode]).filter(([key])=>!pdcaStages.includes(key)&&(!key.startsWith('expert_')||Number(key.slice(7))<=expertCount)).map(([,ref])=>ref);
+    refs.push(...roundConfigs[mode].slice(0,rounds).flatMap(row=>Object.values(row.stages)));
     return refs.map(ref=>partnerConnections().connections.find(row=>row.id===ref.connection_id&&String(row.revision)===String(ref.connection_revision))?.capabilities);
   }
   const partnerMcpUnavailable=()=>{const rules=partnerMcpRules();return !!rules&&(!rules.length||rules.some(rule=>!rule?.per_task_mcp));};
@@ -501,14 +502,27 @@
   const cooperationFamilies=names;
   const connectionModelKey=ref=>ref?.connection_id?JSON.stringify([ref.connection_id,String(ref.connection_revision),ref.model]):ref?.model||'';
 
-  function cooperationModels(){
-    return partnerConnections().partners.map(partner=>{
-      const rows=partnerConnections().connections.filter(row=>row.partner_id===partner.id);
-      const models=rows.filter(row=>row.available).map(row=>{
-        const model=row.model,ref={provider:partner.id,model,effort:row.effort||'default',tier:'standard',connection_id:row.id,connection_revision:String(row.revision)};
-        return {model,key:connectionModelKey(ref),label:row.choice_label,ref};
+  function cooperationModels(catalog=partnerConnections()){
+    return catalog.partners.map(partner=>{
+      const rows=catalog.connections.filter(row=>row.partner_id===partner.id);
+      const models=rows.filter(row=>row.available).flatMap(row=>{
+        const entries=[...(row.turn_models||[])];
+        if(row.configured_model&&row.configured_model!=='official-default'&&!entries.some(entry=>entry.id===row.configured_model)){
+          entries.unshift({id:row.configured_model,configuredOnly:true});
+        }
+        if(!entries.length&&row.model)entries.push({id:row.model});
+        return entries.filter(entry=>entry.id).map(entry=>{
+          const model=entry.id,isDefault=model===row.model;
+          const effort=(entry.configuredOnly?'default':isDefault?row.effort:entry.default_effort)||'default';
+          const ref={provider:partner.id,model,effort,tier:'standard',connection_id:row.id,connection_revision:String(row.revision)};
+          const label=[entry.name||model,row.name||row.choice_label||row.account_label||row.id].join(' · ');
+          return {model,name:entry.name||model,key:connectionModelKey(ref),label,ref,isDefault,route:row.route,api_provider:row.api_provider,account_label:row.account_label};
+        });
       });
-      return {id:partner.id,label:partner.name,models,defaultModel:models[0],connected:models.length>0,reason:rows.find(row=>row.reason)?.reason};
+      const duplicateLabels=new Set(models.map(entry=>entry.label).filter((label,index,all)=>all.indexOf(label)!==index));
+      for(const entry of models)if(duplicateLabels.has(entry.label))entry.label+=' · '+entry.ref.connection_id;
+      const defaultModel=models.find(entry=>entry.isDefault)||models[0];
+      return {id:partner.id,label:partner.name,models,defaultModel,connected:rows.length>0,reason:rows.find(row=>row.reason)?.reason};
     });
   }
   function cooperationConfig(){
@@ -521,6 +535,7 @@
     const expertCount=[2,3,4].includes(saved.expertCount)?saved.expertCount:2;
     const choice=value=>{
       if(value===undefined)return defaultChoice;
+      if(value?.requested)return {provider:value.provider||'',model:'',requested:value.requested,reason:value.reason||''};
       if(value&&typeof value==='object'&&Object.hasOwn(cooperationFamilies,value.provider)&&typeof value.model==='string'){
         if(value.connection_id)return {...value};
         return {provider:value.provider,model:value.model};
@@ -534,7 +549,42 @@
       const source=saved.expertCount===undefined?{...legacy,...staff}:staff;
       return [key,Object.fromEntries(staffingFields(key).map(([field])=>[field,choice(source[field])]))];
     }));
-    return {families,mode,rounds,expertCount,assignments};
+    const roundConfigs=Object.fromEntries(Object.keys(cooperationModes).map(key=>[key,
+      [0,1,2,3].map(index=>{
+        const row=saved.roundConfigs?.[key]?.[index];
+        return {goal:row?.goal||'',stages:Object.fromEntries(pdcaStages.map(stage=>[stage,choice(row?.stages?.[stage]??assignments[key][stage])]))};
+      })]));
+    const config={families,mode,rounds,expertCount,assignments,roundConfigs,issues:saved.issues||[],intentText:saved.intentText||''};
+    const text=v.input.trim();
+    if(!text)return config;
+    if(text===config.intentText&&saved.authorization){
+      config.authorization=saved.authorization;
+      return config;
+    }
+    const intent=window.WorkdeskCooperationIntent?.parse(text,families);
+    config.authorization={access:intent?.access==='full'?'full':'workspace',run_until_complete:intent?.run_until_complete===true};
+    if(text===config.intentText)return config;
+    config.intentText=text;
+    config.issues=[];
+    if(!intent?.matched)return config;
+    config.mode=intent.mode||mode;
+    config.rounds=intent.rounds>=1&&intent.rounds<=4?intent.rounds:rounds;
+    config.issues=intent.issues||[];
+    const staff=assignments[config.mode];
+    const slotChoice=slot=>slot.ref||{provider:slot.provider||'',model:'',requested:slot.text,reason:slot.reason};
+    if(intent.coordinator)staff.coordinator=slotChoice(intent.coordinator);
+    if(intent.experts?.length){
+      config.expertCount=Math.min(4,Math.max(2,intent.experts.length));
+      intent.experts.slice(0,4).forEach((slot,index)=>{staff['expert_'+(index+1)]=slotChoice(slot);});
+    }
+    for(const row of intent.round_configs||[]){
+      const target=roundConfigs[config.mode][row.round-1];
+      if(!target)continue;
+      if(row.goal)target.goal=row.goal;
+      for(const stage of pdcaStages)if(row.stages?.[stage])target.stages[stage]=slotChoice(row.stages[stage]);
+    }
+    Object.assign(staff,roundConfigs[config.mode][0].stages);
+    return config;
   }
   const loopLabel=rounds=>rounds===1?'单轮':'循环 '+rounds+' 轮';
   function cooperationSummary(){
@@ -545,27 +595,35 @@
     const models=family?.models||[];
     const key=connectionModelKey(selected);
     const unavailable=key&&!models.some(entry=>connectionModelKey(entry.ref)===key);
-    const placeholder=unavailable?'原型号不可用':models.length?'选择型号':'先选模型系列';
+    const placeholder=unavailable?'原型号不可用':models.length?'选择账号与型号':'先选工作端';
     return '<option value="">'+placeholder+'</option>'+models.map(entry=>
       '<option value="'+h(connectionModelKey(entry.ref))+'" '+(connectionModelKey(entry.ref)===key?'selected':'')+'>'+h(entry.label)+'</option>').join('');
   }
   function roleModelSelect(label,key,selected,families,expertIndex){
     const family=families.find(row=>row.id===selected.provider&&row.models.length);
-    const options=families.filter(row=>row.models.length).map(row=>{
+    const options=families.map(row=>{
       const status=row.models.length?'':row.connected?' · 暂无可用型号':' · 未连接';
       return '<option value="'+row.id+'" '+(row.models.length===0?'disabled':row===family?'selected':'')+'>'+h(row.label+status)+'</option>';
     }).join('');
+    const note=selected.requested?selected.requested+' · '+(selected.reason||'请选择可用连接与型号'):'';
     return '<div class="wk-pdca-model-row" data-pdca-role="'+key+'" '+(expertIndex?'data-pdca-expert="'+expertIndex+'"':'')+'><span class="wk-pdca-role-label">'+h(label)+'</span>'+
-      '<select aria-label="'+h(label+' · 模型系列')+'" class="wk-input" data-pdca-family required>'+
-        '<option value="">选择系列</option>'+options+'</select>'+
-      '<select aria-label="'+h(label+' · 具体型号')+'" class="wk-input" data-pdca-model required '+(family?'':'disabled')+'>'+
-        modelOptions(family,selected)+'</select></div>';
+      '<select aria-label="'+h(label+' · 工作端')+'" class="wk-input" data-pdca-family required>'+
+        '<option value="">选择工作端</option>'+options+'</select>'+
+      '<select aria-label="'+h(label+' · 型号与连接')+'" class="wk-input" data-pdca-model required '+(family?'':'disabled')+'>'+
+        modelOptions(family,selected)+'</select>'+(note?'<small class="wk-pdca-slot-note" data-slot-request="'+h(selected.requested)+'" data-slot-reason="'+h(selected.reason||'')+'">'+h(note)+'</small>':'')+'</div>';
   }
-  function staffingPanel(mode,staff,families,active,expertCount){
+  function staffingPanel(mode,staff,families,active,expertCount,rounds,roundConfigs){
     const host=mode==='host_experts';
     const sections=host?[{title:'主持人',fields:[cooperationStaffing[mode][0].fields[0]]},
       {title:'专家讨论',fields:discussionExperts},pdcaGroup]:cooperationStaffing[mode];
     const groups=sections.map(({title,fields},index)=>{
+      if(fields===pdcaGroup.fields)return roundConfigs.map(({goal,stages},roundIndex)=>{
+        const number=roundIndex+1;
+        const inputs=fields.map(([key,label])=>roleModelSelect(label,roundIndex?'r'+number+'-'+key:key,stages[key],families)).join('');
+        return '<fieldset class="wk-pdca-stages" data-pdca-round="'+number+'" '+(number>rounds?'hidden disabled':'')+'><legend>第 '+number+' 轮 · PDCA 阶段</legend>'+
+          '<label class="wk-field"><span>本轮目标</span><textarea class="wk-input" data-round-goal rows="2" maxlength="16000" placeholder="沿用工作总目标">'+h(goal)+'</textarea></label>'+
+          '<div class="wk-pdca-roles">'+inputs+'</div></fieldset>';
+      }).join('');
       const inputs=fields.map(([key,label])=>roleModelSelect(label,key,staff[key],families,discussionExperts.findIndex(([expert])=>expert===key)+1)).join('');
       const experts=host&&fields===discussionExperts?
         '<label class="wk-pdca-expert-count"><span>专家人数</span><select class="wk-input" name="expert_count">'+
@@ -581,7 +639,7 @@
   function connectionSetupDialog(){
     modal('配置工作连接','<p>暂无可用连接。 <a href="#settings/accounts" data-wb-close-link>配置账号与模型</a></p>',b('关闭','close'));
   }
-  function cooperationFields({families,mode,rounds,expertCount,assignments}){
+  function cooperationFields({families,mode,rounds,expertCount,assignments,roundConfigs,issues}){
     const modes=Object.entries(cooperationModes).map(([key,label])=>'<option value="'+key+'" '+(mode===key?'selected':'')+'>'+label+'</option>').join('');
     return '<div class="wk-pdca-settings"><div class="wk-field"><div class="wk-pdca-mode-heading"><label for="wb-pdca-mode">合作方式</label>'+
       '<button type="button" class="wk-pdca-guide-button" aria-label="合作方式选择指南" popovertarget="wb-pdca-guide">?</button></div>'+
@@ -592,8 +650,10 @@
       '</dl><select id="wb-pdca-mode" class="wk-input" name="mode">'+modes+'</select></div>'+
       '<label class="wk-field"><span>PDCA 轮数</span><select class="wk-input" name="rounds">'+
       [1,2,3,4].map(n=>'<option value="'+n+'" '+(n===rounds?'selected':'')+'>'+(n===1?'单轮':n+' 轮')+'</option>').join('')+'</select></label></div>'+
-      '<div class="wk-pdca-columns" aria-hidden="true"><span>角色</span><span>模型系列</span><span>具体型号</span></div>'+
-      Object.keys(cooperationModes).map(key=>staffingPanel(key,assignments[key],families,key===mode,expertCount)).join('');
+      '<div class="wk-pdca-columns" aria-hidden="true"><span>角色</span><span>工作端</span><span>型号与连接</span></div>'+
+      Object.keys(cooperationModes).map(key=>staffingPanel(key,assignments[key],families,key===mode,expertCount,rounds,roundConfigs[key])).join('')+
+      (issues.length?'<div class="wk-pdca-issues"><strong>请核对原文中的分工</strong><ul>'+issues.map(issue=>'<li>'+h(issue)+'</li>').join('')+
+        '</ul><label class="wk-check"><input type="checkbox" required name="intent_review"><span>已核对上述要求和本次分工</span></label></div>':'');
   }
   function cooperationDialog(){
     const config=cooperationConfig();
@@ -616,11 +676,18 @@
     for(const panel of form.querySelectorAll('[data-pdca-mode]')){
       panel.hidden=panel.disabled=panel.dataset.pdcaMode!==mode;
     }
+    for(const round of form.querySelectorAll('[data-pdca-round]')){
+      round.disabled=round.hidden=Number(round.dataset.pdcaRound)>Number(form.elements.rounds.value);
+    }
     for(const row of form.querySelectorAll('[data-pdca-role]')){
       row.hidden=Number(row.dataset.pdcaExpert)>expertCount;
       const family=row.querySelector('[data-pdca-family]');
       family.disabled=row.hidden;
-      row.querySelector('[data-pdca-model]').disabled=row.hidden||!family.value;
+      const model=row.querySelector('[data-pdca-model]');
+      model.disabled=row.hidden||!family.value;
+      model.title=model.selectedOptions[0]?.textContent||'';
+      const note=row.querySelector('[data-slot-request]');
+      if(note)note.hidden=!!model.value;
     }
     for(const group of form.querySelectorAll('.wk-pdca-group')){
       const roles=[...group.querySelectorAll('[data-pdca-role]:not([hidden]) [data-pdca-model]')];
@@ -635,15 +702,30 @@
   },true);
   function readCooperation(form){
     const families=form.id==='wb-start-form'?cooperationSend.families:cooperationModels();
-    const assignments=Object.fromEntries([...form.querySelectorAll('[data-pdca-mode]')].map(panel=>[
-      panel.dataset.pdcaMode,Object.fromEntries([...panel.querySelectorAll('[data-pdca-role]')].map(row=>{
-        const provider=row.querySelector('[data-pdca-family]').value,key=row.querySelector('[data-pdca-model]').value;
-        const ref=families.find(family=>family.id===provider)?.models.find(entry=>connectionModelKey(entry.ref)===key)?.ref;
-        return [row.dataset.pdcaRole,ref?{...ref}:{provider,model:''}];
-      }))
-    ]));
+    const readChoice=row=>{
+      const provider=row.querySelector('[data-pdca-family]').value,key=row.querySelector('[data-pdca-model]').value;
+      const ref=families.find(family=>family.id===provider)?.models.find(entry=>connectionModelKey(entry.ref)===key)?.ref;
+      const note=row.querySelector('[data-slot-request]');
+      return ref?{...ref}:{provider,model:'',...(note?{requested:note.dataset.slotRequest,reason:note.dataset.slotReason}:{})};
+    };
+    const assignments={},roundConfigs={};
+    for(const panel of form.querySelectorAll('[data-pdca-mode]')){
+      const mode=panel.dataset.pdcaMode;
+      assignments[mode]={};
+      for(const row of panel.querySelectorAll('[data-pdca-role]')){
+        if(!row.closest('[data-pdca-round]'))assignments[mode][row.dataset.pdcaRole]=readChoice(row);
+      }
+      roundConfigs[mode]=[...panel.querySelectorAll('[data-pdca-round]')].map(round=>{
+        const stages=Object.fromEntries([...round.querySelectorAll('[data-pdca-role]')].map(row=>[row.dataset.pdcaRole.split('-').at(-1),readChoice(row)]));
+        return {goal:round.querySelector('[data-round-goal]').value.trim(),stages};
+      });
+      Object.assign(assignments[mode],roundConfigs[mode][0].stages);
+    }
     return {mode:form.elements.mode.value,rounds:Number(form.elements.rounds.value),
-      expertCount:Number(form.elements.expert_count.value),assignments};
+      expertCount:Number(form.elements.expert_count.value),assignments,roundConfigs,
+      ...(form.elements.run_policy?{authorization:{run_until_complete:form.elements.run_policy.value==='until_complete',access:form.elements.access.value}}:
+        v.formDraft.cooperation?.intentText===v.input.trim()?{authorization:v.formDraft.cooperation.authorization}:{}),
+      issues:[...form.querySelectorAll('.wk-pdca-issues li')].map(el=>el.textContent),intentText:v.input.trim()};
   }
   function saveCooperation(form){
     v.formDraft.cooperation=readCooperation(form);
@@ -658,8 +740,10 @@
     const suggested=mode==='fixed'?minimum+5:20+(rounds-1)*10;
     return {terms,minimum,suggested};
   }
-  function cooperationAuthorization(){
+  function cooperationAuthorization(request={}){
     return '<fieldset class="wk-pdca-stages wk-pdca-authorization"><legend>正式执行授权</legend>'+
+      '<label class="wk-field"><span>执行期限</span><select name="run_policy" class="wk-input"><option value="limited">设置派发上限</option><option value="until_complete" '+(request.run_until_complete?'selected':'')+'>运行至完成</option></select></label>'+
+      '<p class="wk-pdca-hint" data-pdca-unlimited hidden>工作端可持续派发，直至完成本次工作。你可以随时暂停。</p><div data-pdca-limits>'+
       '<div class="wk-pdca-auth-grid">'+
       '<label class="wk-field"><span>派发时限（小时）</span><input type="number" min="0" max="168" step="any" class="wk-input" name="dispatch_hours" placeholder="24" aria-describedby="wb-pdca-deadline"></label>'+
       '<div class="wk-field"><div class="wk-pdca-budget-heading"><label for="wb-pdca-max-rounds">工作回合上限</label>'+
@@ -672,9 +756,9 @@
       '<div><dt>协调</dt><dd>负责人或主持人根据上一步结果判断要继续、补做还是暂停。所选方式安排了协调才列出这一项。</dd></div>'+
       '<div><dt>最终核对</dt><dd>交付前检查成品是否齐全、版本是否正确，以及是否满足你确认过的验收条件。</dd></div>'+
       '<div><dt>派发时限</dt><dd>默认 24 小时，从正式工作开始计算。到期后暂停新增派发，已开始的回合可以继续。</dd></div></dl></section>'+
-      '<p class="wk-pdca-estimate" id="wb-pdca-estimate" role="status"></p><p class="wk-pdca-hint" id="wb-pdca-deadline"></p>'+
+      '<p class="wk-pdca-estimate" id="wb-pdca-estimate" role="status"></p><p class="wk-pdca-hint" id="wb-pdca-deadline"></p></div>'+
       '<label class="wk-field"><span>本机工具权限</span><select class="wk-input" name="access">'+
-      '<option value="workspace">请求批准</option><option value="full">完全访问权限</option></select></label><p class="wk-pdca-hint" data-pdca-access-note></p></fieldset>';
+      '<option value="workspace">请求批准</option><option value="full" '+(request.access==='full'?'selected':'')+'>完全访问权限</option></select></label><p class="wk-pdca-hint" data-pdca-access-note></p></fieldset>';
   }
   function syncCooperationAuthorization(form){
     const mode=form.elements.mode.value;
@@ -692,6 +776,16 @@
     if(planOnly)return;
     const {terms,minimum,suggested}=workRoundEstimate(mode,Number(form.elements.rounds.value));
     const limit=form.elements.max_work_rounds,duration=form.elements.dispatch_hours;
+    const continuous=form.elements.run_policy.value==='until_complete';
+    form.querySelector('[data-pdca-limits]').hidden=continuous;
+    form.querySelector('[data-pdca-unlimited]').hidden=!continuous;
+    limit.disabled=duration.disabled=continuous;
+    if(continuous){
+      form.ownerDocument.querySelector('button[form="wb-start-form"]').textContent='确认并运行至完成';
+      form.closest('dialog').querySelector('[data-pdca-next-step]').textContent=discussion?
+        '先整理任务说明。目标和交付要求齐全时自动进入正式执行，需要补充时会在合作聊天中询问。':'确认后开始工作，按本次授权持续派发。';
+      form.querySelector('[data-pdca-confirmation]').textContent='确认本次分工与工具权限，授权运行至完成；需要补充目标时再询问我';
+    }
     limit.min=String(minimum);
     limit.placeholder=String(suggested);
     const chosen=limit.value===''?suggested:Number(limit.value);
@@ -712,7 +806,6 @@
   }
   function prepare(){
     if(v.type==='independent')return independent.prepare();
-    checkPartnerCapabilities();
     const config=cooperationConfig();
     if(!config.families.some(family=>family.models.length))return connectionSetupDialog();
     const context={project_id:v.project||undefined,goal:v.input.trim(),work_scene:v.scene,
@@ -732,7 +825,7 @@
       '<div class="wk-pdca-request"><p class="wb-goal">'+h(context.goal)+'</p><p class="wk-pdca-hint" data-pdca-next-step></p></div>'+
       '<form id="wb-start-form" class="wk-cooperation-form">'+projectField+cooperationFields(config)+
       '<label class="wk-field" data-fixed-acceptance><span>验收条件（可选）</span><textarea class="wk-input" name="acceptance" rows="2" maxlength="16000" placeholder="需要交付什么，如何确认完成">'+h(v.formDraft.acceptance||'')+'</textarea></label>'+
-      (context.plan_only?'':cooperationAuthorization())+
+      (context.plan_only?'':cooperationAuthorization(config.authorization))+
       '<label class="wk-check wk-pdca-confirmation"><input type="checkbox" name="host_permission" required><span data-pdca-confirmation></span></label></form>',
       b('返回修改','close')+'<button class="wk-button primary" type="submit" form="wb-start-form" >确认并开始</button>');
     const dialog=$('#wb-dialog');
@@ -741,6 +834,7 @@
     const form=dialog.querySelector('#wb-start-form');
     form.addEventListener('input',({target})=>{
       if(['dispatch_hours','max_work_rounds'].includes(target.name))syncCooperationAuthorization(form);
+      if(target.hasAttribute('data-round-goal')){v.formDraft.cooperation=readCooperation(form);features.autosave();}
     });
     syncCooperationForm(form);
   }
@@ -748,16 +842,27 @@
     const ready=cooperationSend,fields=new FormData(form);
     if(!ready||ready.generation!==v.generation||!form.isConnected||!$('#wb-dialog').open)throw Error('合作配置已变化，请重新确认。');
     if(!fields.has('host_permission'))throw Error('请确认本次本机工具权限。');
-    const {mode,rounds,expertCount,assignments}=readCooperation(form);
-    const resolve=key=>{
-      const selected=assignments[mode][key];
-      const ref=ready.families.find(row=>row.id===selected.provider)?.models.find(row=>connectionModelKey(row.ref)===connectionModelKey(selected))?.ref;
-      if(!ref)throw Error('请选择每个角色可用的模型。');
+    const selection=readCooperation(form);
+    const {mode,rounds,expertCount,assignments,roundConfigs}=selection;
+    const latest=(await call('workspace?view=workbench')).partner_connections;
+    if(ready!==cooperationSend||!form.isConnected||!$('#wb-dialog').open||ready.generation!==v.generation)return;
+    if(JSON.stringify(selection)!==JSON.stringify(readCooperation(form))||
+       JSON.stringify([...fields])!==JSON.stringify([...new FormData(form)]))throw Error('合作分工或授权已变化，请重新确认。');
+    const families=cooperationModels(latest);
+    const resolve=selected=>{
+      const ref=families.find(row=>row.id===selected.provider)?.models.find(row=>connectionModelKey(row.ref)===connectionModelKey(selected))?.ref;
+      if(!ref||ref.effort!==selected.effort){
+        v.data.partner_connections=latest;
+        throw Error('角色连接或型号已变化，请返回后重新核对分工。');
+      }
+      if(ready.context.composer_capabilities?.some(item=>item.kind==='mcp')&&!latest.connections.find(row=>row.id===ref.connection_id)?.capabilities?.per_task_mcp)
+        throw Error('所选角色连接不支持本次加载 MCP，请调整分工或移除 MCP。');
       return ref;
     };
-    const stages=Object.fromEntries(pdcaStages.map(key=>[key,resolve(key)]));
-    const coordinator=mode==='fixed'?{}:{coordinator:resolve('coordinator')};
-    const experts=mode==='host_experts'?{discussion_experts:discussionExperts.slice(0,expertCount).map(([key])=>resolve(key))}:{};
+    const round_configs=roundConfigs[mode].slice(0,rounds).map(row=>({goal:row.goal,stages:Object.fromEntries(pdcaStages.map(key=>[key,resolve(row.stages[key])]))}));
+    const stages=round_configs[0].stages,staff=assignments[mode];
+    const coordinator=mode==='fixed'?{}:{coordinator:resolve(staff.coordinator)};
+    const experts=mode==='host_experts'?{discussion_experts:discussionExperts.slice(0,expertCount).map(([key])=>resolve(staff[key]))}:{};
     const estimate=workRoundEstimate(mode,rounds);
     const maxWorkRounds=fields.get('max_work_rounds')?Number(fields.get('max_work_rounds')):estimate.suggested;
     if(!Number.isInteger(maxWorkRounds)||maxWorkRounds<estimate.minimum||maxWorkRounds>1000)
@@ -767,8 +872,9 @@
     const selectedProject=form.elements.project.value||undefined;
     const workspace=selectedProject===ready.context.project_id?{}:{project_id:selectedProject,
       work_scene:(v.data?.projects||[]).find(p=>p.id===selectedProject)?.scene||ready.context.work_scene};
-    const receipt=await command('work-item.cooperation-open',{...ready.context,...workspace,mode,rounds,stages,...coordinator,...experts,
-      dispatch_hours:dispatchHours,max_work_rounds:maxWorkRounds,access:fields.get('access')||'workspace',
+    const authorization=fields.get('run_policy')==='until_complete'?{run_until_complete:true}:{dispatch_hours:dispatchHours,max_work_rounds:maxWorkRounds};
+    const receipt=await command('work-item.cooperation-open',{...ready.context,...workspace,mode,rounds,stages,round_configs,...coordinator,...experts,
+      ...authorization,access:fields.get('access')||'workspace',
       acceptance:String(fields.get('acceptance')||'')});
     if(ready.generation!==v.generation)return;
     cooperationSend=null;
@@ -790,6 +896,14 @@
     if(v.dialogue){
       const d=v.dialogue;
       modal('发送协作消息',`<p class="wb-goal">${h(v.input)}</p><p class="wk-note">向 ${names[d.config.provider]} 的当前协作讨论发送消息，使用原问题链预算。</p>`,b('取消','close')+b('确认发送','dialogue-send','',true));return;
+    }
+    if(!v.detail&&v.type==='independent'){
+      const intent=window.WorkdeskCooperationIntent?.parse(v.input.trim(),cooperationModels());
+      if(intent?.matched&&(intent.mode||/合作\s*work|合作工作/i.test(v.input))){
+        v.type='cooperative';
+        features.autosave();
+        draw();
+      }
     }
     if(!v.detail && !v.project && v.type==='independent' && window.WorkdeskSettingsPreferences?.get().recovery){
       modal('先确认工作目录','<p>项目外目录的偏好文件已损坏。请选择本次使用的已登记项目，或恢复偏好后再发送。</p>'+
@@ -931,7 +1045,14 @@
   document.addEventListener('input',e=>{const el=e.target;if(el.id==='wb-work-input'){v.input=el.value;sizeComposer(el);}else if(el.id==='wb-chat-input'){v.chatInput=el.value;sizeComposer(el);}else if(el.id==='wb-project-search'){v.projectQuery=el.value;$('#wb-project-results').innerHTML=projectResults();}else if(el.id==='wb-context-search')$('#wb-context-results').innerHTML=contextResults(el.value);else if(el.id==='wb-record-search')$('#wb-record-results').innerHTML=searchResults(el.value);});
   document.addEventListener('change',async e=>{
     const el=e.target;
-    if(['wb-cooperation-form','wb-start-form'].includes(el.form?.id)){syncCooperationForm(el.form,el);return;}
+    if(['wb-cooperation-form','wb-start-form'].includes(el.form?.id)){
+      syncCooperationForm(el.form,el);
+      if(el.form.id==='wb-start-form'&&['run_policy','access'].includes(el.name))el.form.elements.host_permission.checked=false;
+      if(el.form.id==='wb-start-form'&&(el.closest('[data-pdca-mode]')||['mode','rounds','run_policy','access'].includes(el.name))){
+        v.formDraft.cooperation=readCooperation(el.form);features.autosave();
+      }
+      return;
+    }
     if(el.dataset.wbRole){v.roleDraft[el.dataset.wbRole]=el.value;return;}
     if(features.chatSelection(el.id,el.value)){features.autosave();return;}
     if(el.id==='wb-connection'&&!v.detail&&partnerConnections()){
