@@ -88,7 +88,7 @@
       sources:['../index.html','../package.json','../pnpm-lock.yaml','../pnpm-workspace.yaml','../components.json','../tsconfig.json','../vite.config.ts',
         '../frontend/main.tsx','../frontend/bridge.d.ts','../frontend/styles.css','../frontend/lib/utils.ts','../frontend/lib/render.tsx',
         '../frontend/core/client.ts','../frontend/core/project-context.ts','../frontend/core/legacy-loader.ts','../frontend/core/workspace.tsx','../frontend/core/workspace.css','../frontend/core/partner-runtime.tsx',
-        '../frontend/modules/shell.tsx','../frontend/components/template.tsx','../frontend/lib/format.ts',
+        '../frontend/modules/shell.tsx','../frontend/components/template.tsx','../frontend/lib/format.ts','../frontend/lib/partner-labels.ts',
         '../frontend/modules/conversation-scroll.tsx',
         '../frontend/components/safe-markdown.tsx','../frontend/components/safe-markdown.css',
         ...['quick-workspace.tsx','quick-workspace.css','quick-documents.tsx','quick-documents.css','quick-files.tsx','quick-files.css','conversation-summary.tsx','conversation-summary.css'].map(file=>'../frontend/modules/'+file),

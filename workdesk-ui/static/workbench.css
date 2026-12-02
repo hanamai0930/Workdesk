@@ -431,6 +431,11 @@ body.workdesk #wb-overlays [role="menuitem"]:focus-visible{outline:2px solid var
 body.workdesk{--wk-danger:light-dark(#aa2929,#ffaaaa)}
 body.workdesk .wk-location-label{flex:none;padding:5px 18px;font-size:12px;line-height:1.5;color:var(--wk-muted);border-bottom:1px solid var(--wk-line);background:var(--wk-bg);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 body.workdesk .wk-sidebar-close{display:none}
+body.workdesk #wb-sidebar [data-discussion-room-link]{align-items:flex-start}
+body.workdesk #wb-sidebar [data-discussion-room-link]>.wk-discussion-room-label{display:grid;gap:6px;white-space:normal}
+body.workdesk #wb-sidebar [data-discussion-room-link] strong{font-weight:500;overflow-wrap:anywhere}
+body.workdesk #wb-sidebar .wk-discussion-members{display:grid;gap:4px;min-width:0}
+body.workdesk #wb-sidebar .wk-discussion-members>small{display:block;line-height:1.55;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 body.workdesk #wd-shared-confirm .wd-confirm-details{margin:14px 0;max-width:100%}
 body.workdesk #wd-shared-confirm .wd-confirm-details summary{cursor:pointer;color:var(--wk-muted)}
 body.workdesk #wd-shared-confirm .raw-page{max-height:220px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}

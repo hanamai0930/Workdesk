@@ -315,7 +315,7 @@ func (a *App) callback(method string, raw json.RawMessage) (any, error) {
 		return nil, errors.New("旧运行身份或所有者代次；拒绝操作")
 	}
 	switch method {
-	case "memory.context", "memory.ingest":
+	case "memory.context", "memory.ingest", "memory.room-action":
 		return a.memoryCallback(method, p)
 	case "partner.task.start", "partner.task.poll", "partner.task.stop":
 		return a.partnerTask(method, p)

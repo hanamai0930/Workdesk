@@ -745,6 +745,9 @@ func (a *App) memoryRead(path string, q url.Values) (any, error) {
 	return memoryContext(s, q, policy)
 }
 func (a *App) memoryCallback(method string, p map[string]any) (any, error) {
+	if method == "memory.room-action" {
+		return a.roomMemoryAction(str(p["room_id"]), str(p["action_id"]))
+	}
 	if method == "memory.ingest" {
 		var receipt map[string]any
 		e := a.write(func(s *storage.Session) error {

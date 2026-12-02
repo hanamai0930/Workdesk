@@ -107,6 +107,7 @@
   }
   function shell(){
     const inDiscussion=/^#discussion(?:\/|$)/.test(location.hash);
+    document.body.dataset.discussion=inDiscussion?'true':'false';
     $('#wb-new-label').textContent=inDiscussion?'新讨论':v.mode==='chat'?'新聊天':'新工作';
     const showing=['work','chat','home'].includes(location.hash.slice(1).split('/')[0]);
     const conversationPage=showing||/^#work-items\/view-(?:chat|work)\//.test(location.hash);
@@ -159,7 +160,7 @@
       const rooms=v.co?.discussion_rooms||[];
       $('#wb-sidebar').title='讨论室';
       $('#wb-sidebar').innerHTML='<nav class="wk-records" aria-label="讨论房间">'+
-        (rooms.length?rooms.map(room=>`<a class="wk-record ${location.hash==='#discussion/'+encodeURIComponent(room.id)?'active':''}" href="#discussion/${encodeURIComponent(room.id)}" ${location.hash==='#discussion/'+encodeURIComponent(room.id)?'aria-current="page"':''}>${icon('chat')}<span>${h(room.title)}</span>${room.pending?'<small>回复中</small>':''}</a>`).join(''):'<p class="sp-note">创建讨论室，选择想一起聊天的伙伴。</p>')+'</nav>';
+        (rooms.length?rooms.map(room=>`<a class="wk-record ${location.hash==='#discussion/'+encodeURIComponent(room.id)?'active':''}" data-discussion-room-link href="#discussion/${encodeURIComponent(room.id)}" ${location.hash==='#discussion/'+encodeURIComponent(room.id)?'aria-current="page"':''}>${icon('chat')}<span class="wk-discussion-room-label"><strong>${h(room.title)}</strong><span class="wk-discussion-members">${(room.participants||[]).map(member=>{const label=window.WorkdeskReact.partnerModelLabel(member.provider,member.model);return `<small title="${h(label)}">${h(label)}</small>`;}).join('')}</span>${room.pending?'<small>回复中</small>':''}</span></a>`).join(''):'<p class="sp-note">选择伙伴后即可开始聊天。</p>')+'</nav>';
       return;
     }
     const projectTree=v.mode==='work'||insideProjectChat();
@@ -1122,6 +1123,11 @@
   window.addEventListener('hashchange',()=>{closeMenu();if($('#wb-dialog').open)$('#wb-dialog').close();if(v.mobileSidebar){v.mobileSidebar=false;shell();}});
   window.addEventListener('resize',()=>{closeMenu();shell();});
   window.WorkdeskWorkbench={render:async(parts=[],connections,chatEntry)=>{await render(parts,connections,chatEntry);if(location.hash==='#work'){const draft=getLocal('fork-draft','');if(draft){v.input=draft;setLocal('fork-draft','');draw();}}},leave,renderSidebar,setWorkMode:()=>{v.mode='work';shell();},load,
+    updateDiscussionRooms:rooms=>{
+      if(!v.co||!Array.isArray(rooms))return;
+      v.co.discussion_rooms=rooms;
+      if(/^#discussion(?:\/|$)/.test(location.hash))renderSidebar();
+    },
     setChatDetailMode:id=>{v.mode='chat';v.activeChat=id||null;shell();},
     chatSearchQuery:text=>{v.chatSearchQuery=text;features.autosave();},
     chatFiles:async files=>{if(v.busy)return;v.busy=true;try{await features.chatFiles(files);}catch(exc){error(exc);}finally{v.busy=false;syncComposer();}},

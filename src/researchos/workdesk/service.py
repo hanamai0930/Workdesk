@@ -413,6 +413,8 @@ class Service(TaskDraftCommands, TaskExecutionCommands):
             self.local_storage.reconcile()
             if fresh and kind=='discussion.message':
                 self.discussion_rooms.capture_current(payload['id'])
+            if fresh and receipt.get('deferred_room_actions'):
+                self.discussion_rooms.flush_deferred(receipt['deferred_room_actions'])
             launches=receipt.get('launch_attempts',[]) or ([receipt['launch_attempt']] if receipt.get('launch_attempt') else [])
             for identity in launches if fresh else []:
                 stop=threading.Event()
