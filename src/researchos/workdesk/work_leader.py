@@ -175,20 +175,28 @@ class WorkLeader:
                     'instruction': '按本轮 schemas 重新提交一个决策。沿用候选中的准确完成记录、文件和检查结果。'}
         return result
 
-    def validate_source(self, db, item, plan, rows, run):
+    def validate_source(self, db, item, plan, rows, run, *, allow_rechecked=False):
         context = run['input'].get('coordination_context', {})
         if context.get('protocol') != organization(self.s, db, plan).get('decision_protocol', PROTOCOL) or run['input'].get('leader_round') != context.get('round'):
             raise ValueError('负责人协调回合的冻结协议或轮次不符。')
         if context['round']['organization_version'] != organization(self.s, db, plan)['version']:
             raise ValueError('负责人组织来源已变化。')
+        rechecked = False
         for candidate in context['candidates']:
             current = self.s.work_units.resolve(db, plan, candidate['unit']['key'], rows)
             unit = next(u for u in plan['units'] if u['key'] == candidate['unit']['key'])
             old = candidate['latest_result']
             new = current['evidence']
-            if (unit != candidate['unit'] or current['problems']
-                    or (old['version'] if old else None) != (new['version'] if new else None)):
+            changed = (old['version'] if old else None) != (new['version'] if new else None)
+            if changed and allow_rechecked and old and new and old['result_version'] == new['result_version']:
+                before, after = old['file_artifacts'], new['file_artifacts']
+                changed = not (before['state'] == after['state'] == 'CURRENT'
+                               and before['check_status'] == 'FAIL' and after['check_status'] == 'PASS'
+                               and before['manifest'] == after['manifest'])
+                rechecked = rechecked or not changed
+            if unit != candidate['unit'] or current['problems'] or changed:
                 raise ValueError('负责人协调时读取的准确单元、结果或文件已变化。')
+        return rechecked
 
     @staticmethod
     def parse(answer, protocol=PROTOCOL):
@@ -435,17 +443,22 @@ class WorkLeader:
                     issues = [i for i in issues if i != '新增派发授权已到期']
                 if issues:
                     snapshot = proposal['snapshot']
+                    same_frontier = explicit_recheck and snapshot['frontier'] == self.s.work_units.frontier(db,item['id'])
+                    checked_again = bool(plan.get('pdca') and state == 'PAUSE_SUGGESTED'
+                                         and snapshot['authorization'] == row['authorization']
+                                         and run['generation'] == row['driver_generation'])
                     if (explicit_recheck and digest(snapshot)==proposal['version']
                             and snapshot['plan']=={k:plan[k] for k in ('id','version')}
                             and snapshot['item_revision']==item['revision']
-                            and snapshot['frontier']==self.s.work_units.frontier(db,item['id'])
+                            and (checked_again or same_frontier)
                             and snapshot['source']['version']==e['version']):
                         try:
-                            self.validate_source(db,item,plan,runs,run)
+                            rechecked = self.validate_source(db,item,plan,runs,run,allow_rechecked=checked_again)
                         except ValueError:
                             pass
                         else:
-                            return self.next_round(db,plan,auth,runs)
+                            if same_frontier or rechecked:
+                                return self.next_round(db,plan,auth,runs)
                     return 'BLOCKED', '；'.join(issues), None
                 if state == 'DELIVERY_READY':
                     return 'RESULTS_AVAILABLE', '负责人已核对整合交付；Human使用验收另列', self.delivery(db, plan, runs)

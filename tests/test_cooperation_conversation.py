@@ -242,6 +242,71 @@ class CooperationConversationTests(LocalFlowCase):
         self.assertEqual(len(normalized), 1)
         self.assertEqual(sum(label == 'coordination' for label,_ in self.dispatches), 7)
 
+    def test_leader_resumes_after_rechecking_the_same_failed_artifact(self):
+        from unittest.mock import patch
+
+        from researchos.workdesk import work_artifacts, workspace
+
+        name = 'fixture.json'
+        contents = json.dumps({'payload': 'x' * workspace.MAX_FILE})
+        output = self.project / name
+
+        def engine(service, task, attempt, tools, stop, resume, note):
+            result = self.engine(service, task, attempt, tools, stop, resume, note)
+            phase = self.dispatches[-1][0]
+            if phase == 'preparation':
+                value = json.loads(result['answer'])
+                for unit in value['units']:
+                    if unit['key'] == 'pdca_do_1':
+                        unit.update(outputs=[name], write_paths=[name], checks=[{'file': name, 'kind': 'json_parse'}])
+                    elif unit['key'] == 'pdca_check_1':
+                        unit['dependency_gate'] = 'checked'
+                result['answer'] = json.dumps(value)
+            elif phase == 'pdca_do_1':
+                output.write_text(contents, encoding='utf-8')
+            elif phase == 'coordination':
+                frozen = json.loads(task['spec']['goal'].split('输入快照：\n', 1)[1])['coordination_context']
+                execution = next(row['latest_result'] for row in frozen['candidates'] if row['unit']['key'] == 'pdca_do_1')
+                if execution and execution['check_status'] == 'FAIL':
+                    result['answer'] = json.dumps({'protocol': frozen['protocol'], 'action': 'pause', 'reason': '该文件需要复检'})
+            return result
+
+        self.s.engine = engine
+        identity = self.command(OPEN, self.payload('leader', run_until_complete=True))['work_item']['id']
+        self.discussion(identity)
+        self.formal_preparation(identity)
+        evaluate = work_artifacts.json_observation
+        with patch.object(work_artifacts, 'json_observation', side_effect=lambda raw, check, **_: evaluate(raw, check, expanded=False)):
+            for _ in range(24):
+                self.s.work_flows.tick()
+                self.settle_workers()
+                view = self.s.cooperation_conversation.view(identity)
+                if view['state'] == 'PAUSED':
+                    break
+        self.assertEqual(view['state'], 'PAUSED')
+
+        def recheck():
+            item = self.s.work_items.catalog(identity=identity)['work_items'][0]
+            unit = next(unit for unit in item['cooperation']['units'] if unit['key'] == 'pdca_do_1')
+            plan = item['teamwork']['plan']
+            return self.command('work-item.unit-check', {'id': identity, 'revision': item['revision'],
+                'current_driver': item['driver']['reference'], 'plan': {k: plan[k] for k in ('id', 'version')},
+                'run_id': unit['latest_run_id'], 'result_version': unit['result']['result_version'],
+                'artifact': unit['result']['file_artifacts']['reference']})
+
+        output.write_text(contents.replace('x', 'y'), encoding='utf-8')
+        recheck()
+        self.assertFalse(self.s.cooperation_conversation.view(identity)['recovery']['can_resume'])
+        output.write_text(contents, encoding='utf-8')
+        recheck()
+        view = self.s.cooperation_conversation.view(identity)
+        self.assertTrue(view['recovery']['can_resume'], view['recovery'])
+        self.assertIsNone(view['recovery']['task_id'])
+        self.command('work-item.cooperation-resume', {'id': identity, 'revision': view['revision'],
+                     'recovery_id': view['recovery']['id'], 'note': '继续工作。'})
+        self.complete_flow(identity)
+        self.assertEqual(sum(phase == 'pdca_do_1' for phase, _ in self.dispatches), 1)
+
     def test_two_rounds_dispatch_independent_goals_and_members(self):
         for mode in ('leader','host_experts'):
             with self.subTest(mode=mode):
