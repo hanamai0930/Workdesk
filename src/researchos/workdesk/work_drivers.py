@@ -2,7 +2,7 @@
 import json
 import time
 
-from .execution_constraints import PENDING_OPS, blockers
+from .execution_constraints import PENDING_OPS
 from .store import ACTIVE, UNKNOWN, TERMINAL, uid
 from .teamwork import single_step_supported
 
@@ -123,7 +123,8 @@ class WorkDrivers:
                 attempt = self.s.store.attempt_row(raw)
                 if attempt['id'] in excluding:
                     continue
-                reasons = blockers(self.s, db, task, attempt)
+                from .cooperation_stage_member import stage_blockers
+                reasons = stage_blockers(self.s,db,item_id,task,attempt)
                 if attempt['state'] not in TERMINAL:
                     reasons.append('NONTERMINAL')
                 issues.extend(self.issue(code, task_id=identity, attempt_id=attempt['id']) for code in dict.fromkeys(reasons))
@@ -134,14 +135,16 @@ class WorkDrivers:
                     issues.append(self.issue('NATIVE_OPERATION', task_id=identity))
         return issues
 
-    def readiness(self, db, item, driver=None, *, excluding=frozenset(), resource_catalog=None):
+    def readiness(self, db, item, driver=None, *, excluding=frozenset(), resource_catalog=None, preview_stage=None):
         plan = self.s.teamwork.current(db, item['id'])
         issues = []
         if not plan:
             issues.append(self.issue('NO_PLAN'))
         else:
             view = self.s.teamwork.view(db, item, plan, resource_catalog=resource_catalog)
-            issues.extend(self.issue(code) for code in view['blockers'] if code != 'COOPERATIVE_DISPATCH_NOT_CONNECTED')
+            issues.extend(self.issue(code) for code in view['blockers'] if code != 'COOPERATIVE_DISPATCH_NOT_CONNECTED'
+                          and not (code=='RESOURCE_CHANGED_OR_UNAVAILABLE' and preview_stage
+                                   and view['resource_changes']==[preview_stage]))
             from .work_coordinator_handoff_post_round_v3_public import is_v3
             if is_v3(plan):
                 issues.append(self.issue('V3_LIFECYCLE_CLOSED'))

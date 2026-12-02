@@ -226,7 +226,9 @@ class Teamwork:
         from .work_leader import foundation
         data=self.s.resources.catalog(db) if resource_catalog is None else resource_catalog
         supported=single_step_supported(plan)
-        blockers=[] if supported else ['COOPERATIVE_DISPATCH_NOT_CONNECTED'];changed=resource_changes(plan,data)
+        from .cooperation_stage_member import assignments,effective
+        dispatch_plan=effective(plan,assignments(db,plan))
+        blockers=[] if supported else ['COOPERATIVE_DISPATCH_NOT_CONNECTED'];changed=resource_changes(dispatch_plan,data)
         if changed:blockers.append('RESOURCE_CHANGED_OR_UNAVAILABLE')
         driver=self.s.work_drivers.current(db,item['id'])
         inherited=bool(driver and driver['state'] in {'RESERVED','PAUSED'} and driver['plan_id']==plan['id'] and

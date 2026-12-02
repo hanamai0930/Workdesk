@@ -4,6 +4,7 @@ This module observes one exact native run. It never opens credentials, starts
 an Agent, executes a tool or retries an ambiguous dispatch.
 """
 from copy import deepcopy
+import json
 from pathlib import Path
 import time
 
@@ -193,7 +194,67 @@ def _validate_run(run, task, attempt, binding, run_id=None):
     return run
 
 
-def normalize(run, task, attempt, *, stop_requested=False):
+def _verified_subscription_rejection(db, run, task, attempt):
+    """Called after _validate_run. A complete run transcript and no host tool receipt are required."""
+    from .partners.kimi_rejection import rejected_model
+    if (run.get('partner_id') != 'kimi' or run.get('state') != 'FAILED'
+            or not db.execute("SELECT 1 FROM sqlite_master WHERE name='core_partner_events'").fetchone()):
+        return None
+    # A sibling run or an independently saved client tool action also prevents replay.
+    related = db.execute("""SELECT id,kind FROM core_partner_objects
+        WHERE (kind='run' AND json_extract(data,'$.parent_attempt_id')=?)
+           OR (kind='task_document_request' AND json_extract(data,'$.attempt_id')=?)""",
+        (attempt['id'], attempt['id'])).fetchall()
+    if [tuple(row) for row in related] != [(run['id'], 'run')]:
+        return None
+    if db.execute("""SELECT 1 FROM requests WHERE attempt_id=?
+            UNION ALL SELECT 1 FROM native_requests WHERE attempt_id=?
+            UNION ALL SELECT 1 FROM approvals WHERE attempt_id=? LIMIT 1""",
+            (attempt['id'],) * 3).fetchone():
+        return None
+    if (db.execute("SELECT 1 FROM sqlite_master WHERE name='core_tool_jobs'").fetchone()
+            and db.execute("SELECT 1 FROM core_tool_jobs WHERE json_extract(data,'$.attempt_id')=? LIMIT 1",
+                           (attempt['id'],)).fetchone()):
+        return None
+    rows = db.execute('SELECT data FROM core_partner_events WHERE run_id=? ORDER BY seq', (run['id'],))
+    model = rejected_model(run, (json.loads(row[0]) for row in rows))
+    if not model:
+        return None
+    return {'kind': 'MODEL_SUBSCRIPTION_REJECTED', 'run_id': run['id'], 'session_id': run['session_id'],
+            'model': model, 'provider': 'kimi', 'task_id': task['id'], 'attempt_id': attempt['id'],
+            'message': f'Kimi 官方工作端已拒绝使用 {model}，当前订阅未包含此型号。'}
+
+
+def subscription_rejection(db, task, attempt):
+    """Recheck a saved failure from its exact original run without changing it."""
+    if (task['spec'].get('provider') != 'kimi' or not selected(task) or not attempt
+            or attempt.get('state') != 'FAILED' or attempt.get('stop_requested')
+            or attempt.get('task_id') != task['id']):
+        return None
+    result = attempt.get('result') or {}
+    rid = result.get('partner_run_id')
+    if (not rid or result.get('state') != 'FAILED' or result.get('stop_requested') or result.get('native_result')
+            or result.get('actual_model') or result.get('answer') or result.get('known_tools_exited') is not True
+            or (result.get('task_id'), result.get('attempt_id'), result.get('session_id'),
+                result.get('partner_id'), result.get('specification_sha256')) !=
+               (task['id'], attempt['id'], attempt.get('session_id'), 'kimi', task['spec_hash'])
+            or (result.get('owned_job') or {}).get('active_processes') != 0
+            or not db.execute("SELECT 1 FROM sqlite_master WHERE name='core_partner_objects'").fetchone()):
+        return None
+    row = db.execute("SELECT data FROM core_partner_objects WHERE kind='run' AND id=?", (rid,)).fetchone()
+    if not row:
+        return None
+    run = json.loads(row[0])
+    try:
+        _validate_run(run, task, attempt, task['spec']['partner_connection'], rid)
+    except (KeyError, ValueError, TypeError):
+        return None
+    if not attempt.get('session_id') or attempt['session_id'] != run.get('session_id'):
+        return None
+    return _verified_subscription_rejection(db, run, task, attempt)
+
+
+def normalize(run, task, attempt, *, stop_requested=False, db=None):
     binding = task['spec']['partner_connection']
     _validate_run(run, task, attempt, binding)
     state = run.get('state')
@@ -217,6 +278,10 @@ def normalize(run, task, attempt, *, stop_requested=False):
     if not isinstance(answer, str):
         answer = ''
     remote=run.get('remote_state','NOT_SENT' if state=='FAILED_NO_SEND' else 'UNKNOWN')
+    rejection = (_verified_subscription_rejection(db, run, task, attempt)
+                 if db is not None and not stopped and normalized == 'FAILED' else None)
+    if rejection:
+        remote = 'failed'
     if normalized=='COMPLETED':remote='completed'
     return {'state': normalized, 'answer': answer, 'task_id': task['id'], 'attempt_id': attempt['id'],
             'owner': attempt['owner'], 'execution': 'partner_native', 'protocol': 'GO_OWNED_OFFICIAL_PARTNER',
@@ -226,6 +291,7 @@ def normalize(run, task, attempt, *, stop_requested=False):
             'remote_model_state': remote, 'native_remote_state':run.get('remote_state'),
             'connection_snapshot': deepcopy(run.get('connection_snapshot')),
             'native_result': deepcopy(result), 'actual_model': run.get('reported_model'),
+            **({'subscription_rejection':rejection} if rejection else {}),
             'requested_model': binding.get('model'), 'selected_model': run.get('resolved_model'),
             'errors': [{'message': run['error']}] if run.get('error') else [],
             'usage_source': 'CORE_PARTNER_REQUEST_RECEIPTS', 'usage_mirrored': False,
@@ -246,7 +312,7 @@ def inspect(service,task,attempt,db,active):
         return report
     run=matches[0]
     try:
-        result=normalize(run,task,attempt,stop_requested=bool(attempt.get('stop_requested')))
+        result=normalize(run,task,attempt,stop_requested=bool(attempt.get('stop_requested')),db=db)
         known_id=(attempt.get('result') or {}).get('partner_run_id')
         if known_id and run['id']!=known_id:
             raise ValueError('保存的伙伴运行身份已变化。')
@@ -362,7 +428,8 @@ def run(service, task, attempt, stop, resume=None, note='', *, rpc=None, poll_in
                 current = _validate_run(response['run'], task, attempt, binding, run_id)
             state = current.get('state')
             if state in {'COMPLETED', 'FAILED', 'FAILED_NO_SEND', 'CANCELLED', 'STOPPED_RUNTIME'} | UNKNOWN:
-                return normalize(current, task, attempt, stop_requested=bool(stop_wanted))
+                with service.store.read() as db:
+                    return normalize(current, task, attempt, stop_requested=bool(stop_wanted), db=db)
             # Event.wait returns immediately after stop; use time.sleep then
             # continue polling the same owner until its exit/unknown receipt.
             time.sleep(poll_interval)

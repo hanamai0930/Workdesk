@@ -154,6 +154,11 @@ class WorkLeader:
             result['budget_accounting']['rule']='Complete the declared units. Dispatch count and dispatch deadline are unbounded; pause for user input or uncertain execution.'
         if plan.get('pdca'):
             result['pdca_rounds'] = plan['pdca']['rounds']
+            from .cooperation_stage_member import assignments
+            changes=assignments(db,plan)
+            if changes:
+                result['confirmed_stage_members']={key:{field:change['member'][field] for field in
+                    ('provider','model','effort','reference')} for key,change in changes.items()}
         elif revisions_enabled(organization(self.s, db, plan)):
             result.update(self.s.leader_revisions.context(db, plan, rows))
             result['schemas'].update(self.s.leader_revisions.schemas())

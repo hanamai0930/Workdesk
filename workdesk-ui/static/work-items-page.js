@@ -1022,6 +1022,42 @@
     'wi-cooperation-resume':'resume','wi-cooperation-confirm':'confirm','wi-cooperation-discussion-restore':'discussion-restore',
     'wi-cooperation-followup':'followup','wi-cooperation-followup-confirm':'followup-confirm'
   };
+  function subscriptionRetryChoices(rejection){
+    const choices=[];
+    if(rejection.original_available){
+      const original=rejection.original;
+      const connection=rejection.connections.find(row=>row.id===original.connection_id&&String(row.revision)===original.connection_revision);
+      choices.push({key:'original',label:'原设置 · '+original.model+' · '+(connection?.choice_label||original.provider)});
+    }
+    for(const connection of rejection.connections){
+      const entries=[...(connection.turn_models||[])];
+      if(connection.model&&!entries.some(entry=>entry.id===connection.model))entries.push({id:connection.model});
+      for(const entry of entries){
+        const ref={provider:connection.provider,model:entry.id,effort:(entry.id===connection.model?connection.effort:entry.default_effort)||'default',
+          tier:'standard',connection_id:connection.id,connection_revision:String(connection.revision)};
+        if(!ref.model||rejection.original_available&&Object.keys(ref).every(key=>ref[key]===rejection.original[key]))continue;
+        choices.push({key:JSON.stringify(ref),replacement:ref,label:(entry.name||entry.id)+' · '+(connection.choice_label||connection.id)});
+      }
+    }
+    return choices;
+  }
+  function paintSubscriptionRetry(form,recovery){
+    const host=form.querySelector('[data-subscription-retry]');
+    const rejection=recovery?.subscription_rejection;
+    host.hidden=!rejection;
+    if(!rejection){host.replaceChildren();delete host.dataset.signature;delete host.dataset.recovery;return;}
+    const choices=subscriptionRetryChoices(rejection);
+    const signature=JSON.stringify([recovery.id,choices]);
+    if(host.dataset.signature===signature)return;
+    const selected=host.dataset.recovery===recovery.id?host.querySelector('select')?.value:!host.dataset.recovery&&rejection.original_available?'original':'';
+    host.innerHTML='<label for="wi-retry-model">本阶段重试使用的型号</label><select id="wi-retry-model" name="retry_model" required></select>'+
+      '<small class="wi-chat-intervention-help">当前订阅无法使用原型号。升级后可按原设置重试，也可选择其他已连接的型号。</small>';
+    const select=host.querySelector('select');
+    select.add(new Option(choices.length?'请选择型号与连接':'暂无可用型号',''));
+    for(const choice of choices)select.add(new Option(choice.label,choice.key));
+    select.value=choices.some(choice=>choice.key===selected)?selected:'';
+    host.dataset.signature=signature;host.dataset.recovery=recovery.id;
+  }
   function updateCooperationActions(view,form){
     const data=view.data,draft=cooperationDraft(view),kind=cooperationFormKinds[form.id];
     const disabled=view.submitting;
@@ -1030,7 +1066,11 @@
       form.querySelector('[value=adjust]').disabled=disabled||!draft.note.trim();
       form.querySelector('[value=interrupt]').disabled=disabled;
     }
-    if(kind==='resume')form.querySelector('[value=resume]').disabled=disabled||!data.recovery?.can_resume;
+    if(kind==='resume'){
+      const rejection=data.recovery?.subscription_rejection,button=form.querySelector('[value=resume]');
+      button.disabled=disabled||!data.recovery?.can_resume||Boolean(rejection&&!form.elements.retry_model?.value);
+      button.textContent=rejection?'重试第 '+rejection.round+' 轮 '+(cooperationStageNames[rejection.stage]||rejection.stage):'从中断处继续';
+    }
     const preview=form.querySelector('[value=preview]');
     if(preview){
       const available=kind==='followup'?data.can_follow_up:data.can_adjust_budget;
@@ -1054,6 +1094,7 @@
         const title=followup?'继续这项合作':paused?'续跑说明':'运行调整说明';
         const placeholder=followup?'告诉我下一轮想补充、修改或核对什么…':paused?'可补充需要重做或核对的事项…':'可说明下一步如何调整…';
         composer.innerHTML=`<form id="wi-cooperation-${kind}" class="wi-chat-intervention" aria-label="${title}">
+          ${paused?'<div data-subscription-retry hidden></div>':''}
           <textarea id="wi-cooperation-note" aria-label="${title}" name="note" rows="2" maxlength="4000" aria-describedby="wi-cooperation-action-help"
             placeholder="${placeholder}">${h(draft.note)}</textarea>
           <span data-cooperation-recovery-target class="wi-chat-intervention-help" hidden></span>
@@ -1077,6 +1118,7 @@
     }
     const form=composer.querySelector('form');
     if(!form)return;
+    if(kind==='resume')paintSubscriptionRetry(form,data.recovery);
     updateCooperationActions(view,form);
     if(kind==='message')return;
     const target=form.querySelector('[data-cooperation-recovery-target]');
@@ -1086,7 +1128,7 @@
     form.querySelector('#wi-cooperation-action-help').textContent=kind==='followup'
       ?''
       :kind==='intervene'?'补充要求将在下一步生效。'
-      :(recovery?.message!==data.problem?recovery?.message:'')||'';
+      :recovery?.subscription_rejection?'':(recovery?.message!==data.problem?recovery?.message:'')||'';
     const error=form.querySelector('[data-cooperation-action-error]');
     if(error.textContent!==view.actionError)error.textContent=view.actionError||'';
     error.hidden=!view.actionError;
@@ -1270,7 +1312,7 @@
     const problem=page.querySelector('[data-cooperation-problem]');
     const reason=data?.problem==='主持人决策协议不符。'
       ?'系统没能读懂主持人的下一步安排。'+(data.recovery?.can_resume?'可以在下方从中断处继续。':'可在任务详情查看上一次记录。')
-      :data?.problem;
+      :data?.recovery?.subscription_rejection?.source||data?.problem;
     const error=view.error||(data?.capability_wait?'':reason)||'';
     if(problem.textContent!==error)problem.textContent=error;
     problem.hidden=!error;
@@ -1285,7 +1327,7 @@
     window.WorkdeskCooperationToolbar.update(page.querySelector('[data-cooperation-toolbar]'));
     renderCooperationSummary(view,page.querySelector('[data-cooperation-summary-host]'));
     const taskFacts=page.querySelector('[data-cooperation-task-facts]');
-    const facts=JSON.stringify([data.mode,data.rounds,data.authorization,data.brief,data.problem]);
+    const facts=JSON.stringify([data.mode,data.rounds,data.authorization,data.brief,reason]);
     if(facts!==view.taskFacts){
       view.taskFacts=facts;
       const auth=data.authorization;
@@ -1294,7 +1336,7 @@
         ${auth?.deadline?' · 截止 '+h(S.when(auth.deadline)):''}</p>
         ${Object.entries(cooperationBriefFields).filter(([key])=>data.brief?.[key]).map(([key,label])=>
           `<details><summary>${label}</summary><p>${h(data.brief[key])}</p></details>`).join('')}
-        ${data.problem?`<p>${h(data.problem)}</p>`:''}`;
+        ${reason?`<p>${h(reason)}</p>`:''}`;
     }
     const viewport=page.querySelector('.wi-chat-scroll');
     const nearEnd=view.reading.follow;
@@ -1557,6 +1599,8 @@
     if(kind==='message'){
       draft.text=input.value;
       updateCooperationActions(view,form);
+    }else if(kind==='resume'&&input.name==='retry_model'){
+      updateCooperationActions(view,form);
     }else if((kind==='intervene'||kind==='resume'||kind==='followup')&&input.name==='note'){
       draft.note=input.value;
       updateCooperationActions(view,form);
@@ -1608,6 +1652,12 @@
     }else if(kind==='resume'){
       if(data.state!=='PAUSED'||!data.recovery?.can_resume)return;
       command='work-item.cooperation-resume';payload={...scope,recovery_id:data.recovery.id,note};
+      const rejection=data.recovery.subscription_rejection;
+      if(rejection){
+        const choice=subscriptionRetryChoices(rejection).find(row=>row.key===values.get('retry_model'));
+        if(!choice)return;
+        if(choice.replacement)payload.replacement=choice.replacement;
+      }
     }else{
       if(data.state!=='RUNNING'||!['adjust','interrupt'].includes(action)||(action==='adjust'&&!note))return;
       command='work-item.cooperation-intervene';payload={...scope,action,note};

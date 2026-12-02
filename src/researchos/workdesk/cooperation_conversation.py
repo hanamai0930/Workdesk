@@ -435,7 +435,8 @@ class CooperationConversation:
 
     def resume(self, db, p):
         from .cooperation_recovery import preview
-        row,item,flow,plan = self.control_context(db,p,('recovery_id','note'))
+        fields=('recovery_id','note','replacement') if 'replacement' in p else ('recovery_id','note')
+        row,item,flow,plan = self.control_context(db,p,fields)
         successor = preparing_successor(row,plan)
         if flow and not successor:
             candidate, detail = preview(self.s,db,item,flow,plan)
@@ -445,6 +446,14 @@ class CooperationConversation:
             candidate, detail = None,None
         if not candidate or not candidate['can_resume'] or candidate['id']!=p['recovery_id']:
             raise ValueError((candidate or {}).get('message') or '中断位置已变化，请刷新后核对。')
+        rejection=candidate.get('subscription_rejection')
+        if 'replacement' in p:
+            if not rejection:
+                raise ValueError('仅已核实订阅拒绝的原阶段可以重新指定成员。')
+            from .cooperation_stage_member import confirm
+            confirm(self.s,db,item,plan,detail[1],candidate['id'],p['replacement'])
+        elif rejection and not rejection['original_available']:
+            raise ValueError('原连接身份已变化，请明确选择当前连接、型号和思考强度。')
         self.save_note(row,p['note'],'续跑说明')
         row.pop('paused_preparation',None)
         self.save(db,row)
@@ -659,6 +668,8 @@ class CooperationConversation:
                     if flow and not preparing:
                         from .cooperation_recovery import preview
                         recovery,_ = preview(self.s,db,item,flow,plan)
+                        if recovery and recovery.get('subscription_rejection'):
+                            problem = recovery['subscription_rejection']['source']
                     elif not plan or preparing:
                         recovery,_ = self.preparation_recovery(db,row,item)
                 runs = self.s.work_units.rows(db,identity)
@@ -696,7 +707,7 @@ class CooperationConversation:
                                 continue
                         stages[position] = {'id':run['id'],'round':number,'stage':stage[1],
                                             **({'round_goal':unit['round_goal']} if unit.get('round_goal') else {}),
-                            'text':answer[:4000],'member':(unit.get('member') or {}).get('name'),'provider':task['spec']['provider'],'model':task['spec']['model'],'task_id':task['id']}
+                            'text':answer[:4000],'member':(run['input'].get('stage_member') or unit['member']).get('name'),'provider':task['spec']['provider'],'model':task['spec']['model'],'task_id':task['id']}
             from .cooperation_discussion_receipt import preview as discussion_receipt
             restore,_=discussion_receipt(self.s,db,row,item)
             if restore:

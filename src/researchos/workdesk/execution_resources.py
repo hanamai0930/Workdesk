@@ -199,6 +199,8 @@ class ExecutionResources:
             if plan:
                 from .work_readiness_observations import selections
                 selected.update(member['reference']['member_id'] for _, member in selections(plan))
+                from .cooperation_stage_member import assignments
+                selected.update(r['member']['reference']['member_id'] for r in assignments(db,plan).values())
             else:
                 for preparation in (self.s.fixed_preparation, self.s.leader_preparation, self.s.host_preparation):
                     records = preparation.records(db, item_id)

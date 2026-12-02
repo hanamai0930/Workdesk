@@ -40,7 +40,11 @@ def target(service, db, item, plan, runs):
     frozen = service.work_units.input_for(db,item,plan,unit,runs)
     if frozen['dependencies']!=last['input']['dependencies']:
         raise ValueError('前置结果版本已经变化，请在任务详情核对。')
-    return {'unit':{'key':unit['key'],'revision':digest(unit)},'retry_of':last['id'],
+    from .partner_task import subscription_rejection
+    attempt,task,_,_=service.work_units.recorded_attempt(db,last)
+    rejection=subscription_rejection(db,task,attempt)
+    return {**({'subscription_rejection':rejection} if rejection else {}),
+            'unit':{'key':unit['key'],'revision':digest(unit)},'retry_of':last['id'],
             'task_id':last['task_id'],'title':unit['title'],'result_version':e['version'],
             'checkpoint_state':e['state'],'missing_outputs':missing or files.get('missing_outputs',[])}
 
@@ -53,20 +57,22 @@ def preview(service, db, item, flow, plan):
     auth = service.work_units.authorization(db,driver)
     if not driver or driver['state'] not in ('RESERVED','PAUSED') or not auth:
         return {**result,'message':'请先在任务详情核对合作责任和派发授权。'},None
-    if driver['state']=='PAUSED' and not service.work_drivers.view(db,item)['can_resume']:
-        return {**result,'message':'请先在任务详情核对已暂停的合作责任与关联执行。'},None
     runs = service.work_units.rows(db,item['id'])
     blocked = service.work_flows.dispatch_block(auth,runs)
     if blocked:
         return {**result,'message':blocked},None
     try:
         retry = target(service,db,item,plan,runs)
+        rejection=(retry or {}).get('subscription_rejection')
+        if driver['state']=='PAUSED' and not rejection and not service.work_drivers.view(db,item)['can_resume']:
+            return {**result,'message':'请先在任务详情核对已暂停的合作责任与关联执行。'},None
         candidate = {**flow, 'state':'RUNNING','generation':'cooperation-preview:'+flow['generation'],
             'driver_generation':driver['generation'],'driver_revision':driver['revision'],
             'item_revision':item['revision'],'plan':{k:plan[k] for k in ('id','version')},
             'authorization':service.work_units.auth_ref(auth),'chat_recovery':retry}
         state, reason, _ = service.work_flows.decision(
-            db,item,candidate,driver_override={**driver,'state':'RESERVED','instance':service.instance})
+            db,item,candidate,driver_override={**driver,'state':'RESERVED','instance':service.instance},
+            preview_stage=retry['unit']['key'] if rejection else None)
         if state not in READY_TO_START:
             return {**result,'message':reason},None
     except (OSError,ValueError) as exc:
@@ -75,6 +81,13 @@ def preview(service, db, item, flow, plan):
     scope = {**service.work_flows.scope(db,item,driver,plan),'flow':service.work_flows.reference(flow),
              'authorization':candidate['authorization'],'frontier':front,'action':'start'}
     identity = digest({'scope':scope,'retry':retry})
+    if rejection:
+        from .cooperation_stage_member import details
+        info=details(service,db,plan,retry)
+        identity=digest({'scope':scope,'retry':retry,'selection_version':info['selection_version'],
+                         'original_available':info['original_available']})
+        return {**result,'id':identity,'can_resume':bool(info['original_available'] or info['connections']),
+                'title':retry['title'],'task_id':retry['task_id'],'message':info['source'],'subscription_rejection':info},(scope,retry)
     return {**result,'id':identity,'can_resume':True,
             'title':retry['title'] if retry else '接着当前进度继续',
             'message':'将从这个阶段重新执行，已核对的前置成果会沿用。' if retry else '按已有进度继续派发。',

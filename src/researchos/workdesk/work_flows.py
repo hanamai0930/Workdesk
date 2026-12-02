@@ -124,7 +124,7 @@ class WorkFlows:
             return '合作累计尝试次数已到授权上限'
         return None
 
-    def decision(self, db, item, row, *, driver_override=None):
+    def decision(self, db, item, row, *, driver_override=None,preview_stage=None):
         if hasattr(self.s, 'planning'):
             blocked = self.s.planning.cooperative.flow_block(db, row)
             if blocked:
@@ -140,7 +140,7 @@ class WorkFlows:
                 row['plan'] != {k: plan[k] for k in ('id', 'version')} or
                 row['authorization'] != self.s.work_units.auth_ref(auth)):
             return 'BLOCKED', '任务、责任、方案或授权版本已变化', None
-        _, issues = self.s.work_drivers.readiness(db, item, driver)
+        _, issues = self.s.work_drivers.readiness(db, item, driver,preview_stage=preview_stage)
         runs = self.s.work_units.rows(db, item['id'])
         current = [r for r in runs if r['plan_id'] == plan['id']]
         waiting = set()
@@ -173,6 +173,13 @@ class WorkFlows:
                 return 'BLOCKED','续跑所依据的回合或产物已变化，请重新核对。',None
             return 'RECOVERY_READY','从确认的中断阶段续跑', {
                 'unit':recovery['unit'],'retry_of':recovery['retry_of'],'recovery':digest(recovery)}
+        if plan.get('pdca'):
+            last=next((r for r in reversed(current) if r['unit_key'].startswith('pdca_')),None)
+            if last:
+                from .partner_task import subscription_rejection
+                attempt=self.s.store.attempt(last['attempt_id'],db)
+                if attempt['state']=='FAILED' and subscription_rejection(db,self.s.store.task(last['task_id'],db),attempt):
+                    return 'BLOCKED','当前订阅拒绝本阶段型号，请在原合作任务中确认重试或替代连接。',None
         if organization(self.s, db, plan):
             return strategy(self.s, plan).decision(db, item, row, plan, auth, runs)
         unfinished = []

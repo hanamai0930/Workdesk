@@ -325,8 +325,11 @@ class WorkUnits:
                 raise ValueError('本单元已派发；只有已核对失败或停止的单元可明确重试，未知不重发。')
         elif p.get('retry_of') is not None:
             raise ValueError('本单元没有该次重试来源。')
-        selected = self.s.resources.selection(db, unit['member']['reference']['member_id'])
-        if selected['reference'] != unit['member']['reference']:
+        from .cooperation_stage_member import assignments
+        change=assignments(db,plan).get(unit['key'])
+        member=change['member'] if change else unit['member']
+        selected = self.s.resources.selection(db, member['reference']['member_id'])
+        if selected['reference'] != member['reference']:
             raise ValueError('成员、连接或额度来源已变化。')
         if plan.get('coordinator_file_handoff_root') and unit['role'] == 'coordinate':
             from .work_coordinator_handoff_runtime import enabled as runtime_enabled
@@ -356,6 +359,10 @@ class WorkUnits:
         frozen = self.input_for(db, item, plan, unit, rows)
         if plan.get('pdca'):
             self.s.cooperation_conversation.add_runtime_input(db,item['id'],frozen)
+        if change:
+            frozen['stage_member']=member
+            frozen['stage_member_confirmation']=change['command_id']
+            frozen['unit']={**frozen['unit'],'member':member}
         if recovery:
             frozen['resume_from'] = recovery
         if p.get('leader_round') is not None:
@@ -545,7 +552,7 @@ class WorkUnits:
                 effective['scene_preset'] = None
         if leader_org or plan['mode'] == 'fixed' and ('access' in plan or 'member_access' in plan):
             from .teamwork import fixed_access, frozen_access
-            effective['access'] = fixed_access(frozen_access(leader_org or plan, unit['member']), (unit['member'],))
+            effective['access'] = fixed_access(frozen_access(leader_org or plan, unit['member']), (member,))
         effective, selection = self.s.resources.before(db, 'independent.send', effective)
         if coordinator_root:
             root_reader.recheck(db, plan, frozen)

@@ -86,7 +86,11 @@ class NativeRpc:
                 raise result
             if "error" in result:
                 error = result["error"]
-                raise NativeRejected(error.get("message", str(error)) if isinstance(error, dict) else str(error))
+                refusal = NativeRejected(error.get("message", str(error)) if isinstance(error, dict) else str(error))
+                refusal.rpc_method = method
+                if isinstance(error, dict) and type(error.get('code')) is int:
+                    refusal.rpc_code = error['code']
+                raise refusal
             return result.get("result", {})
         finally:
             with self.lock:
@@ -319,6 +323,7 @@ class PartnerWorker:
                     self._auth_status("UNKNOWN", "OFFICIAL_AUTH_OPERATION_NOT_CONFIRMED")
                 self.emit(type="error", error=str(exc), error_class=type(exc).__name__,
                           receipt_unknown=isinstance(exc, ReceiptUnknown), no_resend=True,
+                          **{key: getattr(exc, key) for key in ('rpc_method', 'rpc_code') if hasattr(exc, key)},
                           **({"model_preflight_rejected": True} if isinstance(exc, (NativeModelUnavailable,ModelSelectionRejected)) else {}))
             self.done.set()
 

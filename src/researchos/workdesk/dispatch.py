@@ -37,7 +37,14 @@ class Dispatch:
             task=self.s.store.task(r[0],db)
             last=db.execute('SELECT * FROM attempts WHERE task_id=? ORDER BY started DESC LIMIT 1',(r[0],)).fetchone()
             observed=self.s.store.attempt_row(last) if last else None
-            if task['state'] in ACTIVE|UNKNOWN or observed and blockers(self.s,db,task,observed):
+            reasons=[]
+            if observed:
+                if unit_run:
+                    from .cooperation_stage_member import stage_blockers
+                    reasons=stage_blockers(self.s,db,item['id'],task,observed)
+                else:
+                    reasons=blockers(self.s,db,task,observed)
+            if task['state'] in ACTIVE|UNKNOWN or reasons:
                 raise ValueError('关联执行仍活动、状态未知、原生控制在途或退出证据不足，请先在运行与控制中核对。')
         # Native controls may outlive a turn; their queued replies also block a handoff.
         for r in db.execute("SELECT record_id FROM work_item_records WHERE item_id=? AND kind='task'",(item['id'],)):
