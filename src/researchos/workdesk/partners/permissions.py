@@ -102,9 +102,12 @@ def validate_codex_receipt(receipt, permission):
         if (receipt.get('approvalPolicy') != 'never' or not isinstance(sandbox, dict)
                 or sandbox.get('type') != 'readOnly' or sandbox.get('networkAccess') is not False):
             raise ValueError('官方工作端未确认只读文件权限与禁止提权，未启动并行任务。')
+    if expected.get('sandbox') == 'workspace-write' and (
+            not isinstance(sandbox, dict) or sandbox.get('type') != 'workspaceWrite'
+            or (receipt.get('activePermissionProfile') or {}).get('id') != ':workspace'
+            or any(receipt.get(key) != expected[key] for key in ('approvalPolicy', 'approvalsReviewer'))):
+        raise ValueError('Codex 未确认所选工作区写入权限和审批方式。请核对原生沙箱设置；未发送模型请求。')
     if isinstance(sandbox, dict):
         native = {'workspace-write':'workspaceWrite','danger-full-access':'dangerFullAccess','read-only':'readOnly'}[expected['sandbox']]
-        if native == 'workspaceWrite' and sandbox.get('type') == 'readOnly':
-            raise ValueError('所选权限需要工作区写入，Codex 此次只确认了只读权限。请核对原生沙箱设置；未发送模型请求。')
         if sandbox.get('type') != native:
             raise ValueError('Codex 官方生效文件权限与本次选择不符；未发送模型请求。')

@@ -582,6 +582,11 @@ class PartnerWorker:
                 raise NativeRejected('并行读取任务需要新会话且不装载外部工具。')
             params['config'] = {'features.apps':False,'features.plugins':False,'features.hooks':False,'web_search':'disabled'}
         params.update(permission["native"]["thread"])
+        if params.get('sandbox') == 'workspace-write':
+            # The pinned app-server can downgrade the legacy sandbox argument on Windows.
+            # Its named workspace profile carries the same grant without changing the saved choice.
+            params.pop('sandbox')
+            params['permissions'] = ':workspace'
         if self.config.get("resume"):
             params["threadId"] = self.session_id
         elif model:
