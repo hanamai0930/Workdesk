@@ -39,9 +39,8 @@ class Dispatch:
             observed=self.s.store.attempt_row(last) if last else None
             reasons=[]
             if observed:
-                # Preparation and stage dispatch must agree about the same
-                # verified, locally exited subscription rejection. This helper
-                # only relaxes REMOTE_UNKNOWN for an exact cooperative stage.
+                # Both entry points require exact evidence for a locally exited
+                # rejection before any model work or tool use could begin.
                 from .cooperation_stage_member import stage_blockers
                 reasons=stage_blockers(self.s,db,item['id'],task,observed)
             if task['state'] in ACTIVE|UNKNOWN or reasons:

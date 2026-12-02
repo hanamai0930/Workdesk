@@ -30,7 +30,8 @@ for raw in sys.stdin:
  m=json.loads(raw); method=m.get('method')
  if method=='initialize':result={'authMethods':[{'id':'official-oauth','name':'Official account'}]}
  elif method=='authenticate':result={}
- elif method=='thread/start':result={'thread':{'id':'native-thread'}}
+ elif method=='thread/start':result={'thread':{'id':'native-thread'},'approvalPolicy':'on-request',
+        'approvalsReviewer':'user','sandbox':{'type':'workspaceWrite'},'activePermissionProfile':{'id':':workspace'}}
  elif method=='turn/start':
   send({'method':'item/agentMessage/delta','params':{'threadId':'native-thread','delta':'native-result'}})
   send({'id':m['id'],'result':{'turn':{'id':'native-turn'}}})
@@ -144,7 +145,9 @@ class Transports(unittest.TestCase):
                 'mcpServers':[{'type':'http','name':'fixture_server','url':'https://example.com/mcp','headers':[]}]})
             self.assertEqual(next(e for e in events if e.get('kind')=='native_scene_mcp_configured')['connection_state'],'NOT_ATTESTED')
 
-            codex=worker('codex');codex.rpc.request.side_effect=[{}, {'thread':{'id':'wrong-session'}}]
+            codex=worker('codex');codex.rpc.request.side_effect=[{}, {'thread':{'id':'wrong-session'},
+                'approvalPolicy':'on-request','approvalsReviewer':'user','sandbox':{'type':'workspaceWrite'},
+                'activePermissionProfile':{'id':':workspace'}}]
             with self.assertRaisesRegex(NativeRejected,'不同'):
                 codex._codex()
             self.assertEqual([c.args[0] for c in codex.rpc.request.call_args_list], ['initialize','thread/resume'])

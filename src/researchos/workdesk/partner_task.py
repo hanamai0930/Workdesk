@@ -225,9 +225,9 @@ def _verified_subscription_rejection(db, run, task, attempt):
             'message': f'Kimi 官方工作端已拒绝使用 {model}，当前订阅未包含此型号。'}
 
 
-def subscription_rejection(db, task, attempt):
-    """Recheck a saved failure from its exact original run without changing it."""
-    if (task['spec'].get('provider') != 'kimi' or not selected(task) or not attempt
+def _exited_failed_run(db, task, attempt):
+    provider = task['spec'].get('provider')
+    if (not selected(task) or not attempt
             or attempt.get('state') != 'FAILED' or attempt.get('stop_requested')
             or attempt.get('task_id') != task['id']):
         return None
@@ -237,7 +237,7 @@ def subscription_rejection(db, task, attempt):
             or result.get('actual_model') or result.get('answer') or result.get('known_tools_exited') is not True
             or (result.get('task_id'), result.get('attempt_id'), result.get('session_id'),
                 result.get('partner_id'), result.get('specification_sha256')) !=
-               (task['id'], attempt['id'], attempt.get('session_id'), 'kimi', task['spec_hash'])
+               (task['id'], attempt['id'], attempt.get('session_id'), provider, task['spec_hash'])
             or (result.get('owned_job') or {}).get('active_processes') != 0
             or not db.execute("SELECT 1 FROM sqlite_master WHERE name='core_partner_objects'").fetchone()):
         return None
@@ -251,7 +251,58 @@ def subscription_rejection(db, task, attempt):
         return None
     if not attempt.get('session_id') or attempt['session_id'] != run.get('session_id'):
         return None
+    return run
+
+
+def subscription_rejection(db, task, attempt):
+    """Recheck a saved failure from its exact original run without changing it."""
+    run = _exited_failed_run(db, task, attempt) if task['spec'].get('provider') == 'kimi' else None
+    if not run:
+        return None
     return _verified_subscription_rejection(db, run, task, attempt)
+
+
+def codex_workspace_preflight_failed(db, task, attempt):
+    """Require the exact pre-turn rejection and an initialization-only transcript."""
+    from .partners.permissions import CODEX_WORKSPACE_REJECTION
+    legacy_error = '所选权限需要工作区写入，Codex 此次只确认了只读权限。请核对原生沙箱设置；未发送模型请求。'
+    if task['spec'].get('provider') != 'codex':
+        return False
+    run = _exited_failed_run(db, task, attempt)
+    if (not run or run.get('mode') != 'run' or run.get('state') != 'FAILED'
+            or run.get('error') not in (legacy_error, CODEX_WORKSPACE_REJECTION)
+            or (run.get('resolved_permission') or {}).get('value') not in ('workspace', 'auto')
+            or any(run.get(k) for k in ('stop_requested', 'result', 'reported_model', 'usage', 'turn_id', 'remote_state'))
+            or attempt.get('turn_id')):
+        return False
+    linked = db.execute("""SELECT id,kind FROM core_partner_objects
+        WHERE (kind='run' AND json_extract(data,'$.parent_attempt_id')=?)
+           OR (kind='task_document_request' AND json_extract(data,'$.attempt_id')=?)""",
+        (attempt['id'], attempt['id'])).fetchall()
+    if [tuple(row) for row in linked] != [(run['id'], 'run')] or db.execute("""SELECT 1 FROM requests WHERE attempt_id=?
+            UNION ALL SELECT 1 FROM native_requests WHERE attempt_id=?
+            UNION ALL SELECT 1 FROM approvals WHERE attempt_id=? LIMIT 1""", (attempt['id'],) * 3).fetchone():
+        return False
+    if (db.execute("SELECT 1 FROM sqlite_master WHERE name='core_tool_jobs'").fetchone()
+            and db.execute("SELECT 1 FROM core_tool_jobs WHERE json_extract(data,'$.attempt_id')=? LIMIT 1",
+                           (attempt['id'],)).fetchone()):
+        return False
+    found = False
+    for raw, in db.execute('SELECT data FROM core_partner_events WHERE run_id=? ORDER BY seq', (run['id'],)):
+        event = json.loads(raw)
+        if (event.get('run_id'), event.get('session_id'), event.get('partner_id')) != (run['id'], run['session_id'], 'codex'):
+            return False
+        if event.get('type') == 'error':
+            if (found or event.get('receipt_unknown') is not False or event.get('error_class') != 'ValueError'
+                    or event.get('error') != run['error']):
+                return False
+            found = True
+        elif event.get('type') == 'ready' or event.get('kind') in ('native_process_started', 'native_permission_configured', 'native_diagnostic'):
+            continue
+        elif event.get('kind') != 'native_event' or (event.get('native') or {}).get('method') not in (
+                'remoteControl/status/changed', 'account/updated', 'thread/started', 'mcpServer/startupStatus/updated'):
+            return False
+    return found
 
 
 def normalize(run, task, attempt, *, stop_requested=False, db=None):

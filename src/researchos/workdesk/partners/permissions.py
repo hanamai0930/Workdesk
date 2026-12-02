@@ -5,6 +5,9 @@ import json
 from pathlib import Path
 
 
+CODEX_WORKSPACE_REJECTION = 'Codex 未确认所选工作区写入权限和审批方式。请核对原生沙箱设置；未发送模型请求。'
+
+
 def _catalog():
     raw = Path(__file__).with_name('permissions.json').read_bytes()
     value = json.loads(raw)
@@ -106,7 +109,7 @@ def validate_codex_receipt(receipt, permission):
             not isinstance(sandbox, dict) or sandbox.get('type') != 'workspaceWrite'
             or (receipt.get('activePermissionProfile') or {}).get('id') != ':workspace'
             or any(receipt.get(key) != expected[key] for key in ('approvalPolicy', 'approvalsReviewer'))):
-        raise ValueError('Codex 未确认所选工作区写入权限和审批方式。请核对原生沙箱设置；未发送模型请求。')
+        raise ValueError(CODEX_WORKSPACE_REJECTION)
     if isinstance(sandbox, dict):
         native = {'workspace-write':'workspaceWrite','danger-full-access':'dangerFullAccess','read-only':'readOnly'}[expected['sandbox']]
         if sandbox.get('type') != native:

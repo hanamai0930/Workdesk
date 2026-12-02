@@ -11,11 +11,13 @@ KIND='cooperation_stage_member'
 
 def stage_blockers(service,db,item_id,task,attempt):
     from .execution_constraints import blockers
-    from .partner_task import subscription_rejection
+    from .partner_task import codex_workspace_preflight_failed, subscription_rejection
     reasons=blockers(service,db,task,attempt)
     cooperative=task['spec'].get('cooperative') or {}
+    pdca = str(cooperative.get('unit_key','')).startswith('pdca_')
     if ('REMOTE_UNKNOWN' in reasons and cooperative.get('item_id')==item_id and
-            str(cooperative.get('unit_key','')).startswith('pdca_') and subscription_rejection(db,task,attempt)):
+            ((pdca and subscription_rejection(db,task,attempt)) or
+             ((pdca or cooperative.get('discussion')) and codex_workspace_preflight_failed(db,task,attempt)))):
         reasons.remove('REMOTE_UNKNOWN')
     return reasons
 
