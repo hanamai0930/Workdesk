@@ -10,6 +10,7 @@ import math
 
 from . import workspace
 from .store import digest
+from .work_artifacts import json_observation
 from .work_coordinator_handoff_context import WorkCoordinatorHandoffContext
 from .work_coordinator_handoff_records import (
     DELIVERY_KIND, COMPLETION_KIND, PERMISSIONS, WorkCoordinatorHandoffRecords)
@@ -37,14 +38,24 @@ class WorkCoordinatorHandoffLedger:
             text = raw.decode('utf-8')
             if definition['kind'] == 'utf8_contains':
                 return definition['text'] in text
-            if definition['kind'] == 'json_parse':
-                def invalid(value):
-                    raise ValueError('Nonfinite JSON: ' + value)
-                json.loads(text, parse_constant=invalid)
-                return True
         except (UnicodeError, ValueError, RecursionError):
             return False
         raise ValueError('原保存快照含未登记检查。')
+
+    @classmethod
+    def _observations(cls, checks, blobs, recorded):
+        result = []
+        for index, check in enumerate(checks):
+            raw = blobs[check['file']]
+            if check['kind'] == 'json_parse':
+                # Historical captures predate the larger JSON limit. Keep their
+                # exact results replayable alongside newer checks of the same bytes.
+                old = recorded[index] if index < len(recorded) else None
+                expanded = isinstance(old, dict) and 'json_byte_limit' in old
+                result.append(json_observation(raw, check, expanded=expanded))
+            else:
+                result.append({'definition': check, 'passed': cls._checked(raw, check)})
+        return result
 
     def _saved_files(self, db, run):
         # original_files validates actual dispatch input bytes and every saved
@@ -65,10 +76,9 @@ class WorkCoordinatorHandoffLedger:
                     row['created'] < run['created'] or
                     not isinstance(row['command_id'], str) or not row['command_id'].strip()):
                 raise ValueError('原artifact外壳、归属或准确快照不一致。')
-            observations = []
-            for check in unit['checks']:
-                blob = workspace.read_blob(self.s.work_artifacts.folder(row), check['file'])
-                observations.append({'definition': check, 'passed': self._checked(blob['raw'], check)})
+            blobs = {check['file']: workspace.read_blob(self.s.work_artifacts.folder(row), check['file'])['raw']
+                     for check in unit['checks']}
+            observations = self._observations(unit['checks'], blobs, snapshot['observations'])
             status = ('PASS' if all(o['passed'] for o in observations) else 'FAIL') if observations else 'NOT_RECORDED'
             if snapshot['observations'] != observations or snapshot['check_status'] != status:
                 raise ValueError('原保存检查不是准确旧快照字节的实际结果。')

@@ -508,8 +508,7 @@ class HistoricalSources:
             if artifact['created'] < run['created'] or set(saved['manifest']) != set(unit['outputs']):
                 raise ValueError('历史产物时间及原声明集合不符。')
             blobs = self.assets.manifest('results/unit-' + artifact['version'] + '/files/', saved['manifest'])
-            observations = [{'definition': c, 'passed': WorkCoordinatorHandoffLedger._checked(blobs[c['file']], c)}
-                for c in unit['checks']]
+            observations = WorkCoordinatorHandoffLedger._observations(unit['checks'], blobs, saved['observations'])
             status = ('PASS' if all(o['passed'] for o in observations) else 'FAIL') if observations else 'NOT_RECORDED'
             expected = {'run_id': run['id'], 'result_version': raw['version'],
                 'identity': {k: raw[k] for k in ('task_id', 'attempt_id', 'owner', 'session_id', 'turn_id', 'connection_fingerprint')},

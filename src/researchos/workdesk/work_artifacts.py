@@ -12,6 +12,24 @@ from .work_leader import foundation
 from .store import digest
 
 
+def json_observation(raw, definition, *, expanded):
+    observation = {'definition': definition, 'passed': False}
+    limit = workspace.MAX_BINARY if expanded else workspace.MAX_FILE
+    if expanded and len(raw) > workspace.MAX_FILE:
+        observation['json_byte_limit'] = limit
+    if len(raw) > limit:
+        return observation
+
+    def invalid_constant(value):
+        raise ValueError('JSON contains a non-finite constant: ' + value)
+
+    try:
+        json.loads(raw.decode('utf-8'), parse_constant=invalid_constant)
+    except (UnicodeError, ValueError, RecursionError):
+        return observation
+    return {**observation, 'passed': True}
+
+
 def definition(value, *, allow_section_length=False):
     outputs = value.get('outputs', [])
     checks = value.get('checks', [])
@@ -245,6 +263,9 @@ class WorkArtifacts:
                 observations.append({'definition': c, 'passed': False, 'missing': True})
                 continue
             raw = records[c['file']]['raw']; passed = False
+            if c['kind'] == 'json_parse':
+                observations.append(json_observation(raw, c, expanded=True))
+                continue
             measurement = {}
             try:
                 if c['kind'] == 'nonempty':
@@ -261,10 +282,6 @@ class WorkArtifacts:
                     elif c['kind'] == 'utf8_contains':
                         text = raw.decode('utf-8')
                         passed = c['text'] in text
-                    elif c['kind'] == 'json_parse':
-                        def invalid_constant(value):
-                            raise ValueError('JSON contains a non-finite constant: ' + value)
-                        json.loads(raw.decode('utf-8'), parse_constant=invalid_constant); passed = True
             except (UnicodeError, ValueError, RecursionError):
                 pass
             observations.append({'definition': c, 'passed': passed, **measurement})
