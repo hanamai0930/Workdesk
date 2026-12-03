@@ -650,18 +650,35 @@ class DiscussionRooms:
                     if message.get('references'):
                         message['references']=display_references(self.s,db,message['references'],visible_refs)
                 from .discussion_actions import display_messages
+                from .output_images import referenced_images, result_images
                 room['display_messages']=display_messages(room)
-                files=db.execute("""SELECT json_extract(r.data,'$.task_id') AS task_id,
-                        json_extract(r.data,'$.attempt_id') AS attempt_id,
-                        json_extract(r.data,'$.snapshot.manifest') AS manifest
-                    FROM collaboration r JOIN tasks t ON t.id=json_extract(r.data,'$.task_id')
-                    WHERE r.kind='work_result' AND json_extract(t.spec,'$.cooperative.room_id')=?""",(identity,))
-                delivered={(r['task_id'],r['attempt_id']) for r in files if r['manifest'] and json.loads(r['manifest'])}
+                tasks=db.execute("""SELECT id,json_extract(spec,'$.cooperative.source_message_ids') AS sources
+                    FROM tasks WHERE json_extract(spec,'$.cooperative.room_id')=?""",(identity,))
+                source_messages={r['id']:json.loads(r['sources'] or '[]') for r in tasks}
+                references={m['id']:m['references'] for m in room['messages'] if m.get('references')}
+                delivered={}
+                files=db.execute("""SELECT r.data FROM collaboration r JOIN tasks t ON t.id=json_extract(r.data,'$.task_id')
+                    WHERE r.kind='work_result' AND json_extract(t.spec,'$.cooperative.room_id')=?
+                    ORDER BY r.updated,r.id""",(identity,))
+                for raw, in files:
+                    result=json.loads(raw)
+                    manifest=result['snapshot']['manifest']
+                    if manifest:
+                        delivered[(result['task_id'],result['attempt_id'])]=result_images(
+                            result['id'],result['snapshot_hash'],manifest)
                 for message in room['display_messages']:
                     source=message.get('source') or {}
-                    if (message.get('role')=='assistant' and not message.get('kind') and
-                            (source.get('task_id'),source.get('attempt_id')) in delivered):
-                        message.setdefault('links',[]).append({'href':'#work/task/'+source['task_id'],'title':'打开交付文件'})
+                    task_id=source.get('task_id')
+                    if message.get('role')!='assistant' or message.get('kind') or task_id not in source_messages:
+                        continue
+                    key=(task_id,source.get('attempt_id'))
+                    if key in delivered:
+                        message.setdefault('links',[]).append({'href':'#work/task/'+task_id,'title':'打开交付文件'})
+                    images=list(delivered.get(key,[]))
+                    for original in source_messages[task_id]:
+                        images.extend(referenced_images(db,identity,original,references.get(original,[]),message['text']))
+                    if images:
+                        message['output_images']=images[:12]
                 pending=room.get('pending')
                 if pending:
                     task=self.s.store.task(pending['task_id'],db)

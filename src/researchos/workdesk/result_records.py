@@ -125,7 +125,7 @@ def preview_file(folder, name, expected):
                 'image/gif' if raw.startswith((b'GIF87a', b'GIF89a')) else
                 'image/webp' if raw.startswith(b'RIFF') and raw[8:12] == b'WEBP' else None)
         if mime:
-            value.update(kind='image', image='data:' + mime + ';base64,' + value['data'])
+            value.update(kind='image', mime=mime, image='data:' + mime + ';base64,' + value['data'])
         elif b'\0' not in raw and len(raw) <= workspace.MAX_FILE:
             try:
                 value.update(kind='text', content=raw.decode('utf8'))

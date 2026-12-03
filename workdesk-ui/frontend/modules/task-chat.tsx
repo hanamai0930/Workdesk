@@ -4,6 +4,7 @@ import {coreClient as core} from '../core/client';
 import {partnerRunning,partnerStateLabel,type PartnerRun} from '../core/partner-runtime';
 import {Template} from '../components/template';
 import {SafeMarkdown} from '../components/safe-markdown';
+import {isOutputImage,OutputImages,type OutputImage} from '../components/output-images';
 import {QuickWorkspace,useQuickWorkspaceView} from './quick-workspace';
 import {TaskFilePreview,type ResultFile} from './task-file-preview';
 import {independentAppearance} from './independent-work';
@@ -263,6 +264,15 @@ export function TaskChat(p:Props){
       const after=turnModelName(configuration?.provider,configuration?.model);
       const author=partnerName(configuration?.provider||a.result?.partner_id)||(isLatest?p.speaker:'助手');
       const filesByVersion=versions.map(v=>resultFiles(v,n+1,v.job && p.requests.find(r=>r.invocation_id===v.job!.id)));
+      const images=new Map<string,OutputImage>();
+      for(const {snapshot} of versions){
+        if(!snapshot)continue;
+        for(const [file,{sha256}] of Object.entries(snapshot.snapshot.manifest)){
+          if(isOutputImage(file))images.set(JSON.stringify([file,sha256]),{
+            file,sha256,source:'result',id:snapshot.id,snapshot_hash:snapshot.snapshot_hash
+          });
+        }
+      }
       const links=new Map<string,()=>void>(), seen=new Set<string>();
       for(const file of filesByVersion.flat()){
         if(seen.has(file.name))links.delete(file.name);
@@ -274,7 +284,8 @@ export function TaskChat(p:Props){
         {user&&<Message name={nickname} user><Text value={user}/>{continuation?.turn_files?.map(f=><span key={f.file} className="wd-message-file"><FileText size={14}/>{fileName(f.file)}</span>)}</Message>}
         {!!research?.sources?.length&&<div className="wd-talk-sources" aria-label="本轮科研来源">{research.sources.map((s,i)=><button type="button" key={s.citation.source_id+s.citation.locator} onClick={()=>openSource(s)}>S{i+1} · {s.title} · {s.citation.locator}</button>)}</div>}
         {(isLatest || a.result?.partner_run_id) && <TurnActivity key={isLatest ? run.id : a.result!.partner_run_id} runId={isLatest ? run.id : a.result!.partner_run_id!} active={isLatest && active} deferred={!isLatest} onModel={isLatest ? setRecordedModel : undefined}/>}
-        {answer&&<Message name={author}><Answer value={answer} files={links}/></Message>}
+        {(answer||images.size>0)&&<Message name={author}>{answer&&<Answer value={answer} files={links}/>}
+          <OutputImages images={[...images.values()]}/></Message>}
         {p.requests.filter(r=>r.attempt_id===a.id&&r.tool_version==='computer/1'&&r.parameters.action==='desktop.select'&&r.state==='SELECTED'&&r.computer_window)
           .map(r=><p key={r.id}>本轮已选择窗口 · {r.computer_window!.title}（HWND {r.computer_window!.hwnd}）</p>)}
         {computer&&(windowFor(a)||computerHistory.entries.some(e=>e.job.attempt_id===a.id)||task.spec.work_scene==='computer'&&isLatest)&&<ComputerTurn key={a.id+'-'+String(isLatest)} project={task.project_id} task={task.id} attempt={a.id} specHash={task.spec_hash}

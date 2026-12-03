@@ -970,12 +970,13 @@
     }
     if(ticking&&activeCooperation(view))view.clockTimer=setTimeout(()=>updateCooperationClocks(view,page),1000);
   }
-  function readableReply(text,label){
+  function readableReply(text,label,images){
     const value=String(text||'').trim();
-    if(value.length<=240)return markdown(value);
+    const withImages=text=>images?.length?window.WorkdeskReact.markdownTemplate(text,images):markdown(text);
+    if(value.length<=240)return withImages(value);
     const end=value.slice(0,220).search(/[。！？!?](?:\s|$)|[。！？]|\n/);
     const preview=end>0?value.slice(0,end+1):value.slice(0,140)+'…';
-    return markdown(preview)+'<details class="wi-message-more"><summary>'+h(label)+'</summary><div class="markdown">'+markdown(value)+'</div></details>';
+    return withImages(preview)+'<details class="wi-message-more"><summary>'+h(label)+'</summary><div class="markdown">'+markdown(value)+'</div></details>';
   }
 
   function cooperationDeliveries(data){
@@ -1029,7 +1030,7 @@
       append(stage.round||0,`<article class="wi-chat-message" data-chat-role="member" data-cooperation-stage="${h(stage.id)}" data-cooperation-message-key="stage:${h(stage.id)}" data-reading-reply="${!!stage.text}">
         <h2>${h(cooperationAI(member,stage.provider))} · <span data-cooperation-model>${h(stage.model)}</span></h2>
         ${cooperationTurnMeta(stage)}
-        <div class="wi-chat-bubble markdown">${readableReply(body,'查看完整发言')}</div></article>`);
+        <div class="wi-chat-bubble markdown">${readableReply(body,'查看完整发言',stage.output_images)}</div></article>`);
     }
     for(const handoff of cooperationDeliveries(data))
       append(handoff.after_round??data.rounds,cooperationHandoff(data,handoff));

@@ -3,6 +3,7 @@ import {coreClient} from '../core/client';
 import {Button} from '../components/ui/button';
 import {Textarea} from '../components/ui/textarea';
 import {SafeMarkdown} from '../components/safe-markdown';
+import {OutputImages,type OutputImage} from '../components/output-images';
 import {modelName,partnerModelLabel} from '../lib/partner-labels';
 import {TurnActivity} from './turn-activity';
 import './discussion-room.css';
@@ -14,7 +15,7 @@ type Catalog={connections:Connection[];endpoints:{id:string;model_catalog:{model
 type Link={href:string;title?:string;label?:string};
 type ReferenceKey={kind:string;id:string;mode:'related'|'whole'|'current';revision?:number|string};
 type Reference={kind:string;id:string;title:string;href:string;project_id?:string;state?:string;revision?:number|string;reference?:ReferenceKey;mode?:ReferenceKey['mode'];captured_at?:number;snapshot_hash?:string;unavailable?:boolean;availability?:string;anchors?:{id:string;revision?:number;text_sha256:string;excerpt?:string}[]};
-type Message={id:string;role:string;text:string;at:number;member?:Selection;command_id?:string;links?:Link[];kind?:string;references?:Reference[];mentions?:Selection[];source?:{task_id?:string;attempt_id?:string;run_id?:string}};
+type Message={id:string;role:string;text:string;at:number;member?:Selection;command_id?:string;links?:Link[];kind?:string;references?:Reference[];mentions?:Selection[];output_images?:OutputImage[];source?:{task_id?:string;attempt_id?:string;run_id?:string}};
 type Draft={id:string;text:string;at?:number;member?:Selection;work_item_id?:string;linked_item_id?:string};
 type Room={id:string;revision:number;title:string;participants:Selection[];messages:Message[];display_messages?:Message[];drafts?:Draft[];updated:number;problem?:string;pending?:{member:Selection;task_id:string;attempt_id:string;kind:string;run_id?:string;source?:Message['source']}};
 type LocalDraft={text:string;participants:Selection[];references?:Reference[];mentions?:Selection[];draftTexts?:Record<string,string>;[key:string]:unknown};
@@ -173,6 +174,7 @@ export function DiscussionRoom({roomId}:{roomId?:string}){
       {messages.map(m=><article key={m.id} className="wd-room-message" data-role={m.role}>
         <header><strong>{m.role==='user'?'你':memberName(m.member,catalog)||'Workdesk'}{m.kind==='draft'?' · 草稿':m.kind==='local_draft'?' · 本窗口保留的草稿文字':''}</strong>{m.at>0&&<time>{new Date(m.at*1000).toLocaleString('zh-CN')}</time>}</header>
         {m.source?.run_id&&<TurnActivity runId={m.source.run_id} active={false} deferred/>}<SafeMarkdown text={m.text}/>
+        <OutputImages images={m.output_images}/>
         {!!m.mentions?.length&&<div className="wd-room-message-mentions" aria-label="本条消息点名伙伴">{m.mentions.map(partner=><span key={partnerKey(partner)}>@{memberName(partner,catalog)}</span>)}</div>}
         {!!m.references?.length&&<div className="wd-room-message-references" aria-label="本条消息引用来源">{m.references.map(ref=><div key={referenceKey(ref)} className="wd-room-source-reference">
           {!ref.unavailable&&appLink(ref.href)?<a href={ref.href} title={referenceName(ref.kind)+(ref.revision?' · r'+ref.revision:'')}>/{ref.title}</a>:<span>/{ref.title}</span>}

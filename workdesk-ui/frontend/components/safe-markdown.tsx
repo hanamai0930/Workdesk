@@ -2,6 +2,7 @@ import { Children, isValidElement, useEffect, useState, type ComponentProps, typ
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
 import { createRoot, type Root } from 'react-dom/client';
+import { OutputImages, type OutputImage } from './output-images';
 import './safe-markdown.css';
 
 type MarkdownNode = { type: string; value?: string; url?: string; children?: MarkdownNode[] };
@@ -30,12 +31,17 @@ function preserveHtmlSource() {
 
 const plugins = [remarkGfm, preserveHtmlSource];
 
-/** Application-only marker. Its single attribute contains escaped plain text. */
-export function markdownTemplate(value: unknown) {
-  const source = String(value ?? '').replace(/[&<>"']/g, character => ({
+function escapeAttribute(value:string) {
+  return value.replace(/[&<>"']/g, character => ({
     '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
   }[character]!));
-  return `<workdesk-markdown data-source="${source}"></workdesk-markdown>`;
+}
+
+/** Application-only marker storing escaped prose and separately supplied output evidence. */
+export function markdownTemplate(value: unknown, images?:OutputImage[]) {
+  const source = escapeAttribute(String(value ?? ''));
+  const outputs = images?.length ? ` data-output-images="${escapeAttribute(JSON.stringify(images))}"` : '';
+  return `<workdesk-markdown data-source="${source}"${outputs}></workdesk-markdown>`;
 }
 
 export function safeMarkdownLink(value?: string) {
@@ -126,7 +132,7 @@ export function SafeMarkdown({ text, fileLinks }: { text: string; fileLinks?: Fi
 export function registerMarkdownElement() {
   if (typeof window === 'undefined' || !window.customElements || window.customElements.get('workdesk-markdown')) return;
   class MarkdownElement extends HTMLElement {
-    static observedAttributes = ['data-source'];
+    static observedAttributes = ['data-source','data-output-images'];
     private markdownRoot: Root | null = null;
     private queued = false;
     connectedCallback() { this.queueRender(); }
@@ -138,7 +144,13 @@ export function registerMarkdownElement() {
         this.queued = false;
         if (!this.isConnected) return;
         this.markdownRoot ??= createRoot(this);
-        this.markdownRoot.render(<SafeMarkdown text={this.getAttribute('data-source') || ''}/>);
+        let outputs:OutputImage[]|undefined;
+        try {
+          const value = JSON.parse(this.getAttribute('data-output-images') || 'null');
+          if (Array.isArray(value)) outputs = value;
+        } catch { /* Invalid metadata leaves the Markdown readable. */ }
+        this.markdownRoot.render(<><SafeMarkdown text={this.getAttribute('data-source') || ''}/>
+          <OutputImages images={outputs}/></>);
       });
     }
     disconnectedCallback() {

@@ -170,6 +170,21 @@ class Handler(BaseHTTPRequestHandler):
                 if value.get('kind')!='pdf' or args.get('sha256',[''])[0]!=value.get('sha256'):
                     self.reply(409,{'error':'PDF类型或文件版本已变化，请重新预览。'});return
                 self.reply(200,base64.b64decode(value['data']),mime='application/pdf',allow_embed=True);return
+            if route == 'api/output-image':
+                from urllib.parse import urlencode
+                source = args.get('source', [''])[0]
+                if source == 'unit':
+                    endpoint, fields = 'fixed-artifact-preview', ('item', 'run', 'version', 'file')
+                elif source == 'result':
+                    endpoint, fields = 'result-preview', ('id', 'snapshot_hash', 'file')
+                else:
+                    raise ValueError('图片成果来源无效。')
+                value = self.server.backend.request(endpoint + '?' + urlencode({k: args.get(k, [''])[0] for k in fields}))
+                mime = value.get('mime')
+                if (value.get('kind') != 'image' or mime not in ('image/png', 'image/jpeg', 'image/gif', 'image/webp')
+                        or args.get('sha256', [''])[0] != value.get('sha256')):
+                    raise ValueError('图片类型或成果版本无法核对。')
+                self.reply(200, base64.b64decode(value['data'], validate=True), mime=mime); return
             if route.startswith('api/v1/'):
                 self.reply(200,self.server.backend.request(route[len('api/v1/'):]+('?' + parsed.query if parsed.query else '')))
                 return

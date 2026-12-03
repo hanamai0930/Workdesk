@@ -3,6 +3,7 @@ import json
 import re
 
 from .store import ACTIVE, TERMINAL
+from .output_images import unit_images
 
 
 def public_answer(answer, phase):
@@ -89,6 +90,12 @@ def transcript(service, db, item, messages):
                               or meta.get('format_correction_of')),
                 'error': '；'.join(str(error.get('message', '')) for error in (result.get('errors') or [])
                                   if isinstance(error, dict))[:1500] if exact else '回执身份待核对。'}
+        if exact and run and attempt['state'] == 'COMPLETED':
+            artifact = service.work_artifacts.current(db, run['id'])
+            if artifact:
+                images = unit_images(item['id'], run['id'], artifact['version'], artifact['snapshot']['manifest'])
+                if images:
+                    turn['output_images'] = images[:12]
         if phase == 'discussion' and meta.get('discussion') != 'expert':
             message = next((message for message in messages if message.get('source_attempt_id') == attempt['id']), None)
             if not message and text:
