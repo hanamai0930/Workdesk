@@ -78,7 +78,7 @@ def _checked(key, value):
             value = {**value, 'model': 'deepseek-v4-pro'}
         if value is not None and (not isinstance(value, dict) or set(value) not in ({'route','model','provider'}, {'route','model','provider','apiProvider'})
                 or value.get('route') not in ('api','web') or value.get('apiProvider', 'deepseek') not in API_MODELS
-                or value.get('model') not in API_MODELS.get(value.get('apiProvider', 'deepseek'), ())
+                or not isinstance(value.get('model'), str) or not re.fullmatch(r'[^\s\x00-\x1f\x7f]{1,200}',value['model'])
                 or value.get('provider') not in ({row['id'] for row in web_providers()} if value.get('route') == 'web' else {'codex','deepseek','qwen'})):
             raise ValueError('请选择支持的 Chat 渠道与模型。')
     elif key == 'lastLocation':

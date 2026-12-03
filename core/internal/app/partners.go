@@ -74,7 +74,11 @@ func partnerKind(kind string) bool {
 	return strings.HasPrefix(kind, "component.") || strings.HasPrefix(kind, "connection.") || strings.HasPrefix(kind, "account.") || strings.HasPrefix(kind, "partner.")
 }
 func (a *App) partnerObjects(kind string) ([]map[string]any, error) {
-	rows, e := a.query(`SELECT data FROM core_partner_objects WHERE kind=? ORDER BY updated DESC LIMIT 200`, kind)
+	return a.partnerObjectsWhere(kind, "")
+}
+
+func (a *App) partnerObjectsWhere(kind, condition string, args ...any) ([]map[string]any, error) {
+	rows, e := a.query(`SELECT data FROM core_partner_objects WHERE kind=? `+condition+` ORDER BY updated DESC LIMIT 200`, append([]any{kind}, args...)...)
 	if e != nil {
 		return nil, e
 	}
@@ -404,6 +408,10 @@ func (a *App) completePartnerRun(s *storage.Session, run map[string]any, accepta
 }
 
 func (a *App) partnerBusy() bool {
+	update, err := a.officialUpdatesView()
+	if err != nil || update.State == "CHECKING" || update.State == "APPLYING" {
+		return true
+	}
 	a.mu.Lock()
 	active := len(a.partnerProcesses) > 0
 	a.mu.Unlock()
@@ -519,7 +527,7 @@ func (a *App) partnersView(path string) (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	connections, e := a.partnerObjects("connection")
+	connections, e := a.partnerObjectsWhere("connection", "AND json_extract(data,'$.superseded_by') IS NULL")
 	if e != nil {
 		return nil, e
 	}
@@ -877,6 +885,9 @@ func (a *App) partnerCommandWithParent(command map[string]any, parent map[string
 				}
 				if str(connection["state"]) == "DISABLED" {
 					return errors.New("连接已停用")
+				}
+				if str(connection["superseded_by"]) != "" && str(parent["parent_task_id"]) == "" {
+					return errors.New("新工作请使用已更新的伙伴连接")
 				}
 				if revision, supplied := p["connection_revision"]; supplied && number(revision) != number(connection["revision"]) {
 					return errors.New("连接配置已变化，请刷新后重新选择本次组合")

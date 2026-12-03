@@ -137,6 +137,9 @@ func (a *App) runDueBackup(at int64, create func(string) (string, string)) error
 		if e != nil || plan.Revision != current.Revision {
 			return e
 		}
+		if busy, e := a.officialUpdateInProgress(s); e != nil || busy {
+			return e
+		}
 		plan.State = "RUNNING"
 		plan.Command = id
 		plan.Owner = a.Process

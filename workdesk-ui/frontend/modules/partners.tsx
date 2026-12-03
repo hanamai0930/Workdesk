@@ -74,9 +74,9 @@ function ModelDefaults({connection,disabled,save}:{connection?:TurnConnection;di
  return <div className="wd-partners-model-defaults"><div className="wd-partners-fields">
   <label>默认模型<NativeSelect aria-label="默认模型" value={model} disabled={disabled||!ready||!options.length} onChange={e=>{
     const id=e.currentTarget.value;setModel(id);setEffort(options.find(item=>item.id===id)?.default_effort||'default');
-  }}>{!options.length&&<option value="">连接后读取型号</option>}{options.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</NativeSelect></label>
-  <label>默认思考强度<NativeSelect aria-label="默认思考强度" value={effort} disabled={disabled||!ready||!levels.length} onChange={e=>setEffort(e.currentTarget.value)}>
-   <option value="default">{ready&&!levels.length?'由工作端管理':'工作端默认'}</option>{levels.map(level=><option key={level} value={level}>{effortNames[level]||level}</option>)}</NativeSelect></label>
+  }}>{model&&options.length>0&&!current&&<option value={model} disabled>{model}（当前目录不可用）</option>}{!options.length&&<option value="">连接后读取型号</option>}{options.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</NativeSelect></label>
+  <label>默认思考强度<NativeSelect aria-label="默认思考强度" value={effort} disabled={disabled||!ready||!current||(!levels.length&&effort==='default')} onChange={e=>setEffort(e.currentTarget.value)}>
+   <option value="default">{ready&&!levels.length?'由工作端管理':'工作端默认'}</option>{effort&&effort!=='default'&&!levels.includes(effort)&&<option value={effort} disabled>{effortNames[effort]||effort}（当前目录不可用）</option>}{levels.map(level=><option key={level} value={level}>{effortNames[level]||level}</option>)}</NativeSelect></label>
  </div><Button variant="outline" disabled={disabled||!ready||!current||(model===connection?.model&&effort===(connection?.effort||'default'))} onClick={()=>save(model,effort)}>保存模型默认值</Button></div>;
 }
 

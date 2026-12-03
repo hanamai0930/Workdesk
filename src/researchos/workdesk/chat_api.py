@@ -15,6 +15,7 @@ from .model_catalog import ENDPOINTS
 from .network_time import pricing_now
 from .chat_api_credentials import resolve as resolve_credential
 from . import memory_runtime
+from .official_model_catalog import chat_model_ids
 
 MODELS=('deepseek-flash','deepseek-v4-pro')
 API_MODELS={'deepseek':MODELS,'qwen':('qwen3.8-flash','qwen3.8-max','qwen3.8-max-0902')}
@@ -94,10 +95,11 @@ class ChatAPI:
         return resolve_credential(self.s,provider,db)[0]
 
     def describe(self,provider='deepseek'):
-        error=None; source=None
-        try: _, binding=resolve_credential(self.s,provider);ready=True;source=binding['source']
+        error=None; source=None; binding=secret=None
+        try: secret, binding=resolve_credential(self.s,provider);ready=True;source=binding['source']
         except (OSError,ValueError):ready=False;error='请先配置 '+API_NAMES[provider]+' API 凭据。'
-        models=API_MODELS[provider]
+        with self.s.store.read() as db:
+            models=chat_model_ids(db,provider,binding,API_MODELS[provider],secret)
         return {'provider':provider,'name':API_NAMES[provider],'models':list(models),'default_model':models[0],
                 'ready':ready,'key_source':source,'error':error,'agent_dispatch':False,'api_billing':True,'streaming':True,
                 'context_window':CONTEXT_WINDOWS[provider],'max_output_tokens':MAX_OUTPUT if provider=='deepseek' else 131072,
@@ -116,12 +118,14 @@ class ChatAPI:
         if row['revision']!=p.get('revision'):raise ValueError('聊天已更新，请刷新后发送。')
         if row.get('pending'):raise ValueError('上一条请求尚未结束，未重复发送。')
         if self.active()>=4:raise ValueError('已有四条 API 请求在途，请等待或停止其中一条。')
-        _, key_binding=resolve_credential(self.s,provider,db) # Freeze the exact version; never persist plaintext.
+        key, key_binding=resolve_credential(self.s,provider,db) # Freeze the exact version; never persist plaintext.
         content=p.get('content','')
         if not isinstance(content,str) or len(content)>6000000:raise ValueError('消息过大，请分段发送。')
         content=content.strip()
         model=p.get('model',row['config']['model']);thinking=p.get('thinking',False)
-        if model not in API_MODELS[provider] or type(thinking) is not bool:raise ValueError('所选 API 模型或思考模式无效。')
+        if model not in chat_model_ids(db,provider,key_binding,API_MODELS[provider],key):
+            raise ValueError('当前凭据的可用目录中没有所选型号，请选择可用型号或新建聊天。')
+        if type(thinking) is not bool:raise ValueError('所选 API 思考模式无效。')
         if row['messages'] and model!=row['config']['model']:
             raise ValueError('此聊天的模型配置已固定，请新建聊天后调整。')
         files=self.files.resolve(db,p.get('attachments',[]),row['id'],model)

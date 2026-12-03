@@ -99,6 +99,11 @@ func (m *Manager) prepareGrok(ctx context.Context, version, program string, r *R
 		ext = ".exe"
 	}
 	archive, proof, e := m.download(ctx, base+name+ext, "", "")
+	const mirror = "https://storage.googleapis.com/grok-build-public-artifacts/cli/"
+	if e != nil && base != mirror && ctx.Err() == nil {
+		base = mirror
+		archive, proof, e = m.download(ctx, base+name+ext, "", "")
+	}
 	if e != nil {
 		return e
 	}
@@ -166,6 +171,9 @@ func (m *Manager) prepareZCode(ctx context.Context, version, program string, r *
 	var release githubRelease
 	if e = json.Unmarshal(raw, &release); e != nil {
 		return e
+	}
+	if ref != "latest" && release.Tag != "v"+strings.TrimPrefix(version, "v") {
+		return errors.New("ZCode 官方发布与指定版本不符")
 	}
 	version = strings.TrimPrefix(release.Tag, "v")
 	if !versionPattern.MatchString(version) {

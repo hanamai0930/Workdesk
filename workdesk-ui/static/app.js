@@ -135,7 +135,9 @@ async function route(){
   if(parts[0]==='maintenance'){
     state.route=current;state.generation++;
     window.WorkdeskWorkbench?.leave();window.WorkdeskControl?.leave();window.WorkdeskCollaboration?.leave();
-    window.WorkdeskReact.maintenanceCenter(window.WorkdeskModules.currentHost(),{recordId:parts[1]==='new'?undefined:parts[1],handoffId:parts[1]==='new'?parts[2]:undefined});
+    const section=parts[1]==='updates'?'updates':parts[1]==='upgrades'?'upgrades':'repair';
+    const recordId=section==='repair'&&parts[1]!=='new'?parts[1]:undefined;
+    window.WorkdeskReact.maintenanceCenter(window.WorkdeskModules.currentHost(),{section,recordId,handoffId:parts[1]==='new'?parts[2]:section==='upgrades'&&parts[2]==='new'?parts[3]:undefined});
     window.WorkdeskWorkbench?.renderSidebar();
     return;
   }

@@ -82,6 +82,14 @@ class ChatService:
         if route not in {'web','api'} or route=='api' and provider not in API_MODELS:raise ValueError('当前仅接入 DeepSeek 和 Qwen API 聊天。')
         if route=='api' and provider=='qwen':self.api.secret(provider,db)
         row=self.new_record(provider,route,bounded_text(p.get('title') or '新聊天','名称',160))
+        if route=='api':
+            from .chat_api_credentials import resolve
+            from .official_model_catalog import chat_model_ids
+            try:
+                secret, binding=resolve(self.s,provider,db)
+            except (ValueError,OSError):
+                secret=binding=None
+            row['config']['model']=chat_model_ids(db,provider,binding,API_MODELS[provider],secret)[0]
         self.c.put(db,'ui_chat',row)
         return {'chat':row,'no_dispatch':True,'api_billing':False}
 

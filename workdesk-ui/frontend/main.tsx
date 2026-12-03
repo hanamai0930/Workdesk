@@ -111,9 +111,9 @@ window.WorkdeskReact = {
       }}/>
     </Suspense>);
   },
-  maintenanceCenter(host:HTMLElement, props:{recordId?:string;handoffId?:string}) {
+  maintenanceCenter(host:HTMLElement, props:{section:"repair"|"updates"|"upgrades";recordId?:string;handoffId?:string}) {
     renderInto(host,<Suspense fallback={<p className="loading" role="status">正在打开维护中心…</p>}>
-      <MaintenanceCenter key={props.recordId||props.handoffId||'new'} {...props}/>
+      <MaintenanceCenter key={props.recordId||props.handoffId||props.section} {...props}/>
     </Suspense>);
   },
   discussionRoom(host:HTMLElement, props:{roomId?:string}) {

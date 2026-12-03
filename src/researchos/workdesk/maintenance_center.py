@@ -40,12 +40,24 @@ def start(service, db, p):
     else:
         if not all(isinstance(p.get(k),str) and p[k].strip() for k in ('model','provider','connection_id','connection_revision')):
             raise ValueError('请选择可用的维护伙伴。')
-        project = service._project(db, {'root': str(expected), 'name': 'Workdesk 维护 ' + identity[:8], 'scene': 'development'})
+        upgrade = row.get('request_type') == 'upgrade'
+        topic = '升级' if upgrade else '维护'
+        project = service._project(db, {'root': str(expected), 'name': f'Workdesk {topic} {identity[:8]}', 'scene': 'development'})
         origin = row.get('source_label') or '维护中心'
         request = row['request']
-        goal = (f'{request}\n\n来源：{origin} {row.get("source_route","")}\n'
-                '请诊断所报告的 Workdesk 问题，说明依据。需要改动时在当前编辑副本修复、运行相关检查，暂存要交付的新文件。'
-                '请在答复中给出结果或具体阻碍。更新正在使用的程序和发布问题由维护中心处理。')
+        goal = f'{request}\n\n来源：{origin} {row.get("source_route","")}\n'
+        if upgrade:
+            if row.get('acceptance'):
+                goal += '用户的验收方式：' + row['acceptance'] + '\n'
+            if row.get('context'):
+                goal += '需求附带的参考资料：' + json.dumps(row['context'],ensure_ascii=False) + '\n'
+            goal += ('这是用户提出的 Workdesk 功能升级。请结合现有实现选择方案，复用适用的扩展接口，'
+                     '需要时可以增加界面、格式读取器、工作端适配或新的接口。说明用户从哪里进入和怎样验证。'
+                     '在编辑副本实现，并用样例从正常入口验证需求与已有行为，暂存拟交付的新文件。')
+        else:
+            goal += ('请诊断所报告的 Workdesk 问题，说明依据。需要改动时在当前编辑副本修复、运行相关检查，'
+                     '暂存要交付的新文件。')
+        goal += '请在答复中给出结果或具体阻碍。切换正在使用的程序由维护中心处理。'
         payload = {'project_id': project['project_id'], 'work_scene': 'development', 'goal': goal,
                    'connection_id':p['connection_id'], 'connection_revision':p['connection_revision'],
                    'provider':p['provider'], 'model':p['model']}

@@ -76,6 +76,23 @@ func (a *App) api(w http.ResponseWriter, r *http.Request, path string) {
 			return
 		}
 	}
+	if path == "/api/v2/official-updates" && r.Method == "POST" {
+		if !memoryUIRequest(r) {
+			response(w, 403, map[string]any{"error": "请从维护中心设置或执行官方更新"})
+			return
+		}
+		if e := a.verifySources(); e != nil {
+			failed(w, e)
+			return
+		}
+		value, e := a.officialUpdatesCommand(body)
+		if e != nil {
+			failed(w, e)
+		} else {
+			response(w, 200, value)
+		}
+		return
+	}
 	if path == "/api/v2/workspace-kit/preview" && r.Method == "POST" {
 		kit, err := validateKit(body)
 		if err != nil {
@@ -244,6 +261,9 @@ func readBody(w http.ResponseWriter, r *http.Request) ([]byte, error) {
 }
 func (a *App) v2(w http.ResponseWriter, r *http.Request, path string) (any, error) {
 	q := r.URL.Query()
+	if path == "/api/v2/official-updates" {
+		return a.officialUpdatesView()
+	}
 	if path == "/api/v2/memory-context" || path == "/api/v2/memory-sources" || path == "/api/v2/memory-policy" || path == "/api/v2/memory-change" {
 		return a.memoryRead(path, q)
 	}

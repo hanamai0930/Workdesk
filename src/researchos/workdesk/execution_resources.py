@@ -76,7 +76,7 @@ class ExecutionResources:
         if type(p.get('revision')) is not int or p['revision']!=old['revision']:raise ValueError('资源已变化，请刷新后修改。')
         return {'id':old['id'],'revision':old['revision']+1}
 
-    def connections(self,db,profiles):
+    def connections(self,db,profiles,*,historical_connection=None):
         result=[]
         try:
             revision=self.s.locations.credential_revision
@@ -137,15 +137,15 @@ class ExecutionResources:
             c['parallel_routing']='EXPLICIT_OFFICIAL_CONNECTION'
             c['supported_routes']=['official_independent']
         from .partner_connections import projection
-        result.extend(projection(db,self.s.locations)['connections'])
+        result.extend(projection(db,self.s.locations,historical_connection=historical_connection)['connections'])
         return result
 
-    def catalog(self,db=None,profiles=None,*,pdca_members=True):
+    def catalog(self,db=None,profiles=None,*,pdca_members=True,historical_connection=None):
         from .native_permissions import catalog as access_catalog
         if db is None:
-            with self.s.store.read() as own:return self.catalog(own,profiles,pdca_members=pdca_members)
+            with self.s.store.read() as own:return self.catalog(own,profiles,pdca_members=pdca_members,historical_connection=historical_connection)
         profiles=self.s.profiles.list(db) if profiles is None else profiles
-        connections=self.connections(db,profiles);quotas={q['id']:q for q in self.rows(db,'quota')}
+        connections=self.connections(db,profiles,historical_connection=historical_connection);quotas={q['id']:q for q in self.rows(db,'quota')}
         for c in connections:
             if c['quota_id'] not in quotas:
                 quotas[c['quota_id']]={'id':c['quota_id'],'revision':0,'name':c['name']+' 额度来源',
@@ -255,7 +255,7 @@ class ExecutionResources:
         model=ref['model']
         entry=next((row for row in connection['turn_models'] if row['id']==model),None)
         if (connection['provider']!=ref['provider'] or ref['tier']!='standard' or
-                not entry and (model!=connection['configured_model'] or model=='official-default')):
+                not entry and (connection.get('catalog_complete') or model!=connection['configured_model'] or model=='official-default')):
             raise ValueError('所选合作型号不在这个工作端与账号的可用目录中。')
         if ref['effort']!='default' and ref['effort'] not in (entry or {}).get('efforts',[]):
             raise ValueError('此合作型号未提供所选思考强度。')
@@ -458,6 +458,17 @@ class ExecutionResources:
 
     def selection(self,db,member_id):
         data=self.catalog(db);m=next((m for m in data['members'] if m['id']==member_id),None)
+        # Saved cooperation plans resolve their explicit member ID. Keep their
+        # original quota reference and version available after a component update.
+        if not m or not m['available']:
+            old=(m or {}).get('connection_id')
+            if isinstance(member_id,str) and member_id.startswith('partner-member:'):
+                old=member_id.removeprefix('partner-member:')
+            from .partner_usage import has_partner_tables
+            if old and has_partner_tables(db) and db.execute(
+                    "SELECT 1 FROM core_partner_objects WHERE kind='connection' AND id=? AND json_extract(data,'$.superseded_by') IS NOT NULL",(old,)).fetchone():
+                data=self.catalog(db,historical_connection=old)
+                m=next((entry for entry in data['members'] if entry['id']==member_id),None)
         if not m or not m['available']:raise ValueError('成员或其当前连接不可用，请重新选择。')
         if m.get('kind') != 'partner_connection':
             self.s.profiles.validate(m['provider'],m['model'],m['effort'],m['tier'])
@@ -510,7 +521,7 @@ class ExecutionResources:
                 if p.get('provider',c['provider'])!=c['provider']:raise ValueError('工作端与所选连接不符。')
                 model=p.get('model') or c['model']
                 entry=next((m for m in c['turn_models'] if m['id']==model),None)
-                if (model!=c['model'] or p.get('recover_model')) and not entry:raise ValueError('所选型号不在当前工作端与账号的模型目录中。')
+                if (c.get('catalog_complete') or model!=c['model'] or p.get('recover_model')) and not entry:raise ValueError('所选型号不在当前工作端与账号的模型目录中。')
                 effort=p.get('effort') or (c.get('effort') if model==c['model'] else (entry or {}).get('default_effort')) or 'default'
                 if effort!='default' and effort not in (entry or {}).get('efforts',[]):
                     raise ValueError('当前型号未提供所选思考强度，请重新选择。')

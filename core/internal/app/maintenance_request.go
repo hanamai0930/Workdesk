@@ -20,28 +20,31 @@ import (
 )
 
 type maintenanceRequest struct {
-	Implementation string `json:"implementation,omitempty"`
-	Resolution     string `json:"resolution,omitempty"`
-	SourceRoute    string `json:"source_route,omitempty"`
-	SourceLabel    string `json:"source_label,omitempty"`
-	Updated        int64  `json:"updated,omitempty"`
-	TaskID         string `json:"task_id,omitempty"`
-	AttemptID      string `json:"attempt_id,omitempty"`
-	Turn           int    `json:"turn,omitempty"`
-	Provider       string `json:"provider,omitempty"`
-	Model          string `json:"model,omitempty"`
-	Connection     string `json:"connection,omitempty"`
-	TaskState      string `json:"task_state,omitempty"`
-	Answer         string `json:"answer,omitempty"`
-	ID             string `json:"id"`
-	Request        string `json:"request"`
-	Base           string `json:"base"`
-	Draft          string `json:"draft"`
-	Candidate      string `json:"candidate"`
-	State          string `json:"state"`
-	Digest         string `json:"digest"`
-	Patch          string `json:"patch"`
-	Files          string `json:"files"`
+	RequestType    string         `json:"request_type,omitempty"`
+	Acceptance     string         `json:"acceptance,omitempty"`
+	Context        map[string]any `json:"context,omitempty"`
+	Implementation string         `json:"implementation,omitempty"`
+	Resolution     string         `json:"resolution,omitempty"`
+	SourceRoute    string         `json:"source_route,omitempty"`
+	SourceLabel    string         `json:"source_label,omitempty"`
+	Updated        int64          `json:"updated,omitempty"`
+	TaskID         string         `json:"task_id,omitempty"`
+	AttemptID      string         `json:"attempt_id,omitempty"`
+	Turn           int            `json:"turn,omitempty"`
+	Provider       string         `json:"provider,omitempty"`
+	Model          string         `json:"model,omitempty"`
+	Connection     string         `json:"connection,omitempty"`
+	TaskState      string         `json:"task_state,omitempty"`
+	Answer         string         `json:"answer,omitempty"`
+	ID             string         `json:"id"`
+	Request        string         `json:"request"`
+	Base           string         `json:"base"`
+	Draft          string         `json:"draft"`
+	Candidate      string         `json:"candidate"`
+	State          string         `json:"state"`
+	Digest         string         `json:"digest"`
+	Patch          string         `json:"patch"`
+	Files          string         `json:"files"`
 }
 
 func maintenanceGit(root, input string, args ...string) (string, error) {
@@ -67,7 +70,7 @@ func (a *App) maintenanceCommand(s *storage.Session, id, kind string, p map[stri
 	parent := filepath.Join(a.Profile.UserRoot, "maintenance-candidates")
 	var row maintenanceRequest
 	key := str(p["request_id"])
-	if key != "" || (kind != "maintenance.report" && kind != "maintenance.prepare") {
+	if key != "" || (kind != "maintenance.report" && kind != "maintenance.propose" && kind != "maintenance.prepare") {
 		if !uuidPattern.MatchString(key) {
 			return nil, errors.New("维护记录编号无效")
 		}
@@ -79,16 +82,21 @@ func (a *App) maintenanceCommand(s *storage.Session, id, kind string, p map[stri
 			row.Resolution = "open"
 		}
 	}
-	if kind == "maintenance.report" {
+	if kind == "maintenance.report" || kind == "maintenance.propose" {
 		request := strings.TrimSpace(str(p["request"]))
 		route, label := str(p["source_route"]), strings.TrimSpace(str(p["source_label"]))
 		if request == "" || len([]rune(request)) > 4000 {
-			return nil, errors.New("请描述问题（最多 4000 字）")
+			return nil, errors.New("请填写具体需求（最多 4000 字）")
 		}
 		if key != "" || (route != "" && (!maintenanceRoute.MatchString(route) || len(route) > 512 || strings.Contains(route, ".."))) || len([]rune(label)) > 160 {
 			return nil, errors.New("维护来源无效")
 		}
 		row = maintenanceRequest{ID: id, Request: request, State: "REPORTED", Resolution: "open", SourceRoute: route, SourceLabel: label}
+		if kind == "maintenance.propose" {
+			if err := fillUpgradeProposal(&row, p); err != nil {
+				return nil, err
+			}
+		}
 	} else if kind == "maintenance.resolve" {
 		resolution := str(p["resolution"])
 		if resolution != "open" && resolution != "unresolved" && resolution != "resolved" {
@@ -296,6 +304,9 @@ func (a *App) maintenanceView(id string) (any, error) {
 	if row.Resolution == "" {
 		row.Resolution = "open"
 	}
+	if row.RequestType == "" {
+		row.RequestType = "repair"
+	}
 	if err := populateMaintenanceTask(s, &row); err != nil {
 		return nil, err
 	}
@@ -325,7 +336,7 @@ func maintenanceTurnFinished(state string) bool {
 }
 func (a *App) maintenanceRequests() (any, error) {
 	rows, err := a.query(`SELECT json_extract(value,'$.id') AS id,substr(json_extract(value,'$.request'),1,120) AS request,
-        json_extract(value,'$.state') AS state,COALESCE(json_extract(value,'$.resolution'),'open') AS resolution,
+        COALESCE(json_extract(value,'$.request_type'),'repair') AS request_type,json_extract(value,'$.state') AS state,COALESCE(json_extract(value,'$.resolution'),'open') AS resolution,
         COALESCE(json_extract(value,'$.updated'),0) AS updated FROM core_meta WHERE key GLOB 'maintenance_request/1/*'
         ORDER BY updated DESC, rowid DESC`)
 	return map[string]any{"requests": rows}, err

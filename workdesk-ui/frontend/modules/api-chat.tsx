@@ -134,7 +134,7 @@ export function ApiChat({v,chat}:any){
         {c&&!chat.apiServices.some((row:any)=>row.provider===c.provider)&&<option value={c.provider}>{name}（当前不可用）</option>}
         {chat.apiServices.map((service:any)=><option key={service.provider} value={service.provider}>{service.name.replace(/ API$/, '')}</option>)}
       </NativeSelect>}
-      {(api||c)&&<NativeSelect key={v.chatApiModel} id="wb-api-model" aria-label={name+' API 模型'} defaultValue={v.chatApiModel} disabled={locked||v.busy}>{(locked?[c.config.model]:api?.models||[]).map((m:string)=><option key={m} value={m}>{m}</option>)}</NativeSelect>}
+      {(api||c)&&<NativeSelect key={v.chatApiModel} id="wb-api-model" aria-label={name+' API 模型'} defaultValue={v.chatApiModel} disabled={locked||v.busy}>{!locked&&v.chatApiModel&&api&&!api.models.includes(v.chatApiModel)&&<option value={v.chatApiModel} disabled>{v.chatApiModel}（当前目录不可用）</option>}{(locked?[c.config.model]:api?.models||[]).map((m:string)=><option key={m} value={m}>{m}</option>)}</NativeSelect>}
       {!api?.ready&&<a href={'#connect/chat-api/'+encodeURIComponent(c?.provider||'')}>配置聊天 API</a>}
       {(api?.ready||c)&&<span className="wd-api-route-label" title="当前会话和待发内容的本地估算">上下文约 {tokenNumber.format(contextTokens)} / {tokenNumber.format(limit)} Token（{(ratio*100).toFixed(1)}%）</span>}
       {locked&&<p className="wd-api-model-lock">本聊天的厂商与模型已固定。<button type="button" data-wb="new" disabled={attachmentsBusy}>新建聊天以更换模型</button></p>}

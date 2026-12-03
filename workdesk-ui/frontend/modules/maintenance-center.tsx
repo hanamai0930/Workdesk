@@ -2,9 +2,10 @@ import {useCallback, useEffect, useRef, useState} from 'react';
 import './maintenance-center.css';
 import {Wrench, ChevronRight} from 'lucide-react';
 import {coreClient as core} from '../core/client';
+import {OfficialUpdates} from './official-updates';
 import {readMaintenanceHandoff} from './maintenance-handoff';
 
-type RecordRow = {id:string; request:string; source_label?:string; source_route?:string; state:string; resolution:string; updated:number;
+type RecordRow = {request_type?:string; acceptance?:string; context?:Record<string,unknown>; id:string; request:string; source_label?:string; source_route?:string; state:string; resolution:string; updated:number;
   turn?:number; task_id?:string; task_state?:string; answer?:string; model?:string; digest?:string; files?:string; patch?:string};
 type Update = {state:string; message?:string; digest?:string};
 type Issue = {state:string; title:string; body:string; url?:string; web_url?:string; message?:string};
@@ -57,13 +58,28 @@ function IssueFeedback({id}:{id:string}){
     {error&&<p role="alert">{error}</p>}</section>;
 }
 
-export function MaintenanceCenter({recordId,handoffId}:{recordId?:string;handoffId?:string}){
-  const [request,setRequest]=useState(''),[handoff,setHandoff]=useState<ReturnType<typeof readMaintenanceHandoff>>(null);
+type Section = 'repair'|'upgrades'|'updates';
+function CenterHeader({section}:{section:Section}){
+  const links=[['repair','维护','#maintenance'],['updates','更新','#maintenance/updates'],['upgrades','升级','#maintenance/upgrades']] as const;
+  return <><header className="mc-heading"><span className="mc-symbol"><Wrench size={22}/></span><h1>维护中心</h1></header>
+    <nav aria-label="维护中心分区" className="mc-nav">{links.map(([key,text,href])=>
+      <a key={key} href={href} aria-current={key===section?'page':undefined}>{text}</a>)}</nav></>;
+}
+
+type CenterProps={section:Section;recordId?:string;handoffId?:string};
+export function MaintenanceCenter(props:CenterProps){
+  if(props.section==='updates')return <main className="mc-page"><CenterHeader section="updates"/><OfficialUpdates/></main>;
+  return <RequestPage {...props}/>;
+}
+function RequestPage({section,recordId,handoffId}:CenterProps){
+  const [request,setRequest]=useState(''),[acceptance,setAcceptance]=useState(''),[handoff,setHandoff]=useState<ReturnType<typeof readMaintenanceHandoff>>(null);
   const [records,setRecords]=useState<RecordRow[]>([]),[row,setRow]=useState<RecordRow>(),[update,setUpdate]=useState<Update>();
-  const [catalogReady,setCatalogReady]=useState(false),[release,setRelease]=useState(false),[choices,setChoices]=useState<Choice[]>([]),[choice,setChoice]=useState(''),[projects,setProjects]=useState<{id:string;name:string}[]>([]),[source,setSource]=useState('');
+  const [catalogReady,setCatalogReady]=useState(false),[choices,setChoices]=useState<Choice[]>([]),[choice,setChoice]=useState(''),[projects,setProjects]=useState<{id:string;name:string}[]>([]),[source,setSource]=useState('');
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[note,setNote]=useState(''),[confirm,setConfirm]=useState('');
   const alive=useRef(false), stableId=useRef(handoffId||crypto.randomUUID()), acting=useRef(false);
   const selected=choices.find(c=>c.id===choice);
+  const upgrade=section==='upgrades'||row?.request_type==='upgrade';
+  const history=records.filter(r=>upgrade?r.request_type==='upgrade':r.request_type!=='upgrade');
   const read=useCallback(async()=>{
     if(!recordId)return;
     const [r,u]=await Promise.all([core.request<RecordRow>(detailUrl('request',recordId)),core.request<Update>(detailUrl('update',recordId))]);
@@ -73,7 +89,6 @@ export function MaintenanceCenter({recordId,handoffId}:{recordId?:string;handoff
     alive.current=true;
     async function load(){
       const identity=await core.loadIdentity();if(!alive.current)return;
-      setRelease(identity.channel==='release');
       const h=handoffId?readMaintenanceHandoff(handoffId):null;
       setHandoff(h);setRequest(h?.request||'');
       if(!recordId){
@@ -124,7 +139,9 @@ export function MaintenanceCenter({recordId,handoffId}:{recordId?:string;handoff
   }
   async function file(){
     const id=stableId.current;
-    await core.command('maintenance.report',{request:request.trim(),source_label:handoff?.source_label||'',source_route:handoff?.source_route||''},id);
+    const payload={request:request.trim(),source_label:handoff?.source_label||'',source_route:handoff?.source_route||''};
+    if(upgrade)await core.command('maintenance.propose',{...payload,acceptance:acceptance.trim()},id);
+    else await core.command('maintenance.report',payload,id);
     if(selected){try{await start(id);}catch(e){messages.set(id,errorText(e));}}
     if(alive.current)location.hash='#maintenance/'+id;
   }
@@ -140,19 +157,22 @@ export function MaintenanceCenter({recordId,handoffId}:{recordId?:string;handoff
   async function doRefresh(action:()=>Promise<unknown>){
     try{await action();}finally{await read();}
   }
-  const partner=<label>维护伙伴<select value={choice} onChange={e=>setChoice(e.target.value)} disabled={busy||!choices.length}>
+  const partner=<label>{upgrade?'升级伙伴':'维护伙伴'}<select value={choice} onChange={e=>setChoice(e.target.value)} disabled={busy||!choices.length}>
     {!choices.length&&<option>{catalogReady?'暂无可用伙伴':'正在读取伙伴…'}</option>}{choices.map(c=><option key={c.id} value={c.id}>{c.label}</option>)}</select></label>;
   return <main className="mc-page">
-    <header className="mc-heading"><span className="mc-symbol"><Wrench size={22}/></span><h1>维护中心</h1>{release&&<a className="mc-release" href="#settings/diagnostics">发行版更新</a>}</header>
+    <CenterHeader section={upgrade?'upgrades':'repair'}/>
     {error&&<p role="alert" className="mc-error">{error}</p>}
     {!recordId?<><form className="mc-card" onSubmit={e=>{e.preventDefault();void act(file);}}>
-      <h2>报告问题</h2>{handoff&&<a href={handoff.source_route}>来自{handoff.source_label}</a>}
-      <label htmlFor="wd-maint-request">遇到了什么问题？</label>
-      <textarea id="wd-maint-request" rows={4} maxLength={4000} value={request} placeholder="描述出现问题的位置、当时的操作和看到的结果…" onChange={e=>setRequest(e.target.value)}/>
-      <div className="mc-compose">{partner}<button className="mc-primary" disabled={busy||!catalogReady||!request.trim()}>{busy?'正在登记…':selected?'提交并诊断':'登记问题'}</button></div>
-    </form><section className="mc-history"><h2>维护记录</h2>{!records.length?<p>暂无维护记录</p>:records.map(r=><a key={r.id} href={'#maintenance/'+r.id}>
-      <span>{r.request}</span><small>{label(r.resolution)}</small><ChevronRight size={15}/></a>)}</section></>:row?<><section className="mc-card">
-      <div className="mc-title"><h2>问题记录</h2><small>{label(row.resolution)}</small></div><p className="mc-answer">{row.request}</p>
+      <h2>{upgrade?'提出升级需求':'报告问题'}</h2>{handoff&&<a href={handoff.source_route}>来自{handoff.source_label}</a>}
+      <label htmlFor="wd-maint-request">{upgrade?'希望 Workdesk 增加或改变什么？':'遇到了什么问题？'}</label>
+      <textarea id="wd-maint-request" rows={4} maxLength={4000} value={request} placeholder={upgrade?'例如，希望在任务结果里直接预览仪器导出的数据，并显示单位。':'描述出现问题的位置、当时的操作和看到的结果…'} onChange={e=>setRequest(e.target.value)}/>
+      {upgrade&&<details><summary>添加验收方式</summary><label>怎样算完成？<textarea rows={2} maxLength={2000} value={acceptance} onChange={e=>setAcceptance(e.target.value)}/></label></details>}
+      <div className="mc-compose">{partner}<button className="mc-primary" disabled={busy||!catalogReady||!request.trim()}>{busy?'正在登记…':selected?(upgrade?'提交并开始升级':'提交并诊断'):(upgrade?'登记升级需求':'登记问题')}</button></div>
+    </form><section className="mc-history"><h2>{upgrade?'升级记录':'维护记录'}</h2>{!history.length?<p>{upgrade?'暂无升级记录':'暂无维护记录'}</p>:history.map(r=><a key={r.id} href={'#maintenance/'+r.id}>
+      <span>{r.request}</span><small>{upgrade&&r.resolution==='resolved'?'已验收':upgrade&&r.resolution==='unresolved'?'暂未达成':label(r.resolution)}</small><ChevronRight size={15}/></a>)}</section></>:row?<><section className="mc-card">
+      <div className="mc-title"><h2>{upgrade?'升级需求':'问题记录'}</h2><small>{upgrade&&row.resolution==='resolved'?'已验收':upgrade&&row.resolution==='unresolved'?'暂未达成':label(row.resolution)}</small></div><p className="mc-answer">{row.request}</p>
+      {row.acceptance&&<div><h3>验收方式</h3><p className="mc-answer">{row.acceptance}</p></div>}
+      {row.context&&<details><summary>查看参考资料</summary><pre>{JSON.stringify(row.context,null,2)}</pre></details>}
       {row.source_route&&<a href={row.source_route}>返回{row.source_label||'来源'}</a>}
       {row.task_id&&<><div className="mc-title"><h3>{row.model||'维护伙伴'}</h3><a href={'#work/task/'+row.task_id}>查看工作过程</a></div>
         <small role="status">{label(row.task_state||'RESERVED')}</small>{row.answer&&<p className="mc-answer">{row.answer}</p>}</>}
@@ -161,17 +181,17 @@ export function MaintenanceCenter({recordId,handoffId}:{recordId?:string;handoff
         {row.state==='REPORTED'&&projects.length>0&&<details><summary>选择对应版本的源码项目</summary><select aria-label="源码项目" value={source} onChange={e=>setSource(e.target.value)}><option value="">使用随程序提供的源码</option>
           {projects.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></details>}
         {!row.task_id&&!selected&&<a href="#settings/accounts">接通维护伙伴</a>}
-        <button disabled={busy||(row.task_id?!note.trim():!selected)} onClick={()=>act(()=>doRefresh(()=>start(row.id,row)))}>{row.task_id?'发送补充说明':'开始诊断'}</button></div>}
+        <button disabled={busy||(row.task_id?!note.trim():!selected)} onClick={()=>act(()=>doRefresh(()=>start(row.id,row)))}>{row.task_id?'发送补充说明':upgrade?'开始升级':'开始诊断'}</button></div>}
       {((row.task_id&&!running)||row.state==='APPLIED'||row.state==='REVIEWED'||!!row.patch)&&<div className="mc-update">
         <h3>程序更新</h3><p role="status">{label(update?.state&&update.state!=='NONE'?update.state:row.state)}{update?.message?' · '+update.message:''}</p>
         {row.files&&<details><summary>查看改动</summary><pre>{row.files}</pre><pre>{row.patch}</pre></details>}
-        {row.resolution==='open'&&!updating&&(['NONE','FAILED','ROLLED_BACK'].includes(update?.state||'NONE')||(update?.state==='READY'&&row.state!=='APPLIED'))&&<button disabled={busy} onClick={()=>act(()=>doRefresh(verify))}>验证修复</button>}
+        {row.resolution==='open'&&!updating&&(['NONE','FAILED','ROLLED_BACK'].includes(update?.state||'NONE')||(update?.state==='READY'&&row.state!=='APPLIED'))&&<button disabled={busy} onClick={()=>act(()=>doRefresh(verify))}>{upgrade?'验证升级':'验证修复'}</button>}
         {update?.state==='FAILED'&&row.state==='APPLIED'&&<button disabled={busy} onClick={()=>act(()=>doRefresh(()=>command('undo',{digest:row.digest})))}>返回编辑副本继续修复</button>}
-        {(update?.state==='INSTALLED'||(update?.state==='READY'&&row.state==='APPLIED'&&row.resolution==='open'))&&!confirm&&<button disabled={busy} onClick={()=>setConfirm(update?.state==='READY'?'install':'rollback')}>{update?.state==='READY'?'安装已验证的修复':'恢复上一版'}</button>}
+        {(update?.state==='INSTALLED'||(update?.state==='READY'&&row.state==='APPLIED'&&row.resolution==='open'))&&!confirm&&<button disabled={busy} onClick={()=>setConfirm(update?.state==='READY'?'install':'rollback')}>{update?.state==='READY'?(upgrade?'安装已验证的升级':'安装已验证的修复'):'恢复上一版'}</button>}
         {confirm&&<div><p>{confirm==='install'?'安装后将重启当前 Workdesk 实例。':'将恢复安装此修复前的程序并重启。'}</p>
           <button disabled={busy} onClick={()=>act(()=>doRefresh(async()=>{await command(confirm,{digest:row.digest,confirmed:true});setConfirm('');}))}>确认并重启</button> <button onClick={()=>setConfirm('')}>取消</button></div>}</div>}
-      {!running&&!updating&&<div className="mc-actions">{(row.resolution==='open'?[['resolved','标记已解决'],['unresolved','标记未解决']]:[['open','重新打开']]).map(([value,title])=>
+      {!running&&!updating&&<div className="mc-actions">{(row.resolution==='open'?[['resolved',upgrade?'验收完成':'标记已解决'],['unresolved',upgrade?'暂未达成':'标记未解决']]:[['open','重新打开']]).map(([value,title])=>
         <button key={value} disabled={busy} onClick={()=>act(()=>doRefresh(()=>command('resolve',{resolution:value})))}>{title}</button>)}</div>}
-    </section>{row.resolution==='unresolved'&&<IssueFeedback id={row.id}/>}</>:!error&&<p role="status">正在读取维护记录…</p>}
+    </section>{!upgrade&&row.resolution==='unresolved'&&<IssueFeedback id={row.id}/>}</>:!error&&<p role="status">正在读取维护记录…</p>}
   </main>;
 }

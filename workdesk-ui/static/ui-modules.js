@@ -4,7 +4,7 @@
   const definitions=Object.freeze({
     connect:{routes:['connect'],scripts:[],styles:['../frontend/modules/connection-setup.css'],sources:['../frontend/modules/connection-setup.tsx']},
     resources:{routes:['resources'],scripts:[],styles:['../frontend/modules/resource-space.css'],sources:['../frontend/modules/resource-space.tsx','../frontend/modules/resource-knowledge.tsx','../frontend/modules/project-memory.tsx']},
-    maintenance:{routes:['maintenance'],scripts:[],styles:['../frontend/modules/maintenance-center.css'],sources:['../frontend/modules/maintenance-center.tsx','../frontend/modules/maintenance-handoff.ts']},
+    maintenance:{routes:['maintenance'],scripts:[],styles:['../frontend/modules/maintenance-center.css'],sources:['../frontend/modules/maintenance-center.tsx','../frontend/modules/official-updates.tsx','../frontend/modules/maintenance-handoff.ts']},
     discussion:{routes:['discussion'],scripts:[],styles:['../frontend/modules/discussion-room.css'],sources:['../frontend/modules/discussion-room.tsx']},
     workitems:{routes:['work-items'],scripts:['work-items-page.js','cooperation-toolbar.js'],styles:['work-items-page.css','cooperation-toolbar.css','conversation-detail.css'],sources:['../frontend/modules/work-item-file-preview.tsx','conversation-detail.js','chat-detail-data.js','work-detail-data.js']},
     files:{routes:['files'],scripts:['files-page.js'],styles:['files-page.css']},

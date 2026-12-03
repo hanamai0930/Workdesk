@@ -99,6 +99,15 @@ class Server(ThreadingHTTPServer):
 class Handler(BaseHTTPRequestHandler):
     def log_message(self, *args): pass  # No source bodies or local access token in logs.
 
+    def chat_api_models(self):
+        try:
+            models=self.server.backend.request('chat-api-models')
+            if isinstance(models,dict) and all(isinstance(models.get(provider),list) for provider in desktop_preferences.API_MODELS):
+                return models
+        except READ_ERRORS:
+            pass
+        return desktop_preferences.API_MODELS
+
     def reply(self, status, body, mime='application/json; charset=utf-8',allow_embed=False):
         if not isinstance(body, bytes): body = json.dumps(body, ensure_ascii=False).encode('utf-8')
         self.send_response(status)
@@ -157,7 +166,7 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(200, (STATIC / filename).read_bytes(), mime); return
             args = parse_qs(parsed.query)
             if route == 'api/preferences':
-                self.reply(200, {**desktop_preferences.snapshot(self.server.preference_root), 'chatApiModels': desktop_preferences.API_MODELS}); return
+                self.reply(200, {**desktop_preferences.snapshot(self.server.preference_root), 'chatApiModels': self.chat_api_models()}); return
             if route == 'api/resource-space-pdf':
                 value = self.server.backend.request('resource-space/file?' + parsed.query).get('file', {})
                 if value.get('preview') != 'pdf' or args.get('sha256', [''])[0] != value.get('sha256'):
@@ -263,11 +272,15 @@ class Handler(BaseHTTPRequestHandler):
                     raise ValueError('无法打开官方登录页面，请重试。') from None
                 self.reply(200,{'id':result['id']});return
             if new_route=='api/preferences/recover':
-                self.reply(200,{**desktop_preferences.recover(self.server.preference_root,data), 'chatApiModels': desktop_preferences.API_MODELS});return
+                self.reply(200,{**desktop_preferences.recover(self.server.preference_root,data), 'chatApiModels': self.chat_api_models()});return
             if new_route=='api/preferences':
                 if set(data)!={'key','value'} or not isinstance(data['key'],str):
                     raise ValueError('偏好设置格式无效。')
-                self.reply(200,{**desktop_preferences.save(self.server.preference_root,data['key'],data['value']), 'chatApiModels': desktop_preferences.API_MODELS});return
+                models=self.chat_api_models()
+                value=data['value']
+                if data['key']=='chatDefaults' and isinstance(value,dict) and value.get('route')=='api' and value.get('model') not in models.get(value.get('apiProvider','deepseek'),()):
+                    raise ValueError('请选择当前 Chat 凭据可用的型号。')
+                self.reply(200,{**desktop_preferences.save(self.server.preference_root,data['key'],value), 'chatApiModels': models});return
             if new_route=='api/open-project-file':
                 self.open_project_file(data)
                 self.reply(200,{'opened':True});return

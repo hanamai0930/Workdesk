@@ -112,7 +112,7 @@ func (a *App) readMaintenanceIssue(s *storage.Session, id string) (maintenanceIs
 	if err != nil {
 		return maintenanceIssue{}, err
 	}
-	if !ok || row.Resolution != "unresolved" {
+	if !ok || row.RequestType == "upgrade" || row.Resolution != "unresolved" {
 		return maintenanceIssue{}, errors.New("仅未解决的维护请求可提交 GitHub Issue")
 	}
 	var issue maintenanceIssue

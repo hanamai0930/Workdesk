@@ -17,6 +17,10 @@ def catalog():
 
 def feature(binding, key, access=None):
     row = catalog().get(binding.get('release_id')) or {}
+    if not row:
+        receipt = binding.get('native_adapter') or {}
+        if receipt.get('id') == binding.get('release_id'):
+            row = receipt
     if row.get('partner_id') != binding.get('provider') or row.get('version') != binding.get('version'):
         return {}
     value = row.get(key) or {}

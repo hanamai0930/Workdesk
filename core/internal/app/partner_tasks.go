@@ -250,7 +250,7 @@ func (a *App) partnerTask(method string, p map[string]any) (any, error) {
 		if binding == nil || binding["id"] != p["connection_id"] || fmt.Sprint(binding["revision"]) != fmt.Sprint(p["connection_revision"]) || binding["provider"] != spec["provider"] {
 			return nil, errors.New("原任务的伙伴连接绑定不符")
 		}
-		current, err := a.partnerObjects("connection")
+		current, err := a.partnerObjectsWhere("connection", "AND id=?", binding["id"])
 		if err != nil {
 			return nil, err
 		}

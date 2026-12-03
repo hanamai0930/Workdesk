@@ -177,6 +177,13 @@ class Legacy:
         if method == 'legacy.initialize':
             return self.initialize(params)
         self.require()
+        if method == 'partner.catalog.targets':
+            from ..official_model_catalog import targets
+            with self.service.store.read() as db:
+                return targets(self.service, db)
+        if method == 'partner.catalog.refresh':
+            from ..official_model_catalog import refresh
+            return refresh(self.service, params['target'], params.get('inspect_run'))
         if method == 'partner.process.inspect':
             from ..paths import process_identity
             pid = params.get('pid')

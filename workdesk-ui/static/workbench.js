@@ -108,7 +108,7 @@
   function shell(){
     const inDiscussion=/^#discussion(?:\/|$)/.test(location.hash);
     document.body.dataset.discussion=inDiscussion?'true':'false';
-    $('#wb-new-label').textContent=/^#maintenance(?:\/|$)/.test(location.hash)?'报告问题':inDiscussion?'新讨论':v.mode==='chat'?'新聊天':'新工作';
+    $('#wb-new-label').textContent=/^#maintenance(?:\/|$)/.test(location.hash)?(location.hash.startsWith('#maintenance/upgrades')?'提出升级需求':'报告问题'):inDiscussion?'新讨论':v.mode==='chat'?'新聊天':'新工作';
     const showing=['work','chat','home'].includes(location.hash.slice(1).split('/')[0]);
     const conversationPage=showing||/^#work-items\/view-(?:chat|work)\//.test(location.hash);
     for(const mode of ['chat','work']){
@@ -158,7 +158,8 @@
       shell();window.WorkdeskReact?.release($('#wb-sidebar'));
       $('#sidebar').setAttribute('aria-label','维护导航');
       $('#wb-sidebar').title='维护中心';
-      $('#wb-sidebar').innerHTML='<nav class="wk-records" aria-label="维护"><a class="wk-record" href="#maintenance">维护记录</a></nav>';
+      const upgrades=location.hash.startsWith('#maintenance/upgrades');
+      $('#wb-sidebar').innerHTML=upgrades?'<nav class="wk-records" aria-label="升级"><a class="wk-record" href="#maintenance/upgrades">升级记录</a></nav>':'<nav class="wk-records" aria-label="维护"><a class="wk-record" href="#maintenance">维护记录</a></nav>';
       return;
     }
     if(/^#discussion(?:\/|$)/.test(location.hash)){
@@ -222,7 +223,7 @@
           if(chatEntry?.route==='web')Object.assign(v,{chatRoute:'web',chatProvider:chatEntry.provider,chatEmbedded:false});
           if(chatEntry?.route==='api'){
             const apiService=features.chatPresentation().apiServices.find(row=>row.provider===chatEntry.provider);
-            if(apiService)Object.assign(v,{chatRoute:'api',chatApiProvider:apiService.provider,chatApiModel:apiService.models.includes(v.chatApiModel)?v.chatApiModel:apiService.default_model,chatEmbedded:false});
+            if(apiService)Object.assign(v,{chatRoute:'api',chatApiProvider:apiService.provider,chatApiModel:v.chatApiProvider===apiService.provider&&v.chatApiModel?v.chatApiModel:apiService.default_model,chatEmbedded:false});
           }
         }
         draw();features.pollChat();return;
@@ -1018,7 +1019,7 @@
     $('#wb-project-form [name=name]').focus();
   }
   async function act(action,el){
-    if(action==='new'&&/^#maintenance(?:\/|$)/.test(location.hash)){location.hash='#maintenance/new';document.querySelector('#wd-maint-request')?.focus();return;}
+    if(action==='new'&&/^#maintenance(?:\/|$)/.test(location.hash)){location.hash=location.hash.startsWith('#maintenance/upgrades')?'#maintenance/upgrades/new':'#maintenance/new';document.querySelector('#wd-maint-request')?.focus();return;}
     if(action==='new'&&/^#discussion(?:\/|$)/.test(location.hash)){
       if(location.hash==='#discussion')window.dispatchEvent(new Event('workdesk-new-discussion'));
       else location.hash='#discussion';

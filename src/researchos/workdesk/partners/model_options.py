@@ -95,7 +95,9 @@ def codex_protocol_catalog(rpc):
                             'efforts':[e['reasoningEffort'] for e in item.get('supportedReasoningEfforts',[]) if isinstance(e.get('reasoningEffort'),str)],
                             'default_effort':item.get('defaultReasoningEffort')})
         cursor=page.get('nextCursor')
-        if not cursor or cursor in seen:
+        if not cursor:
             break
+        if not isinstance(cursor,str) or cursor in seen or len(seen) >= 100:
+            raise ValueError('官方型号目录分页未完整返回。')
         seen.add(cursor)
     return sorted(entries,key=lambda m:not m['is_default'])

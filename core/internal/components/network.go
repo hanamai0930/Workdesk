@@ -105,7 +105,7 @@ func (m *Manager) metadata(ctx context.Context, pkg, version string) (npmMetadat
 	}
 	var meta npmMetadata
 	e = json.Unmarshal(raw, &meta)
-	if e == nil && (meta.Name != pkg || meta.Version == "" || meta.Dist.Integrity == "" || !allowedURL(meta.Dist.Tarball)) {
+	if e == nil && (meta.Name != pkg || meta.Version == "" || (version != "latest" && version != meta.Version) || meta.Dist.Integrity == "" || !allowedURL(meta.Dist.Tarball)) {
 		e = errors.New("官方npm元数据身份或完整性缺失")
 	}
 	return meta, e

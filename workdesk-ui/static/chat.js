@@ -12,7 +12,7 @@ window.WorkdeskChat=function(B){
     const api=provider?(saved?services:apiServices).find(row=>row.provider===provider):apiServices[0];
     if(api&&!saved){
       v.chatApiProvider=api.provider;
-      if(!api.models.includes(v.chatApiModel))v.chatApiModel=api.default_model||api.models[0];
+      if(!v.chatApiModel)v.chatApiModel=api.default_model||api.models[0];
     }
     return {service:service(),services:B.services(),api,apiServices};
   }

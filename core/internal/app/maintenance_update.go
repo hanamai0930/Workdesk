@@ -104,6 +104,12 @@ func (a *App) queueMaintenanceUpdate(s *storage.Session, op, kind string, p map[
 	if access != memoryUIAccess {
 		return nil, errors.New("请在维护中心操作当前实例的程序更新")
 	}
+	if busy, err := a.officialUpdateInProgress(s); err != nil || busy {
+		if err != nil {
+			return nil, err
+		}
+		return nil, errors.New("官方更新操作正在运行，请稍后再维护程序")
+	}
 	id := str(p["request_id"])
 	if !uuidPattern.MatchString(id) {
 		return nil, errors.New("请选择已核对的维护请求")
