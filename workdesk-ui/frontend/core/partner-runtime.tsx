@@ -30,9 +30,10 @@ function Usage({run}: {run: PartnerRun}) {
     {usage && typeof usage === 'object' ? <details><summary>原生用量回执</summary><dl>{Object.entries(usage as Record<string, unknown>).map(([key,value]) => <div key={key}><dt>{usageNames[key] || key}</dt><dd>{typeof value === 'object' ? text(value) : String(value)}</dd></div>)}</dl></details> : <p className="wd-partners-note">原生用量：官方回执未提供。</p>}
   </div>;
 }
-function RequestInput({request,value,disabled,onChange}: {request:PendingRequest;value:string;disabled:boolean;onChange:(value:string)=>void}) {
+function RequestInput({request,value,disabled,onChange,login}: {login?:boolean;request:PendingRequest;value:string;disabled:boolean;onChange:(value:string)=>void}) {
   const choices=Array.isArray(request.options)?request.options.filter((item):item is {value:string;label:string}=>!!item&&typeof item==='object'&&typeof item.value==='string'&&typeof item.label==='string'):[];
-  return choices.length?<label>选择官方登录方式<NativeSelect aria-label="选择官方登录方式" value={value} disabled={disabled} onChange={event=>onChange(event.currentTarget.value)}><option value="">请选择</option>{choices.map(item=><option key={item.value} value={item.value}>{item.label}</option>)}</NativeSelect></label>:<label>补充内容<Textarea value={value} disabled={disabled} onChange={event=>onChange(event.currentTarget.value)}/></label>;
+  const choiceLabel=login?'选择官方登录方式':'选择回答';
+  return choices.length?<label>{choiceLabel}<NativeSelect aria-label={choiceLabel} value={value} disabled={disabled} onChange={event=>onChange(event.currentTarget.value)}><option value="">请选择</option>{choices.map(item=><option key={item.value} value={item.value}>{item.label}</option>)}</NativeSelect></label>:<label>补充内容<Textarea value={value} disabled={disabled} onChange={event=>onChange(event.currentTarget.value)}/></label>;
 }
 
 function NativeEvents({id}: {id: string}) {
@@ -61,8 +62,31 @@ function NativeEvents({id}: {id: string}) {
 export function PartnerRunList({runs,busy,blocked,perform,label,apiProviders}: {runs:PartnerRun[];busy:boolean;blocked:boolean;perform:PartnerPerform;label?:string;apiProviders?:{id:string;name:string}[]}) {
   return <div className="wd-partners-runs">{runs.map(run=><PartnerRunCard key={run.id} {...{run,busy,blocked,perform,label,apiProviders}}/>)}</div>;
 }
+export function PartnerRequests({run,blocked,perform}:{run:PartnerRun;blocked:boolean;perform:PartnerPerform}){
+  const [input,setInput]=useState<Record<string,string>>({});
+  if(terminal(run.state))return null;
+  return <>{run.pending_requests?.map(request=>{
+    const details=request.details||request.native||request.params;
+    const value=input[request.id]||'';
+    const target={run_id:run.id,request_id:request.id};
+    return <div className="wd-partners-request" key={request.id}>
+      <p>{request.message||(request.kind==='approval'?'官方端请求授权':'官方端等待补充输入')}</p>
+      {!!details&&<details><summary>本次工具与参数</summary><pre>{text(details)}</pre></details>}
+      {request.kind==='approval'?<div className="wd-partners-actions">
+        <Button variant="outline" className="wd-settings-button" disabled={blocked} onClick={()=>void perform('partner.approve',{...target,decision:'deny'},'已返回拒绝意见。')}>拒绝</Button>
+        <Button disabled={blocked} onClick={()=>void perform('partner.approve',{...target,decision:'allow'},'已返回本次授权。')}>允许本次操作</Button>
+      </div>:request.sensitive||request.input_type==='password'?<a href="#settings/accounts">前往账号与模型完成登录</a>:<form onSubmit={event=>{
+        event.preventDefault();
+        if(value.trim())void perform('partner.input',{...target,text:value.trim()},'补充内容已发送。',()=>setInput(prior=>({...prior,[request.id]:''})));
+      }}>
+        <RequestInput login={run.mode==='login'} request={request} value={value} disabled={blocked} onChange={next=>setInput(prior=>({...prior,[request.id]:next}))}/>
+        <Button type="submit" disabled={blocked||!value.trim()}>发送补充</Button>
+      </form>}
+    </div>;
+  })}</>;
+}
 function PartnerRunCard({run,busy,blocked,perform,label,apiProviders}: {run:PartnerRun;busy:boolean;blocked:boolean;perform:PartnerPerform;label?:string;apiProviders?:{id:string;name:string}[]}) {
-  const [input,setInput] = useState<Record<string,string>>({}), [closing,setClosing] = useState(false);
+  const [closing,setClosing] = useState(false);
   const connection=run.connection_snapshot||{}, version=run.release_snapshot?.version;
   const model=run.model||connection.model, name=label||names[run.partner_id||'']||run.partner_id||'官方工作端';
   const apiProvider=connection.api_provider||connection.driver_provider||'deepseek',apiName=apiProviders?.find(provider=>provider.id===apiProvider)?.name||apiProvider;
@@ -80,9 +104,7 @@ function PartnerRunCard({run,busy,blocked,perform,label,apiProviders}: {run:Part
   {unknown(run.state)&&run.result&&Object.keys(run.result).length>0&&<p className="wd-partners-note">已有官方结果。核对准确运行身份和本地退出证据后，可以接纳原结果；不会重新发送任务。</p>}
   {unknown(run.state)&&run.local_exit_confirmed===false&&<p className="wd-partners-note">缺少本地进程退出记录。</p>}
   {unknown(run.state)&&run.local_exit_confirmed===true&&<div className="wd-partners-request"><p>本地进程退出已确认，远端请求结果仍未知。</p>{closing?<div role="group" aria-label="确认结束本地追踪"><p>仅结束本地追踪。远端取消状态和费用以服务商记录为准。</p><div className="wd-partners-actions"><Button variant="outline" className="wd-settings-button" disabled={busy} onClick={()=>setClosing(false)}>继续保留追踪</Button><Button disabled={busy} onClick={()=>void perform('partner.reconcile',{run_id:run.id,resolution:'close_local_tracking'},'已结束本地追踪，远端结果仍保留未知。',()=>setClosing(false))}>确认结束本地追踪</Button></div></div>:<Button variant="outline" className="wd-settings-button" disabled={busy} onClick={()=>setClosing(true)}>保留远端结果未知，结束本地追踪</Button>}</div>}
-  {!terminal(run.state)&&run.pending_requests?.map(request=><div className="wd-partners-request" key={request.id}><p>{request.message||(request.kind==='approval'?'官方端请求授权':'官方端等待补充输入')}</p>{!!(request.details||request.native||request.params)&&<details><summary>本次工具与参数</summary><pre>{text(request.details||request.native||request.params)}</pre></details>}
-    {request.kind==='approval'?<div className="wd-partners-actions"><Button variant="outline" className="wd-settings-button" disabled={blocked} onClick={()=>void perform('partner.approve',{run_id:run.id,request_id:request.id,decision:'deny'},'已返回拒绝意见。')}>拒绝</Button><Button disabled={blocked} onClick={()=>void perform('partner.approve',{run_id:run.id,request_id:request.id,decision:'allow'},'已返回本次授权。')}>允许本次操作</Button></div>:<form onSubmit={event=>{event.preventDefault();const value=input[request.id]?.trim();if(value)void perform('partner.input',{run_id:run.id,request_id:request.id,text:value},'补充内容已发送。',()=>setInput(prior=>({...prior,[request.id]:''})));}}><RequestInput request={request} value={input[request.id]||''} disabled={blocked} onChange={value=>setInput(prior=>({...prior,[request.id]:value}))}/><Button type="submit" disabled={blocked||!input[request.id]?.trim()}>发送补充</Button></form>}
-  </div>)}
+  <PartnerRequests key={run.id} run={run} blocked={blocked} perform={perform}/>
   <NativeEvents id={run.id}/>
   </div>;
 }

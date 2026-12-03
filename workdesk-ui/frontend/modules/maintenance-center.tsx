@@ -3,10 +3,11 @@ import './maintenance-center.css';
 import {Wrench, ChevronRight} from 'lucide-react';
 import {coreClient as core} from '../core/client';
 import {partnerIds,partnerName,modelName} from '../lib/partner-labels';
+import {PartnerRequests,type PartnerPerform,type PartnerRun} from '../core/partner-runtime';
 import {OfficialUpdates} from './official-updates';
 import {readMaintenanceHandoff} from './maintenance-handoff';
 
-type RecordRow = {request_type?:string; acceptance?:string; context?:Record<string,unknown>; id:string; request:string; source_label?:string; source_route?:string; state:string; resolution:string; updated:number;
+type RecordRow = {run_access?:string;pending_run?:PartnerRun;request_type?:string; acceptance?:string; context?:Record<string,unknown>; id:string; request:string; source_label?:string; source_route?:string; state:string; resolution:string; updated:number;
   turn?:number; task_id?:string; task_state?:string; answer?:string; model?:string; digest?:string; files?:string; patch?:string};
 type Update = {state:string; message?:string; digest?:string};
 type Issue = {state:string; title:string; body:string; url?:string; web_url?:string; message?:string};
@@ -18,6 +19,7 @@ const labels:Record<string,string>={open:'处理中',resolved:'已解决',unreso
   CANCELLED:'已取消',WAITING_APPROVAL:'等待审批',WAITING_INPUT:'等待输入',RUNNING:'正在工作',RESERVED:'已排队',STOPPED_RUNTIME:'已停止',SEND_INTENT:'正在派发',SEND_UNKNOWN:'派发结果待核对',STOP_UNKNOWN:'停止结果待核对',ORPHANED_UNKNOWN:'运行结果待核对',STOP_REQUESTED:'正在停止'};
 const finished=(state?:string)=>!!state&&['COMPLETED','FAILED','FAILED_NO_SEND','INTERRUPTED','STOPPED_RUNTIME','CANCELLED','STOPPED'].includes(state);
 const label=(state:string)=>labels[state]||state;
+const accessLabels:Record<string,string>={full:'完全访问',workspace:'请求批准',auto:'自动审核',read_only:'只读',computer_only:'仅操作选定窗口'};
 const messages=new Map<string,string>();
 const detailUrl=(name:string,id:string)=>'v2/maintenance-'+name+'?id='+encodeURIComponent(id);
 const errorText=(error:unknown)=>error instanceof Error?error.message:String(error);
@@ -78,13 +80,16 @@ function RequestPage({section,recordId,handoffId}:CenterProps){
   const [catalogReady,setCatalogReady]=useState(false),[choices,setChoices]=useState<Choice[]>([]),[choice,setChoice]=useState(''),[projects,setProjects]=useState<{id:string;name:string}[]>([]),[source,setSource]=useState('');
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[note,setNote]=useState(''),[confirm,setConfirm]=useState('');
   const alive=useRef(false), stableId=useRef(handoffId||crypto.randomUUID()), acting=useRef(false);
+  const [receiptMessage,setReceiptMessage]=useState('');
+  const readVersion=useRef(0);
   const selected=choices.find(c=>c.id===choice);
   const upgrade=section==='upgrades'||row?.request_type==='upgrade';
   const history=records.filter(r=>upgrade?r.request_type==='upgrade':r.request_type!=='upgrade');
   const read=useCallback(async()=>{
     if(!recordId)return;
+    const version=++readVersion.current;
     const [r,u]=await Promise.all([core.request<RecordRow>(detailUrl('request',recordId)),core.request<Update>(detailUrl('update',recordId))]);
-    if(alive.current){setRow(r);setUpdate(u);}
+    if(alive.current&&version===readVersion.current){setRow(r);setUpdate(u);}
   },[recordId]);
   useEffect(()=>{
     alive.current=true;
@@ -158,6 +163,15 @@ function RequestPage({section,recordId,handoffId}:CenterProps){
   async function doRefresh(action:()=>Promise<unknown>){
     try{await action();}finally{await read();}
   }
+  const uncertain=row?.task_id?core.uncertainCommands(row.task_id).filter(c=>c.owner===row.task_id&&['partner.approve','partner.input'].includes(c.kind)):[];
+  const respond:PartnerPerform=(kind,payload,success,after)=>act(async()=>{
+    if(!row?.task_id||uncertain.length)return;
+    setReceiptMessage('');
+    try{
+      await core.command(kind,payload,undefined,row.task_id);
+      if(alive.current){after?.();setReceiptMessage(success);}
+    }finally{await read();}
+  });
   const familyChoices=choices.filter(c=>c.provider===selected?.provider);
   const models=new Map(familyChoices.map(c=>[c.model,c.label]));
   const connections=familyChoices.filter(c=>c.model===selected?.model);
@@ -194,7 +208,17 @@ function RequestPage({section,recordId,handoffId}:CenterProps){
       {row.context&&<details><summary>查看参考资料</summary><pre>{JSON.stringify(row.context,null,2)}</pre></details>}
       {row.source_route&&<a href={row.source_route}>返回{row.source_label||'来源'}</a>}
       {row.task_id&&<><div className="mc-title"><h3>{row.model||'维护伙伴'}</h3><a href={'#work/task/'+row.task_id}>查看工作过程</a></div>
-        <small role="status">{label(row.task_state||'RESERVED')}</small>{row.answer&&<p className="mc-answer">{row.answer}</p>}</>}
+        <small role="status">{label(row.task_state||'RESERVED')}{row.run_access&&' · '+(accessLabels[row.run_access]||row.run_access)}</small>{row.answer&&<p className="mc-answer">{row.answer}</p>}</>}
+      {row.pending_run&&<section className="mc-input" aria-label="待处理请求">
+        <h3>{row.pending_run.pending_requests?.some(r=>r.kind==='approval')?'待审批操作':'待补充输入'}</h3>
+        <PartnerRequests key={row.pending_run.id} run={row.pending_run} blocked={busy||!!uncertain.length} perform={respond}/>
+      </section>}
+      {receiptMessage&&<p role="status">{receiptMessage}</p>}
+      {uncertain.map(c=><button key={c.id} disabled={busy} onClick={()=>act(async()=>{
+        const receipt=await core.receipt(c.id);
+        setReceiptMessage(receipt.state==='RECORDED'?'已核对原操作回执。':'尚未查到原操作回执，请稍后核对。');
+        await read();
+      })}>核对原操作回执</button>)}
       {row.resolution==='open'&&!running&&!updating&&['REPORTED','DRAFT','REVIEWED','REVERTED'].includes(row.state)&&<div className="mc-input">
         {!row.task_id?partner:<label>补充说明<textarea rows={2} value={note} onChange={e=>setNote(e.target.value)} placeholder="还需要伙伴检查什么？"/></label>}
         {row.state==='REPORTED'&&projects.length>0&&<details><summary>选择对应版本的源码项目</summary><select aria-label="源码项目" value={source} onChange={e=>setSource(e.target.value)}><option value="">使用随程序提供的源码</option>

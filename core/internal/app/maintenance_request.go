@@ -19,32 +19,40 @@ import (
 	"workdesk/core/internal/storage"
 )
 
+type maintenancePendingRun struct {
+	ID       string          `json:"id"`
+	State    string          `json:"state"`
+	Requests json.RawMessage `json:"pending_requests"`
+}
+
 type maintenanceRequest struct {
-	RequestType    string         `json:"request_type,omitempty"`
-	Acceptance     string         `json:"acceptance,omitempty"`
-	Context        map[string]any `json:"context,omitempty"`
-	Implementation string         `json:"implementation,omitempty"`
-	Resolution     string         `json:"resolution,omitempty"`
-	SourceRoute    string         `json:"source_route,omitempty"`
-	SourceLabel    string         `json:"source_label,omitempty"`
-	Updated        int64          `json:"updated,omitempty"`
-	TaskID         string         `json:"task_id,omitempty"`
-	AttemptID      string         `json:"attempt_id,omitempty"`
-	Turn           int            `json:"turn,omitempty"`
-	Provider       string         `json:"provider,omitempty"`
-	Model          string         `json:"model,omitempty"`
-	Connection     string         `json:"connection,omitempty"`
-	TaskState      string         `json:"task_state,omitempty"`
-	Answer         string         `json:"answer,omitempty"`
-	ID             string         `json:"id"`
-	Request        string         `json:"request"`
-	Base           string         `json:"base"`
-	Draft          string         `json:"draft"`
-	Candidate      string         `json:"candidate"`
-	State          string         `json:"state"`
-	Digest         string         `json:"digest"`
-	Patch          string         `json:"patch"`
-	Files          string         `json:"files"`
+	RunAccess      string                 `json:"run_access,omitempty"`
+	PendingRun     *maintenancePendingRun `json:"pending_run,omitempty"`
+	RequestType    string                 `json:"request_type,omitempty"`
+	Acceptance     string                 `json:"acceptance,omitempty"`
+	Context        map[string]any         `json:"context,omitempty"`
+	Implementation string                 `json:"implementation,omitempty"`
+	Resolution     string                 `json:"resolution,omitempty"`
+	SourceRoute    string                 `json:"source_route,omitempty"`
+	SourceLabel    string                 `json:"source_label,omitempty"`
+	Updated        int64                  `json:"updated,omitempty"`
+	TaskID         string                 `json:"task_id,omitempty"`
+	AttemptID      string                 `json:"attempt_id,omitempty"`
+	Turn           int                    `json:"turn,omitempty"`
+	Provider       string                 `json:"provider,omitempty"`
+	Model          string                 `json:"model,omitempty"`
+	Connection     string                 `json:"connection,omitempty"`
+	TaskState      string                 `json:"task_state,omitempty"`
+	Answer         string                 `json:"answer,omitempty"`
+	ID             string                 `json:"id"`
+	Request        string                 `json:"request"`
+	Base           string                 `json:"base"`
+	Draft          string                 `json:"draft"`
+	Candidate      string                 `json:"candidate"`
+	State          string                 `json:"state"`
+	Digest         string                 `json:"digest"`
+	Patch          string                 `json:"patch"`
+	Files          string                 `json:"files"`
 }
 
 func maintenanceGit(root, input string, args ...string) (string, error) {
@@ -315,14 +323,33 @@ func (a *App) maintenanceView(id string) (any, error) {
 
 func populateMaintenanceTask(s *storage.Session, row *maintenanceRequest) error {
 	if row.TaskID != "" {
-		result, err := s.Execute(`SELECT t.state,COALESCE(json_extract(a.result,'$.answer'),json_extract(a.result,'$.errors[0].message'),'')
-            FROM tasks t JOIN attempts a ON a.task_id=t.id WHERE t.id=? ORDER BY a.started DESC LIMIT 1`, []any{row.TaskID})
+		result, err := s.Execute(`SELECT t.state,a.id,COALESCE(json_extract(a.result,'$.answer'),json_extract(a.result,'$.errors[0].message'),'')
+            FROM tasks t JOIN attempts a ON a.task_id=t.id WHERE t.id=? ORDER BY a.started DESC,a.rowid DESC LIMIT 1`, []any{row.TaskID})
 		if err != nil {
 			return err
 		}
 		if len(result.Rows) > 0 {
 			row.TaskState = str(result.Rows[0][0])
-			row.Answer = str(result.Rows[0][1])
+			row.Answer = str(result.Rows[0][2])
+			if row.AttemptID != "" && row.AttemptID == str(result.Rows[0][1]) && !maintenanceTurnFinished(row.TaskState) {
+				// Only the exact attempt owned by this maintenance ticket can receive a response.
+				runs, e := s.Execute(`SELECT id,json_extract(data,'$.state'),json_extract(data,'$.pending_requests'),json_extract(data,'$.resolved_permission.value')
+                   FROM core_partner_objects WHERE kind='run' AND json_extract(data,'$.parent_task_id')=?
+                   AND json_extract(data,'$.parent_attempt_id')=? LIMIT 2`, []any{row.TaskID, row.AttemptID})
+				if e != nil {
+					return e
+				}
+				if len(runs.Rows) == 1 {
+					run := runs.Rows[0]
+					row.RunAccess = str(run[3])
+					switch state := str(run[1]); state {
+					case "WAITING_APPROVAL", "WAITING_INPUT", "WAITING_USER", "RUNNING":
+						if pending := str(run[2]); pending != "" && pending != "null" && pending != "[]" {
+							row.PendingRun = &maintenancePendingRun{str(run[0]), state, json.RawMessage(pending)}
+						}
+					}
+				}
+			}
 		}
 	}
 	return nil

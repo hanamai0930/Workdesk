@@ -61,7 +61,7 @@ def start(service, db, p):
         payload = {'project_id': project['project_id'], 'work_scene': 'development', 'goal': goal,
                    'connection_id':p['connection_id'], 'connection_revision':p['connection_revision'],
                    'provider':p['provider'], 'model':p['model']}
-    payload['access'] = 'workspace'
+    payload['access'] = 'full'
     service.monitor.guard(db, payload)
     payload, selection = service.resources.before(db, 'independent.send', payload)
     receipt = service.file_inspector.send(db, payload)

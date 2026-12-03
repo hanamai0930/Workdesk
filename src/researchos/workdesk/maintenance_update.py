@@ -41,7 +41,23 @@ def git(place, *args, stdin=None):
                     '-C',place,*args], place, stdin=stdin)
 
 
-def frozen_source(folder, row, profile):
+def development_baseline(profile, revision):
+    program = Path(profile['program_root'])
+    user = Path(profile['user_root'])
+    pointer = user/'config/maintenance-source.json'
+    if pointer.is_file():
+        saved = read(pointer)
+        if saved['implementation_revision'] == revision:
+            root = Path(saved['root']).resolve(strict=True)
+            if not root.is_relative_to((user/'runtime/maintenance-updates').resolve()):
+                raise ValueError('当前维护源码位置无效')
+            if git(root, 'rev-parse','HEAD^{commit}').decode().strip() != saved['commit']:
+                raise ValueError('当前维护源码提交与已安装版本不一致')
+            return root, saved['commit']
+    return program, git(program, 'rev-parse','HEAD^{commit}').decode().strip()
+
+
+def frozen_source(folder, row, profile, revision):
     source = folder / 'source'
     candidate = checked(Path(profile['user_root']), 'maintenance-candidates/' + row['id'] + '/candidate')
     if candidate != Path(row['candidate']) or not io_path(candidate).is_dir():
@@ -52,20 +68,31 @@ def frozen_source(folder, row, profile):
         marker = read(Path(profile['program_root']) / 'release.json')
         if maintenance_source_hash(source) not in (marker.get('maintenance_source_sha256'), marker.get('maintenance_public_sha256')):
             raise ValueError('当前安装版本与审阅补丁的源码基线不一致')
-    else:
-        program = Path(profile['program_root'])
-        pointer = Path(profile['user_root']) / 'config/maintenance-source.json'
-        if pointer.is_file() and read(pointer)['implementation_revision'] == row.get('implementation'):
-            expected_base = read(pointer)['commit']
-        else:
-            expected_base = git(program, 'rev-parse', 'HEAD^{commit}').decode().strip()
-        if expected_base != row['base']:
-            raise ValueError('开发源码基线已经变化，请重新诊断')
     raw = row['patch'].encode('utf-8')
     if digest(raw) != row['digest']:
         raise ValueError('已审阅补丁摘要改变')
     git(source, 'apply','--index','--whitespace=error','-',stdin=raw)
     names = git(source, 'diff','--cached','--name-only','-z','--no-renames',row['base']).decode().strip('\0').split('\0')
+    if profile['channel'] == 'development':
+        current, base = development_baseline(profile, revision)
+        if base != row['base'] or row.get('implementation',revision) != revision:
+            # A compiled component must include all of its current sources.
+            # Direct file replacements separately verify each live preimage in make_plan.
+            kinds = {source_kind(name) for name in names}
+            inputs = [path for kind,path in (('go','core'),('ui','workdesk-ui')) if kind in kinds]
+            if inputs and git(current,'status','--porcelain','--untracked-files=normal','--',*inputs).strip():
+                raise ValueError('待构建组件有未提交的源码修改，请核对后再验证旧补丁')
+        if base != row['base']:
+            git(source,'fetch','--no-tags','--',current,base)
+            git(source,'merge-base','--is-ancestor',row['base'],base)
+            conflicts = git(source,'--literal-pathspecs','diff','--name-only','--no-renames','-z',
+                            row['base'],base,'--',*names)
+            if conflicts:
+                raise ValueError('补丁涉及的文件已在现用版本改变，请重新审阅：'+
+                                 '、'.join(conflicts.decode().rstrip('\x00').split('\x00')))
+            # This is the private build tree. The partner's edit and review copies stay intact.
+            git(source,'checkout','--force','--detach',base)
+            git(source,'apply','--index','--whitespace=error','-',stdin=raw)
     git(source, '-c','user.name=Workdesk','-c','user.email=local@workdesk.invalid','-c','commit.gpgsign=false',
         'commit','--no-verify','-qm','Local repair '+row['id'])
     return source, names, git(source,'rev-parse','HEAD').decode().strip()
@@ -132,10 +159,11 @@ def same_source_base(root, source, name, base):
 
 
 def make_plan(folder, profile, row, previous, expected_revision):
-    if previous['implementation_revision'] != expected_revision or row.get('implementation', expected_revision) != expected_revision:
+    if previous['implementation_revision'] != expected_revision or (
+            profile['channel'] != 'development' and row.get('implementation', expected_revision) != expected_revision):
         raise ValueError('程序版本已更新，请在现用版本重新建立维护请求')
     program = Path(profile['program_root'])
-    source, names, commit = frozen_source(folder, row, profile)
+    source, names, commit = frozen_source(folder, row, profile, expected_revision)
     kinds = {name:source_kind(name) for name in names}
     source_files = previous['source_files'].copy()
     binary = Path(previous['executable'])

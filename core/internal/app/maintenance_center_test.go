@@ -135,3 +135,60 @@ func TestOpenEndedUpgradeIntake(t *testing.T) {
 		t.Fatal(saved, err)
 	}
 }
+
+func TestMaintenancePendingRequestsBelongToCurrentTurn(t *testing.T) {
+	a := toolFixture(t)
+	if err := a.DB.MigratePartners(); err != nil {
+		t.Fatal(err)
+	}
+	err := a.write(func(s *storage.Session) error {
+		for _, sql := range []string{
+			"CREATE TABLE tasks(id TEXT PRIMARY KEY,state TEXT)",
+			"CREATE TABLE attempts(id TEXT PRIMARY KEY,task_id TEXT,started REAL,result TEXT)",
+			"INSERT INTO tasks VALUES('ticket-task','WAITING_APPROVAL')",
+			"INSERT INTO attempts VALUES('first','ticket-task',1,'{}'),('second','ticket-task',1,'{}')",
+		} {
+			if _, err := s.Execute(sql, nil); err != nil {
+				return err
+			}
+		}
+		for _, attempt := range []string{"first", "second"} {
+			run := map[string]any{"id": "run-" + attempt, "state": "WAITING_APPROVAL", "parent_task_id": "ticket-task", "parent_attempt_id": attempt,
+				"resolved_permission": map[string]any{"value": "workspace"},
+				"pending_requests":    []any{map[string]any{"id": "request-" + attempt, "kind": "approval"}}}
+			if err := putPartner(s, "run", run); err != nil {
+				return err
+			}
+		}
+		current := maintenanceRequest{TaskID: "ticket-task", AttemptID: "second"}
+		if err := populateMaintenanceTask(s, &current); err != nil {
+			return err
+		}
+		if current.RunAccess != "workspace" || current.PendingRun == nil || current.PendingRun.ID != "run-second" || !strings.Contains(string(current.PendingRun.Requests), "request-second") {
+			t.Fatal(current)
+		}
+		for _, attempt := range []string{"first", ""} {
+			stale := maintenanceRequest{TaskID: "ticket-task", AttemptID: attempt}
+			if err := populateMaintenanceTask(s, &stale); err != nil {
+				return err
+			}
+			if stale.PendingRun != nil || stale.RunAccess != "" {
+				t.Fatalf("stale turn exposed request: %+v", stale)
+			}
+		}
+		if _, err := s.Execute("UPDATE tasks SET state='COMPLETED'", nil); err != nil {
+			return err
+		}
+		completed := maintenanceRequest{TaskID: "ticket-task", AttemptID: "second"}
+		if err := populateMaintenanceTask(s, &completed); err != nil {
+			return err
+		}
+		if completed.PendingRun != nil {
+			t.Fatal("completed turn exposed a stale request")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
