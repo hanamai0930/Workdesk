@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
+import {transferUserRequest} from './maintenance-handoff';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { NativeSelect } from '../components/ui/native-select';
@@ -47,6 +48,7 @@ export function PartnerWork({runId,detail}: {runId?:string;detail?:TaskDetail}) 
   const blocked=busy||!data||pending.length>0;
   async function perform(kind:string,payload:Record<string,unknown>,success:string,after?:()=>void) {
     if(lock.current||busy||!data||(pending.length&&!kind.endsWith('.reconcile')))return;
+    if(kind==='independent.send'&&transferUserRequest(String(payload.goal||''),'独立工作'))return;
     lock.current=true;setBusy(true);setNotice('');setError('');
     try {
       const value=await coreClient.command<Receipt>(kind,payload);

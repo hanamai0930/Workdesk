@@ -1,0 +1,177 @@
+import {useCallback, useEffect, useRef, useState} from 'react';
+import './maintenance-center.css';
+import {Wrench, ChevronRight} from 'lucide-react';
+import {coreClient as core} from '../core/client';
+import {readMaintenanceHandoff} from './maintenance-handoff';
+
+type RecordRow = {id:string; request:string; source_label?:string; source_route?:string; state:string; resolution:string; updated:number;
+  turn?:number; task_id?:string; task_state?:string; answer?:string; model?:string; digest?:string; files?:string; patch?:string};
+type Update = {state:string; message?:string; digest?:string};
+type Issue = {state:string; title:string; body:string; url?:string; web_url?:string; message?:string};
+type Connection = {id:string;revision:number|string;provider:string;model:string;name:string;available:boolean;turn_models?:{id:string;name?:string}[]};
+type Choice = {id:string; provider:string; model:string; connection_id:string; connection_revision:string; label:string};
+const labels:Record<string,string>={open:'处理中',resolved:'已解决',unresolved:'未解决',REPORTED:'已登记',DRAFT:'编辑副本已就绪',REVIEWED:'差异已核对',
+  REVERTED:'候选改动已撤回',APPLIED:'改动已写入候选',BUILDING:'正在构建和验证',READY:'可安装',INSTALLING:'正在安装',INSTALLED:'已安装',
+  ROLLING_BACK:'正在恢复',ROLLED_BACK:'已恢复上一版',FAILED:'失败',FAILED_NO_SEND:'启动失败',COMPLETED:'已完成',INTERRUPTED:'已中断',
+  CANCELLED:'已取消',WAITING_APPROVAL:'等待审批',WAITING_INPUT:'等待输入',RUNNING:'正在工作',RESERVED:'已排队',STOPPED_RUNTIME:'已停止',SEND_INTENT:'正在派发',SEND_UNKNOWN:'派发结果待核对',STOP_UNKNOWN:'停止结果待核对',ORPHANED_UNKNOWN:'运行结果待核对',STOP_REQUESTED:'正在停止'};
+const finished=(state?:string)=>!!state&&['COMPLETED','FAILED','FAILED_NO_SEND','INTERRUPTED','STOPPED_RUNTIME','CANCELLED','STOPPED'].includes(state);
+const label=(state:string)=>labels[state]||state;
+const messages=new Map<string,string>();
+const detailUrl=(name:string,id:string)=>'v2/maintenance-'+name+'?id='+encodeURIComponent(id);
+const errorText=(error:unknown)=>error instanceof Error?error.message:String(error);
+
+function IssueFeedback({id}:{id:string}){
+  const [issue,setIssue]=useState<Issue>(),[title,setTitle]=useState(''),[body,setBody]=useState(''),[error,setError]=useState(''),[sending,setSending]=useState(false);
+  useEffect(()=>{
+    const abort=new AbortController();
+    async function read(){
+      try{const v=await core.request<Issue>(detailUrl('issue',id),{signal:abort.signal});if(abort.signal.aborted)return;
+        setIssue(v);setTitle(v.title);setBody(v.body);
+      }catch(e){if(!abort.signal.aborted)setError(errorText(e));}
+    }
+    void read();return()=>abort.abort();
+  },[id]);
+  useEffect(()=>{
+    if(issue?.state!=='SENDING')return;
+    const abort=new AbortController();let timer:ReturnType<typeof setTimeout>;
+    const poll=async()=>{try{
+        const v=await core.request<Issue>(detailUrl('issue',id),{signal:abort.signal});
+        if(!abort.signal.aborted){setIssue(v);if(v.state==='SENDING')timer=setTimeout(poll,1500);}
+      }catch(e){if(!abort.signal.aborted){setError(errorText(e));timer=setTimeout(poll,3000);}}};
+    timer=setTimeout(poll,1500);return()=>{abort.abort();clearTimeout(timer);};
+  },[id,issue?.state]);
+  async function submit(check=false){
+    setSending(true);setError('');
+    try{setIssue(await core.request<Issue>('v2/maintenance-issue',{method:'POST',headers:{'Content-Type':'application/json'},
+      body:JSON.stringify(check?{request_id:id,check_receipt:true}:{request_id:id,title,body,confirm_public:true})}));}catch(e){setError(errorText(e));}finally{setSending(false);}
+  }
+  return <section className="mc-card"><h2>反馈至 GitHub</h2><p>以下内容将公开到 hanamai0930/Workdesk。</p>
+    {issue&&<>{['READY','WEB'].includes(issue.state)&&<><label>标题<input value={title} readOnly={issue.state!=='READY'} onChange={e=>setTitle(e.target.value)}/></label>
+      <label>公开内容<textarea rows={5} value={body} readOnly={issue.state!=='READY'} onChange={e=>setBody(e.target.value)}/></label></>}
+      {issue.message&&<p role="status">{issue.message}</p>}
+      {issue.state==='READY'&&<button disabled={sending||!title.trim()||!body.trim()} onClick={()=>submit()}>确认公开并提交 Issue</button>}
+      {issue.state==='SENDING'&&<p>正在提交…</p>}
+      {issue.url&&<a target="_blank" rel="noreferrer" href={issue.url}>查看 GitHub Issue</a>}
+      {issue.web_url&&<a target="_blank" rel="noreferrer" href={issue.web_url}>打开 GitHub 完成提交</a>}
+      {['UNKNOWN','WEB'].includes(issue.state)&&<button disabled={sending} onClick={()=>submit(true)}>核对 GitHub 回执</button>}</>}
+    {error&&<p role="alert">{error}</p>}</section>;
+}
+
+export function MaintenanceCenter({recordId,handoffId}:{recordId?:string;handoffId?:string}){
+  const [request,setRequest]=useState(''),[handoff,setHandoff]=useState<ReturnType<typeof readMaintenanceHandoff>>(null);
+  const [records,setRecords]=useState<RecordRow[]>([]),[row,setRow]=useState<RecordRow>(),[update,setUpdate]=useState<Update>();
+  const [catalogReady,setCatalogReady]=useState(false),[release,setRelease]=useState(false),[choices,setChoices]=useState<Choice[]>([]),[choice,setChoice]=useState(''),[projects,setProjects]=useState<{id:string;name:string}[]>([]),[source,setSource]=useState('');
+  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[note,setNote]=useState(''),[confirm,setConfirm]=useState('');
+  const alive=useRef(false), stableId=useRef(handoffId||crypto.randomUUID()), acting=useRef(false);
+  const selected=choices.find(c=>c.id===choice);
+  const read=useCallback(async()=>{
+    if(!recordId)return;
+    const [r,u]=await Promise.all([core.request<RecordRow>(detailUrl('request',recordId)),core.request<Update>(detailUrl('update',recordId))]);
+    if(alive.current){setRow(r);setUpdate(u);}
+  },[recordId]);
+  useEffect(()=>{
+    alive.current=true;
+    async function load(){
+      const identity=await core.loadIdentity();if(!alive.current)return;
+      setRelease(identity.channel==='release');
+      const h=handoffId?readMaintenanceHandoff(handoffId):null;
+      setHandoff(h);setRequest(h?.request||'');
+      if(!recordId){
+        const {requests}=await core.request<{requests:RecordRow[]}>('v2/maintenance-requests');if(!alive.current)return;
+        if(handoffId&&requests?.some(r=>r.id===handoffId)){location.hash='#maintenance/'+handoffId;return;}
+        setRecords(requests||[]);
+      }else{
+        await read();if(!alive.current)return;
+        const pending=messages.get(recordId);if(pending){setError(pending);messages.delete(recordId);}
+      }
+      if(identity.channel==='release'&&recordId){
+        let cursor='';const registered:{id:string;name:string}[]=[];
+        do{const v=await core.request<{projects:{id:string;name:string}[];has_more:boolean;cursor:string}>('v2/projects?limit=200&cursor='+encodeURIComponent(cursor));
+          registered.push(...v.projects);cursor=v.has_more?v.cursor:'';}while(alive.current&&cursor);
+        if(alive.current)setProjects(registered);
+      }
+    }
+    void load().catch(e=>{if(alive.current)setError(errorText(e));});
+    void core.request<{connections:Connection[]}>('v1/execution-resources').then(v=>{
+      if(!alive.current)return;
+      const options=(v.connections||[]).filter(c=>c.available&&c.turn_models?.length).flatMap(c=>c.turn_models!.map(m=>({
+        id:JSON.stringify([c.id,m.id]),provider:c.provider,model:m.id,connection_id:c.id,connection_revision:String(c.revision),
+        label:c.name+' · '+(m.name||m.id)})));
+      setChoices(options);const preferred=v.connections?.find(c=>c.available&&c.turn_models?.length&&c.provider==='codex')||v.connections?.find(c=>c.available&&c.turn_models?.length);
+      setChoice((options.find(o=>o.connection_id===preferred?.id&&o.model===preferred?.model)||options[0])?.id||'');
+    }).catch(e=>{if(alive.current)setError(errorText(e));}).finally(()=>{if(alive.current)setCatalogReady(true);});
+    return()=>{alive.current=false;};
+  },[recordId,handoffId,read]);
+  const running=!!row?.task_id&&!finished(row?.task_state);
+  const updating=['BUILDING','INSTALLING','ROLLING_BACK'].includes(update?.state||'');
+  useEffect(()=>{
+    if(!running&&!updating)return;
+    let stopped=false,timer:ReturnType<typeof setTimeout>;
+    const poll=async()=>{try{await read();if(!stopped)setError('');}catch(e){if(!stopped)setError(errorText(e));}if(!stopped)timer=setTimeout(poll,2500);};
+    timer=setTimeout(poll,1800);return()=>{stopped=true;clearTimeout(timer);};
+  },[read,running,updating]);
+  async function act(fn:()=>Promise<void>){
+    if(acting.current)return;acting.current=true;setError('');setBusy(true);
+    try{await fn();}catch(e){if(alive.current)setError(errorText(e));}finally{acting.current=false;if(alive.current)setBusy(false);}
+  }
+  const command=(kind:string,payload:object)=>core.command('maintenance.'+kind,{request_id:recordId,...payload});
+  async function start(id:string,current?:RecordRow){
+    if(!current||current.state==='REPORTED')await core.command('maintenance.prepare',{request_id:id,source_project_id:source});
+    if(!selected&&!current?.task_id)throw Error('已保存维护记录。请在「账号与模型」接通维护伙伴，再开始诊断。');
+    const model=selected?{provider:selected.provider,model:selected.model,connection_id:selected.connection_id,connection_revision:selected.connection_revision}:{};
+    await core.command('repair-center.start',{request_id:id,expected_turn:current?.turn||0,...model,note:current?.task_id?note:''});
+    if(alive.current)setNote('');
+  }
+  async function file(){
+    const id=stableId.current;
+    await core.command('maintenance.report',{request:request.trim(),source_label:handoff?.source_label||'',source_route:handoff?.source_route||''},id);
+    if(selected){try{await start(id);}catch(e){messages.set(id,errorText(e));}}
+    if(alive.current)location.hash='#maintenance/'+id;
+  }
+  async function verify(){
+    if(!row)return;
+    let digest=row.digest;
+    if(row.state==='DRAFT'||row.state==='REVERTED'){
+      const op=await command('review',{});digest=op.receipt.digest;
+    }
+    if(row.state!=='APPLIED')await command('apply',{digest});
+    await command('build',{digest});
+  }
+  async function doRefresh(action:()=>Promise<unknown>){
+    try{await action();}finally{await read();}
+  }
+  const partner=<label>维护伙伴<select value={choice} onChange={e=>setChoice(e.target.value)} disabled={busy||!choices.length}>
+    {!choices.length&&<option>{catalogReady?'暂无可用伙伴':'正在读取伙伴…'}</option>}{choices.map(c=><option key={c.id} value={c.id}>{c.label}</option>)}</select></label>;
+  return <main className="mc-page">
+    <header className="mc-heading"><span className="mc-symbol"><Wrench size={22}/></span><h1>维护中心</h1>{release&&<a className="mc-release" href="#settings/diagnostics">发行版更新</a>}</header>
+    {error&&<p role="alert" className="mc-error">{error}</p>}
+    {!recordId?<><form className="mc-card" onSubmit={e=>{e.preventDefault();void act(file);}}>
+      <h2>报告问题</h2>{handoff&&<a href={handoff.source_route}>来自{handoff.source_label}</a>}
+      <label htmlFor="wd-maint-request">遇到了什么问题？</label>
+      <textarea id="wd-maint-request" rows={4} maxLength={4000} value={request} placeholder="描述出现问题的位置、当时的操作和看到的结果…" onChange={e=>setRequest(e.target.value)}/>
+      <div className="mc-compose">{partner}<button className="mc-primary" disabled={busy||!catalogReady||!request.trim()}>{busy?'正在登记…':selected?'提交并诊断':'登记问题'}</button></div>
+    </form><section className="mc-history"><h2>维护记录</h2>{!records.length?<p>暂无维护记录</p>:records.map(r=><a key={r.id} href={'#maintenance/'+r.id}>
+      <span>{r.request}</span><small>{label(r.resolution)}</small><ChevronRight size={15}/></a>)}</section></>:row?<><section className="mc-card">
+      <div className="mc-title"><h2>问题记录</h2><small>{label(row.resolution)}</small></div><p className="mc-answer">{row.request}</p>
+      {row.source_route&&<a href={row.source_route}>返回{row.source_label||'来源'}</a>}
+      {row.task_id&&<><div className="mc-title"><h3>{row.model||'维护伙伴'}</h3><a href={'#work/task/'+row.task_id}>查看工作过程</a></div>
+        <small role="status">{label(row.task_state||'RESERVED')}</small>{row.answer&&<p className="mc-answer">{row.answer}</p>}</>}
+      {row.resolution==='open'&&!running&&!updating&&['REPORTED','DRAFT','REVIEWED','REVERTED'].includes(row.state)&&<div className="mc-input">
+        {!row.task_id?partner:<label>补充说明<textarea rows={2} value={note} onChange={e=>setNote(e.target.value)} placeholder="还需要伙伴检查什么？"/></label>}
+        {row.state==='REPORTED'&&projects.length>0&&<details><summary>选择对应版本的源码项目</summary><select aria-label="源码项目" value={source} onChange={e=>setSource(e.target.value)}><option value="">使用随程序提供的源码</option>
+          {projects.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></details>}
+        {!row.task_id&&!selected&&<a href="#settings/accounts">接通维护伙伴</a>}
+        <button disabled={busy||(row.task_id?!note.trim():!selected)} onClick={()=>act(()=>doRefresh(()=>start(row.id,row)))}>{row.task_id?'发送补充说明':'开始诊断'}</button></div>}
+      {((row.task_id&&!running)||row.state==='APPLIED'||row.state==='REVIEWED'||!!row.patch)&&<div className="mc-update">
+        <h3>程序更新</h3><p role="status">{label(update?.state&&update.state!=='NONE'?update.state:row.state)}{update?.message?' · '+update.message:''}</p>
+        {row.files&&<details><summary>查看改动</summary><pre>{row.files}</pre><pre>{row.patch}</pre></details>}
+        {row.resolution==='open'&&!updating&&(['NONE','FAILED','ROLLED_BACK'].includes(update?.state||'NONE')||(update?.state==='READY'&&row.state!=='APPLIED'))&&<button disabled={busy} onClick={()=>act(()=>doRefresh(verify))}>验证修复</button>}
+        {update?.state==='FAILED'&&row.state==='APPLIED'&&<button disabled={busy} onClick={()=>act(()=>doRefresh(()=>command('undo',{digest:row.digest})))}>返回编辑副本继续修复</button>}
+        {(update?.state==='INSTALLED'||(update?.state==='READY'&&row.state==='APPLIED'&&row.resolution==='open'))&&!confirm&&<button disabled={busy} onClick={()=>setConfirm(update?.state==='READY'?'install':'rollback')}>{update?.state==='READY'?'安装已验证的修复':'恢复上一版'}</button>}
+        {confirm&&<div><p>{confirm==='install'?'安装后将重启当前 Workdesk 实例。':'将恢复安装此修复前的程序并重启。'}</p>
+          <button disabled={busy} onClick={()=>act(()=>doRefresh(async()=>{await command(confirm,{digest:row.digest,confirmed:true});setConfirm('');}))}>确认并重启</button> <button onClick={()=>setConfirm('')}>取消</button></div>}</div>}
+      {!running&&!updating&&<div className="mc-actions">{(row.resolution==='open'?[['resolved','标记已解决'],['unresolved','标记未解决']]:[['open','重新打开']]).map(([value,title])=>
+        <button key={value} disabled={busy} onClick={()=>act(()=>doRefresh(()=>command('resolve',{resolution:value})))}>{title}</button>)}</div>}
+    </section>{row.resolution==='unresolved'&&<IssueFeedback id={row.id}/>}</>:!error&&<p role="status">正在读取维护记录…</p>}
+  </main>;
+}

@@ -96,7 +96,7 @@ async function route(){
   const originalRequest=location.hash.slice(1)||'chat';
   const requested=originalRequest.replace(/^settings\/partners(?=\/|$)/,'settings/accounts');
   if(requested!==originalRequest)history.replaceState(history.state,'','#'+requested);
-  const localResources=/^(?:resources|discussion)(?:\/|$)/.test(requested);
+  const localResources=/^(?:resources|discussion|maintenance)(?:\/|$)/.test(requested);
   if(requested!=='chat')chatEntry=null;
   let current=requested,connectionStatus=null,connectionRequired=false;
   if(window.WorkdeskReact?.connectionSetup){
@@ -132,6 +132,13 @@ async function route(){
   window.WorkdeskSupport?.renderManagementNavigation(location.hash);
   window.WorkdeskSettingsPreferences?.remember(current);
   const token=window.WorkdeskModules.activate(parts[0]);await Promise.resolve();if(!window.WorkdeskModules.isCurrent(token))return;
+  if(parts[0]==='maintenance'){
+    state.route=current;state.generation++;
+    window.WorkdeskWorkbench?.leave();window.WorkdeskControl?.leave();window.WorkdeskCollaboration?.leave();
+    window.WorkdeskReact.maintenanceCenter(window.WorkdeskModules.currentHost(),{recordId:parts[1]==='new'?undefined:parts[1],handoffId:parts[1]==='new'?parts[2]:undefined});
+    window.WorkdeskWorkbench?.renderSidebar();
+    return;
+  }
   if(parts[0]==='discussion'){
     state.route=current;state.generation++;
     window.WorkdeskWorkbench?.leave();

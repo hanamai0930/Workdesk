@@ -87,6 +87,7 @@ func (a *App) toolCommandMemoryAccess(command map[string]any, memoryAccess int) 
 	var receipt map[string]any
 	fresh := false
 	var job *Job
+	var update *maintenanceUpdateJob
 	var cancelID, taskID, attemptID string
 	err := a.write(func(s *storage.Session) error {
 		prior, e := s.Execute(`SELECT kind,payload_hash,receipt FROM commands WHERE id=?`, []any{id})
@@ -276,6 +277,14 @@ func (a *App) toolCommandMemoryAccess(command map[string]any, memoryAccess int) 
 			}
 			receipt = map[string]any{"invocation_id": cancelID, "state": "STOP_REQUESTED"}
 		default:
+			if kind == "maintenance.build" || kind == "maintenance.install" || kind == "maintenance.rollback" {
+				update, e = a.queueMaintenanceUpdate(s, id, kind, p, memoryAccess)
+				if e != nil {
+					return e
+				}
+				receipt = map[string]any{"request_id": update.Request.ID, "operation_id": id, "state": update.Status.State}
+				break
+			}
 			if strings.HasPrefix(kind, "maintenance.") {
 				receipt, e = a.maintenanceCommand(s, id, kind, p)
 				if e != nil {
@@ -313,6 +322,9 @@ func (a *App) toolCommandMemoryAccess(command map[string]any, memoryAccess int) 
 	}
 	if fresh && job != nil {
 		a.launchToolJob(job)
+	}
+	if fresh && update != nil {
+		a.launchMaintenanceUpdate(update)
 	}
 	if fresh && kind == "coordination.plan-request" {
 		a.sendCoordPlanner(id, str(p["project_id"]))

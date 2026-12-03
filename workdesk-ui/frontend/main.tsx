@@ -49,6 +49,7 @@ window.WorkdeskCore = coreClient;
 window.WorkdeskLegacyModules = loadLegacyModule;
 const WorkItemFilePreview = lazy(() => import('./modules/work-item-file-preview'));
 const ResourceSpace = lazy(async () => ({ default: (await import('./modules/resource-space')).ResourceSpace }));
+const MaintenanceCenter = lazy(async () => ({default: (await import("./modules/maintenance-center")).MaintenanceCenter}));
 const DiscussionRoom = lazy(async () => ({ default: (await import('./modules/discussion-room')).DiscussionRoom }));
 const DocumentTools = lazy(() => import('./core/document-tools'));
 const ToolSchedules = lazy(() => import('./core/tool-schedules'));
@@ -108,6 +109,11 @@ window.WorkdeskReact = {
           location.hash = '#resources/item/' + encodeURIComponent(item.id);
         });
       }}/>
+    </Suspense>);
+  },
+  maintenanceCenter(host:HTMLElement, props:{recordId?:string;handoffId?:string}) {
+    renderInto(host,<Suspense fallback={<p className="loading" role="status">正在打开维护中心…</p>}>
+      <MaintenanceCenter key={props.recordId||props.handoffId||'new'} {...props}/>
     </Suspense>);
   },
   discussionRoom(host:HTMLElement, props:{roomId?:string}) {

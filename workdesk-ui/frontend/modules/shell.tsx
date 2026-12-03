@@ -1,5 +1,5 @@
 import {WorkspaceViews} from './workspace-views';
-import { ArrowLeft, ArrowRight, PanelLeft, House, LibraryBig, ClipboardList, MessageSquare, Plug, MoreHorizontal, Search, SquarePen, Plus, Bell, Settings, CircleHelp, Gauge, RefreshCw } from 'lucide-react';
+import { ArrowLeft, ArrowRight, PanelLeft, House, LibraryBig, ClipboardList, MessageSquare, Plug, Wrench, MoreHorizontal, Search, SquarePen, Plus, Bell, Settings, CircleHelp, Gauge, RefreshCw } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { Separator } from '../components/ui/separator';
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -189,7 +189,7 @@ export function Shell() {
           <a className="wk-rail-button" href="#discussion" aria-label="讨论室" title="讨论室"><MessageSquare/></a>
           <a className="wk-rail-button" href="#records" data-management-entry aria-label="工作与记录" title="工作与记录"><ClipboardList/></a>
         </div><Separator className="wk-rail-divider"/>
-        <div className="wk-rail-group"><a className="wk-rail-button" href="#settings/extensions" aria-label="插件与 Skills" title="插件与 Skills"><Plug/></a><Button variant="ghost" className="wk-rail-button" data-wb-menu="more" aria-label="更多功能" title="更多功能" aria-haspopup="menu" aria-expanded="false"><MoreHorizontal/></Button></div>
+        <div className="wk-rail-group"><a className="wk-rail-button" href="#settings/extensions" aria-label="插件与 Skills" title="插件与 Skills"><Plug/></a><a className="wk-rail-button" href="#maintenance" aria-label="维护中心" title="维护中心"><Wrench/></a><Button variant="ghost" className="wk-rail-button" data-wb-menu="more" aria-label="更多功能" title="更多功能" aria-haspopup="menu" aria-expanded="false"><MoreHorizontal/></Button></div>
         <div className="wk-rail-footer">
           <a className="wk-rail-button" href="#settings/diagnostics" aria-label="帮助与诊断" title="帮助与诊断"><CircleHelp/></a>
           <a className="wk-rail-button" href="#settings/notifications" aria-label="任务通知" title="任务通知"><Bell/></a>

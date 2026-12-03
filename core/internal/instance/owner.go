@@ -15,6 +15,21 @@ type OwnerLock struct {
 	err    error
 }
 
+// LockAvailable probes an existing one-byte process lock without creating a file.
+// A locked or inaccessible lock cannot prove that the worker has exited.
+func LockAvailable(path string) bool {
+	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	unlock, err := lockFile(f)
+	if err != nil {
+		return false
+	}
+	return unlock() == nil
+}
+
 // AcquireOwner locks exactly byte [0,1) of the existing backend.lock file. It
 // interoperates with the old Python owner instead of creating a separate mutex.
 func AcquireOwner(dataRoot string) (*OwnerLock, error) {

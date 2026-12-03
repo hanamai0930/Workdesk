@@ -130,7 +130,8 @@ class ChatAPI:
         if type(search) is not bool or search and provider!='deepseek':raise ValueError('当前 API 的联网搜索设置无效。')
         query=p.get('search_query') or content
         if search:query=bounded_text(query,'搜索词（最多128字；长问题请单独填写搜索词）',128)
-        messages=[{'role':'system','content':'You are a helpful assistant.'}]
+        from .maintenance_referral import REFERRAL_INSTRUCTION
+        messages=[{'role':'system','content':'You are a helpful assistant. '+REFERRAL_INSTRUCTION}]
         for m in row['messages']:
             if m.get('state')=='COMPLETED' and m.get('content'):
                 attached=self.files.resolve(db,m.get('attachment_ids',[]),row['id'],model) if m['role']=='human' else []
@@ -212,6 +213,11 @@ class ChatAPI:
                 m.update(content=turn['text'],reasoning=turn['reasoning'],error=turn['error'],usage=turn['usage'],sources=turn.get('sources',[]),search_state=turn.get('search_state'))
                 if turn['state']=='COMPLETED':
                     m.update(created=turn.get('ended', turn['created']), memory_references=turn.get('memory_used', []))
+                    from .maintenance_referral import register
+                    if not turn.get('error') and '维护转交' in turn['text']:
+                        question=next((q['content'] for q in row['messages'] if q.get('turn_id')==turn['id'] and q['role']=='human'),'')
+                        referred=register(db,turn['text'],'#chat/'+row['id'],row['title'],m['id'],user_text=question)
+                        if referred:m['maintenance_request_id']=referred
             elif turn.get('search_text'):m['api_text']=m['content']+turn['search_text']
         if turn['state'] not in ACTIVE and row.get('pending')==turn['id']:row['pending']=None
         if turn['state']=='COMPLETED':

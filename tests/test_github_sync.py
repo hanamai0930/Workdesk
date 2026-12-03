@@ -36,6 +36,34 @@ def identity(directory):
 
 
 class GitHubSyncTests(unittest.TestCase):
+    def test_installed_maintenance_source_is_one_sanitized_public_commit(self):
+        builder = importlib.util.spec_from_file_location('workdesk_release_runtime',
+            Path(__file__).resolve().parents[1] / 'tools/windows-installer/build_release_runtime.py')
+        release = importlib.util.module_from_spec(builder)
+        builder.loader.exec_module(release)
+        with tempfile.TemporaryDirectory(prefix='workdesk-source-filter-') as temporary:
+            base = Path(temporary)
+            root, clone, bundle = base/'source', base/'clone', base/'runtime/maintenance-source.bundle'
+            rules = root/'tools/github-public-files.json'
+            rules.parent.mkdir(parents=True)
+            rules.write_text(json.dumps({'files': ['core/main.go']}), encoding='utf-8')
+            main = root/'core/main.go'
+            main.parent.mkdir()
+            main.write_bytes(b'package main\r\n')
+            (root/'private.txt').write_text('local report', encoding='utf-8')
+            git(root, 'init')
+            identity(root)
+            git(root, 'add', '.')
+            git(root, 'commit', '-qm', 'private history')
+            meta = release.write_maintenance_bundle(root, bundle)
+            self.assertEqual(meta['maintenance_bundle_sha256'], release.sha256(bundle.read_bytes()).hexdigest())
+            git(base, 'clone', '--quiet', str(bundle), str(clone))
+            self.assertEqual(git(clone, 'rev-list', '--all', '--count'), '1')
+            self.assertEqual(git(clone, 'rev-parse', 'HEAD'), meta['maintenance_bundle_head'])
+            self.assertEqual(git(clone, 'ls-files'), 'core/main.go')
+            self.assertEqual(subprocess.check_output(['git', '-C', str(clone), 'show', 'HEAD:core/main.go']), b'package main\n')
+            self.assertEqual(release.maintenance_source_hash(clone), meta['maintenance_public_sha256'])
+
     def test_go_sources_and_contracts_are_public_but_runtime_and_design_are_not(self):
         root = Path(__file__).resolve().parents[1]
         config = json.loads((root / 'tools/github-public-files.json').read_text(encoding='utf-8'))

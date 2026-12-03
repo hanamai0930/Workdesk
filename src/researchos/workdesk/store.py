@@ -222,6 +222,9 @@ class Store:
         if db is None:
             with self.write() as connection:return self.update_attempt(identity,state,db=connection,**values)
         row = self.attempt(identity,db)
+        if state == 'COMPLETED' and row['state'] in ACTIVE and isinstance(values.get('result'),dict):
+            from .maintenance_referral import register_attempt
+            register_attempt(self,db,row,values['result'])
         if state is not None: values['state'] = state
         for key in ('result','reconciliation'):
             if key in values: values[key]=canonical(values[key])

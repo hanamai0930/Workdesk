@@ -80,6 +80,9 @@ window.WorkdeskChat=function(B){
     if(form.id==='wb-web-memory-form'){
       const content=String(values.get('content')||'').trim(),row=chat(),provider=v.chatProvider;
       if(!content)throw Error('请输入要发给官网的消息。');
+      if(window.WorkdeskMaintenanceHandoff?.transferUserRequest(content,row?.title||'官网聊天')){
+        $('#wb-dialog').close();return true;
+      }
       const origin=location.hash;
       const params=new URLSearchParams({topic:content.slice(0,1200),project_id:row?.list_project||'',
         partner_id:provider,dialogue_id:row?.id||'',strict_project:'true',limit:'6'});
@@ -101,7 +104,11 @@ window.WorkdeskChat=function(B){
     await command('chat.bind-web',{id:v.activeChat,url:values.get('url')});
     $('#wb-dialog').close();await refresh();draw();return true;
   }
-  async function prepare(){if(v.chatRoute==='api')return apiChat.send();await act('chat-enter');}
+  async function prepare(){
+    const row=chat(),reply=row?.messages?.filter(m=>m.role==='assistant'&&m.state==='COMPLETED').at(-1);
+    if(window.WorkdeskMaintenanceHandoff?.transferUserRequest(v.chatInput,row?.title||'聊天',reply?.content,row?'#chat/'+encodeURIComponent(row.id):'#chat',reply?.id,reply?.maintenance_request_id))return;
+    if(v.chatRoute==='api')return apiChat.send();await act('chat-enter');
+  }
   function leave(){apiChat.leave();window.chrome?.webview?.postMessage({channel:'workdesk.chat',action:'hide'});}
   return {page:()=>'',prepare,poll:apiChat.poll,upload:apiChat.upload,leave,act,submit,presentation,selection};
 };

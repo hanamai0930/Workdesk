@@ -179,8 +179,11 @@ class Service(TaskDraftCommands, TaskExecutionCommands):
         with self.store.read() as db:
             task=self.store.task(identity,db)
             attempts=[self.store.attempt_row(r) for r in db.execute('SELECT * FROM attempts WHERE task_id=? ORDER BY started',(identity,))]
+            from .maintenance_referral import attempt_referrals
+            referrals=attempt_referrals(db,identity)
             reverted={a for r in db.execute("SELECT payload FROM events WHERE task_id=? AND kind='native_history_reverted'",(identity,)) for a in json.loads(r[0]).get('attempt_ids',[])}
             for attempt in attempts:
+                if attempt['id'] in referrals:attempt['maintenance_request_id']=referrals[attempt['id']]
                 if attempt.get('result') and not attempt['result'].get('answer'):
                     attempt['result']['answer']=delivered_answer(db,attempt)
                 attempt['native_history_reverted']=attempt['id'] in reverted
@@ -241,6 +244,8 @@ class Service(TaskDraftCommands, TaskExecutionCommands):
         handlers['service.reload']=self._reload
         handlers['independent.create']=self.independent.create
         from .official_work import send as official_send,recover as official_recover
+        from .maintenance_center import start as start_maintenance
+        handlers['repair-center.start'] = lambda db, p: start_maintenance(self, db, p)
         handlers['independent.send']=self.file_inspector.send
         handlers['independent.qwen-runtime-select']=self.independent.select_qwen
         handlers['independent.recover']=lambda db,payload:official_recover(self,db,payload)

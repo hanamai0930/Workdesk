@@ -85,6 +85,25 @@ func (a *App) api(w http.ResponseWriter, r *http.Request, path string) {
 		}
 		return
 	}
+	if path == "/api/v2/maintenance-issue" {
+		if !memoryUIRequest(r) {
+			response(w, 403, map[string]any{"error": "请在维护中心预览和确认公开反馈"})
+			return
+		}
+		if r.Method == "POST" {
+			if e := a.verifySources(); e != nil {
+				failed(w, e)
+				return
+			}
+			value, e := a.submitMaintenanceIssue(r.Context(), body)
+			if e != nil {
+				failed(w, e)
+			} else {
+				response(w, 200, value)
+			}
+			return
+		}
+	}
 	if path == "/api/v2/memory-change/confirm" && r.Method == "POST" {
 		if !memoryUIRequest(r) {
 			response(w, 403, map[string]any{"error": "记忆高权限操作须从产品界面确认"})
@@ -228,8 +247,17 @@ func (a *App) v2(w http.ResponseWriter, r *http.Request, path string) (any, erro
 	if path == "/api/v2/memory-context" || path == "/api/v2/memory-sources" || path == "/api/v2/memory-policy" || path == "/api/v2/memory-change" {
 		return a.memoryRead(path, q)
 	}
+	if path == "/api/v2/maintenance-requests" {
+		return a.maintenanceRequests()
+	}
 	if path == "/api/v2/maintenance-request" {
 		return a.maintenanceView(q.Get("id"))
+	}
+	if path == "/api/v2/maintenance-issue" {
+		return a.maintenanceIssueView(q.Get("id"))
+	}
+	if path == "/api/v2/maintenance-update" {
+		return a.maintenanceUpdateView(q.Get("id"))
 	}
 	if path == "/api/v2/workspace-kit" {
 		return a.workspaceKitView(q.Get("revision"))

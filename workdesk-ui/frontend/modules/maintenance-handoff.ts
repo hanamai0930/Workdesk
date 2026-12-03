@@ -1,0 +1,99 @@
+import {createElement} from 'react';
+import {coreClient} from '../core/client';
+
+type MaintenanceHandoff = {request:string;source_route:string;source_label:string};
+const uuid = /^[a-f\d]{8}-(?:[a-f\d]{4}-){3}[a-f\d]{12}$/i;
+const localRoute = /^#(?:chat(?:\/[\w-]+)?|work(?:\/(?:task|dialogue|draft)\/[\w-]+|\/partners(?:\/run\/[\w-]+)?)?|work-items\/(?:item|conversation)\/[\w-]+|discussion(?:\/[\w-]+)?)$/;
+const politePrefix=/^(?:那就|麻烦|请你|请|我要|帮我|直接|现在|我想|帮忙|劳烦|再|先)+/;
+const userCommand=/^(?:(?:(?:把|将).{1,80}?)?(?:交给|转给|送到|转至|转到|转交给?|移交给?|提交给?|反馈给?)(?:Workdesk\s*)?(?:维护中心|维修师傅)|(?:向|找|联系|呼叫|叫|让)(?:Workdesk\s*)?(?:维护中心|维修师傅)(?:来|帮忙|处理|报修|维修|诊断|检查|看看|修|跟进|解决|查|[：:\s]|$)|报修(?:[：:\s]|这(?:个|次)|Workdesk|工作台|$))/i;
+const discussionAboutCommand = /[？?]|(?:如何|怎样|怎么|能否|是否|要不要|可不可以|如果|假如|假设|比如|例如|示例|举例|解释|这句话|这段话|说法|转述|不要|不必|不需要|先别|不用|暂缓|先不|别转|别提交|别报修)/;
+const clipped=(s:string,max:number)=>Array.from(s).slice(0,max).join('');
+
+export function isMaintenanceRequest(text:string):boolean {
+  if(!text||text.length>16000)return false;
+  // Match instructions in the user's own prose. An attached diagnostic or quoted
+  // conversation may contain an old command, code, or an example of this feature.
+  const own=text.replace(/^ {0,3}(`{3,}|~{3,})[^\n]*\n[\s\S]*?(?:^ {0,3}\1[ \t]*$|(?![\s\S]))/gm,'')
+    .replace(/^(?:[ \t]*>| {4}|\t).*$/gm,'').replace(/`[^`\n]*`|“[^”]*(?:”|$)|「[^」]*(?:」|$)|"[^"\n]*(?:"|$)|‘[^’]*(?:’|$)/g,'');
+  const lines=own.split('\n');
+  return lines.some((line,index)=>{
+    const clause=line.trim();
+    if(index>0&&/(?:原文|引用|转述|示例|例如|例子|他(?:们)?说|她说|文档中写着)[^。！？!?]*[：:]\s*$/.test(lines[index-1]))return false;
+    return !!clause&&!discussionAboutCommand.test(clause)&&clause.split(/[，,。！!；;]/).some(part=>userCommand.test(part.trim().replace(politePrefix,'')));
+  });
+}
+
+// This is a proposal from a completed assistant reply. Reading a transcript
+// never creates a request or navigates away from the current work.
+export function maintenanceDiagnosis(text?:string):string {
+  const last=text?.trimEnd().split(/\r?\n/).at(-1)||'';
+  const match=/^维护转交[：:]\s*(.{6,1200})\s*$/u.exec(last);
+  if(!match)return '';
+  let fence='';
+  for(const line of text!.trimEnd().split(/\r?\n/).slice(0,-1)){
+    const mark=/^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    if(mark&&(!fence||mark[0]===fence[0]&&mark.length>=fence.length))fence=fence?'':mark;
+  }
+  return fence?'':match[1].trim();
+}
+
+function storagePrefix(){
+  const identity=coreClient.identity();
+  return 'workdesk.maintenance.handoff:'+JSON.stringify([identity?.instance_id||'',identity?.data_root||''])+':';
+}
+
+export function readMaintenanceHandoff(id:string):MaintenanceHandoff|null {
+  if(!uuid.test(id))return null;
+  try{
+    const value=JSON.parse(sessionStorage.getItem(storagePrefix()+id)||'null');
+    if(!value||typeof value.request!=='string'||!value.request.trim()||Array.from(value.request).length>4000||
+       typeof value.source_route!=='string'||value.source_route.length>512||!localRoute.test(value.source_route)||
+       typeof value.source_label!=='string'||!value.source_label.trim()||Array.from(value.source_label).length>160)return null;
+    return {request:value.request,source_route:value.source_route,source_label:value.source_label};
+  }catch{return null;}
+}
+
+function openMaintenanceHandoff(request:string,label:string,route=location.hash,originId=''){
+  if(!localRoute.test(route)||route.length>512)throw Error('无法识别报修来源，请在维护中心直接填写问题。');
+  const source=clipped(label.trim()||'Workdesk',100)+(originId?' · '+clipped(originId,55):'');
+  const value:MaintenanceHandoff={request:clipped(request.trim(),4000),source_route:route,source_label:source};
+  const prefix=storagePrefix();
+  // The same source message always reopens the same editable draft in this tab.
+  for(let i=0;i<sessionStorage.length;i++){
+    const key=sessionStorage.key(i);
+    if(!key?.startsWith(prefix))continue;
+    const id=key.slice(prefix.length),prior=readMaintenanceHandoff(id);
+    if(prior?.source_route===route&&prior.request===value.request&&JSON.parse(sessionStorage.getItem(key)!).origin_id===originId){
+      location.hash='#maintenance/new/'+id;return;
+    }
+  }
+  const id=crypto.randomUUID();
+  sessionStorage.setItem(prefix+id,JSON.stringify({...value,origin_id:originId}));
+  location.hash='#maintenance/new/'+id;
+}
+
+export function transferUserRequest(text:string,label:string,previous?:string,route=location.hash,originId='',recordId=''){
+  if(!isMaintenanceRequest(text))return false;
+  const referring=/^(?:(?:把|将)?(?:这(?:个|次|条)?|该|上述|上面(?:的)?|上(?:一条|个)(?:的)?|刚才(?:的)?|前面(?:的)?)?(?:这个|那条)?(?:问题|故障|报错|诊断|消息|情况|回复)?(?:交给|转给|转到|转交给?|提交给?)维护中心(?:处理|跟进)?|报修这个问题)[。！! ]*$/.test(text.trim().replace(politePrefix,''));
+  if(referring&&uuid.test(recordId)){location.hash='#maintenance/'+recordId;return true;}
+  const diagnosis=maintenanceDiagnosis(previous);
+  let description=text.trim();
+  if(referring&&diagnosis)description+='\n\n伙伴诊断\n'+diagnosis;
+  else if(referring&&previous?.trim())description+='\n\n上一条伙伴回复（摘录）\n'+clipped(previous.trim(),800);
+  const page=location.hash;
+  async function transfer(){
+    if(!coreClient.identity())await coreClient.loadIdentity();
+    if(location.hash===page)openMaintenanceHandoff(description,label,route,originId);
+  }
+  void transfer().catch(()=>window.alert('未能保存转交草稿。原消息仍在当前页面，可重新发送。'));
+  return true;
+}
+
+export function MaintenanceReferral({id}:{id?:string}){
+  if(!id||!uuid.test(id))return null;
+  return createElement('a',{href:'#maintenance/'+id},'查看维护记录');
+}
+
+const maintenanceHandoff={isMaintenanceRequest,transferUserRequest};
+declare global {interface Window {WorkdeskMaintenanceHandoff:typeof maintenanceHandoff}}
+window.WorkdeskMaintenanceHandoff=maintenanceHandoff;

@@ -520,8 +520,14 @@ class DiscussionRooms:
                 envelope=None
                 status(row,str(exc),source)
             if prose:
-                row['messages'].append({'id':uid(),'revision':1,'role':'assistant','text':prose,'at':time.time(),
-                                        'member':pending['member'],'source':source,'command_id':self.s.command_identity})
+                message={'id':uid(),'revision':1,'role':'assistant','text':prose,'at':time.time(),
+                         'member':pending['member'],'source':source,'command_id':self.s.command_identity}
+                if pending['instance']==self.s.instance and '维护转交' in prose:
+                    from .maintenance_referral import register
+                    question=next((m['text'] for m in row['messages'] if m['id']==pending['message_ids'][0]),'')
+                    referred=register(db,prose,'#discussion/'+row['id'],row['title'],attempt['id'],task_id=task['id'],user_text=question)
+                    if referred:message['maintenance_request_id']=referred
+                row['messages'].append(message)
             if envelope:
                 if pending['instance']!=self.s.instance:
                     status(row,'重启前的回复已保存，尚未执行其中安排。请在聊天中说明是否继续。',source)

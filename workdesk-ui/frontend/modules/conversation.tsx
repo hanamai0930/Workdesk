@@ -1,4 +1,5 @@
 import { createContext, useContext, useLayoutEffect, useRef, useState, type ReactElement } from 'react';
+import {MaintenanceReferral} from './maintenance-handoff';
 import { AssistantRuntimeProvider, useExternalStoreRuntime, useAuiState, ThreadPrimitive, MessagePrimitive, ComposerPrimitive, type ThreadMessageLike, type TextMessagePartProps } from '@assistant-ui/react';
 import { ArrowUp, Plus, Folder, File, Files, Paperclip, Plug, Lock, ChevronDown, Workflow, Sparkles, Copy, Pencil } from 'lucide-react';
 import { ContextMenu } from 'radix-ui';
@@ -97,6 +98,7 @@ function AssistantMessage() {
   const name=names?names.assistant||model||provider:provider;
   const retry=attempt&&(['FAILED','FAILED_NO_SEND','INTERRUPTED','STOPPED_RUNTIME','CANCELLED'].includes(attempt.state)||!!attempt.result?.manual_close)&&!!question?.trim();
   return <MessagePrimitive.Root className="wk-answer">{body?.trim()&&<span className="wk-avatar"><Sparkles/></span>}<div className="aui-message-body">{body?.trim()&&<div className="wk-byline">{name}</div>}{attempt&&<NativeProcess trace={nativeTrace(detail,attempt)}/>}<WorkMessageActions><div className="markdown wb-answer"><MessagePrimitive.Parts components={{Text:SafeText}}/></div></WorkMessageActions>
+    <MaintenanceReferral id={attempt?.maintenance_request_id}/>
     {retry&&<div className="wk-message-recovery" role="group" aria-label="本回合原问题">
       <Button type="button" variant="outline" size="sm" onClick={()=>void window.WorkdeskWorkbench.copyMessage(question)}>复制原问题</Button>
       <Button type="button" variant="ghost" size="sm" onClick={()=>window.WorkdeskWorkbench.editWorkMessage(detail.task.id,question)}>重新编辑原问题</Button>

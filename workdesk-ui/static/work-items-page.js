@@ -970,13 +970,14 @@
     }
     if(ticking&&activeCooperation(view))view.clockTimer=setTimeout(()=>updateCooperationClocks(view,page),1000);
   }
-  function readableReply(text,label,images){
+  function readableReply(text,label,images,maintenanceId){
     const value=String(text||'').trim();
+    const referral=maintenanceId?'<a href="#maintenance/'+h(encodeURIComponent(maintenanceId))+'">查看维护记录</a>':'';
     const withImages=text=>images?.length?window.WorkdeskReact.markdownTemplate(text,images):markdown(text);
-    if(value.length<=240)return withImages(value);
+    if(value.length<=240)return withImages(value)+referral;
     const end=value.slice(0,220).search(/[。！？!?](?:\s|$)|[。！？]|\n/);
     const preview=end>0?value.slice(0,end+1):value.slice(0,140)+'…';
-    return withImages(preview)+'<details class="wi-message-more"><summary>'+h(label)+'</summary><div class="markdown">'+markdown(value)+'</div></details>';
+    return withImages(preview)+'<details class="wi-message-more"><summary>'+h(label)+'</summary><div class="markdown">'+markdown(value)+'</div></details>'+referral;
   }
 
   function cooperationDeliveries(data){
@@ -1017,7 +1018,7 @@
         <h2>${user?h(cooperationUser(prefs)):h(cooperationAI(discussionRole(data),message.member||message.activity?.member,message.activity?.provider))+` · <span data-cooperation-model>${h(message.activity?.model||message.model||'')}</span>`}</h2>
         ${user?'':cooperationTurnMeta(message.activity)}
         <div class="wi-chat-bubble ${user?'':'markdown'}">
-          ${user?`<p>${h(message.text)}</p>`:readableReply(message.text,'查看完整发言')}</div></article>`;
+          ${user?`<p>${h(message.text)}</p>`:readableReply(message.text,'查看完整发言',null,message.activity?.maintenance_request_id)}</div></article>`;
     }).join('');
     const timeline=new Map(),notesWithoutRound=[];
     function append(round,body){
@@ -1030,7 +1031,7 @@
       append(stage.round||0,`<article class="wi-chat-message" data-chat-role="member" data-cooperation-stage="${h(stage.id)}" data-cooperation-message-key="stage:${h(stage.id)}" data-reading-reply="${!!stage.text}">
         <h2>${h(cooperationAI(member,stage.provider))} · <span data-cooperation-model>${h(stage.model)}</span></h2>
         ${cooperationTurnMeta(stage)}
-        <div class="wi-chat-bubble markdown">${readableReply(body,'查看完整发言',stage.output_images)}</div></article>`);
+        <div class="wi-chat-bubble markdown">${readableReply(body,'查看完整发言',stage.output_images,stage.maintenance_request_id)}</div></article>`);
     }
     for(const handoff of cooperationDeliveries(data))
       append(handoff.after_round??data.rounds,cooperationHandoff(data,handoff));
@@ -1746,6 +1747,15 @@
     const scope={id:view.id,revision:data.revision};
     const text=String(values.get('message')||'').trim(),note=String(values.get('note')||'').trim();
     const action=event.submitter?.value;
+    if(action!=='interrupt'&&['message','resume','intervene','followup'].includes(kind)){
+      const input=kind==='message'?text:note;
+      if(window.WorkdeskMaintenanceHandoff?.isMaintenanceRequest(input)){
+        const reply=(data.messages||[]).filter(m=>m.role==='host').at(-1);
+        const stage=(data.turns||data.stages||[]).filter(s=>s.text).at(-1);
+        const previous=stage||reply;
+        window.WorkdeskMaintenanceHandoff.transferUserRequest(input,data.title||'合作任务',previous?.text,cooperationHref(view.id),previous?.id,previous?.maintenance_request_id||previous?.activity?.maintenance_request_id);return;
+      }
+    }
     let preview=kind==='followup'||((kind==='resume'||kind==='intervene')&&action==='preview');
     let command,payload;
     if(preview){

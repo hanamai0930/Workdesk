@@ -41,6 +41,9 @@ def transcript(service, db, item, messages):
             ORDER BY e.seq""", (item['id'],)):
         exits.setdefault(event['attempt_id'], []).append((event['at'],json.loads(event['payload'])))
     turns = []
+    referrals={record[0]:json.loads(record[1])['request_id'] for record in db.execute(
+        """SELECT e.attempt_id,e.payload FROM events e JOIN tasks t ON t.id=e.task_id
+           WHERE e.kind='maintenance_referred' AND json_extract(t.spec,'$.cooperative.item_id')=?""",(item['id'],))}
     last_round = 1
     for record in db.execute("""SELECT a.*,t.spec AS task_spec,t.spec_hash AS task_spec_hash FROM attempts a JOIN tasks t ON t.id=a.task_id
             WHERE json_extract(t.spec,'$.cooperative.item_id')=? ORDER BY a.started,a.id""", (item['id'],)):
@@ -90,6 +93,7 @@ def transcript(service, db, item, messages):
                               or meta.get('format_correction_of')),
                 'error': '；'.join(str(error.get('message', '')) for error in (result.get('errors') or [])
                                   if isinstance(error, dict))[:1500] if exact else '回执身份待核对。'}
+        if attempt['id'] in referrals:turn['maintenance_request_id']=referrals[attempt['id']]
         if exact and run and attempt['state'] == 'COMPLETED':
             artifact = service.work_artifacts.current(db, run['id'])
             if artifact:

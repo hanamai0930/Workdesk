@@ -9,6 +9,7 @@ import { ChatFrame, ChatRoutePicker, chatDisplayNames } from './chat';
 import './api-chat.css';
 import { ConversationScroll } from './conversation-scroll';
 import { HandoffMessageContext } from './chat-work-handoff';
+import {MaintenanceReferral} from './maintenance-handoff';
 
 const active=new Set(['RESERVED','SEND_INTENT','RUNNING','STOP_REQUESTED']);
 const ApiDisplayNames=createContext({user:'User',assistant:'AI'});
@@ -33,6 +34,7 @@ function AssistantMessage(){
     {hasBody&&<Sparkles aria-hidden="true"/>}
     <div>
       {hasBody&&<><span className="wd-chat-byline">{assistant}</span><div className="markdown"><MessagePrimitive.Parts components={{Text:SafeText}}/></div><MessageWorkButton/></>}
+      {turn?.state==='COMPLETED'&&<MaintenanceReferral id={turn.maintenance_request_id}/>}
       {(status||turn?.error)&&<section className="wd-api-turn-status" data-api-turn-state={turn?.state} role={failed||unknown?'alert':'status'}>
         {status&&<strong>{status}</strong>}
         {turn?.error&&<p>{turn.error}</p>}

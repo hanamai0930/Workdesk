@@ -57,6 +57,22 @@ class ChatAPIFlows(LocalFlowCase):
         with self.assertRaises(ValueError):self.send(c)
         self.assertEqual(self.row(c['id'])['messages'],[]);self.assertEqual(self.bodies,[])
 
+    def test_maintenance_referral_is_bound_to_completed_reply(self):
+        with self.s.store.write() as db:db.execute('CREATE TABLE core_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL)')
+        def stream(*args):
+            yield {'choices':[{'delta':{'content':'已核对。\n维护转交：工作台预览没有显示已生成的图片。'},'finish_reason':'stop'}]}
+            yield {'done':True}
+        self.api.transport=stream
+        chat=self.create();self.send(chat,'检查 Workdesk 的预览。')
+        reply=self.wait(chat['id'])['messages'][-1]
+        identity=reply['maintenance_request_id']
+        self.api.publish(reply['turn_id'],'COMPLETED','重复结果','',None,None,final=True)
+        with self.s.store.read() as db:
+            rows=db.execute("SELECT value FROM core_meta WHERE key GLOB 'maintenance_request/1/*'").fetchall()
+        self.assertEqual(len(rows),1)
+        record=json.loads(rows[0][0])
+        self.assertEqual((record['id'],record['source_route'],record['state']),(identity,'#chat/'+chat['id'],'REPORTED'))
+
     def test_shared_memory_is_checked_before_send_and_kept_out_of_saved_request(self):
         from researchos.workdesk import memory_runtime
 

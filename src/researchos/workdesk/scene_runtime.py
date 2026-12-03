@@ -6,6 +6,7 @@ import time
 
 from .capabilities import verify_bundle
 from .paths import atomic_json
+from .maintenance_referral import REFERRAL_INSTRUCTION
 
 
 def selected(task):
@@ -18,6 +19,7 @@ def selected(task):
 def prompt(task,text,resume=False,*,mcp_label='已加载的 MCP'):
     from .memory_runtime import prompt as memory_prompt
     text = memory_prompt(text, task.get('_memory_context'))
+    text += '\n\n' + REFERRAL_INSTRUCTION
     data=selected(task)
     if task['spec'].get('plan_only'):
         text='【计划模式】本回合只分析与形成方案。请勿修改项目、运行会改变状态的操作或开始实施。\n\n'+text

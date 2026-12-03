@@ -108,7 +108,7 @@
   function shell(){
     const inDiscussion=/^#discussion(?:\/|$)/.test(location.hash);
     document.body.dataset.discussion=inDiscussion?'true':'false';
-    $('#wb-new-label').textContent=inDiscussion?'新讨论':v.mode==='chat'?'新聊天':'新工作';
+    $('#wb-new-label').textContent=/^#maintenance(?:\/|$)/.test(location.hash)?'报告问题':inDiscussion?'新讨论':v.mode==='chat'?'新聊天':'新工作';
     const showing=['work','chat','home'].includes(location.hash.slice(1).split('/')[0]);
     const conversationPage=showing||/^#work-items\/view-(?:chat|work)\//.test(location.hash);
     for(const mode of ['chat','work']){
@@ -124,7 +124,7 @@
     const resourceName=showing&&v.mode==='work'?(v.detail?.task.spec.execution_resource?.member?.name||(!v.detail?v.formDraft?.resourceName:'')):'';
     const resourceLabel=resourceName?(v.detail?`<a class="wk-button" href="#control/profiles">成员：${h(resourceName)}</a>`:b('成员：'+h(resourceName)+' ×','clear-resource','title="清除成员选择，使用当前模型配置"')):'';
     $('#wb-header-actions').innerHTML=document.body.dataset.activePage==='settings'?ib('退出设置','exit-settings','close'):
-      localHeader?'':resourceLabel+(active?`${itemLinks}<button class="wk-icon" data-wb-menu="conversation" aria-label="对话操作">${icon('more')}</button>${v.mode==='work'?ib('工作详情','details','panel'):''}`:ib('新建对话','new','plus'));
+      (localHeader||/^#maintenance(?:\/|$)/.test(location.hash))?'':resourceLabel+(active?`${itemLinks}<button class="wk-icon" data-wb-menu="conversation" aria-label="对话操作">${icon('more')}</button>${v.mode==='work'?ib('工作详情','details','panel'):''}`:ib('新建对话','new','plus'));
     document.body.dataset.sidebar=(matchMedia('(max-width:640px)').matches?v.mobileSidebar:v.sidebar)?'open':'closed';
     document.querySelectorAll('[data-wb="sidebar"]').forEach(button=>button.setAttribute('aria-expanded',String(document.body.dataset.sidebar==='open')));
     const managementSection=window.WorkdeskSupport?.managementRoute();
@@ -133,7 +133,7 @@
     $('#sidebar').setAttribute('aria-label',inSettings?'设置分类':inResources?'资料导航':'项目与对话');
     const section=$('#wb-section-label');
     const page=location.hash.slice(1).split('/')[0];
-    const sectionNames={settings:'设置',resources:'资料空间',discussion:'讨论室',operations:'恢复工具与诊断',control:'工作端与执行控制',collab:'协作队列',history:'历史交接',libraries:'资料库管理',extensions:'扩展管理'};
+    const sectionNames={maintenance:'维护中心',settings:'设置',resources:'资料空间',discussion:'讨论室',operations:'恢复工具与诊断',control:'工作端与执行控制',collab:'协作队列',history:'历史交接',libraries:'资料库管理',extensions:'扩展管理'};
     if(section){section.textContent=sectionNames[page]||(managementSection?'工作与记录':'');section.hidden=!section.textContent;}
     const railLinks=[...document.querySelectorAll('.wk-rail a')];
     const matching=railLinks.filter(a=>{const href=a.getAttribute('href');return href&&(location.hash===href||location.hash.startsWith(href+'/'));}).sort((a,b)=>b.getAttribute('href').length-a.getAttribute('href').length)[0];
@@ -154,6 +154,13 @@
   const insideProjectChat=()=>v.chats.some(c=>c.id===v.activeChat&&c.list_project);
   function renderSidebar(){
     if(!$('#wb-sidebar'))return;
+    if(/^#maintenance(?:\/|$)/.test(location.hash)){
+      shell();window.WorkdeskReact?.release($('#wb-sidebar'));
+      $('#sidebar').setAttribute('aria-label','维护导航');
+      $('#wb-sidebar').title='维护中心';
+      $('#wb-sidebar').innerHTML='<nav class="wk-records" aria-label="维护"><a class="wk-record" href="#maintenance">维护记录</a></nav>';
+      return;
+    }
     if(/^#discussion(?:\/|$)/.test(location.hash)){
       shell();
       window.WorkdeskReact?.release($('#wb-sidebar'));
@@ -947,6 +954,10 @@
       input:v.input,project:v.project,files:v.files,attachments:v.attachments,turnFiles:task()?features.resumeFiles(task().id,v.detail?.attempts.at(-1)?.id):[],formDraft:v.formDraft});
   }
   async function sendWork(confirmed=false){
+    if(!confirmed){
+      const last=v.detail?.attempts.at(-1);
+      if(window.WorkdeskMaintenanceHandoff?.transferUserRequest(v.input,task()?.title||v.dialogue?.title||'工作对话',last?.result?.answer,location.hash.startsWith('#work')?location.hash:'#work',last?.id,last?.maintenance_request_id))return;
+    }
     if(v.preparingFiles||v.fileError){toast(v.preparingFiles?'文件正在准备，请稍候。':'请先处理输入框旁的附件提示。');return;}
     if(v.workLoading){toast('工作配置仍在读取，请稍候。');return;}
     if(!v.input.trim())return;
@@ -1007,6 +1018,7 @@
     $('#wb-project-form [name=name]').focus();
   }
   async function act(action,el){
+    if(action==='new'&&/^#maintenance(?:\/|$)/.test(location.hash)){location.hash='#maintenance/new';document.querySelector('#wd-maint-request')?.focus();return;}
     if(action==='new'&&/^#discussion(?:\/|$)/.test(location.hash)){
       if(location.hash==='#discussion')window.dispatchEvent(new Event('workdesk-new-discussion'));
       else location.hash='#discussion';

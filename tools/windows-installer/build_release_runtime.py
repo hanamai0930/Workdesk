@@ -11,25 +11,48 @@ import tempfile
 
 BASE = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(BASE / 'src'))
+sys.path.insert(0, str(BASE / 'tools'))
 from researchos.workdesk.core_runtime import freeze
+from researchos.workdesk.maintenance_source import maintenance_source_hash
+from sync_github import PublicFiles
 
 
-def maintenance_source_hash(root, *, public=False):
-    if public:
-        sys.path.insert(0, str(root/'tools'))
-        from sync_github import PublicFiles, public_content
-        rules = PublicFiles(json.loads((root/'tools/github-public-files.json').read_text(encoding='utf-8')))
-    roots = ('core', 'src/researchos', 'contracts', 'workdesk-ui/frontend', 'workdesk-ui/static')
-    suffixes = {'.go', '.mod', '.sum', '.py', '.json', '.ts', '.tsx', '.css', '.js'}
-    inputs = sorted((p.relative_to(root).as_posix(), p) for part in roots for p in (root/part).rglob('*')
-                    if p.is_file() and p.suffix in suffixes and not p.name.endswith('_test.go') and '__pycache__' not in p.parts)
-    result = sha256()
-    for name, p in inputs:
-        if public and not rules.manages(name):
-            continue
-        data = public_content(name,p.read_bytes()) if public else p.read_bytes()
-        result.update(name.encode('utf-8') + b'\0' + sha256(data.replace(b'\r\n',b'\n')).digest())
-    return result.hexdigest()
+def write_maintenance_bundle(source, output):
+    """Start a single-commit repository from the same bytes allowed for publication."""
+    policy = PublicFiles(json.loads((source/'tools/github-public-files.json').read_text(encoding='utf-8')))
+    files = policy.collect(source)
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith('GIT_')}
+    env.update(GIT_CONFIG_NOSYSTEM='1', GIT_CONFIG_GLOBAL=os.devnull, GIT_ATTR_NOSYSTEM='1',
+               GIT_AUTHOR_NAME='Workdesk', GIT_COMMITTER_NAME='Workdesk',
+               GIT_AUTHOR_EMAIL='release@workdesk.invalid', GIT_COMMITTER_EMAIL='release@workdesk.invalid',
+               GIT_AUTHOR_DATE='2000-01-01T00:00:00Z', GIT_COMMITTER_DATE='2000-01-01T00:00:00Z')
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix='workdesk-public-source-') as temp:
+        repo = Path(temp)
+        for name, data in files.items():
+            path = repo / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+
+        def git(*args):
+            return subprocess.run(['git', '-c', 'core.hooksPath=' + os.devnull, '-c', 'core.autocrlf=false',
+                                   '-c', 'core.attributesFile=' + os.devnull, '-C', str(repo), *args],
+                                  env=env, check=True, stdout=subprocess.PIPE).stdout
+
+        git('init', '--quiet', '--template=', '--initial-branch=workdesk-source')
+        git('add', '--force', '--all', '--', '.')
+        git('commit', '--quiet', '-m', 'Workdesk public maintenance source')
+        head = git('rev-parse', 'HEAD').decode('ascii').strip()
+        digest = maintenance_source_hash(repo)
+        # Only the new public commit can enter this bundle. Keep writes atomic.
+        with tempfile.TemporaryDirectory(prefix='.source-', dir=output.parent) as stage:
+            bundle = Path(stage) / 'source.bundle'
+            git('bundle', 'create', str(bundle), 'HEAD', 'refs/heads/workdesk-source')
+            bundle_hash = sha256(bundle.read_bytes()).hexdigest()
+            os.replace(bundle, output)
+        return {'maintenance_public_sha256': digest, 'maintenance_bundle_sha256': bundle_hash,
+                'maintenance_bundle_head': head}
+
 
 def tree(source, target):
     shutil.copytree(source, target, dirs_exist_ok=True, ignore=shutil.ignore_patterns(
@@ -100,7 +123,8 @@ def main():
     manifest['executable'] = core.name
     write_json(core.parent / 'manifest.json', manifest)
     write_json(target / 'release.json', {'schema': 1, 'profile_layout': 1, 'product': 'Workdesk', 'channel': 'release',
-               'version': args.version, 'source_revision': manifest['implementation_revision'], 'maintenance_source_sha256': maintenance_source_hash(BASE), 'maintenance_public_sha256': maintenance_source_hash(BASE, public=True)})
+               'version': args.version, 'source_revision': manifest['implementation_revision'], 'maintenance_source_sha256': maintenance_source_hash(BASE),
+               **write_maintenance_bundle(BASE, target / 'runtime/maintenance-source.bundle')})
     compiler = Path(os.environ['WINDIR']) / 'Microsoft.NET/Framework64/v4.0.30319/csc.exe'
     with tempfile.TemporaryDirectory(prefix='workdesk-launcher-') as temp:
         launcher = Path(temp) / 'WorkdeskReleaseLauncher.cs'

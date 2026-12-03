@@ -17,6 +17,7 @@ import {WorkSources,SourcePreview,emptySources,sourceNote,type Source} from './w
 import {ComputerProposal,ComputerTurn,WindowSelectionRequest,useComputerHistory} from './task-computer';
 import {ComputerWindowPicker,type ComputerWindow} from './computer-window-picker';
 import {TurnActivity} from './turn-activity';
+import {isMaintenanceRequest,MaintenanceReferral,transferUserRequest} from './maintenance-handoff';
 import './task-chat.css';
 
 type Snapshot={id:string;task_id:string;attempt_id:string;title:string;revision:string;snapshot_hash:string;snapshot:{spec_hash?:string;manifest:Record<string,{sha256:string}>};
@@ -165,7 +166,9 @@ export function TaskChat(p:Props){
     setNextConnection(choice);
   }
   function send(){
-    const content=text.trim();if(!content||p.blocked||(modelRecovery&&!nextConnection))return;
+    const content=text.trim();if(!content||p.blocked)return;
+    if(transferUserRequest(content,task.title,latest.result?.answer||latest.result?.native_result?.text,'#work/task/'+enc(task.id),latest.id,latest.maintenance_request_id))return;
+    if(modelRecovery&&!nextConnection)return;
     const phrase=content.replace(/[。！!\s]+$/u,'');
     if(active&&/^(?:请)?(?:先)?(?:停一下|停止|停止运行|停止当前工作|暂停当前工作)$/u.test(phrase)){
       void p.act(async()=>{await currentCommand('task.stop',{task_id:task.id,attempt_id:latest.id,owner:latest.owner});if(live.current)setText('');});return;
@@ -285,7 +288,7 @@ export function TaskChat(p:Props){
         {!!research?.sources?.length&&<div className="wd-talk-sources" aria-label="本轮科研来源">{research.sources.map((s,i)=><button type="button" key={s.citation.source_id+s.citation.locator} onClick={()=>openSource(s)}>S{i+1} · {s.title} · {s.citation.locator}</button>)}</div>}
         {(isLatest || a.result?.partner_run_id) && <TurnActivity key={isLatest ? run.id : a.result!.partner_run_id} runId={isLatest ? run.id : a.result!.partner_run_id!} active={isLatest && active} deferred={!isLatest} onModel={isLatest ? setRecordedModel : undefined}/>}
         {(answer||images.size>0)&&<Message name={author}>{answer&&<Answer value={answer} files={links}/>}
-          <OutputImages images={[...images.values()]}/></Message>}
+          <OutputImages images={[...images.values()]}/><MaintenanceReferral id={a.maintenance_request_id}/></Message>}
         {p.requests.filter(r=>r.attempt_id===a.id&&r.tool_version==='computer/1'&&r.parameters.action==='desktop.select'&&r.state==='SELECTED'&&r.computer_window)
           .map(r=><p key={r.id}>本轮已选择窗口 · {r.computer_window!.title}（HWND {r.computer_window!.hwnd}）</p>)}
         {computer&&(windowFor(a)||computerHistory.entries.some(e=>e.job.attempt_id===a.id)||task.spec.work_scene==='computer'&&isLatest)&&<ComputerTurn key={a.id+'-'+String(isLatest)} project={task.project_id} task={task.id} attempt={a.id} specHash={task.spec_hash}
@@ -356,7 +359,7 @@ export function TaskChat(p:Props){
         <TurnModelPicker run={run} choice={nextConnection} onChoose={chooseModel} disabled={p.blocked||(!ended&&!modelRecovery)} recover={modelRecovery}
           currentModel={requestedModel} currentEffort={latest.model_configuration?.effort||task.spec.effort} binding={task.spec.partner_connection}/>
         <button className="wk-send" aria-label={modelRecovery?'使用所选型号重试':'发送工作消息'} title={modelRecovery?'使用所选型号重试':undefined}
-          disabled={p.blocked||!text.trim()||(!active&&!ended&&!(modelRecovery&&nextConnection))||run.state==='STOP_REQUESTED'}><ArrowUp size={18}/></button></div>
+          disabled={p.blocked||!text.trim()||(!isMaintenanceRequest(text)&&((!active&&!ended&&!(modelRecovery&&nextConnection))||run.state==='STOP_REQUESTED'))}><ArrowUp size={18}/></button></div>
       </form>
     </div>
   </section>

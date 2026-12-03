@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -19,21 +20,35 @@ import (
 )
 
 type maintenanceRequest struct {
-	ID        string `json:"id"`
-	Request   string `json:"request"`
-	Base      string `json:"base"`
-	Draft     string `json:"draft"`
-	Candidate string `json:"candidate"`
-	State     string `json:"state"`
-	Digest    string `json:"digest"`
-	Patch     string `json:"patch"`
-	Files     string `json:"files"`
+	Implementation string `json:"implementation,omitempty"`
+	Resolution     string `json:"resolution,omitempty"`
+	SourceRoute    string `json:"source_route,omitempty"`
+	SourceLabel    string `json:"source_label,omitempty"`
+	Updated        int64  `json:"updated,omitempty"`
+	TaskID         string `json:"task_id,omitempty"`
+	AttemptID      string `json:"attempt_id,omitempty"`
+	Turn           int    `json:"turn,omitempty"`
+	Provider       string `json:"provider,omitempty"`
+	Model          string `json:"model,omitempty"`
+	Connection     string `json:"connection,omitempty"`
+	TaskState      string `json:"task_state,omitempty"`
+	Answer         string `json:"answer,omitempty"`
+	ID             string `json:"id"`
+	Request        string `json:"request"`
+	Base           string `json:"base"`
+	Draft          string `json:"draft"`
+	Candidate      string `json:"candidate"`
+	State          string `json:"state"`
+	Digest         string `json:"digest"`
+	Patch          string `json:"patch"`
+	Files          string `json:"files"`
 }
 
 func maintenanceGit(root, input string, args ...string) (string, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
 	defer cancel()
-	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.hooksPath=NUL", "-c", "diff.external=", "-c", "core.quotepath=false", "-C", root}, args...)...)
+	cmd := exec.CommandContext(ctx, "git", append([]string{"-c", "core.longpaths=true", "-c", "core.hooksPath=NUL", "-c", "diff.external=", "-c", "core.quotepath=false", "-C", root}, args...)...)
+	quietCommand(cmd)
 	cmd.Stdin = strings.NewReader(input)
 	var out, stderr strings.Builder
 	cmd.Stdout = &out
@@ -43,17 +58,70 @@ func maintenanceGit(root, input string, args ...string) (string, error) {
 	}
 	return out.String(), nil
 }
+
+var maintenanceRoute = regexp.MustCompile(`^#(?:chat|work|work-items|discussion|collab|control|results|settings|operations|projects|resources|monitor|records)(?:/[a-zA-Z0-9_.%~-]+)*$`)
+
 func (a *App) maintenanceCommand(s *storage.Session, id, kind string, p map[string]any) (map[string]any, error) {
 
 	root := a.Profile.ProgramRoot
 	parent := filepath.Join(a.Profile.UserRoot, "maintenance-candidates")
 	var row maintenanceRequest
-	if kind == "maintenance.prepare" {
+	key := str(p["request_id"])
+	if key != "" || (kind != "maintenance.report" && kind != "maintenance.prepare") {
+		if !uuidPattern.MatchString(key) {
+			return nil, errors.New("维护记录编号无效")
+		}
+		ok, err := budgetRow(s, "maintenance_request/1/"+key, &row)
+		if err != nil || !ok {
+			return nil, errors.New("找不到维护记录")
+		}
+		if row.Resolution == "" {
+			row.Resolution = "open"
+		}
+	}
+	if kind == "maintenance.report" {
 		request := strings.TrimSpace(str(p["request"]))
+		route, label := str(p["source_route"]), strings.TrimSpace(str(p["source_label"]))
+		if request == "" || len([]rune(request)) > 4000 {
+			return nil, errors.New("请描述问题（最多 4000 字）")
+		}
+		if key != "" || (route != "" && (!maintenanceRoute.MatchString(route) || len(route) > 512 || strings.Contains(route, ".."))) || len([]rune(label)) > 160 {
+			return nil, errors.New("维护来源无效")
+		}
+		row = maintenanceRequest{ID: id, Request: request, State: "REPORTED", Resolution: "open", SourceRoute: route, SourceLabel: label}
+	} else if kind == "maintenance.resolve" {
+		resolution := str(p["resolution"])
+		if resolution != "open" && resolution != "unresolved" && resolution != "resolved" {
+			return nil, errors.New("维护结论无效")
+		}
+		row.Resolution = resolution
+	} else if kind == "maintenance.prepare" {
+		request := strings.TrimSpace(str(p["request"]))
+		if key != "" {
+			if row.Resolution != "open" {
+				return nil, errors.New("请先重新打开维护记录")
+			}
+			if row.State != "REPORTED" {
+				return map[string]any{"request_id": row.ID, "state": row.State}, nil
+			}
+			id, request = key, row.Request
+		}
 		if request == "" || len([]rune(request)) > 4000 {
 			return nil, errors.New("请填写明确的维护要求（最多 4000 字）")
 		}
-		if a.Profile.Channel == "release" {
+		current, e := a.localMaintenanceSource()
+		if e != nil {
+			return nil, e
+		}
+		if current == "" && a.Profile.Channel == "release" && str(p["source_project_id"]) == "" {
+			current, e = a.bundledMaintenanceSource()
+			if e != nil {
+				return nil, e
+			}
+		}
+		if current != "" {
+			root = current
+		} else if a.Profile.Channel == "release" {
 			projectID := str(p["source_project_id"])
 			projects, e := s.Execute("SELECT root FROM projects WHERE id=?", []any{projectID})
 			if e != nil || len(projects.Rows) != 1 {
@@ -96,7 +164,9 @@ func (a *App) maintenanceCommand(s *storage.Session, id, kind string, p map[stri
 		if e != nil {
 			return nil, e
 		}
-		row = maintenanceRequest{ID: id, Request: request, Base: strings.TrimSpace(base), State: "DRAFT", Draft: filepath.Join(parent, id, "edit"), Candidate: filepath.Join(parent, id, "candidate")}
+		row.ID, row.Request, row.Base, row.State, row.Resolution = id, request, strings.TrimSpace(base), "DRAFT", "open"
+		row.Implementation = a.Implementation
+		row.Draft, row.Candidate = filepath.Join(parent, id, "edit"), filepath.Join(parent, id, "candidate")
 		if e = os.MkdirAll(filepath.Dir(row.Draft), 0700); e != nil {
 			return nil, e
 		}
@@ -114,13 +184,22 @@ func (a *App) maintenanceCommand(s *storage.Session, id, kind string, p map[stri
 			}
 		}
 	} else {
-		key := str(p["request_id"])
-		if !uuidPattern.MatchString(key) {
-			return nil, errors.New("维护请求无效")
+		if row.Resolution != "open" || row.Draft == "" {
+			return nil, errors.New("请打开维护记录并准备源码副本")
 		}
-		ok, e := budgetRow(s, "maintenance_request/1/"+key, &row)
-		if e != nil || !ok {
-			return nil, errors.New("找不到原维护请求")
+		if row.TaskID != "" {
+			runs, err := s.Execute("SELECT state FROM tasks WHERE id=?", []any{row.TaskID})
+			if err != nil || len(runs.Rows) != 1 || !maintenanceTurnFinished(str(runs.Rows[0][0])) {
+				return nil, errors.New("维护伙伴仍在处理或状态待核对")
+			}
+		}
+		status, err := a.maintenanceUpdateStatus(s, row.ID)
+		if err != nil {
+			return nil, err
+		}
+		switch status.State {
+		case "BUILDING", "INSTALLING", "INSTALLED", "ROLLING_BACK":
+			return nil, errors.New("当前版本正在构建、安装或已启用，请先完成更新或恢复上一版")
 		}
 		check := []string{"apply", "--check", "--whitespace=error", "-"}
 		switch kind {
@@ -176,10 +255,10 @@ func (a *App) maintenanceCommand(s *storage.Session, id, kind string, p map[stri
 			} else if row.State != "REVIEWED" && row.State != "REVERTED" {
 				return nil, errors.New("请先检查差异")
 			}
-			if _, e = maintenanceGit(row.Candidate, row.Patch, append(action, "--check", "-")...); e != nil {
+			if _, e := maintenanceGit(row.Candidate, row.Patch, append(action, "--check", "-")...); e != nil {
 				return nil, e
 			}
-			if _, e = maintenanceGit(row.Candidate, row.Patch, append(action, "-")...); e != nil {
+			if _, e := maintenanceGit(row.Candidate, row.Patch, append(action, "-")...); e != nil {
 				return nil, e
 			}
 			if kind == "maintenance.undo" {
@@ -191,6 +270,7 @@ func (a *App) maintenanceCommand(s *storage.Session, id, kind string, p map[stri
 			return nil, errors.New("未知的维护操作")
 		}
 	}
+	row.Updated = time.Now().UnixMilli()
 	if e := putBudgetRow(s, "maintenance_request/1/"+row.ID, row); e != nil {
 		return nil, e
 	}
@@ -213,7 +293,42 @@ func (a *App) maintenanceView(id string) (any, error) {
 	if !ok {
 		return nil, errors.New("找不到维护请求")
 	}
+	if row.Resolution == "" {
+		row.Resolution = "open"
+	}
+	if err := populateMaintenanceTask(s, &row); err != nil {
+		return nil, err
+	}
 	return row, nil
+}
+
+func populateMaintenanceTask(s *storage.Session, row *maintenanceRequest) error {
+	if row.TaskID != "" {
+		result, err := s.Execute(`SELECT t.state,COALESCE(json_extract(a.result,'$.answer'),json_extract(a.result,'$.errors[0].message'),'')
+            FROM tasks t JOIN attempts a ON a.task_id=t.id WHERE t.id=? ORDER BY a.started DESC LIMIT 1`, []any{row.TaskID})
+		if err != nil {
+			return err
+		}
+		if len(result.Rows) > 0 {
+			row.TaskState = str(result.Rows[0][0])
+			row.Answer = str(result.Rows[0][1])
+		}
+	}
+	return nil
+}
+func maintenanceTurnFinished(state string) bool {
+	switch state {
+	case "COMPLETED", "FAILED", "FAILED_NO_SEND", "INTERRUPTED", "STOPPED", "STOPPED_RUNTIME", "CANCELLED":
+		return true
+	}
+	return false
+}
+func (a *App) maintenanceRequests() (any, error) {
+	rows, err := a.query(`SELECT json_extract(value,'$.id') AS id,substr(json_extract(value,'$.request'),1,120) AS request,
+        json_extract(value,'$.state') AS state,COALESCE(json_extract(value,'$.resolution'),'open') AS resolution,
+        COALESCE(json_extract(value,'$.updated'),0) AS updated FROM core_meta WHERE key GLOB 'maintenance_request/1/*'
+        ORDER BY updated DESC, rowid DESC`)
+	return map[string]any{"requests": rows}, err
 }
 
 func maintenanceSourceHash(root string) (string, error) {

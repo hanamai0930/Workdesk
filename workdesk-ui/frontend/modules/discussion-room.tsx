@@ -4,6 +4,7 @@ import {Button} from '../components/ui/button';
 import {Textarea} from '../components/ui/textarea';
 import {SafeMarkdown} from '../components/safe-markdown';
 import {OutputImages,type OutputImage} from '../components/output-images';
+import {isMaintenanceRequest,MaintenanceReferral,transferUserRequest} from './maintenance-handoff';
 import {modelName,partnerModelLabel} from '../lib/partner-labels';
 import {TurnActivity} from './turn-activity';
 import './discussion-room.css';
@@ -15,7 +16,7 @@ type Catalog={connections:Connection[];endpoints:{id:string;model_catalog:{model
 type Link={href:string;title?:string;label?:string};
 type ReferenceKey={kind:string;id:string;mode:'related'|'whole'|'current';revision?:number|string};
 type Reference={kind:string;id:string;title:string;href:string;project_id?:string;state?:string;revision?:number|string;reference?:ReferenceKey;mode?:ReferenceKey['mode'];captured_at?:number;snapshot_hash?:string;unavailable?:boolean;availability?:string;anchors?:{id:string;revision?:number;text_sha256:string;excerpt?:string}[]};
-type Message={id:string;role:string;text:string;at:number;member?:Selection;command_id?:string;links?:Link[];kind?:string;references?:Reference[];mentions?:Selection[];output_images?:OutputImage[];source?:{task_id?:string;attempt_id?:string;run_id?:string}};
+type Message={id:string;role:string;text:string;at:number;member?:Selection;command_id?:string;maintenance_request_id?:string;links?:Link[];kind?:string;references?:Reference[];mentions?:Selection[];output_images?:OutputImage[];source?:{task_id?:string;attempt_id?:string;run_id?:string}};
 type Draft={id:string;text:string;at?:number;member?:Selection;work_item_id?:string;linked_item_id?:string};
 type Room={id:string;revision:number;title:string;participants:Selection[];messages:Message[];display_messages?:Message[];drafts?:Draft[];updated:number;problem?:string;pending?:{member:Selection;task_id:string;attempt_id:string;kind:string;run_id?:string;source?:Message['source']}};
 type LocalDraft={text:string;participants:Selection[];references?:Reference[];mentions?:Selection[];draftTexts?:Record<string,string>;[key:string]:unknown};
@@ -138,8 +139,14 @@ export function DiscussionRoom({roomId}:{roomId?:string}){
   },[room]);
   const waiting=!!room?.pending,blocked=busy||uncertain.length>0,recipientsValid=local.participants.length>0&&local.participants.length<=8&&local.participants.every(m=>valid(m,catalog));
   const unresolvedPartner=mention?.kind==='partner'||mentionAt(local.text,local.text.length)?.kind==='partner';
+  const reporting=isMaintenanceRequest(local.text);
   async function send(){
-    if(lock.current||blocked||waiting||!recipientsValid||!local.text.trim()||unresolvedPartner)return;
+    if(lock.current||blocked||waiting||!local.text.trim())return;
+    if(reporting){
+      const reply=messages.filter(m=>m.role==='assistant'&&!m.kind).at(-1);
+      transferUserRequest(local.text,room?.title||'新讨论',reply?.text,location.hash,reply?.id,reply?.maintenance_request_id);return;
+    }
+    if(!recipientsValid||unresolvedPartner)return;
     const text=local.text.trim(),participants=structuredClone(local.participants),references=structuredClone(local.references||[]),mentions=structuredClone(local.mentions||[]);let created:Room|undefined,sent=false,failure='';
     lock.current=true;setBusy(true);setError('');
     try{
@@ -175,6 +182,7 @@ export function DiscussionRoom({roomId}:{roomId?:string}){
         <header><strong>{m.role==='user'?'你':memberName(m.member,catalog)||'Workdesk'}{m.kind==='draft'?' · 草稿':m.kind==='local_draft'?' · 本窗口保留的草稿文字':''}</strong>{m.at>0&&<time>{new Date(m.at*1000).toLocaleString('zh-CN')}</time>}</header>
         {m.source?.run_id&&<TurnActivity runId={m.source.run_id} active={false} deferred/>}<SafeMarkdown text={m.text}/>
         <OutputImages images={m.output_images}/>
+        {m.role==='assistant'&&!m.kind&&<MaintenanceReferral id={m.maintenance_request_id}/>}
         {!!m.mentions?.length&&<div className="wd-room-message-mentions" aria-label="本条消息点名伙伴">{m.mentions.map(partner=><span key={partnerKey(partner)}>@{memberName(partner,catalog)}</span>)}</div>}
         {!!m.references?.length&&<div className="wd-room-message-references" aria-label="本条消息引用来源">{m.references.map(ref=><div key={referenceKey(ref)} className="wd-room-source-reference">
           {!ref.unavailable&&appLink(ref.href)?<a href={ref.href} title={referenceName(ref.kind)+(ref.revision?' · r'+ref.revision:'')}>/{ref.title}</a>:<span>/{ref.title}</span>}
@@ -230,7 +238,7 @@ export function DiscussionRoom({roomId}:{roomId?:string}){
             })}</div>{mention.kind==='reference'&&(local.references?.length||0)>=8&&<p role="status">每条消息最多引用 8 项。</p>}
           </div>}
         </div>
-        <div className="wd-room-send"><div className="wd-room-input-actions"><button type="button" aria-label="引用任务或聊天" title="引用任务或聊天 /" disabled={blocked||waiting} onMouseDown={e=>e.preventDefault()} onClick={()=>openLookup('reference')}>/</button><button type="button" aria-label="点名房间伙伴" title="点名房间伙伴 @" disabled={blocked||waiting} onMouseDown={e=>e.preventDefault()} onClick={()=>openLookup('partner')}>@</button></div><Button disabled={blocked||waiting||!recipientsValid||!local.text.trim()||unresolvedPartner}>发送</Button></div>
+        <div className="wd-room-send"><div className="wd-room-input-actions"><button type="button" aria-label="引用任务或聊天" title="引用任务或聊天 /" disabled={blocked||waiting} onMouseDown={e=>e.preventDefault()} onClick={()=>openLookup('reference')}>/</button><button type="button" aria-label="点名房间伙伴" title="点名房间伙伴 @" disabled={blocked||waiting} onMouseDown={e=>e.preventDefault()} onClick={()=>openLookup('partner')}>@</button></div><Button formNoValidate={reporting} disabled={blocked||waiting||!local.text.trim()||(!reporting&&(!recipientsValid||unresolvedPartner))}>发送</Button></div>
       </form>
     </footer>
   </div></section>;
