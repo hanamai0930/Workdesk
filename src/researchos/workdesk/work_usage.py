@@ -9,10 +9,11 @@ from .partner_usage import work_report as partner_work_report
 from .partner_usage import run_records as partner_receipts
 from itertools import chain
 
+MODEL_FIELDS = ('provider','partner_id','api_provider','account_id','account_label','route','run_id','model','billing_channel')
+
 
 def model_rows(models, runs=None):
-    keys=('provider','partner_id','api_provider','account_id','account_label','route','run_id','model')
-    result = [{**(dict(zip(keys,key)) if len(key)==8 else {'provider':key[0],'partner_id':key[0],'api_provider':None,
+    result = [{**(dict(zip(MODEL_FIELDS,key)) if len(key)==len(MODEL_FIELDS) else {'provider':key[0],'partner_id':key[0],'api_provider':None,
               'account_id':None,'account_label':None,'route':None,'run_id':None,'model':key[1]}),**summary(totals)} for key,totals in models.items()]
     for key, row in zip(models, result):
         row['run_ids'] = sorted((runs or {}).get(key, ())) if runs is not None else ([row['run_id']] if row['run_id'] else [])
@@ -111,18 +112,18 @@ def report(service, identity=None):
         contexts = work_context(db, service) if identity is not None else {}
         end = time.time()
         receipts=chain(*(reader(db,0,end) for reader in (gateway_records,sdk_records,codex_records)),
-                       (row for row in partner_receipts(db,0,end) if row.get('parent_task_id')))
+                       partner_receipts(db,0,end,parent_task_ids=tasks))
         for receipt in receipts:
             task = tasks.get(receipt['task_id'])
             if task is None:
                 continue
-            key = tuple(receipt.get(field) for field in ('provider','partner_id','api_provider','account_id','account_label','route','run_id','model'))
+            key = tuple(receipt.get(field) for field in MODEL_FIELDS)
             add(by_attempt[receipt['attempt_id']][key], receipt)
             if identity is not None:
                 calls_by_attempt[receipt['attempt_id']].append(call_context(receipt, contexts))
             # Task totals group the same account/model across runs; attempt
             # details below retain the exact native run identity.
-            group_key = (*key[:6], None, key[7])
+            group_key = (*key[:6], None, *key[7:])
             add(groups[task['group_id']]['models'][group_key], receipt)
             if receipt.get('run_id'):
                 runs_by_group[task['group_id']][group_key].add(receipt['run_id'])

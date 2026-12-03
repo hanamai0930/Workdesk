@@ -9,13 +9,13 @@ import './settings-token-usage.css';
 type Tokens = { input: number | null; cache_hit: number | null; cache_miss: number | null; output: number | null; tokens: number | null };
 type Counts = Tokens & { calls: number; native: number; records: number; cache_receipts: number; estimated_records: number; amount: string|null;unknown_usage_records?:number };
 type Bucket = Counts & { date: string };
-type UsageIdentity = {partner_id?:string;api_provider?:string;account_id?:string;account_label?:string;route?:'account'|'api';run_id?:string;run_ids?:string[];usage_note?:string;usage_complete?:boolean};
+type UsageIdentity = {partner_id?:string;api_provider?:string;account_id?:string;account_label?:string;route?:'account'|'api';run_id?:string;run_ids?:string[];usage_note?:string;usage_complete?:boolean;billing_channel?:string};
 type Call = Tokens & UsageIdentity & { id: string; at: number; provider: string; model: string; source: string; status: string;
   task_id?:string;business_task_id?:string;task_title?:string;project?:string;stage?:string;granularity?:string;
   estimate: { amount: string|null; period: 'peak' | 'off_peak'; time_basis: string; currency: string } | null };
 type Report = {partners?:Partner[];api_providers?:APIProvider[];partner_id?:string; rate_basis?: {version:string;reference_date:string;source:string}; days: number; provider: string; page: number; page_size: number; count: number;
   date_first: string; date_last: string; totals: Counts; daily: Bucket[];
-  models: (Counts & UsageIdentity & { provider: string; model: string })[]; rows: Call[] };
+  billing?: { api?: Counts; deepseek_harness?: Counts }; models: (Counts & UsageIdentity & { provider: string; model: string })[]; rows: Call[] };
 type View = 'daily' | 'weekly' | 'cumulative';
 
 const count = new Intl.NumberFormat('zh-CN');
@@ -27,9 +27,10 @@ const partnerName = (report:Report,key:string) => report.partners?.find(item=>it
 const apiName = (report:Report,key:string) => report.api_providers?.find(item=>item.id===key)?.name||key;
 function origin(report:Report,row:UsageIdentity&{provider:string;source?:string}){
   const api=row.api_provider||(['api_chat','gateway','search'].includes(row.source||'')?row.provider:undefined);
-  return (api?apiName(report,api)+' API':'官方账号')+' · '+(row.account_label||row.account_id||'账号未记录');
+  const channel=row.billing_channel==='deepseek_harness'?'DeepSeek Harness':api?apiName(report,api)+' API':'官方账号';
+  return channel+' · '+(row.account_label||row.account_id||'账号未记录');
 }
-const identityKey=(row:UsageIdentity&{provider:string;model:string})=>[row.partner_id||row.provider,row.api_provider,row.account_id,row.route,row.run_id,row.model].join(':');
+const identityKey=(row:UsageIdentity&{provider:string;model:string})=>[row.partner_id||row.provider,row.api_provider,row.account_id,row.route,row.run_id,row.model,row.billing_channel].join(':');
 const shortDate = (date: string) => date.slice(5).replace('-', '/');
 const iso = (time: number) => new Date(time).toISOString().slice(0, 10);
 const price = (amount: string|null|undefined, currency = 'CNY') => amount==null?'—':formatMoney(amount, currency);
@@ -221,9 +222,9 @@ function ModelSummary({ report }: { report: Report }) {
     <section className="wd-settings-card wd-token-section" aria-label="按模型统计">
       <h3>按模型统计</h3>
       {report.models.length?<div className="wd-token-scroll"><table className="wd-token-table">
-        <thead><tr><th>伙伴 / 型号</th><th>来源 / 账号</th><th>输入</th>{fields.slice(1).map(([key,label])=><th key={key}>{label}</th>)}<th>总计</th></tr></thead>
+        <thead><tr><th>伙伴 / 型号</th><th>来源 / 账号</th><th>输入</th>{fields.slice(1).map(([key,label])=><th key={key}>{label}</th>)}<th>总计</th><th>Token 费用估算</th></tr></thead>
         <tbody>{report.models.map(row=><tr key={identityKey(row)}><th scope="row">{partnerName(report,row.partner_id||row.provider)} / {row.model}</th><td>{origin(report,row)}{row.usage_note&&<small className="wd-token-usage-note">{row.usage_note}</small>}</td>
-          <td>{token(row.input)}</td>{fields.slice(1).map(([key])=><td key={key}>{token(row[key])}</td>)}<td>{token(row.tokens)}{row.run_ids?.length ? <details><summary>{row.run_ids.length} 次原生运行</summary>{row.run_ids.map(id=><p key={id}><a href={'#work/partners/run/'+encodeURIComponent(id)}>{id}</a></p>)}</details>:null}</td></tr>)}</tbody>
+          <td>{token(row.input)}</td>{fields.slice(1).map(([key])=><td key={key}>{token(row[key])}</td>)}<td>{token(row.tokens)}{row.run_ids?.length ? <details><summary>{row.run_ids.length} 次原生运行</summary>{row.run_ids.map(id=><p key={id}><a href={'#work/partners/run/'+encodeURIComponent(id)}>{id}</a></p>)}</details>:null}</td><td>{price(row.amount)}</td></tr>)}</tbody>
       </table></div>:<p className="wd-token-detail">这一周期暂无用量记录。</p>}
     </section>
     <p className="wd-settings-note">缓存拆分覆盖 {count.format(report.totals.cache_receipts)} / {count.format(report.totals.records)} 条用量记录。缺失的字段显示为「—」。</p>
@@ -246,8 +247,9 @@ function CallDetails({ report, setPage }: { report: Report; setPage: (page: numb
     <Metrics items={[
       ['API 请求', count.format(report.totals.calls)], ['原生用量记录', count.format(report.totals.native)],
       ['总 Tokens',token(report.totals.tokens)],
-      ['API Token 费用估算',report.totals.estimated_records ? price(report.totals.amount) : '—',report.totals.estimated_records ? '原始估算 CNY '+report.totals.amount : undefined],
+      ['Token 费用估算',report.totals.estimated_records ? price(report.totals.amount) : '—',report.totals.estimated_records ? '原始估算 CNY '+report.totals.amount : undefined],
     ]}/>
+    {report.billing?.deepseek_harness&&<p className="wd-settings-note">DeepSeek Harness {price(report.billing.deepseek_harness.amount)}{report.billing.api&&' · API 连接 '+price(report.billing.api.amount)}</p>}
     <p className="wd-settings-note">请求回执数量不等于计费次数。{report.totals.unknown_usage_records!=null&&<> 用量回执未知：{count.format(report.totals.unknown_usage_records)} 条，不计作已确认的 API 请求。</>}</p>
     <section className="wd-settings-card wd-token-section" aria-label="调用消耗图">
       <div className="wd-token-heading"><h3>{graph==='calls'?'每日调用记录':'每日 Token 费用估算'}</h3>
@@ -277,7 +279,7 @@ function CallDetails({ report, setPage }: { report: Report; setPage: (page: numb
         <Button type="button" variant="outline" className="wd-settings-button" disabled={report.page>=maxPage} onClick={()=>setPage(report.page+1)}>下一页</Button>
       </div>}
     </section>
-    <div className="wd-settings-note">费用按实际 API 厂商统计，估算覆盖 {count.format(report.totals.estimated_records)} 条用量记录。未取得价格或用量的记录显示为「—」。{report.rate_basis && <details><summary>计价依据 · {report.rate_basis.version}</summary><div>费率核对日 {report.rate_basis.reference_date}。<a href={report.rate_basis.source} target="_blank" rel="noreferrer">定价来源 <ArrowUpRight aria-hidden="true"/></a></div></details>}实际扣款请查看相应厂商的官方账单。</div>
+    <div className="wd-settings-note">Token 费用按 Workdesk 已保存的用量和费率估算，覆盖 {count.format(report.totals.estimated_records)} 条记录。缺少价格或用量的记录显示为「—」。{report.rate_basis && <details><summary>计价依据 · {report.rate_basis.version}</summary><div>费率核对日 {report.rate_basis.reference_date}。<a href={report.rate_basis.source} target="_blank" rel="noreferrer">定价来源 <ArrowUpRight aria-hidden="true"/></a></div></details>}账号全部消费与搜索、抓取等费用请查看厂商官方账单。</div>
   </>;
 }
 

@@ -6,7 +6,7 @@ from decimal import Decimal
 import json
 
 from .deepseek_pricing import LOCAL, RATE_BASIS, estimate
-from .partner_usage import catalog as partner_catalog
+from .partner_usage import DEEPSEEK_HARNESS, catalog as partner_catalog
 
 PROVIDERS = tuple(dict.fromkeys(row['id'] for group in partner_catalog() for row in group))
 TOKEN_KEYS = ('input', 'cache_hit', 'cache_miss', 'output', 'tokens')
@@ -65,8 +65,10 @@ def deepseek_usage(value):
 
 
 def record(provider, model, source, at, status, numbers, *, time_basis=None, **metadata):
+    harness = source == 'deepseek_native'
     return {'provider':provider, 'model':model or '未知型号', 'source':source, 'at':at, 'status':status,
-            **numbers, 'estimate':estimate(provider, model, numbers, at, time_basis) if source in ('api_chat','gateway') else None,
+            **numbers, 'estimate':estimate(provider, model, numbers, at, time_basis) if harness or source in ('api_chat','gateway') else None,
+            'billing_channel': DEEPSEEK_HARNESS if harness else None,
             'partner_id': provider, 'api_provider': provider if source in ('api_chat','gateway') else None,
             'account_id': None, 'account_label': None, 'route': 'api' if source in ('api_chat','gateway') else 'account', 'run_id': None,
             **metadata}
@@ -155,7 +157,7 @@ def sdk_records(db,start,end):
         model = row['served_model'] or row['model']
         yield record('deepseek',model,'deepseek_native',row['at'],'COMPLETE',
                      deepseek_usage(json.loads(row['usage'])),id='dsh:'+str(row['seq']),time_basis='response_observed',
-                     task_id=row['task_id'],attempt_id=row['attempt_id'])
+                     task_id=row['task_id'],attempt_id=row['attempt_id'],usage_scope='NATIVE_MESSAGE')
 
 
 def codex_vector(value):
@@ -343,21 +345,26 @@ def report(service,provider='all',days='365',page='1',partner_id='all',api_provi
     start=end.replace(hour=0,minute=0,second=0,microsecond=0)-timedelta(days=days-1)
     total=empty()
     by_day=defaultdict(empty)
+    billing=defaultdict(empty)
     rows=[]
     with service.store.read() as db:
-        contexts = work_context(db, service)
         for row in period_records(db, start.timestamp(), end.timestamp(), provider,partner_id,api_provider,account_id,route):
             day=datetime.fromtimestamp(row['at'],LOCAL).date().isoformat()
             add(total,row)
             add(by_day[day],row)
-            rows.append(call_context(row, contexts))
-    rows.sort(key=lambda row:(row['at'],row['id']),reverse=True)
+            if row.get('billing_channel') or row.get('api_provider'):
+                add(billing[row.get('billing_channel') or 'api'], row)
+            rows.append(row)
+        rows.sort(key=lambda row:(row['at'],row['id']),reverse=True)
+        selected=rows[(page-1)*PAGE_SIZE:page*PAGE_SIZE]
+        contexts = work_context(db, service) if selected else {}
     from .partner_usage import model_rows
     return {'rate_basis': RATE_BASIS, 'provider':provider,'partner_id':partner_id,'api_provider':api_provider,'account_id':account_id,'route':route,
             'calls_basis':'RECORDED_REQUEST_RECEIPTS_NOT_BILLED_COUNT',
             'partners':partners,'api_providers':api_providers,'days':days,'page':page,'page_size':PAGE_SIZE,'count':len(rows),
             'date_first':start.date().isoformat(),'date_last':end.date().isoformat(),
             'totals':summary(total),
+            'billing':{key:summary(value) for key,value in billing.items()},
             'daily':[{'date':day,**summary(value)} for day,value in sorted(by_day.items())],
             'models':model_rows(rows),
-            'rows':rows[(page-1)*PAGE_SIZE:page*PAGE_SIZE]}
+            'rows':[call_context(row, contexts) for row in selected]}

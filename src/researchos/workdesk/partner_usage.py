@@ -8,6 +8,7 @@ from decimal import Decimal
 from .deepseek_pricing import estimate
 
 TOKEN_KEYS = ('input', 'cache_hit', 'cache_miss', 'output', 'tokens')
+DEEPSEEK_HARNESS = 'deepseek_harness'
 
 
 def catalog():
@@ -121,14 +122,18 @@ def _provider(run):
     return connection.get('api_provider') or connection.get('driver_provider') or run.get('api_provider') or 'deepseek'
 
 
-def _record(run, account, value, at, source, identity, *, protocol=None, model=None, intents=0, received=False, scope=None):
+def _record(run, account, value, at, source, identity, *, protocol=None, model=None, intents=0, received=False, scope=None, time_basis=None):
     partner, api = run.get('partner_id'), _provider(run)
     connection = run.get('connection_snapshot') or {}
     model = model or run.get('resolved_model') or connection.get('model') or (run.get('result') or {}).get('model') or '未知型号'
     numbers = normalized(value, partner, protocol)
-    price = estimate(api, model, numbers, at, 'response_observed') if api == 'deepseek' and connection.get('route') == 'api' else None
+    route = connection.get('route') or 'account'
+    harness = partner == 'deepseek' and route == 'account'
+    pricing_provider = api if route == 'api' else 'deepseek' if harness and scope == 'NATIVE_MESSAGE' else None
+    price = estimate(pricing_provider, model, numbers, at, time_basis or 'response_observed')
     return {'id': identity, 'provider': api or partner, 'partner_id': partner, 'api_provider': api,
-            'account_id': run.get('account_id'), 'account_label': account.get('label'), 'route': connection.get('route') or 'account',
+            'account_id': run.get('account_id'), 'account_label': account.get('label'), 'route': route,
+            'billing_channel': DEEPSEEK_HARNESS if harness else None,
             'run_id': run['id'], 'task_id': run.get('parent_task_id') or run['id'], 'attempt_id': run.get('parent_attempt_id') or run['id'],
             'parent_task_id':run.get('parent_task_id'),'parent_attempt_id':run.get('parent_attempt_id'), 'model': model, 'source': source,
             'at': at, 'status': run.get('state'), **numbers, 'estimate': price,
@@ -137,45 +142,100 @@ def _record(run, account, value, at, source, identity, *, protocol=None, model=N
             'usage_note': '仅最后原生用量观测；缺少消息身份，不能证明全程计费总量' if scope == 'UNIDENTIFIED_NATIVE_MESSAGE' else None}
 
 
-def run_records(db, start=0, end=None, *, partner_id='all', api_provider='all', account_id='all', route='all', run_id=None,parent_attempt_ids=None,project_id=None):
+def _usage_events(db, run_ids, end):
+    if not run_ids or not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='core_partner_events'").fetchone():
+        return {}
+    # Keep conversation and tool output on the SQLite side of the Go bridge.
+    # Only these persisted event fields take part in usage reconciliation.
+    params = [json.dumps(run_ids)]
+    before = '' if end is None else ' AND e.at<?'
+    if end is not None:
+        params.append(end)
+    groups = {}
+    for row in db.execute(f"""
+        WITH observed AS (
+            SELECT e.run_id,e.seq,e.at,e.data,
+                json_extract(e.data,'$.kind') AS kind,
+                json_extract(e.data,'$.type') AS event_type,
+                json_extract(e.data,'$.native.params.update.sessionUpdate') AS update_type,
+                json_extract(e.data,'$.native.params.event.type') AS message_type,
+                coalesce(CASE WHEN json_extract(e.data,'$.native.params.update.sessionUpdate') IS NULL
+                                   OR json_extract(e.data,'$.native.params.update.sessionUpdate')='turn_completed'
+                              THEN nullif(nullif(e.data -> '$.native.params.update.usage','null'),'{{}}') END,
+                         nullif(nullif(e.data -> '$.native._meta.usage','null'),'{{}}'),
+                         nullif(e.data -> '$.native.params.tokenUsage','null')) AS cumulative
+            FROM json_each(?) selected JOIN core_partner_events e ON e.run_id=selected.value
+            WHERE 1=1{before}
+        ), meters AS (
+            SELECT *, CASE WHEN message_type='assistant/message' THEN nullif(data -> '$.native.params.event.data.usage','null')
+                            WHEN update_type='agent_message_chunk' THEN nullif(data -> '$.native.params.update._meta.usage','null')
+                       END AS message_usage
+            FROM observed
+        )
+        SELECT run_id,seq,at,kind,event_type,
+            CASE WHEN kind IN ('model_request_intent','model_usage') THEN json_object(
+                'request_id',json_extract(data,'$.request_id'), 'binding',json_extract(data,'$.binding'),
+                'api_provider', CASE WHEN json_type(data,'$.api_provider') IS NOT NULL THEN json_extract(data,'$.api_provider')
+                                    ELSE json_extract(data,'$.provider') END,
+                'provider_reported',coalesce(json_type(data,'$.api_provider'),json_type(data,'$.provider')) IS NOT NULL,
+                'usage',json_extract(data,'$.usage'), 'usage_incomplete',json_type(data,'$.usage_complete')='false',
+                'protocol',json_extract(data,'$.protocol'), 'actual_model',coalesce(json_extract(data,'$.actual_model'),json_extract(data,'$.model')))
+            END AS receipt, cumulative, message_usage, message_type,
+            CASE WHEN message_type='assistant/message' THEN json_extract(data,'$.native.params.event.data.message.id')
+                 ELSE coalesce(json_extract(data,'$.native.params.update.messageId'),json_extract(data,'$.native.params.update._meta.message_id')) END,
+            json_extract(data,'$.native.params.event.data.message.source.model')
+        FROM meters
+        WHERE kind IN ('model_request_intent','model_usage') OR event_type='result'
+            OR cumulative IS NOT NULL OR message_usage IS NOT NULL
+        ORDER BY seq
+    """, params):
+        groups.setdefault(row[0], []).append(tuple(row)[1:])
+    return groups
+
+
+def run_records(db, start=0, end=None, *, partner_id='all', api_provider='all', account_id='all', route='all',
+                run_id=None, parent_attempt_ids=None, parent_task_ids=None, project_id=None, parent=None):
     if not has_partner_tables(db):
         return
     def inside(at):
         return start <= at and (end is None or at < end)
 
     accounts = {row['id']: row for row in objects(db, 'account')}
-    event_table = db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='core_partner_events'").fetchone()
+    runs = []
     for run in objects(db, 'run'):
         if run.get('mode') != 'run' or (run_id is not None and run['id'] != run_id):
             continue
         if project_id is not None and run.get('project_id') != project_id:
             continue
+        if parent is not None and bool(run.get('parent_task_id')) != parent:
+            continue
         if parent_attempt_ids is not None and run.get('parent_attempt_id') not in parent_attempt_ids:
+            continue
+        if parent_task_ids is not None and run.get('parent_task_id') not in parent_task_ids:
             continue
         connection = run.get('connection_snapshot') or {}
         if any(selected != 'all' and selected != actual for selected, actual in ((partner_id, run.get('partner_id')),
                 (api_provider, _provider(run)), (account_id, run.get('account_id')), (route, connection.get('route') or 'account'))):
             continue
-        # An unbounded read has no SQL upper parameter. Infinity is not
-        # representable in the managed Python-to-Go JSON protocol.
-        query = 'SELECT seq,at,data FROM core_partner_events WHERE run_id=?'
-        params = (run['id'],)
-        if end is not None:
-            query += ' AND at<?'
-            params += (end,)
-        events = [(row[0], row[1], json.loads(row[2])) for row in db.execute(query + ' ORDER BY seq', params)] if event_table else []
+        runs.append(run)
+    events_by_run = _usage_events(db, [run['id'] for run in runs], end)
+    for run in runs:
+        events = events_by_run.get(run['id'], ())
         account = accounts.get(run.get('account_id'), {})
         intents, receipts = {}, {}
-        for seq, at, event in events:
+        for seq, at, kind, _, receipt, *_ in events:
+            if receipt is None:
+                continue
+            event = json.loads(receipt)
             identity = event.get('request_id')
             binding = event.get('binding') or {}
             if any(key in binding and binding[key] != expected for key,expected in
                    (('run_id',run['id']),('account_id',run.get('account_id')),('connection_id',run.get('connection_id')),('secret_version',run.get('secret_version')),('api_provider',_provider(run)))):
                 continue
-            if event.get('kind') == 'model_request_intent':
+            if kind == 'model_request_intent':
                 intents.setdefault(identity or 'unidentified-intent:' + str(seq), (at, event))
-            elif event.get('kind') == 'model_usage' and identity:
-                if event.get('api_provider', event.get('provider', _provider(run))) != _provider(run):
+            elif kind == 'model_usage' and identity:
+                if event['provider_reported'] and event['api_provider'] != _provider(run):
                     continue
                 receipts[identity] = (at, event)
         if receipts:
@@ -186,22 +246,19 @@ def run_records(db, start=0, end=None, *, partner_id='all', api_provider='all', 
                 at = intents.get(identity, (observed, {}))[0]
                 if at is None or not inside(at):
                     continue
-                value = receipt.get('usage') if receipt.get('usage_complete', True) is not False else None
+                value = None if receipt.get('usage_incomplete') else receipt.get('usage')
                 yield _record(run, account, value, at, 'partner_gateway', run['id'] + ':' + identity,
-                              protocol=receipt.get('protocol'), model=receipt.get('actual_model') or receipt.get('model'),
+                              protocol=receipt.get('protocol'), model=receipt.get('actual_model'),
+                              time_basis='request_sent' if identity in intents else 'response_observed',
                               intents=int(identity in intents), received=identity in receipts, scope='REQUEST_RECEIPT')
             continue
         result = run.get('result') or {}
-        result_at = next((at for seq,at,event in reversed(events) if event.get('type') == 'result'), None)
+        result_at = next((event[1] for event in reversed(events) if event[3] == 'result'), None)
         value, observed, scope = result.get('usage'), result_at or run.get('updated') or run.get('created') or 0, 'NATIVE_CUMULATIVE'
         if not isinstance(value, dict) or not any(v is not None for k, v in normalized(value, run.get('partner_id')).items() if k in TOKEN_KEYS):
             value = None
-            for seq, at, event in events:
-                native = event.get('native') or {}
-                update = _get(native, 'params', 'update') or {}
-                cumulative = update.get('usage') if update.get('sessionUpdate') in (None, 'turn_completed') else None
-                candidate = (cumulative or _get(native, '_meta', 'usage')
-                             or _get(native, 'params', 'tokenUsage'))
+            for _, at, _, _, _, cumulative, *_ in events:
+                candidate = json.loads(cumulative) if cumulative is not None else None
                 if isinstance(candidate, dict):
                     value, observed = candidate, at
         if isinstance(value, dict):
@@ -211,18 +268,17 @@ def run_records(db, start=0, end=None, *, partner_id='all', api_provider='all', 
             if observed < start:
                 continue
         messages = {}
-        for seq, at, event in events:
-            native = event.get('native') or {}
-            payload = _get(native, 'params', 'event') or {}
-            data = payload.get('data') or {}
-            if run.get('partner_id') == 'deepseek' and payload.get('type') == 'assistant/message' and isinstance(data.get('usage'), dict):
-                identity = _get(data, 'message', 'id')
+        for _, at, _, _, _, _, message_usage, message_type, identity, model in events:
+            if message_usage is None:
+                continue
+            usage = json.loads(message_usage)
+            if not isinstance(usage, dict):
+                continue
+            if run.get('partner_id') == 'deepseek' and message_type == 'assistant/message':
                 if identity:
-                    messages[identity] = (at, data['usage'], 'NATIVE_MESSAGE', _get(data, 'message', 'source', 'model'))
-            update = _get(native, 'params', 'update') or {}
-            if run.get('partner_id') == 'qwen' and update.get('sessionUpdate') == 'agent_message_chunk' and isinstance(_get(update, '_meta', 'usage'), dict):
-                identity = update.get('messageId') or _get(update, '_meta', 'message_id')
-                messages[identity or 'unidentified-last'] = (at, update['_meta']['usage'], 'NATIVE_MESSAGE' if identity else 'UNIDENTIFIED_NATIVE_MESSAGE', None)
+                    messages[identity] = (at, usage, 'NATIVE_MESSAGE', model)
+            if run.get('partner_id') == 'qwen' and message_type != 'assistant/message':
+                messages[identity or 'unidentified-last'] = (at, usage, 'NATIVE_MESSAGE' if identity else 'UNIDENTIFIED_NATIVE_MESSAGE', None)
         selected = [(identity, item) for identity, item in messages.items() if inside(item[0])]
         if selected:
             for index, (identity, (at, value, scope, model)) in enumerate(selected):
@@ -243,7 +299,7 @@ def model_rows(records):
     from .usage_report import add, empty, summary
     groups = {}
     metadata = {}
-    keys = ('provider', 'partner_id', 'api_provider', 'account_id', 'route', 'model')
+    keys = ('provider', 'partner_id', 'api_provider', 'account_id', 'route', 'model', 'billing_channel')
     for row in records:
         identity = tuple(row.get(key) for key in keys)
         group = groups.setdefault(identity, empty())
@@ -252,7 +308,7 @@ def model_rows(records):
         if row.get('run_id') and row['run_id'] not in info['run_ids']:
             info['run_ids'].append(row['run_id'])
     return [{**dict(zip(keys, identity)), **metadata[identity],
-             'run_id': metadata[identity]['run_ids'][0] if len(metadata[identity]['run_ids']) == 1 else None,
+            'run_id': metadata[identity]['run_ids'][0] if len(metadata[identity]['run_ids']) == 1 else None,
              **summary(value)} for identity, value in groups.items()]
 
 
@@ -260,7 +316,7 @@ def work_report(db, identity=None, records=None):
     runs = {row['id']: row for row in objects(db, 'run') if row.get('mode') == 'run'}
     projects = {row['id']: row['name'] for row in db.execute('SELECT id,name FROM projects')}
     bounded = records is not None
-    records = list(run_records(db, run_id=identity)) if records is None else records
+    records = run_records(db, run_id=identity, parent=False if identity is None else None) if records is None else records
     by_run = {}
     for row in records:
         by_run.setdefault(row.get('run_id'), []).append(row)
