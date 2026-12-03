@@ -17,7 +17,7 @@ import { ConnectionSetup } from './modules/connection-setup';
 import { renderInto, renderTemplate, ownHost, release } from './lib/render';
 import { coreClient } from './core/client';
 import { projectMemory } from './core/project-context';
-import { partnerName, modelName, partnerModelLabel } from './lib/partner-labels';
+import { partnerIds, partnerName, modelName, partnerModelLabel } from './lib/partner-labels';
 import { loadLegacyModule, loadScript } from './core/legacy-loader';
 import './styles.css';
 import './modules/work-projects.css';
@@ -91,7 +91,7 @@ window.WorkdeskReact = {
   ownHost, renderTemplate, release,
   markdownTemplate,
   projectMemory,
-  partnerName, modelName, partnerModelLabel,
+  partnerIds, partnerName, modelName, partnerModelLabel,
   conversation(host:HTMLElement, props:any) {
     renderInto(host,<Conversation key={`${props.v.mode}:${props.v.activeChat||props.v.detail?.task.id||props.v.dialogue?.id||'home'}`} {...props}/>);
   },

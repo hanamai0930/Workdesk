@@ -5,7 +5,7 @@ import {Textarea} from '../components/ui/textarea';
 import {SafeMarkdown} from '../components/safe-markdown';
 import {OutputImages,type OutputImage} from '../components/output-images';
 import {isMaintenanceRequest,MaintenanceReferral,transferUserRequest} from './maintenance-handoff';
-import {modelName,partnerModelLabel} from '../lib/partner-labels';
+import {modelName,partnerIds,partnerName,partnerModelLabel} from '../lib/partner-labels';
 import {TurnActivity} from './turn-activity';
 import './discussion-room.css';
 
@@ -47,14 +47,29 @@ function mentionAt(text:string,caret:number):Mention|null{
 }
 function MemberPicker({index,value,catalog,onChange,disabled,onRemove}:{index:number;value:Selection;catalog:Catalog;onChange:(value:Selection)=>void;disabled:boolean;onRemove:()=>void}){
   const label='接话伙伴 '+(index+1),c=catalog.connections.find(c=>c.available&&c.id===value.connection_id&&String(c.revision)===String(value.connection_revision));
-  const entries=models(c,catalog),model=entries.find(m=>m.id===value.model),efforts=model?.efforts?.length?model.efforts:['default'];
+  const available=catalog.connections.filter(row=>row.available);
+  const family=available.filter(row=>row.provider===value.provider);
+  const entries=new Map(family.flatMap(row=>models(row,catalog).map(m=>[m.id,m] as const)));
+  const matching=family.filter(row=>models(row,catalog).some(m=>m.id===value.model));
+  const model=models(c,catalog).find(m=>m.id===value.model),efforts=model?.efforts?.length?model.efforts:['default'];
+  function choose(provider:string,id:string,connection?:Connection){
+    const m=models(connection,catalog).find(m=>m.id===id);
+    onChange({...emptySelection,provider,model:id,connection_id:connection?.id||'',connection_revision:connection?String(connection.revision):'',
+      effort:m?.default_effort||'default',tier:connection?.kind==='partner_connection'?'standard':m?.tiers?.[0]||'standard'});
+  }
+  function chooseModel(provider:string,id:string){
+    const rows=available.filter(row=>row.provider===provider&&models(row,catalog).some(m=>m.id===id));
+    choose(provider,id,rows.find(r=>r===c)||(rows.length===1?rows[0]:undefined));
+  }
   return <fieldset className="wd-room-member" disabled={disabled}><legend>{label}</legend>
-    <label>连接<select aria-label={label+'连接'} value={c?c.id+'@'+c.revision:''} required onChange={e=>{
-      const next=catalog.connections.find(c=>c.id+'@'+c.revision===e.target.value),entries=models(next,catalog),single=entries.length===1?entries[0]:null;
-      onChange(next?{provider:next.provider,connection_id:next.id,connection_revision:String(next.revision),model:single?.id||'',effort:single?.default_effort||'default',tier:next.kind==='partner_connection'?'standard':single?.tiers?.[0]||'standard'}:{...emptySelection});
-    }}><option value="">选择连接</option>{catalog.connections.filter(c=>c.available).map(c=><option key={c.id} value={c.id+'@'+c.revision}>{c.choice_label||c.name||c.provider}</option>)}</select></label>
-    <label>型号<select aria-label={label+'型号'} required value={model?.id||''} onChange={e=>{const m=entries.find(m=>m.id===e.target.value);onChange({...value,model:e.target.value,effort:m?.default_effort||'default',tier:c?.kind==='partner_connection'?'standard':m?.tiers?.[0]||value.tier,name:undefined});}}>
-      <option value="">选择型号</option>{entries.map(m=><option key={m.id} value={m.id}>{modelName(m.id,m.name)}</option>)}</select></label>
+    <label>伙伴<select aria-label={label+'伙伴'} value={value.provider} required onChange={e=>{
+      const provider=e.target.value,ids=new Set(available.filter(row=>row.provider===provider).flatMap(row=>models(row,catalog).map(m=>m.id)));
+      chooseModel(provider,ids.size===1?[...ids][0]:'');
+    }}><option value="">选择伙伴</option>{partnerIds.map(id=><option key={id} value={id} disabled={!available.some(row=>row.provider===id&&models(row,catalog).length)}>{partnerName(id)}</option>)}</select></label>
+    <label>型号<select aria-label={label+'型号'} required disabled={!value.provider} value={entries.has(value.model)?value.model:''} onChange={e=>chooseModel(value.provider,e.target.value)}>
+      <option value="">选择型号</option>{[...entries.values()].map(m=><option key={m.id} value={m.id}>{modelName(m.id,m.name)}</option>)}</select></label>
+    {(matching.length>1||matching.length===1&&!c)&&<label>连接<select aria-label={label+'连接'} required value={c?.id||''} onChange={e=>choose(value.provider,value.model,matching.find(row=>row.id===e.target.value))}>
+      <option value="">选择连接</option>{matching.map(row=><option key={row.id} value={row.id}>{row.choice_label||row.name}</option>)}</select></label>}
     <label>思考强度<select aria-label={label+'思考强度'} value={value.effort||'default'} onChange={e=>onChange({...value,effort:e.target.value})}>{efforts.map(v=><option key={v} value={v}>{v==='default'?'默认':v}</option>)}</select></label>
     <Button type="button" variant="ghost" aria-label={'移除'+label} onClick={onRemove}>移除</Button>
   </fieldset>;

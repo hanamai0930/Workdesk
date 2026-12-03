@@ -16,6 +16,8 @@
   .mc-title {justify-content:space-between}.mc-answer,pre {white-space:pre-wrap;overflow-wrap:anywhere}pre {max-height:26rem;overflow:auto;font-size:12px}
   .mc-input,.mc-update {display:grid;gap:10px;border-top:1px solid var(--wk-line);padding-top:14px}.mc-actions {flex-wrap:wrap}.mc-error {padding:10px 12px;margin-bottom:12px;border-inline-start:3px solid var(--wk-muted);overflow-wrap:anywhere}
   .mc-release {margin-inline-start:auto;font-size:13px}
+  .mc-partner-fields {display:flex;align-items:end;gap:10px;flex-wrap:wrap;max-width:100%}
+  .mc-partner-fields label,.mc-partner-fields select {max-width:100%;min-width:0}
   .mc-settings {border-block:1px solid var(--wk-line);padding:12px 0}.mc-settings form {display:grid;gap:14px;margin:14px 0 2px}
   .mc-check {display:flex;align-items:center;gap:8px}.mc-check input {width:auto}
   .mc-policy-fields {display:grid;grid-template-columns:1fr 1fr 2fr;gap:10px}.mc-dates,.mc-results p {color:var(--wk-muted);font-size:13px}

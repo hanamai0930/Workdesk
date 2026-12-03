@@ -1060,7 +1060,7 @@
     if(rejection.original_available){
       const original=rejection.original;
       const connection=rejection.connections.find(row=>row.id===original.connection_id&&String(row.revision)===original.connection_revision);
-      choices.push({key:'original',label:'原设置 · '+original.model+' · '+(connection?.choice_label||original.provider)});
+      choices.push({key:'original',provider:original.provider,model:original.model,label:'原设置 · '+original.model+' · '+(connection?.choice_label||original.provider)});
     }
     for(const connection of rejection.connections){
       const entries=[...(connection.turn_models||[])];
@@ -1069,7 +1069,7 @@
         const ref={provider:connection.provider,model:entry.id,effort:(entry.id===connection.model?connection.effort:entry.default_effort)||'default',
           tier:'standard',connection_id:connection.id,connection_revision:String(connection.revision)};
         if(!ref.model||rejection.original_available&&Object.keys(ref).every(key=>ref[key]===rejection.original[key]))continue;
-        choices.push({key:JSON.stringify(ref),replacement:ref,label:(entry.name||entry.id)+' · '+(connection.choice_label||connection.id)});
+        choices.push({key:JSON.stringify(ref),provider:ref.provider,model:entry.id,name:entry.name,replacement:ref,label:(entry.name||entry.id)+' · '+(connection.choice_label||connection.id)});
       }
     }
     return choices;
@@ -1082,13 +1082,33 @@
     const choices=subscriptionRetryChoices(rejection);
     const signature=JSON.stringify([recovery.id,choices]);
     if(host.dataset.signature===signature)return;
-    const selected=host.dataset.recovery===recovery.id?host.querySelector('select')?.value:!host.dataset.recovery&&rejection.original_available?'original':'';
-    host.innerHTML='<label for="wi-retry-model">本阶段重试使用的型号</label><select id="wi-retry-model" name="retry_model" required></select>'+
-      '<small class="wi-chat-intervention-help">当前订阅无法使用原型号。升级后可按原设置重试，也可选择其他已连接的型号。</small>';
-    const select=host.querySelector('select');
-    select.add(new Option(choices.length?'请选择型号与连接':'暂无可用型号',''));
-    for(const choice of choices)select.add(new Option(choice.label,choice.key));
-    select.value=choices.some(choice=>choice.key===selected)?selected:'';
+    const same=host.dataset.recovery===recovery.id;
+    const selected=same?form.elements.retry_model?.value:!host.dataset.recovery&&rejection.original_available?'original':'';
+    const previous=choices.find(c=>c.key===selected);
+    const provider=previous?.provider||(same?host.querySelector('[data-retry-provider]')?.value:'');
+    const model=previous?.model||(same?host.querySelector('[data-retry-model]')?.value:'');
+    host.innerHTML='<label>重试伙伴<select data-retry-provider required></select></label><label>重试型号<select data-retry-model required></select></label>'+
+      '<label>重试连接<select name="retry_model" required></select></label><small class="wi-chat-intervention-help">可按原设置重试，也可切换伙伴或型号。</small>';
+    const [family,models,binding]=host.querySelectorAll('select');
+    function fill(select,rows,placeholder,current){
+      select.replaceChildren(new Option(placeholder,''),...rows.map(([id,name])=>new Option(name,id)));
+      select.value=rows.some(([id])=>id===current)?current:'';
+    }
+    fill(family,window.WorkdeskReact.partnerIds.map(id=>[id,window.WorkdeskReact.partnerName(id)]),'选择伙伴',provider);
+    for(const option of family.options)if(option.value)option.disabled=!choices.some(c=>c.provider===option.value);
+    function updateBindings(key){
+      const matches=choices.filter(c=>c.provider===family.value&&c.model===models.value);
+      fill(binding,matches.map(c=>[c.key,c.label]),'选择连接',matches.length===1?matches[0].key:key);
+      binding.parentElement.hidden=matches.length<2;
+      updateCooperationActions(cooperationView,form);
+    }
+    function updateModels(id,key){
+      const entries=new Map(choices.filter(c=>c.provider===family.value).map(c=>[c.model,window.WorkdeskReact.modelName(c.model,c.name)]));
+      fill(models,[...entries],'选择型号',id);models.disabled=!family.value;
+      updateBindings(key);
+    }
+    family.onchange=()=>updateModels('','');models.onchange=()=>updateBindings('');
+    updateModels(model,selected);
     host.dataset.signature=signature;host.dataset.recovery=recovery.id;
   }
   function updateCooperationActions(view,form){
@@ -1185,15 +1205,19 @@
   function followupSelection(view,path,label){
     const selected=followupValue(view.assignmentDraft,path),connections=view.proposal.connections||[];
     const connection=connections.find(row=>row.id===selected?.connection_id&&String(row.revision)===String(selected?.connection_revision));
-    const models=connection?.turn_models||[],model=models.find(row=>row.id===selected?.model);
-    const efforts=model?.efforts||[];
+    const family=connections.filter(c=>c.provider===selected?.provider);
+    const models=new Map(family.flatMap(c=>(c.turn_models||[]).map(m=>[m.id,m])));
+    const matching=family.filter(c=>c.turn_models?.some(m=>m.id===selected?.model));
+    const model=connection?.turn_models?.find(row=>row.id===selected.model),efforts=model?.efforts||[];
     const options=(rows,value)=>rows.map(([key,name])=>`<option value="${h(key)}" ${key===value?'selected':''}>${h(name)}</option>`).join('');
     const key=connection?connection.id+'@'+connection.revision:'';
     return `<div class="wi-followup-selection" data-followup-selection="${h(path)}"><strong>${h(label)}</strong>
-      <label>连接<select data-followup-field="connection" required aria-label="${h(label)}连接">
-        ${options([['','选择连接'],...connections.map(c=>[c.id+'@'+c.revision,c.choice_label||c.name||c.provider])],key)}</select></label>
-      <label>型号<select data-followup-field="model" required aria-label="${h(label)}型号">
-        ${options([['','选择型号'],...models.map(m=>[m.id,m.name||m.id])],model?.id||'')}</select></label>
+      <label>伙伴<select data-followup-field="provider" required aria-label="${h(label)}伙伴"><option value="">选择伙伴</option>
+        ${window.WorkdeskReact.partnerIds.map(id=>`<option value="${h(id)}" ${selected?.provider===id?'selected':''} ${connections.some(c=>c.provider===id&&c.turn_models?.length)?'':'disabled'}>${h(window.WorkdeskReact.partnerName(id))}</option>`).join('')}</select></label>
+      <label>型号<select data-followup-field="model" required ${family.length?'':'disabled'} aria-label="${h(label)}型号">
+        ${options([['','选择型号'],...[...models.values()].map(m=>[m.id,window.WorkdeskReact.modelName(m.id,m.name)])],selected?.model||'')}</select></label>
+      ${matching.length>1||matching.length===1&&!connection?`<label>连接<select data-followup-field="connection" required aria-label="${h(label)}连接">
+        ${options([['','选择连接'],...matching.map(c=>[c.id+'@'+c.revision,c.choice_label||c.name||c.provider])],key)}</select></label>`:''}
       <label>思考强度<select data-followup-field="effort" aria-label="${h(label)}思考强度">
         ${options(efforts.length?efforts.map(e=>[typeof e==='string'?e:e.id,typeof e==='string'?e:e.name||e.id]):[['default','默认']],selected?.effort||model?.default_effort||'default')}</select></label>
       ${selected?.name?`<span class="wi-followup-warning">${h(selected.name)}</span>`:''}
@@ -1711,14 +1735,18 @@
     const path=row.dataset.followupSelection,keys=path.split('.'),field=keys.pop();
     const parent=keys.reduce((value,key)=>value[key],view.assignmentDraft),old=parent[field];
     let selected=old?{...old}:null;
-    if(input.dataset.followupField==='connection'){
-      const connection=(view.proposal.connections||[]).find(c=>c.id+'@'+c.revision===input.value);
-      selected=connection?{provider:connection.provider,connection_id:connection.id,connection_revision:String(connection.revision),
-        model:connection.turn_models.length===1?connection.turn_models[0].id:'',effort:connection.turn_models.length===1?connection.turn_models[0].default_effort||'default':'default',
-        tier:connection.tier||old?.tier||'standard'}:null;
-    }else if(selected&&input.dataset.followupField==='model'){
-      const connection=view.proposal.connections.find(c=>c.id===selected.connection_id),model=connection?.turn_models.find(m=>m.id===input.value);
-      selected={...selected,model:input.value,effort:model?.default_effort||'default'};delete selected.reference;delete selected.name;
+    const choiceField=input.dataset.followupField;
+    if(['provider','connection','model'].includes(choiceField)){
+      const provider=choiceField==='provider'?input.value:selected?.provider;
+      const family=view.proposal.connections.filter(c=>c.provider===provider);
+      const models=[...new Set(family.flatMap(c=>(c.turn_models||[]).map(m=>m.id)))];
+      const id=choiceField==='model'?input.value:choiceField==='provider'?(models.length===1?models[0]:''):selected?.model;
+      const matches=family.filter(c=>c.turn_models?.some(m=>m.id===id));
+      const connection=choiceField==='connection'?matches.find(c=>c.id+'@'+c.revision===input.value):
+        matches.find(c=>c.id===old?.connection_id&&String(c.revision)===String(old?.connection_revision))||(matches.length===1?matches[0]:undefined);
+      const model=connection?.turn_models.find(m=>m.id===id);
+      selected={provider,model:id||'',connection_id:connection?.id||'',connection_revision:connection?String(connection.revision):'',
+        effort:model?.default_effort||'default',tier:connection?.tier||'standard'};
     }else if(selected&&input.dataset.followupField==='effort'){
       selected.effort=input.value;delete selected.reference;delete selected.name;
     }

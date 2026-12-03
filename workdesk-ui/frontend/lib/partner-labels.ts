@@ -3,6 +3,8 @@ const names: Record<string, string> = {
   kimi: 'Kimi', gemini: 'Gemini', glm: 'GLM', grok: 'Grok',
 };
 
+export const partnerIds = Object.keys(names);
+
 export function partnerName(provider: string) {
   return names[provider.toLowerCase()] || provider;
 }

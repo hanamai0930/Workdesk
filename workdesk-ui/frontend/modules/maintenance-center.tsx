@@ -2,6 +2,7 @@ import {useCallback, useEffect, useRef, useState} from 'react';
 import './maintenance-center.css';
 import {Wrench, ChevronRight} from 'lucide-react';
 import {coreClient as core} from '../core/client';
+import {partnerIds,partnerName,modelName} from '../lib/partner-labels';
 import {OfficialUpdates} from './official-updates';
 import {readMaintenanceHandoff} from './maintenance-handoff';
 
@@ -10,7 +11,7 @@ type RecordRow = {request_type?:string; acceptance?:string; context?:Record<stri
 type Update = {state:string; message?:string; digest?:string};
 type Issue = {state:string; title:string; body:string; url?:string; web_url?:string; message?:string};
 type Connection = {id:string;revision:number|string;provider:string;model:string;name:string;available:boolean;turn_models?:{id:string;name?:string}[]};
-type Choice = {id:string; provider:string; model:string; connection_id:string; connection_revision:string; label:string};
+type Choice = {id:string; provider:string; model:string; connection_id:string; connection_revision:string; connectionLabel:string; label:string; preferred:boolean};
 const labels:Record<string,string>={open:'处理中',resolved:'已解决',unresolved:'未解决',REPORTED:'已登记',DRAFT:'编辑副本已就绪',REVIEWED:'差异已核对',
   REVERTED:'候选改动已撤回',APPLIED:'改动已写入候选',BUILDING:'正在构建和验证',READY:'可安装',INSTALLING:'正在安装',INSTALLED:'已安装',
   ROLLING_BACK:'正在恢复',ROLLED_BACK:'已恢复上一版',FAILED:'失败',FAILED_NO_SEND:'启动失败',COMPLETED:'已完成',INTERRUPTED:'已中断',
@@ -111,9 +112,9 @@ function RequestPage({section,recordId,handoffId}:CenterProps){
       if(!alive.current)return;
       const options=(v.connections||[]).filter(c=>c.available&&c.turn_models?.length).flatMap(c=>c.turn_models!.map(m=>({
         id:JSON.stringify([c.id,m.id]),provider:c.provider,model:m.id,connection_id:c.id,connection_revision:String(c.revision),
-        label:c.name+' · '+(m.name||m.id)})));
+        label:modelName(m.id,m.name),connectionLabel:c.name,preferred:c.model===m.id})));
       setChoices(options);const preferred=v.connections?.find(c=>c.available&&c.turn_models?.length&&c.provider==='codex')||v.connections?.find(c=>c.available&&c.turn_models?.length);
-      setChoice((options.find(o=>o.connection_id===preferred?.id&&o.model===preferred?.model)||options[0])?.id||'');
+      setChoice((options.find(o=>o.connection_id===preferred?.id&&o.model===preferred?.model)||options.find(o=>o.connection_id===preferred?.id)||options[0])?.id||'');
     }).catch(e=>{if(alive.current)setError(errorText(e));}).finally(()=>{if(alive.current)setCatalogReady(true);});
     return()=>{alive.current=false;};
   },[recordId,handoffId,read]);
@@ -157,8 +158,26 @@ function RequestPage({section,recordId,handoffId}:CenterProps){
   async function doRefresh(action:()=>Promise<unknown>){
     try{await action();}finally{await read();}
   }
-  const partner=<label>{upgrade?'升级伙伴':'维护伙伴'}<select value={choice} onChange={e=>setChoice(e.target.value)} disabled={busy||!choices.length}>
-    {!choices.length&&<option>{catalogReady?'暂无可用伙伴':'正在读取伙伴…'}</option>}{choices.map(c=><option key={c.id} value={c.id}>{c.label}</option>)}</select></label>;
+  const familyChoices=choices.filter(c=>c.provider===selected?.provider);
+  const models=new Map(familyChoices.map(c=>[c.model,c.label]));
+  const connections=familyChoices.filter(c=>c.model===selected?.model);
+  const partnerLabel=upgrade?'升级伙伴':'维护伙伴';
+  function choosePartner(provider:string){
+    const family=choices.filter(c=>c.provider===provider);
+    setChoice((family.find(c=>c.preferred)||family[0])?.id||'');
+  }
+  const partner=<div className="mc-partner-fields">
+    <label>{partnerLabel}<select aria-label={partnerLabel} value={selected?.provider||''} disabled={busy||!choices.length}
+      onChange={e=>choosePartner(e.target.value)}>
+      {partnerIds.map(id=><option key={id} value={id} disabled={!choices.some(c=>c.provider===id)}>{partnerName(id)}</option>)}</select></label>
+    {selected?<label>模型型号<select aria-label="模型型号" value={selected.model} disabled={busy} onChange={e=>{
+      const matching=familyChoices.filter(c=>c.model===e.target.value);
+      setChoice((matching.find(c=>c.connection_id===selected.connection_id)||matching[0]).id);
+    }}>{Array.from(models,([id,name])=><option key={id} value={id}>{name}</option>)}</select></label>:
+      <small role="status">{catalogReady?'暂无可用伙伴':'正在读取伙伴…'}</small>}
+    {connections.length>1&&<label>使用连接<select aria-label="使用连接" value={choice} disabled={busy} onChange={e=>setChoice(e.target.value)}>
+      {connections.map(c=><option key={c.id} value={c.id}>{c.connectionLabel}</option>)}</select></label>}
+  </div>;
   return <main className="mc-page">
     <CenterHeader section={upgrade?'upgrades':'repair'}/>
     {error&&<p role="alert" className="mc-error">{error}</p>}
