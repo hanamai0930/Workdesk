@@ -9,7 +9,7 @@ function load(name, additions) {
   const source = fs.readFileSync(path.join(__dirname, '../workdesk-ui/frontend/core', name), 'utf8');
   const compiled = ts.transpileModule(source, {compilerOptions: {module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2022}});
   const exports = {};
-  vm.runInNewContext(compiled.outputText, {exports, AbortController, structuredClone, crypto, ...additions}, {filename: name});
+  vm.runInNewContext(compiled.outputText, {exports, AbortController, setTimeout, clearTimeout, structuredClone, crypto, ...additions}, {filename: name});
   return exports;
 }
 
@@ -49,6 +49,21 @@ function load(name, additions) {
   reads.cancel();
   assert(current.signal.aborted && !current.isCurrent());
   checks.push('explicit rejection is separate from transport uncertainty; new reads cancel and invalidate old reads');
+
+  let stalledRequests = 0;
+  const stalled = load('client.ts', {
+    setTimeout: callback => setTimeout(callback, 10),
+    fetch: async (_url, {signal}) => {
+      stalledRequests++;
+      return {ok: true, json: () => new Promise((_, reject) => signal.addEventListener('abort', () => reject(Error('body stalled'))))};
+    },
+  }).coreClient;
+  await assert.rejects(stalled.command('tool.run', {}, identity), e => e.unknown && e.commandId === identity);
+  assert.equal(stalledRequests, 1);
+  assert.equal(stalled.uncertainCommands()[0].id, identity);
+  answer = () => new Response(JSON.stringify({receipt: {}, command_id: 'different-operation'}));
+  await assert.rejects(client.command('tool.run', {}, identity), e => e.unknown && e.commandId === identity);
+  checks.push('a stalled response body or mismatched receipt preserves the command identity');
 
   const saved = new Map();
   const sessionStorage = {getItem: key => saved.get(key), setItem: (key, value) => saved.set(key, value)};

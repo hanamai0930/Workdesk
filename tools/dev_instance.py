@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import closing
+from contextlib import closing, contextmanager
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
@@ -156,10 +156,11 @@ def command(profile, backend, kind, payload):
     except RequestUncertain:
         atomic_json(record, {**value, 'state': 'UNKNOWN'})
         raise RequestUncertain('本次操作回执未知，命令 ' + identity + ' 已保留；未自动重发。') from None
-    atomic_json(record, {**value, 'state': 'RECEIVED', 'result': result})
     receipt = result.get('receipt')
     if not isinstance(receipt, dict):
+        atomic_json(record, {**value, 'state': 'UNKNOWN'})
         raise RequestUncertain('操作回执格式无效，命令 ' + identity + ' 已保留；未自动重发。')
+    atomic_json(record, {**value, 'state': 'RECEIVED', 'result': result})
     return receipt
 
 
@@ -172,6 +173,88 @@ def status(profile):
             'backend_state': 'RUNNING' if backend else 'STOPPED',
             'backend_identity': backend['identity'] if backend else None,
             'stop_requested': (Path(profile['user_root']) / 'runtime/development-stop.json').exists()}
+
+
+@contextmanager
+def lifecycle_file_lock(path, create=True, *, wait=False):
+    import msvcrt
+    if path.resolve() != path:
+        raise ValueError('实例锁位置无效。')
+    mode = 'a+b' if create else 'r+b'
+    with path.open(mode) as handle:
+        handle.seek(0)
+        try:
+            msvcrt.locking(handle.fileno(), msvcrt.LK_LOCK if wait else msvcrt.LK_NBLCK, 1)
+        except OSError:
+            raise ValueError('该实例正在运行或处理其他操作。') from None
+        try:
+            yield
+        finally:
+            handle.seek(0)
+            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
+
+
+def active_desktop(profile):
+    record = Path(profile['user_root']) / 'runtime/desktop/launch-identity.json'
+    if not record.exists():
+        return None
+    saved = read_json(record)
+    root = Path(profile['program_root']) / 'runtime/workdesk-desktop'
+    if (not same_path(saved.get('user_root'), profile['user_root']) or type(saved.get('pid')) is not int
+            or not Path(saved.get('executable', '')).resolve().is_relative_to(root)):
+        raise ValueError('桌面窗口归属待核对。')
+    current = process_identity(saved['pid'])
+    if current['alive'] is False or (current['creation'] and current['creation'] != saved.get('creation')):
+        return None
+    if not current['creation'] or current['alive'] is not True:
+        raise ValueError('桌面进程身份待核对。')
+    return saved
+
+
+def activate_window(pid):
+    import ctypes
+    from ctypes import wintypes
+    api = ctypes.WinDLL('user32', use_last_error=True)
+    callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+    api.EnumWindows.argtypes = [callback, wintypes.LPARAM]
+    api.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    api.IsWindowVisible.argtypes = api.IsIconic.argtypes = api.SetForegroundWindow.argtypes = [wintypes.HWND]
+    api.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+
+    @callback
+    def activate(hwnd, unused):
+        owner = wintypes.DWORD()
+        api.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+        if owner.value == pid and api.IsWindowVisible(hwnd):
+            if api.IsIconic(hwnd):
+                api.ShowWindow(hwnd, 9)
+            api.SetForegroundWindow(hwnd)
+            return False
+        return True
+
+    api.EnumWindows(activate, 0)
+
+
+def open_desktop(profile, ui):
+    from importlib.util import module_from_spec, spec_from_file_location
+    spec = spec_from_file_location('workdesk_desktop_host', Path(profile['program_root']) / 'workdesk-ui/desktop_host.py')
+    host = module_from_spec(spec)
+    spec.loader.exec_module(host)
+    previous = active_desktop(profile)
+    if ui and previous:
+        if previous.get('process_instance') == ui['state']['instance']:
+            activate_window(previous['pid'])
+            return
+        if not previous.get('process_instance'):
+            activate_window(previous['pid'])
+            raise ValueError('此窗口使用旧版启动记录，请在原窗口完成当前操作并关闭，再打开 Workdesk。')
+        if _close_desktop(profile)['state'] == 'CLOSE_REQUESTED':
+            raise ValueError('请先关闭原有 Workdesk 窗口。')
+    title = 'Workdesk · 开发' if profile['channel'] == 'development' else None
+    if not ui or not host.launch(ui['origin'] + '/s/' + ui['state']['token'] + '/', profile['program_root'], profile['user_root'], title=title):
+        raise ValueError('桌面窗口未能打开，请核对 WebView2 运行环境。')
+    record = Path(profile['user_root']) / 'runtime/desktop/launch-identity.json'
+    atomic_json(record, {**read_json(record), 'process_instance': ui['state']['instance']})
 
 
 def start(profile, *, open_window=True):
@@ -192,13 +275,7 @@ def start(profile, *, open_window=True):
         if ui is None:
             raise ValueError('Go核心已连接但界面身份未核对。')
         if open_window:
-            import importlib.util
-            spec = importlib.util.spec_from_file_location('workdesk_core_window', Path(profile['program_root']) / 'workdesk-ui/server.py')
-            module = importlib.util.module_from_spec(spec)
-            ui_dir = str(Path(profile['program_root']) / 'workdesk-ui')
-            if ui_dir not in sys.path:sys.path.insert(0,ui_dir)
-            spec.loader.exec_module(module)
-            module.open_window(ui['origin'] + '/s/' + ui['state']['token'] + '/', workdesk=True)
+            open_desktop(profile, ui)
         return {'state': 'STARTED', 'instance_id': profile['instance_id'], 'ui_origin': ui['origin'], 'core_engine': 'go'}
     python = Path(profile['python_executable'])
     if not python.is_file():
@@ -262,10 +339,16 @@ def _close_desktop(profile):
     user.GetWindowThreadProcessId.argtypes = [w.HWND, c.POINTER(w.DWORD)]
     user.PostMessageW.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPARAM]
     user.EnumWindows.argtypes = [callback_type, w.LPARAM]
+    user.IsWindowVisible.argtypes = [w.HWND]
+    user.GetWindowTextW.argtypes = [w.HWND, w.LPWSTR, c.c_int]
     closed = []
     def close(hwnd, unused):
         pid = w.DWORD(); user.GetWindowThreadProcessId(hwnd, c.byref(pid))
-        if pid.value == saved['pid']:
+        if pid.value == saved['pid'] and user.IsWindowVisible(hwnd):
+            title = c.create_unicode_buffer(256)
+            user.GetWindowTextW(hwnd, title, len(title))
+            if title.value != saved.get('title', 'Workdesk · 工作台'):
+                return True
             # Normal window close only; never terminate a process by name or PID.
             user.PostMessageW(hwnd, 0x0010, 0, 0); closed.append(int(hwnd))
         return True
@@ -325,6 +408,8 @@ def stop(profile):
             else:
                 raise RequestUncertain('开发界面服务退出尚未确认；保留停止意图和回执。')
         desktop = _close_desktop(profile)
+        if desktop['state'] == 'CLOSE_REQUESTED':
+            raise RequestUncertain('后台已停止，桌面窗口仍在。请在原窗口确认关闭。')
         return {'state': 'STOPPED', 'instance_id': profile['instance_id'], 'desktop': desktop,
                 'history_preserved': True, 'scope': 'development_only'}
     except RequestRejected:
@@ -456,12 +541,13 @@ def main(argv=None):
             raise ValueError('本仓库没有已登记的开发实例；未启动或控制其他实例。')
         if args.action == 'restore-check' and not args.source:
             raise ValueError('恢复检查需要 --source 指定开发备份导出目录。')
-        if args.action == 'start':
-            result = start(profile, open_window=not args.no_open)
+        if args.action in ('start', 'stop'):
+            runtime = Path(profile['user_root']) / 'runtime'
+            runtime.mkdir(parents=True, exist_ok=True)
+            with lifecycle_file_lock(runtime / 'development-lifecycle.lock', wait=True):
+                result = start(profile, open_window=not args.no_open) if args.action == 'start' else stop(profile)
         elif args.action == 'status':
             result = status(profile)
-        elif args.action == 'stop':
-            result = stop(profile)
         elif args.action == 'backup':
             result = backup(profile)
         else:

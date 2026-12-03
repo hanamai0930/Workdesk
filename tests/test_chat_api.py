@@ -40,7 +40,11 @@ class ChatAPIFlows(LocalFlowCase):
     def test_direct_two_turn_context_stream_and_receipt_idempotence(self):
         c=self.create();command=uid();self.send(c,identity=command);self.send(c,identity=command);c=self.wait(c['id'])
         self.assertEqual(c['messages'][-1]['content'],'local reply');self.assertEqual(len(self.bodies),1)
+        finished=c['messages'][-1]['turn_id']
+        self.api.workers[finished]['thread'].join(timeout=2)
         self.send(c,'follow up');c=self.wait(c['id'])
+        self.assertNotIn(finished,self.api.workers)
+        self.assertEqual(len(self.api.workers),1)
         self.assertEqual([m['role'] for m in self.bodies[1]['messages']],['system','user','assistant','user'])
         self.assertEqual(c['messages'][-1]['usage']['total_tokens'],9)
         with self.s.store.read() as db:

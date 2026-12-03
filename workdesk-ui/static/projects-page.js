@@ -23,10 +23,10 @@
     </section>`;
   }
   const versionLabels={reply:'任务回复',selection:'选定材料',input:'工具输入',previous_result:'修订所用成果',result:'任务成果',job:'工具成果'};
-  async function projectVersions(panel,project,more){
+  async function projectVersions(panel,project,more,signal){
     const query=new URLSearchParams({limit:'30'});
     if(more)query.set('cursor',panel.dataset.cursor||'0');
-    const response=await fetch('api/v2/projects/'+encodeURIComponent(project)+'/materials?'+query,{cache:'no-store'});
+    const response=await fetch('api/v2/projects/'+encodeURIComponent(project)+'/materials?'+query,{cache:'no-store',signal});
     const value=await response.json();
     if(!response.ok)throw Error(value.error||'项目清单读取失败');
     if(!panel.isConnected)return;
@@ -48,11 +48,11 @@
       S.button('导出选定版本',`data-project="versions-export" data-id="${h(project)}"`);
     panel.append(actions);
   }
-  async function compareVersions(panel,project){
+  async function compareVersions(panel,project,signal){
     const refs=[...panel.querySelectorAll('[data-version]:checked')];
     if(refs.length!==2)throw Error('请选择要比较的两个版本。');
     const q=new URLSearchParams({left:refs[0].dataset.version,right:refs[1].dataset.version});
-    const response=await fetch('api/v2/projects/'+encodeURIComponent(project)+'/compare?'+q,{cache:'no-store'});
+    const response=await fetch('api/v2/projects/'+encodeURIComponent(project)+'/compare?'+q,{cache:'no-store',signal});
     const d=await response.json();if(!response.ok)throw Error(d.error||'版本比较失败');
     if(!panel.isConnected)return;
     panel.querySelector('[data-comparison]')?.remove();
@@ -67,15 +67,46 @@
     });
     panel.append(box);
   }
-  async function exportVersions(panel,project){
+  async function exportVersions(panel,project,signal){
     const refs=[...panel.querySelectorAll('[data-version]:checked')];
     if(!refs.length||refs.length>32)throw Error('请选择 1 至 32 个版本。');
     const q=new URLSearchParams();for(const el of refs)q.append('version',el.dataset.version);
-    const reply=await fetch('api/v2/projects/'+encodeURIComponent(project)+'/export?'+q,{cache:'no-store'});
+    const reply=await fetch('api/v2/projects/'+encodeURIComponent(project)+'/export?'+q,{cache:'no-store',signal});
     if(!reply.ok){const error=await reply.json();throw Error(error.error||'版本导出失败');}
     const url=URL.createObjectURL(await reply.blob());
     const a=document.createElement('a');a.href=url;a.download='Workdesk-项目材料与成果.zip';a.click();
     setTimeout(()=>URL.revokeObjectURL(url),30000);
+  }
+  const versionReads=new Map();
+  const versionMessages={
+    versions:'正在读取材料与成果版本…','versions-more':'正在读取更多版本…',
+    'versions-compare':'正在比较两个版本…','versions-export':'正在准备导出文件…'
+  };
+  async function readVersions(button,action){
+    const card=button.closest('[data-project-card]'),panel=card.querySelector('[data-project-versions]');
+    if(versionReads.has(panel))return;
+    const controller=new AbortController();
+    versionReads.set(panel,controller);
+    for(const previous of panel.querySelectorAll('[role="alert"],[data-version-feedback]'))previous.remove();
+    const controls=card.querySelectorAll('[data-project^="versions"]');
+    controls.forEach(control=>control.disabled=true);
+    const feedback=document.createElement('p');feedback.dataset.versionFeedback='';
+    const status=document.createElement('span');status.setAttribute('role','status');status.textContent=versionMessages[action];
+    const cancel=document.createElement('button');cancel.type='button';cancel.textContent='取消读取';
+    cancel.onclick=()=>controller.abort();feedback.append(status,' ',cancel);panel.prepend(feedback);
+    try{
+      if(action==='versions-compare')await compareVersions(panel,card.dataset.projectCard,controller.signal);
+      else if(action==='versions-export')await exportVersions(panel,card.dataset.projectCard,controller.signal);
+      else await projectVersions(panel,card.dataset.projectCard,action==='versions-more',controller.signal);
+      feedback.remove();
+    }catch(error){
+      cancel.remove();
+      if(controller.signal.aborted)status.textContent='已取消读取。';
+      else{
+        status.setAttribute('role','alert');
+        status.textContent=error instanceof TypeError?'本机服务连接失败，可重新执行此操作。':error.message;
+      }
+    }finally{controls.forEach(control=>control.disabled=false);versionReads.delete(panel);}
   }
   function projectCard(p){
     const values=edited(p),dirty=changed(p),reason=removalReason(p);
@@ -125,16 +156,25 @@
     status.hidden=!dirty;
     if(status.textContent!==message)status.textContent=message;
   }
-  async function load(){const seq=++v.seq;try{const data=await S.request('projects');if(seq!==v.seq||!active())return;v.data=data;draw();}catch(e){v.error=e.message;if(v.data)draw();else if(active())$('#main').innerHTML=errorPage(e.message);}}
+  async function load(){
+    const seq=++v.seq;
+    try{
+      const data=await S.request('projects');
+      if(seq!==v.seq||!active())return;
+      v.data=data;v.error='';draw();
+    }catch(e){
+      if(seq!==v.seq||!active())return;
+      v.data=null;$('#main').innerHTML=errorPage(e.message);
+    }
+  }
   document.addEventListener('input',e=>{if(!active())return;const form=e.target.closest('form');if(form?.dataset.projectEdit)return updateEdit(form);if(form?.id==='projects-add'&&e.target.name==='name')v.name=e.target.value;});
   document.addEventListener('change',e=>{if(!active())return;const form=e.target.closest('form');if(form?.dataset.projectEdit)return updateEdit(form);if(form?.id==='projects-add'&&e.target.name==='scene')v.scene=e.target.value;});
-  document.addEventListener('click',async e=>{const el=e.target.closest('[data-project]');if(!active()||!el||el.disabled||v.busy)return;v.busy=true;try{const a=el.dataset.project,p=v.data.projects.find(p=>p.id===el.dataset.id);
+  document.addEventListener('click',async e=>{const el=e.target.closest('[data-project]');if(!active()||!el||el.disabled)return;
+    const a=el.dataset.project;
+    if(Object.hasOwn(versionMessages,a)){await readVersions(el,a);return;}
+    if(v.busy)return;
+    v.busy=true;try{const p=v.data.projects.find(p=>p.id===el.dataset.id);
     if(['document-tools','computer-tools','project-archive','tool-schedules'].includes(a))window.dispatchEvent(new CustomEvent('workdesk-'+a,{detail:{project_id:p.id,project_root:p.root}}));
-    if(a==='versions'||a==='versions-more'||a==='versions-export'||a==='versions-compare'){
-      const panel=el.closest('[data-project-card]').querySelector('[data-project-versions]');
-      try{if(a==='versions-compare')await compareVersions(panel,p.id);else if(a==='versions-export')await exportVersions(panel,p.id);else await projectVersions(panel,p.id,a==='versions-more');}
-      catch(error){let message=panel.querySelector('[role="alert"]');if(!message){message=document.createElement('p');message.setAttribute('role','alert');panel.append(message);}message.textContent=error.message;}
-    }
     if(a==='pick'){const path=await S.directory();if(path){v.folder=path;if(!v.name)v.name=path.split(/[\\/]/).at(-1);draw();}}
     if(a==='pin')await S.command('work.project-record',{project_id:p.id,revision:p.revision,pinned:!p.pinned});
     if(a==='remove'&&await S.confirm('移除此工作区登记？',p.name,'项目文件和历史审计会保留；仍被记录、草稿或目标使用的登记不会移除。',{tone:'danger',confirmLabel:'移除登记'}))await S.command('work.projects-remove',{projects:[{id:p.id,revision:p.revision}],confirm:true});
@@ -155,5 +195,5 @@
       const opened=document.getElementById('project-coordination-dialog');if(opened)opened.dataset.route=current;
     }
   }
-  WorkdeskModules.onLeave('projects',()=>++v.seq);window.WorkdeskProjectsPage={render};
+  WorkdeskModules.onLeave('projects',()=>{++v.seq;for(const controller of versionReads.values())controller.abort();});window.WorkdeskProjectsPage={render};
 })();

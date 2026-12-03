@@ -1,4 +1,4 @@
-import {useCallback,useEffect,useRef,useState} from 'react';
+import {useCallback,useEffect,useLayoutEffect,useMemo,useRef,useState} from 'react';
 import {coreClient} from '../core/client';
 import {Button} from '../components/ui/button';
 import {Textarea} from '../components/ui/textarea';
@@ -78,6 +78,8 @@ function MemberPicker({index,value,catalog,onChange,disabled,onRemove}:{index:nu
 export function DiscussionRoom({roomId}:{roomId?:string}){
   const [room,setRoom]=useState<Room>(),[catalog,setCatalog]=useState<Catalog>(emptyCatalog);
   const [local,setLocalState]=useState<LocalDraft>({text:'',participants:[{...emptySelection}]}),[busy,setBusy]=useState(false),[loading,setLoading]=useState(true),[error,setError]=useState('');
+  const [readError,setReadError]=useState(''),[readVersion,setReadVersion]=useState(0),[visibleCount,setVisibleCount]=useState(40);
+  const moreAnchor=useRef<{element:Element;top:number}|null>(null),atBottom=useRef(true);
   const [uncertain,setUncertain]=useState(()=>coreClient.uncertainCommands(roomId||'discussion:new'));
   const [mention,setMention]=useState<Mention|null>(null),[candidates,setCandidates]=useState<Reference[]>([]),[candidateIndex,setCandidateIndex]=useState(0),[referenceLoading,setReferenceLoading]=useState(false),[referenceError,setReferenceError]=useState('');
   const input=useRef<HTMLTextAreaElement>(null),dismissedMention=useRef<{text:string;caret:number}|null>(null);
@@ -92,21 +94,28 @@ export function DiscussionRoom({roomId}:{roomId?:string}){
     const key=storageKey();if(!key)return;
     try{const saved=JSON.parse(sessionStorage.getItem(key)||'null');if(saved&&typeof saved.text==='string'&&Array.isArray(saved.participants)){setLocal(saved);if(typeof saved.lastError==='string')setError(saved.lastError);restored.current=true;}}catch{/* Saved messages remain on the server. */}
   },[identity?.instance_id,identity?.data_root,roomId]);
-  const refresh=useCallback(async()=>{
+  const refresh=useCallback(async(checkIdentity=false)=>{
     const read=reads.current.begin();
+    const deadline=AbortSignal.timeout(15000),signal=AbortSignal.any([read.signal,deadline]);
     try{
-      const [list,detail]=await Promise.all([coreClient.request<{rooms:Room[];connections:Catalog}>('v1/discussion-rooms',{signal:read.signal}),roomId?coreClient.request<{room:Room;connections:Catalog}>('v1/discussion-rooms?id='+encodeURIComponent(roomId),{signal:read.signal}):Promise.resolve(null)]);
+      if(checkIdentity||!coreClient.identity()){
+        await coreClient.loadIdentity(signal);
+        if(!alive.current||!read.isCurrent())return;
+        setUncertain(coreClient.uncertainCommands(roomId||'discussion:new'));
+      }
+      const [list,detail]=await Promise.all([coreClient.request<{rooms:Room[];connections:Catalog}>('v1/discussion-rooms',{signal}),roomId?coreClient.request<{room:Room;connections:Catalog}>('v1/discussion-rooms?id='+encodeURIComponent(roomId),{signal}):Promise.resolve(null)]);
       const data=detail||{connections:list.connections,room:undefined};
-      if(!alive.current||!read.isCurrent())return;window.WorkdeskWorkbench?.updateDiscussionRooms?.(list.rooms);setCatalog(data.connections);setRoom(data.room);setLoading(false);
+      if(!alive.current||!read.isCurrent())return;window.WorkdeskWorkbench?.updateDiscussionRooms?.(list.rooms);setCatalog(data.connections);setRoom(data.room);setReadError('');
       if(data.room&&loadedRoom.current!==data.room.id){loadedRoom.current=data.room.id;if(!restored.current)setLocal(old=>({...old,participants:data.room!.participants}));}
-    }catch(e){if(alive.current&&read.isCurrent()){setError(e instanceof Error?e.message:'读取讨论失败');setLoading(false);}}
+    }catch(e){if(alive.current&&read.isCurrent())setReadError(deadline.aborted?'读取讨论超过 15 秒。':e instanceof Error?'读取讨论失败。'+e.message:'读取讨论失败。');}
+    finally{if(alive.current&&read.isCurrent()){setLoading(false);setReadVersion(v=>v+1);}}
   },[roomId]);
   useEffect(()=>{
-    alive.current=true;void coreClient.loadIdentity().then(refresh).catch(e=>{if(alive.current){setError(e instanceof Error?e.message:'读取讨论失败');setLoading(false);}});
+    alive.current=true;void refresh(true);
     const focus=()=>document.getElementById('wd-room-message')?.focus();window.addEventListener('workdesk-new-discussion',focus);
     return()=>{alive.current=false;reads.current.cancel();window.removeEventListener('workdesk-new-discussion',focus);};
   },[refresh]);
-  useEffect(()=>{if(!room?.pending)return;const timer=setTimeout(()=>void refresh(),1600);return()=>clearTimeout(timer);},[room,refresh]);
+  useEffect(()=>{if(!room?.pending)return;const timer=setTimeout(()=>void refresh(),readError?4000:1600);return()=>clearTimeout(timer);},[room?.pending,refresh,readError,readVersion]);
   useEffect(()=>{
     if(!mention||mention.kind!=='reference'){setCandidates([]);setReferenceLoading(false);setCandidateIndex(0);return;}
     const ctl=new AbortController();setReferenceLoading(true);setReferenceError('');setCandidates([]);setCandidateIndex(0);
@@ -142,24 +151,31 @@ export function DiscussionRoom({roomId}:{roomId?:string}){
     setLocal({...current,text});dismissedMention.current=null;setMention({kind,start:start+prefix.length,end:position,query:''});setCandidateIndex(0);
     requestAnimationFrame(()=>{input.current?.focus();input.current?.setSelectionRange(position,position);});
   }
-  const messages:Message[]=[...(room?.display_messages||[
+  const messages=useMemo<Message[]>(()=>[...(room?.display_messages||[
     ...(room?.messages||[]),...(room?.drafts||[]).map(d=>({id:'historical-draft:'+d.id,role:'assistant',kind:'draft',text:d.text,at:d.at||room?.updated||0,member:d.member,
       links:d.work_item_id||d.linked_item_id?[{title:'打开合作任务',href:'#work-items/conversation/'+encodeURIComponent((d.work_item_id||d.linked_item_id)!)}]:[]})),
   ]),
     ...(room?.drafts||[]).filter(d=>local.draftTexts?.[d.id]&&local.draftTexts[d.id]!==d.text).map(d=>({id:'local-draft:'+d.id,role:'user',text:local.draftTexts![d.id],kind:'local_draft',at:d.at||room?.updated||0})),
-  ].sort((a,b)=>a.at-b.at);
-  useEffect(()=>{
+  ].sort((a,b)=>a.at-b.at),[room,local.draftTexts]);
+  useLayoutEffect(()=>{
+    const anchor=moreAnchor.current;
+    if(anchor&&viewport.current&&anchor.element.isConnected){
+      viewport.current.scrollTop+=anchor.element.getBoundingClientRect().top-anchor.top;
+    }
+    moreAnchor.current=null;
+  },[visibleCount]);
+  useLayoutEffect(()=>{
     const el=viewport.current;if(!el)return;const newest=messages.at(-1)?.id||'';
-    if(newest!==lastMessage.current&&(!lastMessage.current||el.scrollHeight-el.scrollTop-el.clientHeight<180))el.scrollTop=el.scrollHeight;lastMessage.current=newest;
-  },[room]);
-  const waiting=!!room?.pending,blocked=busy||uncertain.length>0,recipientsValid=local.participants.length>0&&local.participants.length<=8&&local.participants.every(m=>valid(m,catalog));
+    if(newest!==lastMessage.current&&(!lastMessage.current||atBottom.current))el.scrollTop=el.scrollHeight;lastMessage.current=newest;
+  },[messages]);
+  const waiting=!!room?.pending,blocked=busy||loading||Boolean(roomId&&!room)||uncertain.length>0,recipientsValid=local.participants.length>0&&local.participants.length<=8&&local.participants.every(m=>valid(m,catalog));
   const unresolvedPartner=mention?.kind==='partner'||mentionAt(local.text,local.text.length)?.kind==='partner';
   const reporting=isMaintenanceRequest(local.text);
   async function send(){
     if(lock.current||blocked||waiting||!local.text.trim())return;
     if(reporting){
       const reply=messages.filter(m=>m.role==='assistant'&&!m.kind).at(-1);
-      transferUserRequest(local.text,room?.title||'新讨论',reply?.text,location.hash,reply?.id,reply?.maintenance_request_id);return;
+      transferUserRequest(local.text,room?.title||(roomId?'讨论':'新讨论'),reply?.text,location.hash,reply?.id,reply?.maintenance_request_id);return;
     }
     if(!recipientsValid||unresolvedPartner)return;
     const text=local.text.trim(),participants=structuredClone(local.participants),references=structuredClone(local.references||[]),mentions=structuredClone(local.mentions||[]);let created:Room|undefined,sent=false,failure='';
@@ -189,11 +205,7 @@ export function DiscussionRoom({roomId}:{roomId?:string}){
     finally{lock.current=false;if(alive.current)setBusy(false);}
   }
   async function stop(){if(lock.current||blocked||!room)return;lock.current=true;setBusy(true);setError('');try{await coreClient.command('discussion.stop',{id:room.id,revision:room.revision},crypto.randomUUID(),room.id);if(alive.current)await refresh();}catch(e){if(alive.current)setError(e instanceof Error?e.message:'停止回执待核对');}finally{lock.current=false;if(alive.current){setBusy(false);setUncertain(coreClient.uncertainCommands(room.id));}}}
-  return <section className="wd-discussion-room"><div className="wd-room-main"><header className="wd-room-heading"><h1>{room?.title||'新讨论'}</h1></header>
-    <div className="wd-room-messages" ref={viewport} aria-label="讨论内容">
-      {loading&&<p role="status">正在读取讨论…</p>}
-      {!loading&&!messages.length&&<p className="wd-room-empty">选择伙伴，开始聊天。</p>}
-      {messages.map(m=><article key={m.id} className="wd-room-message" data-role={m.role}>
+  const entries=useMemo(()=>messages.slice(-visibleCount).map(m=><article key={m.id} className="wd-room-message" data-role={m.role}>
         <header><strong>{m.role==='user'?'你':memberName(m.member,catalog)||'Workdesk'}{m.kind==='draft'?' · 草稿':m.kind==='local_draft'?' · 本窗口保留的草稿文字':''}</strong>{m.at>0&&<time>{new Date(m.at*1000).toLocaleString('zh-CN')}</time>}</header>
         {m.source?.run_id&&<TurnActivity runId={m.source.run_id} active={false} deferred/>}<SafeMarkdown text={m.text}/>
         <OutputImages images={m.output_images}/>
@@ -205,17 +217,28 @@ export function DiscussionRoom({roomId}:{roomId?:string}){
           {!ref.unavailable&&!!ref.anchors?.some(anchor=>anchor.excerpt)&&<details><summary>引用时的片段</summary>{ref.anchors.filter(anchor=>anchor.excerpt).map((anchor,index)=><blockquote key={anchor.id+':'+index}>{anchor.excerpt}</blockquote>)}</details>}
         </div>)}</div>}
         {!!m.links?.length&&<div className="wd-room-links">{m.links.filter(link=>appLink(link.href)).map(link=><a key={link.href} href={link.href}>{link.title||link.label||'打开关联内容'}</a>)}</div>}
-      </article>)}
+      </article>),[messages,visibleCount,catalog]);
+  return <section className="wd-discussion-room"><div className="wd-room-main"><header className="wd-room-heading"><h1>{room?.title||(roomId?'讨论':'新讨论')}</h1></header>
+    <div className="wd-room-messages" ref={viewport} onScroll={e=>{const el=e.currentTarget;atBottom.current=el.scrollHeight-el.scrollTop-el.clientHeight<180;}} aria-label="讨论内容">
+      {loading&&<p role="status">正在读取讨论…</p>}
+      {!loading&&!readError&&!messages.length&&<p className="wd-room-empty">选择伙伴，开始聊天。</p>}
+      {messages.length>visibleCount&&<Button variant="outline" size="sm" onClick={()=>{
+        const first=viewport.current?.querySelector('.wd-room-message');
+        if(first)moreAnchor.current={element:first,top:first.getBoundingClientRect().top};
+        setVisibleCount(n=>n+40);
+      }}>加载更早的消息（剩余 {messages.length-visibleCount} 条）</Button>}
+      {entries}
       {waiting&&<div className="wd-room-progress" role="status">{memberName(room.pending?.member,catalog)} 正在处理…{(room.pending?.run_id||room.pending?.source?.run_id)&&<TurnActivity runId={room.pending.run_id||room.pending.source!.run_id!} active/>}<Button variant="outline" size="sm" disabled={blocked} onClick={()=>void stop()}>停止本轮回复</Button></div>}
     </div>
     <footer className="wd-room-footer">
+      {readError&&<div role="alert">{readError} <Button variant="outline" size="sm" onClick={()=>void refresh(true)}>重新读取讨论</Button></div>}
       {(error||room?.problem)&&<p role="alert">{error||room?.problem}</p>}
       {uncertain.length>0&&<div role="alert"><p>原操作回执待核对。</p>{uncertain.map(c=><Button key={c.id} variant="outline" disabled={busy} onClick={()=>void checkReceipt(c.id)}>核对原操作 · {c.id.slice(0,8)}</Button>)}</div>}
       <form className="wd-room-composer" aria-label="讨论消息" onSubmit={e=>{e.preventDefault();void send();}}>
         <details open={!recipientsValid} className="wd-room-partners"><summary>接话伙伴 · {local.participants.length} 位</summary>
           {local.participants.map((m,i)=><MemberPicker key={i} index={i} value={m} catalog={catalog} disabled={blocked||waiting} onChange={value=>setLocal({...local,participants:local.participants.map((m,n)=>n===i?value:m)})} onRemove={()=>setLocal({...local,participants:local.participants.filter((_,n)=>n!==i)})}/>)}
           <Button type="button" variant="ghost" size="sm" disabled={blocked||waiting||local.participants.length>=8} onClick={()=>setLocal({...local,participants:[...local.participants,{...emptySelection}]})}>添加接话伙伴</Button>
-          {!loading&&!catalog.connections.some(c=>c.available)&&<p>暂无可用伙伴连接。<a href="#settings/accounts">配置账号与模型</a></p>}
+          {!loading&&!readError&&!catalog.connections.some(c=>c.available)&&<p>暂无可用伙伴连接。<a href="#settings/accounts">配置账号与模型</a></p>}
         </details>
         {!!local.references?.length&&<div className="wd-room-reference-chips" aria-label="待发送引用">{local.references.map(ref=><span key={referenceKey(ref)} className="wd-room-reference-chip">
           {appLink(ref.href)?<a href={ref.href} title={referenceName(ref.kind)}>/{ref.title}</a>:<span>/{ref.title}</span>}

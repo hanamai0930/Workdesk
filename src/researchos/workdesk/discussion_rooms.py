@@ -573,19 +573,22 @@ class DiscussionRooms:
         if self.s.retiring:
             return
         with self.s.store.read() as db:
-            pending=[(r['id'],r['pending']) for r in self.s.collaboration.all(db,KIND) if r.get('pending')]
-        for identity,p in pending:
-            if self.active(p['attempt_id']):
+            pending=db.execute("""SELECT id, json_extract(data,'$.pending.attempt_id'),
+                json_extract(data,'$.pending.task_id') FROM collaboration
+                WHERE kind=? AND json_extract(data,'$.pending.attempt_id') IS NOT NULL
+                ORDER BY updated DESC""",(KIND,)).fetchall()
+        for identity,attempt_id,task_id in pending:
+            if self.active(attempt_id):
                 continue
             with self.s.store.read() as db:
-                attempt=self.s.store.attempt(p['attempt_id'],db)
+                attempt=self.s.store.attempt(attempt_id,db)
+                if attempt['state'] in ACTIVE:
+                    continue
                 row=self.row(db,identity)
-                reasons=self.blockers(db,row,self.s.store.task(p['task_id'],db),attempt)
-            if attempt['state'] in ACTIVE:
-                continue
+                reasons=self.blockers(db,row,self.s.store.task(task_id,db),attempt)
             observation={'result':attempt.get('result'),'state':attempt['state'],'blockers':reasons}
-            command=str(uuid5(NAMESPACE_URL,'workdesk-room-settle:'+p['attempt_id']+':'+digest(observation)))
-            self.s.command(SETTLE,{'id':identity,'attempt_id':p['attempt_id']},command)
+            command=str(uuid5(NAMESPACE_URL,'workdesk-room-settle:'+attempt_id+':'+digest(observation)))
+            self.s.command(SETTLE,{'id':identity,'attempt_id':attempt_id},command)
 
     def stop(self,db,p):
         row=self.checked(db,p,())

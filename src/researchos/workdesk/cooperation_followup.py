@@ -273,11 +273,14 @@ class CooperationFollowup:
     def tick(self):
         from .cooperation_conversation import KIND
         with self.s.store.read() as db:
-            queued = [(row['item_id'],row['revision'],row['queued_followup']['proposal']['id']) for row in
-                      self.s.collaboration.all(db,KIND) if row.get('queued_followup')
-                      and not row['queued_followup'].get('problem')
-                      and (row['queued_followup']['instance']!=self.s.instance or
-                           (self.s.work_flows.current(db,row['item_id']) or {}).get('state')=='RESULTS_AVAILABLE')]
+            candidates=db.execute("""SELECT json_extract(data,'$.item_id'),json_extract(data,'$.revision'),
+                    json_extract(data,'$.queued_followup.proposal.id'),json_extract(data,'$.queued_followup.instance')
+                FROM collaboration WHERE kind=? AND json_extract(data,'$.queued_followup.proposal.id') IS NOT NULL
+                    AND coalesce(json_extract(data,'$.queued_followup.problem'),'')=''
+                ORDER BY updated DESC""",(KIND,)).fetchall()
+            queued = [(item,revision,proposal) for item,revision,proposal,instance in candidates
+                      if instance!=self.s.instance or
+                      (self.s.work_flows.current(db,item) or {}).get('state')=='RESULTS_AVAILABLE']
         for identity,revision,proposal_id in queued:
             try:
                 self.s.command(ADVANCE,{'id':identity,'revision':revision,'proposal_id':proposal_id},

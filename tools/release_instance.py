@@ -2,9 +2,7 @@
 from __future__ import annotations
 
 import argparse
-from contextlib import contextmanager
 import json
-import msvcrt
 import os
 from pathlib import Path
 import socket
@@ -17,7 +15,7 @@ sys.path.insert(0, str(BASE / 'tools'))
 import dev_instance as dev
 from researchos.workdesk import core_runtime
 from researchos.workdesk.instance import load_profile, release_marker, release_state_root
-from researchos.workdesk.paths import Locations, atomic_json, process_identity
+from researchos.workdesk.paths import Locations, atomic_json
 
 
 def require_profile():
@@ -51,26 +49,8 @@ def require_profile():
     return load_profile(BASE)
 
 
-@contextmanager
-def _lock(path, create=True):
-    if path.resolve() != path:
-        raise ValueError('实例锁位置无效。')
-    mode = 'a+b' if create else 'r+b'
-    with path.open(mode) as handle:
-        handle.seek(0)
-        try:
-            msvcrt.locking(handle.fileno(), msvcrt.LK_NBLCK, 1)
-        except OSError:
-            raise ValueError('该实例正在运行或处理其他操作。') from None
-        try:
-            yield
-        finally:
-            handle.seek(0)
-            msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
-
-
 def lifecycle_lock(profile):
-    return _lock(Path(profile['development_root']) / 'lifecycle.lock')
+    return dev.lifecycle_file_lock(Path(profile['development_root']) / 'lifecycle.lock')
 
 
 def prepare_core(profile):
@@ -91,47 +71,6 @@ def prepare_core(profile):
     core_runtime.expected_implementation(locations)
 
 
-def active_desktop(profile):
-    record = Path(profile['user_root']) / 'runtime/desktop/launch-identity.json'
-    if not record.exists():
-        return None
-    saved = dev.read_json(record)
-    root = Path(profile['program_root']) / 'runtime/workdesk-desktop'
-    if (not dev.same_path(saved.get('user_root'), profile['user_root']) or type(saved.get('pid')) is not int
-            or not Path(saved.get('executable', '')).resolve().is_relative_to(root)):
-        raise ValueError('桌面窗口归属待核对。')
-    current = process_identity(saved['pid'])
-    if current['alive'] is False or (current['creation'] and current['creation'] != saved.get('creation')):
-        return None
-    if not current['creation'] or current['alive'] is not True:
-        raise ValueError('桌面进程身份待核对。')
-    return saved
-
-
-def activate_window(pid):
-    import ctypes
-    from ctypes import wintypes
-    api = ctypes.WinDLL('user32', use_last_error=True)
-    callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
-    api.EnumWindows.argtypes = [callback, wintypes.LPARAM]
-    api.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
-    api.IsWindowVisible.argtypes = api.IsIconic.argtypes = api.SetForegroundWindow.argtypes = [wintypes.HWND]
-    api.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
-
-    @callback
-    def activate(hwnd, unused):
-        owner = wintypes.DWORD()
-        api.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
-        if owner.value == pid and api.IsWindowVisible(hwnd):
-            if api.IsIconic(hwnd):
-                api.ShowWindow(hwnd, 9)
-            api.SetForegroundWindow(hwnd)
-            return False
-        return True
-
-    api.EnumWindows(activate, 0)
-
-
 def start(profile, open_window):
     intent = Path(profile['user_root']) / 'config/v101-import-intent.json'
     if intent.exists():
@@ -139,22 +78,7 @@ def start(profile, open_window):
     prepare_core(profile)
     state = dev.start(profile, open_window=False)
     if open_window:
-        from importlib.util import module_from_spec, spec_from_file_location
-        spec = spec_from_file_location('workdesk_desktop_host', BASE / 'workdesk-ui/desktop_host.py')
-        host = module_from_spec(spec)
-        spec.loader.exec_module(host)
-        ui = dev.checked_ui(profile)
-        previous = active_desktop(profile)
-        if ui and previous:
-            if previous.get('process_instance') == ui['state']['instance']:
-                activate_window(previous['pid'])
-                return state
-            if dev._close_desktop(profile)['state'] == 'CLOSE_REQUESTED':
-                raise ValueError('请先关闭原有 Workdesk 窗口。')
-        if not ui or not host.launch(ui['origin'] + '/s/' + ui['state']['token'] + '/', BASE, profile['user_root']):
-            raise ValueError('桌面窗口未能打开，请核对 WebView2 运行环境。')
-        record = Path(profile['user_root']) / 'runtime/desktop/launch-identity.json'
-        atomic_json(record, {**dev.read_json(record), 'process_instance': ui['state']['instance']})
+        dev.open_desktop(profile, dev.checked_ui(profile))
     return state
 
 
@@ -162,11 +86,11 @@ def check_stopped(profile):
     backend = dev.checked_backend(profile)
     if backend or dev.checked_ui(profile):
         raise ValueError('请先停止此 Workdesk 实例。')
-    if active_desktop(profile):
+    if dev.active_desktop(profile):
         raise ValueError('请先关闭 Workdesk 桌面窗口。')
     owner = Path(profile['data_root']) / 'backend.lock'
     if owner.exists():
-        with _lock(owner, create=False):
+        with dev.lifecycle_file_lock(owner, create=False):
             pass
 
 
@@ -189,7 +113,7 @@ def main():
     if args.action == 'check-stopped':
         lock = root / 'lifecycle.lock'
         if lock.exists():
-            with _lock(lock, create=False):
+            with dev.lifecycle_file_lock(lock, create=False):
                 check_stopped(profile)
         else:
             check_stopped(profile)

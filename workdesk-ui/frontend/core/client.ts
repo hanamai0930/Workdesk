@@ -78,8 +78,27 @@ function url(route: string) {
   return 'api/' + route;
 }
 
-async function response(route: string, options?: RequestInit) {
-  return fetch(url(route), {cache: 'no-store', credentials: 'omit', ...options});
+// Keep the deadline active until the body has been consumed. Aborting the
+// local wait does not establish the outcome of a submitted command.
+async function readResponse<T>(route: string, options: RequestInit | undefined,
+    timeoutMs: number, consume: (res: Response) => Promise<T>): Promise<T> {
+  const controller = new AbortController();
+  const caller = options?.signal;
+  const abort = () => controller.abort();
+  if (caller?.aborted) abort();
+  else caller?.addEventListener('abort', abort, {once: true});
+  let timedOut = false;
+  const timer = setTimeout(() => { timedOut = true; controller.abort(); }, timeoutMs);
+  try {
+    const res = await fetch(url(route), {cache: 'no-store', credentials: 'omit', ...options, signal: controller.signal});
+    return await consume(res);
+  } catch (error) {
+    if (timedOut) throw new CoreRequestError('本机服务响应超时，请重新核对当前记录。');
+    throw error;
+  } finally {
+    clearTimeout(timer);
+    caller?.removeEventListener('abort', abort);
+  }
 }
 
 async function request<T = any>(route: string, options?: RequestInit, owner?: string): Promise<T> {
@@ -89,8 +108,14 @@ async function request<T = any>(route: string, options?: RequestInit, owner?: st
   let res: Response;
   let data: any;
   try {
-    res = await response(route, options);
-    data = await res.json();
+    const write = options?.method && options.method.toUpperCase() !== 'GET';
+    ({res, data} = await readResponse(route, options, write ? 180_000 : 30_000,
+      async response => ({res: response, data: await response.json()})));
+    if (command && route === 'v1/command' && res.ok &&
+        (!data?.receipt || typeof data.receipt !== 'object' || Array.isArray(data.receipt) ||
+         (data.command_id !== undefined && data.command_id !== command.id))) {
+      throw new CoreRequestError('本机服务未返回本次操作的有效回执。');
+    }
   } catch (error) {
     if (command) {
       updatePending(command, true, scope);
@@ -153,9 +178,10 @@ export const coreClient = {
   identity: () => identity,
   uncertainCommands: (owner?:string) => [...uncertain.values()].filter(item => !owner || !item.owner || item.owner === owner),
   async readText(route: string, options?: RequestInit) {
-    const res = await response(route, options);
-    if (!res.ok) throw new CoreRequestError('成果读取失败，请重新核对文件版本。', res.status);
-    return res.text();
+    return readResponse(route, options, 30_000, async res => {
+      if (!res.ok) throw new CoreRequestError('成果读取失败，请重新核对文件版本。', res.status);
+      return res.text();
+    });
   },
 };
 

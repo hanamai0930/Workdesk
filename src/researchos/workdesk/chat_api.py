@@ -194,11 +194,16 @@ class ChatAPI:
         return {'stop_chat_turn':identity,'no_resend':True,'remote_state':'UNKNOWN_UNTIL_REQUEST_ENDS'}
 
     def launch(self,identity):
+        for previous,worker in list(self.workers.items()):
+            thread=worker['thread']
+            if thread.ident is not None and not thread.is_alive():
+                self.workers.pop(previous,None)
         stop=threading.Event();worker={'stop':stop,'abort':None}
         thread=threading.Thread(target=self.run,args=(identity,worker),daemon=True);worker['thread']=thread
         self.workers[identity]=worker
         try:thread.start()
         except Exception:
+            self.workers.pop(identity,None)
             with self.s.store.write() as db:
                 turn=self.c.get(db,'ui_chat_turn',identity);turn.update(state='FAILED_NO_SEND',error='本地请求线程未启动。',ended=time.time());self._save(db,turn)
 
@@ -206,7 +211,8 @@ class ChatAPI:
         worker=self.workers.get(identity)
         if worker:
             worker['stop'].set()
-            if worker['abort']:worker['abort']()
+            abort=worker['abort']
+            if abort:abort()
 
     def _save(self,db,turn):
         row=self.c.get(db,'ui_chat',turn['chat_id'])
@@ -335,4 +341,4 @@ class ChatAPI:
 
     def close(self):
         for identity in list(self.workers):self.signal(identity)
-        for w in self.workers.values():w['thread'].join(timeout=22)
+        for w in list(self.workers.values()):w['thread'].join(timeout=22)

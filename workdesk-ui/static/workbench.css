@@ -349,9 +349,10 @@ body.workdesk .ctl-dialog{max-height:88dvh;border-radius:14px}
  body.workdesk .wk-sidebar{width:180px;flex-basis:180px}
 }
 @media(max-width:640px){
- body.workdesk .wk-topbar-workspace,body.workdesk[data-sidebar=closed] .wk-topbar-workspace{left:46px}
+ body.workdesk .wk-topbar-workspace,body.workdesk[data-sidebar=closed] .wk-topbar-workspace{position:static;flex:1;height:auto;justify-content:space-evenly}
+ body.workdesk .wk-topbar{flex-wrap:nowrap}
  body.workdesk .wk-topbar-workspace .wk-mode-tabs a{padding:3px 11px;min-height:30px}
- body.workdesk .wk-topbar-workspace .wk-header-actions{right:8px}
+ body.workdesk .wk-topbar-workspace .wk-header-actions{position:static}
  body.workdesk .wk-menubar .wk-top-menu:not(:first-child){display:none}
  body.workdesk{--wk-ui-size:14px;--wk-composer-size:16px}
  body.workdesk .wk-greeting h1{font-size:23px}

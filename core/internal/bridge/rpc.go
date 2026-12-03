@@ -31,11 +31,15 @@ type message struct {
 	Result json.RawMessage `json:"result,omitempty"`
 	Error  *RPCError       `json:"error,omitempty"`
 }
+type outbound struct {
+	ctx context.Context
+	msg message
+}
 type Peer struct {
 	cmd      *exec.Cmd
 	owner    *processowner.Command
 	input    io.WriteCloser
-	write    sync.Mutex
+	outgoing chan outbound
 	mu       sync.Mutex
 	pending  map[string]chan message
 	sequence atomic.Uint64
@@ -58,7 +62,7 @@ func Start(python, base string, env []string, log io.Writer, handler Handler) (*
 	if err != nil {
 		return nil, err
 	}
-	p := &Peer{cmd: cmd, input: input, pending: map[string]chan message{}, done: make(chan struct{}), handler: handler}
+	p := &Peer{cmd: cmd, input: input, outgoing: make(chan outbound), pending: map[string]chan message{}, done: make(chan struct{}), handler: handler}
 	p.owner, err = processowner.Start(cmd)
 	if err != nil {
 		if p.owner != nil {
@@ -66,6 +70,7 @@ func Start(python, base string, env []string, log io.Writer, handler Handler) (*
 		}
 		return nil, err
 	}
+	go p.writeFrames()
 	go p.read(output)
 	go func() {
 		err := p.owner.Wait()
@@ -90,10 +95,40 @@ func (p *Peer) finish() {
 		}
 	})
 }
-func (p *Peer) send(m message) error {
-	p.write.Lock()
-	defer p.write.Unlock()
-	return json.NewEncoder(p.input).Encode(m)
+func (p *Peer) send(ctx context.Context, m message) error {
+	select {
+	case <-p.done:
+		return errors.New("兼容连接已退出；未自动重发")
+	case <-ctx.Done():
+		return ctx.Err()
+	case p.outgoing <- outbound{ctx, m}:
+		return nil
+	}
+}
+
+// Only this goroutine can block in an OS pipe write. Callers can still
+// cancel. A partially written frame must finish as one frame or disconnect.
+func (p *Peer) writeFrames() {
+	encoder := json.NewEncoder(p.input)
+	for {
+		select {
+		case <-p.done:
+			return
+		case item := <-p.outgoing:
+			select {
+			case <-p.done:
+				return
+			default:
+			}
+			if item.ctx.Err() != nil {
+				continue
+			}
+			if err := encoder.Encode(item.msg); err != nil {
+				p.finish()
+				return
+			}
+		}
+	}
 }
 func (p *Peer) read(r io.Reader) {
 	scanner := bufio.NewScanner(r)
@@ -118,7 +153,7 @@ func (p *Peer) read(r io.Reader) {
 				} else {
 					reply.Result, _ = json.Marshal(value)
 				}
-				_ = p.send(reply)
+				_ = p.send(context.Background(), reply)
 			}(m)
 		} else {
 			p.mu.Lock()
@@ -142,10 +177,12 @@ func (p *Peer) Call(ctx context.Context, method string, params any, out any) err
 	p.mu.Lock()
 	p.pending[id] = ch
 	p.mu.Unlock()
-	if err = p.send(message{ID: id, Method: method, Params: raw}); err != nil {
+	defer func() {
 		p.mu.Lock()
 		delete(p.pending, id)
 		p.mu.Unlock()
+	}()
+	if err = p.send(ctx, message{ID: id, Method: method, Params: raw}); err != nil {
 		return err
 	}
 	select {
@@ -158,23 +195,17 @@ func (p *Peer) Call(ctx context.Context, method string, params any, out any) err
 		}
 		return nil
 	case <-ctx.Done():
-		p.mu.Lock()
-		delete(p.pending, id)
-		p.mu.Unlock()
 		return ctx.Err()
 	case <-p.done:
 		return errors.New("兼容连接已退出；未自动重发")
 	}
 }
 func (p *Peer) Close() {
-	_ = p.input.Close()
-	select {
-	case <-p.done:
-	default:
-		if p.owner != nil {
-			_ = p.owner.Close()
-		}
+	p.finish()
+	if p.owner != nil {
+		_ = p.owner.Close()
 	}
+	_ = p.input.Close()
 }
 
 // Environment replaces only this process's variables, leaving global configuration alone.

@@ -6,9 +6,19 @@ window.WorkdeskChatAPI=function(B){
   const chat=()=>v.chats.find(c=>c.id===v.activeChat);
   const current=(id,generation)=>v.mode==='chat'&&v.chatRoute==='api'&&v.activeChat===id&&v.generation===generation&&location.hash==='#chat/'+id;
   function leave(){clearTimeout(timer);timer=null;}
-  function poll(){
+  function poll(delay=400){
     leave();const id=v.activeChat,generation=v.generation;if(chat()?.route!=='api'||!chat().pending)return;
-    timer=setTimeout(async()=>{try{await refresh();if(!current(id,generation))return;draw();poll();}catch(exc){if(current(id,generation))toast('聊天状态暂未刷新：'+exc.message);}},400);
+    timer=setTimeout(async()=>{
+      try{
+        await refresh();
+        if(!current(id,generation))return;
+        draw();poll();
+      }catch(exc){
+        if(!current(id,generation))return;
+        if(delay===400)toast('聊天状态暂未刷新，将重新读取：'+exc.message);
+        poll(4000);
+      }
+    },delay);
   }
   async function send(){
     const content=v.chatInput,generation=v.generation,model=v.chatApiModel,thinking=v.chatThinking,provider=v.chatApiProvider;let origin=location.hash;
@@ -29,13 +39,13 @@ window.WorkdeskChatAPI=function(B){
       await persist(captured());await refresh();if(location.hash!==origin||v.generation!==generation)return;draw();
     }
     const result=await command('chat.api-send',{id:row.id,revision:row.revision,content,model,thinking,search,search_query,attachments:attachments.map(f=>f.id),billing:'official_api'});
-    await refresh();
     if(location.hash!==origin||v.generation!==generation||v.chatRoute!=='api')return;
+    // Use the saved send receipt immediately, including its pending turn ID.
+    v.chats=v.chats.map(c=>c.id===row.id&&c.revision<=result.chat.revision?result.chat:c);
     if(v.chatInput===content){v.chatInput='';v.chatFiles=[];v.chatSearchQuery='';}
+    draw();poll();
     await persist(captured());
-    if(location.hash!==origin||v.generation!==generation||v.chatRoute!=='api')return;
-    if(v.activeChat!==row.id)await go('#chat/'+row.id);else draw();
-    poll();return result;
+    return result;
   }
   async function upload(files){
     const item=captured(),origin=location.hash,generation=v.generation,existing=[...(v.chatFiles||[])];

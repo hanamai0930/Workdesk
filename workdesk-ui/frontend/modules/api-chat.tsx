@@ -1,4 +1,4 @@
-import { useContext, useLayoutEffect, useState, createContext, type DragEvent } from 'react';
+import { useContext, useLayoutEffect, useMemo, useState, createContext, type DragEvent } from 'react';
 import { AssistantRuntimeProvider, useExternalStoreRuntime, useAuiState, ThreadPrimitive, MessagePrimitive, ComposerPrimitive, type ThreadMessageLike, type TextMessagePartProps } from '@assistant-ui/react';
 import { ArrowUp, Square, Sparkles, Brain, Globe, Paperclip, Copy, X } from 'lucide-react';
 import { Button } from '../components/ui/button';
@@ -13,7 +13,10 @@ import {MaintenanceReferral} from './maintenance-handoff';
 
 const active=new Set(['RESERVED','SEND_INTENT','RUNNING','STOP_REQUESTED']);
 const ApiDisplayNames=createContext({user:'User',assistant:'AI'});
-const ApiMessages=createContext<any[]>([]);
+const emptyMessages:any[]=[];
+const ApiMessages=createContext<any[]>(emptyMessages);
+const threadMessage=(m:ThreadMessageLike)=>m;
+const messageComponents={UserMessage,AssistantMessage};
 function SafeText({text}:TextMessagePartProps){return <Template html={window.WorkdeskLegacy.markdown(text)}/>;}
 function MessageWorkButton(){
   const open=useContext(HandoffMessageContext),id=useAuiState(state=>state.message.id);
@@ -81,10 +84,11 @@ function ChatTokenUsage({ replies }: { replies: { usage?: TokenReceipt; state: s
 }
 
 export function ApiChat({v,chat}:any){
-  const c=v.chats.find((row:any)=>row.id===v.activeChat),rows=c?.route==='api'?c.messages:[];
+  const c=v.chats.find((row:any)=>row.id===v.activeChat),rows=c?.route==='api'?c.messages:emptyMessages;
   const pending=!!c?.pending,bridge=window.WorkdeskWorkbench,api=chat.api;
   const name=api?.name?.replace(/ API$/, '')||c?.provider||'API',deepseek=api?.provider==='deepseek';
-  const display=chatDisplayNames(c?.config?.model||v.chatApiModel||name);
+  const {user,assistant}=chatDisplayNames(c?.config?.model||v.chatApiModel||name);
+  const display=useMemo(()=>({user,assistant}),[user,assistant]);
   const [draft,setDraft]=useState(v.chatInput||'');
   const [dragging,setDragging]=useState(false);
   const [reading,setReading]=useState(false);
@@ -118,9 +122,9 @@ export function ApiChat({v,chat}:any){
   const draftTokens=Array.from(draft as string).reduce((n:number,ch:string)=>n+(ch.codePointAt(0)!<128?.3:.6),0);
   const contextTokens=Math.ceil((c?.context?.tokens||0)+draftTokens+files.reduce((n:number,f:any)=>n+(f.tokens||0),0));
   const ratio=contextTokens/limit,warning=ratio>=.95?95:ratio>=.8?80:0;
-  const messages:ThreadMessageLike[]=rows.map((m:any)=>({id:m.id,role:m.role==='human'?'user':'assistant',
-    content:(m.content||'')+(m.attachments?.length?'\n\n附件：'+m.attachments.map((f:any)=>f.name).join('、'):'')}));
-  const runtime=useExternalStoreRuntime({messages,isRunning:pending,convertMessage:(m:ThreadMessageLike)=>m,
+  const messages=useMemo<ThreadMessageLike[]>(()=>rows.map((m:any)=>({id:m.id,role:m.role==='human'?'user':'assistant',
+    content:(m.content||'')+(m.attachments?.length?'\n\n附件：'+m.attachments.map((f:any)=>f.name).join('、'):'')})),[rows]);
+  const runtime=useExternalStoreRuntime({messages,isRunning:pending,convertMessage:threadMessage,
     onNew:async m=>{try{await bridge.submitText(m.content.filter(p=>p.type==='text').map(p=>p.text).join('\n'));}finally{queueMicrotask(()=>runtime.thread.composer.setText(bridge.inputText()));}},
     onCancel:async()=>{await bridge.perform('chat-api-stop');}});
   useLayoutEffect(()=>{if(runtime.thread.composer.getState().text!==v.chatInput)runtime.thread.composer.setText(v.chatInput);},[runtime,v.chatInput]);
@@ -141,7 +145,7 @@ export function ApiChat({v,chat}:any){
     </div>
     <ThreadPrimitive.Viewport className="wd-api-viewport" data-reading-viewport scrollToBottomOnRunStart={false} onDragOverCapture={dragOver} onDropCapture={drop}
       onDragLeave={event=>{if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false);}}>
-      {rows.length>0&&<div className="wd-api-thread"><ThreadPrimitive.Messages components={{UserMessage,AssistantMessage}}/>{last?.sources?.length>0&&<details className="wd-api-sources"><summary>本回合联网来源 · {last.sources.length}</summary>{last.sources.map((s:any,i:number)=><a key={i} href={s.url} target="_blank" rel="noopener noreferrer">{i+1}. {s.title||s.url}</a>)}</details>}{last?.search_state==='EMPTY'&&<p className="wd-api-status">本回合联网搜索没有返回结果。</p>}{last?.reasoning&&<details className="wd-api-reasoning"><summary>查看本回合思考过程</summary><div><Template html={window.WorkdeskLegacy.markdown(last.reasoning)}/></div></details>}</div>}
+      {rows.length>0&&<div className="wd-api-thread"><ThreadPrimitive.Messages components={messageComponents}/>{last?.sources?.length>0&&<details className="wd-api-sources"><summary>本回合联网来源 · {last.sources.length}</summary>{last.sources.map((s:any,i:number)=><a key={i} href={s.url} target="_blank" rel="noopener noreferrer">{i+1}. {s.title||s.url}</a>)}</details>}{last?.search_state==='EMPTY'&&<p className="wd-api-status">本回合联网搜索没有返回结果。</p>}{last?.reasoning&&<details className="wd-api-reasoning"><summary>查看本回合思考过程</summary><div><Template html={window.WorkdeskLegacy.markdown(last.reasoning)}/></div></details>}</div>}
       <div className="wd-api-receipts"><ChatTokenUsage key={v.activeChat} replies={replies}/></div>
       <ConversationScroll conversationKey={'api:'+(c?.id||'new')}/>
     </ThreadPrimitive.Viewport>

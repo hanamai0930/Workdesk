@@ -46,6 +46,18 @@ function useFileRequest<T>(url:string|null){
 
 const WordPreview=lazy(async()=>({default:(await import('./document-preview')).WordPreview}));
 const PdfPreview=lazy(async()=>({default:(await import('./document-preview')).PdfPreview}));
+function MarkdownPreview({sample}:{sample:string}){
+  // Bound both a single long paragraph and a dense table before parsing Markdown.
+  const excerpt=sample.slice(0,12000).split('\n',120).join('\n');
+  const [showSource,setShowSource]=useState(false);
+  return <>
+    {showSource?<pre tabIndex={0} aria-label="Markdown 原文"><code>{sample}</code></pre>:
+      <div tabIndex={0} role="region" aria-label="Markdown 正文" className="wk-quick-file-markdown"><Markdown skipHtml remarkPlugins={markdownPlugins} components={markdownComponents}>{excerpt}</Markdown></div>}
+    {excerpt.length<sample.length&&<Button type="button" variant="outline" onClick={()=>setShowSource(!showSource)}>
+      {showSource?'返回排版摘要':'查看预览原文（'+sample.length.toLocaleString('zh-CN')+' 字符）'}
+    </Button>}
+  </>;
+}
 export function PreviewContents({value,name,pdf}:{value:Preview;name:string;pdf?:string}){
   const source=value.buffer||value.data;
   if(source&&(value.kind==='docx'||value.kind==='pdf'))return <Suspense fallback={<p role="status">正在打开文档…</p>}>{value.kind==='pdf'?<PdfPreview source={source} name={name}/>:<WordPreview source={source}/>}</Suspense>;
@@ -56,9 +68,9 @@ export function PreviewContents({value,name,pdf}:{value:Preview;name:string;pdf?
   const sample=content.slice(0,previewLimit).replace(/^\uFEFF/,'');
   return <>
     {/\.(md|markdown|mdown|mdx)$/i.test(name)
-      ?<div tabIndex={0} role="region" aria-label="Markdown 正文" className="wk-quick-file-markdown"><Markdown skipHtml remarkPlugins={markdownPlugins} components={markdownComponents}>{sample}</Markdown></div>
+      ?<MarkdownPreview key={name} sample={sample}/>
       :<pre tabIndex={0}><code>{sample}</code></pre>}
-    {content.length>previewLimit&&<p className="wk-note">此处显示文件的前 {previewLimit.toLocaleString('zh-CN')} 个字符。</p>}
+    {content.length>previewLimit&&<p className="wk-note">预览范围为文件的前 {previewLimit.toLocaleString('zh-CN')} 个字符。</p>}
   </>;
 }
 

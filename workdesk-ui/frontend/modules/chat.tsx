@@ -1,7 +1,7 @@
 import { ChatWorkHandoff, HandoffMessageContext, type HandoffHandle, type HandoffChat } from './chat-work-handoff';
 import { Button } from '../components/ui/button';
 import { NativeSelect } from '../components/ui/native-select';
-import { useLayoutEffect, useRef, type ReactNode } from 'react';
+import { useCallback, useLayoutEffect, useRef, type ReactNode } from 'react';
 import { Textarea } from '../components/ui/textarea';
 import { Template } from '../components/template';
 import { ArrowUp, RotateCw, ExternalLink, ChevronDown, Sparkles, MessageSquare, PanelRight, MoreHorizontal, Share2, Plus, Paperclip, History, Info } from 'lucide-react';
@@ -24,6 +24,7 @@ export function ChatFrame({record,records,projectId,api,filesDisabled,actions,ch
 }){
   const workspaceKey=`chat:${record?.id||'new'}`;
   const handoff=useRef<HandoffHandle>(null);
+  const openHandoff=useCallback((id:string)=>handoff.current?.open(id),[]);
   const workspace=useQuickWorkspaceView(true,workspaceKey);
   const title=record?.title||'新聊天';
   return <>
@@ -46,7 +47,7 @@ export function ChatFrame({record,records,projectId,api,filesDisabled,actions,ch
       </div>
     </header>
     <div className="wd-chat-layout" data-workspace-expanded={workspace.expanded}>
-      <div className="wd-chat-main"><HandoffMessageContext.Provider value={record&&!record.pending?id=>handoff.current?.open(id):null}>{children}</HandoffMessageContext.Provider></div>
+      <div className="wd-chat-main"><HandoffMessageContext.Provider value={record&&!record.pending?openHandoff:null}>{children}</HandoffMessageContext.Provider></div>
       <aside ref={workspace.panelRef} id="wd-chat-side-panel" className="wd-chat-side" data-chat-panel hidden={!workspace.open} aria-label="聊天侧栏">
         <QuickWorkspace stateKey={workspaceKey} projectId={record?.list_project} records={records} currentChat={record?.id} onClose={workspace.close}
           expanded={workspace.expanded} onToggleExpanded={workspace.toggleExpanded} requestedTool={workspace.requestedTool}>

@@ -39,6 +39,7 @@ type App struct {
 	sourceFiles                     map[string]string
 	sessions                        map[string]*storage.Session
 	processes                       map[string]map[string]any
+	recentExits                     []string
 	jobs                            map[string]*runningJob
 	partnerProcesses                map[string]*partnerProcess
 	Stop                            chan struct{}
@@ -178,6 +179,23 @@ func (a *App) watchBridge() {
 	case <-a.Stop:
 	}
 }
+
+// Skip polling only when every row is known to be inert. Unknown record kinds,
+// pending partners, coordination plans and read failures take the normal
+// verification + dispatch path. A new commit is observed on the next tick.
+func (a *App) schedulerIdle() bool {
+	rows, err := a.query(`SELECT 1 AS idle WHERE
+		NOT EXISTS (SELECT 1 FROM core_meta WHERE key GLOB 'coordination/1/*') AND
+		NOT EXISTS (SELECT 1 FROM collaboration WHERE CASE
+			WHEN kind IN ('scene_preset','scene_initialized','scene_load','extension','work_result','work_dispatch',
+				'work_project','ui_chat','ui_chat_turn','ui_draft','backup','restore') THEN 0
+			WHEN kind = 'discussion_room' THEN json_extract(data,'$.pending') IS NOT NULL
+			WHEN kind = 'work_cooperation_conversation' THEN
+				json_extract(data,'$.pending') IS NOT NULL OR json_extract(data,'$.queued_followup') IS NOT NULL
+			ELSE 1 END)`)
+	return err == nil && len(rows) == 1
+}
+
 func (a *App) tick() {
 	t := time.NewTicker(time.Second)
 	defer t.Stop()
@@ -186,7 +204,7 @@ func (a *App) tick() {
 		case <-a.Stop:
 			return
 		case <-t.C:
-			if a.verifySources() != nil {
+			if a.schedulerIdle() || a.verifySources() != nil {
 				continue
 			}
 			if err := a.tickToolSchedules(); err != nil {
@@ -384,6 +402,9 @@ func (a *App) callback(method string, raw json.RawMessage) (any, error) {
 		if record == nil {
 			return nil, errors.New("进程意图不存在")
 		}
+		if record["state"] == "EXITED" || record["state"] == "FAILED_TO_START" {
+			return map[string]any{"ok": true}, nil
+		}
 		for k, v := range p {
 			if k != "command" {
 				record[k] = v
@@ -392,6 +413,16 @@ func (a *App) callback(method string, raw json.RawMessage) (any, error) {
 		record["state"] = "RUNNING"
 		if method == "process.exited" {
 			record["state"] = "EXITED"
+			if p["state"] == "FAILED_TO_START" {
+				record["state"] = "FAILED_TO_START"
+			}
+			// Runtime diagnostics retain recent exits and every live intent.
+			const recentExitLimit = 128
+			a.recentExits = append(a.recentExits, id)
+			if len(a.recentExits) > recentExitLimit {
+				delete(a.processes, a.recentExits[0])
+				a.recentExits = a.recentExits[1:]
+			}
 		}
 		return map[string]any{"ok": true}, nil
 	}
