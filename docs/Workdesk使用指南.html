@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Workdesk 使用指南</title><style>/* Shared styles are inlined in each volume so the handbook also opens from disk. */
+:root {
+  --paper:#f6f6ef;
+  --card:#fffefa;
+  --ink:#182f2a;
+  --forest:#123f35;
+  --green:#226950;
+  --line:#cdd7c9;
+  --muted:#53695e;
+  --display:Georgia,"Noto Serif SC","Songti SC","SimSun",serif;
+  color-scheme:light;
+}
+* { box-sizing:border-box; }
+html { scroll-padding-top:78px; }
+body { margin:0; background:var(--paper); color:var(--ink); font:16px/1.75 "Segoe UI","Microsoft YaHei",sans-serif; }
+a { color:var(--green); text-underline-offset:.21em; }
+button,input,summary { font:inherit; }
+button,summary { cursor:pointer; }
+:focus-visible { outline:3px solid #bb722a; outline-offset:3px; }
+[hidden] { display:none!important; }
+.inner { width:min(1280px,92%); margin-inline:auto; }
+.skip { position:fixed; transform:translateY(-160%); inset:4px auto auto 8px; z-index:9; padding:5px 14px; background:white; }
+.skip:focus { transform:none; }
+
+.mast { position:sticky; top:0; z-index:4; background:var(--card); border-bottom:1px solid var(--line); }
+.bar,.tabs,.brand,.actions { display:flex; align-items:center; }
+.bar { min-height:58px; justify-content:space-between; gap:24px; }
+.brand { gap:10px; font:700 22px/1.1 Georgia,serif; letter-spacing:-.035em; text-decoration:none; color:var(--forest); }
+.brand img { display:block; }
+.tabs { gap:4px; }
+.tabs .jump-index { display:none; }
+.tabs a { font-size:14px; color:var(--muted); text-decoration:none; white-space:nowrap; padding:5px 12px; border-radius:4px; }
+.tabs a[aria-current=page] { background:#e4ecd9; color:var(--forest); font-weight:650; }
+.tabs a:hover,.actions a:hover,.actions button:hover { color:var(--forest); background:#eaf0e5; }
+
+.cover { background:#153f34; color:#f3f5e7; }
+.cover-grid { display:grid; grid-template-columns:minmax(0,.84fr) minmax(0,1.16fr); gap:clamp(26px,4vw,72px); align-items:center; padding-block:clamp(36px,5.6vw,84px); }
+.cover h1,.volume h1,.portal h2,.chapter h2 { font-family:var(--display); font-weight:600; }
+.cover h1 { margin:0 0 20px; font-size:clamp(40px,4.5vw,70px); line-height:1.18; letter-spacing:-.045em; text-wrap:balance; }
+.cover .lead { max-width:38em; color:#dfe9dd; font-size:clamp(15px,1.2vw,18px); }
+.cover .lead a { color:#d9edb7; }
+.cover .lead p { margin:0 0 12px; }
+.cover .lead p:empty { display:none; }
+.cover .lead code { background:#275245; color:inherit; }
+.cover-art { display:block; width:100%; height:auto; border-radius:4px; box-shadow:0 16px 42px #081e1745; }
+.start { display:inline-block; margin-top:13px; padding:9px 17px; background:#e6edc2; color:var(--forest); font-weight:650; text-decoration:none; border-radius:4px; }
+.portals { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); margin:clamp(20px,3.5vw,54px) 0; border-block:1px solid #aebfaa; }
+.portal { position:relative; padding:22px clamp(16px,2.1vw,32px); color:inherit; text-decoration:none; }
+.portal+.portal { border-left:1px solid var(--line); }
+.portal:hover,.turn a:hover { background:#e9eee2; }
+.portal span,.ordinal { color:var(--green); font-size:13px; font-weight:650; }
+.portal h2 { margin:6px 22px 7px 0; font-size:clamp(21px,2.05vw,32px); line-height:1.45; }
+.portal p { margin:0; color:var(--muted); font-size:14px; }
+.portal b { position:absolute; right:16px; top:23px; font-weight:400; color:var(--green); }
+.cover-guide { max-width:920px; margin:0 auto 55px; }
+.cover-guide .chapter { padding:14px 0 20px; }
+
+.reader { display:grid; grid-template-columns:clamp(218px,22vw,300px) minmax(0,1fr); align-items:start; gap:clamp(24px,4vw,66px); margin-block:36px 80px; }
+.sidebar { position:sticky; top:75px; max-height:calc(100vh - 96px); overflow:auto; scrollbar-width:thin; }
+.sidebar summary { padding:6px 0 10px; color:var(--forest); font-weight:680; font-size:17px; }
+.index-body { padding:3px 12px 16px 0; }
+.index-body label { display:block; margin:.25em 0; font-size:13px; color:var(--muted); }
+.sidebar input { width:100%; padding:8px 11px; border:1px solid #a4b5a7; border-radius:4px; background:#fffefa; font-size:14px; }
+.muted { font-size:13px; color:var(--muted); }
+#matches:empty { display:none; }
+.index-body nav { margin-top:16px; }
+.toc-entry { border-left:2px solid var(--line); margin:3px 0; }
+.toc-entry.active { border-color:var(--green); }
+.chapter-link,.toc-entry li a { display:block; padding:5px 10px; line-height:1.5; text-decoration:none; color:#375848; }
+.chapter-link { font-size:14px; font-weight:590; }
+.chapter-link[aria-current],.toc-entry a:hover { background:#e4ecdc; color:var(--forest); }
+.toc-entry ul { list-style:none; margin:0; padding:2px 0 7px 9px; }
+.toc-entry:not(.active) ul { display:none; }
+.toc-entry li a { font-size:13px; font-weight:400; }
+.reading { min-width:0; padding:clamp(18px,3.8vw,56px); background:var(--card); border:1px solid var(--line); border-radius:6px; }
+.volume { border-bottom:2px solid var(--forest); padding-bottom:22px; }
+.volume .ordinal { margin:0; }
+.volume h1 { margin:6px 0 16px; line-height:1.26; font-size:clamp(30px,3.6vw,52px); letter-spacing:-.025em; }
+.volume .lead { color:var(--muted); }
+.actions { gap:14px; flex-wrap:wrap; }
+.actions a,.actions button { padding:3px 6px; background:transparent; border:0; color:var(--green); font-size:13px; text-decoration:underline; }
+.chapter { min-width:0; padding-top:29px; }
+.chapter h2 { margin:0 0 16px; color:var(--forest); font-size:clamp(24px,2.45vw,35px); line-height:1.4; }
+.chapter h3 { margin:29px 0 8px; line-height:1.48; font-size:21px; }
+.chapter h4 { font-size:17px; color:var(--green); margin:24px 0 6px; }
+.chapter p,.chapter ul,.chapter ol { margin:.6em 0 1em; }
+.chapter li { margin:.3em 0; }
+.reading,.cover-guide,.lead { overflow-wrap:anywhere; }
+.chapter strong { color:#244c37; }
+.figure { display:block; margin:23px 0; border:1px solid var(--line); border-radius:5px; background:#f0f4eb; padding:8px; }
+.zoom { display:block; width:100%; background:none; border:0; padding:0; cursor:zoom-in; }
+.zoom img { display:block; width:auto; max-width:100%; margin-inline:auto; height:auto; border-radius:2px; }
+.caption { display:block; margin:6px 3px 0; font-size:13px; color:var(--muted); }
+.table-scroll { overflow-x:auto; margin:16px 0 22px; }
+table { border-collapse:collapse; width:100%; font-size:14px; }
+th,td { min-width:5em; text-align:left; vertical-align:top; padding:9px 12px; border:1px solid var(--line); }
+th { background:#ecf1e4; color:var(--forest); font-weight:640; }
+blockquote { margin:15px 0; border-left:4px solid #72985a; background:#f1f4e9; padding:5px 17px; }
+code { font:.9em/1.6 Consolas,monospace; background:#eef1e8; color:#254832; padding:1px 4px; border-radius:3px; }
+pre { overflow-x:auto; padding:15px 18px; background:#1a342b; color:#e6f2d9; border-radius:5px; }
+pre code { padding:0; background:none; color:inherit; }
+.turn { margin:25px 0 5px; padding:12px 0; border-block:1px solid var(--line); display:flex; justify-content:space-between; gap:10px; }
+.turn a { max-width:49%; padding:2px 7px; font-size:14px; color:var(--forest); text-decoration:none; }
+.turn a:last-child:not(:first-child) { text-align:right; }
+.turn a span { display:block; font-size:12px; color:var(--muted); }
+.back-index { display:inline-block; margin-top:16px; font-size:13px; }
+
+#viewer { width:min(95vw,1640px); max-height:94vh; padding:0; border:1px solid #adbfaa; border-radius:6px; background:#fafaf5; }
+#viewer::backdrop { background:#10251edd; }
+.viewer-bar { display:flex; align-items:center; gap:10px; padding:8px 12px; border-bottom:1px solid var(--line); }
+.viewer-bar button { flex:none; border:1px solid var(--line); border-radius:3px; padding:3px 9px; font-size:14px; background:white; color:var(--forest); }
+.viewer-bar button[aria-pressed=true] { background:#dae7ce; }
+.image-caption { margin-right:auto; font-size:13px; color:var(--muted); }
+.image-viewport { overflow:auto; max-height:78vh; text-align:center; }
+.image-viewport img { display:block; margin:auto; width:auto; max-width:100%; max-height:78vh; }
+.original .image-viewport img { max-width:none; max-height:none; }
+
+@media (max-width:800px) {
+  .tabs .jump-index { display:inline-block; text-decoration:underline; }
+  .reader { display:block; margin-top:18px; }
+  .sidebar { position:static; max-height:none; margin-bottom:16px; padding:3px 12px; border:1px solid var(--line); border-radius:4px; }
+  .index-body { max-height:55vh; overflow:auto; }
+  .cover-grid { gap:22px; }
+}
+@media (max-width:600px) {
+  html { scroll-padding-top:104px; }
+  .inner { width:94%; }
+  .bar { flex-direction:column; align-items:start; gap:3px; padding:7px 0 5px; }
+  .brand { font-size:18px; }
+  .brand img { width:24px; height:24px; }
+  .tabs { width:100%; gap:1px; justify-content:space-between; }
+  .tabs a { padding:5px 4px; font-size:13px; }
+  .cover-grid { grid-template-columns:minmax(0,1fr); gap:20px; padding:28px 4px; }
+  .cover h1 { font-size:36px; margin-bottom:12px; }
+  .cover-art { max-height:44vh; object-fit:contain; }
+  .portals { grid-template-columns:1fr; }
+  .portal { padding:13px 36px 13px 9px; }
+  .portal h2 { display:inline; margin-left:10px; font-size:20px; }
+  .portal+.portal { border-left:0; border-top:1px solid var(--line); }
+  .reading { padding:17px 13px; }
+  .chapter h3 { font-size:19px; }
+  .turn a { font-size:13px; }
+}
+@media print {
+  @page { margin:16mm; }
+  body { background:white; color:black; font-size:10pt; }
+  .mast,.skip,.sidebar,.turn,.actions,.back-index,.start,#viewer { display:none!important; }
+  .inner,.reader,.reading,.cover-guide { width:100%; max-width:none; display:block; margin:0; padding:0; border:0; }
+  .cover { background:white; color:var(--forest); }
+  .cover-grid { padding:0; }
+  .cover .lead,.cover .lead a { color:var(--ink); }
+  .cover-art { max-height:48mm; object-fit:contain; box-shadow:none; margin-top:4mm; }
+  .volume { padding-bottom:5mm; }
+  .chapter h2,.chapter h3,.chapter h4 { break-after:avoid; }
+  .figure,tr { break-inside:avoid; }
+  .table-scroll,pre { overflow:visible; }
+  pre { white-space:pre-wrap; }
+  .zoom img { max-height:170mm; object-fit:contain; }
+}
+</style></head>
+<body><a class="skip" href="#main">跳至正文</a><header class="mast"><div class="inner bar"><a class="brand" href="Workdesk%E4%BD%BF%E7%94%A8%E6%8C%87%E5%8D%97.html"><img width="29" height="29" alt="" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCI+PHJlY3Qgd2lkdGg9IjQ4IiBoZWlnaHQ9IjQ4IiByeD0iMTMiIGZpbGw9IiMyNDI3MjYiLz48cGF0aCBkPSJtMTAgMTUgNiAyMGg0bDQtMTMgNCAxM2g0bDYtMjBoLTVsLTMgMTMtNC0xM2gtNGwtNCAxMy0zLTEzeiIgZmlsbD0iI2Y1ZjVlZiIvPjwvc3ZnPgo="> Workdesk</a><nav aria-label="读本切换" class="tabs"><a aria-current="page" href="Workdesk%E4%BD%BF%E7%94%A8%E6%8C%87%E5%8D%97.html">封面</a><a href="handbook/about.html">认识 Workdesk</a><a href="handbook/use.html">使用 Workdesk</a><a href="handbook/inside.html">架构与原理</a></nav></div></header><main id="main"><section class="cover" id="home"><div class="inner cover-grid"><div class="cover-text"><h1>Workdesk 使用指南</h1><div class="lead"><p>Workdesk 是面向 Windows 的本地 AI 工作台。你可以带着材料找伙伴讨论，把明确的工作交给一个或多个官方工作端，再回到项目里打开交付的那一版文件。</p>
+<p>本指南对应 2026 年 12 月的开发版。第一次使用，可以从一次聊天开始；想让伙伴改文件，则从练习项目和工作连接开始。</p>
+<p></p></div><a class="start" href="handbook/use.html#start">开始使用 →</a></div><img class="cover-art" src="assets/handbook/cover.png" alt=""></div></section><div class="inner"><nav class="portals" id="contents" aria-label="进入分卷"><a class="portal" href="handbook/about.html"><span>第一层</span><h2>认识 Workdesk</h2><p>了解工作台、模型伙伴与项目的关系。</p><b aria-hidden="true">↗</b></a><a class="portal" href="handbook/use.html"><span>第二层</span><h2>使用 Workdesk</h2><p>从第一次连接，读到任务交付与故障恢复。</p><b aria-hidden="true">↗</b></a><a class="portal" href="handbook/inside.html"><span>第三层</span><h2>架构与原理</h2><p>沿一次实际操作，找到接口、执行者与源码。</p><b aria-hidden="true">↗</b></a></nav><div class="cover-guide"><article class="chapter" id="chapter-1"><h2>按眼前要做的事找章节</h2><div class="table-scroll" tabindex="0"><table><thead><tr><th>我想……</th><th>从这里开始</th></tr></thead><tbody><tr><td>第一次打开，先试一件小事</td><td><a href="handbook/use.html#start">启动桌面，找到今天的工作</a></td></tr><tr><td>让自己已有的账号派上用场</td><td><a href="handbook/use.html#connections">四种连接方式</a></td></tr><tr><td>搞清聊天、讨论和 Work 怎样分工</td><td><a href="handbook/about.html#four-ways">一张预算表，四种工作方式</a></td></tr><tr><td>读附件、追问，或者回到官网里的谈话</td><td><a href="handbook/use.html#api-chat">普通 API 聊天</a> · <a href="handbook/use.html#web-chat">官网聊天</a></td></tr><tr><td>请一位伙伴修改文件并交回可编辑版本</td><td><a href="handbook/use.html#independent">独立 Work</a> · <a href="handbook/use.html#workbook">预算表练习</a></td></tr><tr><td>用不同伙伴分工、检查、接着做</td><td><a href="handbook/use.html#cooperation">合作 Work</a> · <a href="handbook/use.html#coordination">项目统筹</a></td></tr><tr><td>找回上周交付的那一版</td><td><a href="handbook/use.html#projects">项目与材料版本</a> · <a href="handbook/about.html#acceptance">成果怎样验收</a></td></tr><tr><td>一边看资料一边写，或核对模型的引用</td><td><a href="handbook/use.html#resources">右栏与资料空间</a> · <a href="handbook/use.html#references">文献与引用</a></td></tr><tr><td>给新任务准备场景、Skills 或 MCP 工具</td><td><a href="handbook/use.html#extensions">配置扩展与核对本轮启用项</a></td></tr><tr><td>查用量，弄清哪些是实收、哪些是估算</td><td><a href="handbook/use.html#usage">用量与预算</a> · <a href="handbook/inside.html#accounting">用量归属原理</a></td></tr><tr><td>约定下次运行时间，给持续工作设上限</td><td><a href="handbook/use.html#usage">计划、预约与持续目标</a></td></tr><tr><td>迁移资料，或为重要项目留备份</td><td><a href="handbook/use.html#backup">备份与恢复</a></td></tr><tr><td>处理断线、未返回的操作和报修</td><td><a href="handbook/use.html#recovery">退出、重开与故障速查</a> · <a href="handbook/use.html#maintenance">维护中心</a></td></tr><tr><td>找快捷键、了解适用版本或修改程序</td><td><a href="handbook/use.html#start">启动与键盘操作</a> · <a href="handbook/inside.html#source-map">源码地图</a> · <a href="handbook/inside.html#contribute">开发交接与指南构建</a></td></tr></tbody></table></div></article><article class="chapter" id="chapter-2"><h2>版本与阅读方式</h2><p>这份指南按开发分支 <code>codex/v2-dev</code> 撰写，行为基线对应 2026 年 12 月 3 日完成使用质量审计的实现 <code>30c0e018f718</code>，公开源码基线为 <code>7e85acc2943b</code>。型号、账号额度、官网页面和工作端附带的工具随实际连接变化，操作卷说明如何在自己的实例核对。界面图片取自隔离样例；原理图为源码关系示意。</p>
+<p>HTML 的封面和三层正文各有独立文件；从顶栏切换，或复制某一章的网址直接打开。每层提供可检索的本卷目录、上一章和下一章，图片支持放大。Markdown 同样分三卷，各卷开头列出章名。整套图文可离线阅读，复制或转交时请保留 <code>handbook</code> 和 <code>assets/handbook</code> 的相对位置。</p></article><nav class="actions" aria-label="阅读工具"><a href="USER_GUIDE.md">Markdown 源文</a><button type="button" class="print">打印导读</button></nav></div></div></main><dialog id="viewer" aria-label="图片查看器"><div class="viewer-bar"><span class="image-caption"></span><button type="button" class="image-scale" aria-pressed="false">原始尺寸</button><button type="button" class="close" autofocus>关闭</button></div><div class="image-viewport"><img alt=""></div></dialog><script>(function readerControls() {
+  function prepareImages() {
+    const pictures=[...document.querySelectorAll('main img')];
+    for(const item of pictures)item.loading='eager';
+    return pictures;
+  }
+  window.addEventListener('beforeprint',prepareImages);
+  document.querySelector('.print').addEventListener('click',async()=>{
+    await Promise.allSettled(prepareImages().map(item=>item.decode()));
+    window.print();
+  });
+  const viewer=document.getElementById('viewer');
+  const image=viewer.querySelector('img');
+  const scaleButton=viewer.querySelector('.image-scale');
+  for (const trigger of document.querySelectorAll('.zoom')) {
+    trigger.addEventListener('click',()=>{
+      const small=trigger.querySelector('img');
+      image.src=small.currentSrc || small.src;
+      image.alt=small.alt;
+      viewer.querySelector('.image-caption').textContent=small.alt;
+      viewer.classList.remove('original');
+      scaleButton.setAttribute('aria-pressed','false');
+      viewer.showModal();
+    });
+  }
+  scaleButton.addEventListener('click',()=>{
+    const natural=viewer.classList.toggle('original');
+    scaleButton.setAttribute('aria-pressed',String(natural));
+  });
+  viewer.querySelector('.close').addEventListener('click',()=>viewer.close());
+  viewer.addEventListener('click',event=>{if(event.target===viewer)viewer.close();});
+
+  const index=document.getElementById('index');
+  if (!index) return;
+  document.querySelector('.jump-index')?.addEventListener('click',()=>{index.open=true;});
+  const narrow=window.matchMedia('(max-width: 800px)');
+  const fitIndex=()=>{index.open=!narrow.matches || location.hash==='#contents';};
+  fitIndex();
+  narrow.addEventListener('change',fitIndex);
+  const entries=[...index.querySelectorAll('.toc-entry')].map(el=>{
+    const link=el.querySelector('.chapter-link');
+    const chapter=document.getElementById(decodeURIComponent(link.hash.slice(1)));
+    const text=[...chapter.children].filter(node=>!node.matches('nav')).map(node=>node.textContent).join(' ').toLocaleLowerCase();
+    return {el,link,chapter,text};
+  });
+  const input=index.querySelector('input');
+  const status=index.querySelector('[role=status]');
+  input.addEventListener('input',()=>{
+    const terms=input.value.toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);
+    let count=0;
+    for(const {el,text} of entries){
+      el.hidden=!terms.every(q=>text.includes(q));
+      if(!el.hidden)count++;
+    }
+    status.textContent=terms.length?(count?'匹配 '+count+' 章':'本层没有匹配章节'):'';
+  });
+  const select=id=>{
+    for(const {el,link,chapter} of entries) {
+      const active=chapter.id===id;
+      el.classList.toggle('active',active);
+      if(active)link.setAttribute('aria-current','location');else link.removeAttribute('aria-current');
+    }
+  };
+  function syncHash() {
+    if(location.hash==='#contents'){index.open=true;return;}
+    const target=document.getElementById(decodeURIComponent(location.hash.slice(1)));
+    const chapter=target?.closest('article');
+    if(chapter)select(chapter.id);
+  }
+  syncHash();
+  window.addEventListener('hashchange',syncHash);
+  index.addEventListener('click',event=>{if(narrow.matches && event.target.closest('a'))index.open=false;});
+  let frame=0;
+  function update() {
+    frame=0;
+    const line=document.querySelector('.mast').getBoundingClientRect().bottom+32;
+    const current=entries.findLast(({chapter})=>chapter.getBoundingClientRect().top<=line);
+    if(current)select(current.chapter.id);
+  }
+  window.addEventListener('scroll',()=>{if(!frame)frame=requestAnimationFrame(update);},{passive:true});
+})();</script></body></html>
