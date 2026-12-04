@@ -177,6 +177,9 @@ class Legacy:
         if method == 'legacy.initialize':
             return self.initialize(params)
         self.require()
+        if method == 'legacy.exit-activity':
+            from ..exit_activity import inspect
+            return inspect(self.service)
         if method == 'partner.catalog.targets':
             from ..official_model_catalog import targets
             with self.service.store.read() as db:

@@ -52,6 +52,11 @@ SetupLogging=yes
 [Languages]
 Name: "zhcn"; MessagesFile: "{#DependencyRoot}\ChineseSimplified.isl"
 
+#ifdef CurrentBrand
+[Messages]
+ConfirmUninstall=要卸载 %1 吗？%n%n请先保存窗口中的编辑。继续后将安全停止这份安装，再移除程序。正在执行的工作需要先结束或核对；项目和个人资料将保留。
+#endif
+
 [Tasks]
 Name: "import101"; Description: "从已停止的 Workdesk 1.0.1 安装版复制资料"; GroupDescription: "升级资料"; Flags: unchecked; Check: HasOldData
 Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "快捷方式"; Flags: unchecked
@@ -63,18 +68,20 @@ Source: "{#NoticesRoot}\*"; DestDir: "{app}\第三方许可与源码"; Flags: ig
 Source: "{#DependencyRoot}\{#OfflineWebView}"; Flags: dontcopy nocompression
 
 [Icons]
-Name: "{group}\{#VisibleName}"; Filename: "{app}\Workdesk.exe"; WorkingDir: "{app}"
 #ifdef CurrentBrand
-Name: "{group}\Workdesk 使用指南"; Filename: "{app}\指南\Workdesk使用指南.html"; IconFilename: "{app}\Workdesk.exe"
-Name: "{group}\伙伴管理"; Filename: "{app}\Workdesk-Partners.exe"; IconFilename: "{app}\Workdesk.exe"; WorkingDir: "{app}"
-Name: "{group}\导入 1.0.1 资料"; Filename: "{app}\runtime\python\pythonw.exe"; Parameters: "-I -B -X utf8 ""{app}\tools\release_upgrade.py"" import --notify"; WorkingDir: "{app}"; IconFilename: "{app}\Workdesk.exe"; Check: HasOldData
-Name: "{userdesktop}\{code:DesktopShortcut}"; Filename: "{app}\Workdesk.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+; Remove only links that still point to this installation with the original arguments.
+Name: "{group}{code:GroupSuffix}\Workdesk"; Filename: "{app}\Workdesk.exe"; WorkingDir: "{app}"; Flags: uninsneveruninstall
+Name: "{group}{code:GroupSuffix}\Workdesk 使用指南"; Filename: "{app}\指南\Workdesk使用指南.html"; IconFilename: "{app}\Workdesk.exe"; Flags: uninsneveruninstall
+Name: "{group}{code:GroupSuffix}\伙伴管理"; Filename: "{app}\Workdesk-Partners.exe"; IconFilename: "{app}\Workdesk.exe"; WorkingDir: "{app}"; Flags: uninsneveruninstall
+Name: "{group}{code:GroupSuffix}\导入 1.0.1 资料"; Filename: "{app}\runtime\python\pythonw.exe"; Parameters: "-I -B -X utf8 ""{app}\tools\release_upgrade.py"" import --notify"; WorkingDir: "{app}"; IconFilename: "{app}\Workdesk.exe"; Check: HasOldData; Flags: uninsneveruninstall
+Name: "{userdesktop}\Workdesk"; Filename: "{app}\Workdesk.exe"; WorkingDir: "{app}"; Tasks: desktopicon; Check: DesktopAvailable; Flags: uninsneveruninstall
 #else
+Name: "{group}\{#VisibleName}"; Filename: "{app}\Workdesk.exe"; WorkingDir: "{app}"
 Name: "{group}\伙伴管理"; Filename: "{app}\Workdesk-Partners.exe"; WorkingDir: "{app}"
 Name: "{group}\导入 1.0.1 资料"; Filename: "{app}\runtime\python\pythonw.exe"; Parameters: "-I -B -X utf8 ""{app}\tools\release_upgrade.py"" import --notify"; WorkingDir: "{app}"; Check: HasOldData
 Name: "{userdesktop}\{#VisibleName}"; Filename: "{app}\Workdesk.exe"; WorkingDir: "{app}"; Tasks: desktopicon
-#endif
 Name: "{group}\停止 {#VisibleName}"; Filename: "{app}\Workdesk.exe"; Parameters: "--stop"; WorkingDir: "{app}"
+#endif
 
 [Run]
 Filename: "{app}\Workdesk-Partners.exe"; Parameters: "--package-dir ""{src}\partners"""; WorkingDir: "{app}"; Description: "选择要安装的工作伙伴"; Flags: postinstall skipifsilent; Check: ImportSucceeded
@@ -91,92 +98,275 @@ var
   ImportFailed: Boolean;
 
 #ifdef CurrentBrand
-  PreviousGroup: String;
+  PreviousGroup, PreviousGroupHistory, EffectiveSuffix: String;
+  GroupChosen, LegacyLinkLog: Boolean;
+  SavedForeign, OwnedLinks, OwnedKinds, EmptyGroups: TStringList;
 
-function ShortcutTargets(const Link, Target: String): Boolean;
-var Shell, Shortcut: Variant;
+function SafeGroup(const Name: String): Boolean;
+var P: String;
+begin
+  P := '\' + Name + '\';
+  Result := (Name <> '') and (Copy(Name, 1, 1) <> '\') and (Pos(':', P) = 0) and
+    (Pos('/', P) = 0) and (Pos('\..\', P) = 0) and (Pos('\.\', P) = 0);
+end;
+
+function OldSuffix(const Name: String): Boolean;
+var Prefix, Digits: String; I: Integer;
+begin
+  Result := CompareText(Name, 'Workdesk（安装版）') = 0;
+  if Result then Exit;
+  Prefix := 'Workdesk（安装版 ';
+  if (CompareText(Copy(Name, 1, Length(Prefix)), Prefix) <> 0) or
+     (Copy(Name, Length(Name), 1) <> '）') then Exit;
+  Digits := Copy(Name, Length(Prefix) + 1, Length(Name) - Length(Prefix) - 1);
+  if Digits = '' then Exit;
+  for I := 1 to Length(Digits) do
+    if Pos(Digits[I], '0123456789') = 0 then Exit;
+  Result := True;
+end;
+
+procedure LinkSpec(Kind: Integer; var Name, Target, Args: String);
+var AppDir: String;
+begin
+  AppDir := ExpandConstant('{app}\');
+  Target := AppDir + 'Workdesk.exe';
+  Args := '';
+  case Kind of
+    0: Name := 'Workdesk';
+    1: begin Name := '停止 Workdesk'; Args := '--stop'; end;
+    2: begin Name := 'Workdesk 使用指南'; Target := AppDir + '指南\Workdesk使用指南.html'; end;
+    3: begin Name := '伙伴管理'; Target := AppDir + 'Workdesk-Partners.exe'; end;
+    4: begin Name := '导入 1.0.1 资料'; Target := AppDir + 'runtime\python\pythonw.exe';
+         Args := '-I -B -X utf8 "' + AppDir + 'tools\release_upgrade.py" import --notify'; end;
+  end;
+end;
+
+function Ours(const Link: String; Kind: Integer): Boolean;
+var Shell, Shortcut: Variant; Name, Target, Args: String;
 begin
   Result := False;
   if not FileExists(Link) then Exit;
+  LinkSpec(Kind, Name, Target, Args);
   try
     Shell := CreateOleObject('WScript.Shell');
     Shortcut := Shell.CreateShortcut(Link);
-    Result := CompareText(Shortcut.TargetPath, Target) = 0;
+    Result := (CompareText(Shortcut.TargetPath, Target) = 0) and (Shortcut.Arguments = Args);
   except
     Log('Unable to identify shortcut: ' + Link);
   end;
 end;
 
-function EarlierProductRegistered: Boolean;
-var Prefix: String;
+function OtherShellItem(const Base: String): Boolean;
 begin
-  Prefix := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\';
-  Result := RegKeyExists(HKCU64, Prefix + 'Workdesk-Windows-x64_is1') or
-            RegKeyExists(HKCU64, Prefix + 'Workdesk-1_0-Installer-Test_is1');
+  Result := DirExists(Base) or FileExists(Base + '.url') or FileExists(Base + '.appref-ms');
+end;
+
+function DesktopAvailable: Boolean;
+var UserBase, CommonBase: String;
+begin
+  UserBase := ExpandConstant('{userdesktop}\Workdesk');
+  CommonBase := ExpandConstant('{commondesktop}\Workdesk');
+  Result := not OtherShellItem(CommonBase) and not FileExists(CommonBase + '.lnk') and
+    not OtherShellItem(UserBase) and (not FileExists(UserBase + '.lnk') or Ours(UserBase + '.lnk', 0));
 end;
 
 function StartGroup(Param: String): String;
-var Saved, Folder: String; N: Integer;
+var Saved: String;
 begin
-  if RegQueryStringValue(HKCU64, UninstallKey, 'Inno Setup: Icon Group', Saved) and
-     (Saved <> '') and (CompareText(Saved, 'Workdesk 1.2') <> 0) then begin
-    Result := Saved; Exit;
-  end;
-  Folder := ExpandConstant('{userprograms}\');
   Result := 'Workdesk';
-  if not EarlierProductRegistered and not DirExists(Folder + Result) then Exit;
-  Result := 'Workdesk（安装版）';
-  N := 1;
-  while DirExists(Folder + Result) do begin
-    N := N + 1;
-    Result := 'Workdesk（安装版 ' + IntToStr(N) + '）';
+  if RegQueryStringValue(HKCU64, UninstallKey, 'Inno Setup: Icon Group', Saved) and
+     SafeGroup(Saved) and not OldSuffix(Saved) and (CompareText(Saved, 'Workdesk 1.2') <> 0) then Result := Saved;
+end;
+
+function GroupAvailable(const Relative: String): Boolean;
+var UserDir, CommonDir, Name, Target, Args, Base: String; I: Integer;
+begin
+  Result := False;
+  UserDir := AddBackslash(ExpandConstant('{userprograms}\') + Relative);
+  CommonDir := AddBackslash(ExpandConstant('{commonprograms}\') + Relative);
+  if FileExists(RemoveBackslashUnlessRoot(UserDir)) or FileExists(RemoveBackslashUnlessRoot(CommonDir)) then Exit;
+  for I := 0 to 4 do begin
+    if I = 1 then Continue; { This release exposes exit from the tray. }
+    LinkSpec(I, Name, Target, Args);
+    if OtherShellItem(CommonDir + Name) or FileExists(CommonDir + Name + '.lnk') then Exit;
+    Base := UserDir + Name;
+    if OtherShellItem(Base) or (FileExists(Base + '.lnk') and not Ours(Base + '.lnk', I)) then Exit;
+  end;
+  Result := True;
+end;
+
+function GroupSuffix(Param: String): String;
+var GroupName, OldProduct: String; N: Integer;
+begin
+  if not GroupChosen then begin
+    GroupName := WizardGroupValue;
+    OldProduct := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\';
+    if not GroupAvailable(GroupName) or
+       ((CompareText(GroupName, 'Workdesk') = 0) and
+        (RegKeyExists(HKCU64, OldProduct + 'Workdesk-Windows-x64_is1') or
+         RegKeyExists(HKCU64, OldProduct + 'Workdesk-1_0-Installer-Test_is1'))) then begin
+      EffectiveSuffix := '\应用'; N := 1;
+      while not GroupAvailable(GroupName + EffectiveSuffix) do begin
+        N := N + 1; EffectiveSuffix := '\应用 ' + IntToStr(N);
+      end;
+    end;
+    GroupChosen := True;
+  end;
+  Result := EffectiveSuffix;
+end;
+
+function KnownGroups: TStringList;
+var Saved: String;
+begin
+  Result := TStringList.Create;
+  if RegQueryStringValue(HKCU64, UninstallKey, 'Workdesk Shortcut Groups', Saved) then Result.Text := Saved;
+end;
+
+procedure ReadPreviousShortcutState;
+var V: Cardinal; Directory: String;
+begin
+  if not RegQueryStringValue(HKCU64, UninstallKey, 'InstallLocation', Directory) or
+     (CompareText(AddBackslash(Directory), ExpandConstant('{app}\')) <> 0) then Exit;
+  RegQueryStringValue(HKCU64, UninstallKey, 'Inno Setup: Icon Group', PreviousGroup);
+  LegacyLinkLog := not RegQueryStringValue(HKCU64, UninstallKey, 'Workdesk Shortcut Groups', PreviousGroupHistory);
+  if RegQueryDWordValue(HKCU64, UninstallKey, 'Workdesk Legacy Shortcut Log', V) and (V = 1) then LegacyLinkLog := True;
+end;
+
+procedure AddGroup(Groups: TStringList; const Name: String);
+begin
+  if SafeGroup(Name) and (Groups.IndexOf(Name) < 0) then Groups.Add(Name);
+end;
+
+procedure InspectLink(const Path: String; Kind: Integer; DuringUninstall: Boolean);
+var CopyName: String;
+begin
+  if not FileExists(Path) then Exit;
+  if Ours(Path, Kind) then begin
+    if DuringUninstall then begin
+      if OwnedLinks.IndexOf(Path) < 0 then begin
+        OwnedLinks.Add(Path); OwnedKinds.Add(IntToStr(Kind));
+      end;
+    end else if not DeleteFile(Path) then Log('Could not remove superseded shortcut: ' + Path);
+  end else if DuringUninstall and LegacyLinkLog and (SavedForeign.IndexOf(Path) < 0) then begin
+    { RC3 and earlier uninstall logs delete by pathname even after a user retargets a link. }
+    CopyName := ExpandConstant('{tmp}\wd-shortcut-') + IntToStr(SavedForeign.Count) + '.lnk';
+    if not FileCopy(Path, CopyName, True) then RaiseException('无法保留已有快捷方式：' + Path);
+    SavedForeign.Add(Path);
   end;
 end;
 
-function DesktopShortcut(Param: String): String;
-var Folder, Target: String; N: Integer;
+procedure VisitOldDesktop(DuringUninstall: Boolean);
+var Folder, Base: String; Entry: TFindRec;
 begin
   Folder := ExpandConstant('{userdesktop}\');
-  Target := ExpandConstant('{app}\Workdesk.exe');
-  Result := 'Workdesk（安装版）';
-  if ShortcutTargets(Folder + Result + '.lnk', Target) then Exit;
-  Result := 'Workdesk';
-  if not EarlierProductRegistered and
-     (not FileExists(Folder + Result + '.lnk') or ShortcutTargets(Folder + Result + '.lnk', Target)) then Exit;
-  Result := 'Workdesk（安装版）';
-  N := 1;
-  while FileExists(Folder + Result + '.lnk') and
-        not ShortcutTargets(Folder + Result + '.lnk', Target) do begin
-    N := N + 1;
-    Result := 'Workdesk（安装版 ' + IntToStr(N) + '）';
-  end;
+  InspectLink(Folder + 'Workdesk 1.2.lnk', 0, DuringUninstall);
+  if FindFirst(Folder + 'Workdesk（安装版*.lnk', Entry) then try
+    repeat
+      Base := ChangeFileExt(Entry.Name, '');
+      if OldSuffix(Base) then InspectLink(Folder + Entry.Name, 0, DuringUninstall);
+    until not FindNext(Entry);
+  finally FindClose(Entry); end;
 end;
 
-procedure RetireShortcut(const Link, Target: String);
+procedure VisitGroup(const Relative: String; DuringUninstall, Full: Boolean);
+var Folder, Name, Target, Args: String; I: Integer; HadOwnedLink: Boolean;
 begin
-  if ShortcutTargets(Link, Target) then
-    if not DeleteFile(Link) then Log('Could not remove superseded shortcut: ' + Link);
+  if not SafeGroup(Relative) then Exit;
+  Folder := AddBackslash(ExpandConstant('{userprograms}\') + Relative);
+  if not DirExists(Folder) then Exit;
+  HadOwnedLink := Ours(Folder + 'Workdesk 1.2.lnk', 0) or Ours(Folder + '停止 Workdesk 1.2.lnk', 1);
+  InspectLink(Folder + 'Workdesk 1.2.lnk', 0, DuringUninstall);
+  InspectLink(Folder + '停止 Workdesk 1.2.lnk', 1, DuringUninstall);
+  if not Full then InspectLink(Folder + '停止 Workdesk.lnk', 1, DuringUninstall);
+  if not Full then Exit;
+  for I := 0 to 4 do begin
+    LinkSpec(I, Name, Target, Args);
+    if Ours(Folder + Name + '.lnk', I) then HadOwnedLink := True;
+    InspectLink(Folder + Name + '.lnk', I, DuringUninstall);
+  end;
+  if HadOwnedLink then
+    if DuringUninstall then EmptyGroups.Add(Folder) else RemoveDir(Folder);
+end;
+
+procedure AddSuffixedGroups(Groups: TStringList);
+var Entry: TFindRec;
+begin
+  if FindFirst(ExpandConstant('{userprograms}\Workdesk（安装版*'), Entry) then try
+    repeat
+      if ((Entry.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0) and
+         ((Entry.Attributes and $400) = 0) and OldSuffix(Entry.Name) then AddGroup(Groups, Entry.Name);
+    until not FindNext(Entry);
+  finally FindClose(Entry); end;
 end;
 
 procedure RetireOldShortcuts;
-var OldGroup, AppDir: String;
+var Groups: TStringList; Current, Prior: String; I: Integer;
 begin
-  if WizardNoIcons or (PreviousGroup = '') then Exit;
-  AppDir := ExpandConstant('{app}\');
-  if CompareText(PreviousGroup, 'Workdesk 1.2') = 0 then
-    OldGroup := ExpandConstant('{userprograms}\Workdesk 1.2\')
-  else if CompareText(PreviousGroup, WizardGroupValue) = 0 then
-    OldGroup := ExpandConstant('{group}\')
-  else OldGroup := '';
-  RetireShortcut(ExpandConstant('{userdesktop}\Workdesk 1.2.lnk'), AppDir + 'Workdesk.exe');
-  if OldGroup = '' then Exit;
-  RetireShortcut(OldGroup + 'Workdesk 1.2.lnk', AppDir + 'Workdesk.exe');
-  RetireShortcut(OldGroup + '停止 Workdesk 1.2.lnk', AppDir + 'Workdesk.exe');
-  if CompareText(OldGroup, ExpandConstant('{group}\')) <> 0 then begin
-    RetireShortcut(OldGroup + '伙伴管理.lnk', AppDir + 'Workdesk-Partners.exe');
-    RetireShortcut(OldGroup + '导入 1.0.1 资料.lnk', AppDir + 'runtime\python\pythonw.exe');
-    RemoveDir(OldGroup);
+  Groups := TStringList.Create;
+  try
+    Groups.Text := PreviousGroupHistory;
+    if LegacyLinkLog then
+      if not RegWriteDWordValue(HKCU64, UninstallKey, 'Workdesk Legacy Shortcut Log', 1) then
+        RaiseException('无法保存旧快捷方式的卸载依据。');
+    AddGroup(Groups, PreviousGroup);
+    if not WizardNoIcons then begin
+      Current := WizardGroupValue + GroupSuffix('');
+      AddGroup(Groups, Current);
+    end;
+    AddSuffixedGroups(Groups);
+    VisitOldDesktop(False);
+    if not DesktopAvailable then begin
+      Prior := ExpandConstant('{userdesktop}\Workdesk.lnk');
+      if Ours(Prior, 0) then DeleteFile(Prior);
+    end;
+    for I := 0 to Groups.Count - 1 do
+      VisitGroup(Groups[I], False, (Current <> '') and (CompareText(Groups[I], Current) <> 0));
+    if not RegWriteStringValue(HKCU64, UninstallKey, 'Workdesk Shortcut Groups', Groups.Text) then
+      RaiseException('无法保存开始菜单位置。');
+  finally Groups.Free; end;
+end;
+
+procedure ProtectWorkdeskShortcuts;
+var Groups: TStringList; I: Integer; Saved: String; Flag: Cardinal;
+begin
+  if Assigned(SavedForeign) then Exit;
+  LegacyLinkLog := RegQueryDWordValue(HKCU64, UninstallKey, 'Workdesk Legacy Shortcut Log', Flag) and (Flag = 1);
+  SavedForeign := TStringList.Create; OwnedLinks := TStringList.Create;
+  OwnedKinds := TStringList.Create; EmptyGroups := TStringList.Create;
+  InspectLink(ExpandConstant('{userdesktop}\Workdesk.lnk'), 0, True);
+  VisitOldDesktop(True);
+  Groups := KnownGroups;
+  try
+    if RegQueryStringValue(HKCU64, UninstallKey, 'Inno Setup: Icon Group', Saved) then AddGroup(Groups, Saved);
+    AddGroup(Groups, 'Workdesk 1.2');
+    for I := 0 to Groups.Count - 1 do VisitGroup(Groups[I], True, True);
+  finally Groups.Free; end;
+end;
+
+<event('CurUninstallStepChanged')>
+procedure RemoveOwnedWorkdeskShortcuts(Step: TUninstallStep);
+var I: Integer;
+begin
+  if (Step <> usPostUninstall) or not Assigned(OwnedLinks) then Exit;
+  for I := 0 to OwnedLinks.Count - 1 do
+    if Ours(OwnedLinks[I], StrToInt(OwnedKinds[I])) then DeleteFile(OwnedLinks[I]);
+  for I := EmptyGroups.Count - 1 downto 0 do RemoveDir(EmptyGroups[I]);
+end;
+
+<event('DeinitializeUninstall')>
+procedure RestoreReplacedWorkdeskShortcuts;
+var I: Integer; Path, Backup: String;
+begin
+  if not Assigned(SavedForeign) then Exit;
+  for I := 0 to SavedForeign.Count - 1 do begin
+    Path := SavedForeign[I];
+    if not FileExists(Path) then begin
+      Backup := ExpandConstant('{tmp}\wd-shortcut-') + IntToStr(I) + '.lnk';
+      if not ForceDirectories(ExtractFileDir(Path)) or not FileCopy(Backup, Path, True) then
+        Log('Could not restore shortcut from ' + Backup + ' to ' + Path);
+    end;
   end;
+  SavedForeign.Free; OwnedLinks.Free; OwnedKinds.Free; EmptyGroups.Free;
 end;
 #endif
 
@@ -230,6 +420,56 @@ begin
   Result := Pos(UpperCase(AddBackslash(Root)), UpperCase(AddBackslash(Candidate))) = 1;
 end;
 
+#ifdef CurrentBrand
+function OnlyPythonCaches(const Folder: String; Depth: Integer): Boolean;
+var Entry: TFindRec; Name: String; CacheDir: Boolean;
+begin
+  Result := False;
+  if Depth > 32 then Exit;
+  CacheDir := CompareText(ExtractFileName(Folder), '__pycache__') = 0;
+  if not FindFirst(AddBackslash(Folder) + '*', Entry) then Exit;
+  try
+    repeat
+      Name := Lowercase(Entry.Name);
+      if (Name <> '.') and (Name <> '..') then begin
+        Result := False;
+        if (Entry.Attributes and $400) <> 0 then Exit;
+        if (Entry.Attributes and FILE_ATTRIBUTE_DIRECTORY) <> 0 then begin
+          if CacheDir or ((Depth = 0) and (Name <> 'runtime')) or
+             ((Depth = 1) and (Name <> 'python')) or ((Depth = 2) and (Name <> 'lib')) then Exit;
+          if not OnlyPythonCaches(AddBackslash(Folder) + Entry.Name, Depth + 1) then Exit;
+        end else if not CacheDir or (Length(Name) <= Length('.cpython-312.pyc')) or
+                    (CompareText(Copy(Name, Length(Name) - Length('.cpython-312.pyc') + 1, MaxInt),
+                                 '.cpython-312.pyc') <> 0) then Exit;
+        Result := True;
+      end;
+    until not FindNext(Entry);
+  finally FindClose(Entry); end;
+end;
+
+function PreviousPythonCaches(const Directory: String): Boolean;
+var InstanceFile, Identity: String;
+begin
+  { Same path-derived UTF-8 identity as release_state_root. Never classify a
+    general Python directory as a previous installation. }
+  Identity := Copy(GetSHA256OfString(UTF8Encode(Lowercase(Directory))), 1, 16);
+  InstanceFile := ExpandConstant('{localappdata}\Workdesk-v1.2\instances\') + Identity + '\instance.json';
+  Result := FileExists(InstanceFile) and not HasReparseParent(InstanceFile) and OnlyPythonCaches(Directory, 0);
+end;
+
+function PreservePreviousCaches(const Directory: String): Boolean;
+var Saved: String;
+begin
+  Result := True;
+  if not PreviousPythonCaches(Directory) then Exit;
+  { Same-volume rename. No cache bytes are deleted or loaded by the new Python.
+    If any other item has arrived, normal destination validation still applies. }
+  Saved := Directory + '.python-cache-' + GetDateTimeString('yyyymmdd-hhnnss-zzz', '-', '-');
+  Result := RenameFile(AddBackslash(Directory) + 'runtime', Saved) and IsEmptyDirectory(Directory);
+  if Result then Log('Retained previous Python cache tree: ' + Saved);
+end;
+#endif
+
 function DestinationAllowed(Directory: String): Boolean;
 var Previous, Home: String;
 begin
@@ -246,6 +486,9 @@ begin
   Result := RegQueryStringValue(HKCU64, UninstallKey, 'InstallLocation', Previous) and
     (CompareText(AddBackslash(Directory),AddBackslash(Previous)) = 0) and
     FileExists(AddBackslash(Directory) + 'Workdesk.exe') and FileExists(AddBackslash(Directory) + 'release.json');
+#ifdef CurrentBrand
+  if not Result then Result := PreviousPythonCaches(Directory);
+#endif
 end;
 
 function AppStopped(const Folder: String): Boolean;
@@ -272,7 +515,7 @@ function NextButtonClick(PageID: Integer): Boolean;
 begin
   Result := True;
   if (PageID = wpSelectDir) and not DestinationAllowed(WizardDirValue) then begin
-    MsgBox('请选择空目录，或已有 {#VisibleName} 的安装目录。',mbError,MB_OK);
+    SuppressibleMsgBox('请选择空目录，或已有 {#VisibleName} 的安装目录。',mbError,MB_OK,IDOK);
     Result := False;
   end;
 end;
@@ -291,7 +534,12 @@ begin
   Result := '';
   Folder := ExpandConstant('{app}');
   if not DestinationAllowed(Folder) then begin Result := '安装目标目录不适用。'; Exit; end;
-  if not AppStopped(Folder) then begin Result := '已有 {#VisibleName} 安装。请在原位置更新，并先从开始菜单安全停止该实例。'; Exit; end;
+  if not AppStopped(Folder) then begin Result := '请先退出正在运行的 {#VisibleName}，再到原安装位置更新。当前版本从系统托盘退出；较早版本请使用原开始菜单中的停止入口。'; Exit; end;
+#ifdef CurrentBrand
+  if not PreservePreviousCaches(Folder) then begin
+    Result := '未能移存上次安装留下的 Python 缓存。请核对原目录后重试。'; Exit;
+  end;
+#endif
   if not (HasVisualCppFile('msvcp140.dll') and HasVisualCppFile('vcruntime140.dll') and
           HasVisualCppFile('vcruntime140_1.dll')) then begin
     Result := '请先安装微软 Visual C++ v14 x64 运行库，再运行此安装程序。' + #13#10 +
@@ -344,8 +592,7 @@ procedure CurStepChanged(CurStep: TSetupStep);
 var Code: Integer;
 begin
 #ifdef CurrentBrand
-  if CurStep = ssInstall then
-    RegQueryStringValue(HKCU64, UninstallKey, 'Inno Setup: Icon Group', PreviousGroup);
+  if CurStep = ssInstall then ReadPreviousShortcutState;
 #endif
   if CurStep = ssPostInstall then
     CacheSetupForRecovery;
@@ -366,8 +613,56 @@ begin
   if ImportFailed then Result := 4 else Result := 0;
 end;
 
+#ifdef CurrentBrand
+function PrepareWorkdeskUninstall(const Folder: String): String;
+var Exe, Previous, Params: String; Code, I: Integer; Output: TExecOutput;
+begin
+  Result := '';
+  if RegQueryStringValue(HKCU64, UninstallKey, 'InstallLocation', Previous) and
+     (CompareText(AddBackslash(Folder), AddBackslash(Previous)) <> 0) then begin
+    Result := '安装登记指向其他目录，请从 Windows 的已安装应用打开对应的卸载入口。';
+    Exit;
+  end;
+  Exe := AddBackslash(Folder) + 'Workdesk.exe';
+  if not FileExists(Exe) then begin
+    Result := '安装目录缺少 Workdesk.exe。请核对程序是否被移动，将原文件放回后重试。' + #13#10 + Folder;
+    Exit;
+  end;
+  { Block a new start until this uninstaller exits. The release controller checks
+    the same per-installation name inside the existing lifecycle lock. }
+  CreateMutex('Local\Workdesk.Uninstall.' + GetSHA256OfUnicodeString(Lowercase(RemoveBackslashUnlessRoot(Folder))));
+  if UninstallSilent then Params := '--verify-uninstall' else Params := '--prepare-uninstall';
+  if not ExecAndCaptureOutput(Exe, Params, Folder, SW_HIDE, ewWaitUntilTerminated, Code, Output) then begin
+    Result := '无法运行安装目录中的 Workdesk.exe。' + #13#10 + SysErrorMessage(Code);
+    Exit;
+  end;
+  if Code <> 0 then begin
+    Result := '无法确认这份安装已安全停止。请查看原窗口或运行记录，处理后重试。';
+    for I := GetArrayLength(Output.StdErr) - 1 downto 0 do
+      if Trim(Output.StdErr[I]) <> '' then begin
+        Result := Result + #13#10 + Trim(Output.StdErr[I]);
+        Break;
+      end;
+  end;
+end;
+
+procedure CurUninstallStepChanged(CurUninstallStep: TUninstallStep);
+var Reason: String;
+begin
+  if CurUninstallStep = usUninstall then begin
+    Reason := PrepareWorkdeskUninstall(ExpandConstant('{app}'));
+    if Reason <> '' then begin
+      Log('Workdesk uninstall deferred: ' + Reason);
+      if not UninstallSilent then MsgBox(Reason, mbError, MB_OK);
+      Abort;
+    end;
+    ProtectWorkdeskShortcuts;
+  end;
+end;
+#else
 function InitializeUninstall: Boolean;
 begin
   Result := AppStopped(ExpandConstant('{app}'));
   if not Result then SuppressibleMsgBox('请先通过开始菜单停止 {#VisibleName}，再卸载。', mbError, MB_OK, IDOK);
 end;
+#endif

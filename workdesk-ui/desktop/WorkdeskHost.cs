@@ -7,6 +7,7 @@ using System.Drawing;
 using System.Globalization;
 using System.IO;
 using System.Runtime.InteropServices;
+using System.Text;
 using System.Text.RegularExpressions;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
@@ -33,6 +34,11 @@ internal sealed partial class WorkdeskHost : Form {
     readonly string userRoot;
     readonly string reportPath;
     readonly string probeBase;
+    readonly string programRoot, lifecycleChannel, lifecyclePython;
+    readonly Label exitStatus = new Label {
+        Dock=DockStyle.Bottom, Height=32, Visible=false, TextAlign=ContentAlignment.MiddleCenter,
+        BackColor=SystemColors.Info, ForeColor=SystemColors.InfoText
+    };
     readonly WebView2 shell = new WebView2();
     readonly JavaScriptSerializer json = new JavaScriptSerializer();
     readonly Dictionary<string, ChatView> chats = new Dictionary<string, ChatView>();
@@ -45,25 +51,41 @@ internal sealed partial class WorkdeskHost : Form {
     string selected = "";
     bool wantsChat;
     string closePreference = "keyboard";
-    bool closeShortcut, closingPrompt;
+    bool closeShortcut, exitInProgress, allowClose;
+    NotifyIcon tray;
+    ContextMenu trayMenu;
+    readonly List<Form> hiddenOwnedForms = new List<Form>();
     bool pickingPartnerBundle;
     Rectangle chatBounds;
 
     [DllImport("user32.dll")] static extern bool SetProcessDpiAwarenessContext(IntPtr value);
     [STAThread] static void Main(string[] args) {
         string url = null, root = null, report = null, probe = null, title = "Workdesk · 工作台";
+        string program = null, channel = null, python = null;
         for (int i=0; i+1<args.Length; i+=2) {
             if (args[i]=="--url") url=args[i+1];
             else if (args[i]=="--user-root") root=args[i+1];
             else if (args[i]=="--report") report=args[i+1];
             else if (args[i]=="--probe-base") probe=args[i+1];
             else if (args[i]=="--title") title=args[i+1];
+            else if (args[i]=="--program-root") program=args[i+1];
+            else if (args[i]=="--lifecycle-channel") channel=args[i+1];
+            else if (args[i]=="--lifecycle-python") python=args[i+1];
             else return;
         }
         Uri uri;
         if (!Uri.TryCreate(url, UriKind.Absolute, out uri) || uri.Scheme!="http" || uri.Host!="127.0.0.1" || !String.IsNullOrEmpty(uri.UserInfo) || !uri.AbsolutePath.StartsWith("/s/")) return;
         if (String.IsNullOrEmpty(root) || !Path.IsPathRooted(root)) return;
         if (title!="Workdesk · 工作台" && title!="Workdesk · 开发") return;
+        if(channel!=null || program!=null || python!=null) {
+            if((channel!="development" && channel!="release") || String.IsNullOrEmpty(program) ||
+               String.IsNullOrEmpty(python) || !Path.IsPathRooted(program) || !Path.IsPathRooted(python)) return;
+            program=Path.GetFullPath(program);
+            python=Path.GetFullPath(python);
+            string desktopRoot=Path.Combine(program,@"runtime\workdesk-desktop")+"\\";
+            if(!Application.ExecutablePath.StartsWith(desktopRoot,StringComparison.OrdinalIgnoreCase) ||
+               (channel=="release" && !String.Equals(python,Path.Combine(program,@"runtime\python\python.exe"),StringComparison.OrdinalIgnoreCase))) return;
+        }
         if (probe!=null) {
             Uri p;
             if (!Uri.TryCreate(probe,UriKind.Absolute,out p) || p.Scheme!="http" || p.Host!="127.0.0.1" || p.Port!=uri.Port) return;
@@ -72,39 +94,177 @@ internal sealed partial class WorkdeskHost : Form {
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
         using (var windowIcon = new Icon(typeof(WorkdeskHost), "workdesk.ico"))
-        using (var host = new WorkdeskHost(uri,root,report,probe,title)) {
+        using (var host = new WorkdeskHost(uri,root,report,probe,title,program,channel,python)) {
             host.Icon = windowIcon;
             Application.Run(host);
         }
     }
 
-    WorkdeskHost(Uri url, string root, string report, string probe, string title) {
+    WorkdeskHost(Uri url, string root, string report, string probe, string title,
+                 string program, string channel, string python) {
         shellUrl=url;userRoot=root;reportPath=report;probeBase=probe;
+        programRoot=program;lifecycleChannel=channel;lifecyclePython=python;
         Text=title;AutoScaleMode=AutoScaleMode.None;
         Size=new Size(1440,900);MinimumSize=new Size(780,560);
         StartPosition=FormStartPosition.CenterScreen;
-        shell.Dock=DockStyle.Fill;Controls.Add(shell);
-        Shown+=async (sender,e)=>await Initialize();
+        shell.Dock=DockStyle.Fill;Controls.Add(shell);Controls.Add(exitStatus);
+        Shown+=async (sender,e)=>{
+            if(lifecycleChannel!=null)InitializeTray();
+            await Initialize();
+        };
         FormClosing+=ConfirmWindowClose;
-        FormClosed+=(sender,e)=>{foreach(var c in chats.Values)c.View.Dispose();shell.Dispose();};
+        FormClosed+=(sender,e)=>{
+            if(tray!=null){tray.Visible=false;tray.Dispose();trayMenu.Dispose();}
+            foreach(var c in chats.Values)c.View.Dispose();
+            shell.Dispose();
+        };
+    }
+    void InitializeTray() {
+        trayMenu=new ContextMenu(new[] {
+            new MenuItem("打开 Workdesk",(s,e)=>RestoreFromTray()),
+            new MenuItem("退出 Workdesk",(s,e)=>ExitRegisteredInstance())
+        });
+        tray=new NotifyIcon {Icon=Icon, Text=Text, ContextMenu=trayMenu};
+        tray.DoubleClick+=(s,e)=>RestoreFromTray();
+        tray.Visible=true;
+    }
+    void HideOwnedForms(Form owner) {
+        foreach(Form child in owner.OwnedForms) {
+            if(!child.Visible)continue;
+            hiddenOwnedForms.Add(child);
+            HideOwnedForms(child);
+            child.Hide();
+        }
+    }
+    void HideToTray() {
+        if(tray==null || exitInProgress || allowClose || !Visible)return;
+        HideOwnedForms(this);
+        Hide();
+    }
+    void RestoreFromTray() {
+        if(IsDisposed || allowClose)return;
+        if(!Visible)Show();
+        if(WindowState==FormWindowState.Minimized)WindowState=FormWindowState.Normal;
+        foreach(Form child in hiddenOwnedForms)if(!child.IsDisposed)child.Show();
+        hiddenOwnedForms.Clear();
+        Activate();
     }
     void ConfirmWindowClose(object sender,FormClosingEventArgs e) {
-        bool confirm=e.CloseReason==CloseReason.UserClosing &&
-            (closePreference=="always" || closePreference=="keyboard" && closeShortcut);
+        if(allowClose || e.CloseReason!=CloseReason.UserClosing)return;
+        if(lifecycleChannel!=null) {
+            e.Cancel=true;
+            HideToTray();
+            return;
+        }
+        bool confirm=closePreference=="always" || closePreference=="keyboard" && closeShortcut;
         closeShortcut=false;
-        if(!confirm || closingPrompt) return;
-        closingPrompt=true;
-        try {e.Cancel=MessageBox.Show(this,"关闭 Workdesk 窗口？后台工作会继续运行。","Workdesk",MessageBoxButtons.YesNo,MessageBoxIcon.Question,MessageBoxDefaultButton.Button2)!=DialogResult.Yes;}
-        finally {closingPrompt=false;}
+        if(exitInProgress){e.Cancel=true;return;}
+        if(!confirm)return;
+        exitInProgress=true;
+        try {e.Cancel=!ConfirmExit("关闭 Workdesk 窗口？后台工作会继续运行。");}
+        finally {exitInProgress=false;}
+    }
+    bool ConfirmExit(string question) {
+        return MessageBox.Show(this,question,"Workdesk",MessageBoxButtons.YesNo,MessageBoxIcon.Question,
+                               MessageBoxDefaultButton.Button2)==DialogResult.Yes;
+    }
+    void ShowExitStatus(string text) {
+        exitStatus.Text=text;
+        exitStatus.Visible=true;
+        exitStatus.BringToFront();
+    }
+    async void ExitRegisteredInstance() {
+        if(exitInProgress || IsDisposed || allowClose)return;
+        bool wasHidden=!Visible;
+        exitInProgress=true;
+        try {
+            RestoreFromTray();
+            ShowExitStatus("正在检查本实例的运行任务…");
+            int state=await RunExitController("--probe");
+            if(IsDisposed || allowClose)return;
+            if(state==0) {
+                ShowExitStatus("正在安全退出 Workdesk…");
+                state=await RunExitController("");
+            }
+            if(IsDisposed || allowClose)return;
+            // A task can begin after the read-only probe. Only the explicit Yes authorizes pausing.
+            if(state==20) {
+                if(!ConfirmExit("仍有任务正在运行。是否暂停任务并退出 Workdesk？")) {
+                    if(wasHidden && !IsDisposed && !allowClose){HideOwnedForms(this);Hide();}
+                    return;
+                }
+                if(IsDisposed || allowClose)return;
+                ShowExitStatus("正在暂停任务并退出 Workdesk…");
+                if(await RunExitController("--pause-running")!=0)
+                    throw new InvalidOperationException("仍有任务正在运行，请查看任务状态后再退出。");
+            }
+            if(IsDisposed || allowClose)return;
+            allowClose=true;
+            Close();
+        } catch(Exception error) {
+            if(!IsDisposed && !allowClose)
+                MessageBox.Show(this,error.Message,"Workdesk · 退出未完成",MessageBoxButtons.OK,MessageBoxIcon.Warning);
+        } finally {
+            exitInProgress=false;
+            if(!IsDisposed)exitStatus.Visible=false;
+        }
+    }
+    async Task<int> RunExitController(string option) {
+        string script=Path.Combine(programRoot,"tools",lifecycleChannel=="release"?"release_instance.py":"dev_instance.py");
+        int pid;
+        using(var host=Process.GetCurrentProcess())pid=host.Id;
+        var start=new ProcessStartInfo(lifecyclePython,
+            "-I -B -X utf8 \""+script+"\" close-desktop --desktop-pid "+pid.ToString(CultureInfo.InvariantCulture)+" "+option);
+        start.WorkingDirectory=programRoot;
+        start.CreateNoWindow=true;
+        start.UseShellExecute=false;
+        start.RedirectStandardOutput=true;
+        start.RedirectStandardError=true;
+        start.StandardOutputEncoding=Encoding.UTF8;
+        start.StandardErrorEncoding=Encoding.UTF8;
+        foreach(string key in new System.Collections.ArrayList(start.EnvironmentVariables.Keys)) {
+            if(key.StartsWith("WORKDESK_",StringComparison.OrdinalIgnoreCase) ||
+               key.StartsWith("PYTHON",StringComparison.OrdinalIgnoreCase) ||
+               key.Equals("NODE_OPTIONS",StringComparison.OrdinalIgnoreCase))start.EnvironmentVariables.Remove(key);
+        }
+        using(var process=Process.Start(start)) {
+            var output=process.StandardOutput.ReadToEndAsync();
+            var error=process.StandardError.ReadToEndAsync();
+            await Task.WhenAll(output,error,Task.Run(()=>process.WaitForExit()));
+            if(process.ExitCode!=0 && process.ExitCode!=20) {
+                string reason=error.Result.Trim();
+                throw new InvalidOperationException(reason.Length>0?reason:"未取得本实例的安全退出回执，请查看本机服务状态。");
+            }
+            return process.ExitCode;
+        }
     }
     void CloseFromShortcut() {
-        if(closingPrompt || IsDisposed) return;
+        if(exitInProgress || IsDisposed) return;
         closeShortcut=true;
         Close();
     }
     protected override bool ProcessCmdKey(ref Message msg,Keys keyData) {
-        if(keyData==(Keys.Control|Keys.W)) {CloseFromShortcut();return true;}
+        if(keyData==(Keys.Control|Keys.W) || keyData==(Keys.Alt|Keys.F4)) {CloseFromShortcut();return true;}
         return base.ProcessCmdKey(ref msg,keyData);
+    }
+    protected override void WndProc(ref Message msg) {
+        // A second launch posts this to the existing verified main window, including when hidden.
+        if(msg.Msg==0x851B && msg.WParam==IntPtr.Zero && msg.LParam==IntPtr.Zero && lifecycleChannel!=null) {
+            RestoreFromTray();
+            return;
+        }
+        // The verified external stop controller marks WM_CLOSE after the backend has retired.
+        if(msg.Msg==0x0010 && msg.WParam.ToInt64()==0x5744434C && msg.LParam==IntPtr.Zero)
+            allowClose=true;
+        // A forwarded system key retains the Alt context bit even after the key was released.
+        if(msg.Msg==0x0104 && msg.WParam.ToInt64()==(int)Keys.F4 && (msg.LParam.ToInt64() & (1L<<29))!=0) {
+            CloseFromShortcut();
+            return;
+        }
+        if(msg.Msg==0x0112 && (msg.WParam.ToInt64() & 0xfff0)==0xf060 &&
+           (msg.LParam==IntPtr.Zero || msg.LParam.ToInt64()==-1 || (ModifierKeys & Keys.Alt)!=0))
+            closeShortcut=true;
+        base.WndProc(ref msg);
     }
     async Task Initialize() {
         try {
@@ -132,6 +292,7 @@ internal sealed partial class WorkdeskHost : Form {
                             string value=Convert.ToString(m["close"]);
                             if(value=="always"||value=="keyboard"||value=="never")closePreference=value;
                         } else if(windowAction=="shortcut-close" && m.Count==2) CloseFromShortcut();
+                        else if(windowAction=="hide-to-tray" && m.Count==2 && lifecycleChannel!=null) HideToTray();
                         return;
                     }
                     if (!m.ContainsKey("channel")) return;
@@ -180,7 +341,7 @@ internal sealed partial class WorkdeskHost : Form {
                     await ShowChat(provider,requested);
                 } catch(Exception exc) {Publish("error",exc.GetType().Name);}
             };
-            await shell.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync("if(location.origin==="+json.Serialize(shellUrl.GetLeftPart(UriPartial.Authority))+"){window.WorkdeskDesktop={engine:'WebView2',chatViews:true,chatAccounts:true,windowPreferences:true,workLoginLinks:true,partnerBundlePicker:true};}");
+            await shell.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync("if(location.origin==="+json.Serialize(shellUrl.GetLeftPart(UriPartial.Authority))+"){window.WorkdeskDesktop={engine:'WebView2',chatViews:true,chatAccounts:true,windowPreferences:true,tray:"+(lifecycleChannel!=null?"true":"false")+",workLoginLinks:true,partnerBundlePicker:true};}");
             // Forward only deliberate clicks on the shell's official Work login
             // link. Generic popups and all remote views keep their old rules.
             await shell.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(

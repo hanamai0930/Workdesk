@@ -72,6 +72,23 @@ def prepare_core(profile):
 
 
 def start(profile, open_window):
+    # The uninstaller owns this mutex from confirmation through file removal.
+    # The lifecycle lock also covers a start that began before the mutex existed.
+    import ctypes
+    from ctypes import wintypes
+    from hashlib import sha256
+    folder = os.path.normcase(str(BASE)).encode('utf-16-le')
+    name = 'Local\\Workdesk.Uninstall.' + sha256(folder).hexdigest()
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    kernel.OpenMutexW.argtypes = (wintypes.DWORD, wintypes.BOOL, wintypes.LPCWSTR)
+    kernel.OpenMutexW.restype = wintypes.HANDLE
+    handle = kernel.OpenMutexW(0x00100000, False, name)  # SYNCHRONIZE
+    if handle:
+        kernel.CloseHandle.argtypes = (wintypes.HANDLE,)
+        kernel.CloseHandle(handle)
+        raise ValueError('正在卸载此 Workdesk 安装，请等待卸载结束。')
+    if ctypes.get_last_error() != 2:  # ERROR_FILE_NOT_FOUND
+        raise ValueError('无法核对安装程序状态，请稍后再打开 Workdesk。')
     intent = Path(profile['user_root']) / 'config/v101-import-intent.json'
     if intent.exists():
         raise ValueError('上一次资料导入尚未完成，请从开始菜单再次运行“导入 v1.0.1 资料”。')
@@ -82,12 +99,16 @@ def start(profile, open_window):
     return state
 
 
+class InstanceRunning(ValueError):
+    pass
+
+
 def check_stopped(profile):
     backend = dev.checked_backend(profile)
     if backend or dev.checked_ui(profile):
-        raise ValueError('请先停止此 Workdesk 实例。')
+        raise InstanceRunning('此安装的 Workdesk 服务仍在运行。')
     if dev.active_desktop(profile):
-        raise ValueError('请先关闭 Workdesk 桌面窗口。')
+        raise InstanceRunning('此安装的 Workdesk 桌面窗口仍在运行。')
     owner = Path(profile['data_root']) / 'backend.lock'
     if owner.exists():
         with dev.lifecycle_file_lock(owner, create=False):
@@ -96,7 +117,11 @@ def check_stopped(profile):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('action', choices=['start', 'status', 'stop', 'check-stopped', 'prepare-update'])
+    parser.add_argument('action', choices=['start', 'status', 'stop', 'check-stopped', 'prepare-update', 'prepare-uninstall', 'close-desktop'])
+    parser.add_argument('--desktop-pid', type=int)
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--probe', action='store_true')
+    modes.add_argument('--pause-running', action='store_true')
     parser.add_argument('--no-open', action='store_true')
     args = parser.parse_args()
     if not release_marker(BASE):
@@ -119,6 +144,15 @@ def main():
             check_stopped(profile)
         return {'state': 'STOPPED'}
     with lifecycle_lock(profile):
+        if args.action == 'close-desktop':
+            return dev.close_desktop(profile, args.desktop_pid, probe=args.probe, pause_running=args.pause_running)
+        if args.action == 'prepare-uninstall':
+            try:
+                check_stopped(profile)
+            except InstanceRunning:
+                dev.stop(profile)
+                check_stopped(profile)
+            return {'state': 'STOPPED'}
         if args.action == 'prepare-update':
             backend = dev.required_backend(profile)
             backup = dev.command(profile, backend, 'backup.create', {})
@@ -136,6 +170,8 @@ if __name__ == '__main__':
         result = main()
         if sys.stdout is not None:
             print(json.dumps(result, ensure_ascii=False))
+    except dev.DesktopWorkActive:
+        sys.exit(20)
     except (OSError, ValueError, RuntimeError) as error:
         if sys.stderr is not None:
             print(str(error), file=sys.stderr)

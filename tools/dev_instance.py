@@ -33,6 +33,10 @@ class RequestUncertain(RuntimeError):
     """Transport failed; a submitted command must not be repeated automatically."""
 
 
+class DesktopWorkActive(RuntimeError):
+    """Exit code 20 asks the desktop to obtain consent before pausing work."""
+
+
 def read_json(path, *, max_bytes=1024 * 1024):
     path = Path(path)
     physical = io_path(path)
@@ -140,9 +144,22 @@ def checked_ui(profile):
     return None
 
 
-def command(profile, backend, kind, payload):
-    identity = str(uuid.uuid4())
+def command(profile, backend, kind, payload, *, operation_id=None):
+    identity = operation_id or str(uuid.uuid4())
     record = Path(profile['user_root']) / 'runtime/dev-operations' / (identity + '.json')
+    if operation_id and record.exists():
+        prior = read_json(record)
+        if prior.get('kind') != kind or prior.get('instance_id') != profile['instance_id']:
+            raise ValueError('暂停记录与本实例不符，请核对原任务。')
+        if prior.get('state') == 'RECEIVED':
+            return prior['result']['receipt']
+        if prior.get('state') != 'REJECTED':
+            saved = request_json(backend['origin'] + '/api/v1/receipt?id=' + identity,
+                                 token=backend['state']['viewer'])
+            if saved.get('state') != 'RECORDED' or saved.get('kind') != kind or not isinstance(saved.get('receipt'), dict):
+                raise RequestUncertain('暂停回执待核，请回到原任务核对。命令 ' + identity)
+            atomic_json(record, {**prior, 'state': 'RECEIVED', 'result': saved})
+            return saved['receipt']
     value = {'id': identity, 'kind': kind, 'instance_id': profile['instance_id'],
              'process_instance': backend['state']['instance'], 'state': 'INTENT', 'at': time.time()}
     atomic_json(record, value)
@@ -211,26 +228,37 @@ def active_desktop(profile):
     return saved
 
 
-def activate_window(pid):
+def activate_window(saved):
     import ctypes
     from ctypes import wintypes
     api = ctypes.WinDLL('user32', use_last_error=True)
     callback = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
     api.EnumWindows.argtypes = [callback, wintypes.LPARAM]
     api.GetWindowThreadProcessId.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+    api.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+    api.PostMessageW.argtypes = [wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM]
+    api.AllowSetForegroundWindow.argtypes = [wintypes.DWORD]
     api.IsWindowVisible.argtypes = api.IsIconic.argtypes = api.SetForegroundWindow.argtypes = [wintypes.HWND]
     api.ShowWindow.argtypes = [wintypes.HWND, ctypes.c_int]
+    api.AllowSetForegroundWindow(saved['pid'])
 
     @callback
     def activate(hwnd, unused):
         owner = wintypes.DWORD()
         api.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
-        if owner.value == pid and api.IsWindowVisible(hwnd):
+        if owner.value != saved['pid']:
+            return True
+        title = ctypes.create_unicode_buffer(256)
+        api.GetWindowTextW(hwnd, title, len(title))
+        if title.value != saved.get('title', 'Workdesk · 工作台'):
+            return True
+        if api.IsWindowVisible(hwnd):
             if api.IsIconic(hwnd):
                 api.ShowWindow(hwnd, 9)
             api.SetForegroundWindow(hwnd)
-            return False
-        return True
+        else:
+            api.PostMessageW(hwnd, 0x851B, 0, 0)  # The tray host restores its original main window.
+        return False
 
     api.EnumWindows(activate, 0)
 
@@ -243,15 +271,15 @@ def open_desktop(profile, ui):
     previous = active_desktop(profile)
     if ui and previous:
         if previous.get('process_instance') == ui['state']['instance']:
-            activate_window(previous['pid'])
+            activate_window(previous)
             return
         if not previous.get('process_instance'):
-            activate_window(previous['pid'])
+            activate_window(previous)
             raise ValueError('此窗口使用旧版启动记录，请在原窗口完成当前操作并关闭，再打开 Workdesk。')
         if _close_desktop(profile)['state'] == 'CLOSE_REQUESTED':
             raise ValueError('请先关闭原有 Workdesk 窗口。')
     title = 'Workdesk · 开发' if profile['channel'] == 'development' else None
-    if not ui or not host.launch(ui['origin'] + '/s/' + ui['state']['token'] + '/', profile['program_root'], profile['user_root'], title=title):
+    if not ui or not host.launch(ui['origin'] + '/s/' + ui['state']['token'] + '/', profile['program_root'], profile['user_root'], title=title, lifecycle_profile=profile):
         raise ValueError('桌面窗口未能打开，请核对 WebView2 运行环境。')
     record = Path(profile['user_root']) / 'runtime/desktop/launch-identity.json'
     atomic_json(record, {**read_json(record), 'process_instance': ui['state']['instance']})
@@ -339,18 +367,17 @@ def _close_desktop(profile):
     user.GetWindowThreadProcessId.argtypes = [w.HWND, c.POINTER(w.DWORD)]
     user.PostMessageW.argtypes = [w.HWND, w.UINT, w.WPARAM, w.LPARAM]
     user.EnumWindows.argtypes = [callback_type, w.LPARAM]
-    user.IsWindowVisible.argtypes = [w.HWND]
     user.GetWindowTextW.argtypes = [w.HWND, w.LPWSTR, c.c_int]
     closed = []
     def close(hwnd, unused):
         pid = w.DWORD(); user.GetWindowThreadProcessId(hwnd, c.byref(pid))
-        if pid.value == saved['pid'] and user.IsWindowVisible(hwnd):
+        if pid.value == saved['pid']:
             title = c.create_unicode_buffer(256)
             user.GetWindowTextW(hwnd, title, len(title))
             if title.value != saved.get('title', 'Workdesk · 工作台'):
                 return True
             # Normal window close only; never terminate a process by name or PID.
-            user.PostMessageW(hwnd, 0x0010, 0, 0); closed.append(int(hwnd))
+            user.PostMessageW(hwnd, 0x0010, 0x5744434C, 0); closed.append(int(hwnd))
         return True
     user.EnumWindows(callback_type(close), 0)
     deadline = time.monotonic() + 5
@@ -361,9 +388,13 @@ def _close_desktop(profile):
     return {'state': 'CLOSE_REQUESTED', 'windows': len(closed)}
 
 
-def stop(profile):
+def stop(profile, *, desktop_instance=None):
     # Validate all reachable owners before creating the stop fence.
     backend, ui = checked_backend(profile), checked_ui(profile)
+    if desktop_instance is not None:
+        for owner in (ui, backend if backend and backend['state'].get('core_engine') == 'go' else None):
+            if owner and owner['state'].get('instance') != desktop_instance:
+                raise ValueError('工作服务已更换，请在当前窗口核对后退出。')
     for owner in (backend, ui):
         if owner and (owner['process']['alive'] is not True or owner['process']['creation'] is None):
             raise ValueError('开发进程创建身份未核对；未请求停止。')
@@ -381,7 +412,8 @@ def stop(profile):
     can_undo_stop = backend is not None
     try:
         if backend:
-            receipt = command(profile, backend, 'service.reload', {})
+            payload = {'desktop_exit': True} if desktop_instance is not None else {}
+            receipt = command(profile, backend, 'service.reload', payload)
             if not receipt.get('retire_service'):
                 raise RequestUncertain('开发服务尚未确认退休；保留停止意图与命令回执。')
             can_undo_stop = False
@@ -407,7 +439,7 @@ def stop(profile):
                 time.sleep(.1)
             else:
                 raise RequestUncertain('开发界面服务退出尚未确认；保留停止意图和回执。')
-        desktop = _close_desktop(profile)
+        desktop = {'state': 'CALLER_WILL_CLOSE'} if desktop_instance is not None else _close_desktop(profile)
         if desktop['state'] == 'CLOSE_REQUESTED':
             raise RequestUncertain('后台已停止，桌面窗口仍在。请在原窗口确认关闭。')
         return {'state': 'STOPPED', 'instance_id': profile['instance_id'], 'desktop': desktop,
@@ -423,6 +455,83 @@ def required_backend(profile):
     if backend is None:
         raise ValueError('开发控制服务未运行；先通过开发入口打开界面。')
     return backend
+
+
+EXIT_CONTROLS = {
+    'task.pause': {}, 'partner.stop': {}, 'chat.api-stop': {}, 'tool.cancel': {},
+    'native.control-stop': {}, 'extension.stop': {}, 'discussion.stop': {},
+    'coordination.pause': {}, 'work-item.flow': {'action': 'pause'},
+    'work-item.cooperation-intervene': {'action': 'interrupt'},
+    'plan.queue': {'action': 'pause'}, 'planning.state': {'state': 'PAUSED'},
+}
+
+
+def exit_activity(backend):
+    activity = request_json(backend['origin'] + '/api/v1/exit-activity', token=backend['state']['viewer'])
+    if (type(activity.get('active')) is not bool or not isinstance(activity.get('actions'), list)
+            or not isinstance(activity.get('waiting'), list)):
+        raise ValueError('无法读取任务的退出状态，请稍后重试。')
+    return activity
+
+
+def pause_for_exit(profile, backend, activity):
+    deadline = time.monotonic() + 40
+    sent = set()
+    while activity['active']:
+        for action in activity['actions']:
+            kind, key, payload = action.get('kind'), action.get('key'), action.get('payload')
+            if (kind not in EXIT_CONTROLS or not isinstance(key, str) or not key or not isinstance(payload, dict)
+                    or any(payload.get(k) != v for k, v in EXIT_CONTROLS[kind].items())):
+                raise ValueError('暂停请求与本次任务不符，请在原任务核对。')
+            identity = str(uuid.uuid5(uuid.UUID(profile['instance_id']), 'desktop-exit:' + kind + ':' + key))
+            if identity in sent:
+                continue
+            sent.add(identity)
+            try:
+                command(profile, backend, kind, payload, operation_id=identity)
+            except RequestRejected:
+                # A task may have completed after the snapshot, or its owner may have changed.
+                if any(a.get('key') == key and a.get('kind') == kind for a in exit_activity(backend)['actions']):
+                    raise
+            break  # Recheck ownership and state before the next control.
+        else:
+            time.sleep(.25)
+        activity = exit_activity(backend)
+        if activity['active'] and time.monotonic() >= deadline:
+            reasons = '、'.join(str(reason) for reason in activity['waiting'][:3])
+            raise ValueError('仍在等待任务安全退出，请在工作台核对进度。' + reasons)
+
+
+def close_desktop(profile, pid, *, probe=False, pause_running=False):
+    # A stale desktop must not retire a replacement service or another instance.
+    owner = active_desktop(profile)
+    if not owner or pid != owner.get('pid'):
+        raise ValueError('当前窗口与实例的桌面登记不符，请核对本机运行状态。')
+    backend, ui = checked_backend(profile), checked_ui(profile)
+    if ui and ui['state'].get('instance') != owner.get('process_instance'):
+        raise ValueError('界面服务已更换，请在当前实例核对后退出。')
+    if backend:
+        if backend['state'].get('core_engine') == 'go' and backend['state'].get('instance') != owner.get('process_instance'):
+            raise ValueError('工作服务已更换，请在当前实例核对后退出。')
+        activity = exit_activity(backend)
+        if activity['active']:
+            if probe or not pause_running:
+                raise DesktopWorkActive('仍有任务正在运行。')
+            pause_for_exit(profile, backend, activity)
+    if probe:
+        return {'state': 'IDLE'}
+    if backend or ui:
+        try:
+            stop(profile, desktop_instance=owner['process_instance'])
+        except RequestRejected:
+            if not pause_running and backend and exit_activity(backend)['active']:
+                raise DesktopWorkActive('仍有任务正在运行。') from None
+            raise
+    data_lock = Path(profile['data_root']) / 'backend.lock'
+    if data_lock.exists():
+        with lifecycle_file_lock(data_lock, create=False):
+            pass
+    return {'state': 'STOPPED'}
 
 
 def package_files(root, manifest):
@@ -530,7 +639,11 @@ def restore_check(profile, source):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description='仅操作已登记的 Workdesk 开发实例；不切换日用资料。')
-    parser.add_argument('action', choices=('start', 'status', 'stop', 'backup', 'restore-check'))
+    parser.add_argument('action', choices=('start', 'status', 'stop', 'backup', 'restore-check', 'close-desktop'))
+    parser.add_argument('--desktop-pid', type=int)
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument('--probe', action='store_true')
+    modes.add_argument('--pause-running', action='store_true')
     parser.add_argument('--source', help='restore-check 的开发备份导出目录')
     parser.add_argument('--no-open', action='store_true', help='启动本地服务但不打开桌面窗口')
     parser.add_argument('--notify', action='store_true', help='启动失败时显示窗口提示')
@@ -541,7 +654,11 @@ def main(argv=None):
             raise ValueError('本仓库没有已登记的开发实例；未启动或控制其他实例。')
         if args.action == 'restore-check' and not args.source:
             raise ValueError('恢复检查需要 --source 指定开发备份导出目录。')
-        if args.action in ('start', 'stop'):
+        if args.action == 'close-desktop':
+            lock = Path(profile['user_root']) / 'runtime/development-lifecycle.lock'
+            with lifecycle_file_lock(lock, create=False):
+                result = close_desktop(profile, args.desktop_pid, probe=args.probe, pause_running=args.pause_running)
+        elif args.action in ('start', 'stop'):
             runtime = Path(profile['user_root']) / 'runtime'
             runtime.mkdir(parents=True, exist_ok=True)
             with lifecycle_file_lock(runtime / 'development-lifecycle.lock', wait=True):
@@ -555,6 +672,8 @@ def main(argv=None):
         if sys.stdout:
             print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
+    except DesktopWorkActive:
+        return 20
     except (ValueError, OSError, RuntimeError, sqlite3.Error) as exc:
         message = str(exc)
         if sys.stderr:

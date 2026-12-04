@@ -174,6 +174,10 @@ class TaskExecutionCommands:
 
     def _pause(self,db,payload):
         task=self.store.task(payload.get('task_id'),db)
+        if payload.get('attempt_id'):
+            _,attempt=self._latest(db,payload)
+            if not attempt or attempt['state'] in TERMINAL or attempt['stop_requested']:
+                return {'task_id':task['id'],'registered':False,'state':task['state']}
         if task['state'] in ACTIVE|UNKNOWN:
             receipt=self._stop(db,payload);receipt['pause_requested']=True
             self.store.event(task['id'],receipt.get('signal_stop'),'pause_requested',{'scope':'当前串行任务；不自动续跑'},db)

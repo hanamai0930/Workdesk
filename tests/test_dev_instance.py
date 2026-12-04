@@ -66,6 +66,53 @@ class DevelopmentToolsTests(unittest.TestCase):
                     dev.stop(profile)
             self.assertFalse((Path(profile['user_root']) / 'runtime/development-stop.json').exists())
 
+    def test_desktop_close_requires_consent_then_fences_final_dispatch(self):
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as mocks:
+            profile = self.profile(Path(tmp))
+            backend = self.backend(profile)
+            backend['state'].update(core_engine='go', viewer='v' * 43)
+            owner = {'pid': 12345, 'process_instance': backend['state']['instance']}
+            busy = {'active': True, 'actions': [
+                {'kind': 'task.pause', 'key': 'original-attempt', 'payload': {'attempt_id': 'original-attempt'}}],
+                'waiting': []}
+            idle = {'active': False, 'actions': [], 'waiting': []}
+            mocks.enter_context(patch.object(dev, 'active_desktop', return_value=owner))
+            mocks.enter_context(patch.object(dev, 'checked_backend', return_value=backend))
+            mocks.enter_context(patch.object(dev, 'checked_ui', return_value=None))
+            mocks.enter_context(patch.object(dev, 'exit_activity', side_effect=[busy, busy, busy, idle]))
+            mocks.enter_context(patch.object(dev, 'process_identity', return_value={'alive': False}))
+            send = mocks.enter_context(patch.object(dev, 'command', side_effect=[{}, {'retire_service': True}]))
+            for probe in (True, False):
+                with self.assertRaises(dev.DesktopWorkActive):
+                    dev.close_desktop(profile, owner['pid'], probe=probe)
+            send.assert_not_called()
+            self.assertFalse((Path(profile['user_root']) / 'runtime/development-stop.json').exists())
+            self.assertEqual(dev.close_desktop(profile, owner['pid'], pause_running=True)['state'], 'STOPPED')
+            self.assertEqual([c.args[2:] for c in send.call_args_list], [
+                ('task.pause', busy['actions'][0]['payload']), ('service.reload', {'desktop_exit': True})])
+
+    def test_pause_after_lost_reply_recovers_original_receipt_without_reposting(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            profile = self.profile(Path(tmp))
+            backend = self.backend(profile)
+            backend['state']['viewer'] = 'v' * 43
+            identity = str(uuid.uuid4())
+            payload = {'attempt_id': 'one'}
+            recovered = {'state': 'RECORDED', 'kind': 'task.pause', 'receipt': {'attempt_id': 'one'}}
+            replies = [dev.RequestUncertain('connection lost'), {'state': 'UNKNOWN_OR_NOT_COMMITTED'}, recovered]
+            with patch.object(dev, 'request_json', side_effect=replies) as request:
+                for _ in range(2):
+                    with self.assertRaises(dev.RequestUncertain):
+                        dev.command(profile, backend, 'task.pause', payload, operation_id=identity)
+                for _ in range(2):
+                    self.assertEqual(dev.command(profile, backend, 'task.pause', payload, operation_id=identity),
+                                     recovered['receipt'])
+            self.assertEqual(len(request.call_args_list), 3)
+            self.assertEqual(request.call_args_list[0].kwargs['payload']['id'], identity)
+            for lookup in request.call_args_list[1:]:
+                self.assertTrue(lookup.args[0].endswith('/api/v1/receipt?id=' + identity))
+                self.assertNotIn('payload', lookup.kwargs)
+
     def test_unknown_stop_preserves_fence_and_sends_no_exit(self):
         with tempfile.TemporaryDirectory() as tmp:
             profile = self.profile(Path(tmp))

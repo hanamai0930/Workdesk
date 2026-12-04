@@ -20,10 +20,13 @@ class WorkdeskReleaseLauncher {
             case "--stop": command = "stop"; break;
             case "--status": command = "status"; break;
             case "--check-stopped": command = "check-stopped"; break;
+            case "--verify-uninstall": command = "check-stopped"; break;
+            case "--prepare-uninstall": command = "prepare-uninstall"; break;
             default: return 2;
         }
         if (args.Length > 1) return 2;
-        var quiet = option == "--check-stopped" || option == "--background";
+        var installer = option == "--verify-uninstall" || option == "--prepare-uninstall";
+        var quiet = installer || option == "--check-stopped" || option == "--background";
         var root = AppDomain.CurrentDomain.BaseDirectory;
         try {
             var start = new ProcessStartInfo(Path.Combine(root, @"runtime\python\python.exe"),
@@ -49,15 +52,22 @@ class WorkdeskReleaseLauncher {
                 process.WaitForExit();
                 var err = errTask.Result.Trim();
                 if (process.ExitCode != 0) {
-                    if (!quiet) MessageBox.Show(err.Length > 0 ? err : "Workdesk 操作未完成。", "Workdesk", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                    if (installer) WriteInstallerError(err);
+                    else if (!quiet) MessageBox.Show(err.Length > 0 ? err : "Workdesk 操作未完成。", "Workdesk", MessageBoxButtons.OK, MessageBoxIcon.Warning);
                 } else if (option == "--status") {
                     MessageBox.Show(output.Contains("\"backend_state\": \"RUNNING\"") ? "工作服务正在运行。" : "工作服务已停止。", "Workdesk 状态");
                 }
                 return process.ExitCode;
             }
         } catch (Exception error) {
-            if (!quiet) MessageBox.Show(error.Message, "Workdesk", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            if (installer) WriteInstallerError(error.Message);
+            else if (!quiet) MessageBox.Show(error.Message, "Workdesk", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }
+    }
+
+    static void WriteInstallerError(string message) {
+        var bytes = Encoding.UTF8.GetBytes(message + Environment.NewLine);
+        using (var stream = Console.OpenStandardError()) stream.Write(bytes, 0, bytes.Length);
     }
 }

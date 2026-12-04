@@ -158,7 +158,10 @@ class ChatAPIFlows(LocalFlowCase):
         with self.assertRaises(ValueError):self.command('service.reload',{})
         with self.assertRaises(ValueError):self.command('storage.credentials.select',{'api_env':None})
         self.command('chat.record',{'id':c['id'],'title':'renamed during reply'})
-        self.command('chat.api-stop',{'id':c['id'],'turn_id':r['launch_chat_turn']});c=self.wait(c['id'])
+        from researchos.workdesk.exit_activity import inspect
+        action=next(a for a in inspect(self.s)['actions'] if a['kind']=='chat.api-stop')
+        self.assertEqual(action['payload'],{'id':c['id'],'turn_id':r['launch_chat_turn']})
+        self.command(action['kind'],action['payload']);c=self.wait(c['id'])
         self.assertEqual(c['messages'][-1]['state'],'INTERRUPTED');self.assertEqual(c['messages'][-1]['content'],'partial')
         self.assertEqual(c['title'],'renamed during reply');self.assertEqual(len(self.bodies),1)
 

@@ -142,6 +142,15 @@ func (a *App) api(w http.ResponseWriter, r *http.Request, path string) {
 		response(w, 200, a.Identity())
 		return
 	}
+	if path == "/api/v1/exit-activity" && r.Method == "GET" {
+		value, err := a.exitActivity(r.Context())
+		if err != nil {
+			failed(w, err)
+		} else {
+			response(w, 200, value)
+		}
+		return
+	}
 	if path == "/api/v1/connection-setup" && r.Method == "GET" {
 		value, err := a.connectionSetup(r.Context())
 		if err != nil {
@@ -196,7 +205,9 @@ func (a *App) api(w http.ResponseWriter, r *http.Request, path string) {
 			}
 			return
 		}
-		if (kind == "service.reload" || strings.HasPrefix(kind, "backup.") || strings.HasPrefix(kind, "storage.")) && a.partnerBusy() {
+		payload, _ := body["payload"].(map[string]any)
+		desktopExit := kind == "service.reload" && payload["desktop_exit"] == true
+		if (kind == "service.reload" && !desktopExit || strings.HasPrefix(kind, "backup.") || strings.HasPrefix(kind, "storage.")) && a.partnerBusy() {
 			failed(w, errors.New("伙伴安装、登录或工作仍在途或结果未知，请先停止或核对"))
 			return
 		}
@@ -214,6 +225,17 @@ func (a *App) api(w http.ResponseWriter, r *http.Request, path string) {
 			return
 		}
 		if kind == "service.reload" {
+			if desktopExit {
+				v, err := a.exitActivity(r.Context())
+				if err != nil {
+					failed(w, err)
+					return
+				}
+				if v.Active {
+					failed(w, errors.New("仍有活动任务，请重新核对后退出。"))
+					return
+				}
+			}
 			rows, e := a.query(`SELECT id FROM core_tool_jobs WHERE state IN ('QUEUED','RUNNING','STOP_REQUESTED') LIMIT 1`)
 			if e != nil || len(rows) > 0 {
 				failed(w, errors.New("本地工具仍在途，请先停止或核对"))

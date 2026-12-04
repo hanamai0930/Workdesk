@@ -381,7 +381,7 @@
         item('复制对话文字','copy','copy')+item('在新窗口中打开','window','panel')+
         '<div class="wk-menu-divider"></div>'+item(record?.archived?'取消归档':'归档',record?.archived?'unarchive':'archive','save');
     }
-    else if(kind==='file')body=`${item('新建对话','new','edit')}${item('新建项目','new-project','plus')}${item('添加已有工作区','register-project','folder')}${link('草稿箱','#drafts','file')}`;
+    else if(kind==='file')body=`${item('新建对话','new','edit')}${item('新建项目','new-project','plus')}${item('添加已有工作区','register-project','folder')}${link('草稿箱','#drafts','file')}${window.WorkdeskDesktop?.tray ? '<div class="wk-menu-divider"></div>'+item('收进系统托盘','hide-to-tray','panel') : ''}`;
     else if(kind==='edit')body=`${item('搜索对话','search','search')}${item('重命名当前对话','rename','edit')}${item('复制当前对话','copy','copy')}`;
     else if(kind==='view')body=`${item('显示或收起侧栏','sidebar','panel')}${item('切换明暗主题','theme','sun')}`;
     else body=`${item('使用说明','help','circle')}${diagnosticsLink()}`;
@@ -1019,6 +1019,9 @@
     $('#wb-project-form [name=name]').focus();
   }
   async function act(action,el){
+    if(action==='hide-to-tray' && window.WorkdeskDesktop?.tray){
+      closeMenu();window.chrome.webview.postMessage({channel:'workdesk.window',action:'hide-to-tray'});return;
+    }
     if(action==='new'&&/^#maintenance(?:\/|$)/.test(location.hash)){location.hash=location.hash.startsWith('#maintenance/upgrades')?'#maintenance/upgrades/new':'#maintenance/new';document.querySelector('#wd-maint-request')?.focus();return;}
     if(action==='new'&&/^#discussion(?:\/|$)/.test(location.hash)){
       if(location.hash==='#discussion')window.dispatchEvent(new Event('workdesk-new-discussion'));

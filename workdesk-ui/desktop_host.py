@@ -5,7 +5,7 @@ from pathlib import Path
 import subprocess
 
 
-def launch(url, base, user_root, report=None, title=None):
+def launch(url, base, user_root, report=None, title=None, *, lifecycle_profile=None):
     if title not in (None, 'Workdesk · 工作台', 'Workdesk · 开发'):
         raise ValueError('桌面窗口标题不支持。')
     executable=Path(base)/'runtime/workdesk-desktop/Workdesk.Desktop.exe'
@@ -21,6 +21,16 @@ def launch(url, base, user_root, report=None, title=None):
     report=Path(report) if report else Path(user_root)/'runtime/desktop/native-status.json'
     command=[str(executable),'--url',url,'--user-root',str(user_root),'--report',str(report)]
     if title is not None:command+=['--title',title]
+    if lifecycle_profile is not None:
+        channel = lifecycle_profile['channel']
+        program = Path(lifecycle_profile['program_root']).resolve()
+        python = Path(lifecycle_profile['python_executable'])
+        if (channel not in ('development', 'release') or program != Path(base).resolve()
+                or Path(lifecycle_profile['user_root']).resolve() != Path(user_root).resolve()
+                or not python.is_absolute() or not python.is_file()):
+            raise ValueError('桌面退出控制器与登记实例不符。')
+        command += ['--lifecycle-channel', channel, '--program-root', str(program),
+                    '--lifecycle-python', str(python)]
     process=subprocess.Popen(command,
                      cwd=executable.parent,stdin=subprocess.DEVNULL,stdout=subprocess.DEVNULL,stderr=subprocess.DEVNULL,
                      creationflags=subprocess.CREATE_NO_WINDOW)

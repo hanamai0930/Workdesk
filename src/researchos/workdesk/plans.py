@@ -100,11 +100,15 @@ class PlanCommands:
 
     def plan_queue(self,db,p):
         plan=self.current_plan(db,p);action=p.get('action')
+        if 'activation' in p and p['activation']!=(plan.get('queue_activation') or plan['version']):
+            raise ValueError('队列已再次启用，请核对当前运行。')
         if action not in {'enable','pause','tick'}:raise ValueError('队列操作不支持。')
         if action=='enable' and plan['state']!='APPROVED':raise ValueError('方案尚未确认。')
         if action=='enable' and self.get(db,'chain',plan['chain_id']).get('state')=='CLOSED':raise ValueError('问题链已封闭，队列不重新开工。')
         if action!='tick':plan['queue_state']='RUNNING' if action=='enable' else 'PAUSED'
-        if action=='enable':plan.pop('pause_reason',None)
+        if action=='enable':
+            plan.pop('pause_reason',None)
+            plan['queue_activation']=self.s.command_identity
         self.put(db,'plan',plan)
         return {'plan_id':plan['id'],'queue_state':plan['queue_state'],'no_dispatch_in_command':True}
 

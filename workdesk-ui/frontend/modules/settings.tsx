@@ -90,9 +90,10 @@ const groups: { title: string; items: Destination[] }[] = [
 ];
 
 const destinations = groups.flatMap(group => group.items.map(item => ({ ...item, group: group.title })));
+const hasTray = (window as Window & { WorkdeskDesktop?: { tray?: boolean } }).WorkdeskDesktop?.tray === true;
 const searchable = [
   { name: '启动时打开', href: '#settings/general/launch', Icon: Settings, group: '常规', aliases: '启动 Chat Work 上次页面' },
-  { name: '关闭窗口前确认', href: '#settings/general/close', Icon: Settings, group: '常规', aliases: '关闭快捷键 窗口' },
+  { name: hasTray ? '关闭窗口与托盘' : '关闭窗口前确认', href: '#settings/general/close', Icon: Settings, group: '常规', aliases: '关闭快捷键 窗口 托盘 退出' },
   { name: '文件默认打开方式', href: '#settings/general/opener', Icon: Folder, group: '常规', aliases: '文件资源管理器 编辑器' },
   { name: '用户昵称', href: '#settings/general/user-nickname', Icon: MessageSquare, group: '常规', aliases: '对话称呼 User 显示名称' },
   { name: 'AI 称呼', href: '#settings/general/assistant-nickname', Icon: MessageSquare, group: '常规', aliases: '助手昵称 模型称呼 显示名称 AI昵称' },
@@ -109,7 +110,7 @@ const shortcutRows = [
   ['输入换行', ['Shift', 'Enter']],
   ['打开或收起右侧工具栏', ['Ctrl', 'Shift', 'B']],
   ['切换右栏全宽视图（右栏已打开时）', ['Ctrl', 'Shift', 'F']],
-  ['关闭桌面窗口（沿用关闭确认设置）', ['Ctrl', 'W']],
+  [hasTray ? '将工作台收进系统托盘' : '关闭桌面窗口（沿用关闭确认设置）', ['Ctrl', 'W']],
   ['关闭菜单或弹窗', ['Esc']],
 ] as const;
 
@@ -515,8 +516,9 @@ export function SettingsPage(props: SettingsProps) {
         <Group title="启动与窗口">
           <SelectRow label="启动时打开" target="launch" value={preferences.launch} onChange={value => void save('launch', value)} disabled={blocked}
             values={{chat: 'Chat', work: 'Work', last: '上次页面'}}/>
-          <SelectRow label="关闭窗口前确认" target="close" value={preferences.close} onChange={value => void save('close', value)} disabled={blocked}
-            values={{keyboard: '使用关闭快捷键时', always: '每次关闭时', never: '从不'}}/>
+          {hasTray ? <Row label="关闭窗口与托盘" target="close"><span>关闭窗口后任务继续运行。要退出，请右键点击系统托盘里的 Workdesk 图标，选择「退出 Workdesk」。</span></Row> :
+            <SelectRow label="关闭窗口前确认" target="close" value={preferences.close} onChange={value => void save('close', value)} disabled={blocked}
+              values={{keyboard: '使用关闭快捷键时', always: '每次关闭时', never: '从不'}}/>}
         </Group>
         <Group title="对话称呼">
           <DisplayNameRow label="用户昵称" target="user-nickname" value={preferences.userNickname ?? ''}

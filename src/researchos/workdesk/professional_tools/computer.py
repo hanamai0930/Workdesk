@@ -217,7 +217,7 @@ def terminal(p,root,out,version):
     inbox=out/'.input';inbox.mkdir()
     transcript=out/'console.txt'
     python = sys.executable
-    executed_argv = [python, '-I', '-u', '-X', 'utf8', '-c', SCRIPT_LAUNCHER, str(script), version['sha256'], *args]
+    executed_argv = [python, '-I', '-B', '-u', '-X', 'utf8', '-c', SCRIPT_LAUNCHER, str(script), version['sha256'], *args]
     interpreter = {'python':python,'python_version':sys.version.split()[0]}
     if script.suffix.lower()=='.cjs':
         node=shutil.which('node')
@@ -287,7 +287,7 @@ def execute(req):
             dest=relative(root,'.workdesk-venv')
             dest.mkdir()
             try:
-                subprocess.run([sys.executable,'-I','-m','venv','--without-pip','--copies',str(dest)],cwd=root,
+                subprocess.run([sys.executable,'-I','-B','-m','venv','--without-pip','--copies',str(dest)],cwd=root,
                                env=clean_environment(),stdin=subprocess.DEVNULL,check=True,timeout=40)
                 if not python.is_file():
                     raise ValueError('项目环境尚未准备好。')
