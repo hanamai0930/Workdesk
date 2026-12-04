@@ -6,15 +6,29 @@
 #define DisplayVersion "1.2.1"
 #define FileVersion "1.2.1.0"
 #endif
+#if Int(Copy(FileVersion, 1, Pos(".", FileVersion) - 1)) >= 2
+#define CurrentBrand
+#define VisibleName "Workdesk"
+#else
+#define VisibleName "Workdesk 1.2"
+#endif
 [Setup]
 AppId={#ProductId}
-AppName=Workdesk 1.2
+AppName={#VisibleName}
 AppVersion={#DisplayVersion}
+#ifdef CurrentBrand
+AppVerName=Workdesk
+UninstallDisplayName=Workdesk
+SetupIconFile=..\..\workdesk-ui\desktop\workdesk.ico
+UsePreviousGroup=no
+DefaultGroupName={code:StartGroup}
+#else
 AppVerName=Workdesk {#DisplayVersion}
+DefaultGroupName={#VisibleName}
+UninstallDisplayName=Workdesk {#DisplayVersion}
+#endif
 AppPublisher=Workdesk
 DefaultDirName={localappdata}\Programs\Workdesk-1.2
-DefaultGroupName=Workdesk 1.2
-UninstallDisplayName=Workdesk {#DisplayVersion}
 UninstallDisplayIcon={app}\Workdesk.exe
 VersionInfoVersion={#FileVersion}
 VersionInfoDescription=Workdesk {#DisplayVersion} Windows x64 Installer
@@ -49,15 +63,22 @@ Source: "{#NoticesRoot}\*"; DestDir: "{app}\第三方许可与源码"; Flags: ig
 Source: "{#DependencyRoot}\{#OfflineWebView}"; Flags: dontcopy nocompression
 
 [Icons]
-Name: "{group}\Workdesk 1.2"; Filename: "{app}\Workdesk.exe"; WorkingDir: "{app}"
+Name: "{group}\{#VisibleName}"; Filename: "{app}\Workdesk.exe"; WorkingDir: "{app}"
+#ifdef CurrentBrand
+Name: "{group}\Workdesk 使用指南"; Filename: "{app}\指南\Workdesk使用指南.html"; IconFilename: "{app}\Workdesk.exe"
+Name: "{group}\伙伴管理"; Filename: "{app}\Workdesk-Partners.exe"; IconFilename: "{app}\Workdesk.exe"; WorkingDir: "{app}"
+Name: "{group}\导入 1.0.1 资料"; Filename: "{app}\runtime\python\pythonw.exe"; Parameters: "-I -B -X utf8 ""{app}\tools\release_upgrade.py"" import --notify"; WorkingDir: "{app}"; IconFilename: "{app}\Workdesk.exe"; Check: HasOldData
+Name: "{userdesktop}\{code:DesktopShortcut}"; Filename: "{app}\Workdesk.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+#else
 Name: "{group}\伙伴管理"; Filename: "{app}\Workdesk-Partners.exe"; WorkingDir: "{app}"
-Name: "{group}\停止 Workdesk 1.2"; Filename: "{app}\Workdesk.exe"; Parameters: "--stop"; WorkingDir: "{app}"
 Name: "{group}\导入 1.0.1 资料"; Filename: "{app}\runtime\python\pythonw.exe"; Parameters: "-I -B -X utf8 ""{app}\tools\release_upgrade.py"" import --notify"; WorkingDir: "{app}"; Check: HasOldData
-Name: "{userdesktop}\Workdesk 1.2"; Filename: "{app}\Workdesk.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+Name: "{userdesktop}\{#VisibleName}"; Filename: "{app}\Workdesk.exe"; WorkingDir: "{app}"; Tasks: desktopicon
+#endif
+Name: "{group}\停止 {#VisibleName}"; Filename: "{app}\Workdesk.exe"; Parameters: "--stop"; WorkingDir: "{app}"
 
 [Run]
 Filename: "{app}\Workdesk-Partners.exe"; Parameters: "--package-dir ""{src}\partners"""; WorkingDir: "{app}"; Description: "选择要安装的工作伙伴"; Flags: postinstall skipifsilent; Check: ImportSucceeded
-Filename: "{app}\Workdesk.exe"; WorkingDir: "{app}"; Description: "打开 Workdesk 1.2"; Flags: postinstall nowait skipifsilent; Check: ImportSucceeded
+Filename: "{app}\Workdesk.exe"; WorkingDir: "{app}"; Description: "打开 {#VisibleName}"; Flags: postinstall nowait skipifsilent; Check: ImportSucceeded
 
 [UninstallDelete]
 Type: files; Name: "{app}\installer.sha256"
@@ -68,6 +89,96 @@ const
   WebViewKey = 'Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
 var
   ImportFailed: Boolean;
+
+#ifdef CurrentBrand
+  PreviousGroup: String;
+
+function ShortcutTargets(const Link, Target: String): Boolean;
+var Shell, Shortcut: Variant;
+begin
+  Result := False;
+  if not FileExists(Link) then Exit;
+  try
+    Shell := CreateOleObject('WScript.Shell');
+    Shortcut := Shell.CreateShortcut(Link);
+    Result := CompareText(Shortcut.TargetPath, Target) = 0;
+  except
+    Log('Unable to identify shortcut: ' + Link);
+  end;
+end;
+
+function EarlierProductRegistered: Boolean;
+var Prefix: String;
+begin
+  Prefix := 'Software\Microsoft\Windows\CurrentVersion\Uninstall\';
+  Result := RegKeyExists(HKCU64, Prefix + 'Workdesk-Windows-x64_is1') or
+            RegKeyExists(HKCU64, Prefix + 'Workdesk-1_0-Installer-Test_is1');
+end;
+
+function StartGroup(Param: String): String;
+var Saved, Folder: String; N: Integer;
+begin
+  if RegQueryStringValue(HKCU64, UninstallKey, 'Inno Setup: Icon Group', Saved) and
+     (Saved <> '') and (CompareText(Saved, 'Workdesk 1.2') <> 0) then begin
+    Result := Saved; Exit;
+  end;
+  Folder := ExpandConstant('{userprograms}\');
+  Result := 'Workdesk';
+  if not EarlierProductRegistered and not DirExists(Folder + Result) then Exit;
+  Result := 'Workdesk（安装版）';
+  N := 1;
+  while DirExists(Folder + Result) do begin
+    N := N + 1;
+    Result := 'Workdesk（安装版 ' + IntToStr(N) + '）';
+  end;
+end;
+
+function DesktopShortcut(Param: String): String;
+var Folder, Target: String; N: Integer;
+begin
+  Folder := ExpandConstant('{userdesktop}\');
+  Target := ExpandConstant('{app}\Workdesk.exe');
+  Result := 'Workdesk（安装版）';
+  if ShortcutTargets(Folder + Result + '.lnk', Target) then Exit;
+  Result := 'Workdesk';
+  if not EarlierProductRegistered and
+     (not FileExists(Folder + Result + '.lnk') or ShortcutTargets(Folder + Result + '.lnk', Target)) then Exit;
+  Result := 'Workdesk（安装版）';
+  N := 1;
+  while FileExists(Folder + Result + '.lnk') and
+        not ShortcutTargets(Folder + Result + '.lnk', Target) do begin
+    N := N + 1;
+    Result := 'Workdesk（安装版 ' + IntToStr(N) + '）';
+  end;
+end;
+
+procedure RetireShortcut(const Link, Target: String);
+begin
+  if ShortcutTargets(Link, Target) then
+    if not DeleteFile(Link) then Log('Could not remove superseded shortcut: ' + Link);
+end;
+
+procedure RetireOldShortcuts;
+var OldGroup, AppDir: String;
+begin
+  if WizardNoIcons or (PreviousGroup = '') then Exit;
+  AppDir := ExpandConstant('{app}\');
+  if CompareText(PreviousGroup, 'Workdesk 1.2') = 0 then
+    OldGroup := ExpandConstant('{userprograms}\Workdesk 1.2\')
+  else if CompareText(PreviousGroup, WizardGroupValue) = 0 then
+    OldGroup := ExpandConstant('{group}\')
+  else OldGroup := '';
+  RetireShortcut(ExpandConstant('{userdesktop}\Workdesk 1.2.lnk'), AppDir + 'Workdesk.exe');
+  if OldGroup = '' then Exit;
+  RetireShortcut(OldGroup + 'Workdesk 1.2.lnk', AppDir + 'Workdesk.exe');
+  RetireShortcut(OldGroup + '停止 Workdesk 1.2.lnk', AppDir + 'Workdesk.exe');
+  if CompareText(OldGroup, ExpandConstant('{group}\')) <> 0 then begin
+    RetireShortcut(OldGroup + '伙伴管理.lnk', AppDir + 'Workdesk-Partners.exe');
+    RetireShortcut(OldGroup + '导入 1.0.1 资料.lnk', AppDir + 'runtime\python\pythonw.exe');
+    RemoveDir(OldGroup);
+  end;
+end;
+#endif
 
 function HasOldData: Boolean;
 var Root: String;
@@ -161,7 +272,7 @@ function NextButtonClick(PageID: Integer): Boolean;
 begin
   Result := True;
   if (PageID = wpSelectDir) and not DestinationAllowed(WizardDirValue) then begin
-    MsgBox('请选择空目录，或已有 Workdesk 1.2 的安装目录。',mbError,MB_OK);
+    MsgBox('请选择空目录，或已有 {#VisibleName} 的安装目录。',mbError,MB_OK);
     Result := False;
   end;
 end;
@@ -180,7 +291,7 @@ begin
   Result := '';
   Folder := ExpandConstant('{app}');
   if not DestinationAllowed(Folder) then begin Result := '安装目标目录不适用。'; Exit; end;
-  if not AppStopped(Folder) then begin Result := '已有 Workdesk 1.2 安装。请在原位置更新，并先从开始菜单安全停止该实例。'; Exit; end;
+  if not AppStopped(Folder) then begin Result := '已有 {#VisibleName} 安装。请在原位置更新，并先从开始菜单安全停止该实例。'; Exit; end;
   if not (HasVisualCppFile('msvcp140.dll') and HasVisualCppFile('vcruntime140.dll') and
           HasVisualCppFile('vcruntime140_1.dll')) then begin
     Result := '请先安装微软 Visual C++ v14 x64 运行库，再运行此安装程序。' + #13#10 +
@@ -232,6 +343,10 @@ end;
 procedure CurStepChanged(CurStep: TSetupStep);
 var Code: Integer;
 begin
+#ifdef CurrentBrand
+  if CurStep = ssInstall then
+    RegQueryStringValue(HKCU64, UninstallKey, 'Inno Setup: Icon Group', PreviousGroup);
+#endif
   if CurStep = ssPostInstall then
     CacheSetupForRecovery;
   if (CurStep = ssPostInstall) and WizardIsTaskSelected('import101') then
@@ -241,6 +356,9 @@ begin
       GetNotifyArgument, ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0);
     if ImportFailed then Log('Workdesk 1.0.1 import failed; the original data is retained.');
   end;
+#ifdef CurrentBrand
+  if CurStep = ssDone then RetireOldShortcuts;
+#endif
 end;
 
 function GetCustomSetupExitCode: Integer;
@@ -251,5 +369,5 @@ end;
 function InitializeUninstall: Boolean;
 begin
   Result := AppStopped(ExpandConstant('{app}'));
-  if not Result then SuppressibleMsgBox('请先通过开始菜单停止 Workdesk 1.2，再卸载。', mbError, MB_OK, IDOK);
+  if not Result then SuppressibleMsgBox('请先通过开始菜单停止 {#VisibleName}，再卸载。', mbError, MB_OK, IDOK);
 end;

@@ -271,7 +271,7 @@ def import_library(profile, source_user, run_migration=migrate):
             target.rename(quarantine)
         intent.unlink()
     if target.exists() and any(target.iterdir()):
-        raise ValueError('该 v1.2 安装已使用。请另选一个空安装目录导入，原有资料保留。')
+        raise ValueError('当前安装版已使用。请另选一个空安装目录导入，原有资料保留。')
     source = legacy_library(profile, source_user)
     identity = str(uuid.uuid4())
     recovery = recovery_root / identity
@@ -304,7 +304,7 @@ def summary(value):
     counts = value['counts']
     return (f"已导入 {counts['projects']} 个项目和 {counts['tasks']} 个任务。\n\n"
             f"新版资料库：{value['data_root']}\n已核对的旧版备份：{value['backup']}\n\n"
-            f"需要回到旧版时，关闭 v1.2 后启动原 v1.0.1。原资料库：{value['source']}\n"
+            f"需要回到旧版时，关闭 Workdesk 后启动原 v1.0.1。原资料库：{value['source']}\n"
             "两版各自保存后续修改。账号及 API Key 在新版连接设置中配置。")
 
 

@@ -12,6 +12,7 @@ $refs = @('System.dll','System.Core.dll','System.Xaml.dll','System.Web.Extension
           'WPF\PresentationCore.dll','WPF\PresentationFramework.dll','WPF\WindowsBase.dll',
           'WPF\UIAutomationProvider.dll','WPF\UIAutomationTypes.dll')
 $compilerArgs = @('/nologo','/target:winexe','/platform:x64','/optimize+','/codepage:65001')
+$compilerArgs += '/win32icon:' + (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../../../workdesk-ui/desktop/workdesk.ico')).Path
 foreach ($ref in $refs) { $compilerArgs += '/reference:' + (Join-Path $framework $ref) }
 $compilerArgs += '/resource:' + $catalogPath + ',catalog.json'
 $compilerArgs += '/resource:' + (Join-Path $PSScriptRoot 'Selector.xaml') + ',selector.xaml'

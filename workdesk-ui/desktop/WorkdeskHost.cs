@@ -71,7 +71,11 @@ internal sealed partial class WorkdeskHost : Form {
         try {SetProcessDpiAwarenessContext(new IntPtr(-4));} catch (EntryPointNotFoundException) {}
         Application.EnableVisualStyles();
         Application.SetCompatibleTextRenderingDefault(false);
-        Application.Run(new WorkdeskHost(uri,root,report,probe,title));
+        using (var windowIcon = new Icon(typeof(WorkdeskHost), "workdesk.ico"))
+        using (var host = new WorkdeskHost(uri,root,report,probe,title)) {
+            host.Icon = windowIcon;
+            Application.Run(host);
+        }
     }
 
     WorkdeskHost(Uri url, string root, string report, string probe, string title) {

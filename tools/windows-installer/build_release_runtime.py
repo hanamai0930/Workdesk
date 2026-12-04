@@ -64,6 +64,18 @@ def copy_file(source, target):
     shutil.copy2(source, target)
 
 
+def copy_handbook(source, target):
+    docs = source / 'docs'
+    pages = ['USER_GUIDE.md', 'Workdesk使用指南.html']
+    pages.extend(f'handbook/{volume}.{suffix}' for volume in ('about', 'use', 'inside')
+                 for suffix in ('md', 'html'))
+    policy = PublicFiles(json.loads((source / 'tools/github-public-files.json').read_text(encoding='utf-8')))
+    images = sorted(Path(name).relative_to('docs') for name in policy.files
+                    if name.startswith('docs/assets/handbook/') and name.endswith('.png'))
+    for name in [*pages, *images]:
+        copy_file(docs / name, target / name)
+
+
 def write_json(path, value):
     path.write_text(json.dumps(value, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
 
@@ -73,6 +85,8 @@ def main():
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--runtime-source', type=Path, required=True)
     parser.add_argument('--core', type=Path, required=True)
+    parser.add_argument('--ui-dist', type=Path, default=BASE / 'workdesk-ui/dist',
+                        help='Production UI build to include, including its Vite manifest.')
     parser.add_argument('--version', default='1.2.1')
     parser.add_argument('--file-version', default='1.2.1.0')
     parser.add_argument('--document-site', type=Path)
@@ -81,6 +95,11 @@ def main():
     if bool(args.document_site) != bool(args.tex):
         parser.error('--document-site and --tex must be supplied together')
     target = args.output.resolve()
+    if target.exists() and any(target.iterdir()):
+        parser.error('Use an empty program directory. Old files must not enter a new release.')
+    ui_dist = args.ui_dist.resolve()
+    if not (ui_dist / 'index.html').is_file() or not (ui_dist / '.vite/manifest.json').is_file():
+        parser.error('--ui-dist must contain the production index and Vite manifest')
     target.mkdir(parents=True, exist_ok=True)
     source = args.runtime_source.resolve()
     for name in ('python', 'python-site', 'poppler', 'deepseek-tokenizer'):
@@ -95,10 +114,12 @@ def main():
     updater.write_text((BASE / 'tools/windows-installer/Update-Workdesk.ps1').read_text(encoding='utf-8-sig'), encoding='utf-8-sig')
     pathfile = target / 'runtime/python/Lib/site-packages/workdesk-shared.pth'
     pathfile.write_text('../../../python-site\n', encoding='ascii')
+    copy_handbook(BASE, target / '指南')
     copy_file(BASE / 'docs/CANDIDATE_USAGE.md', target / 'docs/CANDIDATE_USAGE.md')
     copy_file(BASE / 'docs/PERSONAL_WORKSPACE.md', target / 'docs/PERSONAL_WORKSPACE.md')
-    for name in ('src/researchos', 'contracts', 'workdesk-ui/static', 'workdesk-ui/dist', 'workdesk-ui/archive_sources'):
+    for name in ('src/researchos', 'contracts', 'workdesk-ui/static', 'workdesk-ui/archive_sources'):
         tree(BASE / name, target / name)
+    tree(ui_dist, target / 'workdesk-ui/dist')
     for script in (BASE / 'workdesk-ui').glob('*.py'):
         copy_file(script, target / 'workdesk-ui' / script.name)
     for name in ('dev_instance.py', 'release_instance.py', 'release_upgrade.py'):
@@ -131,7 +152,7 @@ def main():
         source_text = (BASE / 'tools/windows-installer/WorkdeskReleaseLauncher.cs').read_text(encoding='utf-8-sig')
         launcher.write_text(source_text.replace('1.2.1.0', args.file_version), encoding='utf-8-sig')
         subprocess.run([compiler, '/nologo', '/target:winexe', '/platform:x64', '/optimize+', '/reference:System.Windows.Forms.dll',
-                    '/out:' + str(target / 'Workdesk.exe'), launcher], check=True)
+                    '/win32icon:' + str(BASE / 'workdesk-ui/desktop/workdesk.ico'), '/out:' + str(target / 'Workdesk.exe'), launcher], check=True)
     print(manifest['implementation_revision'])
 
 

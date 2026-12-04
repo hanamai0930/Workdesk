@@ -22,8 +22,9 @@ def package_directory(module):
     return Path(root) / 'node_modules' / '/'.join(names[:2] if names[0].startswith('@') else names[:1])
 
 
-def collect_frontend(frontend, target, upstream_notices):
-    modules = json.loads((frontend / 'rollup-modules.json').read_text(encoding='utf-8'))
+def collect_frontend(frontend, target, upstream_notices, modules=None):
+    if modules is None:
+        modules = json.loads((frontend / 'rollup-modules.json').read_text(encoding='utf-8'))
     packages = {directory for module in modules if (directory := package_directory(module))}
     packages.add((frontend / 'node_modules/tailwindcss').resolve(strict=True))
     target.mkdir(parents=True, exist_ok=True)

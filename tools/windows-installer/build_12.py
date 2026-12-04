@@ -24,9 +24,16 @@ def digest(path):
         return file_digest(stream, "sha256").hexdigest()
 
 
-def notices(previous, frontend_lock, modcache, go, destination):
+def notices(previous, frontend_lock, modcache, go, destination, inventory_file=None, ui_dist=None):
     lock = REPO / "workdesk-ui/pnpm-lock.yaml"
-    if digest(frontend_lock) != digest(lock):
+    if inventory_file:
+        from collect_materials import collect_frontend
+        inventory = json.loads(inventory_file.read_text("utf-8"))
+        files = {f.relative_to(ui_dist).as_posix(): digest(f) for f in ui_dist.rglob("*") if f.is_file()}
+        if inventory["lock"] != digest(lock) or inventory["files"] != files:
+            raise ValueError("Frontend notice inventory does not match the shipped UI or lockfile.")
+        collect_frontend(lock.parent, destination / "前端许可", previous / "前端许可", inventory["modules"])
+    elif digest(frontend_lock) != digest(lock):
         # Stage 7 imports the same JSZip release previously shipped through PptxGenJS.
         # Keep the graph and every other direct selection pinned to the audited input.
         import yaml
@@ -37,8 +44,9 @@ def notices(previous, frontend_lock, modcache, go, destination):
         if (direct.pop("jszip", None) != {"specifier": "3.10.2", "version": "3.10.2"}
                 or current != old or not notice.is_dir() or not any(notice.iterdir())):
             raise ValueError("Refresh frontend license inventory for the new lock.")
-    for name in ("前端许可", "Poppler"):
-        shutil.copytree(previous / name, destination / name)
+    if not inventory_file:
+        shutil.copytree(previous / "前端许可", destination / "前端许可")
+    shutil.copytree(previous / "Poppler", destination / "Poppler")
     basics = destination / "基础组件许可"
     basics.mkdir()
     for name in ("Python-3.12.7-LICENSE.txt", "Inno-Setup-7.1.1-LICENSE.txt",
@@ -99,7 +107,8 @@ def build(args):
         tools_dir.mkdir()
         licenses = args.license_inputs or args.previous_inputs / "stage/第三方许可与源码"
         frontend_lock = args.frontend_lock or args.previous_inputs / "ui/pnpm-lock.yaml"
-        notices(licenses.resolve(), frontend_lock.resolve(), args.go_cache.resolve(), args.go_home.resolve(), license_dir)
+        notices(licenses.resolve(), frontend_lock.resolve(), args.go_cache.resolve(), args.go_home.resolve(), license_dir,
+                args.frontend_inventory, program / "workdesk-ui/dist")
         shutil.copy2(selector, tools_dir / selector.name)
         defs = {"DisplayVersion": args.version, "FileVersion": args.file_version, "ProgramRoot": program, "ToolsRoot": tools_dir, "NoticesRoot": license_dir,
                 "OutputRoot": temp, "DependencyRoot": deps}
@@ -123,6 +132,7 @@ if __name__ == "__main__":
     parser.add_argument("--previous-inputs", type=Path)
     parser.add_argument("--license-inputs", type=Path)
     parser.add_argument("--frontend-lock", type=Path)
+    parser.add_argument("--frontend-inventory", type=Path, help="Verified output of build-release-ui.mjs")
     parser.add_argument("--version", default=VERSION)
     parser.add_argument("--file-version", default="1.2.1.0")
     args = parser.parse_args()
