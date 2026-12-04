@@ -2,6 +2,10 @@
 
 本组素材用于 Workdesk 仓库首页与 GitHub Social Preview，采用浅色背景、蓝紫强调色和现有 Workdesk 图标。
 
+## 应用图标与字标
+
+Workdesk 的应用图标定为深色圆角方块中的白色 W。桌面、任务栏和安装程序使用方形图标，Windows 封装时从同一份母版生成多尺寸图标。指南封面、项目主页等横向位置在图标右侧配上 Workdesk 字标。[图标母版](../../workdesk-ui/static/icon.svg) · [横向组合示例](social-preview.png)
+
 ## 图片来源
 
 | 文件 | 尺寸 | 来源 |
