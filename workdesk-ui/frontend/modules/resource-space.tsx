@@ -449,6 +449,7 @@ function ResourceCatalog({ routeKey, onNewPresentation }: { routeKey?: string; o
       <header><Library size={20} aria-hidden="true"/><span>资料空间</span></header>
       <nav aria-label="资料分类">
         {destinations.map(({ route, label, Icon }) => <a key={route} href={href(route)} aria-current={!showingItem && route === view && !collectionId ? 'page' : undefined}><Icon aria-hidden="true"/>{label}</a>)}
+        <a href="#projects"><FolderOpen aria-hidden="true"/>项目与工作区</a>
       </nav>
       <section className="wd-resource-collections" aria-label="我的知识库">
         <header><h2>我的知识库</h2><Button type="button" variant="ghost" size="icon-sm" aria-label="新建知识库" onClick={() => begin('collection')}><Plus/></Button></header>
