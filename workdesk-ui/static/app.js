@@ -106,8 +106,11 @@ async function route(){
     // A registered development instance can inspect local projects/settings
     // without importing a daily login. Dispatch still validates real credentials.
     const developmentLocal=document.documentElement.dataset.workdeskChannel==='development'&&!!connectionStatus;
+    // The installed project list exposes local document tools without a model account.
+    const releaseProjects=document.documentElement.dataset.workdeskChannel==='release'&&
+      requested==='projects'&&connectionStatus?.ready===false;
     const partnerAccess=/^settings\/accounts(?:\/|$)|^work\/partners(?:\/|$)/.test(requested);
-    if(connectionRequired&&!localResources&&!developmentLocal&&!partnerAccess&&!isConnect(requested)){
+    if(connectionRequired&&!localResources&&!developmentLocal&&!releaseProjects&&!partnerAccess&&!isConnect(requested)){
       document.body.dataset.connectionRequired='true';
       connectionReturn=requested;
       current='connect';

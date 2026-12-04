@@ -2,16 +2,16 @@
 
 ## v2.0 Windows x64 候选包
 
-2.0.0-rc.1 的安装器、启动器使用 Windows 文件版本 `2.0.0.0`。后续内容有变化的 RC 或正式版须提高四段式文件版本，更新工具用它判断升级顺序，同版修复只接受同一份安装程序。已有的安装登记和资料路径沿用 1.2 安装系列。用户操作见[候选版安装与试用](../../docs/CANDIDATE_USAGE.md)。
+2.0.0-rc.2 的安装器、启动器使用 Windows 文件版本 `2.0.0.1`。后续内容有变化的 RC 或正式版须提高四段式文件版本，更新工具用它判断升级顺序，同版修复只接受同一份安装程序。已有的安装登记和资料路径沿用 1.2 安装系列。用户操作见[候选版安装与试用](../../docs/CANDIDATE_USAGE.md)。
 
 在独立的发行工作目录下准备已核验的运行组件、Go 二进制、生产前端（含 Vite 清单）、八个伙伴包及其目录。用当前源码构建桌面宿主，生成的多尺寸图标同时用于安装器、启动器、桌面宿主和伙伴选择器。以环境中实际的路径替换下列 PowerShell 变量。
 
 ```powershell
 ./tools/build_desktop.ps1
 node workdesk-ui/tools/build-release-ui.mjs "$rc/ui-build"
-python tools/windows-installer/build_release_runtime.py --output "$rc/program" --runtime-source $runtime --core $core --ui-dist "$rc/ui-build/dist" --document-site $documentSite --tex $tex --version 2.0.0-rc.1 --file-version 2.0.0.0
+python tools/windows-installer/build_release_runtime.py --output "$rc/program" --runtime-source $runtime --core $core --ui-dist "$rc/ui-build/dist" --document-site $documentSite --tex $tex --version 2.0.0-rc.2 --file-version 2.0.0.1
 ./tools/windows-installer/partner-preview/build.ps1 -Catalog "$rc/partners/catalog.json" -OutputDirectory "$rc/selector"
-python tools/windows-installer/build_12.py --root $rc --dependency-root $installerTools --previous-inputs $licensedInputs --frontend-inventory "$rc/ui-build/inventory.json" --go-cache $goModCache --go-home $goRoot --version 2.0.0-rc.1 --file-version 2.0.0.0
+python tools/windows-installer/build_12.py --root $rc --dependency-root $installerTools --previous-inputs $licensedInputs --frontend-inventory "$rc/ui-build/inventory.json" --go-cache $goModCache --go-home $goRoot --version 2.0.0-rc.2 --file-version 2.0.0.1
 ```
 
 候选包含离线指南的四个 HTML 入口、对应 Markdown 和插图。安装试验在独立的测试资料目录验证全新安装、停止后原位升级、失败恢复及卸载后资料保留。使用最终 EXE 及其 SHA-256 归档验收结果。
