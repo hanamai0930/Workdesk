@@ -34,17 +34,17 @@ button,summary { cursor:pointer; }
 .tabs a[aria-current=page] { background:#e4ecd9; color:var(--forest); font-weight:650; }
 .tabs a:hover,.actions a:hover,.actions button:hover { color:var(--forest); background:#eaf0e5; }
 
-.cover { background:#153f34; color:#f3f5e7; }
-.cover-grid { display:grid; grid-template-columns:minmax(0,.84fr) minmax(0,1.16fr); gap:clamp(26px,4vw,72px); align-items:center; padding-block:clamp(36px,5.6vw,84px); }
+.cover { background:#f7fafc; border-bottom:1px solid var(--line); }
+.cover-banner { max-width:1060px; }
+.cover-banner p { margin:0; }
+.cover-banner .cover-plate { display:block; width:100%; border:0; padding:0; background:none; }
+.cover-banner .cover-art { display:block; width:100%; height:auto; }
+.cover-summary { display:flex; justify-content:space-between; align-items:center; gap:30px; padding:22px 0 26px; border-top:1px solid #d9e1e7; }
 .cover h1,.volume h1,.portal h2,.chapter h2 { font-family:var(--display); font-weight:600; }
-.cover h1 { margin:0 0 20px; font-size:clamp(40px,4.5vw,70px); line-height:1.18; letter-spacing:-.045em; text-wrap:balance; }
-.cover .lead { max-width:38em; color:#dfe9dd; font-size:clamp(15px,1.2vw,18px); }
-.cover .lead a { color:#d9edb7; }
-.cover .lead p { margin:0 0 12px; }
-.cover .lead p:empty { display:none; }
-.cover .lead code { background:#275245; color:inherit; }
-.cover-art { display:block; width:100%; height:auto; border-radius:4px; box-shadow:0 16px 42px #081e1745; }
-.start { display:inline-block; margin-top:13px; padding:9px 17px; background:#e6edc2; color:var(--forest); font-weight:650; text-decoration:none; border-radius:4px; }
+.cover h1 { margin:0 0 7px; font-size:clamp(25px,2.4vw,36px); line-height:1.28; }
+.cover .lead { max-width:62em; color:#415362; font-size:15px; }
+.cover .lead p { margin:3px 0; }
+.start { flex:none; display:inline-block; padding:9px 17px; background:var(--forest); color:#fff; font-weight:650; text-decoration:none; border-radius:4px; }
 .portals { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); margin:clamp(20px,3.5vw,54px) 0; border-block:1px solid #aebfaa; }
 .portal { position:relative; padding:22px clamp(16px,2.1vw,32px); color:inherit; text-decoration:none; }
 .portal+.portal { border-left:1px solid var(--line); }
@@ -121,7 +121,6 @@ pre code { padding:0; background:none; color:inherit; }
   .reader { display:block; margin-top:18px; }
   .sidebar { position:static; max-height:none; margin-bottom:16px; padding:3px 12px; border:1px solid var(--line); border-radius:4px; }
   .index-body { max-height:55vh; overflow:auto; }
-  .cover-grid { gap:22px; }
 }
 @media (max-width:600px) {
   html { scroll-padding-top:104px; }
@@ -131,9 +130,8 @@ pre code { padding:0; background:none; color:inherit; }
   .brand img { width:24px; height:24px; }
   .tabs { width:100%; gap:1px; justify-content:space-between; }
   .tabs a { padding:5px 4px; font-size:13px; }
-  .cover-grid { grid-template-columns:minmax(0,1fr); gap:20px; padding:28px 4px; }
-  .cover h1 { font-size:36px; margin-bottom:12px; }
-  .cover-art { max-height:44vh; object-fit:contain; }
+  .cover-banner { width:100%; }
+  .cover-summary { flex-direction:column; align-items:start; gap:12px; padding:15px 0 18px; }
   .portals { grid-template-columns:1fr; }
   .portal { padding:13px 36px 13px 9px; }
   .portal h2 { display:inline; margin-left:10px; font-size:20px; }
@@ -148,9 +146,9 @@ pre code { padding:0; background:none; color:inherit; }
   .mast,.skip,.sidebar,.turn,.actions,.back-index,.start,#viewer { display:none!important; }
   .inner,.reader,.reading,.cover-guide { width:100%; max-width:none; display:block; margin:0; padding:0; border:0; }
   .cover { background:white; color:var(--forest); }
-  .cover-grid { padding:0; }
-  .cover .lead,.cover .lead a { color:var(--ink); }
-  .cover-art { max-height:48mm; object-fit:contain; box-shadow:none; margin-top:4mm; }
+  .cover-summary { display:block; padding:3mm 0; }
+  .cover .lead { color:var(--ink); }
+  .cover-banner .cover-art { max-height:64mm; object-fit:contain; }
   .volume { padding-bottom:5mm; }
   .chapter h2,.chapter h3,.chapter h4 { break-after:avoid; }
   .figure,tr { break-inside:avoid; }
@@ -159,37 +157,37 @@ pre code { padding:0; background:none; color:inherit; }
   .zoom img { max-height:170mm; object-fit:contain; }
 }
 </style></head>
-<body><a class="skip" href="#main">跳至正文</a><header class="mast"><div class="inner bar"><a class="brand" href="../Workdesk%E4%BD%BF%E7%94%A8%E6%8C%87%E5%8D%97.html"><img width="29" height="29" alt="" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCI+PHJlY3Qgd2lkdGg9IjQ4IiBoZWlnaHQ9IjQ4IiByeD0iMTMiIGZpbGw9IiMyNDI3MjYiLz48cGF0aCBkPSJtMTAgMTUgNiAyMGg0bDQtMTMgNCAxM2g0bDYtMjBoLTVsLTMgMTMtNC0xM2gtNGwtNCAxMy0zLTEzeiIgZmlsbD0iI2Y1ZjVlZiIvPjwvc3ZnPgo="> Workdesk</a><nav aria-label="读本切换" class="tabs"><a href="../Workdesk%E4%BD%BF%E7%94%A8%E6%8C%87%E5%8D%97.html">封面</a><a aria-current="page" href="about.html">认识 Workdesk</a><a href="use.html">使用 Workdesk</a><a href="inside.html">架构与原理</a><a class="jump-index" href="#contents">本层目录</a></nav></div></header><main id="main" class="inner reader"><aside id="contents" class="sidebar"><details open id="index"><summary>本层目录与检索</summary><div class="index-body"><label for="find">检索本层</label><input id="find" type="search" placeholder="章节、功能或源码名"><p id="matches" class="muted" role="status"></p><nav aria-label="本层章节"><div class="toc-entry"><a class="chapter-link" href="#four-ways">一张预算表，四种工作方式</a></div><div class="toc-entry"><a class="chapter-link" href="#roles">人、Workdesk 与模型伙伴怎样分工</a></div><div class="toc-entry"><a class="chapter-link" href="#records">工作留下了什么，明天从哪里找回</a></div><div class="toc-entry"><a class="chapter-link" href="#applications">Workdesk 能用在哪些工作中</a><ul><li><a href="#applications-1">科研、阅读与写作</a></li><li><a href="#applications-2">软件开发与计算复现</a></li><li><a href="#applications-3">办公文档、数据表和演示</a></li><li><a href="#applications-4">电脑操作与长期工作</a></li></ul></div><div class="toc-entry"><a class="chapter-link" href="#privacy">哪些资料留在本机，哪些会交给外部服务</a></div><div class="toc-entry"><a class="chapter-link" href="#acceptance">怎样判断一件工作真的完成了</a></div></nav></div></details></aside><div class="reading"><header class="volume" id="about"><p class="ordinal">第一层</p><h1>认识 Workdesk</h1><div class="lead"><p>一项工作的起点可以是一句提问、一份旧材料，也可以是一个已有项目。本卷解释 Workdesk 能替你组织什么、由谁执行，以及怎样认出可以信任的成果。</p></div><nav class="actions" aria-label="阅读工具"><a href="about.md">Markdown 源文</a><button type="button" class="print">打印本层</button></nav></header><article class="chapter" id="four-ways"><h2>一张预算表，四种工作方式</h2><p>周三，你收到一张设备预算表。表里有两件单价 100 元的配件，合计 200 元。现在数量要改成三件，下周还要有人复核。这里其实有四种不同的需要：看懂原表、商量怎么改、做出新文件、确认拿到的版本正确。Workdesk 把这几件事放在一个 Windows 工作台里。每次可以从最贴近当下需要的地方开始。</p>
-<div class="table-scroll" tabindex="0"><table><thead><tr><th>此刻你想做什么</th><th>从哪里开始</th><th>当场可以检查什么</th></tr></thead><tbody><tr><td>读懂材料，比较两种写法，针对附件提问</td><td>普通 Chat；本地 API 聊天和供应商官网聊天分别选择连接</td><td>当前用的是哪个服务，附件是否已加入，回答保存在什么地方</td></tr><tr><td>和一位或几位伙伴商量，引用以前的工作，形成下一步安排</td><td>讨论室</td><td>谁收到了点名，引用指向哪份记录，讨论里有没有产生关联任务</td></tr><tr><td>让一个工作端在项目目录处理文件、编写程序或运行工具</td><td>独立 Work</td><td>项目位置、工作端、型号、权限，以及本回合产生的文件</td></tr><tr><td>把一个较长目标分成多轮，指定不同角色执行、检查和续作</td><td>合作 Work</td><td>确认页上的方式、各角色与轮次，以及运行后每一步的回执</td></tr></tbody></table></div>
+<body><a class="skip" href="#main">跳至正文</a><header class="mast"><div class="inner bar"><a class="brand" href="../Workdesk%E4%BD%BF%E7%94%A8%E6%8C%87%E5%8D%97.html"><img width="29" height="29" alt="" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCI+PHJlY3Qgd2lkdGg9IjQ4IiBoZWlnaHQ9IjQ4IiByeD0iMTMiIGZpbGw9IiMyNDI3MjYiLz48cGF0aCBkPSJtMTAgMTUgNiAyMGg0bDQtMTMgNCAxM2g0bDYtMjBoLTVsLTMgMTMtNC0xM2gtNGwtNCAxMy0zLTEzeiIgZmlsbD0iI2Y1ZjVlZiIvPjwvc3ZnPgo="> Workdesk</a><nav aria-label="读本切换" class="tabs"><a href="../Workdesk%E4%BD%BF%E7%94%A8%E6%8C%87%E5%8D%97.html">封面</a><a aria-current="page" href="about.html">认识 Workdesk</a><a href="use.html">使用 Workdesk</a><a href="inside.html">架构与原理</a><a class="jump-index" href="#contents">本层目录</a></nav></div></header><main id="main" class="inner reader"><aside id="contents" class="sidebar"><details open id="index"><summary>本层目录与检索</summary><div class="index-body"><label for="find">检索本层</label><input id="find" type="search" placeholder="章节、功能或源码名"><p id="matches" class="muted" role="status"></p><nav aria-label="本层章节"><div class="toc-entry"><a class="chapter-link" href="#four-ways">一、一张预算表，四种工作方式</a></div><div class="toc-entry"><a class="chapter-link" href="#roles">二、人、Workdesk 与模型伙伴怎样分工</a></div><div class="toc-entry"><a class="chapter-link" href="#records">三、工作留下了什么，明天从哪里找回</a></div><div class="toc-entry"><a class="chapter-link" href="#applications">四、Workdesk 能用在哪些工作中</a><ul><li><a href="#applications-1">1. 科研、阅读与写作</a></li><li><a href="#applications-2">2. 软件开发与计算复现</a></li><li><a href="#applications-3">3. 办公文档、数据表和演示</a></li><li><a href="#applications-4">4. 电脑操作与长期工作</a></li></ul></div><div class="toc-entry"><a class="chapter-link" href="#privacy">五、哪些资料留在本机，哪些会交给外部服务</a></div><div class="toc-entry"><a class="chapter-link" href="#acceptance">六、怎样判断一件工作真的完成了</a></div></nav></div></details></aside><div class="reading"><header class="volume" id="about"><p class="ordinal">第一层</p><h1>认识 Workdesk</h1><div class="lead"><p>一项工作的起点可以是一句提问、一份旧材料，也可以是一个已有项目。本卷解释 Workdesk 能替你组织什么、由谁执行，以及怎样认出可以信任的成果。</p></div><nav class="actions" aria-label="阅读工具"><a href="about.md">Markdown 源文</a><button type="button" class="print">打印本层</button></nav></header><article class="chapter" id="four-ways"><h2>一、一张预算表，四种工作方式</h2><p>周三，你收到一张设备预算表。表里有两件单价 100 元的配件，合计 200 元。现在数量要改成三件，下周还要有人复核。这里其实有四种不同的需要：看懂原表、商量怎么改、做出新文件、确认拿到的版本正确。Workdesk 把这几件事放在一个 Windows 工作台里。每次可以从最贴近当下需要的地方开始。</p>
+<div class="table-scroll" tabindex="0"><table><thead><tr><th>此刻你想做什么</th><th>从哪里开始</th><th>当场可以检查什么</th></tr></thead><tbody><tr><td>读懂材料，比较两种写法，针对附件提问</td><td>打开 Chat，选择 API 连接或供应商的官方网页</td><td>当前用的是哪个服务，附件是否已加入，回答保存在什么地方</td></tr><tr><td>和一位或几位伙伴商量，引用以前的工作，形成下一步安排</td><td>讨论室</td><td>谁收到了点名，引用指向哪份记录，讨论里有没有产生关联任务</td></tr><tr><td>让一个工作端在项目目录处理文件、编写程序或运行工具</td><td>独立 Work</td><td>项目位置、工作端、型号、权限，以及本回合产生的文件</td></tr><tr><td>把一个较长目标分成多轮，指定不同角色执行、检查和续作</td><td>合作 Work</td><td>确认页上的方式、各角色与轮次，以及运行后每一步的回执</td></tr></tbody></table></div>
 <p>假如只是想知道合计公式的含义，可以在 Chat 里问完就结束。要得到改好的预算表，可以直接从独立 Work 开始。要先决定「谁能改原件」「第二个人该验哪些单元格」，讨论室能把这些问题和不同伙伴的回答留在一起。工作量增加时，再把明确的安排转到合作 Work。这四个入口可以独立使用，读者无须为了改一个单元格先走四遍。</p>
 <p>下周复核时，最有用的通常是三样东西：当时提出的要求、当时交付的那一版表格、你检查过的结果。Workdesk 中的对话、执行记录和成果版本分别回答这三个问题。让伙伴解释它做了什么很有用，最终仍然可以打开工作簿，核对数量是 3、单价仍是 100、公式计算为 300。</p>
-<p>延伸阅读　<a href="use.html#workbook">亲手修改一份预算表</a> · <a href="inside.html#documents">追踪交付文件的来路</a></p><nav class="turn" aria-label="前后章节"><a href="#roles"><span>下一章 →</span>人、Workdesk 与模型伙伴怎样分工</a></nav></article><article class="chapter" id="roles"><h2>人、Workdesk 与模型伙伴怎样分工</h2><p><strong>人决定目标和验收条件。</strong> 你知道哪份模板必须保留、哪项数据属于原始输入、哪些变化需要征求同意。给伙伴一句「把预算改好」，它还需要猜表格、范围和判断标准。给出「把配件数量改成三件，单价照旧，保留合计公式，交付可编辑的工作簿」，下一步就能用文件本身核查。</p>
+<p>延伸阅读　<a href="use.html#workbook">亲手修改一份预算表</a> · <a href="inside.html#documents">追踪交付文件的来路</a></p><nav class="turn" aria-label="前后章节"><a href="#roles"><span>下一章 →</span>二、人、Workdesk 与模型伙伴怎样分工</a></nav></article><article class="chapter" id="roles"><h2>二、人、Workdesk 与模型伙伴怎样分工</h2><p><strong>人决定目标和验收条件。</strong> 你知道哪份模板必须保留、哪项数据属于原始输入、哪些变化需要征求同意。给伙伴一句「把预算改好」，它还需要猜表格、范围和判断标准。给出「把配件数量改成三件，单价照旧，保留合计公式，交付可编辑的工作簿」，下一步就能用文件本身核查。</p>
 <p><strong>Workdesk 组织本机工作。</strong> 它提供连接选择、项目登记、聊天和任务入口，记录已经确认的参数、运行与文件版本。在操作可能改变资料时，它需要知道你正在处理哪个对象，以及你看到的是哪一版。界面上的同一个名字可能对应不同项目、不同账号或历史工作；准确的关联能让你从通知、审批或成果直接回到相应回合。</p>
 <p><strong>模型伙伴通过所选连接工作。</strong> 在普通 API 聊天中，Workdesk 组织并发送这个聊天所需的消息与附件内容。在独立 Work 中，所选伙伴的官方工作端负责它实际支持的模型、工具、会话和运行过程。合作 Work 在这个基础上安排角色、轮次与交付。改变工作方式、连接或权限，都可能改变伙伴能看到和能操作的内容。</p>
 <p>第一次接入时，容易把以下四件事当成一件。分清它们，遇到灰色选项或订阅拒绝时更容易找到原因。</p>
 <div class="table-scroll" tabindex="0"><table><thead><tr><th>对象</th><th>它回答的问题</th><th>预算表例子</th></tr></thead><tbody><tr><td>伙伴与工作端</td><td>希望谁来做，通过什么官方程序执行？</td><td>选定一位能处理本机项目文件的伙伴</td></tr><tr><td>连接</td><td>用哪个登录账号、订阅或 API 连接？</td><td>同一伙伴可以有不同连接；在确认页核对这一次使用的那条</td></tr><tr><td>型号与思考设置</td><td>本回合实际调用哪个型号，连接支持哪些设置？</td><td>在可用目录中选择；历史回合会保留自己的设置</td></tr><tr><td>权限和工作目录</td><td>可以读写哪里、调用哪些工具，哪些动作需要我决定？</td><td>把工作指向预算表副本所在目录，遇到审批时核对对象和用途</td></tr></tbody></table></div>
 <p>有的读者只需要官网对话，有的需要按用量付费的 API，有的已经订阅某个官方工作端。可以从自己已有的连接开始。供应商目录、订阅资格、用量和余额的来源各异，指南用实际入口说明怎样核对；具体型号和可用权限以你当时选的连接为准。</p>
-<p>本版的工作端目录包含 Codex、DeepSeek Harness、Qwen Code、Claude Code、Grok Build、Gemini CLI、Kimi Code CLI 和适配 GLM 的 ZCode Agent。对读者最重要的一步是打开自己的连接，核对安装版本、当前账号、可选型号以及本次允许的操作。目录中有该工作端，并不代表本机已经安装或登录。</p>
-<p>延伸阅读　<a href="use.html#connections">配置工作连接</a> · <a href="inside.html#native">工作端怎样取得本次任务</a></p><nav class="turn" aria-label="前后章节"><a href="#four-ways"><span>← 上一章</span>一张预算表，四种工作方式</a><a href="#records"><span>下一章 →</span>工作留下了什么，明天从哪里找回</a></nav></article><article class="chapter" id="records"><h2>工作留下了什么，明天从哪里找回</h2><p>从用户的角度看，一项工作会留下几个不同的对象。要继续聊天，先找会话；要确认执行进度，找任务与回合；要复核交付物，找成果版本。它们可以相互引用，保存的内容和生命周期各有不同。</p>
+<p>本版的工作端目录包含 Codex、DeepSeek Harness、Qwen Code、Claude Code、Grok Build、Gemini CLI、Kimi Code CLI 和适配 GLM 的 ZCode Agent。打开要用的工作端，先看是否已安装，再看当前连接的是哪个账号、有哪些型号可选。派工时还可以核对这次允许它做哪些操作。</p>
+<p>延伸阅读　<a href="use.html#connections">配置工作连接</a> · <a href="inside.html#native">工作端怎样取得本次任务</a></p><nav class="turn" aria-label="前后章节"><a href="#four-ways"><span>← 上一章</span>一、一张预算表，四种工作方式</a><a href="#records"><span>下一章 →</span>三、工作留下了什么，明天从哪里找回</a></nav></article><article class="chapter" id="records"><h2>三、工作留下了什么，明天从哪里找回</h2><p>第二天打开 Workdesk，想接着问就找原来的会话，想看进度就找任务里的最近回合，想核对交付物就打开当时的成果版本。同一项工作的提问、进度和文件各有去处。</p>
 <div class="table-scroll" tabindex="0"><table><thead><tr><th>对象</th><th>主要内容</th><th>将来怎样用</th></tr></thead><tbody><tr><td>项目与工作目录</td><td>项目记录、所属工作以及文件在本机的位置</td><td>在同一范围继续工作；登记目录前先辨认它是原件、练习副本还是仓库工作副本</td></tr><tr><td>聊天与讨论室</td><td>消息、伙伴与来源引用；本地草稿随入口保存</td><td>回看当时为什么这么决定，引用旧工作，继续同一话题</td></tr><tr><td>任务与执行尝试</td><td>目标、连接、状态、审批、过程与回执</td><td>分清上一次已经交付、仍在进行、明确失败或结果待核</td></tr><tr><td>成果与版本</td><td>对应运行或项目中的交付项、可读文件和版本依据</td><td>比较两次修改，下载当时那份内容，验收或提出精确的返工要求</td></tr><tr><td>资料与知识库</td><td>长期保留的材料、来源、可检索片段和定位</td><td>在后续任务找到同一来源，返回原页、段落或单元格</td></tr><tr><td>记忆</td><td>经过保存、可供以后工作使用的约定，带范围与来源</td><td>把「汇报金额统一用人民币」之类的长期要求与一次性的修改请求分开管理</td></tr></tbody></table></div>
-<p>一个常见误会出现在文件改过两次以后。文件夹里仍叫“预算.xlsx”，当前内容已经是第三版；复核的却是第二次交付当时的数字。此时从原任务打开对应成果，比在资源管理器里猜哪份文件正确更可靠。反过来，若你想继续修改今天正在使用的文件，就应核对当前项目路径和最新文件。<strong>交付版本与正在编辑的文件可以在某个时刻内容相同，之后的操作面向哪个对象仍然要说清楚。</strong></p>
+<p>同一份“预算.xlsx”改过两次，项目文件夹里可能已经是第三版。如果同事问「第二次交付时总额是多少」，从原任务打开第二次交付的那一版。如果要改今天还在用的预算，则先看项目目录和当前工作簿。</p>
 <p>会话、工作副本和执行权限也各管一件事。另开会话可以分开谈话记录；复制目录可以保留原始文件或试做另一种方案；工作端在操作系统里实际能读写什么，取决于工作目录、权限和运行环境。把练习材料放进新的文件夹，是保留原件的办法。若你需要真正限制网络或程序权限，还要核对具体工作端的运行配置。</p>
-<p>延伸阅读　<a href="use.html#projects">项目与材料版本</a> · <a href="inside.html#materials">项目版本目录的原理</a></p><nav class="turn" aria-label="前后章节"><a href="#roles"><span>← 上一章</span>人、Workdesk 与模型伙伴怎样分工</a><a href="#applications"><span>下一章 →</span>Workdesk 能用在哪些工作中</a></nav></article><article class="chapter" id="applications"><h2>Workdesk 能用在哪些工作中</h2><p>下面几类任务给出了可检查的结果。选一个与你相近的场景，读第二层对应章节就能开始。</p>
-<h3 id="applications-1">科研、阅读与写作</h3>
+<p>延伸阅读　<a href="use.html#projects">项目与材料版本</a> · <a href="inside.html#materials">项目版本目录的原理</a></p><nav class="turn" aria-label="前后章节"><a href="#roles"><span>← 上一章</span>二、人、Workdesk 与模型伙伴怎样分工</a><a href="#applications"><span>下一章 →</span>四、Workdesk 能用在哪些工作中</a></nav></article><article class="chapter" id="applications"><h2>四、Workdesk 能用在哪些工作中</h2><p>下面几类任务给出了可检查的结果。选一个与你相近的场景，读第二层对应章节就能开始。</p>
+<h3 id="applications-1">1. 科研、阅读与写作</h3>
 <p>可以把论文、笔记、实验数据和已有脚本整理进同一个项目，收录长期需要的来源，再根据题名、标识或片段定位材料。让伙伴比较两篇文章的方法时，要求它指出「哪段原文支持这个差异」。打开原文，分清作者实际测量的结果、伙伴作出的推断，以及仍需自己核查的条件。一条 DOI 书目可以帮助找到文献，可引用的正文还取决于已经取得的材料。</p>
 <p>科研写作可以从 Markdown、LaTeX 或可编辑办公文件开始。把输入数据、脚本和目标输出一起交给伙伴，用一个明白的数值或一张图验收，再检查格式。若交付包含 PDF，也应保留需要继续修改的源文件；某些字体、宏包或扫描识别质量取决于本机环境。</p>
-<h3 id="applications-2">软件开发与计算复现</h3>
+<h3 id="applications-2">2. 软件开发与计算复现</h3>
 <p>把项目指向要处理的代码目录，交代现有行为、目标行为和复现步骤。可以从单个工作端做局部修改开始，也可以让合作任务先做后端、再接前端、最后检查功能。伙伴能连续写几轮回复，与程序是否能从真实入口跑通是两个判断。验收时按交付说明启动、输入一个代表例子、核对结果，并记住采用的代码版本。</p>
-<p>团队合作时，最适合单独分给检查者的往往是一个能复现的问题。例如「在没有历史记录的新项目第一次打开成果页，能否找回刚交付的文件」，比「检查一下代码质量」更容易得到持久、可复验的结果。</p>
-<h3 id="applications-3">办公文档、数据表和演示</h3>
+<p>分给检查者的工作可以写得很具体。例如「在新项目中交付一个文件，第一次打开成果页能否找到它？」让检查者记下操作和所见结果，下一位接手的人也能照着重做。</p>
+<h3 id="applications-3">3. 办公文档、数据表和演示</h3>
 <p>Workdesk 的工作链可以涉及 Word 段落、Excel 表格与公式、PowerPoint 页内对象、PDF 页面，也可以产出 Markdown、HTML 或图片。处理方式取决于目标文件和本机组件。<strong>阅读预览、改动可编辑源文件、导出一份新文件</strong>是三个动作。你想保留可编辑图表，就需要在交付条件里写明，并在实际文件中检查图表是否仍可编辑。</p>
 <p>以预算表为例，截图能证明当时显示 300 元；重新打开工作簿、看到合计公式并改变数量让它重算，才回答「这是一份可以继续用的预算表吗」。同理，演示文稿里的整页图片可以用于展示，要继续调整文字和图表时则需要核对相应的页内对象。</p>
-<h3 id="applications-4">电脑操作与长期工作</h3>
+<h3 id="applications-4">4. 电脑操作与长期工作</h3>
 <p>部分任务需要在实际应用或选定的窗口中查看、选择或操作资料。先指定对象和预期影响，确认当前窗口、文件或选区正确，再决定是否允许操作。有些动作能在本机组件内直接完成，有些依赖所选工作端、工具和设备。把能力开关打开后，仍可在实际任务中检查本次是否取得所需授权和执行回执。</p>
-<p>重复性工作可用计划、预约、持续目标或项目统筹组织。适合持续推进的是有明确目标、依赖与完成条件的工作。遇到「原请求是否已经执行」这类结果不明的情形，先从原记录核对，避免产生两个相同的任务。维护中心则服务于 Workdesk 本身的问题、官方工作端更新和功能升级；这类工作同样需要保留来源、验证候选，再决定是否采用。</p><nav class="turn" aria-label="前后章节"><a href="#records"><span>← 上一章</span>工作留下了什么，明天从哪里找回</a><a href="#privacy"><span>下一章 →</span>哪些资料留在本机，哪些会交给外部服务</a></nav></article><article class="chapter" id="privacy"><h2>哪些资料留在本机，哪些会交给外部服务</h2><p>本机工作台让你拥有自己的项目文件、资料记录和连接选择。一个活动是否需要联网，取决于你正在做什么。下表可用于在开工前判断本次操作的资料范围。</p>
+<p>有固定时间的工作可以预约，分几步完成的目标可以安排后续回合，多项工作有先后依赖时可以用项目统筹。如果点过执行却没看到结果，先回原任务看记录，以免重复派工。遇到 Workdesk 本身的问题，可以去维护中心报修。修复准备好后，先看改动，再决定是否安装。</p><nav class="turn" aria-label="前后章节"><a href="#records"><span>← 上一章</span>三、工作留下了什么，明天从哪里找回</a><a href="#privacy"><span>下一章 →</span>五、哪些资料留在本机，哪些会交给外部服务</a></nav></article><article class="chapter" id="privacy"><h2>五、哪些资料留在本机，哪些会交给外部服务</h2><p>本机工作台让你拥有自己的项目文件、资料记录和连接选择。一个活动是否需要联网，取决于你正在做什么。下表可用于在开工前判断本次操作的资料范围。</p>
 <div class="table-scroll" tabindex="0"><table><thead><tr><th>操作</th><th>相关资料</th><th>决定前看哪里</th></tr></thead><tbody><tr><td>浏览已保存的本地记录、预览已保存的文件</td><td>本机资料库、文件或快照</td><td>找对项目、来源与版本；远程链接需要另行联网</td></tr><tr><td>在 API Chat 发送问题</td><td>为这次对话准备的消息、选中的附件、上下文及已启用的功能</td><td>服务、型号、附件名单、记忆或搜索选择和计费路线</td></tr><tr><td>打开官网聊天</td><td>供应商网页及其登录状态；你在该网页提交的内容</td><td>确认官网域名和当前账号；可回读的历史由相应网页和本机记录分别提供</td></tr><tr><td>让官方工作端执行</td><td>指令、所需上下文、授权后可能读取的项目材料和工具结果</td><td>伙伴、准确连接、项目根、访问范围和本轮审批</td></tr><tr><td>查询远程书目或运行扩展</td><td>检索参数或该工具声明并实际处理的数据</td><td>所选连接、工具来源和操作目标</td></tr><tr><td>向维护中心报修、再公开反馈</td><td>本地报修记录以及准备发送的公开正文</td><td>先核来源和诊断信息，公开前逐项查看可见内容，删去账号、密钥、私人路径和材料正文</td></tr></tbody></table></div>
-<p>工作端可以在上游产生费用，账号额度也可能在工作中途变化。「已发送」只说明已经启动该次操作；「停止」描述此刻的停止过程。费用和用量应按当前连接及已经产生的回执核对。本机估算、供应商报告的费用和账号剩余额度分别查阅，来源缺失的数值保留未知更有用。</p>
-<p>延伸阅读　<a href="use.html#approvals">工作权限与待确认事项</a></p><nav class="turn" aria-label="前后章节"><a href="#applications"><span>← 上一章</span>Workdesk 能用在哪些工作中</a><a href="#acceptance"><span>下一章 →</span>怎样判断一件工作真的完成了</a></nav></article><article class="chapter" id="acceptance"><h2>怎样判断一件工作真的完成了</h2><p>先把目标变成你自己可以检查的一件事。下面是一条可以直接借用的交付说明。</p>
+<p>模型服务可能按用量收费。中途点了「停止」，服务商仍可能记录此前已处理的用量。想知道用了多少，先按本次连接查看已记录的用量和费用估算。实际扣款与剩余额度到对应账号核对。费用栏显示未知，表示目前缺少计算所需的信息。</p>
+<p>延伸阅读　<a href="use.html#approvals">工作权限与待确认事项</a></p><nav class="turn" aria-label="前后章节"><a href="#applications"><span>← 上一章</span>四、Workdesk 能用在哪些工作中</a><a href="#acceptance"><span>下一章 →</span>六、怎样判断一件工作真的完成了</a></nav></article><article class="chapter" id="acceptance"><h2>六、怎样判断一件工作真的完成了</h2><p>先把目标变成你自己可以检查的一件事。下面是一条可以直接借用的交付说明。</p>
 <blockquote>
 <p>请交付可编辑预算表。把「配件」数量从 2 改为 3，保留单价 100 和合计公式。告诉我工作表名称、改动的单元格以及你如何核过合计 300。若原表没有找到该行，先问我。</p>
 </blockquote>
@@ -199,9 +197,9 @@ pre code { padding:0; background:none; color:inherit; }
 <li><strong>来路是否清楚。</strong> 从原任务能否定位到该成果，材料用的是哪一份，执行到哪一步。如果另一位伙伴续作，能否引用准确版本。</li>
 <li><strong>以后怎么继续。</strong> 认可当前版本就按相应入口验收；要修改就在原工作中点明「基于这份版本、这个位置、再改一处」。程序出现异常时记下原记录、发生动作与页面提示，便于从原处恢复。</li>
 </ol>
-<p><span class="figure"><button type="button" class="zoom" aria-label="放大图片 · 两份工作簿各有版本检查、文件摘要与验收意见。要继续改哪一版，就点那一行的“以此版本继续修改”。"><img src="../assets/handbook/version-checks.png" alt="两份工作簿各有版本检查、文件摘要与验收意见。要继续改哪一版，就点那一行的“以此版本继续修改”。" loading="lazy" decoding="async" width="1360" height="940"/></button><span class="caption">两份工作簿各有版本检查、文件摘要与验收意见。要继续改哪一版，就点那一行的“以此版本继续修改”。</span></span></p>
+<p><span class="figure"><button type="button" class="zoom" aria-label="放大图片 · 读书会预算的旧版是两套、共 200 元，新版是三套、共 300 元。核对验收意见后，点相应文件下的“以此版本继续修改”。"><img src="../assets/handbook/version-checks.png" alt="读书会预算的旧版是两套、共 200 元，新版是三套、共 300 元。核对验收意见后，点相应文件下的“以此版本继续修改”。" loading="lazy" decoding="async" width="517" height="729"/></button><span class="caption">读书会预算的旧版是两套、共 200 元，新版是三套、共 300 元。核对验收意见后，点相应文件下的“以此版本继续修改”。</span></span></p>
 <p>若你第一次接触这个产品，现在可以进入第二层，从连接自己的伙伴开始。熟悉日常操作的读者可以直接在第二层目录中搜索“审批”“记忆”“用量”或“维护”。需要修改程序的伙伴可以跳到第三层，从一条完整的运行路径开始定位源码。</p>
-<p>延伸阅读　<a href="use.html#workbook">继续做预算练习</a> · <a href="inside.html#documents">查看可复核的交付版本</a></p><nav class="turn" aria-label="前后章节"><a href="#privacy"><span>← 上一章</span>哪些资料留在本机，哪些会交给外部服务</a><a href="use.html#start"><span>下一章 →</span>启动桌面，找到今天的工作</a></nav></article><a class="back-index" href="#contents">返回本层目录 ↑</a></div></main><dialog id="viewer" aria-label="图片查看器"><div class="viewer-bar"><span class="image-caption"></span><button type="button" class="image-scale" aria-pressed="false">原始尺寸</button><button type="button" class="close" autofocus>关闭</button></div><div class="image-viewport"><img alt=""></div></dialog><script>(function readerControls() {
+<p>延伸阅读　<a href="use.html#workbook">继续做预算练习</a> · <a href="inside.html#documents">查看可复核的交付版本</a></p><nav class="turn" aria-label="前后章节"><a href="#privacy"><span>← 上一章</span>五、哪些资料留在本机，哪些会交给外部服务</a><a href="use.html#start"><span>下一章 → · 使用 Workdesk</span>一、启动桌面，找到今天的工作</a></nav></article><a class="back-index" href="#contents">返回本层目录 ↑</a></div></main><dialog id="viewer" aria-label="图片查看器"><div class="viewer-bar"><span class="image-caption"></span><button type="button" class="image-scale" aria-pressed="false">原始尺寸</button><button type="button" class="close" autofocus>关闭</button></div><div class="image-viewport"><img alt=""></div></dialog><script>(function readerControls() {
   function prepareImages() {
     const pictures=[...document.querySelectorAll('main img')];
     for(const item of pictures)item.loading='eager';

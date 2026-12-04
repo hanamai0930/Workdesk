@@ -128,7 +128,10 @@ function renderNodes(book,nodes) {
       const file=path.resolve(path.dirname(book.source),decodeURIComponent(src));
       const rel=path.relative(path.join(docs,'assets','handbook'),file);
       if(rel.startsWith('..'+path.sep) || path.isAbsolute(rel) || !/\.(png|jpe?g|webp|gif)$/i.test(file) || !fs.existsSync(file)) throw Error(book.source+': missing or unsupported local image '+src);
-      if(book===cover && file===artwork) return null;
+      if(book===cover && file===artwork) {
+        return e('button',{type:'button',className:'zoom cover-plate','aria-label':'放大封面图'},
+          e('img',{className:'cover-art',src:relativeUrl(book.output,file),alt,...imageDimensions(file)}));
+      }
       return e('span',{className:'figure'},e('button',{type:'button',className:'zoom','aria-label':'放大图片 · '+alt},e('img',{src:relativeUrl(book.output,file),alt,loading:'lazy',decoding:'async',...imageDimensions(file)})),alt && e('span',{className:'caption'},alt));
     },
   };
@@ -147,15 +150,20 @@ function sectionTitle(book) {
 }
 function homePage() {
   const portals=volumes.map(v=>`<a class="portal" href="${bookUrl(cover,v)}"><span>${v.ordinal}</span><h2>${escape(v.title)}</h2><p>${v.blurb}</p><b aria-hidden="true">↗</b></a>`).join('');
-  const intro=renderNodes(cover,cover.intro);
+  const picture=cover.intro.find(n=>n.type==='paragraph' && n.children.length===1 &&
+    n.children[0].type==='image' && path.resolve(docs,n.children[0].url)===artwork);
+  if(!picture) throw Error('The handbook introduction must include the cover image.');
+  const intro=renderNodes(cover,cover.intro.filter(n=>n!==picture));
   const extra=cover.chapters.map(c=>`<article class="chapter" id="${escape(c.id)}"><h2>${escape(c.title)}</h2>${renderNodes(cover,c.nodes)}</article>`).join('');
-  return `<main id="main"><section class="cover" id="home"><div class="inner cover-grid"><div class="cover-text">${sectionTitle(cover)}<h1>${escape(cover.title)}</h1><div class="lead">${intro}</div><a class="start" href="${bookUrl(cover,volumes[1],volumes[1].chapters[0].id)}">开始使用 →</a></div><img class="cover-art" src="${relativeUrl(output,artwork)}" alt=""></div></section><div class="inner"><nav class="portals" id="contents" aria-label="进入分卷">${portals}</nav><div class="cover-guide">${extra}${tools(cover)}</div></div></main>`;
+  return `<main id="main"><section class="cover" id="home"><div class="inner cover-banner">${renderNodes(cover,[picture])}</div><div class="inner cover-summary"><div class="cover-text">${sectionTitle(cover)}<h1>${escape(cover.title)}</h1><div class="lead">${intro}</div></div><a class="start" href="${bookUrl(cover,volumes[1],volumes[1].chapters[0].id)}">开始使用 →</a></div></section><div class="inner"><nav class="portals" id="contents" aria-label="进入分卷">${portals}</nav><div class="cover-guide">${extra}${tools(cover)}</div></div></main>`;
 }
 function chapterNav(book,index) {
   const at=volumes.indexOf(book);
   const prev=book.chapters[index-1],next=book.chapters[index+1];
   function navLink(target,chapter,label) {
-    return target ? `<a href="${bookUrl(book,target,chapter?.id||'')}"><span>${label}</span>${escape(chapter?.title||target.title)}</a>` : '';
+    if (!target) return '';
+    const destination = target===book ? label : label+' · '+target.title;
+    return `<a href="${bookUrl(book,target,chapter?.id||'')}"><span>${escape(destination)}</span>${escape(chapter?.title||target.title)}</a>`;
   }
   return `<nav class="turn" aria-label="前后章节">${navLink(prev?book:volumes[at-1],prev||volumes[at-1]?.chapters.at(-1),'← 上一章')}${navLink(next?book:volumes[at+1],next||volumes[at+1]?.chapters[0],'下一章 →')}</nav>`;
 }

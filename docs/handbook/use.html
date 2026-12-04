@@ -34,17 +34,17 @@ button,summary { cursor:pointer; }
 .tabs a[aria-current=page] { background:#e4ecd9; color:var(--forest); font-weight:650; }
 .tabs a:hover,.actions a:hover,.actions button:hover { color:var(--forest); background:#eaf0e5; }
 
-.cover { background:#153f34; color:#f3f5e7; }
-.cover-grid { display:grid; grid-template-columns:minmax(0,.84fr) minmax(0,1.16fr); gap:clamp(26px,4vw,72px); align-items:center; padding-block:clamp(36px,5.6vw,84px); }
+.cover { background:#f7fafc; border-bottom:1px solid var(--line); }
+.cover-banner { max-width:1060px; }
+.cover-banner p { margin:0; }
+.cover-banner .cover-plate { display:block; width:100%; border:0; padding:0; background:none; }
+.cover-banner .cover-art { display:block; width:100%; height:auto; }
+.cover-summary { display:flex; justify-content:space-between; align-items:center; gap:30px; padding:22px 0 26px; border-top:1px solid #d9e1e7; }
 .cover h1,.volume h1,.portal h2,.chapter h2 { font-family:var(--display); font-weight:600; }
-.cover h1 { margin:0 0 20px; font-size:clamp(40px,4.5vw,70px); line-height:1.18; letter-spacing:-.045em; text-wrap:balance; }
-.cover .lead { max-width:38em; color:#dfe9dd; font-size:clamp(15px,1.2vw,18px); }
-.cover .lead a { color:#d9edb7; }
-.cover .lead p { margin:0 0 12px; }
-.cover .lead p:empty { display:none; }
-.cover .lead code { background:#275245; color:inherit; }
-.cover-art { display:block; width:100%; height:auto; border-radius:4px; box-shadow:0 16px 42px #081e1745; }
-.start { display:inline-block; margin-top:13px; padding:9px 17px; background:#e6edc2; color:var(--forest); font-weight:650; text-decoration:none; border-radius:4px; }
+.cover h1 { margin:0 0 7px; font-size:clamp(25px,2.4vw,36px); line-height:1.28; }
+.cover .lead { max-width:62em; color:#415362; font-size:15px; }
+.cover .lead p { margin:3px 0; }
+.start { flex:none; display:inline-block; padding:9px 17px; background:var(--forest); color:#fff; font-weight:650; text-decoration:none; border-radius:4px; }
 .portals { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); margin:clamp(20px,3.5vw,54px) 0; border-block:1px solid #aebfaa; }
 .portal { position:relative; padding:22px clamp(16px,2.1vw,32px); color:inherit; text-decoration:none; }
 .portal+.portal { border-left:1px solid var(--line); }
@@ -121,7 +121,6 @@ pre code { padding:0; background:none; color:inherit; }
   .reader { display:block; margin-top:18px; }
   .sidebar { position:static; max-height:none; margin-bottom:16px; padding:3px 12px; border:1px solid var(--line); border-radius:4px; }
   .index-body { max-height:55vh; overflow:auto; }
-  .cover-grid { gap:22px; }
 }
 @media (max-width:600px) {
   html { scroll-padding-top:104px; }
@@ -131,9 +130,8 @@ pre code { padding:0; background:none; color:inherit; }
   .brand img { width:24px; height:24px; }
   .tabs { width:100%; gap:1px; justify-content:space-between; }
   .tabs a { padding:5px 4px; font-size:13px; }
-  .cover-grid { grid-template-columns:minmax(0,1fr); gap:20px; padding:28px 4px; }
-  .cover h1 { font-size:36px; margin-bottom:12px; }
-  .cover-art { max-height:44vh; object-fit:contain; }
+  .cover-banner { width:100%; }
+  .cover-summary { flex-direction:column; align-items:start; gap:12px; padding:15px 0 18px; }
   .portals { grid-template-columns:1fr; }
   .portal { padding:13px 36px 13px 9px; }
   .portal h2 { display:inline; margin-left:10px; font-size:20px; }
@@ -148,9 +146,9 @@ pre code { padding:0; background:none; color:inherit; }
   .mast,.skip,.sidebar,.turn,.actions,.back-index,.start,#viewer { display:none!important; }
   .inner,.reader,.reading,.cover-guide { width:100%; max-width:none; display:block; margin:0; padding:0; border:0; }
   .cover { background:white; color:var(--forest); }
-  .cover-grid { padding:0; }
-  .cover .lead,.cover .lead a { color:var(--ink); }
-  .cover-art { max-height:48mm; object-fit:contain; box-shadow:none; margin-top:4mm; }
+  .cover-summary { display:block; padding:3mm 0; }
+  .cover .lead { color:var(--ink); }
+  .cover-banner .cover-art { max-height:64mm; object-fit:contain; }
   .volume { padding-bottom:5mm; }
   .chapter h2,.chapter h3,.chapter h4 { break-after:avoid; }
   .figure,tr { break-inside:avoid; }
@@ -159,22 +157,22 @@ pre code { padding:0; background:none; color:inherit; }
   .zoom img { max-height:170mm; object-fit:contain; }
 }
 </style></head>
-<body><a class="skip" href="#main">跳至正文</a><header class="mast"><div class="inner bar"><a class="brand" href="../Workdesk%E4%BD%BF%E7%94%A8%E6%8C%87%E5%8D%97.html"><img width="29" height="29" alt="" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCI+PHJlY3Qgd2lkdGg9IjQ4IiBoZWlnaHQ9IjQ4IiByeD0iMTMiIGZpbGw9IiMyNDI3MjYiLz48cGF0aCBkPSJtMTAgMTUgNiAyMGg0bDQtMTMgNCAxM2g0bDYtMjBoLTVsLTMgMTMtNC0xM2gtNGwtNCAxMy0zLTEzeiIgZmlsbD0iI2Y1ZjVlZiIvPjwvc3ZnPgo="> Workdesk</a><nav aria-label="读本切换" class="tabs"><a href="../Workdesk%E4%BD%BF%E7%94%A8%E6%8C%87%E5%8D%97.html">封面</a><a href="about.html">认识 Workdesk</a><a aria-current="page" href="use.html">使用 Workdesk</a><a href="inside.html">架构与原理</a><a class="jump-index" href="#contents">本层目录</a></nav></div></header><main id="main" class="inner reader"><aside id="contents" class="sidebar"><details open id="index"><summary>本层目录与检索</summary><div class="index-body"><label for="find">检索本层</label><input id="find" type="search" placeholder="章节、功能或源码名"><p id="matches" class="muted" role="status"></p><nav aria-label="本层章节"><div class="toc-entry"><a class="chapter-link" href="#start">启动桌面，找到今天的工作</a><ul><li><a href="#start-1">从自己正在使用的版本进入</a></li><li><a href="#start-2">看懂工作区，再做第一次选择</a></li><li><a href="#start-3">从一次很小的成功开始</a></li></ul></div><div class="toc-entry"><a class="chapter-link" href="#connections">为聊天和工作连接账号</a><ul><li><a href="#connections-1">从四种连接方式中选择</a></li><li><a href="#connections-2">保存普通聊天的 Key</a></li><li><a href="#connections-3">登录官网账号</a></li><li><a href="#connections-4">为文件工作准备一条可用连接</a></li></ul></div><div class="toc-entry"><a class="chapter-link" href="#api-chat">在普通 API 聊天中读材料、追问和保存结果</a><ul><li><a href="#api-chat-1">发出第一条消息</a></li><li><a href="#api-chat-2">添加附件、思考与搜索</a></li><li><a href="#api-chat-3">看上下文与用量</a></li><li><a href="#api-chat-4">保存、移交和恢复一轮回复</a></li></ul></div><div class="toc-entry"><a class="chapter-link" href="#web-chat">打开官网聊天并带回有用的内容</a><ul><li><a href="#web-chat-1">让下次能回到同一条官网会话</a></li><li><a href="#web-chat-2">带着本机记忆去官网提问</a></li><li><a href="#web-chat-3">处理空白页面或登录中断</a></li></ul></div><div class="toc-entry"><a class="chapter-link" href="#discussion">在讨论室选择发言人、引用资料和安排工作</a><ul><li><a href="#discussion-1">创建一间有明确议题的房间</a></li><li><a href="#discussion-2">用斜线把一个具体来源带进讨论</a></li><li><a href="#discussion-3">从意见走到明确派工</a></li><li><a href="#discussion-4">长房间和丢失回执</a></li></ul></div><div class="toc-entry"><a class="chapter-link" href="#memory">保存和更正项目记忆</a><ul><li><a href="#memory-1">将明确要求留给下一次</a></li><li><a href="#memory-2">临时停用、修订和删除</a></li></ul></div><div class="toc-entry"><a class="chapter-link" href="#independent">用独立 Work 修改文件并验收具体版本</a><ul><li><a href="#independent-1">开始一个可核查的文件任务</a></li><li><a href="#independent-2">读懂执行过程并给正在工作的伙伴留言</a></li><li><a href="#independent-3">打开成果、退回修改、接受正确的一版</a></li><li><a href="#independent-4">型号不可用、材料选错或运行中断</a></li></ul></div><div class="toc-entry"><a class="chapter-link" href="#cooperation">用合作 Work 分工、复核和交付</a><ul><li><a href="#cooperation-1">选对三种合作方式</a></li><li><a href="#cooperation-2">配置轮次、成员和正式执行授权</a></li><li><a href="#cooperation-3">在运行中调整，或给已交付的任务增加一轮</a></li></ul></div><div class="toc-entry"><a class="chapter-link" href="#approvals">处理工作权限、审批和待回答问题</a><ul><li><a href="#approvals-1">先看本轮权限</a></li><li><a href="#approvals-2">逐项答复，不批准错卡片</a></li></ul></div><div class="toc-entry"><a class="chapter-link" href="#projects">把一次工作放进项目，下一次还能找回来</a><ul><li><a href="#projects-1">登记文件夹，从项目卡找到工作入口</a></li><li><a href="#projects-2">文件夹搬家、重名与旧记录</a></li><li><a href="#projects-3">找版本、比较、导出或把一批材料归档</a></li></ul></div><div class="toc-entry"><a class="chapter-link" href="#resources">在右栏写东西，把值得留下的内容放进资料空间</a><ul><li><a href="#resources-1">草稿、收录和导出各用在什么时候</a></li><li><a href="#resources-2">固定常用页，边读原记录边写</a></li><li><a href="#resources-3">建资料条目，让下次检索有线索</a></li></ul></div><div class="toc-entry"><a class="chapter-link" href="#references">从文献查到可核对的引用，再交给下一轮工作</a><ul><li><a href="#references-1">给项目选资料，核对模型引用的那一段</a></li><li><a href="#references-2">公开书目、自己的 BibTeX 和论文全文</a></li><li><a href="#references-3">让后续任务继承一个经过确认的决定</a></li></ul></div><div class="toc-entry"><a class="chapter-link" href="#workbook">从一张预算表练会成果制作、预览与验收</a><ul><li><a href="#workbook-1">用文档工具做出第一版，数量 2、合计 200</a></li><li><a href="#workbook-2">从这一版继续修改，只改数量</a></li><li><a href="#workbook-3">拿到其他格式，先知道要验什么</a></li><li><a href="#workbook-4">一份文件验收完，怎样结束整项工作</a></li></ul></div><div class="toc-entry"><a class="chapter-link" href="#extensions">用场景、Skills 和 MCP 为新任务准备工作方法</a><ul><li><a href="#extensions-1">把方法、输出要求和工具各放到合适位置</a></li><li><a href="#extensions-2">安装工作方法，以及确认它真的参与了本轮</a></li><li><a href="#extensions-3">接入 MCP，先读目录，再决定是否执行一次工具</a></li></ul></div><div class="toc-entry"><a class="chapter-link" href="#usage">看懂一次调用的用量，再决定要不要让任务自动继续</a><ul><li><a href="#usage-1">额度、消耗、估算和预算分别看哪里</a></li><li><a href="#usage-2">选对计划，再填时间与完成标准</a></li></ul></div><div class="toc-entry"><a class="chapter-link" href="#preferences">把提醒变成待办，让设置适合自己的日常习惯</a><ul><li><a href="#preferences-1">从通知直接办原任务</a></li><li><a href="#preferences-2">常用设置与一项改动的核对方法</a></li></ul></div><div class="toc-entry"><a class="chapter-link" href="#backup">换电脑、修程序或回到旧版本前，先选对恢复对象</a><ul><li><a href="#backup-1">留下一份能找回来的备份</a></li><li><a href="#backup-2">资料误操作后怎样恢复，以及何时先停下来</a></li></ul></div><div class="toc-entry"><a class="chapter-link" href="#maintenance">报修、更新工作端，以及提出自己的升级需求</a><ul><li><a href="#maintenance-1">一个功能出错时，怎样把问题交给维护伙伴</a></li><li><a href="#maintenance-2">官方组件有新版，还是我想给 Workdesk 加功能？</a></li></ul></div><div class="toc-entry"><a class="chapter-link" href="#computer">在练习项目中操作文件、网页和桌面窗口</a><ul><li><a href="#computer-1">做一次看得见的文件操作</a></li><li><a href="#computer-2">看到屏幕上的东西，再决定是否动作</a></li></ul></div><div class="toc-entry"><a class="chapter-link" href="#coordination">统筹一个有前后依赖的项目</a></div><div class="toc-entry"><a class="chapter-link" href="#recovery">退出、重开与常见故障速查</a><ul><li><a href="#recovery-1">暂时离开与完整停止</a></li><li><a href="#recovery-2">从看见的现象开始排查</a></li></ul></div></nav></div></details></aside><div class="reading"><header class="volume" id="use"><p class="ordinal">第二层</p><h1>使用 Workdesk</h1><div class="lead"><p>可以依次读「启动 → 连接 → 第一次聊天」，也可以直接找到手边的项目。贯穿示例是一张可编辑的预算表：单价 100，数量由 2 改为 3，合计由 200 变为 300。每条路线都说明在哪里开始、做完看什么、遇到中断从哪里继续。</p></div><nav class="actions" aria-label="阅读工具"><a href="use.md">Markdown 源文</a><button type="button" class="print">打印本层</button></nav></header><article class="chapter" id="start"><h2>启动桌面，找到今天的工作</h2><p>第一次体验，只需一份能随意改动的练习材料。例如在自己的练习目录里放一张工作表，写入「配件、单价 100、数量 2、合计 200」。合计单元格使用公式。你既能用两分钟尝试聊天，也能用这份材料走完文件修改、成果检查和第二天继续工作的全过程。</p>
-<h3 id="start-1">从自己正在使用的版本进入</h3>
-<div class="table-scroll" tabindex="0"><table><thead><tr><th>你手里的版本</th><th>怎样进入</th><th>怎样辨认</th></tr></thead><tbody><tr><td>已登记的开发副本</td><td>双击开发仓根目录的 <strong>Workdesk-开发.cmd</strong>。查状态或停止时使用同一目录的 <strong>Workdesk-开发-状态.cmd</strong>、<strong>Workdesk-开发-停止.cmd</strong></td><td>状态入口列出实例标识、程序根、用户根、资料根以及界面服务和核心服务的状态。用这些信息区分自己的日用和开发数据</td></tr><tr><td>已安装的 Workdesk</td><td>使用本次安装创建的开始菜单入口。版本和依赖参照随该安装包附带的指南</td><td>打开后核对项目、历史记录和账号。早期安装版与本指南针对的开发版之间有功能差异</td></tr><tr><td>原本就在使用的文件夹运行版</td><td>仍从原有 Workdesk 文件夹的启动入口打开</td><td>若眼前突然成了空白工作区，先确认打开了哪个入口、使用哪个用户目录，再决定是否新建或恢复</td></tr></tbody></table></div>
-<p>开发版在 Windows 桌面使用 WebView2。启动时先等到能点击连接页或工作区的控件。同一开发实例再次启动会尝试复用已有桌面窗口。窗口出现在后台时，先从任务栏找回它；连续双击容易让人误以为需要新建第二份实例。</p>
-<h3 id="start-2">看懂工作区，再做第一次选择</h3>
+<body><a class="skip" href="#main">跳至正文</a><header class="mast"><div class="inner bar"><a class="brand" href="../Workdesk%E4%BD%BF%E7%94%A8%E6%8C%87%E5%8D%97.html"><img width="29" height="29" alt="" src="data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCA0OCA0OCI+PHJlY3Qgd2lkdGg9IjQ4IiBoZWlnaHQ9IjQ4IiByeD0iMTMiIGZpbGw9IiMyNDI3MjYiLz48cGF0aCBkPSJtMTAgMTUgNiAyMGg0bDQtMTMgNCAxM2g0bDYtMjBoLTVsLTMgMTMtNC0xM2gtNGwtNCAxMy0zLTEzeiIgZmlsbD0iI2Y1ZjVlZiIvPjwvc3ZnPgo="> Workdesk</a><nav aria-label="读本切换" class="tabs"><a href="../Workdesk%E4%BD%BF%E7%94%A8%E6%8C%87%E5%8D%97.html">封面</a><a href="about.html">认识 Workdesk</a><a aria-current="page" href="use.html">使用 Workdesk</a><a href="inside.html">架构与原理</a><a class="jump-index" href="#contents">本层目录</a></nav></div></header><main id="main" class="inner reader"><aside id="contents" class="sidebar"><details open id="index"><summary>本层目录与检索</summary><div class="index-body"><label for="find">检索本层</label><input id="find" type="search" placeholder="章节、功能或源码名"><p id="matches" class="muted" role="status"></p><nav aria-label="本层章节"><div class="toc-entry"><a class="chapter-link" href="#start">一、启动桌面，找到今天的工作</a><ul><li><a href="#start-1">1. 从自己正在使用的版本进入</a></li><li><a href="#start-2">2. 看懂工作区，再做第一次选择</a></li><li><a href="#start-3">3. 从一次很小的成功开始</a></li></ul></div><div class="toc-entry"><a class="chapter-link" href="#connections">二、为聊天和工作连接账号</a><ul><li><a href="#connections-1">1. 从四种连接方式中选择</a></li><li><a href="#connections-2">2. 保存普通聊天的 Key</a></li><li><a href="#connections-3">3. 登录官网账号</a></li><li><a href="#connections-4">4. 为文件工作准备一条可用连接</a></li></ul></div><div class="toc-entry"><a class="chapter-link" href="#api-chat">三、在普通 API 聊天中读材料、追问和保存结果</a><ul><li><a href="#api-chat-1">1. 发出第一条消息</a></li><li><a href="#api-chat-2">2. 添加附件、思考与搜索</a></li><li><a href="#api-chat-3">3. 看上下文与用量</a></li><li><a href="#api-chat-4">4. 保存、移交和恢复一轮回复</a></li></ul></div><div class="toc-entry"><a class="chapter-link" href="#web-chat">四、打开官网聊天并带回有用的内容</a><ul><li><a href="#web-chat-1">1. 让下次能回到同一条官网会话</a></li><li><a href="#web-chat-2">2. 带着本机记忆去官网提问</a></li><li><a href="#web-chat-3">3. 处理空白页面或登录中断</a></li></ul></div><div class="toc-entry"><a class="chapter-link" href="#discussion">五、在讨论室选择发言人、引用资料和安排工作</a><ul><li><a href="#discussion-1">1. 创建一间有明确议题的房间</a></li><li><a href="#discussion-2">2. 用斜线把一个具体来源带进讨论</a></li><li><a href="#discussion-3">3. 从意见走到明确派工</a></li><li><a href="#discussion-4">4. 长房间和丢失回执</a></li></ul></div><div class="toc-entry"><a class="chapter-link" href="#memory">六、保存和更正项目记忆</a><ul><li><a href="#memory-1">1. 将明确要求留给下一次</a></li><li><a href="#memory-2">2. 临时停用、修订和删除</a></li></ul></div><div class="toc-entry"><a class="chapter-link" href="#independent">七、用独立 Work 修改文件并验收具体版本</a><ul><li><a href="#independent-1">1. 开始一个可核查的文件任务</a></li><li><a href="#independent-2">2. 读懂执行过程并给正在工作的伙伴留言</a></li><li><a href="#independent-3">3. 打开成果、退回修改、接受正确的一版</a></li><li><a href="#independent-4">4. 型号不可用、材料选错或运行中断</a></li></ul></div><div class="toc-entry"><a class="chapter-link" href="#cooperation">八、用合作 Work 分工、复核和交付</a><ul><li><a href="#cooperation-1">1. 选对三种合作方式</a></li><li><a href="#cooperation-2">2. 配置轮次、成员和正式执行授权</a></li><li><a href="#cooperation-3">3. 在运行中调整，或给已交付的任务增加一轮</a></li></ul></div><div class="toc-entry"><a class="chapter-link" href="#approvals">九、处理工作权限、审批和待回答问题</a><ul><li><a href="#approvals-1">1. 先看本轮权限</a></li><li><a href="#approvals-2">2. 逐项答复，不批准错卡片</a></li></ul></div><div class="toc-entry"><a class="chapter-link" href="#projects">十、把一次工作放进项目，下一次还能找回来</a><ul><li><a href="#projects-1">1. 登记文件夹，从项目卡找到工作入口</a></li><li><a href="#projects-2">2. 文件夹搬家、重名与旧记录</a></li><li><a href="#projects-3">3. 找版本、比较、导出或把一批材料归档</a></li></ul></div><div class="toc-entry"><a class="chapter-link" href="#resources">十一、在右栏写东西，把值得留下的内容放进资料空间</a><ul><li><a href="#resources-1">1. 草稿、收录和导出各用在什么时候</a></li><li><a href="#resources-2">2. 固定常用页，边读原记录边写</a></li><li><a href="#resources-3">3. 建资料条目，让下次检索有线索</a></li></ul></div><div class="toc-entry"><a class="chapter-link" href="#references">十二、从文献查到可核对的引用，再交给下一轮工作</a><ul><li><a href="#references-1">1. 给项目选资料，核对模型引用的那一段</a></li><li><a href="#references-2">2. 公开书目、自己的 BibTeX 和论文全文</a></li><li><a href="#references-3">3. 让后续任务继承一个经过确认的决定</a></li></ul></div><div class="toc-entry"><a class="chapter-link" href="#workbook">十三、从一张预算表练会成果制作、预览与验收</a><ul><li><a href="#workbook-1">1. 用文档工具做出第一版，数量 2、合计 200</a></li><li><a href="#workbook-2">2. 从这一版继续修改，只改数量</a></li><li><a href="#workbook-3">3. 拿到其他格式，先知道要验什么</a></li><li><a href="#workbook-4">4. 一份文件验收完，怎样结束整项工作</a></li></ul></div><div class="toc-entry"><a class="chapter-link" href="#extensions">十四、用场景、Skills 和 MCP 为新任务准备工作方法</a><ul><li><a href="#extensions-1">1. 把方法、输出要求和工具各放到合适位置</a></li><li><a href="#extensions-2">2. 安装工作方法，以及确认它真的参与了本轮</a></li><li><a href="#extensions-3">3. 接入 MCP，先读目录，再决定是否执行一次工具</a></li></ul></div><div class="toc-entry"><a class="chapter-link" href="#usage">十五、看懂一次调用的用量，再决定要不要让任务自动继续</a><ul><li><a href="#usage-1">1. 额度、消耗、估算和预算分别看哪里</a></li><li><a href="#usage-2">2. 选对计划，再填时间与完成标准</a></li></ul></div><div class="toc-entry"><a class="chapter-link" href="#preferences">十六、把提醒变成待办，让设置适合自己的日常习惯</a><ul><li><a href="#preferences-1">1. 从通知直接办原任务</a></li><li><a href="#preferences-2">2. 常用设置与一项改动的核对方法</a></li></ul></div><div class="toc-entry"><a class="chapter-link" href="#backup">十七、换电脑、修程序或回到旧版本前，先选对恢复对象</a><ul><li><a href="#backup-1">1. 留下一份能找回来的备份</a></li><li><a href="#backup-2">2. 资料误操作后怎样恢复，以及何时先停下来</a></li></ul></div><div class="toc-entry"><a class="chapter-link" href="#maintenance">十八、报修、更新工作端，以及提出自己的升级需求</a><ul><li><a href="#maintenance-1">1. 一个功能出错时，怎样把问题交给维护伙伴</a></li><li><a href="#maintenance-2">2. 官方组件有新版，还是我想给 Workdesk 加功能？</a></li></ul></div><div class="toc-entry"><a class="chapter-link" href="#computer">十九、在练习项目中操作文件、网页和桌面窗口</a><ul><li><a href="#computer-1">1. 做一次看得见的文件操作</a></li><li><a href="#computer-2">2. 看到屏幕上的东西，再决定是否动作</a></li></ul></div><div class="toc-entry"><a class="chapter-link" href="#coordination">二十、统筹一个有前后依赖的项目</a></div><div class="toc-entry"><a class="chapter-link" href="#recovery">二十一、退出、重开与常见故障速查</a><ul><li><a href="#recovery-1">1. 暂时离开与完整停止</a></li><li><a href="#recovery-2">2. 从看见的现象开始排查</a></li></ul></div></nav></div></details></aside><div class="reading"><header class="volume" id="use"><p class="ordinal">第二层</p><h1>使用 Workdesk</h1><div class="lead"><p>可以依次读「启动 → 连接 → 第一次聊天」，也可以直接找到手边的项目。贯穿示例是一张可编辑的预算表：单价 100，数量由 2 改为 3，合计由 200 变为 300。每条路线都说明在哪里开始、做完看什么、遇到中断从哪里继续。</p></div><nav class="actions" aria-label="阅读工具"><a href="use.md">Markdown 源文</a><button type="button" class="print">打印本层</button></nav></header><article class="chapter" id="start"><h2>一、启动桌面，找到今天的工作</h2><p>第一次体验，只需一份能随意改动的练习材料。例如在自己的练习目录里放一张工作表，写入「配件、单价 100、数量 2、合计 200」。合计单元格使用公式。你既能用两分钟尝试聊天，也能用这份材料走完文件修改、成果检查和第二天继续工作的全过程。</p>
+<h3 id="start-1">1. 从自己正在使用的版本进入</h3>
+<div class="table-scroll" tabindex="0"><table><thead><tr><th>你手里的版本</th><th>怎样进入</th><th>怎样辨认</th></tr></thead><tbody><tr><td>安装版</td><td>在 Windows 开始菜单打开安装时创建的 <strong>Workdesk</strong> 快捷方式</td><td>如果安装过多个版本，选平时使用的那个。打开后可用熟悉的项目和最近一条记录确认</td></tr><tr><td>平时从文件夹运行</td><td>从原来那份文件夹打开。使用项目根目录运行版时，双击其中的 <strong>Workdesk.cmd</strong></td><td>日用工作仍从原来的位置进入。如果历史看起来是空的，先找回原来的启动入口和资料保存位置</td></tr><tr><td>已单独配置的开发版</td><td>在开发文件夹双击 <strong>Workdesk-开发.cmd</strong></td><td>开发版单独保存资料。需要确认打开的是哪一份时，运行同目录的 <strong>Workdesk-开发-状态.cmd</strong>，查看程序和资料库的位置</td></tr></tbody></table></div>
+<p>启动后，看到账号连接页或工作区就可以开始。已经打开过开发版时，再次启动会尝试回到原窗口。如果桌面上没看到，先从 Windows 任务栏找一下。窗口始终打不开且提示缺少 WebView2 时，按所用版本的安装说明补齐桌面组件。</p>
+<h3 id="start-2">2. 看懂工作区，再做第一次选择</h3>
 <p>如果是新资料库，先见到账号连接入口。只问一个问题，可从 <strong>API Chat</strong> 或 <strong>官网 Chat</strong> 开始。要让伙伴修改预算工作簿，先建立可用的 <strong>Work 账号</strong> 或 <strong>Work API</strong> 连接，再到 Work 选择项目。如果桌面已经有历史，先在侧栏找到之前的会话或项目，打开后核对标题和最近一条记录。在历史页重新开始一个任务会留下新的记录。</p>
 <p>工作区有几种常用的阅读位置：中央是当前会话、任务或页面；右侧工具栏适合边看材料边写；项目页集中管理任务、目录与成果；设置里可以查看连接、用量和应用行为。面板在窄窗口里可能收起。需要看全文件时，先打开右栏再切换全宽视图。</p>
 <div class="table-scroll" tabindex="0"><table><thead><tr><th>想做的事</th><th>键盘入口</th><th>有什么条件</th></tr></thead><tbody><tr><td>搜索历史记录或设置</td><td>Ctrl + K</td><td>在工作台打开记录搜索，在设置页打开设置搜索</td></tr><tr><td>发消息、另起一行</td><td>Enter、Shift + Enter</td><td>在消息输入区使用，先完成中文输入法的选词</td></tr><tr><td>显示或收起右栏</td><td>Ctrl + Shift + B</td><td>在提供右栏的工作视图中使用</td></tr><tr><td>将右栏展开到全宽</td><td>Ctrl + Shift + F</td><td>先打开右栏</td></tr><tr><td>关闭菜单、弹窗或桌面窗口</td><td>Esc 关闭当前菜单或弹窗；Ctrl + W 关闭桌面窗口</td><td>关闭窗口沿用设置中的关闭确认选项</td></tr></tbody></table></div>
-<h3 id="start-3">从一次很小的成功开始</h3>
+<h3 id="start-3">3. 从一次很小的成功开始</h3>
 <p>先让伙伴回答「预算表中，数量从 2 调到 3，单价仍是 100，差额多少？」如果你走聊天路线，预期结果是一条说明与 100 元差额，聊天记录中可继续追问。如果你走 Work 路线，再给出练习项目与文件，明确让伙伴交回可编辑的版本，第二天仍能从原任务打开。两条路线的成功结果不同。用这个练习可以很快发现自己连接的是哪一类能力。</p>
-<p>接下来去<a href="#connections">连接账号</a>。已经能聊天、准备使用项目文件的人，可以直接到<a href="#independent">独立 Work</a>。</p><nav class="turn" aria-label="前后章节"><a href="about.html#acceptance"><span>← 上一章</span>怎样判断一件工作真的完成了</a><a href="#connections"><span>下一章 →</span>为聊天和工作连接账号</a></nav></article><article class="chapter" id="connections"><h2>为聊天和工作连接账号</h2><p>第一次上手，可以只开通眼前要用的一条路线。想先问预算差额怎样核算，选普通聊天。想让伙伴打开工作簿、改公式并交回文件，先配置 Work 连接。两件事可以分两次完成。</p>
+<p>接下来去<a href="#connections">连接账号</a>。已经能聊天、准备使用项目文件的人，可以直接到<a href="#independent">独立 Work</a>。</p><nav class="turn" aria-label="前后章节"><a href="about.html#acceptance"><span>← 上一章 · 认识 Workdesk</span>六、怎样判断一件工作真的完成了</a><a href="#connections"><span>下一章 →</span>二、为聊天和工作连接账号</a></nav></article><article class="chapter" id="connections"><h2>二、为聊天和工作连接账号</h2><p>第一次上手，可以只开通眼前要用的一条路线。想先问预算差额怎样核算，选普通聊天。想让伙伴打开工作簿、改公式并交回文件，先配置 Work 连接。两件事可以分两次完成。</p>
 <p><span class="figure"><button type="button" class="zoom" aria-label="放大图片 · 账号连接页的四种路线。示例选中 Work 账号，待登录 Codex 后才能读取可用型号。"><img src="../assets/handbook/connection-ways.png" alt="账号连接页的四种路线。示例选中 Work 账号，待登录 Codex 后才能读取可用型号。" loading="lazy" decoding="async" width="495" height="662"/></button><span class="caption">账号连接页的四种路线。示例选中 Work 账号，待登录 Codex 后才能读取可用型号。</span></span></p>
-<h3 id="connections-1">从四种连接方式中选择</h3>
+<h3 id="connections-1">1. 从四种连接方式中选择</h3>
 <div class="table-scroll" tabindex="0"><table><thead><tr><th>你手上有什么，准备做什么</th><th>在「账号连接」页选择</th><th>完成后去哪里</th></tr></thead><tbody><tr><td>有 DeepSeek 或 Qwen 的聊天 API Key，想在本机保留问答和附件记录</td><td><strong>API Chat</strong></td><td>进入工作区，打开 Chat 的 <strong>API 连接</strong></td></tr><tr><td>有官网聊天账号，准备沿用官网会话、订阅和型号选择</td><td><strong>官网 Chat</strong></td><td>在桌面应用打开该厂商的 <strong>官方网页</strong></td></tr><tr><td>有所选工作端支持的官方账号，想让伙伴处理本机项目</td><td><strong>Work 账号</strong></td><td>在 Work 中选择工作端、工作连接与模型</td></tr><tr><td>想让某个官方工作端通过支持的模型 API 处理任务</td><td><strong>Work API</strong></td><td>在 Work 中选该工作端，再选绑定了该 API 的连接</td></tr></tbody></table></div>
 <p>例如，同一个人可以在官网 Chat 使用 ChatGPT 网页账号，在 API Chat 使用 DeepSeek Key，再为 Work 配置另一条工作连接。在设置里看到哪一种已连接，就到相应入口使用。需要维护这些配置时，打开 <strong>设置 → 账号与模型</strong>，先选工作端，再看该工作端的账号、连接、默认模型和思考强度。</p>
-<h3 id="connections-2">保存普通聊天的 Key</h3>
+<h3 id="connections-2">2. 保存普通聊天的 Key</h3>
 <ol>
 <li>在连接页点 <strong>API Chat</strong>，在 <strong>API 厂商</strong> 选择 DeepSeek 或 Qwen。准备好该厂商用于按量调用的 Key，粘贴到密码输入框，点 <strong>保存 Key</strong>。Qwen 的普通聊天使用通用按量 API 凭据。</li>
 <li>等页面显示 <strong>Key 已就绪</strong>。如果此前为同厂商的 Work 配过 Key，可展开 <strong>从 Work 选择已有 Key</strong>，核对来源账号，点 <strong>使用所选 Work Key</strong>。在多个来源中，按自己准备使用的计费账号选择。</li>
@@ -182,10 +180,10 @@ pre code { padding:0; background:none; color:inherit; }
 <li>如果保存时连接断开，回到原页面点 <strong>核对原保存</strong>。看到已配置后继续进入聊天；仍待核对时保留这次操作。原编号能帮助你分清“服务收到了保存，界面暂时没收到回应”和“尚未完成保存”。</li>
 </ol>
 <p>连接页提示 <strong>本地服务连接失败</strong> 时，先点 <strong>重试</strong>。此时页面还没有读到本机连接状态，重新填写厂商 Key 解决不了这个问题。页面正常但服务列表似乎过时时，可点 <strong>刷新连接状态</strong>。</p>
-<h3 id="connections-3">登录官网账号</h3>
+<h3 id="connections-3">3. 登录官网账号</h3>
 <p>在桌面应用的连接页选 <strong>官网 Chat</strong>，在 <strong>官网聊天</strong> 中选服务，再点 <strong>打开官网 Chat</strong>。登录、验证码和订阅确认都在打开的官网窗口完成，随后按窗口提示确认本次登录。看到 <strong>已收到你在官网窗口中的登录确认</strong> 后回到工作区。下次打开时桌面网页视图会尝试复用这个登录会话；官网要求再次验证时，继续按官网提示完成。</p>
 <p>页面一直停在“正在打开官网窗口”时，先找已有的官网窗口。若入口明确显示载入失败，可点 <strong>重试打开官网 Chat</strong>。普通浏览器打开的 Workdesk 页面会提示使用桌面应用，或给出在浏览器继续的入口。这两处可能使用不同的官网登录会话。</p>
-<h3 id="connections-4">为文件工作准备一条可用连接</h3>
+<h3 id="connections-4">4. 为文件工作准备一条可用连接</h3>
 <ol>
 <li>选 <strong>Work 账号</strong>，选要使用的 <strong>工作端</strong>。已有多个账号时先核对名称。需要区分两个工作账号，可以在 <strong>添加账号</strong> 中给新账号起清楚的名称，例如“团队订阅”。站点选项出现时，选择与账号归属一致的站点。</li>
 <li>按 <strong>前往官方登录</strong>。有的端返回网页登录链接，有的给出设备码或要求在当前表单选择登录方式。按 <strong>打开官方登录页面</strong> 后在官网完成授权；要求补充授权信息时，在这次登录的专用输入框填入并点 <strong>提交</strong>。</li>
@@ -193,8 +191,8 @@ pre code { padding:0; background:none; color:inherit; }
 <li>打算使用 API 的人选 <strong>Work API</strong>。先选执行任务的工作端，再在 <strong>大模型 API</strong> 中选它支持的厂商。输入 Key，点 <strong>保存</strong>；页面提供 <strong>使用 Chat 的 Key</strong> 时，也可沿用该厂商的现有聊天凭据。出现 <strong>启用此 Work 连接</strong> 时完成启用。</li>
 <li>回到 <strong>Work → 独立</strong> 的新工作输入区。先选工作端，再打开 <strong>选择工作连接与模型</strong>。能够从该连接选择要用的型号，才有了从任务入口可选的组合。需要长期使用同一组合时，在账号设置为该连接 <strong>保存模型默认值</strong>。已存在的任务有自己的运行记录，查旧任务时以该回合显示的型号为准。</li>
 </ol>
-<div class="table-scroll" tabindex="0"><table><thead><tr><th>遇到的状态</th><th>下一步动作</th></tr></thead><tbody><tr><td>请先安装工作端，或请选择使用版本</td><td>在 <strong>设置 → 账号与模型</strong> 选中工作端，展开 <strong>工作端管理</strong>。使用已安装的适用版本；需要安装时选择 <strong>联网安装</strong> 或 <strong>导入本地补充包</strong>，完成后核对版本状态。</td></tr><tr><td>官方暂不支持此登录方式</td><td>查看此工作端提供的其他路线，或选择自己已有可用授权的工作端。</td></tr><tr><td>Key 已保存，Work 仍无可选连接</td><td>回到该端核对 API 厂商、适用版本与启用状态，再刷新连接目录。保存密钥和启用一条工作连接是两个状态。</td></tr><tr><td>原型号显示“当前目录不可用”</td><td>在当前连接的型号目录中重新选择。若必须使用原型号，先检查对应账号、站点、工作端版本与厂商目录。</td></tr><tr><td>账号已登录，实际任务仍提示授权问题</td><td>打开该任务的运行记录，核对使用的是账号路线还是 API 路线，以及任务绑定的连接。登录过另一个账号不会替这次运行更换身份。</td></tr></tbody></table></div><nav class="turn" aria-label="前后章节"><a href="#start"><span>← 上一章</span>启动桌面，找到今天的工作</a><a href="#api-chat"><span>下一章 →</span>在普通 API 聊天中读材料、追问和保存结果</a></nav></article><article class="chapter" id="api-chat"><h2>在普通 API 聊天中读材料、追问和保存结果</h2><p>普通 Chat 适合解释、比较和起草。例如，你手里有一份费用清单，想把“怎样核算差额”先弄清楚，再决定要不要让伙伴改工作簿。准备一份文本或 CSV，包括列名和两三行数字，就能做第一次练习。</p>
-<h3 id="api-chat-1">发出第一条消息</h3>
+<div class="table-scroll" tabindex="0"><table><thead><tr><th>遇到的状态</th><th>下一步动作</th></tr></thead><tbody><tr><td>请先安装工作端，或请选择使用版本</td><td>在 <strong>设置 → 账号与模型</strong> 选中工作端，展开 <strong>工作端管理</strong>。使用已安装的适用版本；需要安装时选择 <strong>联网安装</strong> 或 <strong>导入本地补充包</strong>，完成后核对版本状态。</td></tr><tr><td>官方暂不支持此登录方式</td><td>查看此工作端提供的其他路线，或选择自己已有可用授权的工作端。</td></tr><tr><td>Key 已保存，Work 仍无可选连接</td><td>回到该端核对 API 厂商、适用版本与启用状态，再刷新连接目录。保存密钥和启用一条工作连接是两个状态。</td></tr><tr><td>原型号显示“当前目录不可用”</td><td>在当前连接的型号目录中重新选择。若必须使用原型号，先检查对应账号、站点、工作端版本与厂商目录。</td></tr><tr><td>账号已登录，实际任务仍提示授权问题</td><td>打开该任务的运行记录，核对使用的是账号路线还是 API 路线，以及任务绑定的连接。登录过另一个账号不会替这次运行更换身份。</td></tr></tbody></table></div><nav class="turn" aria-label="前后章节"><a href="#start"><span>← 上一章</span>一、启动桌面，找到今天的工作</a><a href="#api-chat"><span>下一章 →</span>三、在普通 API 聊天中读材料、追问和保存结果</a></nav></article><article class="chapter" id="api-chat"><h2>三、在普通 API 聊天中读材料、追问和保存结果</h2><p>普通 Chat 适合解释、比较和起草。例如，你手里有一份费用清单，想把“怎样核算差额”先弄清楚，再决定要不要让伙伴改工作簿。准备一份文本或 CSV，包括列名和两三行数字，就能做第一次练习。</p>
+<h3 id="api-chat-1">1. 发出第一条消息</h3>
 <ol>
 <li>打开 <strong>Chat</strong>，聊天方式选 <strong>API 连接</strong>。核对 API 厂商和型号。界面显示的“按用量计费”对应这条路线。如果只有 <strong>配置聊天 API</strong>，从这里补齐配置再回来。</li>
 <li>在输入框写明要算什么、按什么口径回答。按 Enter 或点发送箭头。收到消息后留意“正在回复”“正在思考”或“正在联网搜索”；本轮仍在运行时，发送位置会出现 <strong>停止 API 回复</strong>。</li>
@@ -204,66 +202,68 @@ pre code { padding:0; background:none; color:inherit; }
 <p>示例输入<br/>
 预算清单中，原数量为 2，现数量为 3，单价为 100 元。请分别写出原总额、新总额和差额，并列出算式。第二段请指出，如果“单价”已经含税，还需要哪些资料才能单列税额。</p>
 </blockquote>
-<p>合格的第一步是出现一条对应问题的回答，三个数字分别是 200、300 和 100。后半段涉及未给的税率，拿它提出的资料要求与真实表头对照。下一轮可以直接写“现在只看含税总额，给出一句能写进说明栏的文字”。</p>
-<h3 id="api-chat-2">添加附件、思考与搜索</h3>
+<p>收到回答后，先看原总额是不是 200 元、新总额是不是 300 元、差额是不是 100 元。问题里没给税率，若要单列税额，看看伙伴还需要你提供什么。下一轮可以直接写“现在只看含税总额，给出一句能写进说明栏的文字”。</p>
+<h3 id="api-chat-2">2. 添加附件、思考与搜索</h3>
 <ul>
 <li><strong>添加材料。</strong> 点回形针 <strong>上传聊天文件</strong>，或把文件拖到输入区。核对文件名后再发送。每条最多 10 个附件、每个最多 8 MiB。文本、CSV、Markdown 等文件适合核对原文；PDF、DOCX、EPUB 主要从中提取文字。需要读取图片时，选当前界面明确支持该输入的型号。附件名旁的移除按钮可撤下误选文件。</li>
-<li><strong>选择适合证据的输入。</strong> 如果原表是 XLSX，又需要精确检查单元格公式，可从工作簿复制几行文本供聊天解释，把原工作簿交给 Work 做文件级核查。扫描 PDF 只有页面图像时，文字提取可能失败。用一页样例检查读到的是正文、表头还是页眉，必要时改用可读文字或支持读图的路线。</li>
+<li><strong>让伙伴读到你关心的部分。</strong> 要解释 XLSX 表里的几个数字，可以复制相关行和表头到聊天。要检查某个单元格是否保留公式，把工作簿交给 Work 打开检查。扫描 PDF 可能只有页面图像。先让伙伴读出一页的正文或表头，读不到时再提供文字或选择支持读图的型号。</li>
 <li><strong>深度思考。</strong> 对需要比较两个口径的问题，可在发送该条前打开 <strong>深度思考</strong>。一次简单算式也可保持关闭。查看答复中的依据与运算，比只观察“正在思考”时间更能判断是否达到了目的。</li>
 <li><strong>联网搜索。</strong> DeepSeek 路线提供 <strong>联网搜索</strong>。打开后可写搜索词，本条消息触发一次官方搜索，可能产生搜索费用。若问题只依赖你提供的清单，可直接使用附件。让它检索外部说明时，回复后打开本回合来源，核对日期、发布机构和适用范围。</li>
 </ul>
-<h3 id="api-chat-3">看上下文与用量</h3>
+<h3 id="api-chat-3">3. 看上下文与用量</h3>
 <p>页面的 <strong>上下文约</strong> 把已保存的对话、待发内容与所选附件折算进当前窗口，是继续输入时的估计。回复下的 <strong>本轮 Token 用量</strong> 来自这次官方回执，展开能看分项和会话累计。缓存或其他分项显示“未提供”，表示这份回执里没有相应数字。核对账单时按厂商、账号与时间去用量页找对应调用。</p>
 <p>长对话出现 80% 或 95% 提示时，可导出当前记录，把仍有效的数字、结论、原件名和下一步问题整理成短交接，再开新聊天。例如“以 12 月 3 日的预算表为准，甲项差额已核为 100；下面只核乙项”。这样下次追问能明确区分已确认的输入和仍待查证的假设。阅读长回复时可以向上滚动，想回到末尾时使用 <strong>回到最新</strong>。</p>
-<h3 id="api-chat-4">保存、移交和恢复一轮回复</h3>
+<h3 id="api-chat-4">4. 保存、移交和恢复一轮回复</h3>
 <p>需要引用这次问答时，从对话操作管理标题，用 <strong>分享或导出</strong> 下载 Markdown 或 JSON。本机链接适合在自己的 Workdesk 中定位记录；交给没有这份资料库的人时，选可阅读的导出文件，并核对是否包含应分享的正文。</p>
 <p>要让伙伴真正改表，可以在一条已保存的消息旁点 <strong>用这条消息开始工作</strong>。在 <strong>选材并创建工作草稿</strong> 中填工作目标，选独立或合作方式。展开 <strong>项目与材料</strong>，选目标项目，再勾选要带走的消息和附件。提取文字与文件原件在这里分别标明，涉及公式或版式时用 <strong>补充本地原件</strong> 选 XLSX 或 DOCX 原文件。点 <strong>保存工作草稿</strong> 后检查打开的草稿，再选择工作连接并发送。</p>
-<p>回复中断时，先看最后已保存的正文和该轮状态。<strong>本回合未发送</strong> 说明可以从连接配置入手；<strong>本回合状态待核对</strong> 表示缺少确定的远端终态。界面会尝试重新读取原聊天。一时未更新时保留当前记录，等候或重新打开这条聊天。需要停下时按 <strong>停止 API 回复</strong>，等状态落定。之后若用 <strong>复制原问题</strong> 再次发出，会形成一次新的计费请求；可以先删去已回答的部分，只追问剩下的具体问题。</p><nav class="turn" aria-label="前后章节"><a href="#connections"><span>← 上一章</span>为聊天和工作连接账号</a><a href="#web-chat"><span>下一章 →</span>打开官网聊天并带回有用的内容</a></nav></article><article class="chapter" id="web-chat"><h2>打开官网聊天并带回有用的内容</h2><p>当你想继续官网已有会话、使用网页端自己的功能或查看官网订阅时，打开 <strong>Chat → 官方网页</strong>，选对应服务。点中央的聊天入口，等官网加载完毕，再在网页中输入消息。官网会决定能使用哪些型号、怎样上传文件和在哪里找到过去的对话。</p>
-<h3 id="web-chat-1">让下次能回到同一条官网会话</h3>
+<p>回复中断时，先看最后已保存的正文和该轮状态。<strong>本回合未发送</strong> 说明可以从连接配置入手；<strong>本回合状态待核对</strong> 表示缺少确定的远端终态。界面会尝试重新读取原聊天。一时未更新时保留当前记录，等候或重新打开这条聊天。需要停下时按 <strong>停止 API 回复</strong>，等状态落定。之后若用 <strong>复制原问题</strong> 再次发出，会形成一次新的计费请求；可以先删去已回答的部分，只追问剩下的具体问题。</p><nav class="turn" aria-label="前后章节"><a href="#connections"><span>← 上一章</span>二、为聊天和工作连接账号</a><a href="#web-chat"><span>下一章 →</span>四、打开官网聊天并带回有用的内容</a></nav></article><article class="chapter" id="web-chat"><h2>四、打开官网聊天并带回有用的内容</h2><p>当你想继续官网已有会话、使用网页端自己的功能或查看官网订阅时，打开 <strong>Chat → 官方网页</strong>，选对应服务。点中央的聊天入口，等官网加载完毕，再在网页中输入消息。官网会决定能使用哪些型号、怎样上传文件和在哪里找到过去的对话。</p>
+<h3 id="web-chat-1">1. 让下次能回到同一条官网会话</h3>
 <ol>
 <li>在官网开一条易辨认的会话，写入一项简单任务，例如“帮我检查预算差额说明的措辞”。等回复显示，核对网页会话的标题。</li>
 <li>若官网提供该条会话的专用地址，复制到本地这条官网聊天的 <strong>会话链接</strong>，点 <strong>保存链接</strong>。下次打开本地记录时，可以回到所保存的地址；能否看到原会话还取决于该官网账号及会话是否仍存在。</li>
 <li>想把结论用于本地项目时，把实际需要的一段原文复制到工作草稿，注明出处、日期、会话标题和仍需核对的点。Workdesk 本地能直接使用的是你保存或粘贴的材料；网页里的完整问答历史由官网管理。</li>
 </ol>
-<h3 id="web-chat-2">带着本机记忆去官网提问</h3>
+<h3 id="web-chat-2">2. 带着本机记忆去官网提问</h3>
 <p>在官网 Chat 工具栏点 <strong>用记忆准备消息</strong>，写下本次问题，点 <strong>预览消息</strong>。逐项检查预览中的资料，保留与这次问题有关、可以发给该厂商的部分。复制准备好的文字，再到官网输入框粘贴并发送。如果希望下次找到同一句原话，可在提供此选项的现有官网聊天中勾选 <strong>把我的原文留在本机聊天记录</strong>。</p>
 <p><span class="figure"><button type="button" class="zoom" aria-label="放大图片 · 官网聊天可先核对本机记忆和消息，再选择复制。图中正文仍在 Workdesk 的确认框内。"><img src="../assets/handbook/web-memory-message.png" alt="官网聊天可先核对本机记忆和消息，再选择复制。图中正文仍在 Workdesk 的确认框内。" loading="lazy" decoding="async" width="1440" height="900"/></button><span class="caption">官网聊天可先核对本机记忆和消息，再选择复制。图中正文仍在 Workdesk 的确认框内。</span></span></p>
 <p>例如，项目记忆里有“只报告含税总额，暂不拆分税额”，你可以把这句话与新清单的一行放在一起，请官网模型核对措辞。复制前先看有没有带入无关项目的信息；预览完成时，官网尚未收到消息，是否发送由你在网页上决定。</p>
-<h3 id="web-chat-3">处理空白页面或登录中断</h3>
-<p>内置页面加载失败时，先用 <strong>重新载入聊天</strong>。官网要求补登录或验证时，完成官网流程，再回原会话检查标题。需要验证网页服务本身能否打开，可使用右上角的 <strong>在浏览器打开</strong>。如果外部浏览器已登录、内置页仍未登录，就在桌面应用自己的官网窗口完成登录。切回 API Chat 会切换到另一条路线，已有网页会话仍从官网记录或已绑定的地址访问。</p><nav class="turn" aria-label="前后章节"><a href="#api-chat"><span>← 上一章</span>在普通 API 聊天中读材料、追问和保存结果</a><a href="#discussion"><span>下一章 →</span>在讨论室选择发言人、引用资料和安排工作</a></nav></article><article class="chapter" id="discussion"><h2>在讨论室选择发言人、引用资料和安排工作</h2><p>讨论室用于保留一组伙伴围绕同一件事的谈话。假设你有两份预算表，合计相同，分类却不同。你可以先请一个伙伴解释两种口径，再请另一个挑出可能的误差。等决定了采用哪一种，再把决定交给合作任务。每次接话走所选伙伴的工作连接，用量会按相应路线记录。</p>
-<h3 id="discussion-1">创建一间有明确议题的房间</h3>
+<h3 id="web-chat-3">3. 处理空白页面或登录中断</h3>
+<p>内置页面加载失败时，先用 <strong>重新载入聊天</strong>。官网要求补登录或验证时，完成官网流程，再回原会话检查标题。需要验证网页服务本身能否打开，可使用右上角的 <strong>在浏览器打开</strong>。如果外部浏览器已登录、内置页仍未登录，就在桌面应用自己的官网窗口完成登录。切回 API Chat 会切换到另一条路线，已有网页会话仍从官网记录或已绑定的地址访问。</p><nav class="turn" aria-label="前后章节"><a href="#api-chat"><span>← 上一章</span>三、在普通 API 聊天中读材料、追问和保存结果</a><a href="#discussion"><span>下一章 →</span>五、在讨论室选择发言人、引用资料和安排工作</a></nav></article><article class="chapter" id="discussion"><h2>五、在讨论室选择发言人、引用资料和安排工作</h2><p>讨论室用于保留一组伙伴围绕同一件事的谈话。假设你有两份预算表，合计相同，分类却不同。你可以先请一个伙伴解释两种口径，再请另一个挑出可能的误差。等决定了采用哪一种，再把决定交给合作任务。每次接话走所选伙伴的工作连接，用量会按相应路线记录。</p>
+<h3 id="discussion-1">1. 创建一间有明确议题的房间</h3>
 <ol>
 <li>从左侧进入 <strong>讨论室</strong>，点 <strong>新讨论</strong>。展开输入框上方的 <strong>接话伙伴</strong>，先选伙伴，再选型号。如果同一型号来自多条连接，核对连接名称并选定。按需要设定思考强度。没有可用连接时，从 <strong>配置账号与模型</strong> 补齐。</li>
 <li>希望两人参加，点 <strong>添加接话伙伴</strong>，分别配置。首条消息开头写议题，例如“十二月预算分类口径。请先列出按部门和按用途归类各适合回答的问题”。点 <strong>发送</strong> 后就会创建讨论并保存消息，侧栏可从开头文字认回这间房。</li>
+</ol>
+<p><span class="figure"><button type="button" class="zoom" aria-label="放大图片 · 新讨论里尚未发送的读书会预算问题。展开“接话伙伴”可选成员，输入框下方的 / 可引用记录，@ 可点名。"><img src="../assets/handbook/discussion.png" alt="新讨论里尚未发送的读书会预算问题。展开“接话伙伴”可选成员，输入框下方的 / 可引用记录，@ 可点名。" loading="lazy" decoding="async" width="769" height="174"/></button><span class="caption">新讨论里尚未发送的读书会预算问题。展开“接话伙伴”可选成员，输入框下方的 / 可引用记录，@ 可点名。</span></span></p>
+<ol start="3">
 <li>需要某一位专门复核，点输入区的 <strong>@</strong> 或输入 @，从这间房已选的伙伴中选择。确认输入框上方出现了该伙伴的点名标签，再写“只核对餐费归类可能遗漏哪一笔”。同名厂商下有多型号时，读标签和连接说明，选具体的那一项。</li>
 <li>接话过程中，看消息下方的处理进度。要终止这一轮，点 <strong>停止本轮回复</strong>。再次进入同一房间可回看已保存的发言；本窗口内从一间房切去另一间，再回来，原房间尚未发出的文字和引用可以继续编辑。</li>
 </ol>
-<h3 id="discussion-2">用斜线把一个具体来源带进讨论</h3>
+<h3 id="discussion-2">2. 用斜线把一个具体来源带进讨论</h3>
 <p>先把光标放在准备引用的位置，点 <strong>/</strong> 或输入斜线并键入任务或聊天的关键词。在候选结果里核对标题、类型与状态。例如找“预算核算”的已完成合作任务，而不是同名的普通聊天。可用方向键选择、Enter 采纳、Esc 收起。选中的来源会显示成单独的标签，可以在发送前撤下；一条消息最多选择八项来源。</p>
 <blockquote>
 <p>示例输入<br/>
 参考已选的“预算核算”任务和“确认部门归类”聊天。请分别摘出两处对餐费的定义，说明是否会把同一张发票统计两次。暂时只讨论口径。</p>
 </blockquote>
 <p><strong>/</strong> 用于找本机任务或聊天，<strong>@</strong> 用于选接话伙伴；同一条可以同时带上两种标签。发送后从消息中的引用链接打开来源，展开 <strong>引用时的片段</strong> 核对当时取用的文字。来源如果已撤回，按界面的“不可用”状态处理，可以请资料所有者提供新的可用来源。对于原文特别长的任务，写出日期、文件名、段落或数值，可以让伙伴更容易找到你真正要讨论的位置。</p>
-<h3 id="discussion-3">从意见走到明确派工</h3>
+<h3 id="discussion-3">3. 从意见走到明确派工</h3>
 <p>当讨论还存在分歧，先写“只把餐费口径整理成一份草稿，列出已决定和还缺的数字”。收到草稿后再补充“差旅与会议分别列示；差旅中含餐补的凭证单列”。这样后面派工时有明确的原文可以追溯。若只需建议，保留在房间中即可。</p>
 <p>决定行动后，写清 <strong>采用哪一版决定、要做哪件事、交付什么</strong>。例如“按刚才的餐费归类草稿派工，沿用已选伙伴。请核对两条重复项，交付带原行号的差异清单；其他话题留在讨论室”。根据实际返回的关联入口 <strong>打开合作任务</strong>，核对来源、工作范围、成员和需要补充的条件。“已讨论”“已建立任务”“某阶段正在执行”“已有交付文件”可以是四个不同时间点；在任务页看进度，在讨论室保留取舍理由。</p>
-<h3 id="discussion-4">长房间和丢失回执</h3>
+<h3 id="discussion-4">4. 长房间和丢失回执</h3>
 <p>较长的讨论先显示最近的消息。向上滚动，点 <strong>加载更早的消息</strong>，一次展开一批历史。找原始依据时，从引用回原记录通常比逐屏找旧话题快。页面显示读取超时，可点 <strong>重新读取讨论</strong>；它重新读取的是这一间房。出现 <strong>原操作回执待核对</strong> 时，点带短编号的 <strong>核对原操作</strong>。创建房间时若收据迟到，先找到原房间；消息若已经保存，核对后再清理或继续编辑草稿。这样可以避免把同一句问题送给同一组伙伴两次。</p>
-<p><span class="figure"><button type="button" class="zoom" aria-label="放大图片 · 同一间讨论室保留发言。决定派工后可点“打开合作任务”，记忆变更由另一条“核对记忆变更”入口处理。"><img src="../assets/handbook/discussion.png" alt="同一间讨论室保留发言。决定派工后可点“打开合作任务”，记忆变更由另一条“核对记忆变更”入口处理。" loading="lazy" decoding="async" width="1440" height="960"/></button><span class="caption">同一间讨论室保留发言。决定派工后可点“打开合作任务”，记忆变更由另一条“核对记忆变更”入口处理。</span></span></p>
-<p>延伸阅读　<a href="#memory">工作中如何长期保留决定</a> · <a href="inside.html#memory-engine">记忆来源与撤回原理</a></p><nav class="turn" aria-label="前后章节"><a href="#web-chat"><span>← 上一章</span>打开官网聊天并带回有用的内容</a><a href="#memory"><span>下一章 →</span>保存和更正项目记忆</a></nav></article><article class="chapter" id="memory"><h2>保存和更正项目记忆</h2><p>聊天记录回答“我们当时说过什么”，记忆回答“下次遇到同一件事，应当带上哪条已经确认的条件”。一份有用的记忆至少写明对象、结论和生效条件。可以保留暂缓事项，也可以记录重新启动这项工作的条件。</p>
-<h3 id="memory-1">将明确要求留给下一次</h3>
+<p>延伸阅读　<a href="#memory">工作中如何长期保留决定</a> · <a href="inside.html#memory-engine">记忆来源与撤回原理</a></p><nav class="turn" aria-label="前后章节"><a href="#web-chat"><span>← 上一章</span>四、打开官网聊天并带回有用的内容</a><a href="#memory"><span>下一章 →</span>六、保存和更正项目记忆</a></nav></article><article class="chapter" id="memory"><h2>六、保存和更正项目记忆</h2><p>聊天记录回答“我们当时说过什么”，记忆回答“下次遇到同一件事，应当带上哪条已经确认的条件”。一份有用的记忆至少写明对象、结论和生效条件。可以保留暂缓事项，也可以记录重新启动这项工作的条件。</p>
+<h3 id="memory-1">1. 将明确要求留给下一次</h3>
 <p>在讨论室，你可以直接写“请记住：冬季预算比较统一按含税金额；涉及税率变化时，另外列出不含税金额，由财务确认后再采用”。另一种例子是“本机缺少绘图软件，先保留数据与绘图步骤，换到已安装该软件的设备后再作图”。前者约定日常口径，后者记录一个带重开条件的暂缓决定。尽量写清项目名称，避免今天的限制被误用到其他项目。</p>
 <p>从普通 API Chat 页底的 <strong>本机记忆</strong> 打开资料空间中的记忆页，在左侧选择 <strong>个人记忆</strong> 或具体项目；也可按 <strong>伙伴小房间</strong>、<strong>讨论室关联</strong> 查看。点 <strong>新增用户记忆</strong>，填写标题、内容、用途、适用状态等字段。在“适用条件与暂缓原因”里写可观察的条件，例如“收到财务确认的税率后再拆分”。有原文或已登记材料时选择相应来源或关联对象，保存后回到列表，展开条目核对关联和历史修订。</p>
 <p>查某个决定时，在 <strong>记忆话题</strong> 里输入“预算含税口径”或“绘图为何暂缓”，点 <strong>查找相关记忆</strong>。先看范围，再读内容和来源。个人习惯、项目决定与伙伴的观察可以各有记录；发现“伙伴推测我偏好……”时，用你的明确原话追加说明，就能区分观察和你真正作出的决定。</p>
-<h3 id="memory-2">临时停用、修订和删除</h3>
+<h3 id="memory-2">2. 临时停用、修订和删除</h3>
 <ul>
 <li><strong>想保留原记录，只补一句。</strong> 打开旧条目，点 <strong>追加补充或更正</strong>，写“12 月后新采购按不含税比较；此前已确认的预算继续使用旧口径”，并写明依据，点 <strong>保存追加更正</strong>。下一位能看见原修订和变更时间顺序。</li>
 <li><strong>想暂停取用。</strong> 展开 <strong>记忆整理与取用设置</strong>。<strong>按当前话题取用相关记忆</strong> 决定话题检索和相关取用；<strong>自动整理本机项目与对话记录</strong> 控制自动整理。调整其中一项即可针对眼前需求。暂停后原有条目仍可在列表阅读。</li>
 <li><strong>想处理重复或过时的条目。</strong> 进入 <strong>管理这条记忆</strong>，按需要准备覆盖、合并、归档或删除。到 <strong>确认具体记忆变更</strong> 逐条检查对象、修订和影响。合并预览会显示将保留的文本与会归档的来源；删除涉及历史正文时，应先读清预览。核对后勾选确认，再点 <strong>确认执行这项记忆变更</strong>。</li>
 <li><strong>想弄清为何仍在别处看到旧话。</strong> 从当前记忆的来源返回原聊天。记忆记录、聊天原文、已发出的官方会话各有自己的保存位置。需要更改其中哪一处，就在对应入口处理。官网发出的文字还受官网历史管理方式约束。</li>
-</ul><nav class="turn" aria-label="前后章节"><a href="#discussion"><span>← 上一章</span>在讨论室选择发言人、引用资料和安排工作</a><a href="#independent"><span>下一章 →</span>用独立 Work 修改文件并验收具体版本</a></nav></article><article class="chapter" id="independent"><h2>用独立 Work 修改文件并验收具体版本</h2><p>独立 Work 适合目标明确、一个伙伴就能交付的任务。第一次可以准备名为“预算练习”的目录，放一份允许修改的工作簿副本。假设工作表名为“预算”，B2 是数量 2，C2 是单价 100，D2 是公式 <code>=B2*C2</code>。打开副本确认这些位置后，再请伙伴修改。真实文件布局不同时，用自己的表名和位置替换示例。</p>
-<h3 id="independent-1">开始一个可核查的文件任务</h3>
+</ul><nav class="turn" aria-label="前后章节"><a href="#discussion"><span>← 上一章</span>五、在讨论室选择发言人、引用资料和安排工作</a><a href="#independent"><span>下一章 →</span>七、用独立 Work 修改文件并验收具体版本</a></nav></article><article class="chapter" id="independent"><h2>七、用独立 Work 修改文件并验收具体版本</h2><p>独立 Work 适合目标明确、一个伙伴就能交付的任务。第一次可以准备名为“预算练习”的目录，放一份允许修改的工作簿副本。假设工作表名为“预算”，B2 是数量 2，C2 是单价 100，D2 是公式 <code>=B2*C2</code>。打开副本确认这些位置后，再请伙伴修改。真实文件布局不同时，用自己的表名和位置替换示例。</p>
+<h3 id="independent-1">1. 开始一个可核查的文件任务</h3>
 <ol>
 <li>切到顶部 <strong>Work</strong>，选择 <strong>独立</strong>。在场景选择中，涉及表格和文稿就选 <strong>文档处理</strong>。需要在已有目录工作，打开输入区的添加菜单，点 <strong>选择工作区或项目</strong>，选已登记项目或 <strong>添加已有工作区</strong>。准备另开练习目录时用 <strong>新建项目</strong>。选了 <strong>不在项目中工作</strong>，再核对本次使用的工作位置。</li>
 <li>选伙伴，打开 <strong>选择工作连接与模型</strong>。先读工作连接的名称，再选型号。可选思考强度取决于当前连接，显示 <strong>由工作端管理</strong> 就沿用其设置。选项显示“连接已更新”时，重新选定当前的连接与型号。</li>
@@ -276,26 +276,26 @@ pre code { padding:0; background:none; color:inherit; }
 请读取预算练习目录中的“预算原版.xlsx”。在“预算”表将 B2 从 2 改为 3，保留 C2 单价和 D2 的公式。另存为“预算修订.xlsx”。回复中列出改动前后的数量、单价、合计，以及交付文件名。验收时我会打开文件，检查 D2 仍是公式且值为 300。</p>
 </blockquote>
 <p>数量、单价、总额和文件名让用户可以自行复核。写“把表格完善一下”会把改哪页、能否覆盖、怎样验收都留给伙伴猜测。对于真实项目，写清允许读写的目录、需要保留的原件以及交付物的打开方式，特别是有关联图表、注释或外链的工作簿。</p>
-<h3 id="independent-2">读懂执行过程并给正在工作的伙伴留言</h3>
+<h3 id="independent-2">2. 读懂执行过程并给正在工作的伙伴留言</h3>
 <p>在任务对话中看当前回合、所请求的型号、实际执行型号和已公开的步骤。某次运行可能有工具参数、操作结果、官方用量或父子任务；工作端返回哪些，页面就能展示哪些。长时间停在某个步骤时，先看它是否在等批准、等你回答、等待本机窗口选择，还是仍在生成。运行中可以打开任务详情了解上下文，回到同一聊天处理。</p>
 <p>需要加一句“另外保留表头颜色”，可以把这条说明发进当前工作对话。看到 <strong>已留给下一回合</strong>，表示说明已经排入下一个回合；它适合补充要求。若要阻止当前操作，直接点 <strong>停止</strong>，等本次状态从请求停止变成终态，再决定如何继续。对排队的要求改了主意，可以在那条说明旁点 <strong>撤回</strong>。</p>
 <p>需要沿用团队的一套写作或检验方法时，使用 <strong>选择本轮方法</strong>，查看可选的方法，再发出本轮消息。方法加入提示词和输出要求。它怎样写报告，与工作端是否能读目录、运行工具，分别由方法和本轮权限决定。正在运行时所选的方法可留到下一回合使用。</p>
-<h3 id="independent-3">打开成果、退回修改、接受正确的一版</h3>
+<h3 id="independent-3">3. 打开成果、退回修改、接受正确的一版</h3>
 <ol>
 <li>回合结束后点交付文件，或从 <strong>任务详情</strong> 找已保存的成果。先看文件名与对应回合。用可预览的内容快速检查版面，必须验证公式时打开实际工作簿，查看 D2 的公式栏，再检查显示值。</li>
 <li>如果总额显示 300 但 D2 被写成固定数字，选该文件旁的 <strong>修改此版</strong>，在工作消息中写“已核对本版，D2 当前是常量 300。请恢复 B2 × C2 的公式，保留其他修改，另交下一版”。当页面列出多个候选成果时，先选准确的文件再发送，以免改到原件或上一轮。</li>
 <li>拿到新版，改变练习副本的数量值，确认合计会跟着变化；检查完按需要恢复练习数值。再选择对应文件的 <strong>验收此版</strong>。如果只是想问“为什么选择这个公式”，直接在原任务聊天里提问，等看过文件再做验收决定。</li>
 <li>以后需要查找依据，从任务详情回到本轮运行、回复和交付记录。打开 <strong>已保存成果</strong> 可以核对具体版本。项目目录后来有新文件时，任务记录仍能指向当时交付的版本；对方要求看“你验收的那份”时，应从该版本出发。</li>
 </ol>
-<h3 id="independent-4">型号不可用、材料选错或运行中断</h3>
+<h3 id="independent-4">4. 型号不可用、材料选错或运行中断</h3>
 <p>若提示 <strong>本轮未能使用原型号</strong>，核对已保存的原要求，再在输入框下方选择可用型号，使用 <strong>使用所选型号重试</strong>。这是针对明确型号失败的操作。若状态写着 <strong>上次运行缺少完成回执</strong>，先点 <strong>核对运行状态</strong>；若是本机操作的回应未确认，点 <strong>核对原操作</strong>。两者分别核对正在运行的伙伴和这一次本地写入。看到部分交付物时先打开核对，避免因页面一时没刷新而让伙伴重复修改文件。</p>
 <p>在已结束的工作里，下一回合可补充文件并写明版本，例如“用刚上传的票据清单补核第三行”。若要改权限、改型号或绑定另一窗口，在下一回合发送前查看相应选择器。点击停止前写入的文件可能已有改动，重新开始前先看工作目录和该轮的成果状态。</p>
-<p>延伸阅读　<a href="inside.html#ownership">谁有权执行这一回合</a></p><nav class="turn" aria-label="前后章节"><a href="#memory"><span>← 上一章</span>保存和更正项目记忆</a><a href="#cooperation"><span>下一章 →</span>用合作 Work 分工、复核和交付</a></nav></article><article class="chapter" id="cooperation"><h2>用合作 Work 分工、复核和交付</h2><p>当“写出结果”和“独立检查这份结果”都很重要，可以用合作 Work。沿用预算例子，将总目标写成“交付可复算的预算修订表和一页差异说明”。负责修改的人和负责检查的人就有同一套交付标准。希望他们读同一份资料时，在开始前选定工作区与文件，检查各阶段的输入从哪里来。</p>
-<p><span class="figure"><button type="button" class="zoom" aria-label="放大图片 · 点合作方式旁的问号可读三种分工说明。后方的 P、D、C、A 分别对应计划、执行、检查和改进。"><img src="../assets/handbook/cooperation-methods.png" alt="点合作方式旁的问号可读三种分工说明。后方的 P、D、C、A 分别对应计划、执行、检查和改进。" loading="lazy" decoding="async" width="1440" height="900"/></button><span class="caption">点合作方式旁的问号可读三种分工说明。后方的 P、D、C、A 分别对应计划、执行、检查和改进。</span></span></p>
-<h3 id="cooperation-1">选对三种合作方式</h3>
+<p>延伸阅读　<a href="inside.html#ownership">谁有权执行这一回合</a></p><nav class="turn" aria-label="前后章节"><a href="#memory"><span>← 上一章</span>六、保存和更正项目记忆</a><a href="#cooperation"><span>下一章 →</span>八、用合作 Work 分工、复核和交付</a></nav></article><article class="chapter" id="cooperation"><h2>八、用合作 Work 分工、复核和交付</h2><p>当“写出结果”和“独立检查这份结果”都很重要，可以用合作 Work。沿用预算例子，将总目标写成“交付可复算的预算修订表和一页差异说明”。负责修改的人和负责检查的人就有同一套交付标准。希望他们读同一份资料时，在开始前选定工作区与文件，检查各阶段的输入从哪里来。</p>
+<p><span class="figure"><button type="button" class="zoom" aria-label="放大图片 · 点合作方式旁的问号可读三种分工说明。后方的 P、D、C、A 分别对应计划、执行、检查和改进。"><img src="../assets/handbook/cooperation-methods.png" alt="点合作方式旁的问号可读三种分工说明。后方的 P、D、C、A 分别对应计划、执行、检查和改进。" loading="lazy" decoding="async" width="540" height="880"/></button><span class="caption">点合作方式旁的问号可读三种分工说明。后方的 P、D、C、A 分别对应计划、执行、检查和改进。</span></span></p>
+<h3 id="cooperation-1">1. 选对三种合作方式</h3>
 <div class="table-scroll" tabindex="0"><table><thead><tr><th>选择</th><th>适合的起点</th><th>你参与的地方</th></tr></thead><tbody><tr><td><strong>固定流程</strong></td><td>数量、单价、表名、交付形式和验收条件都已确定</td><td>启动时给各阶段指定成员并确认范围；遇到材料或权限问题再处理</td></tr><tr><td><strong>负责人带队</strong></td><td>已知道要改预算，还需要决定先改哪些表、说明写到多细</td><td>参加第 0 轮需求讨论，核对负责人整理的任务说明，补足范围后进入正式阶段</td></tr><tr><td><strong>主持人—专家</strong></td><td>有两种合理的归类方案，需要分别陈述依据、成本与影响</td><td>选择主持人和专家，读各方意见与主持人的取舍；有业务分歧时由你给出决定</td></tr></tbody></table></div>
 <p>三种方式的正式工作都围绕 <strong>计划、执行、检查、改进</strong> 展开。固定流程可直接交给计划阶段。负责人或主持人先把需求问清楚；对话中记录的结论会成为后续任务说明。给两个阶段选同一连接时，可以完成不同岗位的工作；要求由不同伙伴分别核对时，应在分工表中实际指定不同的连接。</p>
-<h3 id="cooperation-2">配置轮次、成员和正式执行授权</h3>
+<h3 id="cooperation-2">2. 配置轮次、成员和正式执行授权</h3>
 <ol>
 <li>从 <strong>Work → 合作</strong> 新建，写目标并选好材料。发送后在 <strong>确认开始合作</strong> 查看工作区、合作方式和分工。如果是文件任务，核对材料在哪个工作区；已经选定的材料可能使工作区固定。</li>
 <li>在每轮填 <strong>本轮目标</strong>。第一轮可以写“按原公式修订数量并交付工作簿”，需要第二轮时写“据修订表制作差异说明，复核含税口径”。每个阶段先选工作端，再选 <strong>型号与连接</strong> 和思考强度。主持人模式另选主持人和 2 至 4 位专家。遇到不可用的型号或强度，改用当前连接实际提供的选项。</li>
@@ -307,15 +307,15 @@ pre code { padding:0; background:none; color:inherit; }
 <p>主持人—专家示例<br/>
 请专家甲从成本归属解释两种餐费口径，专家乙从可复算性指出各自需要的凭证。主持人整理出两种选择及对本月总额的影响。如果缺部门编码，请列出要问财务的字段，等我答复后再生成最终说明。</p>
 </blockquote>
-<h3 id="cooperation-3">在运行中调整，或给已交付的任务增加一轮</h3>
+<h3 id="cooperation-3">3. 在运行中调整，或给已交付的任务增加一轮</h3>
 <p>先在原合作聊天里查看当前轮次、阶段、正在处理的成员和最近交付。以下操作有不同的时间点。</p>
 <div class="table-scroll" tabindex="0"><table><thead><tr><th>当前状态和需要</th><th>操作</th><th>怎样核对</th></tr></thead><tbody><tr><td>任务运行中，调整接下来的一步</td><td>在 <strong>运行调整说明</strong> 写明范围，点 <strong>调整下一步</strong></td><td>看页面保存的调整与下一阶段的目标。希望当前动作尽快停止时选 <strong>打断并暂停</strong></td></tr><tr><td>因材料、登录或其他条件中断</td><td>读中断原因，补齐条件后写 <strong>续跑说明</strong>，点 <strong>从中断处继续</strong></td><td>看恢复的是原任务第几轮、哪个阶段。若某订阅型号明确被拒，页面会要求补选可用型号，再点标有轮次和阶段的重试按钮</td></tr><tr><td>已有可读交付，还想增加工作</td><td>在 <strong>继续这项合作</strong> 写新的验收目标，点 <strong>查看续作安排</strong></td><td>在 <strong>确认续作安排</strong> 核对新增轮次、成员、权限、时限和旧成果来源，再点 <strong>确认并开始续作</strong>，或确认排在已有轮次之后</td></tr><tr><td>状态未知，上一轮可能仍在处理</td><td>从原运行查看回执、待处理请求和最后已保存的内容</td><td>等原执行身份与状态核清后再决定继续；用同一批原件另开一项任务可能使两次写入重叠</td></tr></tbody></table></div>
 <p>例如原合作已经交付“预算修订.xlsx”，新增要求可以写“只新增一轮，把本版同比差异整理成一页说明。保留原工作簿和公式；新增检查人专门核对说明中的总数”。预览时确认变化只涉及新增轮次。输入或任务有更新、页面要求重新查看安排时，重新打开预览，按当前版本核对后确认。授权期已到、或本次要使用完全访问时，会出现对应的时限提示或单独确认。</p>
-<p>延伸阅读　<a href="inside.html#cooperation-engine">合作任务的原理</a> · <a href="#coordination">跨任务的项目统筹</a></p><nav class="turn" aria-label="前后章节"><a href="#independent"><span>← 上一章</span>用独立 Work 修改文件并验收具体版本</a><a href="#approvals"><span>下一章 →</span>处理工作权限、审批和待回答问题</a></nav></article><article class="chapter" id="approvals"><h2>处理工作权限、审批和待回答问题</h2><p>选择文件告诉伙伴“要处理哪份材料”；权限决定工作端“能做哪些动作”；验收记录的是“你接受哪一版交付”。三项分别核对，可以避免把“我同意读预算表”理解成“我已经接受了它写出的结果”。</p>
-<h3 id="approvals-1">先看本轮权限</h3>
+<p>延伸阅读　<a href="inside.html#cooperation-engine">合作任务的原理</a> · <a href="#coordination">跨任务的项目统筹</a></p><nav class="turn" aria-label="前后章节"><a href="#independent"><span>← 上一章</span>七、用独立 Work 修改文件并验收具体版本</a><a href="#approvals"><span>下一章 →</span>九、处理工作权限、审批和待回答问题</a></nav></article><article class="chapter" id="approvals"><h2>九、处理工作权限、审批和待回答问题</h2><p>选择文件告诉伙伴“要处理哪份材料”；权限决定工作端“能做哪些动作”；验收记录的是“你接受哪一版交付”。三项分别核对，可以避免把“我同意读预算表”理解成“我已经接受了它写出的结果”。</p>
+<h3 id="approvals-1">1. 先看本轮权限</h3>
 <p><strong>请求批准</strong> 按所选工作端的原生规则处理工具。需要你确认的动作会回到工作聊天。<strong>完全访问权限</strong> 可以让工作端在本机账号有权访问的范围内读写文件、运行命令、使用网络。希望只处理练习副本时，把工作目标和工作目录指向副本，并选择与任务相称的权限。单独创建一个目录或一间讨论室，在操作系统层面不会自动限制其他目录的访问。</p>
 <p>独立 Work 的选项随工作端变化。<strong>官方自动审核</strong> 只在相应工作端支持的情况下选择，仍受该端及账号策略约束。在电脑操作场景，如界面提供 <strong>仅操作选定窗口</strong>，可为相应 Codex 独立工作选这一项，再从添加菜单 <strong>电脑操作</strong> 绑定目标窗口，或等工作端提出选窗请求。此方式适合在给定窗口中操作；需要读取项目文件并交付工作簿的任务，应回到支持项目文件的路线。普通 API 聊天从输入区上传的附件走聊天材料处理，文件编辑和工具审批则从 Work 处理。</p>
-<h3 id="approvals-2">逐项答复，不批准错卡片</h3>
+<h3 id="approvals-2">2. 逐项答复，不批准错卡片</h3>
 <ol>
 <li>打开正在等待的原工作，读工作名称、当前阶段或成员，以及请求卡片。普通工具审批可展开 <strong>本次操作内容</strong>。涉及文档时读文件名、具体操作及目标版本；涉及电脑操作时读窗口名称与拟执行动作。</li>
 <li>例如目标是“另存预算修订.xlsx”，卡片却要求覆盖预算原版，点 <strong>拒绝</strong>，再给出“另存，不覆盖原版”的说明。若文件、范围和动作都符合目标，点 <strong>允许本次操作</strong>。卡片如果随后显示 <strong>执行已授权操作</strong>，说明已经登记授权，但这一步还需要从该卡片继续执行。</li>
@@ -323,7 +323,7 @@ pre code { padding:0; background:none; color:inherit; }
 <li>观察同一运行的卡片和状态变化，再处理下一项请求。点击后长时间未返回，先核对原操作；接近截止时也先看已有回执。一个项目有多个成员并行时，允许第一位读取文件并不会替第二位批准修改。</li>
 </ol>
 <p>拿到工作端返回的“已完成”后，仍要用任务约定的办法检查成果。对于预算例子，允许写入、实际出现修订文件、D2 公式正确、用户验收通过，分别有各自可以观察的结果。哪一步缺了，就回到那一步的记录继续。</p>
-<p>延伸阅读　<a href="inside.html#permissions">审批怎样绑定当前尝试</a></p><nav class="turn" aria-label="前后章节"><a href="#cooperation"><span>← 上一章</span>用合作 Work 分工、复核和交付</a><a href="#projects"><span>下一章 →</span>把一次工作放进项目，下一次还能找回来</a></nav></article><article class="chapter" id="projects"><h2>把一次工作放进项目，下一次还能找回来</h2><h3 id="projects-1">登记文件夹，从项目卡找到工作入口</h3>
+<p>延伸阅读　<a href="inside.html#permissions">审批怎样绑定当前尝试</a></p><nav class="turn" aria-label="前后章节"><a href="#cooperation"><span>← 上一章</span>八、用合作 Work 分工、复核和交付</a><a href="#projects"><span>下一章 →</span>十、把一次工作放进项目，下一次还能找回来</a></nav></article><article class="chapter" id="projects"><h2>十、把一次工作放进项目，下一次还能找回来</h2><h3 id="projects-1">1. 登记文件夹，从项目卡找到工作入口</h3>
 <p>假设你要替读书会准备周末活动。电脑里已经有报价单和报名表，先在资源管理器建好「周末读书会」文件夹，把准备让工作端读取的文件放进去。登记前看一眼地址栏，记住选的是本周活动目录，还是包含全年活动的上一级目录。这个选择会影响后续工具在哪里找文件。</p>
 <ol>
 <li>打开「工作与记录」中的「项目与工作区」，展开「登记新项目」。点「选择项目文件夹」，选刚准备的文件夹。</li>
@@ -332,13 +332,13 @@ pre code { padding:0; background:none; color:inherit; }
 <li>点「进入项目任务与对话」回到这个项目下的工作。要用本机表单直接生成文件，选「文档工具」。要组织几项有依赖关系的工作，选「统筹此项目」。项目卡还提供「电脑与开发工具」和「材料与成果版本」。</li>
 </ol>
 <p>项目文件夹保存日常打开的原件，资料库保存 Workdesk 的任务记录和已经登记的版本。只在资源管理器里放了一份报价单，项目的版本清单还可能是空的。等你在任务里选它作材料、保存成果或通过工具生成版本，再到清单里找。对话有自己的历史，工作副本有自己的文件位置；工作端实际能读写哪些位置、能否执行程序或联网，要看该次运行的权限。</p>
-<h3 id="projects-2">文件夹搬家、重名与旧记录</h3>
+<h3 id="projects-2">2. 文件夹搬家、重名与旧记录</h3>
 <p>你把目录从桌面移到数据盘后，先在资源管理器打开新目录，核对报价单和报名表都在。回到原项目卡，展开「项目设置与文件夹位置」，点「重新定位文件夹」。勾选能代表这个项目的已登记文件，点「选择新位置并核对」。在「目录核对预览」里检查旧位置、新位置和所选文件，确认后点「确认使用新位置」。过去的回合仍可说明当时使用了哪个目录，当前登记会指向新位置。重新检查依赖旧目录的授权和预约。</p>
 <p>如果两个项目都叫「读书会」，先用路径和所属任务辨别，再改成「市图读书会·冬季」等便于区分的名称。如果没有可勾选的核对文件，先查看页面说明，有条件时补存材料版本；这实际是另一个项目时，可以独立登记。项目卡上「移除闲置登记」旁会列出仍关联的任务、对话、草稿或目标。想把项目从视线中收起来，先考察记录归档；准备清理磁盘时，则要单独核实原件和备份。</p>
-<h3 id="projects-3">找版本、比较、导出或把一批材料归档</h3>
+<h3 id="projects-3">3. 找版本、比较、导出或把一批材料归档</h3>
 <p>点项目卡的「材料与成果版本」。每行列出材料类型、名称、字节数，以及一小段 SHA-256 摘要。两份文件都叫 budget.xlsx 时，先凭任务和轮次认来源，再用摘要区分精确内容。勾选两个版本点「比较两个版本」，文字文件有机会直接看到变化位置和摘录；二进制文件即使能判断内容不同，也应分别打开检查具体变化。可以勾选 1 至 32 个版本，点「导出选定版本」一起带走。读取、比较或准备导出时，当前项目会显示进度文字；点「取消读取」可以回到项目卡重新选择。</p>
 <p>如果要留下一次正式交接，展开「预约与归档」，打开「项目版本归档」，勾选材料后「预览选定范围」。检查清单里的文件、字节数、来源和原件位置，再「生成导出包」，按需「下载 ZIP 与清单」。本期工作告一段落，才「确认归档此范围」；后来发现活动还要追加报名，可以从归档记录「重开此范围」。这样，接手的人可以收到同一组版本，项目目录里也能继续做下期活动。</p>
-<p>延伸阅读　<a href="inside.html#materials">材料版本怎样定位原字节</a></p><nav class="turn" aria-label="前后章节"><a href="#approvals"><span>← 上一章</span>处理工作权限、审批和待回答问题</a><a href="#resources"><span>下一章 →</span>在右栏写东西，把值得留下的内容放进资料空间</a></nav></article><article class="chapter" id="resources"><h2>在右栏写东西，把值得留下的内容放进资料空间</h2><h3 id="resources-1">草稿、收录和导出各用在什么时候</h3>
+<p>延伸阅读　<a href="inside.html#materials">材料版本怎样定位原字节</a></p><nav class="turn" aria-label="前后章节"><a href="#approvals"><span>← 上一章</span>九、处理工作权限、审批和待回答问题</a><a href="#resources"><span>下一章 →</span>十一、在右栏写东西，把值得留下的内容放进资料空间</a></nav></article><article class="chapter" id="resources"><h2>十一、在右栏写东西，把值得留下的内容放进资料空间</h2><h3 id="resources-1">1. 草稿、收录和导出各用在什么时候</h3>
 <p>开会时想记三行待办，用右栏草稿就够了。想让下周的新对话还能找到「报销材料清单」，把它收录到资料空间。想通过邮件发给同事，或在 PowerPoint 中精修，再导出文件。三种动作可以在同一份内容上先后完成。</p>
 <ol>
 <li>在 Chat 或 Work 的标题栏点击右侧面板图标，也可按 <strong>Ctrl+Shift+B</strong>。在「快捷工作区」选「新建页面」，填写标题，在正文里用 Markdown 写「已决定」「待核对」，切到「预览」看效果。</li>
@@ -348,10 +348,10 @@ pre code { padding:0; background:none; color:inherit; }
 <li>准备演示时在右栏选「新建演示文稿」，给整份文稿命名，逐页填写幻灯片标题和正文，用「添加幻灯片」组织顺序内容。看当前页预览，再「导出 PowerPoint」。如果内容要留在工作台，另点「收录到资料空间」。复杂版式、动画和投影排练可在导出后继续。</li>
 </ol>
 <p>找文件时选「打开文件」，先选项目，再浏览目录或输入项目内路径。只需临时看一份桌面文件，点「打开本机文件」，选择 8 MB 以内的文件进行右栏预览。选过一个文件供自己查看后，伙伴要使用它，仍需要在具体回合里明确选入。右栏的「侧边聊天」适合提一个独立小问题，例如询问会议中某个术语，主对话的办理过程可以继续留在原处。</p>
-<h3 id="resources-2">固定常用页，边读原记录边写</h3>
+<h3 id="resources-2">2. 固定常用页，边读原记录边写</h3>
 <p>顶部「工作台视图」里的「固定当前标签」适合钉住本周的项目或某一条讨论。点固定标签能直接回到原页。在一份说明中选中需要比对的一段，点「分屏对照当前页或选区」，左边打开预算任务，右边对照原记录；要判断对方刚补充的内容，点「刷新原记录」，想处理来源处的事项则点「打开来源页」。固定时的文字适合复查当时看到的内容。读长文需要更多横向空间时可以「聚焦当前页」，再点「退出聚焦」。</p>
 <p>每次都要切换项目、资料空间和设置，可以进「配置个人工作台」。在「常用入口与快捷键」里选择常用入口和数字键，先点「预览修改」看变化，再「应用此配置」。在「自定义工具」中可以试一个字数统计、数字求和或逐行去重面板，生成草案后先用已知答案检验。比如粘贴三行名单，其中两行完全相同，核对去重结果，再决定是否保留。更复杂的工具可以「送到 Work 开发草稿」，在草稿里写清输入、输出和验收例子。要换回旧配置，先选历史修订「预览恢复」，确认影响的入口和面板再应用。</p>
-<h3 id="resources-3">建资料条目，让下次检索有线索</h3>
+<h3 id="resources-3">3. 建资料条目，让下次检索有线索</h3>
 <p>打开「资料空间」。左边的「全部资料」可跨分类找东西，「资料库」里有尚未归入知识库的笔记、参考文件和链接。「最近」适合找昨天刚打开的材料。「回收站」用来找回误移走的条目。</p>
 <ul>
 <li><strong>页面</strong>适合操作说明。在「新建」中选「新建页面」，写一个以后搜得到的标题，如「冬季读书会报销清单」，正文列收据、日期、经手人三项。给它加上「读书会, 报销」两个标签。</li>
@@ -359,7 +359,7 @@ pre code { padding:0; background:none; color:inherit; }
 <li><strong>文件</strong>适合保存收到的通知 PDF 和最后确认的表格。「收录文件」选择非空文件，每个最多 8 MB，确认名称、归属和标签后点「收录」。在资料详情里可预览适用格式或「下载文件」；文字预览提示截断时，下载后核对全文。</li>
 <li><strong>知识库</strong>适合把一组常用资料提供给指定项目。在「新建知识库」命名「本季活动制度」，编辑现有资料调整归属，或在收录新资料时选入。搜索时可以按类型筛选、切换卡片与列表；找不到熟悉的条目先「清除筛选」，再查回收站。</li>
 </ul>
-<p>编辑资料时，注意窗口提示「文字已在本窗口暂存」还是「已保存」。关闭编辑窗口时选「关闭并保留暂存」，之后从原条目继续；刚选择待收录的文件需重新选择。两个人或两个窗口修改同一条目，界面提醒版本冲突时，先复制你这一份要保留的文字，再打开最新条目合并。点「舍弃暂存」前检查丢弃的是哪个窗口的输入。误把已经收录的条目移入回收站，就在回收站里点「恢复资料」。</p><nav class="turn" aria-label="前后章节"><a href="#projects"><span>← 上一章</span>把一次工作放进项目，下一次还能找回来</a><a href="#references"><span>下一章 →</span>从文献查到可核对的引用，再交给下一轮工作</a></nav></article><article class="chapter" id="references"><h2>从文献查到可核对的引用，再交给下一轮工作</h2><h3 id="references-1">给项目选资料，核对模型引用的那一段</h3>
+<p>编辑资料时，注意窗口提示「文字已在本窗口暂存」还是「已保存」。关闭编辑窗口时选「关闭并保留暂存」，之后从原条目继续；刚选择待收录的文件需重新选择。两个人或两个窗口修改同一条目，界面提醒版本冲突时，先复制你这一份要保留的文字，再打开最新条目合并。点「舍弃暂存」前检查丢弃的是哪个窗口的输入。误把已经收录的条目移入回收站，就在回收站里点「恢复资料」。</p><nav class="turn" aria-label="前后章节"><a href="#projects"><span>← 上一章</span>十、把一次工作放进项目，下一次还能找回来</a><a href="#references"><span>下一章 →</span>十二、从文献查到可核对的引用，再交给下一轮工作</a></nav></article><article class="chapter" id="references"><h2>十二、从文献查到可核对的引用，再交给下一轮工作</h2><h3 id="references-1">1. 给项目选资料，核对模型引用的那一段</h3>
 <p>以给活动制定报销规则为例。你手上有去年和今年两版通知，希望这次只查今年的。先把当期通知或可检索的文字收进「本季活动制度」，再点资料空间左侧的「知识库」，打开「项目知识检索」，按以下顺序走一次。</p>
 <ol>
 <li>在「检索项目」选「周末读书会」。展开「知识库授权与索引」，勾选这次可用的知识库，点「保存项目授权」。从这一刻起，项目资料的可用范围有了明确记录。</li>
@@ -369,13 +369,13 @@ pre code { padding:0; background:none; color:inherit; }
 <li>回到 Work 输入区点「科研来源」，选本轮需要的项目资料集合，填检索内容，点「检索项目资料」。在目标摘录下点「选入本轮」，核对已选条目，点「完成」，再发送具体问题。例如「请根据已选通知列出交通费报销条件，每项注明来源位置；没有明文规定的项目单列」。</li>
 </ol>
 <p>给别人分享一条资料时，可在资料详情点「复制引用」。给伙伴布置有证据要求的任务，优先从「科研来源」选准确片段；给下周的项目接手人留依据，则从核过的命中结果点「用于记忆或接续」。这样在出现分歧时，可以回到有关版本和位置上讨论。</p>
-<h3 id="references-2">公开书目、自己的 BibTeX 和论文全文</h3>
+<h3 id="references-2">2. 公开书目、自己的 BibTeX 和论文全文</h3>
 <p>要找到一篇可能相关的论文，在「科研来源」里填题名片段或关键词，点「检索公开书目」。结果来自 Crossref。先按作者、年份和 DOI 区分同名文章，点「打开书目」核对，再「选入本轮」。如果准备做参考文献表，也可以「导出此书目为 BibTeX」，复制导出文本。</p>
 <p>你已有文献管理软件导出的书目时，展开「BibTeX 导入与导出」，将文本粘贴进框内，点「导入 BibTeX」，检查识别出的条目，再在需要的条目旁点「选入本轮书目」。检查作者是否齐全、年份和 DOI 是否正确，尤其注意题名相同的预印本和期刊版。导出后的内容会出现在 BibTeX 文本框；需要 .bib 文件时复制保存，并与原书目分开命名。</p>
 <p>书目能支持「这篇论文叫什么、谁写的、何时发表」。要回答「作者用多少人做实验、表 2 比较了哪两组」，还需取得可阅读的全文，在本机保存允许使用的资料，把相关页或文字放进项目授权范围。检索后打开原页核对样本量、单位、表注，再把明确的版本和摘录选进回合。网络不可用时仍可检索本机已授权且已建索引的资料，公开书目可在网络恢复后再查。</p>
-<h3 id="references-3">让后续任务继承一个经过确认的决定</h3>
+<h3 id="references-3">3. 让后续任务继承一个经过确认的决定</h3>
 <p>在「资料空间 → 记忆与项目接续」选对应项目，点「新增用户记忆」。标题写「交通费上限按本季制度」，正文写金额口径、适用日期和例外审批人，填适用条件，关联来源。区别用户明确决定、伙伴观察和推断，对容易过期的规则尤为重要。下次按话题查找相关记忆时，打开「来源与修改依据」核对原话和时间，规则过期后再调整适用状态。</p>
-<p>「记忆整理与取用设置」分别控制自动整理本机已有记录和按当前话题取用。临时只想自己看记录时，可以暂停话题取用；项目决定需要传给下一位参与者时，进入「项目接续材料」，展开「选择工作项和材料版本」，按需要选定来源，再「按所选来源生成接续材料」。接续时把相应材料交给新任务，并提醒它检查条件是否还适用。例如去年会议纪要可以说明当时为什么这样安排，但今年的报销标准仍应以今年生效的通知为准。</p><nav class="turn" aria-label="前后章节"><a href="#resources"><span>← 上一章</span>在右栏写东西，把值得留下的内容放进资料空间</a><a href="#workbook"><span>下一章 →</span>从一张预算表练会成果制作、预览与验收</a></nav></article><article class="chapter" id="workbook"><h2>从一张预算表练会成果制作、预览与验收</h2><h3 id="workbook-1">用文档工具做出第一版，数量 2、合计 200</h3>
+<p>「记忆整理与取用设置」分别控制自动整理本机已有记录和按当前话题取用。临时只想自己看记录时，可以暂停话题取用；项目决定需要传给下一位参与者时，进入「项目接续材料」，展开「选择工作项和材料版本」，按需要选定来源，再「按所选来源生成接续材料」。接续时把相应材料交给新任务，并提醒它检查条件是否还适用。例如去年会议纪要可以说明当时为什么这样安排，但今年的报销标准仍应以今年生效的通知为准。</p><nav class="turn" aria-label="前后章节"><a href="#resources"><span>← 上一章</span>十一、在右栏写东西，把值得留下的内容放进资料空间</a><a href="#workbook"><span>下一章 →</span>十三、从一张预算表练会成果制作、预览与验收</a></nav></article><article class="chapter" id="workbook"><h2>十三、从一张预算表练会成果制作、预览与验收</h2><h3 id="workbook-1">1. 用文档工具做出第一版，数量 2、合计 200</h3>
 <p>读书会要订两套材料，每套 100 元。主办人希望拿到能继续改数量的工作簿。这一例可以直接从项目卡完成，适合还没有模型连接、但已经装好本机文档组件的用户。先把答案写在纸上：第一版应为 200 元；如果改订三套，应为 300 元。</p>
 <ol>
 <li>在「周末读书会」项目卡点「文档工具」，先核对面板顶上的项目目录。「关联任务」可以保留「仅关联当前项目」。如果这份表属于已有任务，选择正确的任务和执行尝试，方便后来从该任务找到作业。</li>
@@ -388,7 +388,7 @@ pre code { padding:0; background:none; color:inherit; }
 <li>下载这一版，用表格软件选 D2，看单元格显示 200，公式栏为 <code>=B2*C2</code>。如果从工作对话的成果卡打开，右栏可以切换工作表，选中单元格看公式。项目的文档作业卡按格式提供下载或预览，XLSX 在这里可以直接下载核对。保留下载件，作为与下一版比较的依据。</li>
 </ol>
 <p><span class="figure"><button type="button" class="zoom" aria-label="放大图片 · 预算表的关键输入。B2 为单价，C2 为数量，D2 选择公式；下方另外填写重算后应得到的 200。"><img src="../assets/handbook/budget-form.png" alt="预算表的关键输入。B2 为单价，C2 为数量，D2 选择公式；下方另外填写重算后应得到的 200。" loading="lazy" decoding="async" width="518" height="739"/></button><span class="caption">预算表的关键输入。B2 为单价，C2 为数量，D2 选择公式；下方另外填写重算后应得到的 200。</span></span></p>
-<h3 id="workbook-2">从这一版继续修改，只改数量</h3>
+<h3 id="workbook-2">2. 从这一版继续修改，只改数量</h3>
 <p>第一版已经发给主办人，他回复「再加一套」。从第一版成果文件旁点「以此版本继续修改」。模板区应既显示文件名又显示版本摘要。看到熟悉的名称但选错了摘要，就「更换模板」，回到确实发出去的那版。</p>
 <ol>
 <li>在单元格区仅写 <code>C2</code>，类型选「数值」，值填 <code>3</code>。核对区仍填 <code>D2</code>，预期数值改为 <code>300</code>。输出名可填 <code>读书会预算-三套.xlsx</code>。</li>
@@ -396,14 +396,14 @@ pre code { padding:0; background:none; color:inherit; }
 <li>如果文件里显示 300，但 D2 已变成手填的数值，仍未满足「能继续改数量」。在该文件行点「退回修改」，在「版本意见」写「D2 须保留 =B2*C2；把 C2 改为 4 时应得到 400」，再点「确认退回此版本」。有了修正版后继续核验。通过时，在要交的那一行选「验收」，填写「确认单价 100，数量 3，总额 300，D2 保留公式」，再「确认验收此版本」。</li>
 <li>若用官方工作端做同一练习，可以在原任务中发送「请基于刚才那版只将 C2 改为 3，保留 D2 公式，另存并核对合计」。任务回复里出现数字后，仍打开对应成果版本核对一次；保存的工作记录能告诉你哪个回合做了修改。</li>
 </ol>
-<h3 id="workbook-3">拿到其他格式，先知道要验什么</h3>
+<h3 id="workbook-3">3. 拿到其他格式，先知道要验什么</h3>
 <div class="table-scroll" tabindex="0"><table><thead><tr><th>成果</th><th>打开后的第一项检查</th><th>需要进一步核实时</th></tr></thead><tbody><tr><td>Word 文档</td><td>先看标题层级、段落和表格，在有分页预览时看换页</td><td>如当前显示文字预览，下载 DOCX 看页眉页脚、目录和分页；模板中应保留的批注、表格或图片也按原要求抽查。</td></tr><tr><td>PowerPoint</td><td>在预览选择指定幻灯片，核对页码与内容</td><td>有页面图时看排版，显示「本页文字预览」时只能据此核对文字。任务中有「修改第 N 页」时可直接指定页码提出修改，导出后在演示软件里演练。</td></tr><tr><td>PDF</td><td>翻「上一页／下一页」，检查附件是否为正确页数、指定页是否能辨认</td><td>文档工具中可以提取指定页面、合并多个 PDF、填写表单字段或导出已有文本层。扫描件用「识别预览页中的图像文字（OCR）」并选语言，核对数字、小数点和人名。</td></tr><tr><td>Markdown、纯文本、CSV</td><td>看标题、编码、列顺序和首行数据</td><td>大 Markdown 在工作预览先画开头的排版摘要，「查看预览原文」可读预览范围内的原文。需要查最后一行、合计或所有列时下载完整原件；CSV 用表格软件核对分隔符和前导零。</td></tr><tr><td>图片与排版输出</td><td>核对图面、图注、尺寸比例和单位</td><td>HTML、LaTeX、Word 等作业如有对应排版输出，打开该版的预览和原文件分别查。出现原件下载提示时，可在适用应用打开。</td></tr><tr><td>源码与脚本</td><td>看改动位置、比较材料和已记录的运行结果</td><td>在提供代码证据的任务预览中，查看「运行记录」，确认对应的是本次文件。确需运行时核对项目目录、脚本版本、参数及权限。看得到源代码、已有退出结果、已验证业务效果是三个不同问题。</td></tr></tbody></table></div>
 <p>做 Word 报告时，文档工具可勾「按报告结构排版」，设置页眉页脚、可更新目录和页码。修改已有 DOCX 或 PPTX 时，按目的选文字替换、替换插图或编辑图表数据点。先核准对象序号、页码、系列和数据点，再生成新版本。例如改价格图上第三个柱子的数值，应保留标题、其余分类和来源注释。若只给了助手一张图，仍要检查成果文件中实际存在图表对象还是一张图片，这关系到下一位编辑者能否改数值。</p>
-<p><span class="figure"><button type="button" class="zoom" aria-label="放大图片 · 长 Markdown 成果的右栏预览。下方按钮打开前十万字符的原文，右上角可下载含所有行的原件。"><img src="../assets/handbook/long-result.png" alt="长 Markdown 成果的右栏预览。下方按钮打开前十万字符的原文，右上角可下载含所有行的原件。" loading="lazy" decoding="async" width="503" height="901"/></button><span class="caption">长 Markdown 成果的右栏预览。下方按钮打开前十万字符的原文，右上角可下载含所有行的原件。</span></span></p>
-<h3 id="workbook-4">一份文件验收完，怎样结束整项工作</h3>
+<p><span class="figure"><button type="button" class="zoom" aria-label="放大图片 · 读书会物料清单的右栏预览。点下方按钮可读前十万字符的原文，点右上角“下载原件”可取得完整清单。"><img src="../assets/handbook/long-result.png" alt="读书会物料清单的右栏预览。点下方按钮可读前十万字符的原文，点右上角“下载原件”可取得完整清单。" loading="lazy" decoding="async" width="514" height="961"/></button><span class="caption">读书会物料清单的右栏预览。点下方按钮可读前十万字符的原文，点右上角“下载原件”可取得完整清单。</span></span></p>
+<h3 id="workbook-4">4. 一份文件验收完，怎样结束整项工作</h3>
 <p>独立工作中需要留存回复和指定文件时，进入「成果与验收」，查找「保存本回合成果」。填写项目内的相对路径，每行一个；只需保存回复时可留空。保存后逐件核对，然后在目标版本上接受或退回。下载文件用于个人检查，验收记录用于让下个接手人知道选中了哪版。原工作继续进行时，退回意见最好写清原版本、差异和再次通过的条件。</p>
 <p>统筹一个完整项目时，核算底稿、预算表、主持人说明可能由不同成员产出。进入「统筹此项目」，在对应节点「选择本次交接的成果」，勾版本，再「交接选定版本」。负责检查的节点可「登记独立检查」，勾所查的前置成果，填依据，选「登记检查通过」或「退回指定版本返工」。最终交付区勾选要纳入的任务成果，填写交付说明，点「生成待验收清单」。对每项用「预览与比较」检查具体文件；需要交付附件时按清单下载。三份都合格才「接受整份清单」。仅主持人说明写错时间，就选对应任务并写验收意见，「退回所选任务」，把返工集中在那份成果及受影响的后续工作。</p>
-<p>延伸阅读　<a href="inside.html#documents">技术卷中的同一份工作簿</a></p><nav class="turn" aria-label="前后章节"><a href="#references"><span>← 上一章</span>从文献查到可核对的引用，再交给下一轮工作</a><a href="#extensions"><span>下一章 →</span>用场景、Skills 和 MCP 为新任务准备工作方法</a></nav></article><article class="chapter" id="extensions"><h2>用场景、Skills 和 MCP 为新任务准备工作方法</h2><h3 id="extensions-1">把方法、输出要求和工具各放到合适位置</h3>
+<p>延伸阅读　<a href="inside.html#documents">技术卷中的同一份工作簿</a></p><nav class="turn" aria-label="前后章节"><a href="#references"><span>← 上一章</span>十二、从文献查到可核对的引用，再交给下一轮工作</a><a href="#extensions"><span>下一章 →</span>十四、用场景、Skills 和 MCP 为新任务准备工作方法</a></nav></article><article class="chapter" id="extensions"><h2>十四、用场景、Skills 和 MCP 为新任务准备工作方法</h2><h3 id="extensions-1">1. 把方法、输出要求和工具各放到合适位置</h3>
 <p>如果每次做活动预算都要解释「保留公式、每版另存、列出变化」，可以把这段工作方法写进「场景与预设」。项目选择「文档处理」有助于归类，新工作再按该场景选合适的预设。Skill 适合一套能重复使用、带配套说明或资源的方法。MCP 适合让工作端接入具有明确工具名称和参数的服务，例如查询一份已授权的内部目录。单纯约定写作格式，用提示词或 Skill 就够了。</p>
 <ol>
 <li>在「设置 → 插件与 Skills」打开「场景与预设」，选场景，点「新建预设」。名称填「活动预算复核」，提示词写「先确认物品、单价和数量，输入缺失时列出待问项」，输出要求写「交付可编辑 XLSX，列出公式位置和已通过的检查」。</li>
@@ -411,20 +411,20 @@ pre code { padding:0; background:none; color:inherit; }
 <li>新建一项文档处理工作查看采用的预设。已有工作沿用它绑定的版本和权限。碰到必须改变方法的业务要求，可以在允许的回合入口选择本轮方法，或另开使用新预设的工作，并交接原材料。</li>
 <li>给另一台机器分享配置，可用「分享与恢复场景配置」，选预设修订「导出场景包」。接收方在导入时核对来源、提示、交付要求和依赖，选择新建预设或替换同名预设，重新绑定已经核对的本机连接或能力，再「确认绑定并保存」。</li>
 </ol>
-<p><span class="figure"><button type="button" class="zoom" aria-label="放大图片 · 在扩展管理中查看各场景预设。卡片同时显示是否为场景默认、启用状态、能力数和可追溯的版本。"><img src="../assets/handbook/scene-presets.png" alt="在扩展管理中查看各场景预设。卡片同时显示是否为场景默认、启用状态、能力数和可追溯的版本。" loading="lazy" decoding="async" width="1440" height="900"/></button><span class="caption">在扩展管理中查看各场景预设。卡片同时显示是否为场景默认、启用状态、能力数和可追溯的版本。</span></span></p>
-<h3 id="extensions-2">安装工作方法，以及确认它真的参与了本轮</h3>
+<p><span class="figure"><button type="button" class="zoom" aria-label="放大图片 · 扩展管理中的场景预设。每张卡片都能看出这份预设是否已启用、是否为默认，以及它的版本。"><img src="../assets/handbook/scene-presets.png" alt="扩展管理中的场景预设。每张卡片都能看出这份预设是否已启用、是否为默认，以及它的版本。" loading="lazy" decoding="async" width="1161" height="1001"/></button><span class="caption">扩展管理中的场景预设。每张卡片都能看出这份预设是否已启用、是否为默认，以及它的版本。</span></span></p>
+<h3 id="extensions-2">2. 安装工作方法，以及确认它真的参与了本轮</h3>
 <p>在「设置 → 插件与 Skills → Skills」点「导入 Skill」，选择含 SKILL.md 和配套文件的本机文件夹，填写能追溯到作者或仓库的来源。检查导入内容和版本，再启用。导入后的初始状态为停用。插件包可从「管理插件」导入，检查清单中哪些 Skills、哪些 MCP 声明能够适配，再按实际需要启用；工作端本身的全局插件在该端管理。替换方法时用「更新版本」，保留旧任务的可追溯版本。恢复历史版本后重新确认启用状态。</p>
 <p>如果任务表现得像没读过方法，先打开本轮的场景和能力预设，查是否选中了对的修订，再看扩展的「加载与操作记录」。预设里勾了能力，说明配置已保存；工作端收到输入、返回实际目录、工具执行成功分别有自己的记录。沿任务查到哪一步，就从下一步排查。比如目录可读但调用失败，应保留工具名称、服务修订和参数去核对，反复导入同一 Skill 通常帮不上这一步。</p>
-<h3 id="extensions-3">接入 MCP，先读目录，再决定是否执行一次工具</h3>
+<h3 id="extensions-3">3. 接入 MCP，先读目录，再决定是否执行一次工具</h3>
 <p>在「MCP 连接」点「添加连接」，填唯一名称。本地程序选 stdio，需要程序绝对路径、工作目录和程序参数，每行一项；远程服务选 HTTP，填支持的 Streamable HTTP 地址。需要登录的服务，按官方工作端支持的方式配置认证。表单里不要把口令写进名称、路径示例或可分享的说明。</p>
 <p>保存配置后，按需要启用，点「连接检查」，核对实际返回的「工具目录」。打开具体工具的名称、说明和参数格式。只想知道有哪些工具，到这里即可。需要做一个小检查，例如读取一笔测试记录，点「调用一次」，选准确的任务或单独手动调用，按所示格式填 JSON 对象，确认服务、版本、工具和参数后执行。先从能核对答案的只读动作开始，查看返回内容，再绑定给实际任务。</p>
-<p>在「加载与操作记录」按任务筛选，能分开查到连接检查、调用和原生控制事件。远端超时、返回待核对或停止结果未知时，先看原作业和原回执；特别是对有写入作用的工具，不要用第二次点击来试探第一次是否成功。任务能否实际使用该 MCP，要以当前工作端、连接路线、已加载目录和本轮权限为准。</p><nav class="turn" aria-label="前后章节"><a href="#workbook"><span>← 上一章</span>从一张预算表练会成果制作、预览与验收</a><a href="#usage"><span>下一章 →</span>看懂一次调用的用量，再决定要不要让任务自动继续</a></nav></article><article class="chapter" id="usage"><h2>看懂一次调用的用量，再决定要不要让任务自动继续</h2><h3 id="usage-1">额度、消耗、估算和预算分别看哪里</h3>
+<p>在「加载与操作记录」按任务筛选，能分开查到连接检查、调用和原生控制事件。远端超时、返回待核对或停止结果未知时，先看原作业和原回执；特别是对有写入作用的工具，不要用第二次点击来试探第一次是否成功。任务能否实际使用该 MCP，要以当前工作端、连接路线、已加载目录和本轮权限为准。</p><nav class="turn" aria-label="前后章节"><a href="#workbook"><span>← 上一章</span>十三、从一张预算表练会成果制作、预览与验收</a><a href="#usage"><span>下一章 →</span>十五、看懂一次调用的用量，再决定要不要让任务自动继续</a></nav></article><article class="chapter" id="usage"><h2>十五、看懂一次调用的用量，再决定要不要让任务自动继续</h2><h3 id="usage-1">1. 额度、消耗、估算和预算分别看哪里</h3>
 <p>打开「设置 → 用量与预算」。先在「账户额度」选伙伴，留意显示的是哪个账号、来源和观察时间；以前用过的连接可以展开「历史连接额度」。例如账号剩余比例很低，而最近本项目只用了少量 Token，可能还有账号在其他地方的消耗。先把账号和渠道对应起来，再对厂商账单。</p>
 <div class="table-scroll" tabindex="0"><table><thead><tr><th>想回答的问题</th><th>入口与查法</th></tr></thead><tbody><tr><td>最近哪种型号用得多？</td><td>点「按伙伴／模型」，设伙伴和周期，看命中输入、未命中输入、输出以及总量。比较两份报告前统一周期。</td></tr><tr><td>周五突然变高，从哪天开始？</td><td>点「按日期」，选择近 7 天等周期。在每天、每周和累计视图间切换，选中格子或柱子查看当天或该段读数。累计的起点随所选周期变化。</td></tr><tr><td>某个时刻到底有哪些记录？</td><td>点「按调用」，看时间、来源账号、型号、所属任务和阶段。可分别看调用或估算费用。翻页时保留同一筛选条件，从任务链接打开明细。</td></tr><tr><td>为什么同一份报告用了三次？</td><td>点「按工作任务」，选项目，搜任务名，展开「轮次、阶段与重试」和「对应调用与原生用量」。看是整理、审核两个阶段，还是失败后又有一次新尝试。</td></tr></tbody></table></div>
 <p>逐请求回执、原生运行汇总和用量待核有不同的粒度。记了多少行不一定等于收费几次；具体费用是按本机已记录用量和对应费率估算，缺回执或缺价格时的横线应按未知处理。若同一厂商既供普通 API 又供官方工作端，检查渠道和账号再核对；要确定实际扣款，使用相应服务方账单。页面读取失败时点「重试」或「刷新用量」，旧任务继续用原有记录查。</p>
-<p><span class="figure"><button type="button" class="zoom" aria-label="放大图片 · 按伙伴和模型汇总的隔离样例。可分别读到缓存命中、未命中和输出量；两个型号中只有一行显示费用估算。"><img src="../assets/handbook/usage-models.png" alt="按伙伴和模型汇总的隔离样例。可分别读到缓存命中、未命中和输出量；两个型号中只有一行显示费用估算。" loading="lazy" decoding="async" width="1440" height="950"/></button><span class="caption">按伙伴和模型汇总的隔离样例。可分别读到缓存命中、未命中和输出量；两个型号中只有一行显示费用估算。</span></span></p>
+<p><span class="figure"><button type="button" class="zoom" aria-label="放大图片 · 用量按伙伴和型号分行列出。图中可以比较缓存命中、未命中和输出量，只有一个型号有费用估算。"><img src="../assets/handbook/usage-models.png" alt="用量按伙伴和型号分行列出。图中可以比较缓存命中、未命中和输出量，只有一个型号有费用估算。" loading="lazy" decoding="async" width="1440" height="950"/></button><span class="caption">用量按伙伴和型号分行列出。图中可以比较缓存命中、未命中和输出量，只有一个型号有费用估算。</span></span></p>
 <p>要约束一个项目接下来能派几次，进入「按工作任务」，展开「项目预算与用量」，选择预算项目。填「累计派发上限」「同时预留上限」，为「费用无法判定时」选允许并记录缺项，或阻止派发，再「保存项目预算」。例如你愿意为试做和一次复核共预留两次派发，先看累计已结算几次、目前预留几次，再定累计值。这里控制的是次数、并发和未知价格策略，金额估算和 Token 报告不能充当自动扣费上限。</p>
-<h3 id="usage-2">选对计划，再填时间与完成标准</h3>
+<h3 id="usage-2">2. 选对计划，再填时间与完成标准</h3>
 <p>「计划与目标任务」里先判断是约时间、重复一套流程，还是反复改进同一目标。四种常见需求的做法如下。</p>
 <ul>
 <li><strong>周五给做完的工作发一次后续要求。</strong> 用「新建定时计划」，选一项已完成且支持原会话接续的官方工作，填首次时间、时区、次数和将发送的消息。仔细读完消息再「保存并启用计划」，这一步已授权它按计划发送。如果期间有人在原工作里先续了一轮，检查计划是否暂停，再按最新上下文安排。</li>
@@ -434,50 +434,50 @@ pre code { padding:0; background:none; color:inherit; }
 </ul>
 <p>预约读取一个项目内文件、检查开发环境等本机工具操作，可从项目卡「预约与归档 → 工具预约」单独设置。写清操作、文件路径、首次执行时间、时区、周期与最多次数，核对后「授权并保存预约」。如果原文件版本变化、授权过期或预算不足，按当前轮次提示处理，先看已有作业再继续。</p>
 <p>定时派发需要服务运行；电脑休眠或关机时不承诺唤醒，错过的工作轮次不会补发。重启后回计划页查「下次」和状态，必要时手动继续。「暂停后续派发」保留计划并挡住下一轮。若眼下已有运行，还要去原回合处理停止并核对结果。遇到「派发待核对」时，记下当前轮次、打开原命令回执；新建一个计划可能把一件事办两次。</p>
-<p>延伸阅读　<a href="inside.html#accounting">一次费用的来源与去重</a></p><nav class="turn" aria-label="前后章节"><a href="#extensions"><span>← 上一章</span>用场景、Skills 和 MCP 为新任务准备工作方法</a><a href="#preferences"><span>下一章 →</span>把提醒变成待办，让设置适合自己的日常习惯</a></nav></article><article class="chapter" id="preferences"><h2>把提醒变成待办，让设置适合自己的日常习惯</h2><h3 id="preferences-1">从通知直接办原任务</h3>
+<p>延伸阅读　<a href="inside.html#accounting">一次费用的来源与去重</a></p><nav class="turn" aria-label="前后章节"><a href="#extensions"><span>← 上一章</span>十四、用场景、Skills 和 MCP 为新任务准备工作方法</a><a href="#preferences"><span>下一章 →</span>十六、把提醒变成待办，让设置适合自己的日常习惯</a></nav></article><article class="chapter" id="preferences"><h2>十六、把提醒变成待办，让设置适合自己的日常习惯</h2><h3 id="preferences-1">1. 从通知直接办原任务</h3>
 <p>进入「设置 → 通知」，按需要开启「需要我审批」「运行失败」「成果待验收」。在「任务收件箱」用收件项目和处理状态筛选。收到「成果待验收」先点「打开来源」或「打开原轮次」，看那一轮提交了什么，打开文件、填写验收决定，再返回收件箱「标为已处理」。收件箱勾掉的是提示；批准工具、提供输入或接受交付，要在对应操作入口完成。</p>
 <p>也可以为本周活动加自己的提醒。先选一个具体项目，展开「新增待办或提醒」，类型选「提醒」，填「周五向主办人确认材料数量」，设置提醒时间，必要时关联任务标识，再点「保存到所选项目」。发现自己勾早了，切到已处理列表「重新打开」。要查某个提醒跟哪件事有关，展开「来源与处理回执」可以同时看到原轮次和处理记录。需要马上知道什么时候该自己操作时，再到「运行监控」看待审批、待补充和状态待核对的项目。</p>
-<h3 id="preferences-2">常用设置与一项改动的核对方法</h3>
+<h3 id="preferences-2">2. 常用设置与一项改动的核对方法</h3>
 <p>点设置后按 <strong>Ctrl+K</strong> 搜关键词，如「关闭」「昵称」「默认模型」。常规选项保存后看该项旁的反馈。昵称通过文字框旁的「保存」提交。设置「启动时打开」和关闭窗口前的确认，可以按自己的使用频率选；修改「文件默认打开方式」后，用一份练习文件验证双击或打开动作是否符合习惯。</p>
 <p>外观中可选浅色、深色或跟随系统。需要让某个区域更清楚，先选「配色主题」和「配色区域」，调整背景、边框颜色与透明度，点「预览」，观察实际区域，再「保存配色」。只想撤回一个区域的实验，选「此区域恢复默认」。另一个窗口已经保存时，先「重新读取已保存配色」核对差异。</p>
-<p>新工作使用错误型号时，去「账号与模型」核对连接，再看「新工作默认模型」；文件、命令和网络访问的默认偏好在「Work 权限」。核对原任务时请看它保存的实际型号与权限。项目外工作放错地方，打开「数据与记录」查「项目外工作默认目录」。只想找已经收起来的旧对话，点「查看与恢复归档」；要带走正文则选记录的导出入口。改设置前记下旧值，用新建的练习任务检验默认项，更容易分清是新设置生效还是原任务沿用了旧配置。</p><nav class="turn" aria-label="前后章节"><a href="#usage"><span>← 上一章</span>看懂一次调用的用量，再决定要不要让任务自动继续</a><a href="#backup"><span>下一章 →</span>换电脑、修程序或回到旧版本前，先选对恢复对象</a></nav></article><article class="chapter" id="backup"><h2>换电脑、修程序或回到旧版本前，先选对恢复对象</h2><h3 id="backup-1">留下一份能找回来的备份</h3>
+<p>新工作使用错误型号时，去「账号与模型」核对连接，再看「新工作默认模型」；文件、命令和网络访问的默认偏好在「Work 权限」。核对原任务时请看它保存的实际型号与权限。项目外工作放错地方，打开「数据与记录」查「项目外工作默认目录」。只想找已经收起来的旧对话，点「查看与恢复归档」；要带走正文则选记录的导出入口。改设置前记下旧值，用新建的练习任务检验默认项，更容易分清是新设置生效还是原任务沿用了旧配置。</p><nav class="turn" aria-label="前后章节"><a href="#usage"><span>← 上一章</span>十五、看懂一次调用的用量，再决定要不要让任务自动继续</a><a href="#backup"><span>下一章 →</span>十七、换电脑、修程序或回到旧版本前，先选对恢复对象</a></nav></article><article class="chapter" id="backup"><h2>十七、换电脑、修程序或回到旧版本前，先选对恢复对象</h2><h3 id="backup-1">1. 留下一份能找回来的备份</h3>
 <p>一次完整保管通常要照顾三处：工作台的任务和成果记录、项目文件夹里的原件、尚未收录的右栏草稿。比如读书会结束后，先把最终预算下载到活动交接目录，把右栏会议纪要「收录到资料空间」或导出，然后给当前资料库做备份。账号凭据和运行组件另行管理。</p>
-<p><span class="figure"><button type="button" class="zoom" aria-label="放大图片 · 本地存储页的备份区。尚无备份时可以创建本地快照，之后从“管理备份”按记录核对或导出。"><img src="../assets/handbook/storage-backup.png" alt="本地存储页的备份区。尚无备份时可以创建本地快照，之后从“管理备份”按记录核对或导出。" loading="lazy" decoding="async" width="969" height="213"/></button><span class="caption">本地存储页的备份区。尚无备份时可以创建本地快照，之后从“管理备份”按记录核对或导出。</span></span></p>
+<p><span class="figure"><button type="button" class="zoom" aria-label="放大图片 · 本地存储页的备份区。第一次备份时点“创建备份”，以后从“管理备份”查看记录或导出副本。"><img src="../assets/handbook/storage-backup.png" alt="本地存储页的备份区。第一次备份时点“创建备份”，以后从“管理备份”查看记录或导出副本。" loading="lazy" decoding="async" width="969" height="213"/></button><span class="caption">本地存储页的备份区。第一次备份时点“创建备份”，以后从“管理备份”查看记录或导出副本。</span></span></p>
 <ol>
-<li>打开「设置 → 本地存储与恢复」，先看「当前资料库」和「查看保存位置」，核对这是刚完成工作的实例。点「创建备份」，在「管理备份」查看记录时间、位置和完成状态。</li>
+<li>打开「设置 → 本地存储与恢复」，看「当前资料库」的名称，展开下方的「查看保存位置」，确认这是刚才那项工作所用的资料库。点「创建备份」，在「管理备份」查看备份时间、保存位置和完成状态。</li>
 <li>在备份管理页展开「备份范围与恢复条件」，核对包含和排除项。要把副本带到另一块盘，在该条备份上「核对并导出副本」，然后单独保存项目原目录和需要交接的外部文件。</li>
-<li>有规律工作可在「自动备份」选择每 24 小时或每 7 天，查看最近操作和下次时间。自动备份安排在空闲时，服务关闭期间错过的备份会合并处理。遇到实例忙、空间不足或待核对，先看原命令和运行状态。不要把「已安排」当作已经拿到可用副本。</li>
-<li>只想把启动页、文件打开方式、通知等常规偏好带去另一实例，用「迁移通用偏好」导出，目标端「预览偏好文件」，查看差异再「应用以上偏好」。账号、工作端权限和本机路径届时分别设置。</li>
+<li>可在「自动备份」选择每 24 小时或每 7 天，查看上次记录和下次时间。自动备份在空闲时进行，服务关闭期间错过的备份会合并处理。若提示工作台正忙、磁盘空间不足或结果待核对，打开原记录查看进度。等「管理备份」显示完成后再取用副本。</li>
+<li>只想把启动页、文件打开方式、通知等偏好带到另一份 Workdesk，可以用「迁移通用偏好」导出。打开要使用这些设置的 Workdesk，点「预览偏好文件」，看过差异再选「应用以上偏好」。账号、工作端权限和文件位置需要在目标端分别设置。</li>
 </ol>
-<h3 id="backup-2">资料误操作后怎样恢复，以及何时先停下来</h3>
+<h3 id="backup-2">2. 资料误操作后怎样恢复，以及何时先停下来</h3>
 <p>单条笔记误移入回收站，先在资料空间恢复；只有确需整库回到指定时间点时才进入资料库恢复。先保存备份时间之后新增的成果和决定，记录现用库路径，检查还有没有运行、待审批、待核对的回合。旧备份里的状态无法说明今天刚派出的工作究竟结束了没有。</p>
 <p>进入「管理备份」或「管理恢复」。已有登记的备份直接选择；手里是已导出的备份文件夹，先「选择备份文件夹导入」。恢复要求核对同一台账的已登记备份。点「暂存恢复」，检查暂存目标、来源、版本和核对结果。此时可回头检查现用库中的新增资料，等准备好才点「核对后切换到此资料库」，按提示完成切换。遇到摘要失败、来源不符或有在途回合，按界面原因处理并保留原库。</p>
-<p>重开后逐项核对：正确的项目目录是否可用，目标记录和成果版本是否能打开，账号要不要重新连接，计划是否在暂停，原来的授权是否需要重新确认。外部目录搬家用项目卡重新定位。程序需要退版本而用户资料仍完好时，看维护记录里「恢复上一版」的程序操作，避免为修程序去恢复整套业务资料。</p><nav class="turn" aria-label="前后章节"><a href="#preferences"><span>← 上一章</span>把提醒变成待办，让设置适合自己的日常习惯</a><a href="#maintenance"><span>下一章 →</span>报修、更新工作端，以及提出自己的升级需求</a></nav></article><article class="chapter" id="maintenance"><h2>报修、更新工作端，以及提出自己的升级需求</h2><h3 id="maintenance-1">一个功能出错时，怎样把问题交给维护伙伴</h3>
+<p>重开后逐项核对：正确的项目目录是否可用，目标记录和成果版本是否能打开，账号要不要重新连接，计划是否在暂停，原来的授权是否需要重新确认。外部目录搬家用项目卡重新定位。程序需要退版本而用户资料仍完好时，看维护记录里「恢复上一版」的程序操作，避免为修程序去恢复整套业务资料。</p><nav class="turn" aria-label="前后章节"><a href="#preferences"><span>← 上一章</span>十六、把提醒变成待办，让设置适合自己的日常习惯</a><a href="#maintenance"><span>下一章 →</span>十八、报修、更新工作端，以及提出自己的升级需求</a></nav></article><article class="chapter" id="maintenance"><h2>十八、报修、更新工作端，以及提出自己的升级需求</h2><h3 id="maintenance-1">1. 一个功能出错时，怎样把问题交给维护伙伴</h3>
 <p>打开「维护中心 → 维护」的「报告问题」。描述里写入口、动作、实际结果和期待结果。例如「项目与工作区 → 材料与成果版本，已勾两版，点比较后一直没有文字；同一时刻可以打开该项目任务。希望看到差异或可操作的错误提示」。原任务已有维护入口时从那里进入，保留回到来源的路径。凭据、私人原文和无需复现问题的文件无需贴进说明。</p>
-<p><span class="figure"><button type="button" class="zoom" aria-label="放大图片 · 一份可复现的报修示例，写明入口、动作和所见结果。暂未连接维护伙伴时也可以登记问题。"><img src="../assets/handbook/maintenance-report.png" alt="一份可复现的报修示例，写明入口、动作和所见结果。暂未连接维护伙伴时也可以登记问题。" loading="lazy" decoding="async" width="743" height="322"/></button><span class="caption">一份可复现的报修示例，写明入口、动作和所见结果。暂未连接维护伙伴时也可以登记问题。</span></span></p>
+<p><span class="figure"><button type="button" class="zoom" aria-label="放大图片 · 报修单写明从哪里进入、点了什么、看到了什么。还没连接维护伙伴时，也可以先登记问题。"><img src="../assets/handbook/maintenance-report.png" alt="报修单写明从哪里进入、点了什么、看到了什么。还没连接维护伙伴时，也可以先登记问题。" loading="lazy" decoding="async" width="743" height="322"/></button><span class="caption">报修单写明从哪里进入、点了什么、看到了什么。还没连接维护伙伴时，也可以先登记问题。</span></span></p>
 <ol>
 <li>选择可用的「维护伙伴」、模型及连接，点「提交并诊断」。当前未接通伙伴也可「登记问题」，保存原记录，然后去「账号与模型」连好，从这条记录「开始诊断」。启动诊断会打开实际维护工作，按所选连接使用额度；维护任务使用完全访问，留意实际操作和原生请求。</li>
 <li>在维护记录读工作状态和伙伴回复。「待审批操作」或「待补充输入」就在该记录处理，也可点「查看工作过程」。提供新线索用「发送补充说明」，保留原问题及已有发现。出现原操作回执待核对时点「核对原操作回执」。</li>
-<li>有修改后「查看改动」，确认涉及的是预期功能，点「验证修复」。看到可安装时才选「安装已验证的修复」，准备好重启当前实例再「确认并重启」。从刚才报错的入口做一遍原动作，例如重新勾同一对版本，检查是否获得比较结果。</li>
+<li>有修改后点「查看改动」，确认涉及的是你报修的功能，再点「验证修复」。看到可安装时，选「安装已验证的修复」，准备好重新打开 Workdesk 后点「确认并重启」。回到刚才报错的地方做一遍原动作，例如重新勾选同一对版本，看能否显示比较结果。</li>
 <li>复现步骤确实通过后「标记已解决」。如果验证失败，可以按记录提示返回编辑副本继续修复。安装后遇到新问题，查看该次更新的「恢复上一版」。还没解决可以「标记未解决」并补充情况；后续可「重新打开」。需要公开反馈时，先读将公开的标题和内容，只有你决定公开才点「确认公开并提交 Issue」。</li>
 </ol>
-<h3 id="maintenance-2">官方组件有新版，还是我想给 Workdesk 加功能？</h3>
+<h3 id="maintenance-2">2. 官方组件有新版，还是我想给 Workdesk 加功能？</h3>
 <p><strong>已有工作端或连接的型号目录发生变化</strong>，进「维护中心 → 更新」，点「立即检查」，分别看「官方工作端」的当前与新版，以及「连接的型号目录」的刷新结果。某工作端显示「可更新」时，核对版本和当前工作，再「立即更新」。显示「待适配」时点「查看适配需求」。在「更新设置」里可选定期检查的间隔，以及只提示、空闲时更新或发现新版后自动更新。运行结果要看当前状态与记录；安装版 Workdesk 程序自身的更新沿「Workdesk 发行版更新」入口处理。</p>
 <p><strong>想改进 Workdesk 的用法</strong>，进「维护中心 → 升级」，在「提出升级需求」写想完成的事，展开「添加验收方式」。例如「希望从任务结果直接预览仪器 CSV。验收时打开一份含单位的样表，列名和单位完整，下载仍可获得全部数据」。接通伙伴可「提交并开始升级」，只想先留需求也可「登记升级需求」。后续从同一条升级记录补充，核对候选改动，依次验证、安装，在自己的样本上复做后再「验收完成」。如果安装成功但单位仍丢失，选「暂未达成」，将具体样表和未达到的条件留给下一轮。</p>
 <p>遇到跨功能的问题，可从「设置 → 帮助与诊断」点「预览诊断摘要」，检查版本、采集时间、协议和待处理作业，按需「保存当前摘要」。具体哪个文件失败、哪轮工作未知，则从原任务、运行监控和原命令回执继续查。把用户看得见的现象、程序版本、可核实的原记录一起提交，维护伙伴就能复查同一个问题。</p>
-<p>延伸阅读　<a href="inside.html#maintenance-engine">候选构建和撤回的原理</a></p><nav class="turn" aria-label="前后章节"><a href="#backup"><span>← 上一章</span>换电脑、修程序或回到旧版本前，先选对恢复对象</a><a href="#computer"><span>下一章 →</span>在练习项目中操作文件、网页和桌面窗口</a></nav></article><article class="chapter" id="computer"><h2>在练习项目中操作文件、网页和桌面窗口</h2><p>从 <strong>项目 → 项目卡 → 电脑与开发工具</strong> 进入。顶部显示项目根或项目标识，下面依次是关联任务、操作和参数。项目内练习可将关联范围选为「当前项目」。从已有任务发起时，先选择属于它的尝试，这样之后能从同一任务找到输出。打开工具面板只会读取工具和可关联对象；点 <strong>授权并执行本次操作</strong> 才会授权这组参数并启动。</p>
-<h3 id="computer-1">做一次看得见的文件操作</h3>
+<p>延伸阅读　<a href="inside.html#maintenance-engine">候选构建和撤回的原理</a></p><nav class="turn" aria-label="前后章节"><a href="#backup"><span>← 上一章</span>十七、换电脑、修程序或回到旧版本前，先选对恢复对象</a><a href="#computer"><span>下一章 →</span>十九、在练习项目中操作文件、网页和桌面窗口</a></nav></article><article class="chapter" id="computer"><h2>十九、在练习项目中操作文件、网页和桌面窗口</h2><p>从 <strong>项目 → 项目卡 → 电脑与开发工具</strong> 进入。顶部显示项目根或项目标识，下面依次是关联任务、操作和参数。项目内练习可将关联范围选为「当前项目」。从已有任务发起时，先选择属于它的尝试，这样之后能从同一任务找到输出。打开工具面板只会读取工具和可关联对象；点 <strong>授权并执行本次操作</strong> 才会授权这组参数并启动。</p>
+<h3 id="computer-1">1. 做一次看得见的文件操作</h3>
 <ol>
 <li>在项目内准备一份内容简单的 <code>notes.txt</code>，写入「预算复核」。选 <strong>项目文件 → 查看文件</strong>，填写项目内文件路径，授权执行。到 <strong>作业与输出</strong> 展开执行记录，核对这条作业的状态和授权身份。结果提供 <strong>查看输出</strong> 时可以原地阅读，也可以下载保存。</li>
 <li>切换到 <strong>复制到新文件</strong>，原路径仍填 <code>notes.txt</code>，新位置填项目里尚未使用的 <code>notes-review.txt</code>。提交一次，等完成，再用 <strong>列出目录</strong> 核对新旧两个名称。点「新建或替换文件内容」前，先核对目标确实是准许修改的那一份。</li>
 <li>如果这个项目是 Git 仓库，可以再用 <strong>Git 工作区状态</strong> 看变化。需要把同一改动交给别人评阅时，记录工作副本、分支、文件名和差异。「暂存文件」「提交指定文件」「从 Git 恢复指定文件」会更改工作区或版本记录，输入框里的相对路径决定实际对象。</li>
 <li>想运行已有的校验程序，可选 <strong>运行项目脚本（Python 或 Node.js .cjs）</strong>。填项目内脚本和参数，每行一个参数。运行中点 <strong>查看终端输出</strong>；确实在等待输入时，<strong>发送一行</strong> 会写给这次作业的进程。脚本应来自自己信任、并已检查过的项目。</li>
 </ol>
-<h3 id="computer-2">看到屏幕上的东西，再决定是否动作</h3>
+<h3 id="computer-2">2. 看到屏幕上的东西，再决定是否动作</h3>
 <p>网页操作需要授权站点和页面地址。先用 <strong>读取网页</strong> 检查自己的演示页，再决定要填写哪个元素或操作哪个按钮。动态页操作还会要求用于回读结果的元素 ID。结果文本体现这次回读看到的状态。有外部副作用的动作若提示「操作结果待核对」，先去目标页面查实际结果，再从作业记录查原回执。</p>
 <p>桌面练习可打开一个只含练习文字的窗口。在 <strong>桌面窗口 → 查看指定窗口与控件</strong> 填写窗口完整标题。成功后找到这条检查作业的窗口回执，点 <strong>使用此窗口</strong>。此时可以截取指定窗口；需要填写或触发按钮时，继续选有相应能力的目标控件。若应用重开、标题变化或控件已重建，重新检查窗口后再选择。截图显示的是当时的窗口，文档中的电话号码、项目路径和账号名称也可能被截进去，发送给别人之前应查看图上有什么。</p>
 <p>没有已安装的电脑工具、当前任务没有可绑定的尝试，或目标应用没有暴露所需控件时，界面会给出相应原因。把操作、项目和提示记下来，能更快判断缺的是组件、绑定还是控件支持。点过一次执行但返回中断时，用 <strong>查原回执</strong>。工具作业完成后，展开「执行记录」可以把屏幕上的结果和那次授权对应起来。</p>
-<p>延伸阅读　<a href="inside.html#computer-engine">电脑操作的绑定和回执</a></p><nav class="turn" aria-label="前后章节"><a href="#maintenance"><span>← 上一章</span>报修、更新工作端，以及提出自己的升级需求</a><a href="#coordination"><span>下一章 →</span>统筹一个有前后依赖的项目</a></nav></article><article class="chapter" id="coordination"><h2>统筹一个有前后依赖的项目</h2><p>合作 Work 适合围绕一个目标分工推进。项目统筹还可以把多个任务、各自的依赖、交接版本和最终清单放在一个项目里。例如，准备一份研究简报时，需要先整理数据，再画图，最后由另一位伙伴核对原始表与图上的数字。三个节点各有验收条件，材料要沿着这个顺序交接。</p>
+<p>延伸阅读　<a href="inside.html#computer-engine">电脑操作的绑定和回执</a></p><nav class="turn" aria-label="前后章节"><a href="#maintenance"><span>← 上一章</span>十八、报修、更新工作端，以及提出自己的升级需求</a><a href="#coordination"><span>下一章 →</span>二十、统筹一个有前后依赖的项目</a></nav></article><article class="chapter" id="coordination"><h2>二十、统筹一个有前后依赖的项目</h2><p>合作 Work 适合围绕一个目标分工推进。项目统筹还可以把多个任务、各自的依赖、交接版本和最终清单放在一个项目里。例如，准备一份研究简报时，需要先整理数据，再画图，最后由另一位伙伴核对原始表与图上的数字。三个节点各有验收条件，材料要沿着这个顺序交接。</p>
 <ol>
 <li>从项目卡点 <strong>统筹此项目</strong>。在 <strong>计划</strong> 的「项目第 0 轮」填项目目标、完成标准、范围与约束。练习可填「交付一份带预算变更说明的表格」「复核人能从原始数量和单价重算出 300」。选择自己希望参与决策的程度。</li>
 <li>在「里程碑与任务」里给每一项填名称、所属里程碑、目标和验收条件。为「复核预算」勾选其前置任务「修订预算」；选择工作方式、可用连接和写入范围。<strong>保存计划草案</strong> 会留下可继续编辑的版本。展开 <strong>请统筹 Agent 建议任务安排</strong> 再点 <strong>调用所选工作端规划</strong> 才会启动一次规划工作。先看建议，再决定是否采用。</li>
@@ -485,12 +485,14 @@ pre code { padding:0; background:none; color:inherit; }
 <li>在完成的生产任务展开 <strong>选择本次交接的成果</strong>，勾选实际文件版本并点 <strong>交接选定版本</strong>。前置工作交来了两份同名文件时，对照版本摘要再选。独立检查者完成自己的任务后，可以在相应节点 <strong>登记独立检查</strong>，选前置任务、具体版本和检查依据，再登记通过或退回指定版本返工。</li>
 <li>去 <strong>交付与验收</strong> 选择纳入的任务成果，写交付说明并 <strong>生成待验收清单</strong>。打开清单中各项的 <strong>预览与比较</strong> 或 <strong>下载此版本</strong>，沿「检查依据」回到原证据。接受整批时点 <strong>接受整份清单</strong>；需要返工时选中相关任务、写明问题，再 <strong>退回所选任务</strong>。清单可以另存交付说明并导出，后续读者便能找到你验过的那一批。</li>
 </ol>
-<p>如果只是让一位伙伴改一张表，一条独立 Work 就足够。需要跨多个任务复用材料、由不同角色独立检查，或最后把交付批次锁定时，项目统筹才会省下反复核对版本的时间。</p><nav class="turn" aria-label="前后章节"><a href="#computer"><span>← 上一章</span>在练习项目中操作文件、网页和桌面窗口</a><a href="#recovery"><span>下一章 →</span>退出、重开与常见故障速查</a></nav></article><article class="chapter" id="recovery"><h2>退出、重开与常见故障速查</h2><h3 id="recovery-1">暂时离开与完整停止</h3>
+<p>如果只是让一位伙伴改一张表，一条独立 Work 就足够。需要跨多个任务复用材料、由不同角色独立检查，或最后把交付批次锁定时，项目统筹才会省下反复核对版本的时间。</p><nav class="turn" aria-label="前后章节"><a href="#computer"><span>← 上一章</span>十九、在练习项目中操作文件、网页和桌面窗口</a><a href="#recovery"><span>下一章 →</span>二十一、退出、重开与常见故障速查</a></nav></article><article class="chapter" id="recovery"><h2>二十一、退出、重开与常见故障速查</h2><h3 id="recovery-1">1. 暂时离开与完整停止</h3>
 <p>下班前先分别看聊天、任务和原生审批。给仍在运行的工作留出完成时间，或按原任务的停止流程处理。看到「正在停止」时仍可能有收尾中的进程，看到「结果待核对」时保留原编号。这两种状态都值得在离开前记下来。要第二天接着写一份重要文本，先确认草稿保存，需长期留存则收录进资料空间或导出。</p>
-<p>关闭桌面窗口后，后台状态由实例管理。使用已登记开发副本时，想完整停止，运行对应的 <strong>Workdesk-开发-停止.cmd</strong>，然后用状态入口核对界面服务和核心服务均为 STOPPED，并确认原桌面窗口已关闭。若提示回到原窗口确认，按提示处理。已安装版本使用本次安装提供的停止或维护入口。需要重新工作时，从同一入口启动，再按项目、任务和尝试找回原记录。遇到重启后待核对的运行，先核回执和目标结果。</p>
-<h3 id="recovery-2">从看见的现象开始排查</h3>
-<div class="table-scroll" tabindex="0"><table><thead><tr><th>你看到了什么</th><th>先做这件事</th><th>成功时能看到什么</th></tr></thead><tbody><tr><td>重新打开后历史全空</td><td>核对版本、用户根和项目；查自己之前用了哪个启动入口</td><td>找回原实例及原项目，再打开上一条记录</td></tr><tr><td>本机页面正常，伙伴很久没有新回复</td><td>打开原任务，区分排队、待审批、待输入和仍在运行；看最后一次有时间的事件</td><td>确认本机在等什么；有审批时在关联卡片作答</td></tr><tr><td>页面切换慢或旧进度长时间不变</td><td>记下是点击未反馈、已显示加载，还是远端没有进度；用原页面的重读或刷新入口</td><td>读取到已保存状态、仍在进行的工作或具体错误</td></tr><tr><td>点击写操作后掉线</td><td>保留原页或记下操作号；连接恢复后选择核对原保存、查原回执或原任务</td><td>查到的是同一个操作、作业或任务</td></tr><tr><td>很长的 Markdown 首屏只有一部分</td><td>在提供摘要的预览中切换原文，完整内容用相应版本的下载入口</td><td>能检查完整文件的末行、字节数或摘要</td></tr><tr><td>用量页里费用未知，或总数和预想不同</td><td>核对时间区间、连接、任务尝试和计量来源，分开看用量、估算、预算和账号额度</td><td>能说清哪部分已有记录、哪部分仍缺费用数据</td></tr><tr><td>退回文件后似乎又看到旧文件</td><td>从原任务核对交付尝试、版本摘要及验收状态，必要时重新打开该版本</td><td>当前比较的两份材料各自有明确来源</td></tr><tr><td>故障反复出现，需要报修</td><td>记录版本、入口、时间、操作、实际提示与预期；导出已检查过的诊断或附去除个人内容的截图</td><td>维护者能从原对象定位，并在独立样本复现</td></tr></tbody></table></div>
-<p>需要更细的路径时，可以从<a href="#approvals">审批与待回答问题</a>、<a href="#backup">备份与恢复</a>或<a href="#maintenance">维护中心</a>继续读。给伙伴交接疑难问题时，附上第三层的<a href="inside.html#receipts">命令与回执说明</a>，让接手者从同一个编号查起。</p><nav class="turn" aria-label="前后章节"><a href="#coordination"><span>← 上一章</span>统筹一个有前后依赖的项目</a><a href="inside.html#source-map"><span>下一章 →</span>从一个按钮走到正确的源码目录</a></nav></article><a class="back-index" href="#contents">返回本层目录 ↑</a></div></main><dialog id="viewer" aria-label="图片查看器"><div class="viewer-bar"><span class="image-caption"></span><button type="button" class="image-scale" aria-pressed="false">原始尺寸</button><button type="button" class="close" autofocus>关闭</button></div><div class="image-viewport"><img alt=""></div></dialog><script>(function readerControls() {
+<p>关闭桌面窗口后，后台服务可能仍在运行。安装版若提供「停止 Workdesk」，可从这次安装的开始菜单入口停止。文件夹运行版沿用随该版本提供的退出或维护方式。</p>
+<p>单独配置的开发版有两个专用入口。先双击开发文件夹里的 <strong>Workdesk-开发-停止.cmd</strong>。若提示回到原窗口确认，先确认关闭，再打开 <strong>Workdesk-开发-状态.cmd</strong>，查看界面服务和核心服务是否都显示 <code>STOPPED</code>，并确认原窗口已经关闭。</p>
+<p>下次从原来的入口打开，到原项目找到那一项任务和上次执行记录。如果仍提示「结果待核对」，先看原回执和目标文件，再决定下一步。</p>
+<h3 id="recovery-2">2. 从看见的现象开始排查</h3>
+<div class="table-scroll" tabindex="0"><table><thead><tr><th>你看到了什么</th><th>先做这件事</th><th>成功时能看到什么</th></tr></thead><tbody><tr><td>重新打开后历史全空</td><td>确认是从平时的快捷方式或文件夹打开，再看当前资料库的位置和项目</td><td>打开原项目后能找到上次的记录</td></tr><tr><td>本机页面正常，伙伴很久没有新回复</td><td>打开原任务，区分排队、待审批、待输入和仍在运行；看最后一次有时间的事件</td><td>确认本机在等什么；有审批时在关联卡片作答</td></tr><tr><td>页面切换慢或旧进度长时间不变</td><td>记下是点击未反馈、已显示加载，还是远端没有进度；用原页面的重读或刷新入口</td><td>读取到已保存状态、仍在进行的工作或具体错误</td></tr><tr><td>点击写操作后掉线</td><td>保留原页或记下操作号；连接恢复后选择核对原保存、查原回执或原任务</td><td>查到的是同一个操作、作业或任务</td></tr><tr><td>很长的 Markdown 首屏只有一部分</td><td>在提供摘要的预览中切换原文，完整内容用相应版本的下载入口</td><td>能检查完整文件的末行、字节数或摘要</td></tr><tr><td>用量页里费用未知，或总数和预想不同</td><td>核对时间区间、连接、任务尝试和计量来源，分开看用量、估算、预算和账号额度</td><td>能说清哪部分已有记录、哪部分仍缺费用数据</td></tr><tr><td>退回文件后似乎又看到旧文件</td><td>从原任务核对交付尝试、版本摘要及验收状态，必要时重新打开该版本</td><td>当前比较的两份材料各自有明确来源</td></tr><tr><td>故障反复出现，需要报修</td><td>记下版本、时间、点了什么和实际提示，再说明原本想得到什么。可附上隐去个人内容的截图或看过的诊断摘要</td><td>维护伙伴能找到这项工作，按同样的步骤检查问题</td></tr></tbody></table></div>
+<p>需要更细的路径时，可以从<a href="#approvals">审批与待回答问题</a>、<a href="#backup">备份与恢复</a>或<a href="#maintenance">维护中心</a>继续读。给伙伴交接疑难问题时，附上第三层的<a href="inside.html#receipts">命令与回执说明</a>，让接手者从同一个编号查起。</p><nav class="turn" aria-label="前后章节"><a href="#coordination"><span>← 上一章</span>二十、统筹一个有前后依赖的项目</a><a href="inside.html#source-map"><span>下一章 → · 架构与原理</span>一、从一个按钮走到正确的源码目录</a></nav></article><a class="back-index" href="#contents">返回本层目录 ↑</a></div></main><dialog id="viewer" aria-label="图片查看器"><div class="viewer-bar"><span class="image-caption"></span><button type="button" class="image-scale" aria-pressed="false">原始尺寸</button><button type="button" class="close" autofocus>关闭</button></div><div class="image-viewport"><img alt=""></div></dialog><script>(function readerControls() {
   function prepareImages() {
     const pictures=[...document.querySelectorAll('main img')];
     for(const item of pictures)item.loading='eager';

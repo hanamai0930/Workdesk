@@ -8,30 +8,76 @@
 
 **本卷目录**
 
-1. [从一个按钮走到正确的源码目录](#source-map)
-2. [桌面点了“开始”，谁有权执行](#ownership)
-3. [一笔事务如何跨过 Go 与 Python](#transactions)
-4. [从按钮、命令 UUID 到可以重新找到的回执](#receipts)
-5. [独立工作怎样走到选定的官方伙伴](#native)
-6. [合作任务怎样把讨论变成有约束的执行](#cooperation-engine)
-7. [权限、审批和失败恢复怎样指向原回合](#permissions)
-8. [多个任务能否同时推进，取决于什么证据](#concurrency)
-9. [在隔离样本上做一次可复核的改动](#engineering-practice)
-10. [文档从输入版本到可验收的交付文件](#documents)
-11. [项目材料是一个版本目录](#materials)
-12. [从资料空间到可复查的知识引用](#knowledge)
-13. [本机记忆的来源、修订和撤回](#memory-engine)
-14. [用量的归属、重复计算与未知金额](#accounting)
-15. [维护候选如何从补丁变成可撤回的程序版本](#maintenance-engine)
-16. [为一个新界面动作选择合适的权限与回执](#computer-engine)
-17. [为长会话和大文件做一次可解释的性能检查](#performance)
-18. [给接手开发的伙伴留下一条可复核的修改路径](#contribute)
+- [一、从一个按钮走到正确的源码目录](#source-map)
+  - [1. 本机窗口和官网视图为何分开](#source-map-1)
+  - [2. React 与旧控制器怎样交接](#source-map-2)
+- [二、桌面点了“开始”，谁有权执行](#ownership)
+  - [1. 两个本地端口，一个活动库所有者](#ownership-1)
+  - [2. 启动身份如何贯穿一次执行](#ownership-2)
+- [三、一笔事务如何跨过 Go 与 Python](#transactions)
+  - [1. SQLite 的连接、事务与业务对象](#transactions-1)
+  - [2. 一条管道为何需要两个方向](#transactions-2)
+  - [3. 如何取消等待，并保住已经写了一半的帧](#transactions-3)
+  - [4. 谁负责回收进程树](#transactions-4)
+- [四、从按钮、命令 UUID 到可以重新找到的回执](#receipts)
+  - [1. 一条命令的两个返回路径](#receipts-1)
+  - [2. 页面应在什么时候解除“待核对”](#receipts-2)
+  - [3. 提交成功后，为什么还有 RESERVED 和 QUEUED](#receipts-3)
+- [五、独立工作怎样走到选定的官方伙伴](#native)
+  - [1. 先看冻结的连接，再去找执行者](#native-1)
+  - [2. Python 任务和 Go 原生运行如何互认](#native-2)
+  - [3. 怎样找到真正的工具活动、结果与接续能力](#native-3)
+- [六、合作任务怎样把讨论变成有约束的执行](#cooperation-engine)
+  - [1. 零轮需求与正式工作有两个协议](#cooperation-engine-1)
+  - [2. 固定、负责人和主持人如何选择下一步](#cooperation-engine-2)
+  - [3. 修改后的下一轮怎样接回旧记录](#cooperation-engine-3)
+- [七、权限、审批和失败恢复怎样指向原回合](#permissions)
+  - [1. 保存的权限来自哪里，在哪里生效](#permissions-1)
+  - [2. 在维护记录中处理一条官方请求](#permissions-2)
+  - [3. 本地停止和远端停止分别可以证明什么](#permissions-3)
+- [八、多个任务能否同时推进，取决于什么证据](#concurrency)
+  - [1. 项目统筹将领取、准备和提交分开](#concurrency-1)
+  - [2. 只读并发是有条件的能力](#concurrency-2)
+  - [3. 调度唤醒与用户点击并行发生时](#concurrency-3)
+- [九、在隔离样本上做一次可复核的改动](#engineering-practice)
+  - [1. 练习一：给“已停在本地”补一行准确说明](#engineering-practice-1)
+  - [2. 练习二：延长历史，但只让一个待办触发结算](#engineering-practice-2)
+  - [3. 练习三：让维护审批确实只处理当前尝试](#engineering-practice-3)
+- [十、文档从输入版本到可验收的交付文件](#documents)
+  - [1. 跟一次表格编辑走过三个入口](#documents-1)
+  - [2. 看懂“结构保留”和“重算通过”各自验证了什么](#documents-2)
+  - [3. 原生工作端交付的文件如何成为结果记录](#documents-3)
+- [十一、项目材料是一个版本目录](#materials)
+  - [1. 追踪一行清单的来源](#materials-1)
+  - [2. 项目目录改位置与资料库搬迁分开读](#materials-2)
+- [十二、从资料空间到可复查的知识引用](#knowledge)
+  - [1. 一个条目怎样演进](#knowledge-1)
+  - [2. 把“搜到一段”还原为属于哪份原文](#knowledge-2)
+- [十三、本机记忆的来源、修订和撤回](#memory-engine)
+  - [1. 从已保存原文形成一条记录](#memory-engine-1)
+  - [2. 启动和取用之间还有一道复核](#memory-engine-2)
+  - [3. 删除的传播范围怎样测](#memory-engine-3)
+- [十四、用量的归属、重复计算与未知金额](#accounting)
+  - [1. 先选记账层，再换算字段](#accounting-1)
+  - [2. 总计、明细和价格采用不同证据](#accounting-2)
+- [十五、维护候选如何从补丁变成可撤回的程序版本](#maintenance-engine)
+  - [1. 请求、构建、安装使用不同身份](#maintenance-engine-1)
+  - [2. 真正要改的是哪一种版本比较](#maintenance-engine-2)
+- [十六、为一个新界面动作选择合适的权限与回执](#computer-engine)
+  - [1. 从项目工具和独立任务的不同入口读起](#computer-engine-1)
+  - [2. 用一个问题复核变更范围](#computer-engine-2)
+- [十七、为长会话和大文件做一次可解释的性能检查](#performance)
+  - [1. 例一：改预览边界，同时保住完整文件](#performance-1)
+  - [2. 例二：输入时别让历史重新工作](#performance-2)
+- [十八、给接手开发的伙伴留下一条可复核的修改路径](#contribute)
+  - [1. 一次端到端修改的交接样式](#contribute-1)
+  - [2. 维护这份指南](#contribute-2)
 
 <!-- end-md-navigation -->
 
 <a id="source-map"></a>
 
-## 从一个按钮走到正确的源码目录
+## 一、从一个按钮走到正确的源码目录
 
 以「打开成果」为例。用户只点了一下，程序需要回答五个问题：谁打开了哪项工作，眼前是哪次尝试，选择的是哪个版本，字节从哪里读取，预览为何与原件一致。只记住 Go、Python 和 React 的名字，很难据此定位问题。下面这张图按运行中的对象标出阅读入口。
 
@@ -48,7 +94,7 @@
 
 <a id="source-map-1"></a>
 
-### 本机窗口和官网视图为何分开
+### 1. 本机窗口和官网视图为何分开
 
 桌面主窗口加载本机 UI。宿主在 `EnsureCoreWebView2Async` 后设置允许的导航，并在收到本机页面消息时检查来源、频道和消息类型。打开官网聊天则使用所选供应商的 WebView 与登录配置。远端页面可展示供应商自己的控件；宿主限制远端视图访问本机宿主对象和消息通道。这样，本机页面上“已确认官网登录”、远端网页是否仍有有效登录态，以及 API Key 是否有效，始终有各自的核对路径。
 
@@ -56,7 +102,7 @@
 
 <a id="source-map-2"></a>
 
-### React 与旧控制器怎样交接
+### 2. React 与旧控制器怎样交接
 
 `frontend/main.tsx` 先注册渲染入口、挂载 Shell，再按顺序加载已有的工作台控制器。相应页面挂载时，`frontend/core/legacy-loader.ts` 依照路由组加载脚本、按名称缓存加载中的 Promise；失败会移除该项，下一次进入有机会重试。React 维护区域由 `frontend/lib/render.tsx` 管理：`renderInto` 复用宿主对应的根，`ownHost` 接住旧控制器对该节点的写入，`release` 在移除宿主前卸载。
 
@@ -72,13 +118,13 @@
 
 <a id="ownership"></a>
 
-## 桌面点了“开始”，谁有权执行
+## 二、桌面点了“开始”，谁有权执行
 
 有一份预算表副本，需要把数量从 2 改为 3，单价和合计公式保持原样。用户看到的是一条消息和稍后出现的一份工作簿。维护者要沿着四个问题检查这次工作：哪个库收下了请求，哪个任务获得了执行机会，哪个官方工作端真正开始运行，交付对应哪次运行的哪些字节。下文按公开开发分支 `codex/v2-dev` 的 `7e85acc2943b`（对应维护仓收尾记录 `f82b2df`）讲解。请求示例中的尖括号表示应从同一实例读取的值；字段节选用于识别协议，复现实验采用文末列出的夹具。
 
 <a id="ownership-1"></a>
 
-### 两个本地端口，一个活动库所有者
+### 1. 两个本地端口，一个活动库所有者
 
 从 `core/cmd/workdesk-core/main.go` 的 `run` 读起。启动参数指定实例配置和程序根，`instance.Load` 解析它们。开发实例还会验证本地仓库标记；隔离测试走 `--fixture` 时会核对配置和用户根都在开发侧检查材料目录内。程序随后对活动资料根调用 `instance.AcquireOwner`，取锁之后才打开 `tasks.sqlite3`，再交给 `app.New`。这条顺序解释了一类看似随机的启动失败：同一配置拉起两次时，第二个进程应该在接管资料前停下。改用空闲端口无助于解决所有权冲突。
 
@@ -88,7 +134,7 @@ Go 核心监听两个回环地址，控制端口由系统分配，UI 端口来�
 
 <a id="ownership-2"></a>
 
-### 启动身份如何贯穿一次执行
+### 2. 启动身份如何贯穿一次执行
 
 | 身份 | 从何处核实 | 用于回答的问题 |
 |---|---|---|
@@ -97,17 +143,17 @@ Go 核心监听两个回环地址，控制端口由系统分配，UI 端口来�
 | `source_revision`、`source_dirty`、`implementation_revision` | 核心身份接口、冻结清单 | 仓库基线是什么，进程实际载入了哪份实现？ |
 | `task_id`、`attempt_id`、`run_id` | 命令回执、任务详情、伙伴运行 | 哪项工作、哪次尝试、哪个原生运行？ |
 
-程序提交、可执行文件和冻结实现有各自的指纹。`src/researchos/workdesk/core_runtime.py` 的 `freeze` 准备实施清单并生成摘要；`core/internal/app/source.go` 的 `loadSources`、`verifySources` 据此校验派发要依赖的内容。`Store.AdvanceOwnerEpoch` 推进库中的所有者代次。一次受控重启可以保留实例、资料根、任务和历史执行 ID，同时获得新的进程身份与代次。诊断“重启后又跑了一次”时，应比较原任务下尝试数、关联运行和派发事件，不能把代次递增当作重复执行。
+程序提交、可执行文件和冻结实现有各自的指纹。本书引用的 2026 年 12 月 3 日使用质量审计，运行实现的摘要前缀为 `30c0e018f718`，可与实例返回的 `implementation_revision` 对照。`src/researchos/workdesk/core_runtime.py` 的 `freeze` 准备实施清单并生成摘要；`core/internal/app/source.go` 的 `loadSources`、`verifySources` 据此校验派发要依赖的内容。`Store.AdvanceOwnerEpoch` 推进库中的所有者代次。一次受控重启可以保留实例、资料根、任务和历史执行 ID，同时获得新的进程身份与代次。诊断“重启后又跑了一次”时，应比较原任务下尝试数、关联运行和派发事件，不能把代次递增当作重复执行。
 
 数据库兼容也在此处显式决定。`core/internal/storage/store.go` 的 `validate` 检查库结构、已有退役标记和受支持的 schema。新库初始化核心表、显式迁移旧库以及给伙伴对象准备 schema 3 是不同操作。`--migrate-only` 与 `--migrate-partners-only` 是离线入口，也要先取得同一把所有者锁。遇到旧库能读历史却无法管理伙伴时，先核对 `storage_schema` 及 `migration_required`，再按开发或发行实例自己的备份迁移流程处理。直接在用户库补一张表会跳过版本与恢复依据。
 
 <a id="transactions"></a>
 
-## 一笔事务如何跨过 Go 与 Python
+## 三、一笔事务如何跨过 Go 与 Python
 
 <a id="transactions-1"></a>
 
-### SQLite 的连接、事务与业务对象
+### 1. SQLite 的连接、事务与业务对象
 
 `core/internal/storage/store.go` 的 `Store` 管理数据库连接池；`OpenSession(true)` 先取唯一写许可，再取连接、关闭其只读模式并执行 `BEGIN IMMEDIATE`。`OpenSession(false)` 为读取开启 `query_only`，使用普通 `BEGIN`。连接池上限为 5，写许可和连接池解决两个不同问题：前者让多张业务表的联合修改有明确次序，后者允许另一个读取者取得自己的快照。写者占用期间若进入会再次索取写许可的函数，锁的拥有者就可能等自己。维护业务处理函数时优先沿用传入的 `db` 或 `*storage.Session`，将必须等待原生端的动作留到提交之后。
 
@@ -117,7 +163,7 @@ Go 核心监听两个回环地址，控制端口由系统分配，UI 端口来�
 
 <a id="transactions-2"></a>
 
-### 一条管道为何需要两个方向
+### 2. 一条管道为何需要两个方向
 
 Go 在 `core/internal/bridge/rpc.go` 的 `Start` 启动 `python -B -X utf8 -m researchos.workdesk.bridge`，为它设置本次用户根、数据根、实例配置和模块路径。双方交换 UTF-8 的逐行 JSON。请求帧带 `id`、`method`、`params`，回答带同一 `id` 和 `result` 或 `error`。Go 发出的请求 ID 以 `go-` 开头，Python callback 以 `py-` 开头。这个 ID 只用来把管道里乱序到达的回包交给本次等待者。重新连接后追踪一项业务，要找持久命令 UUID 或 `attempt_id`。
 
@@ -131,7 +177,7 @@ Go 在 `core/internal/bridge/rpc.go` 的 `Start` 启动 `python -B -X utf8 -m re
 
 <a id="transactions-3"></a>
 
-### 如何取消等待，并保住已经写了一半的帧
+### 3. 如何取消等待，并保住已经写了一半的帧
 
 发送者能在三个地方等住：等待可写槽、操作系统写管道、等待另一端的回答。`Peer.Call` 为本次调用创建带缓冲的回包通道并登记在 `pending`。`Peer.writeFrames` 独占输出序列化，接受 `outbound` 后检查连接是否已关闭、调用上下文是否已经取消，再写完整的 JSON 帧。调用者可以在 `ctx.Done()` 时离开，清理自己的等待项。晚到的回包没有对应等待项时被略过。读取循环结束、解析失败或子进程退出会触发 `finish` 唤醒等待者；核心对桥离线有单独的 `watchBridge`，以免留下一个表面可连接、实际丧失业务能力的实例。
 
@@ -139,7 +185,7 @@ Go 在 `core/internal/bridge/rpc.go` 的 `Start` 启动 `python -B -X utf8 -m re
 
 <a id="transactions-4"></a>
 
-### 谁负责回收进程树
+### 4. 谁负责回收进程树
 
 兼容桥的 Python 业务也会创建子进程。`src/researchos/workdesk/bridge/process.py` 的 `CorePopen` 把创建意图、实际启动、退出分别报告给核心。创建失败会以 `FAILED_TO_START` 结束。当前进程诊断保留所有仍活动的意图及最近 128 项结束记录，这个数量上限只约束运行时清单。要查上周的任务，应循 SQLite 的工作记录和原命令回执，依赖清单里最后 128 个子进程会丢失业务上下文。
 
@@ -147,11 +193,11 @@ Go 在 `core/internal/bridge/rpc.go` 的 `Start` 启动 `python -B -X utf8 -m re
 
 <a id="receipts"></a>
 
-## 从按钮、命令 UUID 到可以重新找到的回执
+## 四、从按钮、命令 UUID 到可以重新找到的回执
 
 <a id="receipts-1"></a>
 
-### 一条命令的两个返回路径
+### 1. 一条命令的两个返回路径
 
 在 `workdesk-ui/frontend/core/client.ts`，`command` 为一次用户动作生成 UUID，复制 `id/kind/payload` 后发送 `POST /api/v1/command`。如果动作是改变某个已有对象，payload 还会带所针对的修订。UUID 解决“同一次点击被同样地投递多次”，修订解决“两个窗口分别编辑旧对象”；两种约束缺一不可。新建发起一次换新 UUID 是一次新业务动作；等待原操作结果时继续使用最初那个 UUID。把同一 UUID 搭配改变后的 payload 交给服务会产生身份冲突。
 
@@ -171,7 +217,7 @@ Go 在 `core/internal/bridge/rpc.go` 的 `Start` 启动 `python -B -X utf8 -m re
 
 <a id="receipts-2"></a>
 
-### 页面应在什么时候解除“待核对”
+### 2. 页面应在什么时候解除“待核对”
 
 发出命令前，核心客户端会按 `instance_id` 与 `data_root` 分区保存待核的命令身份到当前标签页的 `sessionStorage`。网络中断、返回体损坏、成功状态缺少有效回执或回执引用其他命令，都可能落到“本次未知”。所保存的是身份、命令种类及可用的归属提示，草稿正文和账号凭据有另外的保存渠道。用户刷新后，前端核对实例身份，恢复相应库的待核项。旧请求晚于换库返回时，客户端会按原范围更新记录，不能解除新库中另一个操作的等待状态。
 
@@ -179,7 +225,7 @@ HTTP 明确拒绝和未知结果也应呈现不同动作。过期修订收到明
 
 <a id="receipts-3"></a>
 
-### 提交成功后，为什么还有 RESERVED 和 QUEUED
+### 3. 提交成功后，为什么还有 RESERVED 和 QUEUED
 
 `src/researchos/workdesk/service.py` 的 `Service.command` 通过 `Store.command` 得到 `receipt,fresh`。当回执中有 `launch_attempt` 或 `launch_attempts` 且本次确实新建时，代码才在事务后创建带停止事件的工作线程。线程启动失败会留下 `FAILED_NO_SEND`、`remote_model_state: NOT_SENT` 等针对这个失败窗口的证据。已知完成登记、但还未进入原生派发的 `RESERVED` 是有意义的状态，系统需要把它与收到原生结果分别展示。Go 的 `partnerCommandWithParent` 同样先登记命令和 `QUEUED` 运行，在获准提交后的后续动作启动 `runPartner`。
 
@@ -189,11 +235,11 @@ HTTP 明确拒绝和未知结果也应呈现不同动作。过期修订收到明
 
 <a id="native"></a>
 
-## 独立工作怎样走到选定的官方伙伴
+## 五、独立工作怎样走到选定的官方伙伴
 
 <a id="native-1"></a>
 
-### 先看冻结的连接，再去找执行者
+### 1. 先看冻结的连接，再去找执行者
 
 Workdesk 是桌面上的模型客户端。独立 Work 选择具体伙伴的官方工作端，工作端负责自己的原生回合、内部工具及会话。Go 侧登记组件版本、账号或 API 路线、本次模型与运行归属；Workdesk 同时保有项目、任务及成果记录。`core/internal/components/catalog.go` 的 `Catalog` 列出此版识别的 Codex app-server、DeepSeek Harness、Qwen Code、Claude Code、Grok Build、Gemini CLI、Kimi Code CLI 与适配 GLM 的 ZCode Agent。目录说明了可评估的路线，能否在这台机器上启用，要继续核对已安装版本、依赖、可用账号和该连接的实际验证状态。
 
@@ -224,7 +270,7 @@ Workdesk 是桌面上的模型客户端。独立 Work 选择具体伙伴的官�
 
 <a id="native-2"></a>
 
-### Python 任务和 Go 原生运行如何互认
+### 2. Python 任务和 Go 原生运行如何互认
 
 定位 `src/researchos/workdesk/partner_task.py` 的 `run`。当前任务绑定为 `partner_native` 时，它根据本次 spec、基线、项目目录与前次结束证明准备 prompt，调用内部 `partner.task.start`。Go 的 `core/internal/app/partner_tasks.go` 先用 `partnerTaskParent` 将 `tasks` 与 `attempts` 精确连接，核对 task、attempt、spec hash。`boundPartnerTaskRun` 再按父任务和父尝试查唯一 run。若已有一个且 prompt 摘要与续接身份一致，返回这个运行的现状和事件；有多个匹配或内容不同则报错保留证据。即便两个调用几乎同时到达，启动与停止受准入锁保护，普通轮询可独立读取。
 
@@ -234,7 +280,7 @@ Workdesk 是桌面上的模型客户端。独立 Work 选择具体伙伴的官�
 
 <a id="native-3"></a>
 
-### 怎样找到真正的工具活动、结果与接续能力
+### 3. 怎样找到真正的工具活动、结果与接续能力
 
 `GET /api/v2/partner-runs/<run-id>` 读原运行，`GET /api/v2/partner-runs/<run-id>/events?after=<seq>` 按序读取原始记录，每页至多 200 个事件，返回下一次可用的 cursor。带 `view=activity` 的同一路径提供面向任务页面的活动视图。`core/internal/app/partner_activity.go` 的 `conversationActivity` 从原生通知中提取工具名、局部路径、完成或失败、可追加文本等信息。将工具阶段、已收正文和耗时显示给用户时，应按事件身份更新既有步骤。轮询一次就追加一次“运行中”会让相同工具在长会话里膨胀；把完整命令参数或登录事件都塞进消息卡片，还可能越过原本的展示范围。
 
@@ -242,11 +288,11 @@ Workdesk 是桌面上的模型客户端。独立 Work 选择具体伙伴的官�
 
 <a id="cooperation-engine"></a>
 
-## 合作任务怎样把讨论变成有约束的执行
+## 六、合作任务怎样把讨论变成有约束的执行
 
 <a id="cooperation-engine-1"></a>
 
-### 零轮需求与正式工作有两个协议
+### 1. 零轮需求与正式工作有两个协议
 
 如果只要求改预算表的一个数字，一名伙伴就能处理。若还需要一名成员核对公式、另一名成员整理交付说明，合作流程必须把“刚才建议怎么做”转换成明确的成员和材料关系。`src/researchos/workdesk/cooperation_conversation.py` 定义 `work-item.cooperation-open`、`cooperation-message`、`cooperation-confirm` 等命令，业务记录类型是 `work_cooperation_conversation`。讨论中用户可修正目标。模型返回对话消息与任务说明，系统校验结构、冻结待确认版本，再进入准备。下面是一份合乎 `discussion_reply` 顶层字段约束的示意对象；四项 brief 均为文本。
 
@@ -269,7 +315,7 @@ Workdesk 是桌面上的模型客户端。独立 Work 选择具体伙伴的官�
 
 <a id="cooperation-engine-2"></a>
 
-### 固定、负责人和主持人如何选择下一步
+### 2. 固定、负责人和主持人如何选择下一步
 
 | 模式 | 准备协议和源码 | 下一次派发所需的证据 |
 |---|---|---|
@@ -287,7 +333,7 @@ Workdesk 是桌面上的模型客户端。独立 Work 选择具体伙伴的官�
 
 <a id="cooperation-engine-3"></a>
 
-### 修改后的下一轮怎样接回旧记录
+### 3. 修改后的下一轮怎样接回旧记录
 
 `src/researchos/workdesk/cooperation_followup.py` 区分 `work-item.cooperation-followup-preview`、`work-item.cooperation-followup-confirm` 和 `work-item.cooperation-followup-advance`。用户说“第 3 轮让另一伙伴复核”，预览先确定增加的轮数、修改的成员、相应条件与期限，返回可核对的提案。接受提案和轮次真正开始之间，可能还隔着原轮次的交付。排队记录带提案、修订及原实例，调度只在原有约束仍成立时推进。期间账号修改、服务重启或原计划条件改变，需要把问题留在原提案上，不能绕过问题重新建一份貌似相同的任务。
 
@@ -295,11 +341,11 @@ Workdesk 是桌面上的模型客户端。独立 Work 选择具体伙伴的官�
 
 <a id="permissions"></a>
 
-## 权限、审批和失败恢复怎样指向原回合
+## 七、权限、审批和失败恢复怎样指向原回合
 
 <a id="permissions-1"></a>
 
-### 保存的权限来自哪里，在哪里生效
+### 1. 保存的权限来自哪里，在哪里生效
 
 工作端选择采用什么权限，要沿两条证据核对。`core/internal/app/partner_permissions.go` 中的 `freezePartnerPermission` 依次考虑安全默认值、桌面偏好、连接配置及本次命令覆盖。`resolvePartnerPermission` 在冻结的 `src/researchos/workdesk/partners/permissions.json` 查该伙伴的具体模式，会拒绝官方端无法支持的组合。冻结结果包含伙伴、所选值、原生表示和目录摘要。对直接经过此函数的完全权限请求，还需要本次确认字段。维护任务的服务入口根据自己的授权规则构造原生配置，因此以前某个维护回合已经冻结为工作区权限时，更新界面默认值不会反过来改写它。
 
@@ -307,7 +353,7 @@ Workdesk 是桌面上的模型客户端。独立 Work 选择具体伙伴的官�
 
 <a id="permissions-2"></a>
 
-### 在维护记录中处理一条官方请求
+### 2. 在维护记录中处理一条官方请求
 
 假设预算表的维护伙伴提出一次读文件请求。`core/internal/app/partners.go` 的 `partnerEvent` 把该运行收到的请求保存进 `pending_requests`，包含请求 ID、类型、提示及可用选项。维护页使用的 `core/internal/app/maintenance_request.go` 将维护记录追到当前 task、attempt 和 run。`populateMaintenanceTask` 只展示与当前尝试相符且仍需处理的请求。若页面只按项目 ID 查最近一次审批，就可能把其他任务甚至上一轮的请求送给正在查看维护记录的人。
 
@@ -325,7 +371,7 @@ Go 查找属于此 run 的活动适配进程、匹配尚待处理的请求和允
 
 <a id="permissions-3"></a>
 
-### 本地停止和远端停止分别可以证明什么
+### 3. 本地停止和远端停止分别可以证明什么
 
 `partner.stop` 针对 `run_id`。尚在队列且没有进程的运行可落到 `CANCELLED`。已有活动进程时，先记录 `STOP_REQUESTED` 并向原进程发送停止，之后仍持续核对原句柄；必要时只取消属于这个 run 的进程树。此处存在三个时刻：用户按下停止，服务登记停止意图，本机确认树已退出。远端已开始的模型请求还需要自己的取消或结束证明。实现“已停止”字样时要说清是本地运行还是上游。远端没有回执时仍可显示本地已退出，但不能承诺撤销已有计费。
 
@@ -333,11 +379,11 @@ Go 查找属于此 run 的活动适配进程、匹配尚待处理的请求和允
 
 <a id="concurrency"></a>
 
-## 多个任务能否同时推进，取决于什么证据
+## 八、多个任务能否同时推进，取决于什么证据
 
 <a id="concurrency-1"></a>
 
-### 项目统筹将领取、准备和提交分开
+### 1. 项目统筹将领取、准备和提交分开
 
 合作工作项内部组织成员，项目统筹则可以让多个独立任务或合作工作项成为同一项目的节点。`core/internal/app/coord_dispatch.go` 的 `tickCoordination` 按持久节点状态决定操作。`coordClaim` 在写事务内重新读取统筹版本，确认依赖就绪、并行准入及项目预算以后，保存 `command_id`、`owner_epoch`，将节点置为 `DISPATCHING/PREPARING`。此时已经有持久身份，尚未把工作交给 Python。`coordPrepare` 在事务外准备输入，重新读取项目计划、节点阶段、停止标记以及同一命令身份后，才能持久化 `SUBMITTING`、输入及实际 payload。这样耗时的文件准备不会一直占用唯一写许可。
 
@@ -345,7 +391,7 @@ Go 查找属于此 run 的活动适配进程、匹配尚待处理的请求和允
 
 <a id="concurrency-2"></a>
 
-### 只读并发是有条件的能力
+### 2. 只读并发是有条件的能力
 
 `core/internal/app/coordination_parallel.go` 的 `coordParallelAdmission` 给这版实现设定了可检查的准入条件。候选节点为独立运行、明确选择对应 Codex 连接、请求并行只读，并且没有声明写文件；已经在途的另一成员还要具有同类身份、处于对应运行状态，且能找回本次冻结权限和原生应用只读限制的事件。服务查账号 ID，要求符合条件的成员使用不同账号。如果两条连接只是同一账号的别名，就继续等待。普通写任务仍按项目写入位置排队。这个判断也说明为什么“开了新聊天”或“复制了项目目录”无法替代执行隔离证明。
 
@@ -353,7 +399,7 @@ Go 查找属于此 run 的活动适配进程、匹配尚待处理的请求和允
 
 <a id="concurrency-3"></a>
 
-### 调度唤醒与用户点击并行发生时
+### 3. 调度唤醒与用户点击并行发生时
 
 `core/internal/app/app.go` 的 `tick` 约每秒唤醒一次，依次检查工具预约、项目统筹和 Python 的 `legacy.tick`。`src/researchos/workdesk/scheduler.py` 再推进符合条件的管理解析、合作会话、讨论室、准备工作和计划队列。自动备份、官方更新及原生进程并不依赖同一条定时循环。改调度时要逐项说明“谁会唤醒哪个待办”，否则一种任务会在看似无关的页面更新后永远停在就绪。
 
@@ -363,13 +409,13 @@ Go 查找属于此 run 的活动适配进程、匹配尚待处理的请求和允
 
 <a id="engineering-practice"></a>
 
-## 在隔离样本上做一次可复核的改动
+## 九、在隔离样本上做一次可复核的改动
 
 以下三个练习各自改一个边界。开发时在自己的开发副本中创建临时材料；以下命令中的 `go` 指项目登记的 Go 工具链，测试只针对相应夹具。交付前检查实际部署的核心和前端资产与源码一致。这样才可以把“源码中的修复”同“桌面用户已经得到修复”区分开。
 
 <a id="engineering-practice-1"></a>
 
-### 练习一：给“已停在本地”补一行准确说明
+### 1. 练习一：给“已停在本地”补一行准确说明
 
 从 `core/internal/app/partners.go` 的 `partner.reconcile` 处理分支开始。在 `resolution=close_local_tracking` 得到本机退出证明时，记录会保存 `STOPPED_RUNTIME`、`remote_state=UNKNOWN`、`result_acceptance=NOT_INFERRED`。在临时分支给读取这个状态的页面加一行说明，让用户知道仍可到原运行查看记录。保持业务对象字段和状态不变。然后使用一个已确认退出的旧样本，以及一个仍有活进程的样本。前者应显示正确说明；后者仍需发起准确停止。来源不明时显示“状态待核”，不要在展示层猜远端完成。
 
@@ -377,7 +423,7 @@ Go 查找属于此 run 的活动适配进程、匹配尚待处理的请求和允
 
 <a id="engineering-practice-2"></a>
 
-### 练习二：延长历史，但只让一个待办触发结算
+### 2. 练习二：延长历史，但只让一个待办触发结算
 
 在隔离库准备多个已结束的讨论室，再放入一个确有待结算尝试的讨论室。观察 `src/researchos/workdesk/discussion_rooms.py` 的 `tick` 与 `src/researchos/workdesk/cooperation_followup.py` 的 `tick`。前者先在 SQLite 取待办尝试和任务 ID，仍活动的回合跳过结算；后者只读已排定且无问题的续作提案身份，再按原流程判断到达交付点。尝试在夹具中给 100 条旧消息各扩展一段文本，保留唯一待办不变。良好的修改应保持待结算项的命令身份、次数和结果一致，桥的传输量也不应随无关旧消息正文线性增长。把查询的投影由三个必要字段改回整段 `data`，即可在测试副本观察差异。
 
@@ -385,7 +431,7 @@ Go 查找属于此 run 的活动适配进程、匹配尚待处理的请求和允
 
 <a id="engineering-practice-3"></a>
 
-### 练习三：让维护审批确实只处理当前尝试
+### 3. 练习三：让维护审批确实只处理当前尝试
 
 为同一维护任务准备两个不同 attempt，在各自原生 run 中各放一条待处理请求，把维护记录指向第二次尝试。第一步只打开详情，应该看见第二条请求。第二步对这条记录按“拒绝”，让页面在请求已到服务端后失去回包，再恢复网络。核对日志和回执时，只能出现这一次批准命令的 UUID，后续点击“核对”只产生 GET。第三步把当前任务置为终态并刷新，旧待办不能继续显示成可操作。为了定位错误，可以在测试分支暂时去掉“当前尝试”匹配，确认 `TestMaintenancePendingRequestsBelongToCurrentTurn` 立刻失败，再恢复它。
 
@@ -393,7 +439,7 @@ Go 查找属于此 run 的活动适配进程、匹配尚待处理的请求和允
 
 <a id="documents"></a>
 
-## 文档从输入版本到可验收的交付文件
+## 十、文档从输入版本到可验收的交付文件
 
 同一张预算表在一项工作中会出现好几次。用户选的是项目目录里的模板，编辑器实际读取的是经过核对的输入副本，最后用于验收的是有记录的交付版本。开发时先问“这段代码读的是哪一份”，可以避免两种常见错位：明明修改了副本却在原目录找结果，或者结果文件已变化，界面仍把它展示成上次验收的版本。下文的源码路径均以仓库根目录为起点。
 
@@ -401,7 +447,7 @@ Go 查找属于此 run 的活动适配进程、匹配尚待处理的请求和允
 
 <a id="documents-1"></a>
 
-### 跟一次表格编辑走过三个入口
+### 1. 跟一次表格编辑走过三个入口
 
 第一站是 `core/internal/app/document_requests.go`。从 `documentMCP` 进入，沿 `proposeDocument` 和 `validateDocumentProposal` 看工作端提出的操作如何绑定正在运行的任务。第二站是 `core/internal/app/document_tools.go`，这里的 `toolGrant` 描述获准的操作和输入。第三站是 Python 的 `src/researchos/workdesk/professional_tools/document.py`，`execute(request)` 检查动作、输出名、格式和输入，按格式进入具体处理器。页面是否正确展示“允许本次操作”，与表格引擎是否写出了正确公式，可以从这三个位置分别定位。
 
@@ -409,7 +455,7 @@ Go 查找属于此 run 的活动适配进程、匹配尚待处理的请求和允
 
 <a id="documents-2"></a>
 
-### 看懂“结构保留”和“重算通过”各自验证了什么
+### 2. 看懂“结构保留”和“重算通过”各自验证了什么
 
 `src/researchos/workdesk/professional_tools/document_sheet.py` 的 `xlsx_file` 提供了一个很好的入口。先看 `update_sheet` 修改指定单元格的工作表 XML，再看 `write_zip` 怎样把修改过的部件写回文件包。新建工作簿有从空模板建立图表的分支；已有模板中的图表、批注和其他页可能依赖未修改部件。只检查结果能被打开，漏掉的恰恰可能是这些部件。
 
@@ -419,7 +465,7 @@ Go 查找属于此 run 的活动适配进程、匹配尚待处理的请求和允
 
 <a id="documents-3"></a>
 
-### 原生工作端交付的文件如何成为结果记录
+### 3. 原生工作端交付的文件如何成为结果记录
 
 直接读写项目文件的工作端还有另一条保存路径。`src/researchos/workdesk/result_records.py` 先通过 `delivered_answer`、`delivered_files` 识别本次尝试的回复与交付文件，再由 `Results.capture` 按清单复制到成果目录。文件先写到临时目录，完成后换入目标位置。快照保存 `task_id`、`attempt_id`、`spec_hash`、正文、文件清单及适用配置，整份快照另有 `snapshot_hash`。程序以后可以区分“同一文件再次交付”和“另一条尝试交付了一份同名文件”。
 
@@ -429,13 +475,13 @@ Go 查找属于此 run 的活动适配进程、匹配尚待处理的请求和允
 
 <a id="materials"></a>
 
-## 项目材料是一个版本目录
+## 十一、项目材料是一个版本目录
 
 项目页展示的材料来自多条业务链。选择过的原件、传给文档工具的输入、工具作业的输出、原生伙伴交付的快照、纯文字回复，可以用同一张表浏览。理解这个目录，先读 `core/internal/app/project_materials.go` 的 SQL 常量 `projectMaterialRows`，再读其下的 `projectVersion` 和 `projectVersionBytes`。这三处回答同一个问题：当用户在一百条历史记录里点中“预算.xlsx”时，服务究竟应该返回哪些字节？
 
 <a id="materials-1"></a>
 
-### 追踪一行清单的来源
+### 1. 追踪一行清单的来源
 
 | 类型 | 原始依据 | 打开时的定位方式 |
 | --- | --- | --- |
@@ -449,7 +495,7 @@ Go 查找属于此 run 的活动适配进程、匹配尚待处理的请求和允
 
 <a id="materials-2"></a>
 
-### 项目目录改位置与资料库搬迁分开读
+### 2. 项目目录改位置与资料库搬迁分开读
 
 `src/researchos/workdesk/project_manager.py` 中 `Projects.prepare` 为项目改位置生成预览。用户选择新目录，并指定可核对的身份文件。旧目录可用，就读取两个目录的对应清单；旧目录不在时，`known` 才从已保存的任务材料、文件选择和成果记录中找证据。`commit` 核对预览摘要、项目修订和文件清单，更新项目根，清除相关任务的旧 grant，保留历史尝试的执行路径。开发者修改项目卡片时，要按这个含义写反馈：成功后新操作定位到新根，历史仍能说明当时从哪里执行。它没有把文件从旧目录搬到新目录。
 
@@ -457,13 +503,13 @@ Go 查找属于此 run 的活动适配进程、匹配尚待处理的请求和允
 
 <a id="knowledge"></a>
 
-## 从资料空间到可复查的知识引用
+## 十二、从资料空间到可复查的知识引用
 
 资料空间首先保存用户收录的条目，知识检索再从选定集合派生索引。修改这部分时，建议先用一个具体问题串起来：用户搜到“预算口径”一段文字，昨天已经引用，今天原件被移动到回收站。搜索结果、旧链接和即将发给伙伴的输入，各自应该出现什么状态？
 
 <a id="knowledge-1"></a>
 
-### 一个条目怎样演进
+### 1. 一个条目怎样演进
 
 `src/researchos/workdesk/resource_space.py` 的 `ResourceSpace.create` 写条目的类别、集合、标题、标签、正文或链接；文件附件另外写入 `resource_space_files`，包括名称、预览类型、字节数、SHA-256 及内容。`item` 与 `file` 分别用于读取条目信息和文件。`update` 调用 `checked_item` 检查用户提交的修订号，再更新允许修改的字段和检索文字；已进入回收站的条目需先恢复。文件条目的通用元数据可以编辑，当前的更新接口没有替换文件字节的字段。若将来增加替换附件，文件摘要、索引修订、预览、旧引用这四处都需要明确的版本策略。
 
@@ -471,7 +517,7 @@ Go 查找属于此 run 的活动适配进程、匹配尚待处理的请求和允
 
 <a id="knowledge-2"></a>
 
-### 把“搜到一段”还原为属于哪份原文
+### 2. 把“搜到一段”还原为属于哪份原文
 
 `src/researchos/workdesk/knowledge_passages.py` 的 `passages` 先收录题名、备注等字段，再处理正文和附件。`file_content` 先校验文件摘要。表格位置可精确到 `sheet:预算!B2`，CSV 的位置是 `cell:B2`，PDF 使用页码，演示文稿按幻灯片定位。长片段分段后用偏移量区别后续分段。解析器遇到上限或不支持的正文时保留限制说明，这能区分“这份文件在范围内，但只索引了标题”和“已经搜索完全文，没有结果”。
 
@@ -481,13 +527,13 @@ Go 查找属于此 run 的活动适配进程、匹配尚待处理的请求和允
 
 <a id="memory-engine"></a>
 
-## 本机记忆的来源、修订和撤回
+## 十三、本机记忆的来源、修订和撤回
 
 用户说“本机缺少绘图软件，换设备后再试”，这一句话至少包含对象、适用条件和重开条件。把它简化为“用户不喜欢绘图”，会让后续伙伴作出错误决定。实现层除了保存正文，还要知道是谁说的、来自哪里、何时有效、是否被修订，以及当前任务能否继续取用。
 
 <a id="memory-engine-1"></a>
 
-### 从已保存原文形成一条记录
+### 1. 从已保存原文形成一条记录
 
 先打开 `core/internal/app/project_memory.go` 的 `memorySource` 与 `memoryRecord`。来源可以带普通对象 ID、修订、原文摘要，也可以直接带项目材料版本或知识引用。记忆还保存 `RecordType`、`Formation`、`Links`、`Condition`、`Lifecycle`、`SourceQuote` 等字段。把来源和记忆分开，才能表达“这是伙伴归纳出来的观察，依据是用户在上周会议里的原话”。详情页面在 `workdesk-ui/frontend/modules/project-memory.tsx`，现有条目、历史修订、追加更正和准备变更各有入口。
 
@@ -497,7 +543,7 @@ Go 查找属于此 run 的活动适配进程、匹配尚待处理的请求和允
 
 <a id="memory-engine-2"></a>
 
-### 启动和取用之间还有一道复核
+### 2. 启动和取用之间还有一道复核
 
 `memoryContext` 综合取用开关、活动状态、来源有效性、取代关系、项目及伙伴关联、当前话题来选择记录。涉及具体项目的工作，要带准确项目身份；普通聊天绑定了某个对话时，还要保留对话身份和相应的项目限制。这里有对个人明确指令的有限跨话题取用，绑定了房间、项目或伙伴的要求有自己的范围。UI 默认显示个人记忆，不能作为各执行入口都应发送全部个人历史的依据。
 
@@ -505,7 +551,7 @@ Python 侧从 `src/researchos/workdesk/memory_runtime.py` 的 `context`、`curre
 
 <a id="memory-engine-3"></a>
 
-### 删除的传播范围怎样测
+### 3. 删除的传播范围怎样测
 
 对于覆盖、合并、归档和删除，`prepareMemoryChange` 生成 `proposal_id` 和 `proposal_hash`。摘要涵盖动作、参数、准确目标及影响；`confirmMemoryChange` 执行用户确认的那一项。客户端改了勾选范围后，要重新取得相应的预览。合并会形成新记录并归档来源，追加更正保留原记录，删除还涉及历史正文、来源抑制和派生内容。`scrubMemoryDependents`、`blockedMemorySource` 以及来源解析逻辑共同决定哪些旧内容还能显示。
 
@@ -513,13 +559,13 @@ Python 侧从 `src/researchos/workdesk/memory_runtime.py` 的 `context`、`curre
 
 <a id="accounting"></a>
 
-## 用量的归属、重复计算与未知金额
+## 十四、用量的归属、重复计算与未知金额
 
 用户问“昨天这项任务花了多少”，先确认他要看的是一项任务、一条连接，还是某个厂商账号的全部记录。同一笔 API 用量可能同时出现在工作端的原生摘要、网关回执和合作任务总览。正确的汇总既要能从总计追到来源，又要避免把同一笔输入加两次。
 
 <a id="accounting-1"></a>
 
-### 先选记账层，再换算字段
+### 1. 先选记账层，再换算字段
 
 `src/researchos/workdesk/usage_report.py` 中的 `period_records` 汇集普通聊天、网关和适用的原生记录。`chat_records` 既从现有 `ui_chat_turn` 读取，也读取删除聊天时保留的不含正文的用量信息。官方创建时间可用时优先作为普通聊天的归属时间，缺失才回到请求或回合创建时间，并保留 `time_basis`。联网搜索有自己的请求时点和记录。一条消息带一次搜索的情况下，不能只用“这一屏有一条用户消息”推算请求次数。
 
@@ -529,7 +575,7 @@ Python 侧从 `src/researchos/workdesk/memory_runtime.py` 的 `context`、`curre
 
 <a id="accounting-2"></a>
 
-### 总计、明细和价格采用不同证据
+### 2. 总计、明细和价格采用不同证据
 
 `usage_report.add` 分开累计可用的 Token 数、请求数、意图、原生记录、缓存回执与可估价记录。`summary` 同时返回金额和 `price_complete`。一页有十条记录、八条能估价时，已知小计仍有意义；缺两条价格不能据此断言“实际费用就是这八条的和”。`src/researchos/workdesk/deepseek_pricing.py` 的 `estimate` 还要核对厂商、型号、时段和可用的缓存及输出分项。费率属于有时间范围的配置，历史报表的重算应能说明用了哪一个口径。DeepSeek Harness 原生消息的估算通过 `billing_channel` 与普通 API 联系起来，同时可以在界面单独辨认。
 
@@ -539,13 +585,13 @@ Python 侧从 `src/researchos/workdesk/memory_runtime.py` 的 `context`、`curre
 
 <a id="maintenance-engine"></a>
 
-## 维护候选如何从补丁变成可撤回的程序版本
+## 十五、维护候选如何从补丁变成可撤回的程序版本
 
 一次本地修复涉及三个不同的对象：描述问题的维护请求、该请求下已经审阅的候选内容、当前实例实际运行的实现版本。维护中心的 **改动已写入候选**（项目内维护详情显示 **已应用到候选**）表示补丁进入候选副本。只有安装和健康检查完成，原实例才运行新版本。开发者需要知道补丁写到了哪里，才能解释为何工作副本显示修复完成，而重开原应用仍出现旧行为。
 
 <a id="maintenance-engine-1"></a>
 
-### 请求、构建、安装使用不同身份
+### 1. 请求、构建、安装使用不同身份
 
 读取 `core/internal/app/maintenance_request.go` 和 `maintenance_update.go` 时，关注维护请求 ID、补丁 `Digest`、构建 ID、更新操作 ID、`PlanHash` 和运行版本。`queueMaintenanceUpdate` 检查请求及已审阅补丁摘要，构建操作得到自己的身份；进入安装还要求记录处于允许的状态、候选已准备以及对该次安装的确认。`maintenanceUpdateStatus` 把持久记录和操作结果带回界面。进行中的构建、已准备的候选与健康检查通过的安装要分开展示，用户才能判断该等进度、确认切换，还是从原入口验证运行版本。
 
@@ -555,7 +601,7 @@ Python 侧从 `src/researchos/workdesk/memory_runtime.py` 的 `context`、`curre
 
 <a id="maintenance-engine-2"></a>
 
-### 真正要改的是哪一种版本比较
+### 2. 真正要改的是哪一种版本比较
 
 如果目标是“让几天前已审阅的小修复可以应用到当前开发版”，先比较目标文件的原始内容与现在是否相符。两次审阅之间有人改了无关页面，可以重新在当前基线上构建；改到相同文件、改变了需要应用的原文时，应请用户重新看候选。公开分支的 `TestMaintenanceInstallRequiresReviewedDigestAndUIConfirmation` 和 `TestMaintenanceReviewAppliesOnlyToCandidateAndReverts` 分别验证已审摘要与候选撤回。维护副本可以用 `tests/test_maintenance_update.py` 中的 `test_older_review_builds_on_current_development_and_preserves_rollback` 与 `test_older_review_refuses_changed_file_preimage` 对照阅读。前一例允许兼容的新基线，后一例解释为什么某些补丁必须停下来核对。另有 `test_installed_release_health_failure_then_verified_offline_rollback` 覆盖健康检查失败及离线撤回。这些测试使用隔离实例，适合修改更新机制时复测；不要在正在办公的实例上安排失败演练。
 
@@ -563,13 +609,13 @@ Python 侧从 `src/researchos/workdesk/memory_runtime.py` 的 `context`、`curre
 
 <a id="computer-engine"></a>
 
-## 为一个新界面动作选择合适的权限与回执
+## 十六、为一个新界面动作选择合适的权限与回执
 
 以「对当前任务选中的某个桌面控件输入一行」为例。用户点了允许，系统至少要能回答三个不同的问题：选中的窗口还在吗，当前尝试可以操作它吗，刚才的输入是否已到达控件？这三种判断分别在目标选择、授权校验、工具执行与回读中发生。
 
 <a id="computer-engine-1"></a>
 
-### 从项目工具和独立任务的不同入口读起
+### 1. 从项目工具和独立任务的不同入口读起
 
 `workdesk-ui/frontend/core/computer-tools.tsx` 实现项目卡的工具表单。它取工具目录和可绑定的任务尝试，只展示目录与界面共同支持的动作。提交时冻结项目、操作参数和可选任务绑定，依次取得授权回执并按其中的授权 ID 启动作业。窗口检查产生的回执列出检测到的窗口与控件；用户点 **使用此窗口** 后，才能选择相应目标继续。在「查看输出」中显示的有限文本，是某份作业附件的预览，作业记录仍保存实际附件身份。
 
@@ -579,13 +625,13 @@ Python 侧从 `src/researchos/workdesk/memory_runtime.py` 的 `context`、`curre
 
 <a id="computer-engine-2"></a>
 
-### 用一个问题复核变更范围
+### 2. 用一个问题复核变更范围
 
 假设要在回执卡上增加「显示当时的窗口标题」。先在已有作业输出中找到对应字段，按原作业 ID 渲染，处理历史回执缺字段的情况。只读展示一般无需再次检索实时窗口列表。若要新增可执行动作，例如针对一种新控件写入，则需要增加目录与参数、前端条件、Go 端绑定校验、实际执行适配、读取结果和失联处理。能画出按钮只说明有了入口；完整功能还需要一次实际效果和一次可核对的结果。
 
 <a id="performance"></a>
 
-## 为长会话和大文件做一次可解释的性能检查
+## 十七、为长会话和大文件做一次可解释的性能检查
 
 同样是一句「点了没反应」，有时是点击没有命中，有时是 Python 服务还在取数，有时是 JSON 已经到浏览器但主线程仍在为大表格创建节点。要改得准，记录四个时刻：输入或点击事件，控件出现工作中反馈，本机响应体读完，以及下一帧能操作内容。若有上游生成，再单记第一条上游事件和最后一条。指标来自不同区段，不能直接相加。
 
@@ -599,7 +645,7 @@ Python 侧从 `src/researchos/workdesk/memory_runtime.py` 的 `context`、`curre
 
 <a id="performance-1"></a>
 
-### 例一：改预览边界，同时保住完整文件
+### 1. 例一：改预览边界，同时保住完整文件
 
 `workdesk-ui/frontend/modules/quick-files.tsx` 的 `PreviewContents` 先取最多 100,000 个字符作为文本预览。对 Markdown，`MarkdownPreview` 又将排版输入限制在前 12,000 个字符、至多 120 行。这样同时约束「只有一行却很长」和「每行很短却有上万行」两种材料。摘要短于文本预览时可以切换查看预览原文；完整版本另从下载入口取得。
 
@@ -609,7 +655,7 @@ Python 侧从 `src/researchos/workdesk/memory_runtime.py` 的 `context`、`curre
 
 <a id="performance-2"></a>
 
-### 例二：输入时别让历史重新工作
+### 2. 例二：输入时别让历史重新工作
 
 讨论页 `workdesk-ui/frontend/modules/discussion-room.tsx` 将可见消息子集的渲染与输入内容分开，用已有消息身份关联条目。测试应同时包括「一直在底部打字」和「回到中间阅读旧消息」两种动作。前者容易暴露草稿更新导致全历史重排，后者能发现加载更早内容或收到新消息时视口跳走。只看平均帧率会漏掉打开后第一次输入、后台刚读完一批状态时的尖峰。
 
@@ -617,13 +663,13 @@ Python 侧从 `src/researchos/workdesk/memory_runtime.py` 的 `context`、`curre
 
 <a id="contribute"></a>
 
-## 给接手开发的伙伴留下一条可复核的修改路径
+## 十八、给接手开发的伙伴留下一条可复核的修改路径
 
 先把问题写成一条能重做的动作：入口、项目、任务或文件版本、预期结果、实际结果。问题若涉及实时上游，先区分可以用隔离样本确定的本机部分，以及必须靠官方端才能确认的部分。给下一位伙伴留下这条路径，比一份没有版本和入口的日志更容易继续。
 
 <a id="contribute-1"></a>
 
-### 一次端到端修改的交接样式
+### 1. 一次端到端修改的交接样式
 
 | 交接时记下 | 一个具体例子 |
 | --- | --- |
@@ -646,9 +692,9 @@ rg -n "checkWorkSurfaceBinding|surface-receipt" core src
 
 <a id="contribute-2"></a>
 
-### 维护这份指南
+### 2. 维护这份指南
 
-文字以 `docs/USER_GUIDE.md` 和 `docs/handbook/` 下的三卷 Markdown 为源。先改对应卷，把实际界面截图放入 `docs/assets/handbook/`，图注说明读者应该看到什么。章与重要小节使用稳定锚点，章节重排时保留已有锚点。使用已经安装前端依赖的 Node 环境，从仓库根生成四份离线页面：
+文字以 `docs/USER_GUIDE.md` 和 `docs/handbook/` 下的三卷 Markdown 为源。先改对应卷，把实际界面截图放入 `docs/assets/handbook/`，图注说明读者应该看到什么。重排章节时同步更新本卷目录与标题序号。章用「一、二、三」，每章内的小节从「1.」起排。保留已有锚点，原来的章节链接就能继续使用。使用已经安装前端依赖的 Node 环境，从仓库根生成四份离线页面：
 
 ```powershell
 node workdesk-ui/tools/render-handbook.mjs docs/USER_GUIDE.md docs/Workdesk使用指南.html
