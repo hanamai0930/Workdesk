@@ -1,1 +1,5 @@
 * text=auto eol=lf
+
+# Offline HTML is generated from the Markdown handbook.
+docs/Workdesk使用指南.html linguist-generated
+docs/handbook/*.html linguist-generated

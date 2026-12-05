@@ -1,109 +1,66 @@
-# 安装 Workdesk
+# 安装 Workdesk 2.0
 
-阶段 7 开发候选的安装、更新与恢复见[候选使用说明](CANDIDATE_USAGE.md)。
+## 下载与校验
 
-本页对应 **Workdesk 1.0.1（Windows 10/11 兼容版）**。完整安装包已包含合作条件等待修复。
+打开 [Workdesk 2.0.0 发行页](https://github.com/hanamai0930/Workdesk/releases/tag/v2.0.0)，按页内的百度网盘链接进入 `v2.0.0` 目录。下载完整 Windows x64 分发包，全部解压到同一目录。
 
-## 下载安装包
-
-**[打开百度网盘统一下载入口](https://pan.baidu.com/s/1c6fh-cs804YLCSTst1_Kyg?pwd=g6hg)** · 提取码：**g6hg**。
-
-打开后进入 **Workdesk → v1.0.1**，下载 **Workdesk-Setup-Win10-Win11-x64.exe**。分享链接对应 Workdesk 根目录，各版本按 `v1.0.0`、`v1.0.1` 等子文件夹保存；查看旧版本时选择相应目录。后续版本继续复用同一分享入口。
-
-各版变化见 [Release](https://github.com/hanamai0930/Workdesk/releases)。新版 EXE 通过网盘提供，GitHub 保留源码和发行说明；原 v1.0.0 的历史附件保留。
-
-| 文件 | 适用情况 |
+| 文件或目录 | 用途 |
 | --- | --- |
-| `Workdesk-Setup-Win10-Win11-x64.exe` | 首次安装，或将现有安装版更新到 1.0.1；同一文件兼容 Win10/Win11 x64 |
-| `Workdesk-Repair-x64.exe` | 已安装 1.0.0，仅修复合作任务等待条件后无法继续的问题；保留原版本标识与资料 |
+| `Workdesk-Setup-2.0.0-x64.exe` | 安装 Workdesk。文件版本为 `2.0.0.4`。 |
+| `partners/` | 八份伙伴离线补充包。从伙伴管理选「导入本地补充包」。 |
+| `文档组件/` | 可选。安装其中的 LibreOffice x64 后，可使用 Office 转 PDF 和工作簿重算。 |
+| `Workdesk使用指南.zip` | 解压后打开 `Workdesk使用指南.html`，可离线阅读三卷图文。 |
+| `Workdesk-src.zip`、`Workdesk-src.bundle` | 对应版本的公开源码归档和可离线克隆的 Git 仓库。 |
+| `SHA256SUMS.txt` | 分发文件校验清单。 |
 
-完整 1.0.1 安装包已包含独立修复内容，无须再运行修复程序。
+在解压目录用 PowerShell 计算安装程序的摘要，与 `SHA256SUMS.txt` 中同名文件一行比较。
 
-[历史 v1.0.0 发行页](https://github.com/hanamai0930/Workdesk/releases/tag/v1.0.0)保留原 `Workdesk-Setup-x64.exe`，该旧安装器只允许 Win11 x64；Win10 用户应使用新的通用兼容包。
+```powershell
+Get-FileHash -Algorithm SHA256 -LiteralPath '.\Workdesk-Setup-2.0.0-x64.exe'
+```
 
 ## 兼容范围
 
-| 系统 | 1.0.1 兼容目标 |
+| 系统 | v2.0.0 安装目标 |
 | --- | --- |
-| Windows 11 | 各版本 x64 |
-| Windows 10 | 1809（build 17763）及以后 x64，含对应 LTSC 2019、LTSC 2021 |
-| 排除 | Win10 1507、1511、1607、1703、1709、1803及对应早期 LTSB；32 位、ARM；Windows 8.1 及更早系统 |
+| Windows 11 | x64 |
+| Windows 10 | 1809（build 17763）或更新版本，x64 |
 
-随包官方工作端使用的伪控制台 API 从 Win10 1809 起提供，因此安装下限为 17763。[微软的系统要求](https://learn.microsoft.com/en-us/windows/console/resizepseudoconsole)
+候选包已在 Windows 11 隔离环境检查安装、首次启动、原位升级和卸载。Windows 10 实机待验证。其他系统及 ARM64 设备当前没有对应的正式安装包。
 
-已在 Win11 本机完成安装、首启、卸载与资料保留检查；Win10 实机验收待确认，旧 Win10 和 LTSC 暂列兼容目标。
+安装器检查 Visual C++ v14 x64 运行库。若提示缺少组件，先安装[微软的 Visual C++ x64 运行库](https://aka.ms/vc14/vc_redist.x64.exe)，再运行安装程序。若系统缺少 WebView2 Runtime，安装器会尝试调用随包离线组件。
 
-## 安装与首次启动
+## 首次安装
 
-1. 下载并运行 **Workdesk-Setup-Win10-Win11-x64.exe**，选择程序位置。默认安装到 `%LOCALAPPDATA%\Programs\Workdesk`，供当前 Windows 用户使用。
-2. 点击 **安装**。系统缺少 WebView2 Runtime 时，安装程序会调用随附的微软离线安装组件。
-3. 安装结束后，从开始菜单打开 **Workdesk**，连接自己的模型账号或 API Key，再进入工作区。
-4. 从开始菜单打开 **Workdesk 使用指南**，可离线查看后续操作。
+1. 运行 `Workdesk-Setup-2.0.0-x64.exe`，首次安装请选择空目录。Windows 询问是否运行时，先确认来源与文件摘要。
+2. 从开始菜单打开 **Workdesk**。勾选创建桌面快捷方式时，安装器会保留已存在的同名桌面入口。
+3. 在 **设置 → 账号与模型** 连接自己的账号，再选择 Chat 或 Work。伙伴管理可以添加工作端，也可以从 `partners/` 导入 `.wdpa`。只想先用本地文档工具时，打开 **资料空间 → 项目与工作区**，从项目卡进入文档工具。
+4. 从开始菜单打开 **Workdesk 使用指南**，或在解压后的离线指南中打开 [使用卷](handbook/use.md) 对照操作。
 
-当前安装版要求 **Visual C++ v14 x64 ≥ 14.44.35208.0**，建议安装微软提供的[最新版本](https://aka.ms/vc14/vc_redist.x64.exe)。安装程序提示缺少组件时，安装后重新运行 Workdesk 安装包。运行库的系统安装可能需要管理员权限。[微软下载说明](https://learn.microsoft.com/en-us/cpp/windows/latest-supported-vc-redist)
+## 升级和迁移
 
-**首次运行提示。** 安装程序、修复程序和 Workdesk 启动器未做数字签名。若 Windows SmartScreen 显示拦截，请先核对来源和下文的 SHA-256，再按 Windows 提供的选项继续。受管理电脑的运行权限由管理员管理。
+- **从 1.2、1.3 或 2.0 候选安装版升级。** 在设置备份资料，核对待处理的任务与回执，再退出 Workdesk。使用系统托盘的「退出 Workdesk」，或旧版本开始菜单中的停止入口。运行新安装程序并沿用原位置。启动后查看资料库位置、原项目与最近成果。
+- **从 1.0.1 迁移。** 保留并停止旧版，按新版提供的「导入 1.0.1 资料」入口导入旧库；账号和 API Key 在新版重新连接。
+- **在应用内更新。** 在 **设置 → 帮助与诊断 → 选择更新包** 选择本地安装程序并填写 SHA-256。留存上一版安装程序和资料备份，更新失败时可按提示恢复。
 
-## 核对安装文件
-
-### 1.0.1 通用兼容安装包
-
-文件名：`Workdesk-Setup-Win10-Win11-x64.exe`。大小：**1,865,249,905 字节**。
-
-```text
-096db6f9cfd45df211d41af94e8f1606fd175a383890df856e347abdf8ca5835
-```
-
-在下载目录运行以下命令，并比较返回的 Hash：
-
-```powershell
-Get-FileHash -Algorithm SHA256 -LiteralPath '.\Workdesk-Setup-Win10-Win11-x64.exe'
-```
-
-### 1.0.0 独立修复程序
-
-文件名：`Workdesk-Repair-x64.exe`。大小：**549,888 字节**。
-
-```text
-920dea47c91d1fa590af9917a29197f8a40f1dcf37a46691ca17e36f57b4f170
-```
-
-## 更新、修复与卸载
-
-安装版的用户资料默认位于 `%USERPROFILE%\.workdesk-release`，实际资料库位置可在设置中查看。项目原件保存在你选择的项目文件夹。
-
-更新或卸载前，先完成或停止在途任务，处理待核对状态并创建备份。关闭窗口后重启 Windows，让后台服务停止。
-
-- **更新到 1.0.1**：运行完整兼容安装包，选择原安装位置，再启动核对资料与连接。
-- **仅修复 1.0.0**：运行独立修复程序，核对安装位置，点击 **开始修复**。若仍提示占用，重启 Windows 后先运行修复程序，再打开 Workdesk。
-- **卸载**：打开 **Windows 设置 → 应用**，找到 **Workdesk** 并选择卸载。程序和快捷方式会移除，用户资料和项目原件保留。
-
-独立修复程序会备份原文件，更新失败时恢复；重复运行会识别已有修复。它只修改明确列出的程序文件，不重发任务，不延长派发授权。
-
-安装目录中的 **第三方许可与源码** 提供 Workdesk 及随包组件的许可、源码和构建材料。Workdesk 自有源码采用 [MIT 许可](../LICENSE)，第三方组件适用各自条款，见[第三方声明](../THIRD_PARTY_NOTICES.md)。
+应用程序和用户资料保存在独立目录。当前资料库的实际位置见 **设置 → 本地存储与恢复**。外部项目文件保存在你登记的目录。
 
 ## 常见问题
 
-### 提示不支持当前 Windows 版本
+### 点击关闭后，任务为什么还在运行？
 
-旧 v1.0.0 安装器只允许 Win11。Win10 请使用 **Workdesk-Setup-Win10-Win11-x64.exe**，并核对系统为 Win10 1809及以上 x64。完整范围见上文。
+关闭窗口会把 Workdesk 收进系统托盘。双击托盘图标可回到原窗口。要关闭程序，从托盘菜单选 **退出 Workdesk**。有任务运行时，可继续等待或选择暂停后退出，再从原任务查看后续状态。
 
-### 合作任务显示等待补充条件
+### 怎样卸载并保留资料？
 
-在原合作聊天点击 **处理补充条件**，逐项填写资源、环境、人工配合或后续阶段核对说明，点击 **保存处理说明**。处理全部条件后，选择 **按补充说明重新规划并继续**。需要工具时仍可使用 Skill/MCP 预设。
+退出 Workdesk 后，从 Windows 的 **已安装的应用** 或控制面板卸载。程序和自己创建的快捷方式会移除，个人资料与外部项目保留。需要迁移到另一台电脑时，先按[备份与恢复](handbook/use.md#backup)处理个人资料和外部项目原件。
 
-重新规划使用 1 次准备回合，保留原任务、成员、权限、累计上限与截止；补充说明会交给负责人核对，实际缺项仍须在相应阶段处理。操作细节见[用户指南](USER_GUIDE.md#chapter-6)。
+### 应用打不开，或者更新后需要恢复？
 
-### 桌面窗口打不开
+先记下提示。若提示缺少 WebView2，可从 [Microsoft 官方页面](https://developer.microsoft.com/en-us/microsoft-edge/webview2/#download-section)取得 x64 离线安装组件。应用出现运行或恢复问题时，可按[故障速查](handbook/use.md#recovery)寻找原记录和回执。
 
-保留启动弹窗中的错误信息。若提示缺少 WebView2，可从 [Microsoft 官方页面](https://developer.microsoft.com/en-us/microsoft-edge/webview2/#download-section)取得 Evergreen Standalone Installer x64 并安装。诊断路径见[用户指南](USER_GUIDE.md#chapter-13)。
+### 模型账号、Key 和用量怎样处理？
 
-### 关闭窗口后任务为什么还在运行
+用自己的账号或 API Key 连接。联网请求由选中的服务处理，费用按提供方规则结算。详见[连接方式](handbook/use.md#connections)和[用量与预算](handbook/use.md#usage)。
 
-关闭窗口会关闭界面，后台服务继续运行。完全退出前先处理在途工作，再关闭窗口并重启 Windows。
-
-### 账号、Key 和用量怎样处理
-
-Workdesk 使用你连接的账号或 API Key，请求由选中的模型服务或官方工作端处理，计费按对应提供方的规则结算。连接、数据位置和密钥保护见[用户指南](USER_GUIDE.md)。
-
-仍有问题时，请通过 [GitHub Issues](https://github.com/hanamai0930/Workdesk/issues/new/choose)提供 Workdesk 与 Windows 版本、复现步骤及报错。提交前移除密钥、账号信息与私有项目内容。
+历史版本见 [GitHub Releases](https://github.com/hanamai0930/Workdesk/releases)。报告问题请附 Workdesk 版本、Windows 版本、复现步骤与实际结果，并移除密钥和私有资料。[提交问题](https://github.com/hanamai0930/Workdesk/issues/new/choose)

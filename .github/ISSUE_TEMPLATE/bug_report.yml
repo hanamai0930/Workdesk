@@ -11,8 +11,8 @@ body:
     id: version
     attributes:
       label: "Workdesk 版本"
-      description: "填写安装版版本号；源码运行请附提交编号。"
-      placeholder: "例如：v1.0.0，或源码提交编号"
+      description: "在「设置 → 帮助与诊断」查看版本。源码运行可填写提交编号。"
+      placeholder: "例如：2.0.0，或源码提交编号"
     validations:
       required: true
   - type: input
@@ -28,12 +28,14 @@ body:
       label: "发生位置"
       options:
         - "Chat"
+        - "讨论室"
         - "独立 Work"
         - "合作 Work"
         - "资料与文档"
         - "项目、记录与成果"
         - "连接、用量与设置"
-        - "安装、启动与更新"
+        - "安装、更新、退出与卸载"
+        - "维护与恢复"
         - "其他"
     validations:
       required: true

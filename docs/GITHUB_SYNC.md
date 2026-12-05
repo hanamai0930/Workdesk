@@ -1,6 +1,6 @@
 # 保存进展与同步 GitHub
 
-本机日常继续使用工程根目录的 Workdesk。完成一项实质进展或紧急修复，并完成相关检查后，双击根目录 **GitHub同步.cmd**，输入一句进展说明即可。
+完成源码改动及检查后，在自己配置好的开发仓库运行 **GitHub同步.cmd**，输入一句进展说明即可。日常使用安装版请从 Windows 开始菜单启动。
 
 工具先把开发进展提交到本地 Git，再按 `tools/github-public-files.json` 的公开清单同步源码到 GitHub。重复运行没有改动时不会产生空提交。安装包、版本标签和 Release 由既定的网盘发布流程单独处理。
 
@@ -10,7 +10,7 @@
 
 | 通道 | 公开目标 | 工作副本 |
 | --- | --- | --- |
-| 日用 | 公开清单中的 `main` | 日用工程自己的 `.maintenance/github-publish` |
+| 发行源码 | 公开清单中的 `main` | 维护发布通道自己的 `.maintenance/github-publish` |
 | 开发 | `codex/v2-dev` | 开发仓库自己的 `.maintenance/github-publish` |
 
 开发仓库在本机 Git 配置中登记 `workdesk.channel=development` 和 `workdesk.instanceConfig`，后者指向仓库外的开发实例配置。开发标记存在而配置缺失、损坏或公开目标错误时，同步停止，不回退为日用。开发仓库中双击原 **GitHub同步.cmd** 也使用开发目标。可选 `--branch` 只核对预期目标，不覆盖通道；例如开发侧使用 `--branch main` 会在保存或上传前拒绝。
@@ -57,7 +57,7 @@ python tools/sync_github.py --check
 - GitHub 公开产品源码、指定检查、维护工具和用户文档。新增产品源码会按清单中的目录和后缀规则纳入；新增公开文档或工具需补入清单。
 - 账号、密钥、个人资料、内部接续文档、运行组件、构建目录和分发程序不上传。公开版延续现有的首字母工作端图标及可移植 Python 入口。
 
-本机 `.maintenance/github-publish` 保存公开工作副本，`.maintenance/tools/gh` 和 `.maintenance/gh-config` 提供 GitHub 工具与本机认证。它们均不纳入源码提交。请保留这些目录。
+本机 `.maintenance/github-publish` 保存公开工作副本。认证工具位于实例 `auth_root` 所登记目录下的 `tools/gh` 与 `gh-config`，由 Windows 凭据库或本机 GitHub CLI 管理登录。这些目录都不纳入源码提交。
 
 ## 同步失败时
 

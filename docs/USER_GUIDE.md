@@ -26,13 +26,13 @@ Workdesk 是面向 Windows 的本地 AI 工作台。你可以带着材料找伙�
 | <a id="chapter-8"></a>一边看资料一边写，或核对模型的引用 | [使用卷 · 十一、右栏与资料空间](handbook/use.md#resources) · [使用卷 · 十二、文献与引用](handbook/use.md#references) |
 | <a id="chapter-9"></a>给新任务准备场景、Skills 或 MCP 工具 | [使用卷 · 十四、配置扩展与核对本轮启用项](handbook/use.md#extensions) |
 | <a id="chapter-10"></a>查用量，弄清哪些是实收、哪些是估算 | [使用卷 · 十五、用量与预算](handbook/use.md#usage) · [技术卷 · 十四、用量归属原理](handbook/inside.md#accounting) |
-| <a id="chapter-11"></a>约定下次运行时间，给持续工作设上限 | [使用卷 · 十五、计划、预约与持续目标](handbook/use.md#usage) |
+| <a id="chapter-11"></a>约定下次运行时间，给持续工作设上限 | [使用卷 · 十五、2. 选对计划，再填时间与完成标准](handbook/use.md#usage-2) |
 | <a id="chapter-12"></a>迁移资料，或为重要项目留备份 | [使用卷 · 十七、备份与恢复](handbook/use.md#backup) |
 | <a id="chapter-13"></a>处理断线、未返回的操作和报修 | [使用卷 · 二十一、退出、重开与故障速查](handbook/use.md#recovery) · [使用卷 · 十八、维护中心](handbook/use.md#maintenance) |
 | <a id="chapter-14"></a>找快捷键、了解适用版本或修改程序 | [使用卷 · 一、启动与键盘操作](handbook/use.md#start) · [技术卷 · 一、源码地图](handbook/inside.md#source-map) · [技术卷 · 十八、开发交接与指南构建](handbook/inside.md#contribute) |
 
 ## 版本与阅读方式
 
-本指南以 2026 年 12 月的 Workdesk 界面为例。使用较早的安装版或文件夹运行版时，从原来的入口打开，按当前界面提供的功能操作。图中的账号、用量和文件都是示例。想知道自己能用哪些型号和工具，请查看所选连接的账号、版本和可用型号。
+本指南以 Workdesk 2.0 的界面为例。使用较早的安装版或文件夹运行版时，从原来的入口打开，按当前界面提供的功能操作。图中的账号、用量和文件都是示例。想知道自己能用哪些型号和工具，请查看所选连接的账号、版本和可用型号。
 
 阅读 HTML 版时，可从顶栏切换三卷，在本卷目录搜索章节或关键词，也可用「上一章」「下一章」翻页。点图片可以放大。Markdown 版在各卷开头列有目录。要在另一台电脑离线阅读，解压完整图文包，再打开《Workdesk使用指南.html》。

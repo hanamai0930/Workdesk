@@ -1,5 +1,15 @@
 # Changelog
 
+## [2.0.0] - 2026-12-05
+
+Windows x64 正式版。下载入口、离线指南与文件校验见[发行页][2.0.0]。
+
+- **沟通与派工**：从 Chat 或讨论室开始，引用项目资料，整理分工，再交给独立 Work 或合作 Work。合作可按固定流程、负责人带队或主持人—专家模式推进。
+- **资料与交付**：在原项目查看材料与成果版本，将核对和验收留在对应任务。首次打开时可先进入资料空间，再从项目卡使用本地文档工具。
+- **运维与退出**：关闭窗口后，正在运行的任务可留在系统托盘继续工作。从托盘退出时可以请求暂停，并在重开后回到原任务检查状态。卸载程序会保留个人资料。
+- **安装和文档**：Windows 包提供伙伴安装入口、离线补充包与三卷使用指南。工作台加入用量与预算、备份恢复和维护中心入口。
+- **源码与运行**：安装版采用 Go 本机核心、Python 桥接和 React / TypeScript 前端，由 C# WebView2 宿主提供桌面交互。公开源码、构建说明与第三方许可随发行提供。
+
 ## [1.0.1] - 2026-11-23
 
 通用兼容安装包通过[百度网盘统一入口](https://pan.baidu.com/s/1c6fh-cs804YLCSTst1_Kyg?pwd=g6hg)分发，提取码 **g6hg**，进入 **v1.0.1** 文件夹。GitHub 不新增本轮 EXE 附件，原 v1.0.0 附件保留。
@@ -23,5 +33,6 @@
 
 下载与安装要求见[发行页](https://github.com/hanamai0930/Workdesk/releases/tag/v1.0.0)，操作方法见[用户指南](docs/USER_GUIDE.md)。
 
+[2.0.0]: https://github.com/hanamai0930/Workdesk/releases/tag/v2.0.0
 [1.0.1]: https://github.com/hanamai0930/Workdesk/releases/tag/v1.0.1
 [1.0.0]: https://github.com/hanamai0930/Workdesk/releases/tag/v1.0.0

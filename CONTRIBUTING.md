@@ -10,12 +10,13 @@ Workdesk 承担模型客户端、项目组织和合作协调。模型推理使�
 
 ## 本地开发与检查
 
-推荐环境为 **Windows 11 x64、Python 3.12、Node.js 22、pnpm 11**。源码启动、前端构建和可选组件的准备步骤见[开发说明](docs/DEVELOPMENT.md)。请在项目根目录执行其中的命令。
+推荐环境为 **Windows 11 x64、Python 3.12、Node.js 和 pnpm**。修改 Go 核心时，按 [`core/go.mod`](core/go.mod) 准备 Go。源码启动、组件和检查步骤见[开发说明](docs/DEVELOPMENT.md)。
 
 本地检查命令与开发说明一致：
 
 ```powershell
 .\.venv\Scripts\python.exe -m unittest discover -s tests
+go -C core test ./...
 ```
 
 这些检查使用临时资料库和模拟响应，不要求连接付费模型。提交时说明实际执行的检查及结果；未运行的检查直接注明。界面修改可附截图，功能修改请说明可复现的验证步骤。

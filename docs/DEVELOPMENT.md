@@ -1,6 +1,8 @@
 # 从源码运行 Workdesk
 
-推荐在 Windows 11 x64 上使用 Python 3.12、Node.js 22 和 pnpm 11。Windows 10 1809 及以上 x64 也列入兼容目标，实机状态见[安装指南](INSTALL.md#兼容范围)。以下命令从项目根目录执行。
+推荐在 Windows 11 x64 上使用 Python 3.12、Node.js 和 pnpm 11。为 pnpm 11 准备 Node.js 22 或更新版本，核心工具链以 [`core/go.mod`](../core/go.mod) 为准。Windows 10 1809 及以上 x64 的兼容目标见[安装指南](INSTALL.md#兼容范围)。
+
+## 浏览器开发入口
 
 ```powershell
 py -3.12 -m venv .venv
@@ -13,6 +15,17 @@ $env:WORKDESK_HOME = Join-Path (Get-Location) '.workdesk-dev'
 ```
 
 首次启动会打开本地界面。DeepSeek 和 Qwen 的普通 API 聊天使用你自己的 Key，可在连接页保存。上面的命令将开发资料写入 `.workdesk-dev`，账号引用、运行记录和对话分别保存在该目录下。外部项目文件留在你选择的文件夹。
+
+## Go 核心
+
+在项目根目录用 Windows PowerShell 运行以下命令，把路径换成自己的 `go.exe`。
+
+```powershell
+powershell -File tools/build_core.ps1 -GoExecutable "C:\path\to\go.exe"
+go -C core test ./...
+```
+
+构建脚本生成核心程序和输入摘要。安装版将 Go 核心、Python 桥接、生产前端和桌面宿主一起编入发布包，详见[安装包构建说明](../tools/windows-installer/README.md)。理解开发入口和安装版的运行边界，可以从[源码地图](handbook/inside.md#source-map)开始。
 
 ## 可选的桌面与工作端组件
 
@@ -32,7 +45,7 @@ $env:WORKDESK_HOME = Join-Path (Get-Location) '.workdesk-dev'
 .\.venv\Scripts\python.exe -m pip install --target .\runtime\python-site PyYAML==6.0.3 tzdata
 ```
 
-运行组件需要与具体功能所用版本相符。首次源码预览的验证范围是前端构建、本地启动和隔离测试。完整的工作端部署包与 Windows 安装测试另行整理。
+运行组件需要与具体功能对应的版本相符。Windows 正式分发提供安装程序和伙伴离线包，获取方式见[安装指南](INSTALL.md)。
 
 ## 本地检查
 
