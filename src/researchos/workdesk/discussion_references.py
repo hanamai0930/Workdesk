@@ -3,13 +3,53 @@ from copy import deepcopy
 import json
 import re
 import time
-from urllib.parse import unquote,urlsplit
+from urllib.parse import quote,unquote,urlsplit
 
 from .store import canonical,digest,uid
 
 
 KINDS={'task','cooperation','chat','dialogue','discussion'}
 SNAPSHOT='discussion_reference_snapshot'
+
+
+def workspace_message_href(location, message_id=None):
+    href = '#workspace/' + quote(location['chat_id'], safe='') + '/' + quote(location['channel'], safe='') + '/chat'
+    return href + '/message/' + quote(message_id, safe='') if message_id else href
+
+
+def selected_text(room, refs):
+    """Freeze the exact original and Unicode code point range selected by Human."""
+    from .discussion_rooms import text_hash
+
+    if not isinstance(refs, list) or len(refs) > 12:
+        raise ValueError('请选择最多 12 个消息片段。')
+    messages = {message['id']: message for message in room['messages']}
+    frozen = []
+    seen = set()
+    for ref in refs:
+        if not isinstance(ref, dict) or set(ref) != {'message_id', 'revision', 'text_sha256', 'start', 'end'}:
+            raise ValueError('消息片段缺少原文版本或选区。')
+        message_id = ref['message_id']
+        if not isinstance(message_id, str) or message_id not in messages:
+            raise ValueError('所引消息不在当前聊天位置。')
+        message = messages[message_id]
+        original, start, end = message['text'], ref['start'], ref['end']
+        if type(ref['revision']) is not int or ref['revision'] != message['revision'] or ref['text_sha256'] != text_hash(original):
+            raise ValueError('所引消息版本已变化，请重新选取。')
+        if type(start) is not int or type(end) is not int or not 0 <= start < end <= len(original):
+            raise ValueError('消息片段选区超出原文。')
+        key = (message_id, start, end)
+        if key in seen:
+            raise ValueError('同一个消息片段只需引用一次。')
+        seen.add(key)
+        value = {**ref, 'room_id': room['id'], 'text': original[start:end], 'original_text': original,
+                 **{key: deepcopy(message[key]) for key in ('role', 'at', 'member', 'source') if key in message}}
+        if room.get('location'):
+            value.update(location=room['location'].copy(), href=workspace_message_href(room['location'], message_id))
+        frozen.append(value)
+    if sum(len(item['original_text']) for item in frozen) > 100000:
+        raise ValueError('引用原文过长，请减少所选消息。')
+    return frozen
 
 
 def title_key(text):

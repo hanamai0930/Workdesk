@@ -1,0 +1,84 @@
+import {modelName, partnerName} from '../lib/partner-labels';
+
+export type Side = 'chat' | 'work';
+export type Project = {id:string; name:string; root:string};
+export type WorkspaceChat = {id:string; project_id:string; title:string; created:number; updated:number};
+export type Member = {provider:string; model:string; effort:string; tier:string; connection_id:string; connection_revision:string};
+type Model = {id:string; name?:string; default_effort?:string; efforts?:string[]; tiers?:string[]};
+export type Connection = {id:string; revision:string|number; provider:string; partner_id?:string; name:string; choice_label?:string; available:boolean; model?:string; effort?:string; turn_models?:Model[]};
+export type Catalog = {connections:Connection[]; endpoints:{id:string; model_catalog:{models:{model:string; display_name?:string; runnable?:boolean; selection_efforts?:string[]; efforts?:string[]; tiers?:string[]; default_effort?:string}[]}}[]};
+export type Quote = {message_id:string; revision:number; text_sha256:string; start:number; end:number};
+export type CapturedQuote = Quote & {text:string; author?:string; role?:string; member?:Member};
+export type Message = {id:string; revision:number; text_sha256:string; role:string; text:string; at:number; href?:string; command_id?:string; member?:Member; mentions?:Member[]; quotes?:CapturedQuote[]; source?:{run_id?:string}; output_images?:import('../components/output-images').OutputImage[]};
+export type Room = {id:string; revision:number; messages:Message[]; problem?:string; pending?:{member:Member; run_id?:string; source?:{run_id?:string}}};
+export type ChatRead = {projects:Project[]; chats:WorkspaceChat[]; connections:Catalog; chat?:WorkspaceChat; room?:Room};
+type Origin = {chat_id:string; channel:string; side:Side};
+type Delivery = {at:number; result_id:string; snapshot_hash:string; attempt_id:string; sha256:string};
+export type Work = {id:string; task_id:string; origin:Origin; title:string; file:string; partner_id:string; state:string; created:number; delivery?:Delivery|null};
+export type WorkReceipt = {id:string; work_id:string; channel:string; at:number; text:string};
+export type WorkRead = {tasks:Work[]; receipts:WorkReceipt[]};
+export type WorkDetail = Work & {instructions:{id:string; origin:Origin; text:string; references:CapturedQuote[]; at:number; attempt_id:string; baseline:{sha256:string; bytes:number}; deliver:boolean}[]; rounds:{attempt_id:string; run_id?:string; state:string; answer?:string; delivery?:Delivery|null; version?:Delivery|null; problem?:string}[]; source_messages?:Message[]};
+export type Version = {file:string; sha256:string; bytes:number; content:string};
+export type VersionRead = {before:Version; after?:Version|null; diff?:string};
+
+export type View = {chatId:string; channel:string; side:Side; taskId?:string; messageId?:string; selection?:{revision:number;start:number;end:number}};
+export function workspaceHref(chatId:string, channel='group', side:Side='chat', item?:{kind:'task'|'message'; id:string}) {
+  return chatId?'#workspace/'+[chatId,channel,side,...(item?[item.kind,item.id]:[])].map(encodeURIComponent).join('/'):'#workspace';
+}
+export function quoteHref(view:View,quote:Quote) {
+  return workspaceHref(view.chatId,view.channel,'chat',{kind:'message',id:quote.message_id})+'/'+[quote.revision,quote.start,quote.end].join('/');
+}
+
+export const stamp = new Intl.DateTimeFormat('zh-CN',{dateStyle:'short',timeStyle:'short'});
+export const isMarkdownPath=(file:string)=>/\.(?:md|markdown)$/i.test(file);
+export function roomName(channel:string) {return channel==='group'?'全员群聊':partnerName(channel);}
+export function messageAuthor(message:Message) {return message.role==='user'?'你':message.member?partnerName(message.member.provider):'Workdesk';}
+export function workState(state:string) {
+  const labels:Record<string,string>={
+    reserved:'等待启动', send_intent:'正在派发', running:'执行中', waiting_approval:'等待工作端审批',
+    waiting_input:'等待补充输入', stop_requested:'已请求停止', completed:'已完成', failed:'执行失败',
+    failed_no_send:'派发失败', interrupted:'执行中断', stopped_runtime:'工作端已停止', cancelled:'已取消',
+    send_unknown:'派发回执待核对', stop_unknown:'停止结果待核对', orphaned_unknown:'执行状态待核对',
+    delivery_pending:'待交付文件', round_complete:'本轮已完成', no_file_change:'目标文件尚无改动',
+    delivered:'已交付',
+  };
+  return labels[state.toLowerCase()]||state;
+}
+
+export function connectionModels(connection:Connection,catalog:Catalog):Model[] {
+  return connection.turn_models||catalog.endpoints.find(item=>item.id===connection.provider)?.model_catalog.models
+    .filter(item=>item.runnable!==false).map(item=>({id:item.model,name:item.display_name,efforts:item.selection_efforts||item.efforts,tiers:item.tiers,default_effort:item.default_effort}))||[];
+}
+
+export function choices(catalog?:Catalog) {
+  return catalog?.connections.filter(connection=>connection.available).flatMap(connection=>{
+    const models=connectionModels(connection,catalog);
+    const model=models.find(item=>item.id===connection.model)||models[0];
+    if(!model)return [];
+    const member:Member={provider:connection.provider,model:model.id,effort:connection.effort||model.default_effort||model.efforts?.[0]||'default',tier:model.tiers?.includes('standard')||!model.tiers?.length?'standard':model.tiers[0],connection_id:connection.id,connection_revision:String(connection.revision)};
+    return [{connection,member,label:connection.choice_label||[connection.name,modelName(model.id,model.name)].filter(Boolean).join(' · ')}];
+  })||[];
+}
+
+export function quoteRange(message:Message,start=0,end=[...message.text].length):CapturedQuote {
+  return {message_id:message.id,revision:message.revision,text_sha256:message.text_sha256,start,end,text:[...message.text].slice(start,end).join(''),author:messageAuthor(message)};
+}
+
+export function quoteFromSelection(element:HTMLElement,message:Message) {
+  const selection=window.getSelection();
+  if(!selection||selection.isCollapsed||!selection.rangeCount)return undefined;
+  const range=selection.getRangeAt(0);
+  if(!element.contains(range.startContainer)||!element.contains(range.endContainer))return undefined;
+  const prefix=range.cloneRange();
+  prefix.selectNodeContents(element);
+  prefix.setEnd(range.startContainer,range.startOffset);
+  const start=[...prefix.toString()].length;
+  const quote=quoteRange(message,start,start+[...range.toString()].length);
+  return quote.text.trim()&&quote.text===range.toString()?quote:undefined;
+}
+
+export function quoteKey(quote:Quote) {return [quote.message_id,quote.revision,quote.start,quote.end].join(':');}
+
+export function quoteWire(quotes:CapturedQuote[]):Quote[] {
+  return quotes.map(({message_id,revision,text_sha256,start,end})=>({message_id,revision,text_sha256,start,end}));
+}

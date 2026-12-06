@@ -85,6 +85,8 @@ class Handler(BaseHTTPRequestHandler):
                 value=report(self.server.service,args.get('id',[None])[0])
             elif parsed.path=='/api/v1/collaboration':value=self.server.service.collaboration.catalog(args.get('view',[None])[0])
             elif parsed.path=='/api/v1/discussion-rooms':value=self.server.service.discussion_rooms.catalog(args.get('id',[None])[0])
+            elif parsed.path=='/api/v1/workspace-chats':
+                value=self.server.service.workspace_chats.catalog(args.get('id',[None])[0],args.get('channel',[None])[0])
             elif parsed.path=='/api/v1/discussion-references':
                 from .discussion_references import catalog as discussion_references
                 value=discussion_references(self.server.service,args.get('q',[''])[0])
@@ -120,6 +122,10 @@ class Handler(BaseHTTPRequestHandler):
             elif parsed.path=='/api/v1/file-selections':value=self.server.service.file_inspector.selections(args.get('project',[''])[0])
             elif parsed.path=='/api/v1/result-catalog':value=self.server.service.results.catalog(args.get('task',[None])[0])
             elif parsed.path=='/api/v1/result-preview':value=self.server.service.results.preview(args.get('id',[''])[0],args.get('file',[''])[0],args.get('snapshot_hash',[''])[0],args.get('baseline_file',[None])[0])
+            elif parsed.path=='/api/v1/workspace-work':
+                value=self.server.service.workspace_work.catalog(args.get('chat_id',[None])[0],args.get('id',[None])[0])
+            elif parsed.path=='/api/v1/workspace-work-version':
+                value=self.server.service.workspace_work.version(args.get('id',[''])[0],args.get('attempt_id',[''])[0])
             elif parsed.path=='/api/v1/fixed-artifact-preview':
                 value=self.server.service.work_artifacts.preview(*(args.get(k,[''])[0] for k in ('item','run','version','file')))
             elif parsed.path=='/api/v1/projects':value=self.server.service.projects_manager.catalog()

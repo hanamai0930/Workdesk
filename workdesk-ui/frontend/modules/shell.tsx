@@ -184,7 +184,7 @@ export function Shell() {
     <div className="wk-shell">
       <nav className="wk-rail" aria-label="功能分区">
         <div className="wk-rail-group">
-          <a className="wk-rail-button" href="#chat" aria-label="主页" title="主页"><House/></a>
+          <a className="wk-rail-button" href={document.documentElement.dataset.workdeskChannel==='development'?'#workspace':'#chat'} aria-label="主页" title="主页"><House/></a>
           <a className="wk-rail-button" href="#resources" data-resource-entry aria-label="资料空间" title="资料空间"><LibraryBig/></a>
           <a className="wk-rail-button" href="#discussion" aria-label="讨论室" title="讨论室"><MessageSquare/></a>
           <a className="wk-rail-button" href="#records" data-management-entry aria-label="工作与记录" title="工作与记录"><ClipboardList/></a>
@@ -202,6 +202,7 @@ export function Shell() {
         <div className="wk-brand">Workdesk<Button variant="ghost" size="icon" className="wk-icon" data-wb="search" aria-label="搜索对话" title="搜索对话"><Search/></Button><Button variant="ghost" size="icon" className="wk-icon wk-sidebar-close" data-wb="sidebar" aria-label="关闭导航侧栏" title="收起侧栏"><PanelLeft/></Button></div>
         <Button variant="ghost" className="wk-new" data-wb="new"><SquarePen/><span id="wb-new-label">新聊天</span></Button>
         <div id="wb-sidebar"/>
+        <div id="workspace-chats-nav" data-ui-module="workspace-chat" hidden/>
         <div id="wb-settings-sidebar" data-ui-module="settings"/>
       </aside>
       <SidebarResize/>

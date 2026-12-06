@@ -98,14 +98,15 @@ class Collaboration(PlanCommands, CandidateCommands, CollaborationScheduler):
                 # Work conversations do not need candidate filesystem checks or
                 # queue integration previews merely to render their sidebar.
                 organized=self.s.work_records.catalog(db,sidebar=True)
+                legacy_rooms=[r for r in self.all(db,'discussion_room') if not r.get('location')]
                 return {'dialogues':[d for d in self.all(db,'dialogue') if not self.s.work_records.display(db,'dialogue',d['id']).get('deleted')],
                         'display_records':self.all(db,'display'),'work_records':organized['records'],'work_projects':organized['projects'],
                         'sidebar_work_records':organized['sidebar_records'],
                         'sidebar_cooperation_conversations':self.s.cooperation_conversation.sidebar_entries(db),
                         'sidebar_discussion_rooms':[{k:r[k] for k in ('id','title','project_id','revision','updated')}
-                            for r in self.all(db,'discussion_room')],
+                            for r in legacy_rooms],
                         'discussion_rooms':[{k:r[k] for k in ('id','title','project_id','participants','updated','pending')}
-                            for r in self.all(db,'discussion_room')],
+                            for r in legacy_rooms],
                         'no_dispatch':True,'view':'workbench'}
             plans=self.all(db,'plan')
             for p in plans:p['items']=self.items_view(db,p)

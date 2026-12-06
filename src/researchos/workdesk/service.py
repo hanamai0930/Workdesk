@@ -67,6 +67,8 @@ class Service(TaskDraftCommands, TaskExecutionCommands):
         from .runtime_monitor import RuntimeMonitor
         from .resource_space import ResourceSpace
         self.file_inspector=FileInspector(self);self.results=Results(self);self.monitor=RuntimeMonitor(self)
+        from .workspace_work import WorkspaceWork
+        self.workspace_work=WorkspaceWork(self)
         self.resource_space=ResourceSpace(self.store)
         from .work_runtime import WorkRuntime
         self.work_runtime=WorkRuntime(self)
@@ -102,6 +104,8 @@ class Service(TaskDraftCommands, TaskExecutionCommands):
         self.cooperation_conversation=CooperationConversation(self)
         from .discussion_rooms import DiscussionRooms
         self.discussion_rooms=DiscussionRooms(self)
+        from .workspace_chats import WorkspaceChats
+        self.workspace_chats=WorkspaceChats(self)
         from .work_management import WorkManagement
         self.management=WorkManagement(self)
         from .work_proposals import WorkProposals
@@ -274,6 +278,8 @@ class Service(TaskDraftCommands, TaskExecutionCommands):
         handlers.update(self.extensions.handlers())
         handlers.update(self.capabilities.handlers());handlers.update(self.scenes.handlers())
         handlers.update(self.file_inspector.handlers());handlers.update(self.results.handlers());handlers.update(self.monitor.handlers())
+        from .workspace_work import COMMANDS as workspace_work_commands
+        handlers.update(self.workspace_work.handlers())
         handlers.update(self.resource_space.handlers(command_id))
         handlers.update(self.ui_features.handlers())
         handlers.update(self.management.handlers())
@@ -292,6 +298,8 @@ class Service(TaskDraftCommands, TaskExecutionCommands):
         handlers.update(self.cooperation_conversation.handlers())
         from .discussion_rooms import COMMANDS as discussion_room_commands
         handlers.update(self.discussion_rooms.handlers())
+        from .workspace_chats import MESSAGE as workspace_chat_message
+        handlers.update(self.workspace_chats.handlers())
         handlers.update(self.host_experts.handlers())
         handlers.update(self.leader_revisions.handlers())
         handlers.update(self.work_proposals.handlers())
@@ -328,6 +336,8 @@ class Service(TaskDraftCommands, TaskExecutionCommands):
             self.local_storage.reconcile()
             if kind in discussion_room_commands:
                 self.discussion_rooms.prepare_context(kind,payload)
+            elif kind==workspace_chat_message:
+                self.workspace_chats.prepare_context(payload)
             def perform(db):
                 from .work_coordinator_handoff_post_round_successor_commands import command as successor_command, finish as successor_finish
                 from .work_coordinator_handoff_post_round_v2_command_scope import command as v2_command
@@ -354,7 +364,7 @@ class Service(TaskDraftCommands, TaskExecutionCommands):
                     if routed in {'native.control','native.access'} and effective.get('task_id') and self.store.task(effective['task_id'],db)['spec'].get('work_mode')=='cooperative' and not workspace_configuration:
                         raise ValueError('合作单元不通过原生控制更改输入、目标或权限；停止、审批及准确回合核对仍可使用。')
                     if routed in {'task.start','task.resume','independent.send','native.control','native.access'}:self.monitor.guard(db,effective,allow_driver=workspace_configuration)
-                    effective,work_ref=self.dispatch.before(db,effective)
+                    effective,work_ref=(effective,None) if routed in workspace_work_commands else self.dispatch.before(db,effective)
                     effective,resource_ref=self.resources.before(db,routed,effective)
                     receipt=handlers[routed](db,effective)
                     if '_coord_dispatch' in payload:
@@ -380,7 +390,7 @@ class Service(TaskDraftCommands, TaskExecutionCommands):
                     if routed in {'work-item.unit-send',text_review_send}:work_ref=self.work_units.work_ref(db,receipt)
                     from .work_fixed_preparation import START as fixed_prepare
                     # Preparation binds the exact dispatch before acquiring its driver in the same transaction.
-                    if routed not in {fixed_prepare, self.leader_preparation.start_kind, self.host_preparation.start_kind, pdca_start, *cooperation_conversation_commands, *discussion_room_commands}:
+                    if routed not in {fixed_prepare, self.leader_preparation.start_kind, self.host_preparation.start_kind, pdca_start, *cooperation_conversation_commands, *discussion_room_commands, workspace_chat_message, *workspace_work_commands}:
                         receipt=self.dispatch.complete(db,routed,effective,receipt,work_ref)
                     receipt=responsibility_guard(receipt)
                     if routed=='work-item.unit-send':receipt=self.work_units.bound(db,receipt)
@@ -398,12 +408,12 @@ class Service(TaskDraftCommands, TaskExecutionCommands):
                     return receipt
             from .work_coordinator_handoff_post_round_materials import transaction as post_material_transaction
             from .workspace import task_snapshot_transaction
-            pdca_snapshot = kind == pdca_start or kind in cooperation_conversation_commands or kind in discussion_room_commands
+            pdca_snapshot = kind in {pdca_start, workspace_chat_message} or kind in cooperation_conversation_commands or kind in discussion_room_commands
             if kind == 'work-item.unit-send' and isinstance(payload.get('id'), str):
                 with self.store.read() as db:
                     plan = self.teamwork.current(db, payload['id'])
                     pdca_snapshot = bool(plan and plan.get('pdca'))
-            snapshot_guard = task_snapshot_transaction(self.locations.data/'tasks') if pdca_snapshot else nullcontext()
+            snapshot_guard = task_snapshot_transaction(self.locations.data/'tasks') if pdca_snapshot or kind in workspace_work_commands else nullcontext()
             try:
                 with post_material_transaction(self), snapshot_guard:
                     receipt,fresh=self.store.command(command_id,kind,payload,perform)
@@ -418,6 +428,8 @@ class Service(TaskDraftCommands, TaskExecutionCommands):
             self.local_storage.reconcile()
             if fresh and kind=='discussion.message':
                 self.discussion_rooms.capture_current(payload['id'])
+            elif fresh and kind==workspace_chat_message:
+                self.discussion_rooms.capture_current(receipt['id'])
             if fresh and kind in {'chat.send', 'chat.api-send'}:
                 from .memory_runtime import refresh as refresh_memory
                 refresh_memory(dialogue=payload['id'])

@@ -93,10 +93,11 @@ const chatAccount=status=>Object.keys(status?.chat_accounts||{}).find(id=>status
 const chatApi=status=>Object.values(status?.chat_api_connections??status?.api_connections??{}).some(Boolean);
 async function route(){
   const request=++routeRequest;
-  const originalRequest=location.hash.slice(1)||'chat';
+  const originalRequest=location.hash.slice(1)||(document.documentElement.dataset.workdeskChannel==='development'?'workspace':'chat');
+  if(!location.hash&&originalRequest==='workspace')history.replaceState(history.state,'','#workspace');
   const requested=originalRequest.replace(/^settings\/partners(?=\/|$)/,'settings/accounts');
   if(requested!==originalRequest)history.replaceState(history.state,'','#'+requested);
-  const localResources=/^(?:resources|discussion|maintenance)(?:\/|$)/.test(requested);
+  const localResources=/^(?:resources|workspace|discussion|maintenance)(?:\/|$)/.test(requested);
   if(requested!=='chat')chatEntry=null;
   let current=requested,connectionStatus=null,connectionRequired=false;
   if(window.WorkdeskReact?.connectionSetup){
@@ -152,6 +153,24 @@ async function route(){
     window.WorkdeskWorkbench?.load({refresh:false}).then(()=>{
       if(window.WorkdeskModules.isCurrent(token))window.WorkdeskWorkbench.renderSidebar();
     }).catch(()=>{});
+    window.WorkdeskWorkbench?.renderSidebar();
+    return;
+  }
+  if(parts[0]==='workspace'){
+    state.route=current;state.generation++;
+    window.WorkdeskWorkbench?.leave();
+    window.WorkdeskControl?.leave();window.WorkdeskCollaboration?.leave();
+    const decode=value=>{try{return decodeURIComponent(value||'');}catch{return '';}};
+    const channel=decode(parts[2]);
+    const selection=parts[4]==='message'&&parts.length===9&&parts.slice(6).every(value=>/^\d+$/.test(value))?
+      {revision:Number(parts[6]),start:Number(parts[7]),end:Number(parts[8])}:undefined;
+    window.WorkdeskReact.workspaceChat(window.WorkdeskModules.currentHost(),{view:{
+      chatId:decode(parts[1]),channel:window.WorkdeskReact.partnerIds.includes(channel)?channel:'group',
+      side:parts[3]==='work'?'work':'chat',
+      taskId:parts[4]==='task'?decode(parts[5]):undefined,
+      messageId:parts[4]==='message'?decode(parts[5]):undefined,
+      selection,
+    }});
     window.WorkdeskWorkbench?.renderSidebar();
     return;
   }

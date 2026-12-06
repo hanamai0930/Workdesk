@@ -51,6 +51,7 @@ const WorkItemFilePreview = lazy(() => import('./modules/work-item-file-preview'
 const ResourceSpace = lazy(async () => ({ default: (await import('./modules/resource-space')).ResourceSpace }));
 const MaintenanceCenter = lazy(async () => ({default: (await import("./modules/maintenance-center")).MaintenanceCenter}));
 const DiscussionRoom = lazy(async () => ({ default: (await import('./modules/discussion-room')).DiscussionRoom }));
+const WorkspaceChat = lazy(async () => ({default:(await import('./modules/workspace-chat')).WorkspaceChatPage}));
 const DocumentTools = lazy(() => import('./core/document-tools'));
 const ToolSchedules = lazy(() => import('./core/tool-schedules'));
 const ProjectArchive = lazy(() => import('./core/project-archive'));
@@ -119,6 +120,11 @@ window.WorkdeskReact = {
   discussionRoom(host:HTMLElement, props:{roomId?:string}) {
     renderInto(host,<Suspense fallback={<p className="loading" role="status">正在打开讨论室…</p>}>
       <DiscussionRoom key={props.roomId||'new'} {...props}/>
+    </Suspense>);
+  },
+  workspaceChat(host:HTMLElement, props:ComponentProps<typeof WorkspaceChat>) {
+    renderInto(host,<Suspense fallback={<p className="loading" role="status">正在打开协作工作台…</p>}>
+      <WorkspaceChat {...props}/>
     </Suspense>);
   },
   connectionSetup(host:HTMLElement, props:any) { renderInto(host,<ConnectionSetup key={props.routeKey} {...props}/>); },

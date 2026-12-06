@@ -459,6 +459,7 @@ def run(service, task, attempt, stop, resume=None, note='', *, rpc=None, poll_in
                 return {'state':'FAILED_NO_SEND','answer':'','known_tools_exited':True,
                         'owned_job':{'active_processes':0,'no_process_started':True},'remote_model_state':'NOT_SENT',
                         'execution':'partner_native','stop_requested':True,'errors':[]}
+            service.workspace_work.check_start(db, task, latest)
             service.store.update_attempt(attempt['id'],'SEND_INTENT',db=db)
             service.store.event(task['id'],attempt['id'],'partner_dispatch_intent',
                                 {**identity,'connection_id':binding['id'],'connection_revision':binding['revision'],'no_retry_on_unknown':True},db)
