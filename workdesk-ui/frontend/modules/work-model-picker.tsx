@@ -31,7 +31,10 @@ export function ModelChoices({models,selected,effort,onChoose,listLabel}:{models
 
 function PartnerConnectionPicker({v,disabled}:any){
   const [open,setOpen]=useState(false);
-  const rows=(v.data?.partner_connections?.connections||[]).filter((row:any)=>row.available&&row.partner_id===v.provider);
+  const catalog=v.data?.partner_connections;
+  const rows=(catalog?.connections||[]).filter((row:any)=>row.available&&row.partner_id===v.provider);
+  const route=catalog?.preferred_routes?.[v.provider];
+  const preferredRows=route?rows.filter((row:any)=>row.route===route):[];
   const selected=rows.find((row:any)=>row.id===v.connectionId),changed=selected&&String(selected.revision)!==String(v.connectionRevision);
   const models=selected?.turn_models||[];
   const current=models.find((m:any)=>m.id===v.model);
@@ -45,8 +48,9 @@ function PartnerConnectionPicker({v,disabled}:any){
     </Button></Popover.Trigger>
     <Popover.Portal><Popover.Content data-ui-module="workbench" className="wk-model-picker" side="top" align="end" sideOffset={10} collisionPadding={12} aria-label="工作连接与模型">
       <label>工作连接<select value={changed?'':selected?.id||''} onChange={e=>{const row=rows.find((c:any)=>c.id===e.target.value);if(row)choose(row,{id:row.model,default_effort:row.effort});}}>
-        <option value="">选择连接</option>{rows.map((row:any)=><option key={row.id} value={row.id}>{row.choice_label}</option>)}</select></label>
+        <option value="">选择连接</option>{rows.map((row:any)=><option key={row.id} value={row.id}>{row.choice_label}{row.route==='account'?' · 官方账号':row.route==='api'?' · API':''}{route&&row.route===route?' · 默认':''}</option>)}</select></label>
       {selected&&<ModelChoices models={models} selected={changed?'':v.model} effort={v.workEffort||'default'} listLabel="模型型号" onChoose={(m,effort)=>choose(selected,m,effort)}/>}
+      {!selected&&route&&!!rows.length&&preferredRows.length!==1&&<p className="wk-model-picker-note" role="status">{preferredRows.length?'默认方式有多个可用连接，请选择本次连接。':'默认连接当前不可用，请手动选择。'}</p>}
       {!rows.length&&<p className="wk-model-picker-note">请先配置工作连接。</p>}
       <p className="wk-model-picker-note"><a href="#settings/accounts">账号与模型</a></p>
     </Popover.Content></Popover.Portal>

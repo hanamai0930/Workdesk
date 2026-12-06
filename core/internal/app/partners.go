@@ -543,12 +543,20 @@ func (a *App) partnersView(path string) (any, error) {
 		return nil, e
 	}
 	decoratePartnerConnections(connections, accounts)
+	preferences, e := a.partnerObjects("preferred-route")
+	if e != nil {
+		return nil, e
+	}
+	preferredRoutes := make(map[string]string, len(preferences))
+	for _, pref := range preferences {
+		preferredRoutes[str(pref["id"])] = str(pref["route"])
+	}
 	byProvider := partnerAPIVerification(apiProviders, accounts, connections)
 	verification := "WAITING_HUMAN_KEY"
 	if deepseek, ok := byProvider["deepseek"].(map[string]any); ok {
 		verification = str(deepseek["state"])
 	}
-	return map[string]any{"partners": components.Catalog(), "api_providers": apiProviders, "api_catalog_sha256": catalogHash, "api_catalog_source": "FROZEN_IMPLEMENTATION", "components": visibleReleases, "accounts": accounts, "connections": connections, "operations": operations, "runs": runs, "storage_schema": 3, "api_verification": verification, "api_verification_by_provider": byProvider}, nil
+	return map[string]any{"partners": components.Catalog(), "api_providers": apiProviders, "api_catalog_sha256": catalogHash, "api_catalog_source": "FROZEN_IMPLEMENTATION", "components": visibleReleases, "accounts": accounts, "connections": connections, "preferred_routes": preferredRoutes, "operations": operations, "runs": runs, "storage_schema": 3, "api_verification": verification, "api_verification_by_provider": byProvider}, nil
 }
 
 func releaseEnabled(s *storage.Session, id string) error {
@@ -787,6 +795,40 @@ func (a *App) partnerCommandWithParent(command map[string]any, parent map[string
 				return e
 			}
 			receipt = map[string]any{"connection_id": cid, "revision": m["revision"], "state": m["state"]}
+		case "connection.preferred-route":
+			partner := str(p["partner_id"])
+			route, supplied := p["route"].(string)
+			if !validPartner(partner) || !supplied || (route != "" && route != "account" && route != "api") {
+				return errors.New("请选择有效的伙伴和默认连接方式")
+			}
+			if route == "" {
+				if _, e := s.Execute(`DELETE FROM core_partner_objects WHERE kind='preferred-route' AND id=?`, []any{partner}); e != nil {
+					return e
+				}
+			} else {
+				rows, e := s.Execute(`SELECT id FROM core_partner_objects WHERE kind='connection'
+					AND json_extract(data,'$.partner_id')=? AND json_extract(data,'$.route')=?
+					AND json_extract(data,'$.state') NOT IN ('DISABLED','REMOVED','DISCONNECTED')
+					AND json_extract(data,'$.superseded_by') IS NULL LIMIT 1`, []any{partner, route})
+				if e != nil {
+					return e
+				}
+				if len(rows.Rows) == 0 {
+					return errors.New("请先配置这条连接")
+				}
+				prior, e := s.Execute(`SELECT revision FROM core_partner_objects WHERE kind='preferred-route' AND id=?`, []any{partner})
+				if e != nil {
+					return e
+				}
+				pref := map[string]any{"id": partner, "route": route}
+				if len(prior.Rows) != 0 {
+					pref["revision"] = prior.Rows[0][0]
+				}
+				if e = putPartner(s, "preferred-route", pref); e != nil {
+					return e
+				}
+			}
+			receipt = map[string]any{"partner_id": partner, "route": route}
 		case "connection.disable":
 			m, e := partnerObject(s, "connection", str(p["connection_id"]))
 			if e != nil {

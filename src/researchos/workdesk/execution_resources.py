@@ -183,7 +183,7 @@ class ExecutionResources:
                               'interrupt':'EXACT_PARTNER_RUN','access_modes':access_catalog(partner['id']),
                               'model_catalog':{'models':list(models.values())}})
         return {'members':members,'connections':connections,'quota_sources':list(quotas.values()),
-            'endpoints':endpoints,
+            'endpoints':endpoints,'preferred_routes':view['preferred_routes'],
             'quota_policy':'INFORMATION_ONLY; UNKNOWN_IS_NOT_ZERO; SHARED_SOURCE_LISTED_ONCE',
             'routing':'EXPLICIT_OFFICIAL_CONNECTIONS; LEGACY_SCOPED_SELECTION_UNSUPPORTED','no_dispatch':True}
 

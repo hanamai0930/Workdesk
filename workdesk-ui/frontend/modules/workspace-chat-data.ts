@@ -5,8 +5,9 @@ export type Project = {id:string; name:string; root:string};
 export type WorkspaceChat = {id:string; project_id:string; title:string; created:number; updated:number};
 export type Member = {provider:string; model:string; effort:string; tier:string; connection_id:string; connection_revision:string};
 type Model = {id:string; name?:string; default_effort?:string; efforts?:string[]; tiers?:string[]};
-export type Connection = {id:string; revision:string|number; provider:string; partner_id?:string; name:string; choice_label?:string; available:boolean; model?:string; effort?:string; turn_models?:Model[]};
-export type Catalog = {connections:Connection[]; endpoints:{id:string; model_catalog:{models:{model:string; display_name?:string; runnable?:boolean; selection_efforts?:string[]; efforts?:string[]; tiers?:string[]; default_effort?:string}[]}}[]};
+type ConnectionRoute = 'account'|'api';
+export type Connection = {id:string; revision:string|number; provider:string; partner_id?:string; route?:ConnectionRoute; name:string; choice_label?:string; available:boolean; model?:string; effort?:string; turn_models?:Model[]};
+export type Catalog = {connections:Connection[]; preferred_routes?:Record<string,ConnectionRoute>; endpoints:{id:string; model_catalog:{models:{model:string; display_name?:string; runnable?:boolean; selection_efforts?:string[]; efforts?:string[]; tiers?:string[]; default_effort?:string}[]}}[]};
 export type Quote = {message_id:string; revision:number; text_sha256:string; start:number; end:number};
 export type CapturedQuote = Quote & {text:string; author?:string; role?:string; member?:Member};
 export type Message = {id:string; revision:number; text_sha256:string; role:string; text:string; at:number; href?:string; command_id?:string; member?:Member; mentions?:Member[]; quotes?:CapturedQuote[]; source?:{run_id?:string}; output_images?:import('../components/output-images').OutputImage[]};
@@ -56,7 +57,10 @@ export function choices(catalog?:Catalog) {
     const model=models.find(item=>item.id===connection.model)||models[0];
     if(!model)return [];
     const member:Member={provider:connection.provider,model:model.id,effort:connection.effort||model.default_effort||model.efforts?.[0]||'default',tier:model.tiers?.includes('standard')||!model.tiers?.length?'standard':model.tiers[0],connection_id:connection.id,connection_revision:String(connection.revision)};
-    return [{connection,member,label:connection.choice_label||[connection.name,modelName(model.id,model.name)].filter(Boolean).join(' · ')}];
+    const label=connection.choice_label||[connection.name,modelName(model.id,model.name)].filter(Boolean).join(' · ');
+    const routeLabel=connection.route==='account'?'官方账号':connection.route==='api'?'API':'';
+    const preferred=!!connection.route&&catalog.preferred_routes?.[connection.provider]===connection.route;
+    return [{connection,member,label:[label,routeLabel,preferred?'默认':''].filter(Boolean).join(' · ')}];
   })||[];
 }
 

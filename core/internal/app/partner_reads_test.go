@@ -105,6 +105,45 @@ func TestPartnerVerificationReadUsesCurrentSecret(t *testing.T) {
 	}
 }
 
+func TestPartnerPreferredRouteKeepsBothConnections(t *testing.T) {
+	a := partnerFixture(t)
+	for _, route := range []string{"account", "api"} {
+		putPartnerFixture(t, a, "connection", map[string]any{
+			"id": route, "partner_id": "deepseek", "route": route, "state": "SAVED_UNVERIFIED",
+		})
+	}
+	command := func(id, partner, route string) {
+		t.Helper()
+		partnerCommandReceipt(t, a, id, "connection.preferred-route", map[string]any{"partner_id": partner, "route": route})
+	}
+	preference := func(want string) {
+		t.Helper()
+		value, err := a.partnersView("/api/v2/partners")
+		if err != nil {
+			t.Fatal(err)
+		}
+		view := value.(map[string]any)
+		routes := view["preferred_routes"].(map[string]string)
+		if routes["deepseek"] != want || len(view["connections"].([]map[string]any)) != 2 {
+			t.Fatalf("preference %q or connection count differs, want %q and two connections", routes["deepseek"], want)
+		}
+	}
+	preference("")
+	first := ID()
+	command(first, "deepseek", "account")
+	preference("account")
+	command(ID(), "deepseek", "api")
+	command(first, "deepseek", "account")
+	preference("api")
+	partnerCommandReceipt(t, a, ID(), "connection.disable", map[string]any{"connection_id": "api"})
+	preference("api")
+	if _, err := a.partnerCommand(map[string]any{"id": ID(), "kind": "connection.preferred-route", "payload": map[string]any{"partner_id": "qwen", "route": "api"}}); err == nil {
+		t.Fatal("unconfigured route accepted")
+	}
+	command(ID(), "deepseek", "")
+	preference("")
+}
+
 func TestPartnerAdmissionRejectsChangedConnectionBeforeLaunch(t *testing.T) {
 	a := partnerFixture(t)
 	if err := a.write(func(s *storage.Session) error {

@@ -11,8 +11,9 @@ import './discussion-room.css';
 
 type Model={id:string;name?:string;efforts?:string[];default_effort?:string;tiers?:string[]};
 type Selection={provider:string;model:string;effort:string;tier:string;connection_id:string;connection_revision:string;name?:string};
-type Connection={id:string;revision:string|number;provider:string;name:string;choice_label?:string;kind?:string;available:boolean;turn_models?:Model[]};
-type Catalog={connections:Connection[];endpoints:{id:string;model_catalog:{models:{model:string;display_name?:string;runnable?:boolean;selection_efforts?:string[];efforts?:string[];tiers?:string[];default_effort?:string}[]}}[]};
+type ConnectionRoute='account'|'api';
+type Connection={id:string;revision:string|number;provider:string;name:string;choice_label?:string;kind?:string;route?:ConnectionRoute;model?:string;available:boolean;turn_models?:Model[]};
+type Catalog={connections:Connection[];preferred_routes?:Record<string,ConnectionRoute>;endpoints:{id:string;model_catalog:{models:{model:string;display_name?:string;runnable?:boolean;selection_efforts?:string[];efforts?:string[];tiers?:string[];default_effort?:string}[]}}[]};
 type Link={href:string;title?:string;label?:string};
 type ReferenceKey={kind:string;id:string;mode:'related'|'whole'|'current';revision?:number|string};
 type Reference={kind:string;id:string;title:string;href:string;project_id?:string;state?:string;revision?:number|string;reference?:ReferenceKey;mode?:ReferenceKey['mode'];captured_at?:number;snapshot_hash?:string;unavailable?:boolean;availability?:string;anchors?:{id:string;revision?:number;text_sha256:string;excerpt?:string}[]};
@@ -59,17 +60,25 @@ function MemberPicker({index,value,catalog,onChange,disabled,onRemove}:{index:nu
   }
   function chooseModel(provider:string,id:string){
     const rows=available.filter(row=>row.provider===provider&&models(row,catalog).some(m=>m.id===id));
-    choose(provider,id,rows.find(r=>r===c)||(rows.length===1?rows[0]:undefined));
+    const route=catalog.preferred_routes?.[provider];
+    const defaults=rows.filter(row=>!route||row.route===route);
+    choose(provider,id,rows.find(row=>row===c)||(defaults.length===1?defaults[0]:undefined));
   }
   return <fieldset className="wd-room-member" disabled={disabled}><legend>{label}</legend>
     <label>伙伴<select aria-label={label+'伙伴'} value={value.provider} required onChange={e=>{
-      const provider=e.target.value,ids=new Set(available.filter(row=>row.provider===provider).flatMap(row=>models(row,catalog).map(m=>m.id)));
-      chooseModel(provider,ids.size===1?[...ids][0]:'');
+      const provider=e.target.value;
+      const rows=available.filter(row=>row.provider===provider);
+      const route=catalog.preferred_routes?.[provider];
+      const preferred=route?rows.filter(row=>row.route===route):[];
+      const auto=preferred.length===1?preferred[0]:undefined;
+      const options=models(auto,catalog);
+      const ids=new Set(rows.flatMap(row=>models(row,catalog).map(m=>m.id)));
+      chooseModel(provider,options.find(m=>m.id===auto?.model)?.id||options[0]?.id||(ids.size===1?[...ids][0]:''));
     }}><option value="">选择伙伴</option>{partnerIds.map(id=><option key={id} value={id} disabled={!available.some(row=>row.provider===id&&models(row,catalog).length)}>{partnerName(id)}</option>)}</select></label>
     <label>型号<select aria-label={label+'型号'} required disabled={!value.provider} value={entries.has(value.model)?value.model:''} onChange={e=>chooseModel(value.provider,e.target.value)}>
       <option value="">选择型号</option>{[...entries.values()].map(m=><option key={m.id} value={m.id}>{modelName(m.id,m.name)}</option>)}</select></label>
     {(matching.length>1||matching.length===1&&!c)&&<label>连接<select aria-label={label+'连接'} required value={c?.id||''} onChange={e=>choose(value.provider,value.model,matching.find(row=>row.id===e.target.value))}>
-      <option value="">选择连接</option>{matching.map(row=><option key={row.id} value={row.id}>{row.choice_label||row.name}</option>)}</select></label>}
+      <option value="">选择连接</option>{matching.map(row=><option key={row.id} value={row.id}>{row.choice_label||row.name}{row.route&&row.route===catalog.preferred_routes?.[row.provider]?' · 默认':''}</option>)}</select></label>}
     <label>思考强度<select aria-label={label+'思考强度'} value={value.effort||'default'} onChange={e=>onChange({...value,effort:e.target.value})}>{efforts.map(v=><option key={v} value={v}>{v==='default'?'默认':v}</option>)}</select></label>
     <Button type="button" variant="ghost" aria-label={'移除'+label} onClick={onRemove}>移除</Button>
   </fieldset>;

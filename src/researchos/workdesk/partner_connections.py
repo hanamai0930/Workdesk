@@ -241,7 +241,9 @@ def projection(db, locations=None, *, historical_connection=None):
     for row in connections:
         if duplicates[row['choice_label']] > 1:
             row['choice_label'] += ' · ' + str(row.get('version') or '') + ' (' + row['id'][-8:] + ')'
-    return {'partners': partners, 'api_providers': providers, 'connections': connections, 'source': 'VERSIONED_PARTNER_RECORDS', 'no_dispatch': True}
+    preferred_routes = {row['id']: row['route'] for row in objects(db, 'preferred-route')}
+    return {'partners': partners, 'api_providers': providers, 'connections': connections, 'preferred_routes': preferred_routes,
+            'source': 'VERSIONED_PARTNER_RECORDS', 'no_dispatch': True}
 
 
 def selected(db, identity, revision=None, locations=None, *, historical=False):

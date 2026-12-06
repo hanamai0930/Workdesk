@@ -12,8 +12,13 @@ import {WorkspaceFrame} from './workspace-frame';
 import {WorkspaceFileSidebar} from './workspace-file-sidebar';
 import './workspace-chat.css';
 
-type Draft = {text:string; quotes:CapturedQuote[]; mentions:Record<string,string>; file:string; connection:string; followup:string; deliver:boolean; handoff:boolean};
-const emptyDraft:Draft={text:'',quotes:[],mentions:{},file:'',connection:'',followup:'',deliver:true,handoff:false};
+type Choice = ReturnType<typeof choices>[number];
+type ConnectionSelection = {id:string; revision:string};
+type Draft = {text:string; quotes:CapturedQuote[]; mentions:Record<string,ConnectionSelection|undefined>; file:string; connection?:ConnectionSelection; followup:string; deliver:boolean; handoff:boolean};
+const emptyDraft:Draft={text:'',quotes:[],mentions:{},file:'',followup:'',deliver:true,handoff:false};
+const selectionOf=(choice?:Choice):ConnectionSelection|undefined=>choice&&({id:choice.connection.id,revision:choice.member.connection_revision});
+const findSelection=(rows:Choice[],selection:ConnectionSelection)=>rows.find(choice=>
+  choice.connection.id===selection.id&&choice.member.connection_revision===selection.revision);
 const noWork:WorkRead={tasks:[],receipts:[]};
 const errText=(error:unknown)=>error instanceof Error?error.message:String(error);
 const roomOwner=(view:View)=>'workspace-chat:'+view.chatId+':'+view.channel;
@@ -158,6 +163,12 @@ export function WorkspaceChatPage({view}:{view:View}) {
   const work=workData?.chatId===view.chatId?workData.value:noWork;
   const allChoices=choices(data?.connections);
   const members=(provider:string)=>allChoices.filter(choice=>choice.member.provider===provider);
+  const preferredRoute=(provider:string)=>data?.connections.preferred_routes?.[provider];
+  function defaultConnection(provider:string) {
+    const route=preferredRoute(provider);
+    const candidates=members(provider).filter(choice=>!route||choice.connection.route===route);
+    return candidates.length===1?candidates[0]:undefined;
+  }
   const uncertain=pending.filter(item=>[key,workOwner(view),'workspace-chat:new'].includes(item.owner||''));
   const blocked=busy||!!uncertain.length;
   const messages=room?.messages||[];
@@ -170,13 +181,14 @@ export function WorkspaceChatPage({view}:{view:View}) {
   const comparisonOpen=comparison?.key===key&&comparison.open;
   const chatDraft=drafts[sideKey('chat')]||emptyDraft;
   const typedMentionProviders=partnerIds.filter(provider=>new RegExp('@'+provider+'(?=$|[\\s，。！？、；：,.:!?])','i').test(chatDraft.text));
-  const mentions=view.channel==='group'?partnerIds.flatMap(provider=>{
-    const id=chatDraft.mentions[provider];
-    const choicesForPartner=members(provider);
-    const choice=id?choicesForPartner.find(item=>item.connection.id===id):typedMentionProviders.includes(provider)&&choicesForPartner.length===1?choicesForPartner[0]:undefined;
+  const requestedPartners=view.channel==='group'?partnerIds.filter(provider=>
+    chatDraft.mentions[provider]||typedMentionProviders.includes(provider)):[view.channel];
+  const mentions=requestedPartners.flatMap(provider=>{
+    const selection=chatDraft.mentions[provider];
+    const choice=selection?findSelection(members(provider),selection):defaultConnection(provider);
     return choice?[choice.member]:[];
-  }):members(view.channel).filter((item,_index,all)=>all.length===1||item.connection.id===chatDraft.mentions[view.channel]).map(item=>item.member);
-  const missingMention=typedMentionProviders.find(provider=>view.channel==='group'&&!mentions.some(member=>member.provider===provider));
+  });
+  const missingMention=requestedPartners.find(provider=>view.channel==='group'&&!mentions.some(member=>member.provider===provider));
   const privateNeedsConnection=view.channel!=='group'&&!mentions.length;
 
   useEffect(()=>{
@@ -306,8 +318,10 @@ export function WorkspaceChatPage({view}:{view:View}) {
     const followup=work.tasks.find(task=>task.id===entry.followup&&!task.delivery);
     const file=followup?.file||entry.file;
     const hash=baselines[destination];
+    const connection=entry.connection?findSelection(allChoices,entry.connection):
+      preferredRoute(view.channel)?defaultConnection(view.channel):undefined;
     return {destination,entry,followup,file,sha256:hash?.file===file?hash.sha256:'',
-      connection:allChoices.find(item=>item.connection.id===entry.connection),isWork:side==='work'||entry.handoff};
+      connection,isWork:side==='work'||entry.handoff};
   }
   function submit(event:FormEvent,side:Side) {
     event.preventDefault();
@@ -483,7 +497,7 @@ export function WorkspaceChatPage({view}:{view:View}) {
               return current?.file===file&&current.sha256===hash?previous:{...previous,[destination]:{file,sha256:hash}};
             })}/>
           {followup?<p>执行伙伴 · {roomName(followup.partner_id)}</p>:<label>执行伙伴
-            <select aria-label="执行伙伴" value={connection?.connection.id||''} onChange={event=>changeDraft({connection:event.target.value},side)} required>
+            <select aria-label="执行伙伴" value={connection?.connection.id||''} onChange={event=>changeDraft({connection:selectionOf(allChoices.find(choice=>choice.connection.id===event.target.value))},side)} required>
               <option value="">选择执行伙伴</option>
               {allChoices.map(choice=><option key={choice.connection.id} value={choice.connection.id}>{partnerName(choice.member.provider)} · {choice.label}</option>)}
             </select>
@@ -495,7 +509,7 @@ export function WorkspaceChatPage({view}:{view:View}) {
           {partnerIds.filter(provider=>view.channel==='group'||provider===view.channel).map(provider=><label key={provider}>{partnerName(provider)}
             <select aria-label={'点名 '+partnerName(provider)} disabled={!members(provider).length||blocked}
               value={mentions.find(member=>member.provider===provider)?.connection_id||''}
-              onChange={event=>changeDraft({mentions:{...entry.mentions,[provider]:event.target.value}},side)}>
+              onChange={event=>changeDraft({mentions:{...entry.mentions,[provider]:selectionOf(members(provider).find(choice=>choice.connection.id===event.target.value))}},side)}>
               <option value="">{members(provider).length?'选择回复连接':'无可用连接'}</option>
               {members(provider).map(choice=><option key={choice.connection.id} value={choice.connection.id}>{choice.label}</option>)}
             </select></label>)}
@@ -503,7 +517,7 @@ export function WorkspaceChatPage({view}:{view:View}) {
         </div>}
         <div className="composebar">
           {!onWork&&!isWork&&<IconButton label="点名伙伴" className={mentionOpen?'on':''} onClick={()=>setMentionOpen(value=>!value)} aria-expanded={mentionOpen}><AtSign/></IconButton>}
-          {!onWork&&!isWork&&mentions.map(member=><span className="trace" key={member.connection_id}>@{partnerName(member.provider)}</span>)}
+          {!onWork&&!isWork&&mentions.map(member=><span className="trace" key={member.connection_id} title={allChoices.find(choice=>choice.connection.id===member.connection_id)?.label}>@{partnerName(member.provider)}</span>)}
           {!onWork&&<button type="button" className="trace" onClick={()=>changeDraft({handoff:!entry.handoff,followup:''},side)}>{entry.handoff?<MessageSquare/>:<ListPlus/>}{entry.handoff?'返回 Chat 发言':'交给 Work'}</button>}
           {onWork&&<><button type="button" className="trace" onClick={()=>newTask('work')}><FolderClosed aria-hidden="true"/>选择工作区文件</button>
             <a className="trace" href={'#projects/coordination/'+encodeURIComponent(chat.project_id)}><Users aria-hidden="true"/>协作分工</a></>}
@@ -513,6 +527,7 @@ export function WorkspaceChatPage({view}:{view:View}) {
             disabled={blocked||!room||!entry.text.trim()||(isWork?!sha256||!followup&&!connection:!!room.pending||!!missingMention||privateNeedsConnection)}><ArrowUp/></IconButton>
         </div>
         {!isWork&&missingMention&&<p className="sub" role="status">{members(missingMention).length?'请选择 '+partnerName(missingMention)+' 的回复连接。':partnerName(missingMention)+' 当前无可用连接。'}</p>}
+        {!isWork&&privateNeedsConnection&&!!members(view.channel).length&&!mentionOpen&&<button type="button" className="trace" onClick={()=>setMentionOpen(true)}>选择回复连接</button>}
         {!isWork&&privateNeedsConnection&&!members(view.channel).length&&<a className="trace" href={'#settings/partners/'+encodeURIComponent(view.channel)}>连接 {roomName(view.channel)}</a>}
       </form>
       <div className="comp-foot"><HardDrive/>正式工作区　·　Enter 发送　Shift + Enter 换行</div>

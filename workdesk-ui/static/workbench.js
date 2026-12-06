@@ -81,7 +81,12 @@
     }
   }
   function config(id){const p=profile(id);if(!p)throw Error('尚未读取工作端配置。');return {provider:id,model:p.model,effort:p.effort,tier:p.tier,execution:id+'_native'};}
-  function useWorkDefault(provider,connection=partnerConnections().connections.find(row=>row.partner_id===provider&&row.available)){
+  function workDefaultConnection(provider){
+    const catalog=partnerConnections(),route=catalog.preferred_routes?.[provider];
+    const rows=catalog.connections.filter(row=>row.partner_id===provider&&row.available&&(!route||row.route===route));
+    return !route||rows.length===1?rows[0]:undefined;
+  }
+  function useWorkDefault(provider,connection=workDefaultConnection(provider)){
     Object.assign(v,{provider,connectionId:connection?.id||'',connectionRevision:connection?String(connection.revision):'',model:connection?.model||'',workEffort:connection?.effort||'default',workTier:'standard',workAccess:defaultAccess(provider)});
   }
   const independent=window.WorkdeskIndependent({v,call,command,modal,b,h,profile,project,lines,scenes,names,
@@ -255,7 +260,10 @@
           if(kind==='new'&&id){
             const original=available.find(row=>row.id===id);
             useWorkDefault(original?.partner_id||'',original||null);
-          }else if(kind==='new'||newWork||!restored)useWorkDefault(available.find(row=>row.partner_id===preferred)?.partner_id||available[0]?.partner_id||'');
+          }else if(kind==='new'||newWork||!restored){
+            const keepPreferred=partnerConnections().preferred_routes?.[preferred]||available.some(row=>row.partner_id===preferred);
+            useWorkDefault(keepPreferred?preferred:available[0]?.partner_id||'');
+          }
 
         }
       }

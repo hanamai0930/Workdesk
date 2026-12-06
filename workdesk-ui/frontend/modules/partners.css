@@ -28,9 +28,13 @@
   .wd-partners-list-row { display:grid; grid-template-columns:minmax(0,1.4fr) minmax(75px,.75fr) minmax(0,1fr) auto; align-items:center; min-height:59px; gap:10px; padding:7px 16px; color:var(--wk-text); }
   .wd-partners-list-row+.wd-partners-list-row { border-top:1px solid var(--wk-line); }
   .wd-partners-list-row:hover { background:var(--wk-soft); }
+  .wd-partners-row-routes,.wd-partners-row-route { display:grid; grid-column:2/4; grid-template-columns:subgrid; gap:4px 10px; min-width:0; }
+  .wd-partners-row-route { grid-column:1/-1; align-items:center; }
   .wd-partners-list-row .wd-partners-state { justify-self:start; white-space:nowrap; }
-  .wd-partners-source,.wd-partners-person strong { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
-  .wd-partners-source { color:var(--wk-muted); font-size:13px; }
+  .wd-partners-source>span:first-child,.wd-partners-person strong { white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .wd-partners-source { display:flex; align-items:center; gap:6px; min-width:0; color:var(--wk-muted); font-size:13px; }
+  .wd-partners-source-compact { display:none; }
+  .wd-partners-route-default { flex:none; padding:0 5px; border-radius:4px; background:var(--wk-soft); color:var(--wk-action); font-size:11px; white-space:nowrap; }
   .wd-partners-row-next { justify-self:end; color:var(--wk-action); font-size:12px; white-space:nowrap; }
   .wd-partners-list-empty { margin:0; padding:22px 16px; color:var(--wk-muted); text-align:center; }
   .wd-partners-methods { display:flex; align-items:center; gap:17px; padding:0 18px; border-bottom:1px solid var(--wk-line); }
@@ -38,6 +42,10 @@
   .wd-partners-methods a[aria-current="page"] { border-color:var(--wk-action); color:var(--wk-action); }
   .wd-partners-method-heading { display:flex; flex-wrap:wrap; justify-content:space-between; gap:9px; align-items:flex-start; }
   .wd-partners .wd-partners-method-heading h2 { margin:0; color:var(--wk-text); font-size:16px; font-weight:650; }
+  .wd-partners-detail-status { display:flex; flex-wrap:wrap; align-items:center; gap:5px 14px; margin-top:4px; color:var(--wk-muted); font-size:13px; }
+  .wd-partners-detail-status>span { display:inline-flex; align-items:center; flex-wrap:wrap; gap:5px; }
+  .wd-partners-preferred { padding:12px 16px; }
+  .wd-partners .wd-partners-preferred-label { grid-template-columns:minmax(0,1fr) minmax(130px,196px); align-items:center; }
   .wd-partners-detail .wd-partners-panel-body { padding:16px 18px 18px; }
   .wd-partners-install-callout { display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between; gap:8px; padding:9px 11px; border-radius:7px; background:var(--wk-soft); }
   .wd-partners-connection-options { padding-top:10px; border-top:1px solid var(--wk-line); }
@@ -133,8 +141,13 @@
     .wd-partners-account-form>button { justify-self:end; }
     .wd-partners-panel-heading,.wd-partners-panel-body { padding:12px; }
     .wd-partners .wd-partners-actions { justify-content:flex-start; }
-    .wd-partners-list-row { grid-template-columns:minmax(0,1fr) 70px auto; padding-inline:11px; gap:7px; }
-    .wd-partners-source { display:none; }
+    .wd-partners-list-row { grid-template-columns:minmax(66px,1fr) minmax(0,1.4fr) auto; padding-inline:10px; gap:6px; }
+    .wd-partners-row-routes { grid-column:2; grid-template-columns:minmax(0,1fr); }
+    .wd-partners-row-route[data-route] { grid-template-columns:minmax(0,1.25fr) minmax(0,1fr); gap:2px; }
+    .wd-partners-row-route[data-route] .wd-partners-source { grid-column:1; grid-row:1; flex-wrap:wrap; gap:1px 4px; font-size:12px; }
+    .wd-partners-row-route[data-route] .wd-partners-state { grid-column:2; grid-row:1; padding-inline:4px; font-size:11px; }
+    .wd-partners-row-route[data-route] .wd-partners-source>span:first-child,.wd-partners-row-route:not([data-route]) .wd-partners-source { display:none; }
+    .wd-partners-source-compact { display:inline; white-space:nowrap; }
     .wd-partners-avatar .av { width:28px; height:28px; }
     .wd-partners-avatar img { width:18px; height:18px; }
     .wd-partners-detail-heading .av { width:40px; height:40px; }
