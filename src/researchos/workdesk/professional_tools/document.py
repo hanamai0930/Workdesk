@@ -12,6 +12,8 @@ from .document_pages import office, pdf_file
 from .document_sheet import csv_file, xlsx_file
 
 FORMATS={'xlsx','csv','docx','pptx','pdf','md','tex','html'}
+CONVERT_INPUTS={'pdf','docx','md','markdown','html','txt'}
+CONVERT_OUTPUTS={'pdf','docx','md','html'}
 MIME={'xlsx':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       'docx':'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
       'pptx':'application/vnd.openxmlformats-officedocument.presentationml.presentation',
@@ -82,10 +84,59 @@ def text_files(path,template,p):
     return checks,[preview]
 
 
+def convert_file(path, source, source_format, params):
+    fmt = params['format']
+    if source_format == 'docx' and fmt == 'pdf':
+        from .office_render import convert
+        from .document_pages import preview
+        rendered = convert(source, path.parent / 'render', 'pdf')
+        rendered.replace(path)
+        return preview(path, params)
+    if source_format == 'pdf':
+        from pypdf import PdfReader
+        content = '\n\n'.join(page.extract_text() or '' for page in PdfReader(source).pages)
+    elif source_format == 'docx':
+        from docx import Document
+        from docx.table import Table
+        document = Document(source)
+        content = '\n\n'.join('\n'.join('\t'.join(cell.text for cell in row.cells) for row in block.rows)
+                               if isinstance(block, Table) else block.text for block in document.iter_inner_content())
+    else:
+        content = source.read_text(encoding='utf-8-sig')
+        if source_format == 'html':
+            from lxml.html import fromstring
+            body = fromstring(content)
+            for element in body.xpath('//*[self::script or self::style or self::template or self::head]'):
+                element.drop_tree()
+            content = '\n'.join(text.strip() for text in body.itertext() if text.strip())
+    if not content.strip() or len(content.encode('utf-8')) > 4 * 1024 * 1024:
+        raise ValueError('转换需要可读取的正文，且提取内容须在 4 MiB 内。扫描 PDF 可先提取或识别文字。')
+    markdown = source_format in {'md', 'markdown'}
+    if fmt == 'html':
+        if markdown:
+            from markdown_it import MarkdownIt
+            content = MarkdownIt('commonmark', {'html': False}).render(content)
+        else:
+            content = '<pre>' + html.escape(content) + '</pre>'
+        content = ('<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" '
+                   'content="default-src \'none\'; base-uri \'none\'; form-action \'none\'">' + content)
+    destination = {**params, 'action': 'create', 'content': content}
+    if fmt == 'docx':
+        if markdown:
+            destination['report_layout'] = {}
+        checks, extra = office(path, None, destination)
+    elif fmt == 'pdf':
+        checks, extra = pdf_file(path, [], destination)
+    else:
+        checks, extra = text_files(path, None, destination)
+    return checks + [('正文转换', 'PASSED', '使用原文件的可读取正文生成目标格式。')], extra
+
+
 def execute(request):
     p=request.get('parameters') or {}
     fmt=p.get('format')
-    if fmt not in FORMATS or p.get('action') not in ('create','edit'):
+    action=p.get('action')
+    if fmt not in FORMATS or action not in ('create','edit','convert'):
         raise ValueError('文档格式或动作不支持。')
     root=Path(request['project_root']).resolve(strict=True)
     output=Path(request['output_dir']).resolve()
@@ -105,7 +156,11 @@ def execute(request):
             if not asset.is_relative_to(root) or not asset.is_file() or asset.suffix.lower() not in ('.png','.jpg','.jpeg') or asset.stat().st_size>16*1024*1024:
                 raise ValueError('插图应为项目内 16 MiB 以内的 PNG 或 JPEG 文件。')
             names=names[:1]
-    inputs=inspect_inputs(root,names,fmt)
+    source_format=p.get('source_format') if action=='convert' else fmt
+    if action=='convert' and (source_format not in CONVERT_INPUTS or fmt not in CONVERT_OUTPUTS or len(names)!=1
+                             or source_format==fmt or source_format=='markdown' and fmt=='md'):
+        raise ValueError('请选择支持的源文件和不同的输出格式。')
+    inputs=inspect_inputs(root,names,source_format)
     if p['action']=='create' and inputs or p['action']=='edit' and not inputs:
         raise ValueError('创建使用空模板，修改须指定输入版本。')
     if len(inputs)>1 and fmt!='pdf':
@@ -117,7 +172,11 @@ def execute(request):
     template=inputs[0] if inputs else None
     output.mkdir(parents=True,exist_ok=False)
     path=output/name
-    if fmt=='xlsx':
+    if action=='convert':
+        if sha256(template.read_bytes()).hexdigest()!=p.get('expected_input_sha256'):
+            raise ValueError('输入文件与已确认的版本不符。')
+        checks,extra=convert_file(path,template,source_format,p)
+    elif fmt=='xlsx':
         checks,extra=xlsx_file(path,template,p),[]
     elif fmt=='csv':
         checks,extra=csv_file(path,template,p),[]

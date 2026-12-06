@@ -294,7 +294,7 @@ class ExecutionResources:
     @staticmethod
     def quota_readable(connection):
         if connection.get('kind')=='partner_connection':
-            return connection['available'] and (connection['route']=='account' and connection['provider'] in ('codex','kimi') or
+            return connection['available'] and (connection['route']=='account' and connection['provider'] in ('codex','kimi','deepseek') or
                     connection['route']=='api' and connection['api_provider'] in ('deepseek','kimi'))
         return (connection['provider']=='codex' and connection['available'] or
                 connection['provider']=='deepseek' and connection['enabled'] and

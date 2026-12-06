@@ -1,0 +1,145 @@
+"""Schedule whole-room turns with one active reply per addressed partner."""
+import json
+import time
+from uuid import NAMESPACE_URL, uuid5
+
+from .discussion_rooms import KIND
+from .store import ACTIVE, UNKNOWN, digest, uid
+from .workspace import task_snapshot_transaction
+
+
+SETTLE = 'workspace-chat.settle'
+STOP = 'workspace-chat.stop'
+
+
+def provider(request):
+    return request['member']['provider']
+
+
+class WorkspaceReplies:
+    def __init__(self,service):
+        self.s = service
+        self.rooms = service.discussion_rooms
+
+    def queue(self,row,message,members,mode):
+        turns = row.setdefault('reply_queue',[])
+        history = row.setdefault('replies',[])
+        for index, member in enumerate(members):
+            request = {'id':uid(), 'kind':'message', 'member':member, 'message_ids':[message['id']],
+                       'at':message['at'], 'mode':mode, 'order':index, 'instance':self.s.instance, 'status':'queued'}
+            turns.append(request)
+            history.append({'id':request['id'], 'member':member, 'message_id':message['id'], 'at':message['at'], 'status':'queued'})
+
+    def observation(self,row,request):
+        return next(item for item in row['replies'] if item['id']==request['id'])
+
+    def advance(self,db,row):
+        launches = []
+        active = row.setdefault('reply_active',[])
+        reserved = {provider(request) for request in active}
+        if row.get('pending'):
+            reserved.add(provider(row['pending']))
+        for request in list(row.setdefault('reply_queue',[])):
+            entry = self.observation(row,request)
+            predecessor = [item for item in row['replies'] if item['message_id']==entry['message_id']][:request['order']]
+            if request['instance']!=self.s.instance:
+                entry.update(status='paused',problem='原排队请求保留。服务重启后，请重新明确接话伙伴。')
+            elif request['mode']=='relay' and any(item['status'] in ('failed','stopped','paused') for item in predecessor):
+                entry.update(status='paused',problem='上一位尚未完成交接。')
+            elif provider(request) in reserved or request['mode']=='relay' and any(item['status']!='completed' for item in predecessor):
+                continue
+            else:
+                db.execute('SAVEPOINT workspace_reply')
+                try:
+                    with task_snapshot_transaction(self.s.locations.data/'tasks'):
+                        pending,result = self.rooms.reserve(db,row,request)
+                except (ValueError,OSError) as error:
+                    db.execute('ROLLBACK TO workspace_reply')
+                    entry.update(status='failed',problem=str(error))
+                else:
+                    active.append(pending)
+                    launches.append(result['launch_attempt'])
+                    reserved.add(provider(request))
+                    entry.update(status='running',attempt_id=pending['attempt_id'],context_sources=pending.get('context_sources',[]))
+                finally:
+                    db.execute('RELEASE workspace_reply')
+            row['reply_queue'].remove(request)
+        self.rooms.save(db,row)
+        return {'id':row['id'],'room_revision':row['revision'],'discussion_only':True,
+                **({'launch_attempts':launches,'launch_attempt':launches[0]} if launches else {'no_dispatch':True})}
+
+    def settle(self,db,payload):
+        if set(payload)!={'id','attempt_id'}:
+            raise ValueError('回复回执身份无效。')
+        row = self.rooms.row(db,payload['id'])
+        active = row.get('reply_active',[])
+        request = next((item for item in active if item['attempt_id']==payload['attempt_id']),None)
+        if request is None:
+            return {'no_dispatch':True}
+        task = self.s.store.task(request['task_id'],db)
+        attempt = self.s.store.attempt(request['attempt_id'],db)
+        if attempt['state'] in ACTIVE or self.rooms.active(attempt['id']):
+            return {'no_dispatch':True}
+        entry = self.observation(row,request)
+        if attempt['state'] in UNKNOWN or self.rooms.blockers(db,row,task,attempt):
+            entry.update(status='unknown',problem='原执行或退出回执待核对。')
+            self.rooms.save(db,row)
+            return {'no_dispatch':True,'needs_reconciliation':True}
+        result = attempt.get('result') or {}
+        exact = all(result.get(k)==v for k,v in (('task_id',task['id']),('attempt_id',attempt['id']),('owner',attempt['owner'])))
+        answer = result.get('answer')
+        if exact and attempt['state']=='COMPLETED' and not attempt.get('stop_requested') and isinstance(answer,str) and answer.strip():
+            source = {'task_id':task['id'],'attempt_id':attempt['id'],'run_id':result.get('partner_run_id'),
+                      'session_id':attempt.get('session_id'),'in_reply_to':request['message_ids'][0],
+                      'memory_references':request.get('memory_references',[]),'context_sources':request.get('context_sources',[])}
+            message = {'id':uid(),'revision':1,'role':'assistant','text':answer,'at':result.get('ended_at') or time.time(),
+                       'member':request['member'],'source':source,'command_id':self.s.command_identity,'location':row['location']}
+            row['messages'].append(message)
+            row['messages'].sort(key=lambda item:item['at'])
+            entry.update(status='completed',reply_id=message['id'],ended_at=message['at'])
+        else:
+            entry.update(status='stopped' if attempt.get('stop_requested') else 'failed',
+                         problem='本轮未保存完整回复。可打开原运行核对。',ended_at=time.time())
+        active.remove(request)
+        return self.advance(db,row)
+
+    def stop(self,db,payload):
+        row = self.rooms.checked(db,payload,('request_id',),allow_workspace=True)
+        request = next((item for item in row.get('reply_active',[]) if item['id']==payload['request_id']),None)
+        if request:
+            attempt = self.s.store.attempt(request['attempt_id'],db)
+            return self.s._stop(db,{'task_id':request['task_id'],'attempt_id':attempt['id'],'owner':attempt['owner']})
+        request = next((item for item in row.get('reply_queue',[]) if item['id']==payload['request_id']),None)
+        if not request:
+            raise ValueError('回复已变化，请刷新后核对。')
+        self.observation(row,request).update(status='stopped')
+        row['reply_queue'].remove(request)
+        return self.advance(db,row)
+
+    def tick(self):
+        if self.s.retiring:
+            return
+        with self.s.store.read() as db:
+            rows = db.execute("""SELECT r.id, a.value FROM collaboration r, json_each(r.data,'$.reply_active') a
+                WHERE r.kind=?""",(KIND,)).fetchall()
+        for identity,raw in rows:
+            request = json.loads(raw)
+            attempt_id = request['attempt_id']
+            if self.rooms.active(attempt_id):
+                continue
+            with self.s.store.read() as db:
+                attempt = self.s.store.attempt(attempt_id,db)
+                if attempt['state'] in ACTIVE:
+                    continue
+                row = self.rooms.row(db,identity)
+                blockers = self.rooms.blockers(db,row,self.s.store.task(request['task_id'],db),attempt)
+            observation = {'state':attempt['state'],'result':attempt.get('result'),'blockers':blockers}
+            command = str(uuid5(NAMESPACE_URL,'workspace-room-settle:'+attempt_id+':'+digest(observation)))
+            self.s.command(SETTLE,{'id':identity,'attempt_id':attempt_id},command)
+
+    def enrich(self,db,room):
+        entries = {item['id']:item for item in room.get('replies',[])}
+        for request in room.get('reply_active',[]):
+            self.rooms.enrich_run(db,request)
+            entries[request['id']].update(source=request['source'],state=request['state'],started_at=request['started_at'],
+                                          can_steer=request.get('can_steer',False))

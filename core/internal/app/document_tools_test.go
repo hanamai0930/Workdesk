@@ -1,6 +1,7 @@
 package app
 
 import (
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -9,6 +10,28 @@ import (
 
 	"workdesk/core/internal/storage"
 )
+
+func TestDocumentConversionRequiresPreviewedVersion(t *testing.T) {
+	a := toolFixture(t)
+	source := filepath.Join(a.Profile.ProgramRoot, "report.md")
+	shown := []byte("# Preview\n")
+	if err := os.WriteFile(source, shown, 0600); err != nil {
+		t.Fatal(err)
+	}
+	params := map[string]any{"action": "convert", "format": "html", "source_format": "md",
+		"name": "report.html", "expected_input_sha256": fmt.Sprintf("%x", sha256.Sum256(shown))}
+	p := map[string]any{"project_id": "project", "confirm": true, "tool_version": documentVersion,
+		"input_files": []any{"report.md"}, "parameters": params}
+	if status, reply := postToolCommand(t, a, "tool.authorize", p); status != 200 {
+		t.Fatalf("exact source rejected: %v", reply)
+	}
+	if err := os.WriteFile(source, []byte("later edit"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if status, _ := postToolCommand(t, a, "tool.authorize", p); status == 200 {
+		t.Fatal("conversion authorized against changed source")
+	}
+}
 
 func TestDocumentGrantChecksOriginalInputAndParentBeforeDispatch(t *testing.T) {
 	a := toolFixture(t)

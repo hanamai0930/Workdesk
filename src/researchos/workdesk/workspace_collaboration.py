@@ -1,0 +1,241 @@
+"""Confirmed workspace roles and handoffs, dispatched by the existing Work flow."""
+
+import json
+from pathlib import Path
+import time
+
+from .contracts import bounded_text
+from .partners.native_features import feature
+from .store import ACTIVE, UNKNOWN, digest
+from .work_pdca import member
+
+
+KIND = 'workspace_collaboration'
+RECEIPT = 'workspace_collaboration_receipt'
+ENABLE = 'workspace-collaboration.enable'
+START = 'workspace-collaboration.start'
+SETTING = 'builtin-workspace-collaboration'
+MODES = {
+    'fixed': ('固定流程', ('起草', '复核', '交付')),
+    'leader': ('负责人带队', ('负责人', '执行', '复核')),
+    'host_experts': ('主持人—专家', ('主持人', '内容专家', '表达专家')),
+}
+
+
+def setting(service, db):
+    row = db.execute('SELECT data FROM collaboration WHERE kind=? AND id=?', ('extension_builtin', SETTING)).fetchone()
+    return json.loads(row['data']) if row else {'id': SETTING, 'revision': '1', 'enabled': True, 'updated': 0}
+
+
+def extension_entry(service, db):
+    return {**setting(service, db), 'name': '伙伴协作', 'source': 'Workdesk',
+            'kind': 'WORKSPACE_COLLABORATION', 'config': {'transport': 'builtin'}}
+
+
+def enable(service, db, payload):
+    row = setting(service, db)
+    if set(payload) != {'revision', 'enabled'} or payload['revision'] != row['revision'] or type(payload['enabled']) is not bool:
+        raise ValueError('请重新读取伙伴协作 MCP 的启停状态。')
+    row.update(revision=str(int(row['revision']) + 1), enabled=payload['enabled'], updated=time.time())
+    service.collaboration.put(db, 'extension_builtin', row)
+    return {'extension': extension_entry(service, db), 'no_dispatch': True}
+
+
+def stage_definitions(strategy):
+    if strategy == 'fixed':
+        return [('draft', 0, 'plan', [], '拟写本次工作候选。'),
+                ('review', 1, 'review', ['draft'], '核对候选，指出需修订的地方。'),
+                ('deliver', 2, 'integrate', ['draft', 'review'], '整合候选与复核意见，提交交付。')]
+    if strategy == 'leader':
+        return [('assign', 0, 'plan', [], '按已确认的职责明确交付要求并给两位成员分派具体事项。'),
+                ('execute', 1, 'execute', ['assign'], '按负责人分工完成候选。'),
+                ('review', 2, 'review', ['assign', 'execute'], '依据负责人要求核对候选，提交复核结论。'),
+                ('deliver', 0, 'integrate', ['assign', 'execute', 'review'], '核对执行及复核，确认实际符合要求的部分并提交最终交付。')]
+    return [('topic', 0, 'plan', [], '按已确认职责提出供两位专家独立回答的同一议题。'),
+            ('content', 1, 'execute', ['topic'], '从内容和论据出发，独立提交意见。'),
+            ('expression', 2, 'review', ['topic'], '从术语和表达出发，独立提交意见。'),
+            ('deliver', 0, 'integrate', ['topic', 'content', 'expression'], '收齐两位独立意见后汇总结论，标明有分歧的部分。')]
+
+
+def output_reserved(db, project_id, name, *, exclude=None):
+    rows = db.execute("""SELECT json_extract(c.data,'$.output') AS output,
+        json_extract(f.data,'$.state') AS flow_state, json_extract(c.data,'$.item_id') AS item_id
+        FROM collaboration c LEFT JOIN collaboration f ON f.kind='work_flow' AND f.id='work-flow:'||json_extract(c.data,'$.item_id')
+        WHERE c.kind=? AND json_extract(c.data,'$.project_id')=? AND json_extract(c.data,'$.output') IS NOT NULL""",
+        (KIND, project_id))
+    for row in rows:
+        if row['item_id'] == exclude or row['output'].casefold() != name.casefold():
+            continue
+        if row['flow_state'] in ('RUNNING', 'SCHEDULED'):
+            return True
+        runs = db.execute("""SELECT t.state FROM collaboration c JOIN tasks t ON t.id=json_extract(c.data,'$.task_id')
+            WHERE c.kind='work_unit_run' AND json_extract(c.data,'$.item_id')=? AND json_extract(c.data,'$.unit_key')='deliver'""",
+            (row['item_id'],))
+        if any(run['state'] in ACTIVE | UNKNOWN for run in runs):
+            return True
+    return False
+
+
+def start(service, db, payload):
+    allowed = {'chat_id', 'channel', 'strategy', 'text', 'bindings', 'scope', 'output', 'quotes', 'confirmed', 'extension_revision'}
+    if set(payload) - allowed or payload.get('confirmed') is not True:
+        raise ValueError('请确认伙伴、职责、交付及资料范围后再开始。')
+    control = setting(service, db)
+    if not control['enabled'] or control['revision'] != payload.get('extension_revision'):
+        raise ValueError('伙伴协作 MCP 已停用或状态已变化，请重新读取。')
+    strategy = payload.get('strategy')
+    if not isinstance(strategy, str) or strategy not in MODES:
+        raise ValueError('请选择合作方式。')
+    scope = payload.get('scope')
+    if scope not in ('references', 'workspace'):
+        raise ValueError('请选择本次资料范围。')
+    room = service.workspace_chats.room(db, payload.get('chat_id'), payload.get('channel'))
+    service.workspace_chats.locations.require_work(db, room['project_id'])
+    project = service.file_inspector.project(db, room['project_id'])
+    goal = bounded_text(payload.get('text'), '口头分工', 8000)
+    quotes = service.workspace_chats.quotes(db, room, payload.get('quotes', []))
+    if sum(len(ref['text']) for ref in quotes) > 24000:
+        raise ValueError('协作引用超过 24,000 字，请精简材料。')
+    if scope == 'workspace' and payload.get('output') is not None:
+        from .teamwork import write_paths
+        output, = write_paths([payload['output']], Path(project['root']))
+        if output == '.' or not Path(output).suffix:
+            raise ValueError('请填写明确的相对成果文件名。')
+        service.workspace_work.check_target_available(db, room['project_id'], output)
+        baseline = service.work_file_rework_applications.observe(str(Path(project['root']).absolute()), [output])
+    elif payload.get('output') is not None:
+        raise ValueError('文件交付需要工作区资料范围及明确的成果文件。')
+    else:
+        output = None
+        baseline = None
+    rows = payload.get('bindings')
+    if not isinstance(rows, list) or len(rows) != 3:
+        raise ValueError('请绑定三个已确认的角色和伙伴。')
+    bindings = []
+    for role, row in zip(MODES[strategy][1], rows):
+        if not isinstance(row, dict) or set(row) != {'member', 'duty'}:
+            raise ValueError('角色须包含准确连接及职责。')
+        chosen = member(service, db, row['member'])
+        from .partner_connections import selected
+        ref = chosen['reference']
+        native = selected(db, ref['connection_id'], ref['connection_revision'], service.locations) if chosen.get('partner_connection') else {}
+        mcp = feature(native, 'mcp', 'workspace') if native else {}
+        if 'http' not in mcp.get('transports', ()):
+            raise ValueError(f'{role}所选官方工作端暂未提供此任务使用的 HTTP MCP 接入。')
+        if mcp.get('project_trust'):
+            from .partners.launch import _gemini_mcp_workspace_trusted
+            home = service.locations.user / 'providers' / chosen['provider'] / 'accounts' / native['account_id']
+            if not _gemini_mcp_workspace_trusted(home, Path(project['root'])):
+                raise ValueError(f'{role}所选官方工作端需要先信任此工作区才能加载 MCP。')
+        bindings.append({'role': role, 'provider': chosen['provider'], 'member': chosen['reference'],
+                         'duty': bounded_text(row['duty'], '角色职责', 2000)})
+    if len({row['provider'] for row in bindings}) != len(bindings):
+        raise ValueError('请为三个角色选择三个不同的伙伴。')
+    units = []
+    delivery = bindings[2 if strategy == 'fixed' else 0]
+    criteria = '完成已确认的角色职责，并留下可交接的文字结果。'
+    for key, index, role, depends, instructions in stage_definitions(strategy):
+        bind = bindings[index]
+        final = key == 'deliver'
+        files = [output] if final and output else []
+        units.append({'key': key, 'title': bind['role'] + (' · 交付' if final and bind['role'] != '交付' else ''),
+                      'goal': bind['duty'] + '\n' + instructions, 'acceptance': criteria,
+                      'role': role, 'member': bind['member'], 'depends': depends, 'write_paths': files, 'outputs': files})
+    record = service.work_items.create(db, {'project_id': room['project_id'], 'title': goal.splitlines()[0][:100], 'goal': goal,
+                                           'acceptance': '每个角色完成已确认分工。最后交付' + (output if output else '文字成果。')})['work_item']
+    ref = {key: record[key] for key in ('id', 'revision')}
+    plan = service.teamwork.save(db, {**ref, 'current_plan': None, 'mode': 'fixed', 'coordinator': bindings[0]['member'],
+                                      'integrator': delivery['member'], 'access': 'workspace', 'units': units})['teamwork']['plan']
+    plan_ref = {key: plan[key] for key in ('id', 'version')}
+    contract = {'id': 'workspace-collaboration:' + record['id'], 'item_id': record['id'], 'project_id': room['project_id'],
+                'origin': {**room['location'], 'side': 'work'}, 'title': record['title'], 'strategy': strategy,
+                'bindings': bindings, 'scope': scope, 'output': output, 'output_baseline': baseline, 'quotes': quotes, 'plan': plan_ref,
+                'steps': [{key: unit[key] for key in ('key','title','depends','write_paths')} for unit in units],
+                'created': time.time(), 'extension_revision': control['revision']}
+    service.collaboration.put(db, KIND, contract)
+    driver = service.work_drivers.change(db, {**ref, 'current_driver': None, 'plan': plan_ref, 'action': 'acquire'})['driver']
+    ready = {**ref, 'current_driver': driver['reference'], 'plan': plan_ref}
+    auth = service.work_units.authorize(db, {**ready, 'authorization': None, 'max_attempts_total': len(units),
+                                             'dispatch_before': time.time() + 86400})['authorization']
+    flow = service.work_flows.change(db, {**ready, 'authorization': service.work_units.auth_ref(auth),
+        'frontier': service.work_units.frontier(db, record['id']), 'flow': None, 'action': 'start'})['flow']
+    service.store.event(None, None, 'workspace_collaboration_confirmed', {**contract, 'command_id': service.command_identity}, db)
+    return {'item_id': record['id'], 'href': '#work-items/item/' + record['id'], 'state': flow['state']}
+
+
+def role_contract(db, item, plan, unit):
+    record = for_item(db, item['id'])
+    if record is None:
+        return None, None
+    if record['plan'] != {key: plan[key] for key in ('id','version')}:
+        raise ValueError('协作方案与已确认分工不符，请另建协作。')
+    ref = unit['member']['reference']
+    result = {'protocol': 'workdesk.collaboration/1', 'item_id': item['id'], 'plan_version': plan['version'],
+              'strategy': record['strategy'], 'unit_key': unit['key'], 'role': unit['title'], 'provider': unit['member']['provider'],
+              'connection_id': ref['connection_id'], 'scope': record['scope'], 'write_paths': unit['write_paths'],
+              'predecessors': unit['depends'], 'steps': record['steps'],
+              'references': [{key: quote[key] for key in ('message_id', 'revision', 'text', 'start', 'end', 'href') if key in quote}
+                             for quote in record['quotes']]}
+    result['sha256'] = digest(result)
+    return result, record['output_baseline'] if unit['write_paths'] else None
+
+
+def preserve_output(service, db, item, baseline):
+    name, = baseline['paths']
+    if output_reserved(db, item['project_id'], name, exclude=item['id']):
+        raise ValueError('成果文件已有其他伙伴协作在途。')
+    service.workspace_work.check_target_available(db, item['project_id'], name, include_collaboration=False)
+    if service.work_file_rework_applications.root(db, item) != baseline['root']:
+        raise ValueError('工作区目录已变化，请重新确认合作交付位置。')
+    service.work_file_rework_applications.preserve(baseline)
+
+
+def for_item(db, item_id):
+    row = db.execute('SELECT data FROM collaboration WHERE kind=? AND id=?', (KIND, 'workspace-collaboration:' + item_id)).fetchone()
+    return json.loads(row['data']) if row else None
+
+
+def record_delivery(service, db, flow):
+    collaboration = for_item(db, flow['item_id'])
+    if collaboration is None:
+        return
+    identity = 'collaboration-delivery:' + flow['item_id']
+    if db.execute('SELECT 1 FROM collaboration WHERE kind=? AND id=?', (RECEIPT, identity)).fetchone():
+        return
+    final = next((entry for entry in flow['delivery'] if entry['key'] == 'deliver'), None)
+    if final is None:
+        raise ValueError('合作任务缺少已确认交付角色的结果。')
+    run = service.collaboration.get(db, 'work_unit_run', final['run_id'])
+    attempt = service.store.attempt(run['attempt_id'], db)
+    origin = collaboration['origin']
+    row = {'id': identity, 'work_id': flow['item_id'], 'origin': origin,
+           'channel': origin['channel'], 'at': (attempt.get('result') or {}).get('ended_at') or flow['updated'],
+           'href': '#work-items/item/' + flow['item_id'], 'attempt_id': attempt['id'],
+           'text': '已交付《' + Path(collaboration['output']).name + '》' if collaboration['output'] else '协作已交付：' + collaboration['title']}
+    service.collaboration.put(db, RECEIPT, row)
+
+
+def delivery_receipts(service, db, chat_id):
+    rows = (json.loads(row[0]) for row in db.execute("SELECT data FROM collaboration WHERE kind=? AND json_extract(data,'$.origin.chat_id')=?",
+                                                    (RECEIPT, chat_id)))
+    return [{key: row[key] for key in ('id','work_id','channel','at','href','text')} for row in rows
+            if not service.work_records.display(db, 'item', row['work_id']).get('deleted')]
+
+
+def view(service, chat_id=None, channel=None):
+    with service.store.read() as db:
+        result = {'extension': extension_entry(service, db), 'records': []}
+        if chat_id is None:
+            return result
+        room = service.workspace_chats.room(db, chat_id, channel or 'group')
+        for row in db.execute("""SELECT data FROM collaboration WHERE kind=?
+                AND json_extract(data,'$.origin.chat_id')=? AND json_extract(data,'$.origin.channel')=?
+                ORDER BY updated DESC LIMIT 20""", (KIND, chat_id, room['location']['channel'])):
+            item = json.loads(row['data'])
+            if service.work_records.display(db,'item',item['item_id']).get('deleted'):
+                continue
+            flow = service.work_flows.current(db, item['item_id'])
+            result['records'].append({'id':item['item_id'], 'title': item['title'], 'strategy': item['strategy'],
+                'created': item['created'], 'state': (flow or {}).get('state'), 'reason': (flow or {}).get('reason'),
+                'href': '#work-items/item/' + item['item_id']})
+        return result

@@ -20,7 +20,7 @@ func (a *App) preparePartnerQuota(p map[string]any) (any, error) {
 	defer s.Rollback()
 	connection, err := partnerObject(s, "connection", str(p["connection_id"]))
 	partner := str(connection["partner_id"])
-	if err != nil || (partner != "codex" && partner != "kimi") || connection["route"] != "account" ||
+	if err != nil || (partner != "codex" && partner != "kimi" && partner != "deepseek") || connection["route"] != "account" ||
 		connection["state"] == "DISABLED" || str(connection["superseded_by"]) != "" ||
 		number(connection["revision"]) != number(p["connection_revision"]) {
 		return nil, errors.New("额度连接已变化或不可用")

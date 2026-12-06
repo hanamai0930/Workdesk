@@ -9,6 +9,9 @@ export function templateFormat(name:string):Format|null{
   const ext=name.split('.').pop()?.toLowerCase();
   return ext&&Object.hasOwn(formats,ext)?ext as Format:null;
 }
+export function canConvertFile(file:string) {
+  return /\.(pdf|docx|md|markdown|html|txt)$/i.test(file);
+}
 type CellRow={id:number;address:string;value:string;kind:'text'|'number'|'formula'};
 const emptyCell=(id:number):CellRow=>({id,address:'',value:'',kind:'number'});
 function cellValues(rows:CellRow[]){

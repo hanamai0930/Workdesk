@@ -25,7 +25,13 @@ export function apply(ctx) {
         const require = createRequire(ctx.profileContext.installAnchor);
         const modulePath = require.resolve('@deepseek-ai/dsh-deepseek-account');
         const version = JSON.parse(readFileSync(join(dirname(modulePath), '..', 'package.json'), 'utf8')).version;
-        const profile = await account.getProfile({version, locale:'zh-CN', timezoneOffsetSeconds:-new Date().getTimezoneOffset()*60});
+        const metadata = {version, locale:'zh-CN', timezoneOffsetSeconds:-new Date().getTimezoneOffset()*60};
+        if (process.env.WORKDESK_DEEPSEEK_READ_WALLET === '1') {
+          const balance = await account.getBalance(metadata);
+          publish({state:'ACCOUNT_WALLETS',balance});
+          return;
+        }
+        const profile = await account.getProfile(metadata);
         if (profile?.status !== 'ready') {
           publish({state:'ACCOUNT_VERIFICATION_UNKNOWN', models:[], selection:null,
                    verification:'OFFICIAL_DSH_PROFILE_UNCONFIRMED'});

@@ -106,6 +106,7 @@ class Service(TaskDraftCommands, TaskExecutionCommands):
         self.discussion_rooms=DiscussionRooms(self)
         from .workspace_chats import WorkspaceChats
         self.workspace_chats=WorkspaceChats(self)
+        self.workspace_chats.locations.reconcile()
         from .work_management import WorkManagement
         self.management=WorkManagement(self)
         from .work_proposals import WorkProposals
@@ -289,6 +290,9 @@ class Service(TaskDraftCommands, TaskExecutionCommands):
         handlers.update(self.work_units.handlers())
         handlers.update(self.work_artifacts.handlers())
         handlers.update(self.work_flows.handlers())
+        from . import workspace_collaboration
+        handlers[workspace_collaboration.START] = lambda db, p: workspace_collaboration.start(self, db, p)
+        handlers[workspace_collaboration.ENABLE] = lambda db, p: workspace_collaboration.enable(self, db, p)
         handlers.update(self.fixed_preparation.handlers())
         handlers.update(self.leader_preparation.handlers())
         handlers.update(self.host_preparation.handlers())
@@ -298,7 +302,8 @@ class Service(TaskDraftCommands, TaskExecutionCommands):
         handlers.update(self.cooperation_conversation.handlers())
         from .discussion_rooms import COMMANDS as discussion_room_commands
         handlers.update(self.discussion_rooms.handlers())
-        from .workspace_chats import MESSAGE as workspace_chat_message
+        from .workspace_chats import MESSAGE as workspace_chat_message, SETTLE as workspace_chat_settle, STOP as workspace_chat_stop
+        workspace_chat_dispatches={workspace_chat_message,workspace_chat_settle,workspace_chat_stop}
         handlers.update(self.workspace_chats.handlers())
         handlers.update(self.host_experts.handlers())
         handlers.update(self.leader_revisions.handlers())
@@ -390,7 +395,7 @@ class Service(TaskDraftCommands, TaskExecutionCommands):
                     if routed in {'work-item.unit-send',text_review_send}:work_ref=self.work_units.work_ref(db,receipt)
                     from .work_fixed_preparation import START as fixed_prepare
                     # Preparation binds the exact dispatch before acquiring its driver in the same transaction.
-                    if routed not in {fixed_prepare, self.leader_preparation.start_kind, self.host_preparation.start_kind, pdca_start, *cooperation_conversation_commands, *discussion_room_commands, workspace_chat_message, *workspace_work_commands}:
+                    if routed not in {fixed_prepare, self.leader_preparation.start_kind, self.host_preparation.start_kind, pdca_start, *cooperation_conversation_commands, *discussion_room_commands, *workspace_chat_dispatches, *workspace_work_commands}:
                         receipt=self.dispatch.complete(db,routed,effective,receipt,work_ref)
                     receipt=responsibility_guard(receipt)
                     if routed=='work-item.unit-send':receipt=self.work_units.bound(db,receipt)
@@ -408,7 +413,7 @@ class Service(TaskDraftCommands, TaskExecutionCommands):
                     return receipt
             from .work_coordinator_handoff_post_round_materials import transaction as post_material_transaction
             from .workspace import task_snapshot_transaction
-            pdca_snapshot = kind in {pdca_start, workspace_chat_message} or kind in cooperation_conversation_commands or kind in discussion_room_commands
+            pdca_snapshot = kind in {pdca_start, *workspace_chat_dispatches} or kind in cooperation_conversation_commands or kind in discussion_room_commands
             if kind == 'work-item.unit-send' and isinstance(payload.get('id'), str):
                 with self.store.read() as db:
                     plan = self.teamwork.current(db, payload['id'])
@@ -426,6 +431,8 @@ class Service(TaskDraftCommands, TaskExecutionCommands):
                     raise ValueError('另一写入命令尚未结束；本次未提交，请稍后使用同一命令身份核对。') from exc
                 raise
             self.local_storage.reconcile()
+            if kind in {'workspace-location.migrate', 'workspace-location.release'}:
+                self.workspace_chats.locations.reconcile(receipt['project_id'])
             if fresh and kind=='discussion.message':
                 self.discussion_rooms.capture_current(payload['id'])
             elif fresh and kind==workspace_chat_message:

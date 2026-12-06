@@ -3,7 +3,8 @@ import {coreClient as core, CoreRequestError} from './client';
 import {DocumentForm, type DocumentInput, type Capability, type VersionTemplate, templateFormat} from './document-form';
 import './document-tools.css';
 
-type Target = {project_id:string; project_root?:string; task_id?:string; merge_pdf?:string};
+type ConversionSource = {file:string;sha256:string};
+type Target = {project_id:string; project_root?:string; task_id?:string; merge_pdf?:string; convert_file?:ConversionSource; focus_job?:string};
 type Binding = {task_id:string; attempt_id:string; spec_hash:string; title:string};
 type Artifact = {path:string; relative_path?:string; sha256:string; bytes:number; mime:string};
 type Decision = {path:string; sha256:string; decision:string; note?:string};
@@ -14,6 +15,33 @@ const active = (job:Job)=>['QUEUED','RUNNING','STOP_REQUESTED'].includes(job.sta
 const reason = (e:unknown)=>e instanceof Error ? e.message : '操作失败，请核对原记录。';
 const baseName = (p:string)=>p.split(/[\\/]/).pop() || p;
 const artifactUrl = (id:string,file:Artifact)=>'api/v2/jobs/'+encodeURIComponent(id)+'/artifact?'+new URLSearchParams({path:file.path,download:'1'});
+const conversionFormats = {pdf:'PDF',docx:'Word 文档',md:'Markdown',html:'HTML'} as const;
+
+function ConversionForm({source,disabled,submit,capabilities}:{source:ConversionSource;disabled:boolean;
+  submit:(input:DocumentInput)=>void;capabilities:Record<string,Capability>}) {
+  type Format=keyof typeof conversionFormats;
+  const from=source.file.split('.').at(-1)?.toLowerCase()||'';
+  const choices=(Object.keys(conversionFormats) as Format[]).filter(value=>value!==(from==='markdown'?'md':from));
+  const [format,setFormat]=useState<Format>(choices[0]);
+  const [basename,setBasename]=useState(baseName(source.file).replace(/\.[^.]+$/,'')+'-转换');
+  const [error,setError]=useState('');
+  const name=basename.trim()+'.'+format;
+  return <form onSubmit={event=>{
+    event.preventDefault();setError('');
+    if(!basename.trim()||/[\\/:*?"<>|]/.test(basename)||name.length>140){setError('请输入普通文件名，格式后缀会自动添加。');return;}
+    submit({files:[source.file],parameters:{action:'convert',format,name,source_format:from,expected_input_sha256:source.sha256}});
+  }}><fieldset disabled={disabled}>
+    <label>源文件<output>{source.file}</output></label>
+    <small>SHA-256 {source.sha256}</small>
+    <div className="dt-cols"><label>保存格式<select value={format} onChange={event=>setFormat(event.target.value as Format)}>
+      {choices.map(value=><option value={value} key={value}>{conversionFormats[value]}</option>)}
+    </select></label><label>输出文件名<input required value={basename} onChange={event=>setBasename(event.target.value)}/></label></div>
+    <p>{from==='docx'&&format==='pdf'?'使用本机 Office 转换器保留分页。':'转换可读取的正文，扫描件可先做 OCR。'}</p>
+    {error&&<p role="alert">{error}</p>}
+    {capabilities[format]?.ready===false&&<p role="status">当前实例缺少此格式的文档组件。</p>}
+    <button type="submit" disabled={capabilities[format]?.ready===false}>确认转换并登记作业</button>
+  </fieldset></form>;
+}
 
 export function ArtifactPreview({job,file,onClose}:{job:string;file:Artifact;onClose:()=>void}){
   const [body,setBody]=useState(''),[error,setError]=useState(''),[blob,setBlob]=useState('');
@@ -42,7 +70,7 @@ export default function DocumentTools({context,onClose}:{context:Target;onClose:
   const [catalog,setCatalog]=useState<{capabilities?:Record<string,Capability>;probe_state?:string}>({});
   const [version,refresh]=useState(0),[jobs,setJobs]=useState<Job[]>([]),[unknown,setUnknown]=useState('');
   const [historyCount,showMore]=useState(20),[more,setMore]=useState(false);
-  const [focusId,setFocusId]=useState(''),[focusJob,setFocusJob]=useState<Job|null>(null);
+  const [focusId,setFocusId]=useState(context.focus_job||''),[focusJob,setFocusJob]=useState<Job|null>(null);
   const [template,setTemplate]=useState<VersionTemplate|null>(null);
   const formArea=useRef<HTMLDivElement>(null);
   const [preview,setPreview]=useState<{job:string;file:Artifact}|null>(null);
@@ -118,13 +146,15 @@ export default function DocumentTools({context,onClose}:{context:Target;onClose:
   const blocked=busy||!!unknown||!ready;
   const list=focusJob?[focusJob,...jobs.filter(j=>j.id!==focusJob.id)]:jobs;
   return <section className="dt-panel">
-    <header><h2>文档工具</h2><button onClick={onClose}>关闭</button></header>
+    <header><h2>{context.convert_file?'转换文件格式':context.focus_job?'文档作业详情':'文档工具'}</h2><button onClick={onClose}>关闭</button></header>
     <p className="dt-root">{context.project_root||'项目 '+context.project_id}</p>
-    <label>关联任务<select disabled={blocked} value={attempt} onChange={e=>{setAttempt(e.target.value);setFocusId('');setFocusJob(null);setJobs([]);setDecision(null);setPreview(null);setTemplate(null);}}>
+    {(!context.focus_job||template)&&<><label>关联任务<select disabled={blocked} value={attempt} onChange={e=>{setAttempt(e.target.value);setFocusId(context.focus_job||'');setFocusJob(null);setJobs([]);setDecision(null);setPreview(null);setTemplate(null);}}>
       {!context.task_id&&<option value="">仅关联当前项目</option>}
       {context.task_id&&!contexts.length&&<option value="">当前任务暂无可绑定的尝试</option>}
       {contexts.map(c=><option key={c.attempt_id} value={c.attempt_id}>{c.title||c.task_id} · {c.attempt_id.slice(0,8)}</option>)}</select></label>
-    <div ref={formArea}><DocumentForm key={template?template.ref.source+':'+template.ref.entry+':'+template.ref.sha256:'manual'} template={template} clearTemplate={()=>setTemplate(null)} disabled={blocked||!!context.task_id&&!binding} submit={submit} capabilities={catalog.capabilities||{}} checked={catalog.probe_state==='CHECKED'} mergePdf={context.merge_pdf}/></div>
+    <div ref={formArea}>{context.convert_file&&!template?
+      <ConversionForm source={context.convert_file} disabled={blocked||!!context.task_id&&!binding} submit={submit} capabilities={catalog.capabilities||{}}/>:
+      <DocumentForm key={template?template.ref.source+':'+template.ref.entry+':'+template.ref.sha256:'manual'} template={template} clearTemplate={()=>setTemplate(null)} disabled={blocked||!!context.task_id&&!binding} submit={submit} capabilities={catalog.capabilities||{}} checked={catalog.probe_state==='CHECKED'} mergePdf={context.merge_pdf}/>}</div></>}
     {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
     {unknown&&<p>待核对操作 <code>{unknown}</code> <button disabled={busy} onClick={()=>perform(async()=>{
       const r=await core.receipt(unknown);if(r.state!=='RECORDED')return '原操作仍待核对。';
@@ -133,7 +163,7 @@ export default function DocumentTools({context,onClose}:{context:Target;onClose:
     })}>查询原回执</button></p>}
     <header><h3>文档作业与成果</h3><button disabled={!ready||busy} onClick={()=>refresh(n=>n+1)}>刷新</button></header>
     {ready&&!list.length&&<p>暂无文档作业。</p>}
-    {list.map(job=><article key={job.id}><header><strong>{stateNames[job.state]||job.state}</strong>
+    {(context.focus_job?(focusJob?[focusJob]:[]):list).map(job=><article key={job.id}><header><strong>{stateNames[job.state]||job.state}</strong>
       {active(job)&&job.state!=='STOP_REQUESTED'&&<button disabled={blocked} onClick={()=>perform(async()=>{await core.command('tool.cancel',{invocation_id:job.id});return '已登记停止请求。';})}>停止作业</button>}</header>
       {job.error&&<p role="alert">{job.error}</p>}{job.summary&&<p>{job.summary}</p>}
       <details><summary>授权与执行记录</summary><dl>
@@ -160,6 +190,6 @@ export default function DocumentTools({context,onClose}:{context:Target;onClose:
         });}}><label>版本意见<input value={note} maxLength={500} onChange={e=>setNote(e.target.value)}/></label>
           <button disabled={blocked}>{decision.value==='accept'?'确认验收此版本':'确认退回此版本'}</button> <button type="button" onClick={()=>setDecision(null)}>取消</button></form>}
       </div>)}</article>)}
-    {more&&<button onClick={()=>showMore(n=>n+20)}>更多作业</button>}
+    {more&&!context.focus_job&&<button onClick={()=>showMore(n=>n+20)}>更多作业</button>}
   </section>;
 }

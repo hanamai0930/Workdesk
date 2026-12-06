@@ -1060,6 +1060,9 @@ func (a *App) partnerCommandWithParent(command map[string]any, parent map[string
 					if sceneMCP := parent["scene_mcp"]; sceneMCP != nil {
 						run["scene_mcp"] = sceneMCP
 					}
+					if contract := parent["workspace_collaboration"]; contract != nil {
+						run["workspace_collaboration"] = contract
+					}
 					for _, key := range partnerResumeKeys {
 						if parent[key] != nil {
 							run[key] = parent[key]
@@ -1092,6 +1095,53 @@ func (a *App) partnerCommandWithParent(command map[string]any, parent map[string
 			}
 			receipt = map[string]any{"run_id": run["id"], "account_id": account["id"], "state": "QUEUED"}
 			after = func() { go a.runPartner(run) }
+		case "partner.workspace-steer":
+			run, err := partnerObject(s, "run", str(p["run_id"]))
+			if err != nil {
+				return err
+			}
+			rid, attempt := str(run["id"]), str(run["parent_attempt_id"])
+			input := strings.TrimSpace(str(p["text"]))
+			session, turn := str(run["session_id"]), str(run["native_turn_id"])
+			connection, _ := run["connection_snapshot"].(map[string]any)
+			if len(p) != 3 || attempt == "" || attempt != str(p["attempt_id"]) || input == "" || len(input) > 16000 ||
+				run["partner_id"] != "codex" || connection["route"] != "account" || run["state"] != "RUNNING" ||
+				run["stop_requested"] == true || session == "" || turn == "" {
+				return errors.New("当前运行未绑定到可补充的 ChatGPT 官方回合")
+			}
+			prior := str(run["workspace_steer_state"])
+			if prior == "queued" || prior == "unknown" {
+				return errors.New("上一条补充回执待核对")
+			}
+			room, err := s.Execute(`SELECT c.id FROM collaboration c, json_each(c.data,'$.reply_active') a
+				WHERE c.kind='discussion_room' AND json_extract(c.data,'$.location.chat_id') IS NOT NULL
+				AND json_extract(a.value,'$.attempt_id')=? AND json_extract(a.value,'$.task_id')=?`, []any{attempt, run["parent_task_id"]})
+			if err != nil || len(room.Rows) != 1 {
+				return errors.New("本次运行没有准确的工作区群聊或私聊绑定")
+			}
+			a.mu.Lock()
+			proc := a.partnerProcesses[rid]
+			a.mu.Unlock()
+			if proc == nil {
+				return errors.New("旧回合没有活动的官方进程")
+			}
+			run["workspace_steer_id"], run["workspace_steer_state"] = id, "queued"
+			if e = a.putPartnerRun(s, run); e != nil {
+				return e
+			}
+			event, marshalErr := json.Marshal(map[string]any{"type": "event", "kind": "workspace_steer_requested", "command_id": id, "text": input})
+			if marshalErr != nil {
+				return marshalErr
+			}
+			if _, e = s.Execute(`INSERT INTO core_partner_events(run_id,at,data) VALUES(?,?,?)`, []any{rid, now(), string(event)}); e != nil {
+				return e
+			}
+			receipt = map[string]any{"run_id": rid, "state": "QUEUED"}
+			after = func() {
+				if err := proc.send(map[string]any{"action": "workspace-steer", "id": id, "session_id": session, "turn_id": turn, "text": input}); err != nil {
+					_ = a.partnerEvent(rid, map[string]any{"type": "event", "kind": "workspace_steer_receipt", "command_id": id, "state": "unknown"})
+				}
+			}
 		case "partner.stop", "partner.input", "partner.approve", "account.login-input":
 			run, e := partnerObject(s, "run", str(p["run_id"]))
 			if e != nil {
@@ -1538,7 +1588,7 @@ func (a *App) runPartner(run map[string]any) {
 	if sceneMCP := run["scene_mcp"]; sceneMCP != nil {
 		config["scene_mcp"] = sceneMCP
 	}
-	if run["document_mcp"] == true || run["computer_mcp"] == true || run["computer_window"] != nil {
+	if run["document_mcp"] == true || run["computer_mcp"] == true || run["computer_window"] != nil || run["workspace_collaboration"] != nil {
 		closeServer, e := a.documentMCP(ctx, run, config, proc)
 		if e != nil {
 			a.failPartnerBeforeStart(rid, e)
@@ -1754,6 +1804,12 @@ func (a *App) partnerEvent(id string, event map[string]any) error {
 			m["resolved_model"] = event["model"]
 			m["resolved_provider"] = event["provider"]
 			m["model_selection_source"] = event["selection_source"]
+		}
+		if event["kind"] == "native_turn_bound" {
+			m["native_turn_id"] = event["turn_id"]
+		}
+		if event["kind"] == "workspace_steer_receipt" && event["command_id"] == m["workspace_steer_id"] {
+			m["workspace_steer_state"] = event["state"]
 		}
 		typ := str(event["type"])
 		if typ == "auth_status" || (str(m["mode"]) != "run" && (typ == "result" || typ == "error")) {

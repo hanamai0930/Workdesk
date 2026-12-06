@@ -2224,14 +2224,23 @@
       [itemHref(item),item.project_id?'返回项目概览':'返回任务列表'];
     const fromConversation=!origin&&item.cooperation_conversation;
     const link=`<a${fromConversation?'':' class="wi-work-return"'} href="${h(back[0])}">${back[1]}</a>`;
-    const chat=chatLink(item);
+    const place=item.workspace_collaboration?.origin;
+    const chat=place?`<a href="#workspace/${encodeURIComponent(place.chat_id)}/${encodeURIComponent(place.channel)}/work">返回发起聊天</a>`:chatLink(item);
     return `<div class="wi-path">${fromConversation?chat+link:link+chat}</div>`;
   }
   function teamworkOverview(item,tab){
+    const collaboration=item.workspace_collaboration;
+    const mode=collaboration?.strategy||item.teamwork.plan.mode;
     return `<section class="wi-team-view" aria-label="合作任务记录">${cooperationPath(item)}
-      <header class="wi-team-heading"><div><h1>${h(item.title)}</h1><div><span>${h(teamworkModes[item.teamwork.plan.mode]||'合作任务')}</span>${item.teamwork.plan.pdca?`<span>${h(pdcaRounds(item.teamwork.plan.pdca.rounds))}</span>`:''}<span class="wi-state" data-team-live-state>${h(historyState(item))}</span></div></div>
+      <header class="wi-team-heading"><div><h1>${h(item.title)}</h1><div><span>${h(teamworkModes[mode]||'合作任务')}</span>${item.teamwork.plan.pdca?`<span>${h(pdcaRounds(item.teamwork.plan.pdca.rounds))}</span>`:''}<span class="wi-state" data-team-live-state>${h(historyState(item))}</span></div></div>
       <div><span data-team-status-action>${actionStatus(item)}</span>
       ${S.button('公开思考','data-team-thoughts="" aria-haspopup="dialog"'+(cooperativeRuns(item).length?'':' hidden'))}</div></header>
+      ${collaboration?`<details class="wi-artifacts"><summary>已确认的伙伴分工</summary>
+        <p>${collaboration.scope==='references'?'仅传入引用和上游交接':'可参考当前工作区'} · ${collaboration.output?h(collaboration.output):'文字交付'}</p>
+        <ol>${collaboration.steps.map(step=>`<li>${h(step.title)}${step.write_paths.length?' · 写入 '+h(step.write_paths.join('、')):''}</li>`).join('')}</ol>
+        ${collaboration.bindings.map(binding=>`<p><strong>${h(binding.role)}</strong> · ${h(binding.duty)}</p>`).join('')}
+        ${collaboration.quotes.map(quote=>`<p>${h(quote.text)}</p>`).join('')}
+      </details>`:''}
       <nav class="wi-team-tabs" aria-label="合作任务视图">${workTabs.map(([id,title])=>`<a href="${teamworkHref(item,id)}" data-team-tab="${id}" aria-current="${tab===id?'page':'false'}">${title}</a>`).join('')}</nav>
       <div class="wi-team-pane" data-team-history-panel data-team-view="${tab}">${teamPanel(item,tab)}</div>
       <dialog class="wi-trace-dialog" data-team-trace-dialog aria-labelledby="wi-trace-title"></dialog>

@@ -2,11 +2,12 @@ import {useEffect, useRef, useState} from 'react';
 import {ArrowLeft, ClipboardList, Download, FileText, GitPullRequest, PanelRight, Quote, X} from 'lucide-react';
 import {Button} from '../components/ui/button';
 import {SafeMarkdown} from '../components/safe-markdown';
-import {coreClient} from '../core/client';
+import {coreClient,CoreRequestError} from '../core/client';
 import {modelName,partnerName} from '../lib/partner-labels';
 import {TurnActivity} from './turn-activity';
 import {WorkspaceAvatar} from './workspace-avatar';
 import {WorkspaceFullRecord} from './workspace-full-record';
+import {FileSourceSelection,objectReferenceLabel,type WorkspaceObjectReference} from './workspace-file-sidebar';
 import {effortLabel,isMarkdownPath, messageAuthor, quoteHref, quoteKey, roomName, stamp, workspaceHref, workState, type CapturedQuote, type VersionRead, type View, type Work, type WorkDetail} from './workspace-chat-data';
 
 type FileEntry = {name:string; file:string; directory:boolean};
@@ -82,15 +83,23 @@ function downloadVersion(file:string,content:string) {
   window.setTimeout(()=>URL.revokeObjectURL(url),1000);
 }
 
-function VersionPreview({id,attempt,initial}:{id:string;attempt:string;initial:'before'|'after'|'diff'}) {
-  const [active,setActive]=useState(initial);
-  const [version,setVersion]=useState<VersionRead>();
+type VersionComparison=VersionRead & {current?:{sha256:string};current_diff?:string;undo_block?:string;can_undo?:boolean};
+function VersionPreview({id,attempt,initial,onReference,onContinue,onRefresh}:{id:string;attempt:string;initial:'before'|'after'|'diff';
+  onReference?:(reference:WorkspaceObjectReference)=>void;onContinue?:()=>void;onRefresh:()=>void}) {
+  const [active,setActive]=useState<'before'|'after'|'diff'|'current'>(initial);
+  const [version,setVersion]=useState<VersionComparison>();
   const [error,setError]=useState('');
   const [retry,setRetry]=useState(0);
+  const [confirm,setConfirm]=useState(false);
+  const [busy,setBusy]=useState(false);
+  const [notice,setNotice]=useState('');
+  const [undoError,setUndoError]=useState('');
+  const owner='workspace-work-undo:'+id+':'+attempt;
+  const [unknown,setUnknown]=useState(()=>coreClient.uncertainCommands(owner).find(command=>command.kind==='workspace-work.undo')?.id||'');
   useEffect(()=>{
     const ctl=new AbortController();
     setVersion(undefined);setError('');
-    coreClient.request<VersionRead>('v1/workspace-work-version?'+new URLSearchParams({id,attempt_id:attempt}),{signal:ctl.signal})
+    coreClient.request<VersionComparison>('v1/workspace-work-version?'+new URLSearchParams({id,attempt_id:attempt}),{signal:ctl.signal})
       .then(value=>{if(!ctl.signal.aborted)setVersion(value);})
       .catch(error=>{if(!ctl.signal.aborted)setError(error.message);});
     return ()=>ctl.abort();
@@ -98,14 +107,52 @@ function VersionPreview({id,attempt,initial}:{id:string;attempt:string;initial:'
   if(error)return <p role="alert">{error} <Button size="xs" variant="outline" onClick={()=>setRetry(n=>n+1)}>重新读取版本</Button></p>;
   if(!version)return <p role="status">正在读取文件版本…</p>;
   const selected=active==='before'?version.before:active==='after'?version.after:undefined;
+  const after=version.after;
+  async function undo() {
+    if(!after||busy||unknown)return;
+    setBusy(true);setUndoError('');setConfirm(false);
+    try{
+      await coreClient.command('workspace-work.undo',{id,attempt_id:attempt,sha256:after.sha256,confirm:true},undefined,owner);
+      setNotice('已恢复本轮改前版本。');onRefresh();
+    }catch(cause){
+      setUndoError(cause instanceof Error?cause.message:'撤销失败。');
+      if(cause instanceof CoreRequestError&&cause.unknown)setUnknown(cause.commandId||'');
+    }finally{setBusy(false);setRetry(n=>n+1);}
+  }
+  async function checkReceipt() {
+    setBusy(true);setUndoError('');
+    try{
+      const reply=await coreClient.receipt(unknown);
+      if(reply.state==='RECORDED'){setUnknown('');setNotice('已取得原撤销操作回执。');setRetry(n=>n+1);onRefresh();}
+      else setNotice('原撤销操作仍待核对。');
+    }catch(cause){setUndoError(cause instanceof Error?cause.message:'无法读取原操作回执。');}
+    finally{setBusy(false);}
+  }
   return <section className="detailbox wd-chat-version" aria-label="文件版本">
     <div className="tabs">
-      {([['before','改前版本'],['after','交付版本'],['diff','修改差异']] as const).filter(([key])=>key==='before'||version.after).map(([key,label])=>
+      {([['before','改前版本'],['after','交付版本'],['diff','修改差异'],['current','交付与当前']] as const)
+        .filter(([key])=>key==='before'||(key==='current'?version.current:after)).map(([key,label])=>
         <button key={key} type="button" className={'chip'+(active===key?' on':'')} aria-pressed={active===key} onClick={()=>setActive(key)}>{label}</button>)}
       {selected&&<button type="button" className="chip" onClick={()=>downloadVersion(selected.file,selected.content)}><Download aria-hidden="true"/>下载此版本</button>}
     </div>
     {selected&&<p className="wd-chat-hash">SHA-256 <code>{selected.sha256}</code></p>}
-    <pre>{selected?.content??version.diff??''}</pre>
+    {active==='current'&&version.current&&<p className="wd-chat-hash">当前 SHA-256 <code>{version.current.sha256}</code></p>}
+    {selected&&onReference&&(active==='before'||active==='after')?
+      <FileSourceSelection key={active} content={selected.content} onSelect={(start,end)=>onReference({kind:'text',start,end,file:selected.file,
+        sha256:selected.sha256,version:{id,attempt_id:attempt,tab:active}})}/>:
+      <pre>{selected?.content??(active==='current'?version.current_diff||'当前文件与交付版本一致。':version.diff)??''}</pre>}
+    {after&&<div className="tabline">
+      {version.can_undo&&!confirm&&!unknown&&<button type="button" className="chip" disabled={busy} onClick={()=>setConfirm(true)}>撤销本轮修改</button>}
+      {onContinue&&<button type="button" className="chip" onClick={onContinue}>继续修改</button>}
+      <button type="button" className="chip" disabled={busy} onClick={()=>{setConfirm(false);setRetry(n=>n+1);}}>重新检查当前文件</button>
+    </div>}
+    {confirm&&<div className="detailbox"><p>将当前工作区文件恢复成本轮改前版本。任务中仍可查看交付版本。</p>
+      <button type="button" className="chip" onClick={()=>void undo()}>确认撤销</button>
+      <button type="button" className="chip" onClick={()=>setConfirm(false)}>取消</button>
+    </div>}
+    {after&&version.undo_block&&<p role="status">{version.undo_block}</p>}
+    {undoError&&<p role="alert">{undoError}</p>}{notice&&<p role="status">{notice}</p>}
+    {unknown&&<button type="button" className="chip" disabled={busy} onClick={()=>void checkReceipt()}>核对原撤销回执</button>}
   </section>;
 }
 
@@ -202,8 +249,9 @@ function DeliveryReview({taskId,delivery}:{taskId:string;delivery:NonNullable<Wo
   </section>;
 }
 
-export function WorkInspector({id,view,onClose,onFollowup,onRefresh,refreshKey}:{
+export function WorkInspector({id,view,onClose,onFollowup,onRefresh,refreshKey,onReference,onContinue}:{
   id:string;view:View;onClose:()=>void;onFollowup:(work:Work)=>void;onRefresh:()=>void;refreshKey:string;
+  onReference?:(reference:WorkspaceObjectReference)=>void;onContinue?:(file:string)=>void;
 }) {
   const [work,setWork]=useState<WorkDetail>();
   const [error,setError]=useState('');
@@ -228,7 +276,8 @@ export function WorkInspector({id,view,onClose,onFollowup,onRefresh,refreshKey}:
         <div className="tabline">
           <button type="button" className="chip" onClick={()=>setVersion(undefined)}><ArrowLeft aria-hidden="true"/>返回任务详情</button>
         </div>
-        <VersionPreview key={version.attempt+':'+version.tab} id={work.id} attempt={version.attempt} initial={version.tab}/>
+        <VersionPreview key={version.attempt+':'+version.tab} id={work.id} attempt={version.attempt} initial={version.tab} onRefresh={onRefresh}
+          onReference={onReference} onContinue={work.delivery?(onContinue?()=>onContinue(work.file):undefined):()=>onFollowup(work)}/>
         {work.delivery?.attempt_id===version.attempt&&<DeliveryReview key={work.delivery.result_id} taskId={work.task_id} delivery={work.delivery}/>}
       </>:<>
         <nav className="wd-work-detail-tabs" aria-label="任务详情分页">
@@ -258,6 +307,9 @@ export function WorkInspector({id,view,onClose,onFollowup,onRefresh,refreshKey}:
           {instruction.configuration&&<p className="sub" aria-label="派工时的配置">{[instruction.configuration.source_label,modelName(instruction.configuration.model),effortLabel(instruction.configuration.effort),instruction.configuration.work_access_label||permissionSummary[instruction.configuration.work_access||'']].filter(Boolean).join(' · ')}</p>}
           <p className="wd-chat-message-text">{instruction.text}</p>
           <QuoteList quotes={instruction.references||[]} view={{...view,chatId:instruction.origin.chat_id,channel:instruction.origin.channel}}/>
+          {(instruction.object_references||[]).map((entry,i)=><blockquote key={i}>
+            <strong>{objectReferenceLabel(entry)}</strong>{entry.text&&<p>{entry.text}</p>}
+          </blockquote>)}
           {instruction.attempt_id&&<button type="button" className="chip" onClick={()=>setVersion({attempt:instruction.attempt_id,tab:'before'})}>查看本轮原稿</button>}
           {instruction.baseline?.sha256&&<p className="wd-chat-hash">改前 SHA-256 <code>{instruction.baseline.sha256}</code></p>}
         </section>)}

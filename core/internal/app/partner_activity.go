@@ -76,6 +76,10 @@ func conversationActivity(e map[string]any, seq int64) []activityStep {
 		add("launch", "启动工作端", "completed", "", false)
 	case "native_turn_bound":
 		add("turn", "工作端已接收任务", "completed", "", false)
+	case "workspace_steer_requested":
+		add("steer/"+str(e["command_id"]), "本轮补充", "pending", str(e["text"]), false)
+	case "workspace_steer_receipt":
+		add("steer/"+str(e["command_id"]), "本轮补充", str(e["state"]), str(e["error"]), false)
 	}
 	if e["kind"] != "native_event" {
 		return rows

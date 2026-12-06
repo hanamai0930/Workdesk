@@ -65,7 +65,7 @@ function WordTextPreview({source}:{source:DocumentSource}) {
     })}</div>;
 }
 
-export function PdfPreview({source,name}:{source:DocumentSource;name:string}) {
+export function PdfPreview({source,name,onReferencePage}:{source:DocumentSource;name:string;onReferencePage?:(page:number)=>void}) {
   const [doc,setDoc]=useState<PDFDocumentProxy>();
   const [page,setPage]=useState(1);
   const [width,setWidth]=useState(0);
@@ -106,6 +106,7 @@ export function PdfPreview({source,name}:{source:DocumentSource;name:string}) {
   },[doc,page,width]);
   return <div className="wd-pdf-preview" ref={host} aria-label={name+' PDF 预览'}>
     {doc&&<div className="wd-pdf-navigation"><button type="button" disabled={page===1} onClick={()=>setPage(n=>n-1)}>上一页</button><span>{page} / {doc.numPages}</span><button type="button" disabled={page===doc.numPages} onClick={()=>setPage(n=>n+1)}>下一页</button></div>}
+    {doc&&!error&&onReferencePage&&<button type="button" className="chip" onClick={()=>onReferencePage(page)}>引用第 {page} 页</button>}
     {error?<p role="alert">{error}</p>:!doc?<p role="status">正在读取 PDF…</p>:null}
     <canvas ref={canvas} hidden={!doc||!!error} aria-label={'第 '+page+' 页'}/>
   </div>;

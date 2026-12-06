@@ -61,6 +61,28 @@ func (a *App) partnerTaskResume(p, parent, binding, connection, account map[stri
 	if len(rows) == 0 && len(resume) == 0 {
 		return nil, nil
 	}
+	if relocation, ok := baseline["workspace_relocation"].(map[string]any); ok {
+		if len(rows) != 1 || len(resume) != 0 || rows[0]["id"] != relocation["prior_attempt_id"] ||
+			rows[0]["state"] != "COMPLETED" || number(rows[0]["stop_requested"]) != 0 ||
+			parent["project_id"] != relocation["project_id"] || samePartnerWorkspace(rows[0]["workspace"], parent["workspace"]) {
+			return nil, errors.New("正式工作区接续未绑定迁移前的已完成回合")
+		}
+		migrations, err := a.query(`SELECT json_extract(data,'$.source') AS source, json_extract(data,'$.target') AS target
+			FROM collaboration WHERE kind='workspace_location_migration' AND id=? AND json_extract(data,'$.project_id')=?`,
+			"workspace-migration:"+str(parent["project_id"]), parent["project_id"])
+		if err != nil || len(migrations) != 1 || !samePartnerWorkspace(migrations[0]["source"], rows[0]["workspace"]) ||
+			!samePartnerWorkspace(migrations[0]["target"], parent["workspace"]) {
+			return nil, errors.New("正式工作区与已登记的迁移目录不符")
+		}
+		old, err := a.boundPartnerTaskRun(map[string]any{"task_id": p["task_id"], "attempt_id": rows[0]["id"]})
+		if err != nil || old == nil || old["state"] != "COMPLETED" || old["local_exit_confirmed"] != true ||
+			old["connection_id"] != binding["id"] || fmt.Sprint(old["connection_revision"]) != fmt.Sprint(binding["revision"]) ||
+			old["account_id"] != account["id"] || old["secret_version"] != account["secret_version"] ||
+			old["release_id"] != connection["release_id"] || !sameComputerPermission(old, access) {
+			return nil, errors.New("原工作端的完成状态、连接或权限与迁移接续不符")
+		}
+		return nil, nil
+	}
 	if recovery, ok := baseline["partner_model_recovery"].(map[string]any); ok {
 		if len(rows) != 1 || len(resume) != 0 || rows[0]["state"] != "FAILED" || number(rows[0]["stop_requested"]) != 0 ||
 			rows[0]["id"] != recovery["prior_attempt_id"] || rows[0]["session_id"] != recovery["prior_session_id"] ||
@@ -338,6 +360,20 @@ func (a *App) partnerTask(method string, p map[string]any) (any, error) {
 		}
 		for key, value := range resume {
 			link[key] = value
+		}
+		if cooperative, ok := spec["cooperative"].(map[string]any); ok {
+			if contract, ok := cooperative["workspace_collaboration"].(map[string]any); ok {
+				if contract["protocol"] != "workdesk.collaboration/1" || contract["item_id"] != cooperative["item_id"] ||
+					contract["unit_key"] != cooperative["unit_key"] || contract["provider"] != binding["provider"] ||
+					contract["connection_id"] != binding["id"] || contract["plan_version"] != cooperative["plan_version"] {
+					return nil, errors.New("协作 MCP 的角色与准确任务不符")
+				}
+				servers := []any{map[string]any{"config": map[string]any{"transport": "http"}}}
+				if err := a.checkPartnerTaskMCP(servers, binding, value, parent["workspace"]); err != nil {
+					return nil, err
+				}
+				link["workspace_collaboration"] = contract
+			}
 		}
 		if spec["work_mode"] == "independent" && spec["interaction"] != "chat" && value != "coordination_readonly" && value != "computer_only" &&
 			(binding["provider"] == "codex" || binding["provider"] == "kimi" || binding["provider"] == "deepseek") {

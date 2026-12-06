@@ -16,8 +16,8 @@
   function matching(category,query=''){
     const versions=new Map();
     for(const {owner,updated} of v.data.versions||[])versions.set(owner,Math.min(updated,versions.get(owner)??Infinity));
-    const rows=category==='mcp'?v.data.extensions:caps().filter(row=>row.kind===(category==='skills'?'skill':'plugin'));
-    const description=row=>category==='mcp'?
+    const rows=category==='mcp'?[...(v.data.builtin_extensions||[]),...v.data.extensions]:caps().filter(row=>row.kind===(category==='skills'?'skill':'plugin'));
+    const description=row=>row.kind==='WORKSPACE_COLLABORATION'?'内置 MCP · 绑定分工、执行权限和交接顺序':category==='mcp'?
       [row.config.transport==='http'?'HTTP':'本地 stdio',Array.isArray(v.data.checked_tools[row.id])?'已检查':'未检查',row.source].filter(Boolean).join(' · '):
       row.skills[0]?.description||row.source;
     const searchable=query.trim().toLocaleLowerCase();
@@ -93,6 +93,11 @@
     if(detail===null)return catalogBack('mcp')+empty('此条配置已不存在。');
     if(!detail)return catalogPage('mcp',btn('添加 MCP 连接','new-mcp'))+
       `<div class="ex-footnote"><a href="#settings/extensions/native">查看伙伴自带 MCP</a></div>`;
+    if(detail.kind==='WORKSPACE_COLLABORATION')return `${catalogBack('mcp')}<article class="ex-card">
+      <div class="ex-card-title"><h2>${h(detail.name)}</h2>${status(detail.enabled)}</div>
+      ${note('在 Work 的「协作分工」确认固定流程、负责人带队或主持人—专家。Workdesk 保存角色、权限、交付及前置交接，再交给绑定的官方工作端。')}
+      <div class="ex-actions"><a href="#workspace">打开协作工作台</a>${btn(detail.enabled?'停用':'启用','toggle-mcp',detail.id)}</div>
+      </article>`;
     return `${catalogBack('mcp')}<div class="ex-detail">${[detail].map(e=>{
       const last=v.data.checked_tools[e.id] && {tools:v.data.checked_tools[e.id]};
       return `<article class="ex-card"><div class="ex-card-title"><h2>${h(e.name)}</h2>${status(e.enabled)}</div>${note(e.source)}<p class="ex-endpoint">${h(e.config.url||e.config.command)}</p><div class="ex-tags"><span>${e.config.transport==='http'?'HTTP':'本地 stdio'}</span><span>${last?last.tools.length+' 个工具 · 检查通过':'尚未检查'}</span><span>版本 ${short(e.revision)}</span></div><div class="ex-actions">${btn(e.enabled?'停用':'启用','toggle-mcp',e.id)}${btn('编辑','edit-mcp',e.id)}${e.enabled?btn('连接检查','check-mcp',e.id):''}${btn('移除','remove-mcp',e.id)}</div>${last?`<details><summary>工具目录 / 调用一次</summary>${last.tools.map(t=>`<div class="ex-tool"><h3>${h(t.title||t.name)}</h3><code>${h(t.name)}</code><p>${h(t.description||'未提供说明')}</p><details><summary>参数格式</summary>${raw(t.inputSchema||{})}</details></div>`).join('')}${e.enabled?`<form data-ex-call="${h(e.id)}"><label class="ex-field"><span>工具</span><select name="tool" aria-label="工具">${options(last.tools.map(t=>[t.name,t.name]),last.tools[0]?.name)}</select></label><label class="ex-field"><span>使用任务</span><select name="context">${options([['','单独手动调用'],...v.data.contexts.map(c=>[c.attempt_id,c.task_id+' / '+c.attempt_id])],'')}</select></label>${text('调用参数（JSON 对象）','arguments','{}',3)}<button type="submit">调用一次</button></form>`:''}</details>`:''}<details><summary>连接、依赖与权限</summary>${raw({config:e.config,dependencies:e.dependencies,permissions:e.permissions,bundle:e.bundle})}</details>${history(e,'mcp')}</article>`;
@@ -192,7 +197,8 @@
     if(action.startsWith('new-')){v.edit={type:action.slice(4),row:null};v.path='';v.error='';return draw();}
     if(action==='pick-folder'){const origin=location.hash;v.busy=true;el.disabled=true;try{const r=await api('pick-directory',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});if(origin===location.hash&&v.edit&&r.path){v.path=r.path;$('[name=path]').value=r.path;}}catch(e){toast(e.message);}finally{v.busy=false;if(el.isConnected)el.disabled=false;}return;}
     if(action==='stop')return command('extension.stop',{run_id:id});
-    const row=v.data.scenes.presets.find(p=>p.id===id)||caps().find(c=>c.id===id)||v.data.extensions.find(c=>c.id===id);if(!row)return;const version={id,revision:row.revision};
+    const row=v.data.scenes.presets.find(p=>p.id===id)||caps().find(c=>c.id===id)||v.data.extensions.find(c=>c.id===id)||(v.data.builtin_extensions||[]).find(c=>c.id===id);if(!row)return;const version={id,revision:row.revision};
+    if(row.kind==='WORKSPACE_COLLABORATION'&&action==='toggle-mcp')return command('workspace-collaboration.enable',{revision:row.revision,enabled:!row.enabled});
     if(action.startsWith('restore-'))return command(action==='restore-bundle'?'capability.restore':'extension.restore',{...version,target_revision:el.dataset.revision},'按所选历史版本恢复，并重新确认启用。');
     if(action.startsWith('edit-')){v.edit={type:action.slice(5),row};v.path=row.source_path||'';return draw();}
     if(action==='default-scene')return command('scene.default',version);

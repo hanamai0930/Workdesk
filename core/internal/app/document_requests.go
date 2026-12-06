@@ -29,14 +29,20 @@ func (a *App) documentMCP(ctx context.Context, run map[string]any, config map[st
 	path := "/mcp/" + secret
 	proc.secrets = append(proc.secrets, secret)
 	target, preselected := run["computer_window"].(map[string]any)
+	collaboration, hasCollaboration := run["workspace_collaboration"].(map[string]any)
 	computer := preselected || run["computer_mcp"] == true
-	documents := run["document_mcp"] == true || !computer
+	documents := run["document_mcp"] == true || !computer && !hasCollaboration
 	name := "workdesk_documents"
 	if computer {
 		binding["computer_window"] = target
 		if !documents {
 			name = "workdesk_computer"
 		}
+	}
+	if hasCollaboration {
+		name = "workdesk_collaboration"
+		collaboration = coordSelectFields(collaboration, "protocol", "item_id", "plan_version", "unit_key", "role", "provider",
+			"connection_id", "scope", "write_paths", "predecessors", "steps", "references", "sha256")
 	}
 	servers, _ := config["scene_mcp"].([]any)
 	for _, v := range servers {
@@ -89,6 +95,10 @@ func (a *App) documentMCP(ctx context.Context, run map[string]any, config map[st
 			result = map[string]any{}
 		case "tools/list":
 			var tools []any
+			if hasCollaboration {
+				tools = append(tools, map[string]any{"name": "workdesk_collaboration_role", "description": "Read the confirmed role, data scope, declared write paths and predecessor handoffs for this exact Workdesk turn.",
+					"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false}})
+			}
 			if documents {
 				tools = append(tools, map[string]any{"name": "workdesk_document", "description": "Request a Workdesk document/1 create or edit operation in this task. Human reviews the parameters before execution. For XLSX edit use parameters {action:edit,format:xlsx,name:...,sheet:...,cells:{...},expected:{...}}. For PPTX template edits, use slide (1-based presentation order) and replace:{from:old text,to:new text}; the edited slide is previewed. Only when the user requests a whole-presentation replacement use scope:presentation instead of slide. For editable Word reports use report_layout:{header,footer,toc,page_number}, with # headings, |table| rows and single-line $$equation$$ in content. For new XLSX charts use chart:{kind:bar or line,range:A1:B4,title:...}, first column labels and first row headers. For a DOCX or PPTX picture edit use office_object:{kind:picture,index:1} and input_files:[template,new PNG/JPEG]. For an embedded chart value use office_object:{kind:chart,index:1,series:1,point:1,value:number} and input_files:[template]. Indices are 1-based in document body or selected slide. input_files contains a project-relative template or an exact job version {kind:job,source:invocation_id,entry:index as string,sha256:digest}. Returns job, checks and version references.", "inputSchema": map[string]any{"type": "object", "properties": map[string]any{"parameters": map[string]string{"type": "object"}, "input_files": map[string]any{"type": "array", "items": map[string]any{"anyOf": []any{map[string]string{"type": "string"}, map[string]string{"type": "object"}}}}}, "required": []string{"parameters", "input_files"}, "additionalProperties": false}})
 			}
@@ -97,6 +107,11 @@ func (a *App) documentMCP(ctx context.Context, run map[string]any, config map[st
 			}
 			result = map[string]any{"tools": tools}
 		case "tools/call":
+			if msg.Params.Name == "workdesk_collaboration_role" && hasCollaboration && len(msg.Params.Arguments) == 0 {
+				raw, _ := json.Marshal(collaboration)
+				result = map[string]any{"content": []any{map[string]string{"type": "text", "text": string(raw)}}}
+				break
+			}
 			if msg.Params.Name == "workdesk_computer" && computer {
 				content, err := a.callSurface(ctx, r.Context(), binding, msg.Params.Arguments)
 				if err != nil {

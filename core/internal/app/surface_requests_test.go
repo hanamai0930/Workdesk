@@ -14,6 +14,48 @@ import (
 	"workdesk/core/internal/storage"
 )
 
+func TestWorkspaceCollaborationMCPExposesOnlyFrozenRole(t *testing.T) {
+	a := &App{}
+	config := map[string]any{}
+	run := map[string]any{"workspace_collaboration": map[string]any{"role": "复核", "unit_key": "review", "internal": "never returned"}}
+	closeServer, err := a.documentMCP(context.Background(), run, config, &partnerProcess{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer closeServer()
+	definition := config["scene_mcp"].([]any)[0].(map[string]any)
+	if definition["name"] != "workdesk_collaboration" {
+		t.Fatal(definition["name"])
+	}
+	endpoint := definition["config"].(map[string]any)["url"].(string)
+	call := func(body string) map[string]any {
+		t.Helper()
+		res, err := http.Post(endpoint, "application/json", strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer res.Body.Close()
+		var value struct{ Result map[string]any }
+		if err = json.NewDecoder(res.Body).Decode(&value); err != nil || res.StatusCode != 200 || value.Result == nil {
+			t.Fatal(res.StatusCode, value, err)
+		}
+		return value.Result
+	}
+	list := call(`{"jsonrpc":"2.0","id":1,"method":"tools/list"}`)["tools"].([]any)
+	if len(list) != 1 || list[0].(map[string]any)["name"] != "workdesk_collaboration_role" {
+		t.Fatal(list)
+	}
+	result := call(`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"workdesk_collaboration_role","arguments":{}}}`)
+	contract := result["content"].([]any)[0].(map[string]any)["text"].(string)
+	if !strings.Contains(contract, `"unit_key":"review"`) || strings.Contains(contract, "internal") {
+		t.Fatal(contract)
+	}
+	result = call(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"workdesk_collaboration_role","arguments":{"unit_key":"deliver"}}}`)
+	if result["isError"] != true {
+		t.Fatal(result)
+	}
+}
+
 func TestNativeSurfaceReviewWindowMCPAndImage(t *testing.T) {
 	a, p, rid := taskPartnerFixture(t)
 	target := map[string]any{"hwnd": 123, "pid": 456, "process_start": "1334567", "class_name": "Fixture", "title": "Window"}

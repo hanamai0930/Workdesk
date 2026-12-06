@@ -442,7 +442,8 @@ def run(service, task, attempt, stop, resume=None, note='', *, rpc=None, poll_in
                 if answer:
                     messages.append('助手：'+answer[:8000])
         note = ('原任务目标：'+task['spec']['goal']+'\n\n近期对话摘录（此前回合）：\n'+'\n'.join(messages)+'\n\n本轮用户要求：'+note)
-    text = prompt_for(task, note, bool(resume), bool(handoff), baseline=attempt.get('baseline'))
+    relocated = (attempt.get('baseline') or {}).get('workspace_relocation')
+    text = prompt_for(task, note, bool(resume), bool(handoff or relocated), baseline=attempt.get('baseline'))
     identity = {'task_id': task['id'], 'attempt_id': attempt['id'], 'spec_hash': task['spec_hash']}
     if stop.is_set() or attempt.get('stop_requested'):
         return {'state': 'FAILED_NO_SEND', 'answer': '', 'known_tools_exited': True,

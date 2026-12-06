@@ -3,6 +3,7 @@ import {Button} from '../components/ui/button';
 import {coreClient} from '../core/client';
 import {partnerName} from '../lib/partner-labels';
 import {messageAuthor,quoteHref,roomName,workspaceHref,workState,type View,type WorkDetail} from './workspace-chat-data';
+import {objectReferenceLabel} from './workspace-file-sidebar';
 import './workspace-full-record.css';
 
 type VersionTab='before'|'after'|'diff';
@@ -52,6 +53,9 @@ function stage(event:TaskEvent,index:Map<string,number>,actor:string):Entry|unde
       return {...base,type:'失败与重试',title:'运行需要核对',body:label||body(p.status||p.class)};
     case 'work_result_captured':return {...base,type:'文件版本',title:'成果快照已保存',body:body(p.files||p.snapshot_hash),
       version:event.attempt_id?{attempt:event.attempt_id,tab:'after'}:undefined};
+    case 'workspace_work_undone':return {...base,actor:'你',type:'文件版本',title:'撤销本轮文件修改',
+      body:body({'文件':p.file,'撤销前':p.before_undo,'恢复为':p.after_undo}),
+      version:event.attempt_id?{attempt:event.attempt_id,tab:'before'}:undefined};
     case 'work_result_human_decision':return {...base,actor:'你',type:'交付与验收',title:p.value==='accept'?'已验收交付版本':'已退回交付版本',body:body(p.note)};
     default:return undefined;
   }
@@ -169,7 +173,8 @@ export function WorkspaceFullRecord({work,view,onVersion}:{
 
   const entries=useMemo(()=>{
     const timeline:Entry[]=work.instructions.map((item,i)=>({
-      id:item.id,round:i+1,at:item.at,actor:'你',type:'委托',title:i?'补充任务要求':'原始委托',body:[item.text,...(item.references||[]).map(quote=>quote.text)].join('\n\n'),
+      id:item.id,round:i+1,at:item.at,actor:'你',type:'委托',title:i?'补充任务要求':'原始委托',body:[item.text,...(item.references||[]).map(quote=>quote.text),
+        ...(item.object_references||[]).map(object=>[objectReferenceLabel(object),object.text].filter(Boolean).join('\n'))].join('\n\n'),
       links:[{label:'打开'+roomName(item.origin.channel)+' '+(item.origin.side==='chat'?'Chat':'Work'),href:workspaceHref(item.origin.chat_id,item.origin.channel,item.origin.side)},
         ...(item.references||[]).map(quote=>({label:'打开引用原文',href:quoteHref({...view,chatId:item.origin.chat_id,channel:item.origin.channel},quote)}))],
       version:item.baseline&&{attempt:item.attempt_id,tab:'before'},

@@ -87,6 +87,11 @@ class Handler(BaseHTTPRequestHandler):
             elif parsed.path=='/api/v1/discussion-rooms':value=self.server.service.discussion_rooms.catalog(args.get('id',[None])[0])
             elif parsed.path=='/api/v1/workspace-chats':
                 value=self.server.service.workspace_chats.catalog(args.get('id',[None])[0],args.get('channel',[None])[0])
+            elif parsed.path=='/api/v1/workspace-context':
+                value=self.server.service.workspace_chats.search(args.get('id',[None])[0],args.get('channel',[None])[0],args.get('q',[''])[0])
+            elif parsed.path=='/api/v1/workspace-collaboration':
+                from .workspace_collaboration import view as collaboration_view
+                value=collaboration_view(self.server.service,args.get('id',[None])[0],args.get('channel',[None])[0])
             elif parsed.path=='/api/v1/discussion-references':
                 from .discussion_references import catalog as discussion_references
                 value=discussion_references(self.server.service,args.get('q',[''])[0])
@@ -118,7 +123,7 @@ class Handler(BaseHTTPRequestHandler):
                 value=self.server.service.resource_space.item(args.get('id',[''])[0])
             elif parsed.path=='/api/v1/resource-space/file':
                 value=self.server.service.resource_space.file(args.get('id',[''])[0])
-            elif parsed.path=='/api/v1/file-inspect':value=self.server.service.file_inspector.inspect(args.get('project',[''])[0],args.get('file',[''])[0])
+            elif parsed.path=='/api/v1/file-inspect':value=self.server.service.file_inspector.inspect(args.get('project',[''])[0],args.get('file',[''])[0],args.get('objects',[''])[0]=='1',args.get('sheet',[None])[0])
             elif parsed.path=='/api/v1/file-selections':value=self.server.service.file_inspector.selections(args.get('project',[''])[0])
             elif parsed.path=='/api/v1/result-catalog':value=self.server.service.results.catalog(args.get('task',[None])[0])
             elif parsed.path=='/api/v1/result-preview':value=self.server.service.results.preview(args.get('id',[''])[0],args.get('file',[''])[0],args.get('snapshot_hash',[''])[0],args.get('baseline_file',[None])[0])

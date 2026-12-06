@@ -309,11 +309,59 @@ def read_partner_account(locations, connection):
         from .partners.kimi_quota import read_subscription
         plain(home/'.kimi-code', home)
         return read_subscription(target['entry'],home)
+    if connection['provider']=='deepseek':
+        plain(home/'.dsh',home)
+        spec=build_launch({'partner_id':'deepseek','mode':'inspect','route':'account','entry':target['entry'],
+                           'home':str(home),'workspace':str(locations.data)})
+        spec.env['WORKDESK_DEEPSEEK_READ_WALLET']='1'
+        return _read_deepseek_wallet(spec)
     plain(home/'.codex', home)
     spec=build_launch({'partner_id':'codex','mode':'inspect','route':'account','entry':target['entry'],
                        'home':str(home),'workspace':str(locations.data)})
     rpc=Rpc(spec.argv+['-c','project_doc_max_bytes=0','-c','features.apps=false'],spec.cwd,spec.env)
     return _read_codex_metadata(rpc)
+
+
+def _read_deepseek_wallet(spec):
+    from decimal import Decimal, InvalidOperation
+    from ._compat.rpc import Rpc
+
+    responses=[]
+    def observe(message):
+        if message.get('method')=='workdesk.accountSelection':
+            responses.append(message.get('params'))
+
+    rpc=Rpc(spec.argv,spec.cwd,spec.env,observe)
+    try:
+        deadline=time.monotonic()+18
+        while not responses and time.monotonic()<deadline:
+            rpc.pump(.15)
+    finally:
+        rpc.close()
+    read=responses[0] if responses else None
+    raw=read.get('balance') if isinstance(read,dict) and read.get('state')=='ACCOUNT_WALLETS' else None
+    if not isinstance(raw,dict) or raw.get('status')!='ready':
+        raise ValueError('DeepSeek Harness 未返回官方账号余额。')
+    totals={}
+    for key,field in (('value','topped_up_balance'),('bonusWallets','granted_balance')):
+        rows=raw.get(key)
+        if not isinstance(rows,list) or len(rows)>32:
+            raise ValueError('DeepSeek Harness 余额格式无效。')
+        for row in rows:
+            if not isinstance(row,dict) or row.get('currency') not in ('CNY','USD') or not isinstance(row.get('balance'),str) or len(row['balance'])>60:
+                raise ValueError('DeepSeek Harness 余额格式无效。')
+            try:
+                amount=Decimal(row['balance'])
+                if not amount.is_finite() or not -30<=amount.as_tuple().exponent<=18 or abs(amount)>=Decimal('1e18'):
+                    raise InvalidOperation
+            except InvalidOperation:
+                raise ValueError('DeepSeek Harness 余额数值无效。') from None
+            wallet=totals.setdefault(row['currency'],{'topped_up_balance':Decimal(0),'granted_balance':Decimal(0)})
+            wallet[field]+=amount
+    wallets=[{'currency':currency,'total_balance':format(sum(wallet.values()),'f'),
+              **{key:format(value,'f') for key,value in wallet.items()}} for currency,wallet in sorted(totals.items())]
+    return {'source':'OFFICIAL_DEEPSEEK_HARNESS_ACCOUNT','buckets':[],'balances':wallets,
+            'enforcement':'INFORMATION_ONLY','raw_identity_saved':False}
 
 
 def _read_codex_metadata(rpc):

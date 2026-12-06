@@ -286,6 +286,8 @@ class WorkArtifacts:
                 pass
             observations.append({'definition': c, 'passed': passed, **measurement})
         manifest = {n: {k: r[k] for k in ('sha256', 'bytes')} for n, r in records.items()}
+        if run['input'].get('workspace_collaboration') and manifest == run['input']['write_before_baseline']['manifest']:
+            raise ValueError('声明的交付文件尚未生成新版本。')
         snapshot = {'run_id': run['id'], 'result_version': evidence['version'],
                     'identity': {k: evidence[k] for k in ('task_id', 'attempt_id', 'owner', 'session_id', 'turn_id', 'connection_fingerprint')},
                     'plan_id': plan['id'], 'plan_version': plan['version'], 'unit_revision': run['unit_revision'],

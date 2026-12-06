@@ -12,6 +12,24 @@ from researchos.workdesk.professional_tools.office_render import office_executab
 
 
 class DocumentWorkerTest(unittest.TestCase):
+    def test_conversion_uses_confirmed_version_and_keeps_source(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / 'source.md'
+            raw = '# 摘要\n\n正文 **结果**。\n'.encode()
+            source.write_bytes(raw)
+            params = {'format': 'html', 'name': 'converted.html', 'action': 'convert',
+                      'source_format': 'md', 'expected_input_sha256': sha256(raw).hexdigest()}
+            request = {'project_root': str(root), 'input_files': [source.name],
+                       'output_dir': str(root / 'out'), 'parameters': params}
+            result = execute(request)
+            self.assertEqual(result['state'], 'COMPLETED')
+            self.assertIn('<strong>结果</strong>', (root / 'out' / 'converted.html').read_text(encoding='utf-8'))
+            self.assertEqual(source.read_bytes(), raw)
+            source.write_text('后来变更。', encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, '输入文件与已确认的版本不符'):
+                execute({**request, 'output_dir': str(root / 'unexpected')})
+
     def test_template_preserves_unmodified_parts_and_persists_recalculated_values(self):
         try:
             office_executable()

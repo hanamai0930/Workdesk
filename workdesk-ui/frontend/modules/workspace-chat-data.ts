@@ -2,7 +2,7 @@ import {modelName, partnerName} from '../lib/partner-labels';
 import {effortNames,reasoningLevels} from './work-model-picker';
 
 export type Side = 'chat' | 'work';
-export type Project = {id:string; name:string; root:string};
+export type Project = {id:string; name:string; root:string; kind?:'formal'|'temporary'|'pure'; parent_id?:string|null; local_bytes?:number|null; migration_problem?:string};
 export type WorkspaceChat = {id:string; project_id:string; title:string; created:number; updated:number};
 export type Member = {provider:string; model:string; effort:string; tier:string; connection_id:string; connection_revision:string};
 type Model = {id:string; name?:string; default_effort?:string; efforts?:string[]; tiers?:string[]};
@@ -10,17 +10,19 @@ type ConnectionRoute = 'account'|'api';
 export type PermissionMode = {id:string; name:string; description?:string; supported?:boolean; requires_computer_window?:boolean};
 export type Connection = {id:string; revision:string|number; provider:string; partner_id?:string; route?:ConnectionRoute; name:string; choice_label?:string; source_label?:string; account_label?:string; available:boolean; model?:string; effort?:string; turn_models?:Model[]; chat_defaults?:{model:string;effort:string}; work_access?:string; permission_modes?:PermissionMode[]};
 export type Catalog = {connections:Connection[]; preferred_routes?:Record<string,ConnectionRoute>; endpoints:{id:string; model_catalog:{models:{model:string; display_name?:string; runnable?:boolean; selection_efforts?:string[]; efforts?:string[]; tiers?:string[]; default_effort?:string}[]}}[]};
-export type Quote = {message_id:string; revision:number; text_sha256:string; start:number; end:number};
+export type Quote = {message_id:string; revision:number; text_sha256:string; start:number; end:number; chat_id?:string; channel?:string};
 export type CapturedQuote = Quote & {text:string; author?:string; role?:string; member?:Member};
-export type Message = {id:string; revision:number; text_sha256:string; role:string; text:string; at:number; href?:string; command_id?:string; member?:Member; mentions?:Member[]; quotes?:CapturedQuote[]; source?:{run_id?:string}; output_images?:import('../components/output-images').OutputImage[]};
-export type Room = {id:string; revision:number; messages:Message[]; problem?:string; pending?:{member:Member; run_id?:string; source?:{run_id?:string}}};
+export type Original = {location:{chat_id:string;channel:string;side:Side};message_id:string;revision:number;text_sha256:string;href:string;at:number;author?:string;role:string;text?:string;layer?:number};
+export type Message = {id:string; revision:number; text_sha256:string; role:string; text:string; at:number; href?:string; command_id?:string; member?:Member; mentions?:Member[]; quotes?:CapturedQuote[]; source?:{run_id?:string;context_sources?:Original[]}; output_images?:import('../components/output-images').OutputImage[]};
+export type Room = {id:string; revision:number; messages:Message[]; problem?:string; pending?:{member:Member; run_id?:string; source?:{run_id?:string}}; chapters?:{id:string;title:string;at:number;previous_message_id:string;number:number}[];
+  replies?:{id:string;member:Member;message_id:string;status:string;at:number;started_at?:number;state?:string;problem?:string;can_steer?:boolean;source?:{run_id?:string;attempt_id:string}}[]};
 export type ChatRead = {projects:Project[]; chats:WorkspaceChat[]; connections:Catalog; records_bytes?:number|null; chat?:WorkspaceChat; room?:Room};
 type Origin = {chat_id:string; channel:string; side:Side};
 type Delivery = {at:number; result_id:string; snapshot_hash:string; attempt_id:string; sha256:string};
 export type Work = {id:string; task_id:string; origin:Origin; title:string; file:string; partner_id:string; state:string; created:number; delivery?:Delivery|null};
-export type WorkReceipt = {id:string; work_id:string; channel:string; at:number; text:string};
+export type WorkReceipt = {id:string; work_id:string; channel:string; at:number; text:string; href?:string};
 export type WorkRead = {tasks:Work[]; receipts:WorkReceipt[]};
-export type WorkDetail = Work & {instructions:{id:string; origin:Origin; text:string; references:CapturedQuote[]; at:number; attempt_id:string; baseline:{sha256:string; bytes:number}; deliver:boolean; configuration?:{model:string;effort:string;work_access?:string;work_access_label?:string;source_label?:string}}[]; rounds:{attempt_id:string; run_id?:string; state:string; answer?:string; delivery?:Delivery|null; version?:Delivery|null; problem?:string}[]; source_messages?:Message[]};
+export type WorkDetail = Work & {instructions:{id:string; origin:Origin; text:string; references:CapturedQuote[]; object_references?:import('./workspace-file-sidebar').FrozenWorkspaceObject[]; at:number; attempt_id:string; baseline:{sha256:string; bytes:number}; deliver:boolean; configuration?:{model:string;effort:string;work_access?:string;work_access_label?:string;source_label?:string}}[]; rounds:{attempt_id:string; run_id?:string; state:string; answer?:string; delivery?:Delivery|null; version?:Delivery|null; problem?:string}[]; source_messages?:Message[]};
 export type Version = {file:string; sha256:string; bytes:number; content:string};
 export type VersionRead = {before:Version; after?:Version|null; diff?:string};
 
@@ -29,7 +31,8 @@ export function workspaceHref(chatId:string, channel='group', side:Side='chat', 
   return chatId?'#workspace/'+[chatId,channel,side,...(item?[item.kind,item.id]:[])].map(encodeURIComponent).join('/'):'#workspace';
 }
 export function quoteHref(view:View,quote:Quote) {
-  return workspaceHref(view.chatId,view.channel,'chat',{kind:'message',id:quote.message_id})+'/'+[quote.revision,quote.start,quote.end].join('/');
+  const location=(quote as CapturedQuote&{location?:Original['location']}).location;
+  return workspaceHref(quote.chat_id||location?.chat_id||view.chatId,quote.channel||location?.channel||view.channel,'chat',{kind:'message',id:quote.message_id})+'/'+[quote.revision,quote.start,quote.end].join('/');
 }
 
 export const stamp = new Intl.DateTimeFormat('zh-CN',{dateStyle:'short',timeStyle:'short'});
@@ -129,5 +132,5 @@ export function quoteFromSelection(element:HTMLElement,message:Message) {
 export function quoteKey(quote:Quote) {return [quote.message_id,quote.revision,quote.start,quote.end].join(':');}
 
 export function quoteWire(quotes:CapturedQuote[]):Quote[] {
-  return quotes.map(({message_id,revision,text_sha256,start,end})=>({message_id,revision,text_sha256,start,end}));
+  return quotes.map(({message_id,revision,text_sha256,start,end,chat_id,channel})=>({message_id,revision,text_sha256,start,end,chat_id,channel}));
 }

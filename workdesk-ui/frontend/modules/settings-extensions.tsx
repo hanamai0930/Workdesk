@@ -28,11 +28,13 @@ type ExtensionEntry = {
   enabled: boolean;
   source?: string;
   updated?: number;
+  kind?: string;
 };
 
 type ExtensionCatalog = {
   capabilities: (ExtensionEntry & { kind: string; skills?: { description?: string }[] })[];
   extensions: (ExtensionEntry & { config?: { transport?: string } })[];
+  builtin_extensions?: ExtensionEntry[];
   checked_tools: Record<string, unknown[]>;
   versions?: { owner: string; updated: number }[];
   scenes: {
@@ -76,9 +78,10 @@ function ExtensionEntries({catalog, category, busy, toggle, navigation}: {
   for (const version of catalog.versions || []) {
     added.set(version.owner,Math.min(added.get(version.owner) ?? Infinity,version.updated));
   }
-  const entries = category==='mcp' ? catalog.extensions.map(row=>({
-    row, description: [row.config?.transport==='http'?'HTTP':'本地 stdio',Array.isArray(catalog.checked_tools?.[row.id])?'已检查':'未检查',row.source].filter(Boolean).join(' · '),
-  })) : catalog.capabilities.filter(row=>row.kind===(category==='skills'?'skill':'plugin')).map(row=>({
+  const entries = category==='mcp' ? [
+    ...(catalog.builtin_extensions||[]).map(row=>({row,description:'内置 MCP · 绑定分工、执行权限和交接顺序'})),
+    ...catalog.extensions.map(row=>({row,description:[row.config?.transport==='http'?'HTTP':'本地 stdio',Array.isArray(catalog.checked_tools?.[row.id])?'已检查':'未检查',row.source].filter(Boolean).join(' · ')})),
+  ] : catalog.capabilities.filter(row=>row.kind===(category==='skills'?'skill':'plugin')).map(row=>({
     row, description: row.skills?.[0]?.description || row.source || '',
   }));
   const search = query.trim().toLocaleLowerCase();
@@ -137,7 +140,8 @@ export function SettingsExtensions({focus}:{focus?:string}) {
     setBusy(true);
     setError('');
     try {
-      await support().command(`${type}.enable`, { id: row.id, revision: row.revision, enabled: !row.enabled });
+      if(row.kind==='WORKSPACE_COLLABORATION')await support().command('workspace-collaboration.enable',{revision:row.revision,enabled:!row.enabled});
+      else await support().command(`${type}.enable`, { id: row.id, revision: row.revision, enabled: !row.enabled });
       setCatalog(await support().request<ExtensionCatalog>('extensions'));
     } catch {
       setError('未确认启用状态，请刷新列表。');

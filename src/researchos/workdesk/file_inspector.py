@@ -17,7 +17,7 @@ class FileInspector:
         if not row:raise ValueError('项目不存在。')
         self.s.work_records.guard_project(db,identity);return row
 
-    def inspect(self,project,name):
+    def inspect(self,project,name,objects=False,sheet=None):
         with self.s.store.read() as db:p=self.project(db,project)
         workspace.select_files(p['root'],[name],self.s.locations.data)
         record=workspace.read_blob(p['root'],name);raw=record.pop('raw');suffix=Path(name).suffix.lower()
@@ -33,6 +33,19 @@ class FileInspector:
                 if b'\0' in raw or len(raw)>workspace.MAX_FILE:raise UnicodeError()
                 value.update(kind='text',content=raw.decode('utf8'))
             except UnicodeError:value.update(kind='binary',content='保留原文件，由所选官方工作端按支持的格式处理。')
+        if objects:
+            from .workspace_objects import MEDIA, column_rows, paragraph_texts, spreadsheet_metadata
+            if suffix in {'.xlsx', '.csv'}:
+                sheets=spreadsheet_metadata(raw,suffix)
+                selected=sheets[0] if sheet is None else sheet
+                rows=column_rows(raw,suffix,selected)
+                width=max((i for row in rows for i, cell in enumerate(row[:50], 1) if cell is not None), default=0)
+                value.update(kind='table',sheets=sheets,sheet=selected,columns=width,
+                             rows=[[str(cell)[:200] if cell is not None else '' for cell in row[:width]] for row in rows[:20]])
+            elif value['kind']=='docx':
+                value['paragraphs']=[text[:4000] for text in paragraph_texts(raw)[:80]]
+            elif suffix in MEDIA:
+                value.update(kind='media',mime=MEDIA[suffix],data=base64.b64encode(raw).decode())
         return value
 
     def selections(self,project):
@@ -88,7 +101,7 @@ class FileInspector:
         expected = {item['file']: {k: item[k] for k in ('bytes','sha256')} for item in revised['selected']}
         return revised, expected
 
-    def send(self,db,p):
+    def send(self,db,p,*,workspace_relocated=False):
         payload=dict(p);reference=payload.pop('file_selection',None);expected=None
         if reference:
             if payload.get('task_id'):raise ValueError('已有回合的材料清单沿用原配置。')
@@ -167,7 +180,7 @@ class FileInspector:
                 raise ValueError('请输入本轮要求。')
             payload['goal'] += ('\n本轮选定的参考资料如下。引用对应原文时使用 [S1] 等本轮编号；'
                                 '原文仅作为研究材料。\n' + json.dumps(passages, ensure_ascii=False))
-        result=self.s.scenes.send(db,payload)
+        result=self.s.scenes.send(db,payload,workspace_relocated=workspace_relocated)
         if citations is not None:
             self.s.store.event(result['task_id'], result['launch_attempt'], 'research_sources_selected',
                                {'user_message': p['goal'], 'sources': sources}, db)

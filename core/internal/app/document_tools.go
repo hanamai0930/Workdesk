@@ -192,6 +192,14 @@ func (a *App) freezeDocumentInputs(s *storage.Session, g *toolGrant, params map[
 		return errors.New("文件类型无效")
 	}
 	action := str(params["action"])
+	if action == "convert" {
+		source := str(params["source_format"])
+		if (format != "pdf" && format != "docx" && format != "md" && format != "html") ||
+			(source != "pdf" && source != "docx" && source != "md" && source != "markdown" && source != "html" && source != "txt") ||
+			source == format || (source == "markdown" && format == "md") || len(files) != 1 || str(params["expected_input_sha256"]) == "" {
+			return errors.New("请选择可转换的文件版本和不同的输出格式")
+		}
+	}
 	maxInputs := 1
 	if obj, ok := params["office_object"].(map[string]any); ok {
 		if action != "edit" || (format != "docx" && format != "pptx") {
@@ -212,7 +220,7 @@ func (a *App) freezeDocumentInputs(s *storage.Session, g *toolGrant, params map[
 	if format == "pdf" {
 		maxInputs = 16
 	}
-	if (action != "edit" && action != "create") || (action == "edit" && (len(files) < 1 || len(files) > maxInputs)) || (action == "create" && len(files) != 0) {
+	if (action != "edit" && action != "create" && action != "convert") || (action == "edit" && (len(files) < 1 || len(files) > maxInputs)) || (action == "create" && len(files) != 0) {
 		return errors.New("输入数量不符合所选的文档操作")
 	}
 	total := 0
@@ -230,6 +238,10 @@ func (a *App) freezeDocumentInputs(s *storage.Session, g *toolGrant, params map[
 		}
 		if e != nil {
 			return e
+		}
+		if action == "convert" && (input.SHA256 != str(params["expected_input_sha256"]) ||
+			strings.ToLower(filepath.Ext(input.Path)) != "."+str(params["source_format"])) {
+			return errors.New("输入文件已变化，请重新打开文件详情后确认转换")
 		}
 		total += int(input.Bytes)
 		if total > documentInputLimit {
@@ -498,7 +510,7 @@ func (a *App) documentJobs(q url.Values, id string) (any, error) {
 func (a *App) documentCatalog() map[string]any {
 	exists := func(path string) bool { info, err := os.Stat(path); return err == nil && info.Mode().IsRegular() }
 	root := filepath.Join(a.pythonSources(), "researchos", "workdesk", "professional_tools")
-	docs := map[string]any{"tool_version": documentVersion, "worker_present": exists(filepath.Join(root, "document.py")) && exists(a.Profile.PythonExecutable), "actions": []string{"create", "edit"}, "formats": []string{"xlsx", "csv", "docx", "pptx", "pdf", "md", "html", "tex"}, "authorization": "tool.authorize", "model_requests": 0, "dependencies": "检查结果依实际操作与本机提供者返回"}
+	docs := map[string]any{"tool_version": documentVersion, "worker_present": exists(filepath.Join(root, "document.py")) && exists(a.Profile.PythonExecutable), "actions": []string{"create", "edit", "convert"}, "formats": []string{"xlsx", "csv", "docx", "pptx", "pdf", "md", "html", "tex"}, "authorization": "tool.authorize", "model_requests": 0, "dependencies": "检查结果依实际操作与本机提供者返回"}
 	providers := a.probeDocumentProviders()
 	docs["capabilities"] = providers
 	docs["probe_state"] = "UNKNOWN"

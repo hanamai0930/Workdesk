@@ -2,6 +2,7 @@ import {useEffect, useLayoutEffect, useRef, useState, type ComponentType, type R
 import {ArrowLeft, ArrowRight, Bell, ClipboardList, Clock3, Ellipsis, FolderPlus, HardDrive, House, LibraryBig, Menu, MessagesSquare, PanelLeft, Plug, Plus, Search, Settings, SquarePen, Shield, X, CircleHelp, type LucideProps} from 'lucide-react';
 import {workspaceHref, type Project, type View, type WorkspaceChat} from './workspace-chat-data';
 import {QuotaPopup} from './shell';
+import {localSpace} from './workspace-location-dialogs';
 import {WorkspacePaneBoundary, WorkspacePaneSizing, useWorkspacePaneSizing} from './workspace-pane-resize';
 
 export {WorkspacePaneBoundary};
@@ -17,6 +18,7 @@ type FrameProps = {
   chats?: readonly WorkspaceChat[];
   projects?: readonly Project[];
   localRecordsBytes?: number|null;
+  chatOnly?: boolean;
   onNewChat: () => void;
   onRegisterWorkspace?: () => void;
   mode?: Mode;
@@ -34,14 +36,14 @@ function RailLink({icon:Glyph,label,href,active=false}: {icon:Icon;label:string;
   return <a className={'ico'+(active?' on':'')} aria-label={label} title={label} href={href}><Glyph aria-hidden="true"/></a>;
 }
 
-export function WorkspaceFrame({view,navigation,children,folder,chats=[],projects=[],localRecordsBytes,onNewChat,onRegisterWorkspace,mode,onModeChange}:FrameProps) {
+export function WorkspaceFrame({view,navigation,children,folder,chats=[],projects=[],localRecordsBytes,chatOnly,onNewChat,onRegisterWorkspace,mode,onModeChange}:FrameProps) {
   const [navOpen,setNavOpen]=useState(true);
   const [drawer,setDrawer]=useState(false);
   const [menu,setMenu]=useState<MenuName|null>(null);
   const [query,setQuery]=useState('');
   const search=useRef<HTMLDialogElement>(null);
   const paneMode=mode||view.side;
-  const groupHref=workspaceHref(view.chatId,'group',view.side);
+  const groupHref=workspaceHref(view.chatId,'group',chatOnly?'chat':view.side);
   const {root, resizing, refresh}=useWorkspacePaneSizing();
 
   useLayoutEffect(()=>refresh(),[children,navOpen,drawer,refresh]);
@@ -77,8 +79,8 @@ export function WorkspaceFrame({view,navigation,children,folder,chats=[],project
   function selectAction(action:()=>void) {setMenu(null);action();}
   const layout=<>
     <button type="button" onClick={()=>selectAction(()=>selectMode('chat'))}>Chat</button>
-    <button type="button" onClick={()=>selectAction(()=>selectMode('work'))}>Work</button>
-    {onModeChange&&<button type="button" onClick={()=>selectAction(()=>selectMode('split'))}>Chat 与 Work 左右分栏</button>}
+    {!chatOnly&&<button type="button" onClick={()=>selectAction(()=>selectMode('work'))}>Work</button>}
+    {!chatOnly&&onModeChange&&<button type="button" onClick={()=>selectAction(()=>selectMode('split'))}>Chat 与 Work 左右分栏</button>}
   </>;
   const menuContent:Record<MenuName,ReactNode>={
     view:layout,
@@ -101,8 +103,9 @@ export function WorkspaceFrame({view,navigation,children,folder,chats=[],project
   const projectNames=new Map(projects.map(project=>[project.id,project.name]));
   const searchText=query.trim().toLocaleLowerCase();
   const results=chats.filter(chat=>[chat.title,projectNames.get(chat.project_id)].some(text=>text?.toLocaleLowerCase().includes(searchText)));
-  const localUse=localRecordsBytes==null?'—':new Intl.NumberFormat('zh-CN',{maximumFractionDigits:1}).format(
-    localRecordsBytes>=1048576?localRecordsBytes/1048576:localRecordsBytes/1024)+(localRecordsBytes>=1048576?' MB':' KB');
+  const localFiles=projects.filter(item=>item.local_bytes!=null);
+  const localUse=localRecordsBytes==null&&!localFiles.length?null:(localRecordsBytes||0)+localFiles.reduce(
+    (total,project)=>total+(project.local_bytes||0),0);
 
   function dropdown(name:MenuName) {
     return menu===name&&<div className="workspace-menu-items" onClick={event=>{
@@ -126,7 +129,7 @@ export function WorkspaceFrame({view,navigation,children,folder,chats=[],project
       </div>)}
       <div className="center" aria-label="Chat 与 Work">
         {(['chat','work'] as const).map((side)=><button key={side} type="button" className={paneMode===side?'on':''} aria-pressed={paneMode===side||paneMode==='split'}
-          onClick={()=>selectMode(side)}>{side==='chat'?'Chat':'Work'}</button>)}
+          disabled={chatOnly&&side==='work'} onClick={()=>selectMode(side)}>{side==='chat'?'Chat':'Work'}</button>)}
       </div>
       <div className="right"><IconButton icon={Plus} label="新建工作区聊天" onClick={onNewChat}/></div>
     </header>
@@ -161,8 +164,8 @@ export function WorkspaceFrame({view,navigation,children,folder,chats=[],project
         </div>
         <button type="button" className="newchat" onClick={onNewChat}><SquarePen aria-hidden="true"/>新聊天</button>
         <div className="navscroll">{navigation&&<div className="label">我的工作区</div>}{navigation}</div>
-        <div className="navfoot"><a className="workspace-local-space" href="#settings/storage" title="活动资料库记录文件占用">
-          <span><HardDrive aria-hidden="true"/>本地空间</span><small>{localUse}</small><i aria-hidden="true"/>
+        <div className="navfoot"><a className="workspace-local-space" href="#settings/storage" title="活动资料库记录与临时工作区文件占用">
+          <span><HardDrive aria-hidden="true"/>本地空间</span><small>{localSpace(localUse)}</small><i aria-hidden="true"/>
         </a></div>
       </aside>
       <WorkspacePaneBoundary pane="workspace"/>

@@ -622,7 +622,9 @@ class PartnerWorker:
             "input": [{"type": "text", "text": self.config.get("prompt", "")}], **({"model":model} if model else {}),
             **({"effort":options["reasoningEffort"]} if options.get("reasoningEffort") not in (None,"default") else {})})
         self.turn_id = result["turn"]["id"]
-        self.emit(type="event", kind="native_turn_bound", turn_id=self.turn_id)
+        self.emit(type="event", kind="native_turn_bound", turn_id=self.turn_id,
+                  requested_model=model, requested_effort=options.get('reasoningEffort'),
+                  confirmed_model=result['turn'].get('model'), confirmed_effort=result['turn'].get('effort'))
         self.done.wait()
 
     def _claude(self):
@@ -698,6 +700,9 @@ class PartnerWorker:
             self.completed = True
             self.done.set()
             return
+        self.emit(type='event',kind='native_turn_configuration',provider=provider,
+                  requested_model=params.get('model'),requested_effort=params.get('reasoningEffort'),
+                  confirmed_model=result.get('model'),confirmed_effort=result.get('reasoningEffort'))
         if self.config.get("resume"):
             restored = self.rpc.request("session/resume", {"sessionId": self.session_id})
             if restored.get("sessionId", self.session_id) != self.session_id:
@@ -1115,6 +1120,20 @@ class PartnerWorker:
                 self.rpc.send({"id": message["id"], "result": command["response"]})
             else:
                 raise NativeRejected("This native request needs its protocol-specific response")
+        elif action == "workspace-steer":
+            state, error = 'failed', None
+            turn = command.get('turn_id')
+            if (self.spec.protocol == 'codex' and self.rpc and not self.done.is_set() and turn and turn == self.turn_id
+                    and command.get('session_id') == self.thread_id):
+                try:
+                    result = self.rpc.request('turn/steer', {'threadId':self.thread_id, 'expectedTurnId':turn,
+                        'input':[{'type':'text','text':command['text']}]}, timeout=8)
+                    state = 'completed' if result.get('turnId') == turn else 'unknown'
+                except ReceiptUnknown:
+                    state = 'unknown'
+                except Exception as exc:
+                    error = str(exc)
+            self.emit(type='event',kind='workspace_steer_receipt',command_id=command.get('id'),state=state,error=error)
         elif action == "native" and self.rpc:
             if self.permission and self.permission["value"] == "computer_only":
                 raise NativeRejected("仅操作选定窗口不接受额外的原生控制命令。")

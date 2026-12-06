@@ -736,6 +736,9 @@ class WorkItems:
                     self.s.work_records.visible('item','work_items.id')+' ORDER BY updated DESC,id',(project_id,))]
             for item in items:
                 item['cooperation_conversation']=self.s.cooperation_conversation.exists(db,item['id'])
+                if identity:
+                    from .workspace_collaboration import for_item
+                    item['workspace_collaboration'] = for_item(db, item['id'])
                 self._detail_records(db, item)
                 item['dispatches']=[json.loads(r[0]) for r in db.execute(
                     "SELECT data FROM collaboration WHERE kind='work_dispatch' AND json_extract(data,'$.item_id')=? ORDER BY updated DESC",(item['id'],))]

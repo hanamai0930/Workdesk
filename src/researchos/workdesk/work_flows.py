@@ -491,7 +491,10 @@ class WorkFlows:
                             settled = {**row, 'state': 'PAUSED' if state == 'BLOCKED' else state, 'reason': reason}
                             if state == 'RESULTS_AVAILABLE':
                                 settled['delivery'] = unit
-                            self.save(db, settled, 'settled')
+                            settled = self.save(db, settled, 'settled')
+                            if state == 'RESULTS_AVAILABLE':
+                                from .workspace_collaboration import record_delivery
+                                record_delivery(self.s, db, settled)
                             continue
                         if state == 'WAITING':
                             continue

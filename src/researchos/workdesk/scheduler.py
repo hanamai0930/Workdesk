@@ -82,6 +82,7 @@ class CollaborationScheduler:
         self.s.management.tick()
         self.s.cooperation_conversation.tick()
         self.s.discussion_rooms.tick()
+        self.s.workspace_chats.replies.tick()
         self.s.fixed_preparation.tick()
         self.s.leader_preparation.tick()
         self.s.host_preparation.tick()

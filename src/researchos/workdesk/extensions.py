@@ -47,7 +47,9 @@ class Extensions:
                 versions.extend({'owner':r[owner],'revision':r['revision'],'updated':r['updated']} for r in self.c.all(db,kind))
             contexts=access.contexts(db)
             capabilities=self.s.capabilities.catalog(db);scenes=self.s.scenes.catalog(db)
-        return {'extensions':entries,'checked_tools':checked,'versions':versions,'contexts':contexts,'runs':runs,'capabilities':capabilities,'scenes':scenes,'no_dispatch':True,
+            from .workspace_collaboration import extension_entry
+            builtin=extension_entry(self.s, db)
+        return {'extensions':entries,'builtin_extensions':[builtin],'checked_tools':checked,'versions':versions,'contexts':contexts,'runs':runs,'capabilities':capabilities,'scenes':scenes,'no_dispatch':True,
                 'execution_path':'EXPLICIT_LOCAL_MCP_OPERATION',
                 'task_auto_mount':'EXPLICIT_SCENE_SELECTION','credentials':'NOT_READ_OR_FORWARDED',
                 'partner_releases':[{'release_id':key,**value} for key,value in native_catalog().items()],

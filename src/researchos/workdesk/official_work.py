@@ -47,7 +47,7 @@ def work_access(value, binding, spec):
     return value
 
 
-def send(service, db, payload, *, cooperative=None):
+def send(service, db, payload, *, cooperative=None, workspace_relocated=False):
     if not implementation_matches(service.locations, service.implementation):
         raise ValueError('后端程序已更新，请先重载空闲控制服务。')
     # Scheduled/goal operations call this boundary inside their own command.
@@ -94,11 +94,18 @@ def send(service, db, payload, *, cooperative=None):
         if remaining:raise ValueError('旧执行、远端或原生控制回执未知，或退出证据不足；先核对，不重发。')
         if (task['spec'].get('access') == 'computer_only') != (payload.get('access', task['spec'].get('access')) == 'computer_only'):
             raise ValueError('此对话已冻结窗口权限。请另开工作选择其他权限。')
+        if workspace_relocated and (not prior or prior['state'] != 'COMPLETED'):
+            raise ValueError('迁移后的工作接续需要一条已完成的原回合。')
         if partner and prior:
             previous=task['spec']['partner_connection']
             if any(previous.get(k)!=binding.get(k) for k in ('id','revision','provider','account_id','secret_version','auth_generation','release_id','route','api_provider')):
                 raise ValueError('此对话只能在原工作端、账号和连接内切换型号。')
-            if not recovery and previous['model'] != binding['model']:
+            if workspace_relocated:
+                from .partner_connections import check_frozen
+                check_frozen(db, previous, service.locations)
+                if previous['model'] != binding['model']:
+                    raise ValueError('迁移后的首轮接续请沿用原任务型号。')
+            elif not recovery and previous['model'] != binding['model']:
                 reference=partner_task.completed_reference(task,prior)
                 handoff={'prior_attempt_id':prior['id'],'prior_run_id':reference['resume_run_id'],
                          'prior_session_id':reference['resume_session'],'connection_id':binding['id'],
@@ -107,7 +114,7 @@ def send(service, db, payload, *, cooperative=None):
                 from .partner_connections import check_frozen
                 check_frozen(db, previous,service.locations)
                 partner_resume=partner_task.resume_reference(task,prior,access=payload.get('access'))
-        if prior and not partner and not service.independent.describe(task['spec']['provider'])['native_resume']:
+        if prior and not partner and not workspace_relocated and not service.independent.describe(task['spec']['provider'])['native_resume']:
             raise ValueError('此工作端的原生会话恢复尚未接通，请新建独立Work；不会悄悄丢弃历史。')
         spec=task['spec'];before=digest(spec)
         if 'plan_only' in payload:
@@ -148,6 +155,8 @@ def send(service, db, payload, *, cooperative=None):
         project=db.execute('SELECT * FROM projects WHERE id=?',(project_id,)).fetchone()
         if not project:raise ValueError('请选择有效工作区。')
         service.work_records.guard_project(db,project_id)
+        if not (cooperative or {}).get('room_id'):
+            service.workspace_chats.locations.require_work(db,project_id)
         provider=payload.get('provider','codex')
         if partner and (binding.get('partner_id',binding.get('provider'))!=provider or binding.get('provider')!=provider):
             raise ValueError('伙伴与所选准确连接不一致，未启动。')
@@ -213,10 +222,12 @@ def send(service, db, payload, *, cooperative=None):
     project=db.execute('SELECT * FROM projects WHERE id=?',(task['project_id'],)).fetchone()
     root=Path(project['root'])
     if not root.is_dir():raise ValueError('工作区目录不存在。')
-    if prior and (partner or task['spec'].get('qwen_runtime')=='daemon') and root.resolve()!=Path(prior['workspace']).resolve():
+    if prior and not workspace_relocated and (partner or task['spec'].get('qwen_runtime')=='daemon') and root.resolve()!=Path(prior['workspace']).resolve():
         raise ValueError('原会话的项目目录已变化；请在原目录继续或新建工作。')
     spec = task['spec']
     baseline = {'runtime_mode':'official'}
+    if workspace_relocated:
+        baseline['workspace_relocation'] = {'project_id': task['project_id'], 'prior_attempt_id': prior['id']}
     if partner_resume:
         baseline['partner_resume'] = partner_resume
     if handoff:
@@ -236,13 +247,17 @@ def send(service, db, payload, *, cooperative=None):
             baseline['computer_mcp'] = _gemini_mcp_workspace_trusted(home, root)
     elif payload.get('computer_window') is not None:
         raise ValueError('当前工作方式不能绑定窗口。')
-    if not (spec.get('cooperative') or {}).get('room_id'):
+    cooperation = spec.get('cooperative') or {}
+    collaboration = cooperation.get('workspace_collaboration') or {}
+    if not cooperation.get('room_id') and not (collaboration.get('scope') == 'references'
+            or collaboration.get('strategy') == 'host_experts'):
         from .memory_runtime import context as memory_context
         baseline['memory_context'] = memory_context(db, spec, note)
     identity,owner=uid(),uid();now=time.time()
     fork=task['spec'].get('native_fork') if not prior else None
-    session=prior['session_id'] if prior and not (handoff or recovery) else fork['session_id'] if fork else uid()
-    resume_mode='model_recovery' if recovery else 'handoff' if handoff else 'native' if prior else 'native_fork' if fork else None
+    session=prior['session_id'] if prior and not (handoff or recovery or workspace_relocated) else fork['session_id'] if fork else uid()
+    resume_mode=('workspace_relocation' if workspace_relocated else 'model_recovery' if recovery
+                 else 'handoff' if handoff else 'native' if prior else 'native_fork' if fork else None)
     from .project_usage import check_native_budget
     check_native_budget(db, task)
     db.execute('INSERT INTO attempts VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
@@ -306,6 +321,8 @@ def run(service, identity, stop, resume_mode, note):
             # attempt after the reserving transaction has committed.
             result=partner_task.run(service,task,attempt,stop,resume,note)
         else:
+            if resume_mode=='workspace_relocation':
+                task={**task, 'spec':{**task['spec'], 'goal':note}}
             result=_legacy_run(service,task,attempt,tools,stop,resume,note)
     except Exception as exc:
         result={'state':'SEND_UNKNOWN' if entered else 'FAILED_NO_SEND','answer':'','errors':[{'class':type(exc).__name__,'message':str(exc)[:1200]}],
