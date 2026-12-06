@@ -43,19 +43,27 @@ internal sealed partial class WorkdeskHost {
         await ClickExternalFixture(login,true);
         await WaitProbe(()=>externalProbeOpens.Count==2);
         if(externalProbeOpens[1].AbsoluteUri!=login)throw new Exception("Settings login URL changed before browser handoff");
+        await ShellProbe("location.hash='#settings/partners/deepseek/account'");
+        await ClickExternalFixture(login,true);
+        await WaitProbe(()=>externalProbeOpens.Count==3);
+        if(externalProbeOpens[2].AbsoluteUri!=login)throw new Exception("Dedicated partner login URL changed before browser handoff");
         await ShellProbe("location.hash='#settings'");
         await ClickExternalFixture(login,true);
         await Task.Delay(300);
-        if(externalProbeOpens.Count!=2)throw new Exception("Local login can open outside the account UI");
+        if(externalProbeOpens.Count!=3)throw new Exception("Local login can open outside the account UI");
         await ShellProbe("document.querySelector('#probe-external-link')?.remove()");
-        await ShellProbe("location.hash='#connect'");
+        await ShellProbe("location.hash='#settings/partners/deepseek/api'");
         await ShellProbe("window.workLoginProbe=[];chrome.webview.addEventListener('message',e=>{if(e.data?.channel==='workdesk.work.login')window.workLoginProbe.push(e.data);});"+
             "const fixtureLogin=document.createElement('a');fixtureLogin.id='probe-external-link';fixtureLogin.className='wd-partners-login-link';fixtureLogin.dataset.workLoginProvider='deepseek';fixtureLogin.dataset.workLoginManaged='true';"+
             "fixtureLogin.href="+json.Serialize(login)+";fixtureLogin.textContent='Local login fixture';document.body.append(fixtureLogin);");
+        await ShellProbe("chrome.webview.postMessage({channel:'workdesk.work.login',action:'open',requestId:'fixture_api',provider:'deepseek',url:fixtureLogin.href});");
+        if(externalProbeOpens.Count!=3 || await shell.CoreWebView2.ExecuteScriptAsync("workLoginProbe.some(e=>e.requestId==='fixture_api'&&e.state==='FAILED')")!="true")
+            throw new Exception("A Work login cannot open from the API tab");
+        await ShellProbe("location.hash='#settings/partners/deepseek'");
         await ShellProbe("chrome.webview.postMessage({channel:'workdesk.work.login',action:'open',requestId:'fixture_wrong',provider:'codex',url:fixtureLogin.href});"+
             "chrome.webview.postMessage({channel:'workdesk.work.login',action:'open',requestId:'fixture_right',provider:'deepseek',url:fixtureLogin.href});");
-        await WaitProbe(()=>externalProbeOpens.Count==3);
-        if(externalProbeOpens[2].AbsoluteUri!=login || await shell.CoreWebView2.ExecuteScriptAsync(
+        await WaitProbe(()=>externalProbeOpens.Count==4);
+        if(externalProbeOpens[3].AbsoluteUri!=login || await shell.CoreWebView2.ExecuteScriptAsync(
             "workLoginProbe.some(e=>e.requestId==='fixture_wrong'&&e.state==='FAILED') && workLoginProbe.some(e=>e.requestId==='fixture_right'&&e.state==='OPENED')")!="true")
             throw new Exception("Work login did not acknowledge the exact browser handoff or reject a mismatched partner");
         checks.Add("user-clicked exact official Work login opens from connector and settings; unrelated local paths and links stay blocked");

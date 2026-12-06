@@ -299,7 +299,7 @@ internal sealed partial class WorkdeskHost : Form {
                     if (Equals(m["channel"],"workdesk.partner.bundle")) {
                         object request;
                         if(source.AbsolutePath==shellUrl.AbsolutePath &&
-                           Regex.IsMatch(source.Fragment,@"\A#settings/accounts(?:/[^/?#]+)?\z",RegexOptions.CultureInvariant) &&
+                           Regex.IsMatch(source.Fragment,@"\A#settings/(?:accounts(?:/[^/?#]+)?|partners/[^/?#]+(?:/account|/api)?)\z",RegexOptions.CultureInvariant) &&
                            m.Count==2 && m.TryGetValue("requestId",out request) && request is string &&
                            Regex.IsMatch((string)request,@"\A[A-Za-z0-9_-]{1,80}\z") && !pickingPartnerBundle) {
                             pickingPartnerBundle=true;
@@ -348,7 +348,7 @@ internal sealed partial class WorkdeskHost : Form {
                 "if(window===top && location.origin==="+json.Serialize(shellUrl.GetLeftPart(UriPartial.Authority))+" && location.pathname==="+json.Serialize(shellUrl.AbsolutePath)+")"+
                 "document.addEventListener('click',e=>{const a=e.target.closest?.('a.wd-partners-login-link');"+
                 "if(!e.isTrusted||e.button!==0||!a||a.dataset.workLoginManaged==='true'||a.protocol!=='http:'||!['127.0.0.1','localhost','[::1]'].includes(a.hostname)||"+
-                "!(/^(?:#connect|#settings\\/accounts(?:\\/[^/?#]+)?)$/.test(location.hash)))return;"+
+                "!new RegExp("+json.Serialize("^(?:"+WorkLoginRoute+")$")+").test(location.hash))return;"+
                 "e.preventDefault();chrome.webview.postMessage({channel:'workdesk.work.login',url:a.href});},true);");
             shell.Source=shellUrl;WriteReport();
         } catch(Exception exc) {
@@ -477,8 +477,9 @@ internal sealed partial class WorkdeskHost : Form {
         return uri.Scheme=="http" && uri.IsLoopback && uri.Port!=shellUrl.Port &&
             Regex.IsMatch(uri.OriginalString,@"\Ahttp://(?:127\.0\.0\.1|localhost|\[::1\]):[1-9][0-9]{0,4}/\?token=[A-Za-z0-9_-]{20,128}\z",RegexOptions.CultureInvariant);
     }
+    const string WorkLoginRoute=@"#connect|#settings/accounts(?:/[^/?#]+)?|#settings/partners/[^/?#]+(?:/account)?";
     static bool IsWorkLoginPage(Uri source) {
-        return Regex.IsMatch(source.Fragment,@"\A(?:#connect|#settings/accounts(?:/[^/?#]+)?)\z",RegexOptions.CultureInvariant);
+        return Regex.IsMatch(source.Fragment,@"\A(?:"+WorkLoginRoute+@")\z",RegexOptions.CultureInvariant);
     }
     async Task OpenWorkLogin(Uri source,Dictionary<string,object> message) {
         object rawId,rawProvider,rawUrl;
@@ -493,7 +494,7 @@ internal sealed partial class WorkdeskHost : Form {
                (target.Scheme=="https" && target.IsDefaultPort || (string)rawProvider=="deepseek" && IsLocalWorkLogin(target))) {
                 // A request can only launch the exact link currently displayed
                 // for this partner in the shell, not an arbitrary browser URL.
-                string test="(/^(?:#connect|#settings\\/accounts(?:\\/[^/?#]+)?)$/.test(location.hash) && "+
+                string test="(location.hash==="+json.Serialize(source.Fragment)+" && "+
                     "Array.from(document.querySelectorAll('a.wd-partners-login-link')).some(a=>a.getClientRects().length>0 && a.dataset.workLoginProvider==="+
                     json.Serialize(rawProvider)+" && a.href==="+json.Serialize((string)rawUrl)+"))";
                 if(await shell.CoreWebView2.ExecuteScriptAsync(test)=="true") {
