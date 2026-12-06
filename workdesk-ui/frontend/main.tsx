@@ -86,7 +86,19 @@ for (const [eventName, title, Panel] of [
   });
 }
 registerMarkdownElement();
-renderInto(document.getElementById('root')!, <Shell/>);
+const legacySurface=document.getElementById('root')!;
+const workspaceStage=document.createElement('div');
+workspaceStage.id='workspace-stage';
+workspaceStage.dataset.uiModule='workspace-chat';
+if(!location.hash&&document.documentElement.dataset.workdeskChannel==='development'){
+  history.replaceState(history.state,'','#workspace');
+}
+const workspaceLaunch=/^#workspace(?:\/|$)/.test(location.hash);
+workspaceStage.hidden=!workspaceLaunch;
+legacySurface.inert=workspaceLaunch;
+legacySurface.style.display=workspaceLaunch?'none':'';
+legacySurface.after(workspaceStage);
+renderInto(legacySurface,<Shell/>);
 window.WorkdeskReact = {
   version: 'react19-assistant-ui-shadcn-v1',
   ownHost, renderTemplate, release,
@@ -123,7 +135,7 @@ window.WorkdeskReact = {
     </Suspense>);
   },
   workspaceChat(host:HTMLElement, props:ComponentProps<typeof WorkspaceChat>) {
-    renderInto(host,<Suspense fallback={<p className="loading" role="status">正在打开协作工作台…</p>}>
+    renderInto(host,<Suspense fallback={<div className="workspace-frame"><p role="status">正在打开协作工作台…</p></div>}>
       <WorkspaceChat {...props}/>
     </Suspense>);
   },

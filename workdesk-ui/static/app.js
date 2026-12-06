@@ -77,7 +77,7 @@ async function copyText(value){try{await navigator.clipboard.writeText(value);to
 async function action(name){if(name==='theme'){theme(state.theme==='light'?'dark':'light');if(state.route==='settings')$('#main').innerHTML=settings();}else if(name==='refresh'){const button=$('[data-action="refresh"]');if(button)button.disabled=true;try{await loadWorkspace();await route();toast('记录已刷新。');}catch(error){state.data=null;state.detail=null;state.history=null;$('#recent-nav').innerHTML='';$('#task-count').textContent='—';$('#main').innerHTML=errorPage(error.message);$('#load-status').textContent='读取失败 · 状态未知';}finally{if(button?.isConnected)button.disabled=false;}}else if(name==='search')openSearch();else if(name==='menu')$('#sidebar').classList.toggle('open');else if(name==='project')toast('当前工作区：Workdesk。项目目录保持不变。');else if(name==='focus-draft'){location.hash='#control/new';}else if(name==='save-draft'){const text=$('#draft-input')?.value.trim();if(!text){toast('请输入任务内容。');$('#draft-input')?.focus();return;}if(text.length>16000){toast('草稿过长，请缩短到 16000 字以内。');return;}if(state.drafts.length>=50){toast('草稿箱已达到 50 份，请先整理。');return;}const draft={id:crypto.randomUUID(),text,time:new Date().toLocaleString('zh-CN',{hour12:false})};const next=[draft,...state.drafts];if(setLocal('drafts',next)){state.drafts=next;$('#draft-input').value='';toast('已保存到当前浏览器的草稿箱，未发送给模型。');if(state.route==='drafts')$('#main').innerHTML=drafts();}}else if(name==='inspector'){if(state.detail){if(narrow.matches)state.drawer=!state.drawer;else{state.inspector=!state.inspector;setLocal('inspector',state.inspector);}syncInspector();}else toast('任务详情页可查看材料、身份与保存状态。');}else if(name==='copy-id'&&state.detail)copyText(state.detail.attempt_id);else if(name==='request-stop'&&state.detail?.can_request_stop){$('#confirm-dialog').showModal();}else if(name==='cancel-stop')$('#confirm-dialog').close();else if(name==='confirm-stop'){if(state.pendingStop||!state.detail?.can_request_stop)return;const item=state.detail;state.pendingStop=true;$('#confirm-dialog').close();try{const value=await api('stop',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:item.id,spec_hash:item.spec_hash,owner:item.owner})});toast(value.registered?'已登记停止请求；是否已停止仍待核对。':value.reason);await loadWorkspace();await route();}catch{toast('停止请求回执未知，请先刷新并核对原任务记录；不会自动重发。');}finally{state.pendingStop=false;}}}
 document.addEventListener('click',event=>{const el=event.target.closest('button,a');if(!el)return;if(el.matches('[data-action]'))action(el.dataset.action);if(el.matches('[data-filter]')){location.hash='#tasks/'+el.dataset.filter;}if(el.matches('[data-tab]')&&state.detail){state.tab=el.dataset.tab;document.querySelectorAll('[data-tab]').forEach(b=>{b.classList.toggle('active',b===el);b.setAttribute('aria-selected',String(b===el));});$('#detail-content').innerHTML=detailContent(state.detail);}if(el.matches('[data-theme]')){theme(el.dataset.theme);$('#main').innerHTML=settings();}if(el.matches('[data-search-result]'))$('#search-dialog').close();if(el.matches('[data-copy-draft]')){const draft=state.drafts.find(d=>d.id===el.dataset.copyDraft);if(draft)copyText(draft.text);}if(el.matches('[data-delete-draft]')){const next=state.drafts.filter(d=>d.id!==el.dataset.deleteDraft);if(setLocal('drafts',next)){state.drafts=next;$('#main').innerHTML=drafts();toast('草稿已删除。');}}});
 $('#search-input').addEventListener('input',event=>search(event.target.value));
-document.addEventListener('keydown',event=>{if(document.body.hasAttribute('data-connection-required'))return;if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='k'){event.preventDefault();openSearch();}if(event.key==='Escape')$('#sidebar').classList.remove('open');});
+document.addEventListener('keydown',event=>{if(document.getElementById('root')?.inert||document.body.hasAttribute('data-connection-required'))return;if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='k'){event.preventDefault();openSearch();}if(event.key==='Escape')$('#sidebar').classList.remove('open');});
 window.addEventListener('hashchange',()=>route());
 icons();theme(state.theme);
 window.WorkdeskLegacy={start:route,startPreferences:()=>window.WorkdeskSettingsPreferences?.start(),markdown};
@@ -91,6 +91,14 @@ let routeRequest=0, connectionReturn='', chatEntry=null;
 const isConnect=target=>/^connect(?:\/|$)/.test(target);
 const chatAccount=status=>Object.keys(status?.chat_accounts||{}).find(id=>status.chat_accounts[id]);
 const chatApi=status=>Object.values(status?.chat_api_connections??status?.api_connections??{}).some(Boolean);
+function showWorkspaceSurface(active){
+  const legacy=document.getElementById('root'),stage=document.getElementById('workspace-stage');
+  if(!legacy||!stage||stage.hidden===!active)return;
+  stage.hidden=!active;
+  legacy.inert=active;
+  legacy.style.display=active?'none':'';
+  if(!active)window.WorkdeskReact.release(stage);
+}
 async function route(){
   const request=++routeRequest;
   const originalRequest=location.hash.slice(1)||(document.documentElement.dataset.workdeskChannel==='development'?'workspace':'chat');
@@ -128,10 +136,11 @@ async function route(){
   }
   const parts=current.split('/');
   try{await window.WorkdeskLegacyModules?.(parts[0]);}catch(error){
-    if(request===routeRequest){window.WorkdeskModules.activate(parts[0]);$('#main').innerHTML=errorPage(error.message);}
+    if(request===routeRequest){showWorkspaceSurface(false);window.WorkdeskModules.activate(parts[0]);$('#main').innerHTML=errorPage(error.message);}
     return;
   }
   if(request!==routeRequest)return;
+  showWorkspaceSurface(parts[0]==='workspace');
   document.body.dataset.activePage=parts[0];
   window.WorkdeskSupport?.renderManagementNavigation(location.hash);
   window.WorkdeskSettingsPreferences?.remember(current);
@@ -164,14 +173,13 @@ async function route(){
     const channel=decode(parts[2]);
     const selection=parts[4]==='message'&&parts.length===9&&parts.slice(6).every(value=>/^\d+$/.test(value))?
       {revision:Number(parts[6]),start:Number(parts[7]),end:Number(parts[8])}:undefined;
-    window.WorkdeskReact.workspaceChat(window.WorkdeskModules.currentHost(),{view:{
+    window.WorkdeskReact.workspaceChat(document.getElementById('workspace-stage'),{view:{
       chatId:decode(parts[1]),channel:window.WorkdeskReact.partnerIds.includes(channel)?channel:'group',
       side:parts[3]==='work'?'work':'chat',
       taskId:parts[4]==='task'?decode(parts[5]):undefined,
       messageId:parts[4]==='message'?decode(parts[5]):undefined,
       selection,
     }});
-    window.WorkdeskWorkbench?.renderSidebar();
     return;
   }
   if(parts[0]==='resources'){

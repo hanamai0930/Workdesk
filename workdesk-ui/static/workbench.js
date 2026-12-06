@@ -107,19 +107,13 @@
   }
   function shell(){
     const inDiscussion=/^#discussion(?:\/|$)/.test(location.hash);
-    const workspace=!location.hash&&state.route==='workspace'||/^#workspace(?:\/|$)/.test(location.hash);
-    const workspaceParts=location.hash.slice(1).split('/');
-    const workspaceBase=workspaceParts[1]?'#workspace/'+workspaceParts[1]+'/'+(workspaceParts[2]||'group'):'#workspace';
     document.body.dataset.discussion=inDiscussion?'true':'false';
-    $('#workspace-chats-nav').hidden=!workspace;
-    $('#wb-sidebar').hidden=workspace;
-    $('#wb-new-label').textContent=workspace?'新建聊天':/^#maintenance(?:\/|$)/.test(location.hash)?(location.hash.startsWith('#maintenance/upgrades')?'提出升级需求':'报告问题'):inDiscussion?'新讨论':v.mode==='chat'?'新聊天':'新工作';
+    $('#wb-new-label').textContent=/^#maintenance(?:\/|$)/.test(location.hash)?(location.hash.startsWith('#maintenance/upgrades')?'提出升级需求':'报告问题'):inDiscussion?'新讨论':v.mode==='chat'?'新聊天':'新工作';
     const showing=['work','chat','home'].includes(location.hash.slice(1).split('/')[0]);
     const conversationPage=showing||/^#work-items\/view-(?:chat|work)\//.test(location.hash);
     for(const mode of ['chat','work']){
       const tab=$('#wb-'+mode+'-tab');
-      tab.href=workspace?(workspaceParts[1]?workspaceBase+'/'+mode:workspaceBase):'#'+mode;
-      if(workspace?(workspaceParts[3]||'chat')===mode:conversationPage&&v.mode===mode)tab.setAttribute('aria-current','page');else tab.removeAttribute('aria-current');
+      if(conversationPage&&v.mode===mode)tab.setAttribute('aria-current','page');else tab.removeAttribute('aria-current');
     }
     const localHeader=showing&&window.WorkdeskReact&&
       (v.mode==='chat'||(v.mode==='work'&&v.type==='independent'&&!!v.detail));
@@ -129,7 +123,7 @@
     const itemLinks=showing&&v.mode==='work'?(v.detail?.work_items||[]).map(i=>`<a class="wk-button" href="#work-items/item/${encodeURIComponent(i.id)}/from-work/${encodeURIComponent(v.detail.task.id)}" title="${h(i.title)}">工作任务</a>`).join(''):'';
     const resourceName=showing&&v.mode==='work'?(v.detail?.task.spec.execution_resource?.member?.name||(!v.detail?v.formDraft?.resourceName:'')):'';
     const resourceLabel=resourceName?(v.detail?`<a class="wk-button" href="#control/profiles">成员：${h(resourceName)}</a>`:b('成员：'+h(resourceName)+' ×','clear-resource','title="清除成员选择，使用当前模型配置"')):'';
-    $('#wb-header-actions').innerHTML=workspace?ib('新建聊天','new','plus'):document.body.dataset.activePage==='settings'?ib('退出设置','exit-settings','close'):
+    $('#wb-header-actions').innerHTML=document.body.dataset.activePage==='settings'?ib('退出设置','exit-settings','close'):
       (localHeader||/^#maintenance(?:\/|$)/.test(location.hash))?'':resourceLabel+(active?`${itemLinks}<button class="wk-icon" data-wb-menu="conversation" aria-label="对话操作">${icon('more')}</button>${v.mode==='work'?ib('工作详情','details','panel'):''}`:ib('新建对话','new','plus'));
     document.body.dataset.sidebar=(matchMedia('(max-width:640px)').matches?v.mobileSidebar:v.sidebar)?'open':'closed';
     document.querySelectorAll('[data-wb="sidebar"]').forEach(button=>button.setAttribute('aria-expanded',String(document.body.dataset.sidebar==='open')));
@@ -159,8 +153,7 @@
   }
   const insideProjectChat=()=>v.chats.some(c=>c.id===v.activeChat&&c.list_project);
   function renderSidebar(){
-    if(!$('#wb-sidebar'))return;
-    if(!location.hash&&state.route==='workspace'||/^#workspace(?:\/|$)/.test(location.hash)){shell();return;}
+    if(!$('#wb-sidebar')||/^#workspace(?:\/|$)/.test(location.hash))return;
     if(/^#maintenance(?:\/|$)/.test(location.hash)){
       shell();window.WorkdeskReact?.release($('#wb-sidebar'));
       $('#sidebar').setAttribute('aria-label','维护导航');
@@ -1035,10 +1028,6 @@
       else location.hash='#discussion';
       return;
     }
-    if(action==='new'&&(!location.hash&&state.route==='workspace'||/^#workspace(?:\/|$)/.test(location.hash))){
-      document.body.dataset.workspaceCreateRequested='true';
-      window.dispatchEvent(new Event('workdesk-new-workspace-chat'));return;
-    }
     if(action==='composer-upload'||action==='composer-sources'||action==='composer-window'){
       const trigger=v.anchor;closeMenu();trigger?.focus();
       $({'composer-upload':'#wb-inline-files','composer-sources':'#main [data-wb-source-trigger]','composer-window':'#main [data-wb-window-trigger]'}[action])?.click();return;
@@ -1185,7 +1174,7 @@
       }else if(f.id==='wb-rename-form'){await saveRecord({title:new FormData(f).get('title')});$('#wb-dialog').close();shell();}
     }catch(exc){error(exc);}finally{v.busy=false;document.body.setAttribute('aria-busy','false');if(submit?.isConnected)submit.disabled=!!v.pending;const confirm=$('#wb-dialog form [type=submit]');if(confirm)confirm.disabled=!!v.pending;const send=$('#main .wk-send');if(send)send.disabled=!!v.pending||!!v.chats.find(c=>c.id===v.activeChat)?.pending;syncComposer();}
   });
-  document.addEventListener('keydown',e=>{if(document.body.hasAttribute('data-connection-required'))return;
+  document.addEventListener('keydown',e=>{if(document.getElementById('root')?.inert||document.body.hasAttribute('data-connection-required'))return;
     if(e.key==='Escape'){
       if(v.menu){e.preventDefault();const anchor=v.anchor;closeMenu();anchor?.focus();return;}
       if(v.mobileSidebar&&matchMedia('(max-width:640px)').matches&&!document.querySelector('dialog[open],:popover-open')){e.preventDefault();act('sidebar');return;}
@@ -1194,7 +1183,7 @@
     if(e.key==='Enter'&&!e.shiftKey&&!e.isComposing&&e.target.matches('#wb-chat-input,#wb-work-input')){e.preventDefault();e.target.closest('form').requestSubmit();}
   },true);
   window.addEventListener('hashchange',()=>{closeMenu();if($('#wb-dialog').open)$('#wb-dialog').close();if(v.mobileSidebar){v.mobileSidebar=false;shell();}});
-  window.addEventListener('resize',()=>{closeMenu();shell();});
+  window.addEventListener('resize',()=>{if(!document.getElementById('root')?.inert){closeMenu();shell();}});
   window.WorkdeskWorkbench={render:async(parts=[],connections,chatEntry)=>{await render(parts,connections,chatEntry);if(location.hash==='#work'){const draft=getLocal('fork-draft','');if(draft){v.input=draft;setLocal('fork-draft','');draw();}}},leave,renderSidebar,setWorkMode:()=>{v.mode='work';shell();},load,
     updateDiscussionRooms:rooms=>{
       if(!v.co||!Array.isArray(rooms))return;

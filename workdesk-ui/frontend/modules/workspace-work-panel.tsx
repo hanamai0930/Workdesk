@@ -1,14 +1,18 @@
 import {useEffect, useRef, useState} from 'react';
-import {ArrowLeft, FileText, X} from 'lucide-react';
+import {ArrowLeft, ClipboardList, Download, FileText, GitPullRequest, PanelRight, Quote, X} from 'lucide-react';
 import {Button} from '../components/ui/button';
 import {SafeMarkdown} from '../components/safe-markdown';
 import {coreClient} from '../core/client';
 import {partnerName} from '../lib/partner-labels';
 import {TurnActivity} from './turn-activity';
+import {WorkspaceAvatar} from './workspace-avatar';
 import {isMarkdownPath, messageAuthor, quoteHref, quoteKey, roomName, stamp, workspaceHref, workState, type CapturedQuote, type VersionRead, type View, type Work, type WorkDetail} from './workspace-chat-data';
 
 type FileEntry = {name:string; file:string; directory:boolean};
 type FileInspection = {file:string; sha256:string; kind:string; content:string};
+type Review = {id:string; revision:string; snapshot_hash:string; decision?:{value:'accept'|'return'}};
+type ReviewChoice = 'accept'|'return';
+const clock = new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false});
 export function MarkdownTarget({projectId,file,fixed,onFile,onVersion}:{
   projectId:string; file:string; fixed:boolean; onFile:(file:string)=>void; onVersion:(sha256:string)=>void;
 }) {
@@ -92,11 +96,11 @@ function VersionPreview({id,attempt,initial}:{id:string;attempt:string;initial:'
   if(error)return <p role="alert">{error} <Button size="xs" variant="outline" onClick={()=>setRetry(n=>n+1)}>重新读取版本</Button></p>;
   if(!version)return <p role="status">正在读取文件版本…</p>;
   const selected=active==='before'?version.before:active==='after'?version.after:undefined;
-  return <section className="wd-chat-version" aria-label="文件版本">
-    <div className="wd-chat-actions">
+  return <section className="detailbox wd-chat-version" aria-label="文件版本">
+    <div className="tabs">
       {([['before','改前版本'],['after','交付版本'],['diff','修改差异']] as const).filter(([key])=>key==='before'||version.after).map(([key,label])=>
-        <Button key={key} size="xs" variant={active===key?'secondary':'ghost'} aria-pressed={active===key} onClick={()=>setActive(key)}>{label}</Button>)}
-      {selected&&<Button size="xs" variant="outline" onClick={()=>downloadVersion(selected.file,selected.content)}>下载此版本</Button>}
+        <button key={key} type="button" className={'chip'+(active===key?' on':'')} aria-pressed={active===key} onClick={()=>setActive(key)}>{label}</button>)}
+      {selected&&<button type="button" className="chip" onClick={()=>downloadVersion(selected.file,selected.content)}><Download aria-hidden="true"/>下载此版本</button>}
     </div>
     {selected&&<p className="wd-chat-hash">SHA-256 <code>{selected.sha256}</code></p>}
     <pre>{selected?.content??version.diff??''}</pre>
@@ -105,11 +109,17 @@ function VersionPreview({id,attempt,initial}:{id:string;attempt:string;initial:'
 
 export function QuoteList({quotes,view,onRemove}:{quotes:CapturedQuote[];view:View;onRemove?:(quote:CapturedQuote)=>void}) {
   if(!quotes.length)return null;
+  if(onRemove)return <div className="wd-chat-quotes">
+    {quotes.map(quote=><div className="quotechip" key={quoteKey(quote)}>
+      <Quote size={14} aria-hidden="true"/><span className="cut" title={quote.text}>{quote.text}</span>
+      <a href={quoteHref(view,quote)}>原文</a>
+      <button type="button" className="ico" aria-label="移除引用" onClick={()=>onRemove(quote)}><X/></button>
+    </div>)}
+  </div>;
   return <div className="wd-chat-quotes">
     {quotes.map(quote=><blockquote key={quoteKey(quote)}>
       <div>
         <a href={quoteHref(view,quote)}>{quote.author||(quote.member?partnerName(quote.member.provider):quote.role==='user'?'你':'原文')} · r{quote.revision}</a>
-        {onRemove&&<Button type="button" size="icon-xs" variant="ghost" aria-label="移除引用" onClick={()=>onRemove(quote)}><X/></Button>}
       </div>
       <p>{quote.text}</p>
     </blockquote>)}
@@ -117,14 +127,77 @@ export function QuoteList({quotes,view,onRemove}:{quotes:CapturedQuote[];view:Vi
 }
 
 export function WorkCard({work,chatId}: {work:Work;chatId:string}) {
-  return <article className="wd-chat-message wd-chat-work-card">
-    <header><strong>{partnerName(work.partner_id)}</strong><time>{stamp.format(work.created*1000)}</time></header>
-    <p>{work.title}</p>
-    <div className="wd-chat-actions"><span><FileText size={14}/>{work.file}</span><span role="status">{workState(work.state)}</span>
-      {work.delivery&&work.state!=='DELIVERED'&&<small>已有交付版本</small>}
-      <a href={workspaceHref(chatId,work.origin.channel,'work',{kind:'task',id:work.id})}>任务详情</a>
+  return <article className="msg wd-chat-work-card">
+    <WorkspaceAvatar provider={work.partner_id}/>
+    <div className="body">
+      <div className="meta"><b>{partnerName(work.partner_id)}</b><time>{clock.format(work.created*1000)}</time></div>
+      <div className="deliver">
+        <div className="row"><strong>{work.title}</strong><span className="worktag" role="status">{workState(work.state)}</span></div>
+        <small>委托 {clock.format(work.created*1000)}{work.delivery&&<>　交付 {clock.format(work.delivery.at*1000)}</>}</small>
+        <div className="row">
+          <span className="chip filechip"><FileText aria-hidden="true"/>{work.file}</span>
+          <a className="chip" href={workspaceHref(chatId,work.origin.channel,'work',{kind:'task',id:work.id})}><ClipboardList aria-hidden="true"/>任务详情</a>
+        </div>
+      </div>
     </div>
   </article>;
+}
+
+function DeliveryReview({taskId,delivery}:{taskId:string;delivery:NonNullable<Work['delivery']>}) {
+  const owner='workspace-result:'+delivery.result_id;
+  const [result,setResult]=useState<Review>();
+  const [review,setReview]=useState<ReviewChoice>();
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState('');
+  const [retry,setRetry]=useState(0);
+  const [pending,setPending]=useState(()=>coreClient.uncertainCommands(owner).filter(item=>item.owner===owner));
+  const inFlight=useRef(false);
+  useEffect(()=>{
+    const ctl=new AbortController();
+    async function read() {
+      if(!coreClient.identity())await coreClient.loadIdentity(ctl.signal);
+      if(!ctl.signal.aborted)setPending(coreClient.uncertainCommands(owner).filter(item=>item.owner===owner));
+      const value=await coreClient.request<{results:Review[]}>('v1/result-catalog?'+new URLSearchParams({task:taskId}),{signal:ctl.signal});
+      const match=value.results.find(row=>row.id===delivery.result_id&&row.snapshot_hash===delivery.snapshot_hash);
+      if(!match)throw Error('交付版本待核对。');
+      if(!ctl.signal.aborted){setResult(match);setError('');}
+    }
+    void read().catch(cause=>{if(!ctl.signal.aborted)setError(cause instanceof Error?cause.message:'读取验收记录失败。');});
+    return ()=>ctl.abort();
+  },[taskId,delivery.result_id,delivery.snapshot_hash,owner,retry]);
+
+  async function run(action:()=>Promise<void>) {
+    if(inFlight.current)return;
+    inFlight.current=true;setBusy(true);setError('');
+    try{await action();}
+    catch(cause){setError(cause instanceof Error?cause.message:'验收状态待核对。');}
+    finally{inFlight.current=false;setBusy(false);setPending(coreClient.uncertainCommands(owner).filter(item=>item.owner===owner));}
+  }
+
+  return <section className="detailbox" aria-label="交付验收">
+    <h4>交付验收</h4>
+    <p role="status">{result?.decision?.value==='accept'?'已验收':result?.decision?.value==='return'?'已退回':result?'待验收':'正在核对交付版本…'}</p>
+    {error&&<p role="alert">{error} <button type="button" className="chip" onClick={()=>{setResult(undefined);setRetry(n=>n+1);}}>重新读取验收记录</button></p>}
+    {pending.map(item=><button key={item.id} type="button" className="chip" disabled={busy} onClick={()=>void run(async()=>{
+      const receipt=await coreClient.receipt(item.id);
+      if(receipt.state!=='RECORDED')throw Error('原操作仍待核对。');
+      setReview(undefined);setRetry(n=>n+1);
+    })}>核对原操作</button>)}
+    {result&&!pending.length&&(review?<>
+      <p>{review==='accept'?'确认验收此交付版本？':'确认退回此交付版本？'}</p>
+      <div className="row">
+        <button type="button" className="chip on" disabled={busy} onClick={()=>void run(async()=>{
+          const {id,revision,snapshot_hash}=result;
+          const response=await coreClient.command<{result:Review}>('result.decide',{id,revision,snapshot_hash,decision:review,confirm:true},undefined,owner);
+          setResult(response.receipt.result);setReview(undefined);
+        })}>{review==='accept'?'确认验收此版本':'确认退回此版本'}</button>
+        <button type="button" className="chip" disabled={busy} onClick={()=>setReview(undefined)}>取消</button>
+      </div>
+    </>:<div className="row">
+      {result.decision?.value!=='accept'&&<button type="button" className="chip" disabled={busy} onClick={()=>setReview('accept')}>验收此版</button>}
+      {result.decision?.value!=='return'&&<button type="button" className="chip" disabled={busy} onClick={()=>setReview('return')}>退回此版</button>}
+    </div>)}
+  </section>;
 }
 
 export function WorkInspector({id,view,onClose,onFollowup,onRefresh,refreshKey}:{
@@ -140,47 +213,63 @@ export function WorkInspector({id,view,onClose,onFollowup,onRefresh,refreshKey}:
       .catch(error=>{if(!ctl.signal.aborted)setError(error.message);});
     return ()=>ctl.abort();
   },[id,view.chatId,refreshKey]);
-  return <aside className="wd-chat-inspector" aria-label="任务详情">
-    <header><h2>任务详情</h2><Button variant="ghost" size="icon-sm" aria-label="关闭任务详情" onClick={onClose}><X/></Button></header>
-    {error&&<p role="alert">{error} <Button size="xs" variant="outline" onClick={onRefresh}>重新读取任务</Button></p>}
-    {!error&&!work&&<p role="status">正在读取任务详情…</p>}
-    {work&&<>
-      <h3>{work.title}</h3>
-      <p>{partnerName(work.partner_id)} · {workState(work.state)}</p>
-      <p>{work.file}</p>
-      {work.delivery&&<p>交付时间 <time>{stamp.format(work.delivery.at*1000)}</time></p>}
-      <div className="wd-chat-actions">
-        <a href={workspaceHref(work.origin.chat_id,work.origin.channel,'chat')}>回到{roomName(work.origin.channel)} Chat</a>
-        <a href={'#work/task/'+encodeURIComponent(work.task_id)}>原生运行和验收记录</a>
-        {!work.delivery&&<Button variant="outline" size="xs" onClick={()=>onFollowup(work)}>补充修改</Button>}
-      </div>
-      {work.instructions.map((instruction,index)=><section key={instruction.id} className="wd-chat-round">
-        <h4>{index===0?'原委托':'后续指令'} · {roomName(instruction.origin.channel)} {instruction.origin.side==='chat'?'Chat':'Work'}</h4>
-        <time>{stamp.format(instruction.at*1000)}</time>
-        <p className="wd-chat-message-text">{instruction.text}</p>
-        <QuoteList quotes={instruction.references||[]} view={{...view,chatId:instruction.origin.chat_id,channel:instruction.origin.channel}}/>
-        {instruction.attempt_id&&<Button size="xs" variant="outline" onClick={()=>setVersion({attempt:instruction.attempt_id,tab:'before'})}>查看本轮原稿</Button>}
-        {instruction.baseline?.sha256&&<p className="wd-chat-hash">改前 SHA-256 <code>{instruction.baseline.sha256}</code></p>}
-      </section>)}
-      {!!work.source_messages?.length&&<details>
-        <summary>查看来源消息</summary>
-        {work.source_messages.map(message=><article key={message.id}>
-          {message.href?.startsWith('#workspace/')?<a href={message.href}>{messageAuthor(message)} · 查看原文</a>:<strong>{messageAuthor(message)}</strong>}
-          <p className="wd-chat-message-text">{message.text}</p>
-        </article>)}
-      </details>}
-      {work.rounds.map((round,index)=><section className="wd-chat-round" key={round.attempt_id}>
-        <h4>第 {index+1} 轮 · {round.delivery?'已交付':workState(round.state)}</h4>
-        {round.answer&&<SafeMarkdown text={round.answer}/>}
-        {round.problem&&<p role="status">{round.problem}</p>}
-        {round.run_id&&<TurnActivity key={round.run_id} runId={round.run_id} active={!work.delivery&&round.state.toLowerCase()==='running'} deferred/>}
-        {round.version&&<div className="wd-chat-actions">
-          <Button size="xs" variant="outline" onClick={()=>setVersion({attempt:round.attempt_id,tab:'after'})}>{round.delivery?'交付版本':'本轮文件版本'}</Button>
-          <Button size="xs" variant="outline" onClick={()=>setVersion({attempt:round.attempt_id,tab:'diff'})}>修改差异</Button>
-        </div>}
-      </section>)}
-      {version&&<VersionPreview key={version.attempt+':'+version.tab} id={work.id} attempt={version.attempt} initial={version.tab}/>}
-    </>}
+  return <aside className="sidepanel wd-chat-inspector" aria-label="任务详情">
+    <header className="panelhead"><PanelRight size={16} aria-hidden="true"/><span>{version?'文件版本':'任务详情'}</span>
+      <button type="button" className="ico" aria-label="关闭任务详情" title="关闭右侧栏" onClick={onClose}><X/></button>
+    </header>
+    <div className="panelbody">
+      {error&&<p role="alert">{error} <Button size="xs" variant="outline" onClick={onRefresh}>重新读取任务</Button></p>}
+      {!error&&!work&&<p role="status">正在读取任务详情…</p>}
+      {work&&(version?<>
+        <div className="tabline">
+          <button type="button" className="chip" onClick={()=>setVersion(undefined)}><ArrowLeft aria-hidden="true"/>返回任务详情</button>
+        </div>
+        <VersionPreview key={version.attempt+':'+version.tab} id={work.id} attempt={version.attempt} initial={version.tab}/>
+        {work.delivery?.attempt_id===version.attempt&&<DeliveryReview key={work.delivery.result_id} taskId={work.task_id} delivery={work.delivery}/>}
+      </>:<>
+        <section className="detailbox">
+          <h4>任务要求</h4>
+          <p><strong>{work.title}</strong></p>
+          <div className="tabline"><span className="chip filechip"><FileText aria-hidden="true"/>{work.file}</span></div>
+        </section>
+        <section className="detailbox">
+          <h4>分工与时间</h4>
+          <p>{partnerName(work.partner_id)} 执行</p>
+          <p><span className="worktag">{workState(work.state)}</span>　委托 <time>{stamp.format(work.created*1000)}</time>
+            {work.delivery&&<>　交付 <time>{stamp.format(work.delivery.at*1000)}</time></>}</p>
+          <div className="tabline">
+            <a className="chip" href={workspaceHref(work.origin.chat_id,work.origin.channel,'chat')}>回到{roomName(work.origin.channel)} Chat</a>
+            {!work.delivery&&<button type="button" className="chip" onClick={()=>onFollowup(work)}>补充修改</button>}
+          </div>
+        </section>
+        {work.instructions.map((instruction,index)=><section key={instruction.id} className="detailbox wd-chat-round">
+          <h4>{index===0?'原委托':'后续指令'} · {roomName(instruction.origin.channel)} {instruction.origin.side==='chat'?'Chat':'Work'}</h4>
+          <small><time>{stamp.format(instruction.at*1000)}</time></small>
+          <p className="wd-chat-message-text">{instruction.text}</p>
+          <QuoteList quotes={instruction.references||[]} view={{...view,chatId:instruction.origin.chat_id,channel:instruction.origin.channel}}/>
+          {instruction.attempt_id&&<button type="button" className="chip" onClick={()=>setVersion({attempt:instruction.attempt_id,tab:'before'})}>查看本轮原稿</button>}
+          {instruction.baseline?.sha256&&<p className="wd-chat-hash">改前 SHA-256 <code>{instruction.baseline.sha256}</code></p>}
+        </section>)}
+        {!!work.source_messages?.length&&<details className="detailbox">
+          <summary>查看来源消息</summary>
+          {work.source_messages.map(message=><article key={message.id}>
+            {message.href?.startsWith('#workspace/')?<a href={message.href}>{messageAuthor(message)} · 查看原文</a>:<strong>{messageAuthor(message)}</strong>}
+            <p className="wd-chat-message-text">{message.text}</p>
+          </article>)}
+        </details>}
+        {work.rounds.map((round,index)=><section className="detailbox wd-chat-round" key={round.attempt_id}>
+          <h4>第 {index+1} 轮 · {round.delivery?'已交付':workState(round.state)}</h4>
+          {round.answer&&<SafeMarkdown text={round.answer}/>}
+          {round.problem&&<p role="status">{round.problem}</p>}
+          {round.run_id&&<TurnActivity key={round.run_id} runId={round.run_id} active={!work.delivery&&round.state.toLowerCase()==='running'} deferred/>}
+          {round.version&&<div className="tabline">
+            <button type="button" className="chip" onClick={()=>setVersion({attempt:round.attempt_id,tab:'after'})}><FileText aria-hidden="true"/>{round.delivery?'交付版本':'本轮文件版本'}</button>
+            <button type="button" className="chip" onClick={()=>setVersion({attempt:round.attempt_id,tab:'diff'})}><GitPullRequest aria-hidden="true"/>修改差异</button>
+          </div>}
+        </section>)}
+        {work.delivery&&<DeliveryReview key={work.delivery.result_id} taskId={work.task_id} delivery={work.delivery}/>}
+      </>)}
+    </div>
   </aside>;
 }
 

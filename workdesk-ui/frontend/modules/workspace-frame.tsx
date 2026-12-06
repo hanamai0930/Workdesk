@@ -1,0 +1,172 @@
+import {useEffect, useRef, useState, type ComponentType, type ReactNode} from 'react';
+import {ArrowLeft, ArrowRight, Bell, ClipboardList, Ellipsis, FolderPlus, Gauge, HardDrive, House, LibraryBig, Menu, MessagesSquare, PanelLeft, Plug, Plus, Search, Settings, SquarePen, Wrench, X, CircleHelp, type LucideProps} from 'lucide-react';
+import {workspaceHref, type View, type WorkspaceChat} from './workspace-chat-data';
+
+type Mode = 'chat' | 'work' | 'split';
+type MenuName = 'view' | 'file' | 'edit' | 'layout' | 'help' | 'compact' | 'more' | 'account';
+type Icon = ComponentType<LucideProps>;
+type FrameProps = {
+  view: View;
+  navigation: ReactNode;
+  children: ReactNode;
+  folder?: string;
+  chats?: readonly WorkspaceChat[];
+  onNewChat: () => void;
+  onRegisterWorkspace?: () => void;
+  mode?: Mode;
+  onModeChange?: (mode: Mode) => void;
+};
+
+function IconButton({icon: Glyph,label,onClick,className='',pressed,expanded}: {
+  icon:Icon; label:string; onClick:()=>void; className?:string; pressed?:boolean; expanded?:boolean;
+}) {
+  return <button type="button" className={'ico '+className} title={label} aria-label={label}
+    aria-pressed={pressed} aria-expanded={expanded} onClick={onClick}><Glyph aria-hidden="true"/></button>;
+}
+
+function RailLink({icon:Glyph,label,href,active=false}: {icon:Icon;label:string;href:string;active?:boolean}) {
+  return <a className={'ico'+(active?' on':'')} aria-label={label} title={label} href={href}><Glyph aria-hidden="true"/></a>;
+}
+
+export function WorkspaceFrame({view,navigation,children,folder,chats=[],onNewChat,onRegisterWorkspace,mode,onModeChange}:FrameProps) {
+  const [navOpen,setNavOpen]=useState(true);
+  const [drawer,setDrawer]=useState(false);
+  const [menu,setMenu]=useState<MenuName|null>(null);
+  const [query,setQuery]=useState('');
+  const search=useRef<HTMLDialogElement>(null);
+  const paneMode=mode||view.side;
+  const groupHref=workspaceHref(view.chatId,'group',view.side);
+  const workHref=workspaceHref(view.chatId,view.channel,'work');
+
+  useEffect(()=>{
+    const handleKey=(event:KeyboardEvent)=>{
+      if(event.key==='Escape'){setMenu(null);setDrawer(false);}
+      if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='k'){
+        event.preventDefault();
+        showSearch();
+      }
+    };
+    const closeMenu=()=>{setMenu(null);setDrawer(false);};
+    window.addEventListener('keydown',handleKey);
+    window.addEventListener('hashchange',closeMenu);
+    return ()=>{window.removeEventListener('keydown',handleKey);window.removeEventListener('hashchange',closeMenu);};
+  },[]);
+
+  function toggleNav() {
+    if(window.matchMedia('(max-width:680px)').matches)setDrawer(open=>!open);
+    else setNavOpen(open=>!open);
+  }
+  function showSearch() {
+    if(!search.current||search.current.open)return;
+    setQuery('');
+    search.current.showModal();
+  }
+  function selectMode(next:Mode) {
+    if(onModeChange){onModeChange(next);return;}
+    if(next!=='split')location.hash=workspaceHref(view.chatId,view.channel,next);
+  }
+  function toggleMenu(name:MenuName) {setMenu(current=>current===name?null:name);}
+  function selectAction(action:()=>void) {setMenu(null);action();}
+  const layout=<>
+    <button type="button" onClick={()=>selectAction(()=>selectMode('chat'))}>Chat</button>
+    <button type="button" onClick={()=>selectAction(()=>selectMode('work'))}>Work</button>
+    {onModeChange&&<button type="button" onClick={()=>selectAction(()=>selectMode('split'))}>Chat 与 Work 左右分栏</button>}
+  </>;
+  const menuContent:Record<MenuName,ReactNode>={
+    view:layout,
+    file:<>
+      <button type="button" onClick={()=>selectAction(onNewChat)}>新建工作区聊天</button>
+      {onRegisterWorkspace&&<button type="button" onClick={()=>selectAction(onRegisterWorkspace)}>新建工作区</button>}
+    </>,
+    edit:<button type="button" onClick={()=>selectAction(showSearch)}>搜索工作区聊天</button>,
+    layout:<>{layout}<button type="button" onClick={()=>selectAction(toggleNav)}>展开或收起工作区</button></>,
+    help:<a href="#settings/operations">帮助与诊断</a>,
+    compact:<>
+      <button type="button" onClick={()=>selectAction(onNewChat)}>新建工作区聊天</button>
+      {onRegisterWorkspace&&<button type="button" onClick={()=>selectAction(onRegisterWorkspace)}>新建工作区</button>}
+      <button type="button" onClick={()=>selectAction(showSearch)}>搜索工作区聊天</button>
+      <a href="#settings/operations">帮助与诊断</a>
+    </>,
+    more:<><a href="#files">文件与版本</a><a href="#results">成果记录</a><a href="#planning">计划与预约</a></>,
+    account:<><a href="#settings/accounts">账号与模型</a><a href="#settings/usage">余额与用量</a><a href="#settings">设置</a></>,
+  };
+  const results=chats.filter(chat=>chat.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
+
+  function dropdown(name:MenuName) {
+    return menu===name&&<div className="workspace-menu-items" onClick={event=>{
+      if(event.target instanceof Element&&event.target.closest('a'))setMenu(null);
+    }}>{menuContent[name]}</div>;
+  }
+
+  return <div className="workspace-frame" onClick={event=>{
+    if(event.target instanceof Element&&!event.target.closest('[data-frame-menu]'))setMenu(null);
+  }}>
+    <header className="bar">
+      <span className="app-glyph" aria-hidden="true">W</span><b className="brandtext">Workdesk</b><span className="sep"/>
+      <div className="workspace-menu compactmenu" data-frame-menu>
+        <IconButton icon={Menu} label="工作台菜单" expanded={menu==='compact'} onClick={()=>toggleMenu('compact')}/>{dropdown('compact')}
+      </div>
+      <IconButton icon={ArrowLeft} label="后退" className="hist" onClick={()=>history.back()}/>
+      <IconButton icon={ArrowRight} label="前进" className="hist" onClick={()=>history.forward()}/>
+      <IconButton icon={PanelLeft} label="展开或收起工作区" onClick={toggleNav}/>
+      {([['view','工作台视图'],['file','文件'],['edit','编辑'],['layout','视图'],['help','帮助']] as const).map(([name,label])=><div className="workspace-menu workspace-menu-bar" key={name} data-frame-menu>
+        <button type="button" className="mitem" aria-expanded={menu===name} onClick={()=>toggleMenu(name)}>{label}</button>{dropdown(name)}
+      </div>)}
+      <div className="center" aria-label="Chat 与 Work">
+        {(['chat','work'] as const).map((side)=><button key={side} type="button" className={paneMode===side?'on':''} aria-pressed={paneMode===side||paneMode==='split'}
+          onClick={()=>selectMode(side)}>{side==='chat'?'Chat':'Work'}</button>)}
+      </div>
+      <div className="right"><IconButton icon={Plus} label="新建工作区聊天" onClick={onNewChat}/></div>
+    </header>
+
+    <div className="root">
+      <nav className="rail" aria-label="功能分区">
+        <RailLink icon={House} label="主页" href="#workspace" active/>
+        <RailLink icon={LibraryBig} label="资料空间" href="#resources"/>
+        <RailLink icon={MessagesSquare} label="全员群聊" href={groupHref}/>
+        <RailLink icon={ClipboardList} label="工作与记录" href={workHref}/>
+        <i className="line" aria-hidden="true"/>
+        <RailLink icon={Plug} label="插件与 Skills" href="#settings/extensions"/>
+        <RailLink icon={Wrench} label="维护中心" href="#maintenance"/>
+        <div className="workspace-menu workspace-menu-rail" data-frame-menu>
+          <IconButton icon={Ellipsis} label="更多功能" expanded={menu==='more'} onClick={()=>toggleMenu('more')}/>{dropdown('more')}
+        </div>
+        <span className="spacer"/>
+        <RailLink icon={CircleHelp} label="帮助与诊断" href="#settings/operations"/>
+        <RailLink icon={Bell} label="任务通知" href="#monitor"/>
+        <RailLink icon={Gauge} label="余额与用量" href="#settings/usage"/>
+        <RailLink icon={Settings} label="设置" href="#settings"/>
+        <div className="workspace-menu workspace-menu-rail workspace-menu-bottom" data-frame-menu>
+          <button type="button" className="account" aria-label="应用与设置" title="应用与设置" aria-expanded={menu==='account'} onClick={()=>toggleMenu('account')}>W</button>{dropdown('account')}
+        </div>
+      </nav>
+
+      <aside className={'nav'+(!navOpen&&!drawer?' hid':'')+(drawer?' drawer':'')} aria-label="工作区">
+        <div className="navhead"><h2>工作区</h2>
+          <IconButton icon={Search} label="搜索工作区聊天" onClick={showSearch}/>
+          {onRegisterWorkspace&&<IconButton icon={FolderPlus} label="新建工作区" onClick={onRegisterWorkspace}/>}
+        </div>
+        <button type="button" className="newchat" onClick={onNewChat}><SquarePen aria-hidden="true"/>新聊天</button>
+        <div className="navscroll">{navigation&&<div className="label">我的工作区</div>}{navigation}</div>
+      </aside>
+      <main className="surface">{children}</main>
+    </div>
+
+    <footer className="statusbar">
+      {folder&&<><HardDrive aria-hidden="true"/><span className="cut" title={folder}>{folder}</span></>}
+    </footer>
+
+    <dialog className="workspace-search" ref={search} aria-label="搜索工作区聊天">
+      <header className="dlghead"><h2>搜索工作区聊天</h2><IconButton icon={X} label="关闭搜索" onClick={()=>search.current?.close()}/></header>
+      <div className="dlgbody">
+        <input autoFocus type="search" aria-label="聊天标题" value={query} onChange={event=>setQuery(event.target.value)}/>
+        <div className="workspace-search-results">
+          {results.map(chat=><a className="entry" key={chat.id} href={workspaceHref(chat.id)} onClick={()=>search.current?.close()}>
+            <MessagesSquare aria-hidden="true"/>{chat.title}
+          </a>)}
+          {!results.length&&<p>没有匹配的工作区聊天。</p>}
+        </div>
+      </div>
+    </dialog>
+  </div>;
+}

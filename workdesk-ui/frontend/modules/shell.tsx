@@ -202,7 +202,6 @@ export function Shell() {
         <div className="wk-brand">Workdesk<Button variant="ghost" size="icon" className="wk-icon" data-wb="search" aria-label="搜索对话" title="搜索对话"><Search/></Button><Button variant="ghost" size="icon" className="wk-icon wk-sidebar-close" data-wb="sidebar" aria-label="关闭导航侧栏" title="收起侧栏"><PanelLeft/></Button></div>
         <Button variant="ghost" className="wk-new" data-wb="new"><SquarePen/><span id="wb-new-label">新聊天</span></Button>
         <div id="wb-sidebar"/>
-        <div id="workspace-chats-nav" data-ui-module="workspace-chat" hidden/>
         <div id="wb-settings-sidebar" data-ui-module="settings"/>
       </aside>
       <SidebarResize/>
