@@ -4,7 +4,7 @@
   const $=window.WorkdeskModules.dom('workbench');
   const scenes={research:{name:'科研探索',icon:'research',hint:'检索资料、提出问题、验证想法'},documents:{name:'文档处理',icon:'file',hint:'阅读、整理与制作各类文档'},computer:{name:'电脑操控',icon:'pointer',hint:'浏览网页与操作桌面应用'},development:{name:'应用开发',icon:'terminal',hint:'编写代码、调试和构建应用'}};
   const roleNames={lead:['统筹 AI','规划目标、分配任务、整合结果','compass'],execute:['执行 AI','编写代码、处理材料、完成工作','terminal'],review:['评审 AI','审计过程、检查质量、评阅成果','review']};
-  const names={codex:'Codex',deepseek:'DeepSeek',qwen:'Qwen',claude:'Claude',grok:'Grok',gemini:'Gemini',kimi:'Kimi',glm:'GLM'};
+  const names={codex:'ChatGPT',deepseek:'DeepSeek',qwen:'Qwen',claude:'Claude',grok:'Grok',gemini:'Gemini',kimi:'Kimi',glm:'GLM'};
   const urls={codex:'https://chatgpt.com/',deepseek:'https://chat.deepseek.com/',qwen:'https://chat.qwen.ai/',claude:'https://claude.ai/',grok:'https://grok.com/',gemini:'https://gemini.google.com/',kimi:'https://www.kimi.com/',glm:'https://chat.z.ai/'};
   const v={mode:'chat',scene:'research',type:'independent',provider:'codex',model:'',project:'',input:'',files:'',attachments:[],roles:{lead:'codex',execute:'deepseek',review:'qwen'},roleDraft:null,
     workAccess:'workspace',workEffort:'',workTier:'',connectionId:'',connectionRevision:'',workPlanOnly:false,data:null,co:null,extensions:null,detail:null,dialogue:null,pending:null,busy:false,timer:null,generation:0,menu:null,anchor:null,projectQuery:'',activeChat:null,

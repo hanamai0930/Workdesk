@@ -338,6 +338,8 @@ func (a *App) callback(method string, raw json.RawMessage) (any, error) {
 		return a.memoryCallback(method, p)
 	case "partner.task.start", "partner.task.poll", "partner.task.stop":
 		return a.partnerTask(method, p)
+	case "partner.quota.prepare":
+		return a.preparePartnerQuota(p)
 	case "db.begin":
 		s, e := a.DB.OpenSession(p["write"] == true)
 		if e != nil {

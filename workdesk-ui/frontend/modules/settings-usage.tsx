@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { RefreshCw } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { NativeSelect } from '../components/ui/native-select';
 import { formatMoney } from '../lib/format';
@@ -14,8 +15,9 @@ type Quota = {
   unit: string | null;
   official_at: number | null;
   manual_at: number | null;
-  refresh?: { connection_id: string; connection_revision: string } | null;
+  refresh?: { connection_id: string; connection_revision: string; account_binding?:string } | null;
   refresh_status?: string | null;
+  quota_state?: 'READABLE'|'UNCONFIGURED'|'UNAVAILABLE'|'UNSUPPORTED'|'SEPARATE_CONSOLE';
   balances?: { currency: string; total_balance: string; granted_balance: string; topped_up_balance: string }[];
   balance_available?: boolean | null;
   buckets?: { limit_id: string; name: string | null; plan_type: string | null;
@@ -169,7 +171,10 @@ function QwenQuotaDetails({ sources, snapshots, refresh }: {
   </>;
 }
 
-function QuotaRow({ quota, refresh, partnerName, apiName }: { quota: Quota; refresh: () => void;partnerName?:string;apiName?:string }) {
+const accountKey=(quota:Quota)=>[quota.partner_id||quota.provider,quota.route,quota.api_provider,quota.account_id||quota.label].join(':');
+const partnerDisplay=(id:string,name?:string)=>id==='codex'?'ChatGPT':name||id;
+
+function QuotaRow({ quota, refresh, apiName }: { quota: Quota; refresh: () => void;apiName?:string }) {
   const [checking, setChecking] = useState(false);
   const [failed, setFailed] = useState(false);
   const buckets = quota.buckets ?? [], balances = quota.balances ?? [];
@@ -192,26 +197,32 @@ function QuotaRow({ quota, refresh, partnerName, apiName }: { quota: Quota; refr
       setChecking(false);
     }
   }
-  return <div className="wd-settings-row wd-settings-usage-quota">
+  const subtitle=quota.legacy?'历史连接':quota.route==='api'?(apiName||quota.api_provider||'API 服务')+' API':'官方账号';
+  const accountName=quota.account_label;
+  const statusText=quota.refresh?'点击刷新读取官方额度。':!quota.account_id?'请先连接账号。':
+    quota.quota_state==='UNAVAILABLE'?'此连接暂不可用。':quota.quota_state==='SEPARATE_CONSOLE'?
+    '百炼余额和免费额度需要单独授权查询。':'此连接暂未接通官方额度查询。';
+  return <div className="wd-settings-usage-quota">
     <div className="wd-settings-quota-heading">
-      <strong>{quota.label}</strong>
-      {quota.refresh && <Button type="button" variant="outline" className="wd-settings-button"
-        disabled={checking} onClick={check} aria-label={`刷新 ${quota.label} 额度`}>{checking ? '查询中…' : '刷新'}</Button>}
+      <div><strong>{quota.legacy?quota.label:subtitle}</strong>{accountName&&<small>{accountName}</small>}</div>
+      {quota.refresh && <Button type="button" variant="ghost" className="wd-settings-button"
+        disabled={checking} onClick={check} aria-label={`刷新 ${quota.label} ${subtitle} 额度`}><RefreshCw size={14}/>{checking ? '查询中…' : '刷新'}</Button>}
     </div>
-    {quota.legacy?<small>历史连接额度，未关联当前账号。</small>:quota.partner_id&&<small>{partnerName||quota.partner_id} · {quota.route==='api'?(apiName||quota.api_provider||'未知厂商')+' API':'官方账号'} · {quota.account_label||'账号未记录'}</small>}
-    {quota.official_at != null && <small>官方查询 · {quotaDate(quota.official_at)}</small>}
+    <div className="wd-settings-quota-body">
+    {quota.legacy&&<small>历史连接额度，未关联当前账号。</small>}
     {(failed || quota.refresh_status === 'FAILED') && <small role="status">
       {quota.official_at != null ? '最近一次刷新失败，显示上次结果。' : '暂时无法查询官方额度。'}</small>}
     {buckets.map(bucket => <div className="wd-settings-quota-bucket" key={bucket.limit_id}>
       <small>{[bucket.name, bucket.plan_type && `${bucket.plan_type} 套餐`].filter(Boolean).join(' · ')}</small>
       {[bucket.primary, bucket.secondary].map((window, i) => window?.remaining_percent != null &&
-        <div key={i} className="wd-settings-quota-line"><span>{windowLabel(window.duration_minutes)}</span>
-          <span>剩余 {count.format(window.remaining_percent)}%{window.resets_at ? ' · ' + quotaDate(window.resets_at) + ' 重置' : ''}</span></div>)}
+        <div key={i} className="wd-settings-quota-window"><div className="wd-settings-quota-line"><span>{windowLabel(window.duration_minutes)}</span>
+          <strong>剩余 {count.format(window.remaining_percent)}%</strong></div><progress value={window.remaining_percent} max={100} aria-label={windowLabel(window.duration_minutes)}/>
+          {window.resets_at!=null&&<small>{quotaDate(window.resets_at)} 重置</small>}</div>)}
       {bucket.credits && (bucket.credits.unlimited || bucket.credits.balance != null) &&
         <div className="wd-settings-quota-line"><span>Credits</span><span>{bucket.credits.unlimited ? '不限量' : count.format(bucket.credits.balance!)}</span></div>}
     </div>)}
     {balances.map(balance => <div className="wd-settings-quota-bucket" key={balance.currency}>
-      <div className="wd-settings-quota-line"><span>可用金额</span><strong title={balance.currency+' '+balance.total_balance}>{formatMoney(balance.total_balance,balance.currency)}</strong></div>
+      <div className="wd-settings-quota-money"><small>可用金额</small><strong title={balance.currency+' '+balance.total_balance}>{formatMoney(balance.total_balance,balance.currency)}</strong></div>
       <small>赠金 <span title={balance.currency+' '+balance.granted_balance}>{formatMoney(balance.granted_balance,balance.currency)}</span>
         {' · '}充值余额 <span title={balance.currency+' '+balance.topped_up_balance}>{formatMoney(balance.topped_up_balance,balance.currency)}</span></small>
     </div>)}
@@ -219,13 +230,11 @@ function QuotaRow({ quota, refresh, partnerName, apiName }: { quota: Quota; refr
     {!balances.length && !buckets.length && quota.remaining != null && <small>
       手工记录 · {count.format(quota.remaining)} {quota.unit}{quota.manual_at ? ' · ' + quotaDate(quota.manual_at) : ''}
     </small>}
-    {quota.provider === 'qwen'&&(quota.legacy||!quota.partner_id) ? <QwenQuotaDetails sources={quota.console_sources ?? []}
-      snapshots={quota.console_snapshots ?? []} refresh={refresh}/> :
-      !balances.length && !buckets.length && !failed && quota.refresh_status !== 'FAILED' && <small>
-        {quota.refresh ? '点击刷新读取官方额度。' : quota.account_id?'暂无官方额度回执。':'请先在「伙伴连接」中连接账户。'}</small>}
+    {!balances.length && !buckets.length && !failed && quota.refresh_status !== 'FAILED' && <small>{quota.official_at!=null?'厂商本次未返回额度。':statusText}{!quota.account_id&&!quota.legacy&&quota.partner_id&&<> <a href={'#settings/partners/'+quota.partner_id}>伙伴连接</a></>}</small>}
+    {quota.official_at != null && <small>最近读取 {quotaDate(quota.official_at)}</small>}
     {recordedTokens != null && <small className="wd-settings-recorded-tokens">近 7 天已记录 {count.format(recordedTokens)} Tokens</small>}
     {recordedTokens==null&&(input!=null||output!=null)&&<small className="wd-settings-recorded-tokens">近 7 天输入 {input==null?'—':count.format(input)} / 输出 {output==null?'—':count.format(output)} Tokens</small>}
-  </div>;
+    </div></div>;
 }
 
 export function SettingsUsage() {
@@ -233,11 +242,12 @@ export function SettingsUsage() {
   const [error, setError] = useState(false);
   const [retry, setRetry] = useState(0);
   const [partnerId,setPartnerId]=useState('all');
+  const [selectedAccount,setSelectedAccount]=useState('all');
 
   useEffect(() => {
     const controller = new AbortController();
     setError(false);
-    fetch('api/v1/settings-usage?days=7', { signal: controller.signal })
+    fetch('api/v1/settings-usage?days=7', { signal: controller.signal,cache:'no-store' })
       .then(async response => {
         if (!response.ok) throw new Error('读取用量记录失败');
         return response.json() as Promise<Usage>;
@@ -248,18 +258,39 @@ export function SettingsUsage() {
   }, [retry]);
 
   const visible=(data?.quotas||[]).filter(quota=>partnerId==='all'||(quota.partner_id||quota.provider)===partnerId);
-  const quotaRows=(rows:Quota[])=>rows.map(quota=><QuotaRow key={[quota.partner_id||quota.provider,quota.route,quota.api_provider,quota.account_id||quota.label].join(':')} quota={quota} partnerName={data?.partners?.find(partner=>partner.id===quota.partner_id)?.name} apiName={data?.api_providers?.find(provider=>provider.id===quota.api_provider)?.name} refresh={()=>setRetry(value=>value+1)}/>);
+  const accounts=visible.filter(quota=>!quota.legacy);
+  const accountChoices=accounts.filter(quota=>quota.account_id);
+  const account=accountChoices.some(quota=>accountKey(quota)===selectedAccount)?selectedAccount:'all';
+  const filtered=accounts.filter(quota=>account==='all'||accountKey(quota)===account);
+  const partners=(data?.partners||[]).filter(partner=>filtered.some(quota=>quota.partner_id===partner.id));
+  const qwenConsole=visible.find(quota=>quota.legacy&&quota.provider==='qwen');
+  const consoleInCurrentCard=filtered.some(quota=>quota.partner_id==='qwen'&&quota.route==='api'&&quota.api_provider==='qwen');
+  const historical=visible.filter(quota=>quota.legacy&&(quota!==qwenConsole||!consoleInCurrentCard));
+  const refresh=()=>setRetry(value=>value+1);
+  const quotaRows=(rows:Quota[])=>rows.map(quota=><QuotaRow key={accountKey(quota)} quota={quota} apiName={data?.api_providers?.find(provider=>provider.id===quota.api_provider)?.name} refresh={refresh}/>);
+  const consoleDetails=qwenConsole&&<div className="wd-settings-quota-body">
+    <details><summary>阿里云控制台额度</summary><small>单独授权的阿里云账号额度，与上方 API Key 独立。</small>
+      <QwenQuotaDetails sources={qwenConsole.console_sources ?? []} snapshots={qwenConsole.console_snapshots ?? []} refresh={refresh}/>
+    </details>
+  </div>;
   return <div aria-busy={!data && !error}>
-    <section className="wd-settings-group wd-settings-card" aria-label="账户额度">
-      <div className="wd-settings-usage-header">
-        <h2>账户额度</h2>
-        <div>
-          <NativeSelect aria-label="额度伙伴" size="sm" value={partnerId} onChange={event=>setPartnerId(event.currentTarget.value)}><option value="all">全部伙伴</option>{data?.partners?.map(partner=><option value={partner.id} key={partner.id}>{partner.name}</option>)}</NativeSelect>
-        </div>
+    <section className="wd-settings-quota-page" aria-label="账户额度">
+      <div className="wd-settings-quota-filters">
+        <NativeSelect aria-label="额度伙伴" size="sm" value={partnerId} onChange={event=>{setPartnerId(event.currentTarget.value);setSelectedAccount('all');}}><option value="all">全部伙伴</option>{data?.partners?.map(partner=><option value={partner.id} key={partner.id}>{partnerDisplay(partner.id,partner.name)}</option>)}</NativeSelect>
+        <NativeSelect aria-label="额度账号" size="sm" value={account} onChange={event=>setSelectedAccount(event.currentTarget.value)}><option value="all">全部账号</option>{accountChoices.map(quota=><option value={accountKey(quota)} key={accountKey(quota)}>{partnerDisplay(quota.partner_id||quota.provider,quota.label)} · {quota.route==='api'?'API':'官方账号'} · {quota.account_label}</option>)}</NativeSelect>
       </div>
-      <p className="wd-settings-note">这里按 <a href="#settings/partners">伙伴连接</a> 中的账号显示官方额度回执和已记录消耗。</p>
-      {quotaRows(visible.filter(quota=>!quota.legacy))}
-      {visible.some(quota=>quota.legacy)&&<details className="wd-settings-row"><summary>历史连接额度</summary>{quotaRows(visible.filter(quota=>quota.legacy))}</details>}
+      {partners.map(partner=><section className="wd-settings-quota-partner" key={partner.id} aria-label={`${partnerDisplay(partner.id,partner.name)} 额度`}>
+        <h2>{partnerDisplay(partner.id,partner.name)}</h2><div className="wd-settings-quota-pair">
+          {(['account','api'] as const).map(route=>{
+            const rows=filtered.filter(quota=>quota.partner_id===partner.id&&quota.route===route);
+            return <div className="wd-settings-card wd-settings-quota-card" key={route} aria-label={route==='account'?'官方账号额度':'API 额度'}>
+              {rows.length?quotaRows(rows):<div className="wd-settings-usage-quota"><div className="wd-settings-quota-heading"><strong>{route==='account'?'官方账号':'API'}</strong></div><div className="wd-settings-quota-body"><small>当前筛选无此类账号。</small></div></div>}
+              {partner.id==='qwen'&&route==='api'&&consoleInCurrentCard&&consoleDetails}
+            </div>;
+          })}
+        </div>
+      </section>)}
+      {historical.length>0&&<details className="wd-settings-row"><summary>历史连接额度</summary>{quotaRows(historical)}{!consoleInCurrentCard&&consoleDetails}</details>}
       {error ? <div className="wd-settings-row" role="status">
         <span>暂时无法读取账户额度。</span><Button className="wd-settings-button" variant="outline" type="button" onClick={() => setRetry(retry + 1)}>重试</Button>
       </div> : !data && <p className="wd-settings-empty" role="status">正在读取账户额度…</p>}

@@ -13,7 +13,7 @@ const status=(value:string)=>labels[value]||value;
 const date=(unix:number)=>new Date(unix*1000).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
 const errorText=(e:unknown)=>e instanceof Error?e.message:String(e);
 const routes:Record<string,string>={api:'Work API',chat_api:'Chat API',account:'官方账号'};
-const providerNames:Record<string,string>={codex:'Codex',deepseek:'DeepSeek',kimi:'Kimi',claude:'Claude',gemini:'Gemini',qwen:'Qwen',grok:'Grok',glm:'GLM'};
+const providerNames:Record<string,string>={codex:'ChatGPT',deepseek:'DeepSeek',kimi:'Kimi',claude:'Claude',gemini:'Gemini',qwen:'Qwen',grok:'Grok',glm:'GLM'};
 const modes={notify:'只提示，手动更新',idle:'工作台空闲时自动更新',auto:'发现新版后自动更新'};
 
 function UpdatePolicy({policy,save,busy}:{policy:Policy;save:(p:Policy)=>Promise<void>;busy:boolean}){

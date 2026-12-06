@@ -26,7 +26,7 @@ export function WindowPermissionRecovery({connectionId}:{connectionId:string}){
     return ()=>ctl.abort();
   },[connectionId]);
   if(!available)return null;
-  return <p>此回合的文件权限未通过 Codex 核对。仅需窗口操作时，发起工作前可在访问权限中选择“仅操作选定窗口”，再从“添加”菜单选窗，也可在工作端请求时选择。</p>;
+  return <p>此回合的文件权限未通过 ChatGPT 核对。仅需窗口操作时，发起工作前可在访问权限中选择“仅操作选定窗口”，再从“添加”菜单选窗，也可在工作端请求时选择。</p>;
 }
 type AccessSpec={goal:string;access?:string;partner_connection?:{permission_modes?:AccessMode[]};independent_service?:{access_modes?:AccessMode[]}};
 export function TurnAccess({spec,run,choice,onChoose,disabled}:{spec:AccessSpec;run:{id:string;resolved_permission?:{value?:string}};choice:string;onChoose:(id:string)=>void;disabled:boolean}){

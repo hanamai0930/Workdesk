@@ -12,7 +12,7 @@
     REMOTE_UNKNOWN:'远端状态待核对', REQUEST_UNKNOWN:'请求状态待核对',
     NATIVE_OPERATION:'原生操作回执待核对', NATIVE_REPLY:'审批或输入回执待核对'
   };
-  const providerLabels = {codex:'Codex',deepseek:'DeepSeek',qwen:'Qwen',claude:'Claude',grok:'Grok',gemini:'Gemini',kimi:'Kimi',glm:'GLM'};
+  const providerLabels = {codex:'ChatGPT',deepseek:'DeepSeek',qwen:'Qwen',claude:'Claude',grok:'Grok',gemini:'Gemini',kimi:'Kimi',glm:'GLM'};
   const apiLabels={openai:'OpenAI',deepseek:'DeepSeek',qwen:'Qwen',anthropic:'Anthropic',xai:'xAI',gemini:'Gemini',kimi:'Kimi',glm:'GLM'};
   const runState=state=>({QUEUED:'排队中',UNKNOWN:'结果待核对',RESULT_RECEIVED:'正在确认退出',ERROR_RECEIVED:'正在核对退出',STOP_RESULT_RECEIVED:'正在核对退出',STOPPED_RUNTIME:'本地运行已停止'}[state]||S.state(state));
   const remoteLabels = {UNKNOWN:'待核对',UNREPORTED:'未记录',NOT_SENT:'未发送',completed:'已完成',failed:'失败',interrupted:'已中断'};

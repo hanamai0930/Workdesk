@@ -23,7 +23,7 @@ function tokenTotals(rows:Model[]) {
   })) as Pick<Model,(typeof tokenFields)[number][0]>;
 }
 const when = (v:number) => dateTime.format(v*1000);
-const partners:Record<string,string> = {deepseek:'DeepSeek',codex:'Codex',claude:'Claude',qwen:'Qwen',kimi:'Kimi',glm:'GLM',grok:'Grok',gemini:'Gemini'};
+const partners:Record<string,string> = {deepseek:'DeepSeek',codex:'ChatGPT',claude:'Claude',qwen:'Qwen',kimi:'Kimi',glm:'GLM',grok:'Grok',gemini:'Gemini'};
 const who = (m:Model) => (partners[m.partner_id||m.provider]||m.partner_id||m.provider)+' / '+m.model;
 const source = (m:Model) => (m.billing_channel==='deepseek_harness'?'DeepSeek Harness':m.api_provider?(partners[m.api_provider]||m.api_provider)+' API':'官方账号')+' · '+(m.account_label||m.account_id||'账号未记录');
 const states:Record<string,string> = {COMPLETE:'完成',COMPLETED:'已完成',OBSERVED:'已记录',FAILED:'失败',FAILED_NO_SEND:'派发前失败',INTERRUPTED:'已中断',STOPPED_RUNTIME:'已停止',RUNNING:'运行中',REMOTE_UNKNOWN:'远端待核对',SEND_UNKNOWN:'派发待核对',SEND_INTENT:'已发起',CANCELLED:'已取消'};

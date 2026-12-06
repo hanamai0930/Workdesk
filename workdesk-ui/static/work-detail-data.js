@@ -2,7 +2,7 @@
 window.WorkdeskWorkDetail=(()=>{
   'use strict';
 
-  const providers={codex:'Codex',deepseek:'DeepSeek',qwen:'Qwen'};
+  const providers={codex:'ChatGPT',deepseek:'DeepSeek',qwen:'Qwen'};
   const accessNames={workspace:'请求批准',auto:'官方自动审核',full:'完全访问权限',inherit:'沿用工作端设置'};
   const usageFields=[
     ['input','输入 Token'],['cache_hit','缓存命中 Token'],['cache_miss','缓存未命中 Token'],

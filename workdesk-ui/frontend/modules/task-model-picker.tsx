@@ -2,6 +2,7 @@ import {useEffect, useState} from 'react';
 import {Popover} from 'radix-ui';
 import {ChevronDown} from 'lucide-react';
 import {coreClient} from '../core/client';
+import {partnerName as displayPartnerName} from '../lib/partner-labels';
 import type {PartnerRun} from '../core/partner-runtime';
 import {effortNames,ModelChoices,type WorkModel} from './work-model-picker';
 import './work-model-picker.css';
@@ -10,10 +11,12 @@ export type TurnConnection = {
   id: string; revision: string; partner_id: string; route: string; model: string;
   source_label: string; account_label: string; available: boolean; reason?: string;
   model_label?: string; effort?:string; turn_models?:WorkModel[];
+  chat_defaults?:{model:string;effort:string};
+  work_access?:string; saved_work_access?:string;
+  permission_modes?:{id:string;name:string;description?:string;supported:boolean;requires_computer_window?:boolean}[];
 };
 type Catalog = {partner_connections: {connections: TurnConnection[]}};
-const partners: Record<string,string> = {codex:'Codex',deepseek:'DeepSeek',qwen:'Qwen',claude:'Claude',gemini:'Gemini',grok:'Grok',kimi:'Kimi',glm:'GLM'};
-export const partnerName = (id?:string) => id && (partners[id] || id);
+export const partnerName = (id?:string) => id && displayPartnerName(id);
 export function turnModelName(provider?:string, model?:string) {
   const name=partnerName(provider);
   if (!model || model==='official-default') return name;

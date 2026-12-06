@@ -20,7 +20,7 @@ export function partnerStateLabel(state: string) {
   return ({QUEUED:'排队中',RUNNING:'运行中',COMPLETED:'已完成',FAILED:'未通过',FAILED_NO_SEND:'未启动',CANCELLED:'已取消',STOPPED_RUNTIME:'本地运行已停止',STOP_UNKNOWN:'停止结果待核对',ORPHANED_UNKNOWN:'运行待核对',UNKNOWN:'结果待核对',STOP_REQUESTED:'正在停止',RESULT_RECEIVED:'正在确认退出',ERROR_RECEIVED:'正在核对退出',STOP_RESULT_RECEIVED:'正在核对退出',WAITING_INPUT:'等待补充',WAITING_APPROVAL:'等待审批',READY:'已准备',VERIFIED:'检查通过',SAVED_UNVERIFIED:'已保存，待验证',DISABLED:'已停用'} as Record<string,string>)[state.toUpperCase()] || state;
 }
 const text = (value: unknown) => typeof value === 'string' ? value : JSON.stringify(value, null, 2);
-const names: Record<string,string> = {codex:'Codex',deepseek:'DeepSeek',qwen:'Qwen',claude:'Claude',grok:'Grok',gemini:'Gemini',kimi:'Kimi',glm:'GLM'};
+const names: Record<string,string> = {codex:'ChatGPT',deepseek:'DeepSeek',qwen:'Qwen',claude:'Claude',grok:'Grok',gemini:'Gemini',kimi:'Kimi',glm:'GLM'};
 const usageNames: Record<string,string> = {input_tokens:'输入 Token',prompt_tokens:'输入 Token',output_tokens:'输出 Token',completion_tokens:'输出 Token',total_tokens:'总 Token',cached_tokens:'缓存 Token',cache_read_input_tokens:'缓存读取 Token',cache_creation_input_tokens:'缓存写入 Token',cost:'费用',total_cost_usd:'费用估算 USD'};
 
 function Usage({run}: {run: PartnerRun}) {

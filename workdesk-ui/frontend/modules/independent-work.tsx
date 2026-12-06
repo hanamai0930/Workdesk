@@ -9,7 +9,7 @@ import './independent-work.css';
 import { WorkModelPicker } from './work-model-picker';
 
 const brands:Record<string,{initial:string;rgb:string;title:string;hint:string;placeholder:string}>={
-  codex:{initial:'C',rgb:'45,133,115',title:'Codex 独立工作',hint:'代码编写与文件检查',placeholder:'输入任务目标'},
+  codex:{initial:'C',rgb:'45,133,115',title:'ChatGPT 独立工作',hint:'代码编写与文件检查',placeholder:'输入任务目标'},
   deepseek:{initial:'D',rgb:'77,107,254',title:'DeepSeek 独立工作',hint:'材料分析与任务执行',placeholder:'输入任务目标'},
   qwen:{initial:'Q',rgb:'112,81,220',title:'Qwen 独立工作',hint:'文档整理与文件处理',placeholder:'输入任务目标'},
 };

@@ -50,7 +50,8 @@ class WorkspaceWork:
         if work:
             fields.add('id')
         else:
-            fields.update({'file', 'partner_id', 'connection_id', 'connection_revision'})
+            fields.update({'file', 'partner_id', 'connection_id', 'connection_revision',
+                           'model', 'effort', 'work_access', 'confirm_full_access'})
         side = payload.get('side')
         deliver = payload.get('deliver', True)
         if set(payload) - fields or side not in ('chat', 'work') or type(deliver) is not bool:
@@ -97,8 +98,20 @@ class WorkspaceWork:
                 raise ValueError('请选择指定伙伴的当前工作连接。')
             effective = {'project_id': project_id, 'provider': partner, 'connection_id': connection,
                          'connection_revision': revision, 'goal': goal, 'files': [name], 'deliverable_files': [name]}
+            for key,label in (('model','模型型号'),('effort','思考强度')):
+                if key in payload:
+                    effective[key] = bounded_text(payload[key],label,200)
         self.s.monitor.guard(db, effective)
         effective, resource = self.s.resources.before(db, 'independent.send', effective)
+        if not work:
+            binding=effective['_connection_binding']
+            access=payload.get('work_access',binding.get('work_access','workspace'))
+            if not any(mode['id']==access and mode['supported'] and not mode.get('requires_computer_window')
+                       for mode in binding.get('permission_modes',())):
+                raise ValueError('请选择此文件委托支持的 Work 权限。')
+            if access=='full' and payload.get('confirm_full_access') is not True:
+                raise ValueError('请确认本轮的完全访问权限。')
+            effective['access']=access
         result = self.s.file_inspector.send(db, effective)
         result = self.s.resources.complete(db, result, resource)
         task = self.s.store.task(result['task_id'], db)
@@ -107,6 +120,13 @@ class WorkspaceWork:
 
         instruction = {'id': self.s.command_identity, 'origin': origin, 'text': text, 'references': references,
                        'at': time.time(), 'attempt_id': result['launch_attempt'], 'baseline': version_of(current), 'deliver': deliver}
+        spec=task['spec']
+        binding=spec.get('partner_connection',{})
+        access=spec.get('access')
+        access_mode=next((mode for mode in binding.get('permission_modes',()) if mode['id']==access),{})
+        instruction['configuration']={'model':spec['model'],'effort':spec['effort'],'work_access':access,
+                                      'work_access_label':access_mode.get('label'),
+                                      'source_label':binding.get('source_label')}
         if work:
             self.c.put(db, INPUT_KIND, {**current, 'id': 'workspace-work-input:' + instruction['attempt_id']})
         else:

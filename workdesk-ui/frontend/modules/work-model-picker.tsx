@@ -4,28 +4,33 @@ import { Brain, Check, ChevronRight, RotateCcw, Zap } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import './work-model-picker.css';
 
-export const effortNames:Record<string,string>={default:'工作端默认',off:'关闭思考',none:'关闭思考',minimal:'极低',low:'低',medium:'中',high:'高',xhigh:'很高',max:'极高',ultra:'最高'};
+export const effortNames:Record<string,string>={default:'工作端默认',off:'关闭思考',none:'关闭思考',low:'low',medium:'medium',high:'high',xhigh:'xhigh',max:'max',ultra:'ultra'};
+export function reasoningLevels(efforts?:string[]) {
+  return ['off','none','low','medium','high','xhigh','max','ultra'].filter(level=>efforts?.includes(level));
+}
 const modelName=(id:string)=>id.replace(/^gpt-/i,'GPT-').replace(/-(sol|luna|astra|terra)$/i,(_,name)=>' '+name[0].toUpperCase()+name.slice(1));
 
 export type WorkModel={id:string;name:string;efforts?:string[];default_effort?:string};
 export function modelEffort(model:WorkModel|undefined,requested?:string){
-  if(requested&&(requested==='default'||model?.efforts?.includes(requested)))return requested;
-  return model?.default_effort&&model.efforts?.includes(model.default_effort)?model.default_effort:'default';
+  const levels=reasoningLevels(model?.efforts);
+  if(requested&&(requested==='default'||levels.includes(requested)))return requested;
+  return model?.default_effort&&levels.includes(model.default_effort)?model.default_effort:'default';
 }
 export function ModelChoices({models,selected,effort,onChoose,listLabel}:{models:WorkModel[];selected:string;effort:string;
   onChoose:(m:WorkModel,effort:string)=>void;listLabel:string}){
   const current=models.find(m=>m.id===selected);
   const strength=modelEffort(current,effort);
+  const levels=reasoningLevels(current?.efforts);
   return <><div className="wk-model-picker-note">型号</div>
     <div className="wk-model-picker-list" role="listbox" aria-label={listLabel}>
       {models.map(m=><button key={m.id} type="button" role="option" aria-selected={m.id===selected}
         onClick={()=>onChoose(m,m.id===selected?strength:modelEffort(m))}><span>{m.name}</span>{m.id===selected&&<Check/>}</button>)}
     </div>
     {!models.length&&<p className="wk-model-picker-note" role="status">当前连接没有可选型号。</p>}
-    <label className="wk-picker-effort">思考强度<select aria-label="思考强度" value={strength} disabled={!current?.efforts?.length}
+    <label className="wk-picker-effort">思考强度<select aria-label="思考强度" value={strength} disabled={!levels.length}
       onChange={e=>current&&onChoose(current,e.currentTarget.value)}>
-      <option value="default">{!current?'先选择型号':current.efforts?.length?'工作端默认':'由工作端管理'}</option>
-      {current?.efforts?.filter(id=>id!=='default').map(id=><option key={id} value={id}>{effortNames[id]||id}</option>)}
+      <option value="default">{!current?'先选择型号':levels.length?'工作端默认':'由工作端管理'}</option>
+      {levels.map(id=><option key={id} value={id}>{effortNames[id]}</option>)}
     </select></label></>;
 }
 

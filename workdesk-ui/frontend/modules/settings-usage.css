@@ -12,7 +12,24 @@
   .wd-settings-usage-header h2 { font-size:17px;font-weight:650; }
   .wd-settings-usage-header nav .wd-settings-button[data-variant="ghost"] { background:transparent;border-color:transparent; }
   .wd-settings-usage-header nav .wd-settings-button[data-variant="ghost"]:hover { background:var(--wk-hover); }
-  .wd-settings .wd-settings-row.wd-settings-usage-quota { display:grid;gap:6px;align-items:initial;min-height:50px; }
+  .wd-settings-quota-page { display:grid;gap:16px; }
+  .wd-settings-quota-filters { display:flex;flex-wrap:wrap;gap:10px; }
+  .wd-settings-quota-filters [data-slot="native-select-wrapper"] { max-width:min(240px,100%); }
+  .wd-settings-quota-filters select { max-width:100%; }
+  .wd-settings-quota-partner { display:grid;gap:6px;min-width:0; }
+  .wd-settings-quota-partner h2 { font-size:15px;font-weight:680;margin:0; }
+  .wd-settings-quota-pair { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px; }
+  .wd-settings-quota-card { min-width:0;overflow:hidden; }
+  .wd-settings-quota-heading { padding:12px 15px;border-bottom:1px solid var(--wk-line); }
+  .wd-settings-quota-heading>div { display:grid;min-width:0; }
+  .wd-settings-quota-heading button { color:var(--wk-accent); }
+  .wd-settings-quota-body { padding:13px 15px;display:grid;align-content:start;gap:8px;min-width:0; }
+  .wd-settings-usage-quota + .wd-settings-usage-quota { border-top:1px solid var(--wk-line); }
+  .wd-settings-quota-window { display:grid;gap:4px;margin-bottom:5px; }
+  .wd-settings-quota-window progress { width:100%;height:6px;border:0;border-radius:4px;accent-color:var(--wk-accent); }
+  .wd-settings-quota-money { display:grid;gap:1px;font-variant-numeric:tabular-nums; }
+  .wd-settings-quota-money strong { font-size:25px;line-height:1.2; }
+  @media(max-width:650px) { .wd-settings-quota-pair { grid-template-columns:minmax(0,1fr); } }
   .wd-settings-quota-heading,.wd-settings-quota-line { display:flex;justify-content:space-between;align-items:baseline;gap:12px; }
   .wd-settings-quota-actions { display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0; }
   .wd-settings-quota-status { display:inline-flex;align-items:center;padding:5px 9px;border:1px solid var(--wk-line);border-radius:20px;font-size:12px;line-height:1.5;color:var(--wk-muted);max-width:100%;white-space:normal;overflow-wrap:anywhere; }

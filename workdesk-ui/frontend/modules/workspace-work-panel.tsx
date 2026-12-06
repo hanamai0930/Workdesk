@@ -3,17 +3,18 @@ import {ArrowLeft, ClipboardList, Download, FileText, GitPullRequest, PanelRight
 import {Button} from '../components/ui/button';
 import {SafeMarkdown} from '../components/safe-markdown';
 import {coreClient} from '../core/client';
-import {partnerName} from '../lib/partner-labels';
+import {modelName,partnerName} from '../lib/partner-labels';
 import {TurnActivity} from './turn-activity';
 import {WorkspaceAvatar} from './workspace-avatar';
 import {WorkspaceFullRecord} from './workspace-full-record';
-import {isMarkdownPath, messageAuthor, quoteHref, quoteKey, roomName, stamp, workspaceHref, workState, type CapturedQuote, type VersionRead, type View, type Work, type WorkDetail} from './workspace-chat-data';
+import {effortLabel,isMarkdownPath, messageAuthor, quoteHref, quoteKey, roomName, stamp, workspaceHref, workState, type CapturedQuote, type VersionRead, type View, type Work, type WorkDetail} from './workspace-chat-data';
 
 type FileEntry = {name:string; file:string; directory:boolean};
 type FileInspection = {file:string; sha256:string; kind:string; content:string};
 type Review = {id:string; revision:string; snapshot_hash:string; decision?:{value:'accept'|'return'}};
 type ReviewChoice = 'accept'|'return';
 const clock = new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false});
+const permissionSummary:Record<string,string>={workspace:'请求批准',auto:'官方自动审核',full:'完全访问权限'};
 export function MarkdownTarget({projectId,file,fixed,onFile,onVersion}:{
   projectId:string; file:string; fixed:boolean; onFile:(file:string)=>void; onVersion:(sha256:string)=>void;
 }) {
@@ -254,6 +255,7 @@ export function WorkInspector({id,view,onClose,onFollowup,onRefresh,refreshKey}:
         {work.instructions.map((instruction,index)=><section key={instruction.id} className="detailbox wd-chat-round">
           <h4>{index===0?'原委托':'后续指令'} · {roomName(instruction.origin.channel)} {instruction.origin.side==='chat'?'Chat':'Work'}</h4>
           <small><time>{stamp.format(instruction.at*1000)}</time></small>
+          {instruction.configuration&&<p className="sub" aria-label="派工时的配置">{[instruction.configuration.source_label,modelName(instruction.configuration.model),effortLabel(instruction.configuration.effort),instruction.configuration.work_access_label||permissionSummary[instruction.configuration.work_access||'']].filter(Boolean).join(' · ')}</p>}
           <p className="wd-chat-message-text">{instruction.text}</p>
           <QuoteList quotes={instruction.references||[]} view={{...view,chatId:instruction.origin.chat_id,channel:instruction.origin.channel}}/>
           {instruction.attempt_id&&<button type="button" className="chip" onClick={()=>setVersion({attempt:instruction.attempt_id,tab:'before'})}>查看本轮原稿</button>}

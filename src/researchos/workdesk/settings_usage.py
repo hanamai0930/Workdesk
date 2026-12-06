@@ -2,9 +2,9 @@
 import time
 
 from .usage_report import period_records
-from .partner_usage import account_overview, catalog as partner_catalog, work_report as partner_work_report
+from .partner_usage import account_overview, catalog as partner_catalog, display_account_label, work_report as partner_work_report
 
-PROVIDERS = {'codex': 'Codex', 'deepseek': 'DeepSeek', 'qwen': 'Qwen'}
+PROVIDERS = {'codex': 'ChatGPT', 'deepseek': 'DeepSeek', 'qwen': 'Qwen'}
 
 
 def model_summaries(records, partners, providers):
@@ -57,6 +57,44 @@ def _quotas(service, resources, usage):
                    'console_snapshots': list(service.resources.qwen_quota_snapshots.copy().values())}
                   if provider=='qwen' else {}),
                'usage': usage.get(provider, {'input_tokens': None, 'output_tokens': None})}
+
+
+def _partner_quotas(service, resources, rows):
+    from .quota_observations import quota_binding
+
+    sources = {row['id']: row for row in resources['quota_sources']}
+    connections = {}
+    for connection in resources['connections']:
+        if connection.get('kind') != 'partner_connection' or not connection['available']:
+            continue
+        identity = (connection['partner_id'], connection['account_id'], connection['route'], connection.get('api_provider'))
+        connections.setdefault(identity, []).append(connection)
+    for row in rows:
+        if row['partner_id']=='codex':
+            row['label']='ChatGPT'
+        row['account_label']=display_account_label(row['partner_id'],row['account_label'])
+        candidates=connections.get(tuple(row[key] for key in ('partner_id','account_id','route','api_provider')), [])
+        observations=[]
+        for connection in candidates:
+            if not service.resources.quota_readable(connection):
+                continue
+            binding=quota_binding(connection)
+            source=sources.get(connection['quota_id'], {})
+            observation=next((value for value in source.get('official_observations', [])
+                              if value['connection_id']==connection['id'] and value.get('account_binding')==binding), {})
+            observations.append((connection,binding,observation))
+        row['quota_state']='UNCONFIGURED' if not row['account_id'] else 'UNAVAILABLE' if not candidates else 'UNSUPPORTED'
+        if row['route']=='api' and row.get('api_provider')=='qwen' and candidates:
+            row['quota_state']='SEPARATE_CONSOLE'
+        if not observations:
+            continue
+        connection,binding,observation=max(observations,key=lambda item:item[2].get('checked_at',0))
+        official=observation.get('last_success') if observation.get('last_success_account_binding')==binding else None
+        official=official or {}
+        row.update(quota_state='READABLE', refresh={'connection_id':connection['id'], 'connection_revision':connection['revision'],
+                    'account_binding':binding}, refresh_status=observation.get('status'), official_at=official.get('observed_at'),
+                   buckets=official.get('buckets',[]), balances=official.get('balances',[]), balance_available=official.get('is_available'))
+    return rows
 
 
 def overview(service, days=7):
@@ -128,7 +166,8 @@ def overview(service, days=7):
             for key, source in (('input_tokens','input'), ('output_tokens','output')):
                 if row[source] is not None:
                     total[key] = (total[key] or 0) + row[source]
-        quotas = list(_quotas(service, service.resources.catalog(db=db), usage)) + account_overview(db, receipts)
+        resources = service.resources.catalog(db=db)
+        quotas = list(_quotas(service, resources, usage)) + _partner_quotas(service, resources, account_overview(db, receipts))
         partner_tasks = []
         for group in partner_work_report(db, records=receipts):
             observed = [row for row in receipts if row.get('run_id') == group['id']]

@@ -200,10 +200,16 @@ func replaceAgentConnection(s *storage.Session, old map[string]any, release comp
 	if err != nil || len(exists.Rows) == 0 {
 		return err
 	}
-	_, err = s.Execute(`INSERT INTO collaboration(kind,id,data,updated) SELECT kind,?,json_set(data,'$.id',?,'$.connection_id',?,'$.revision',?),? FROM collaboration
+	for _, prefix := range []string{"model-defaults:", "model-defaults:chat:"} {
+		id := prefix + str(next["id"])
+		_, err = s.Execute(`INSERT INTO collaboration(kind,id,data,updated) SELECT kind,?,json_set(data,'$.id',?,'$.connection_id',?,'$.revision',?),? FROM collaboration
         WHERE kind='partner_model_defaults' AND id=? AND CAST(json_extract(data,'$.revision') AS TEXT)=?`,
-		[]any{"model-defaults:" + str(next["id"]), "model-defaults:" + str(next["id"]), next["id"], fmt.Sprint(next["revision"]), now(), "model-defaults:" + str(old["id"]), fmt.Sprint(old["revision"])})
-	return err
+			[]any{id, id, next["id"], fmt.Sprint(next["revision"]), now(), prefix + str(old["id"]), fmt.Sprint(old["revision"])})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func (a *App) agentUpdateConnections(s *storage.Session, row officialAgentUpdate) ([]map[string]any, error) {

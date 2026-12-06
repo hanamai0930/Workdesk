@@ -29,6 +29,9 @@ class ExecutionResources:
 
     def partner_defaults(self,db,p):
         from .partner_connections import selected
+        scope=p.get('scope','work')
+        if scope not in ('chat','work') or scope=='chat' and 'work_access' in p:
+            raise ValueError('请选择 Chat 或 Work 的默认配置。')
         if not p.get('connection_revision'):
             raise ValueError('请选择当前版本的工作连接。')
         connection=selected(db,p.get('connection_id'),p['connection_revision'],self.s.locations)
@@ -36,9 +39,20 @@ class ExecutionResources:
         effort=p.get('effort') or 'default'
         if not entry or (effort!='default' and effort not in entry['efforts']):
             raise ValueError('型号或思考强度不在当前连接目录中，请刷新。')
-        return self.s.collaboration.put(db,'partner_model_defaults',{
-            'id':'model-defaults:'+connection['id'],'connection_id':connection['id'],
-            'revision':connection['revision'],'model':entry['id'],'effort':effort})
+        preference={'id':'model-defaults:'+('chat:' if scope=='chat' else '')+connection['id'],
+                    'connection_id':connection['id'],'revision':connection['revision'],
+                    'scope':scope,'model':entry['id'],'effort':effort}
+        if scope=='work' and 'work_access' not in p and connection.get('saved_work_access'):
+            preference['work_access']=connection['saved_work_access']
+        if 'work_access' in p and p['work_access']:
+            access=p['work_access']
+            if not any(mode['id']==access and mode['supported'] and not mode.get('requires_computer_window')
+                       for mode in connection['permission_modes']):
+                raise ValueError('当前工作端不支持这项默认权限。')
+            if access=='full' and p.get('confirm_full_access') is not True:
+                raise ValueError('请确认完全访问权限。')
+            preference['work_access']=access
+        return self.s.collaboration.put(db,'partner_model_defaults',preference)
 
     def planning_preview(self,db,payload):
         from .resource_planning import preview
@@ -261,18 +275,17 @@ class ExecutionResources:
             raise ValueError('此合作型号未提供所选思考强度。')
 
     def quota_check(self,p):
-        if set(p)-{'connection_id','connection_revision'}:raise ValueError('额度查询字段不支持。')
+        from .quota_observations import quota_binding
+        if set(p)-{'connection_id','connection_revision','account_binding'}:raise ValueError('额度查询字段不支持。')
         with self.s.lock:
             if self.s.retiring:raise ValueError('服务正在更新，请刷新连接。')
             with self.s.store.read() as db:
                 c=next((c for c in self.connections(db,self.s.profiles.list()) if c['id']==p.get('connection_id')),None)
                 previous=next((o for o in self.rows(db,'quota_observation') if o['connection_id']==p.get('connection_id')),None)
-            if not c or c['revision']!=p.get('connection_revision'):
+            if not c or c['revision']!=p.get('connection_revision') or quota_binding(c)!=p.get('account_binding'):
                 raise ValueError('额度连接已变化或不可用，请刷新后查询。')
-            if c['provider'] not in {'codex','deepseek'}:
-                raise ValueError('该工作端尚未接通官方剩余额度查询。')
             if not self.quota_readable(c):
-                raise ValueError('额度连接已变化或不可用，请刷新后查询。')
+                raise ValueError('此连接尚未接通官方剩余额度查询，或连接不可用。')
             self.quota_readers+=1
         try:return self._quota_read(c,previous)
         finally:
@@ -280,6 +293,9 @@ class ExecutionResources:
 
     @staticmethod
     def quota_readable(connection):
+        if connection.get('kind')=='partner_connection':
+            return connection['available'] and (connection['route']=='account' and connection['provider']=='codex' or
+                    connection['route']=='api' and connection['api_provider'] in ('deepseek','kimi'))
         return (connection['provider']=='codex' and connection['available'] or
                 connection['provider']=='deepseek' and connection['enabled'] and
                 connection['status']=='LOCAL_REFERENCE_READY')
@@ -370,10 +386,14 @@ class ExecutionResources:
                 self.quota_readers-=1
 
     def _quota_read(self,c,previous):
-        from .quota_observations import read_codex, read_deepseek
+        from .quota_observations import quota_binding, read_codex, read_deepseek, read_partner_api, read_partner_codex
+        binding=quota_binding(c)
         try:
-            context=self.context(c).validate()
-            data=read_codex(context) if c['provider']=='codex' else read_deepseek(context.credentials()['deepseek'])
+            if c.get('kind')=='partner_connection':
+                data=read_partner_codex(self.s.locations,c) if c['route']=='account' else read_partner_api(self.s.locations,c)
+            else:
+                context=self.context(c).validate()
+                data=read_codex(context) if c['provider']=='codex' else read_deepseek(context.credentials()['deepseek'])
             snapshot={**data,'observed_at':time.time()}
             status='OBSERVED';error_class=None
         except Exception as exc:
@@ -383,13 +403,15 @@ class ExecutionResources:
             with self.s.store.write() as db:
                 current=next((v for v in self.connections(db,self.s.profiles.list()) if v['id']==c['id']),None)
                 old=next((o for o in self.rows(db,'quota_observation') if o['connection_id']==c['id']),None)
-                if not current or current['revision']!=c['revision']:raise ValueError('查询期间连接变化，未保存额度。')
+                if not current or current['revision']!=c['revision'] or quota_binding(current)!=binding or not self.quota_readable(current):
+                    raise ValueError('查询期间连接变化，未保存额度。')
                 if (old or {}).get('revision')!=(previous or {}).get('revision'):raise ValueError('已有更新的额度查询，请刷新显示。')
                 # A prior success is usable only with its own original binding.
                 last=snapshot or (old or {}).get('last_success')
                 last_revision=c['revision'] if snapshot else (old or {}).get('last_success_connection_revision')
                 value={'id':'quota-observation:'+c['id'],'connection_id':c['id'],
                     'revision':(old or {}).get('revision',0)+1,'connection_revision':c['revision'],
+                    'account_binding':binding,'last_success_account_binding':binding if snapshot else (old or {}).get('last_success_account_binding'),
                     'status':status,'checked_at':time.time(),'last_success':last,
                     'last_success_connection_revision':last_revision,'error_class':error_class,'no_dispatch':True}
                 self.save(db,'quota_observation',value)

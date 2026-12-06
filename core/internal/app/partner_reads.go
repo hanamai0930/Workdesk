@@ -60,6 +60,9 @@ func (a *App) decoratePartnerRuns(runs, accounts []map[string]any) error {
 
 func (a *App) decoratePartnerAccounts(accounts, runs []map[string]any) error {
 	for _, account := range accounts {
+		if account["partner_id"] == "codex" && account["label"] == "Codex 账号" {
+			account["label"] = "ChatGPT 账号"
+		}
 		if provider := accountAPIProvider(account); provider != "" {
 			account["api_provider"] = provider
 		}

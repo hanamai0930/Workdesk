@@ -13,7 +13,19 @@ DEEPSEEK_HARNESS = 'deepseek_harness'
 
 def catalog():
     value = json.loads(Path(__file__).with_name('partners').joinpath('api_providers.json').read_text(encoding='utf-8'))
+    for partner in value['partners']:
+        if partner['id']=='codex':
+            partner['name']='ChatGPT'
+    for provider in value['api_providers']:
+        if provider.get('partner_id')=='codex':
+            provider['partner_name']='ChatGPT'
     return value['partners'], value['api_providers']
+
+
+def display_account_label(partner, label):
+    if partner=='codex' and label in ('Codex','Codex 账号'):
+        return label.replace('Codex','ChatGPT',1)
+    return label
 
 
 def has_partner_tables(db):
@@ -132,7 +144,7 @@ def _record(run, account, value, at, source, identity, *, protocol=None, model=N
     pricing_provider = api if route == 'api' else 'deepseek' if harness and scope == 'NATIVE_MESSAGE' else None
     price = estimate(pricing_provider, model, numbers, at, time_basis or 'response_observed')
     return {'id': identity, 'provider': api or partner, 'partner_id': partner, 'api_provider': api,
-            'account_id': run.get('account_id'), 'account_label': account.get('label'), 'route': route,
+            'account_id': run.get('account_id'), 'account_label': display_account_label(partner,account.get('label')), 'route': route,
             'billing_channel': DEEPSEEK_HARNESS if harness else None,
             'run_id': run['id'], 'task_id': run.get('parent_task_id') or run['id'], 'attempt_id': run.get('parent_attempt_id') or run['id'],
             'parent_task_id':run.get('parent_task_id'),'parent_attempt_id':run.get('parent_attempt_id'), 'model': model, 'source': source,

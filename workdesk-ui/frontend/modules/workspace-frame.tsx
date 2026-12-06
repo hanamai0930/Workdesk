@@ -1,7 +1,10 @@
-import {useEffect, useRef, useState, type ComponentType, type ReactNode} from 'react';
+import {useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode} from 'react';
 import {ArrowLeft, ArrowRight, Bell, ClipboardList, Clock3, Ellipsis, FolderPlus, HardDrive, House, LibraryBig, Menu, MessagesSquare, PanelLeft, Plug, Plus, Search, Settings, SquarePen, Shield, X, CircleHelp, type LucideProps} from 'lucide-react';
 import {workspaceHref, type Project, type View, type WorkspaceChat} from './workspace-chat-data';
 import {QuotaPopup} from './shell';
+import {WorkspacePaneBoundary, WorkspacePaneSizing, useWorkspacePaneSizing} from './workspace-pane-resize';
+
+export {WorkspacePaneBoundary};
 
 type Mode = 'chat' | 'work' | 'split';
 type MenuName = 'view' | 'file' | 'edit' | 'layout' | 'help' | 'compact' | 'more' | 'account';
@@ -39,6 +42,9 @@ export function WorkspaceFrame({view,navigation,children,folder,chats=[],project
   const search=useRef<HTMLDialogElement>(null);
   const paneMode=mode||view.side;
   const groupHref=workspaceHref(view.chatId,'group',view.side);
+  const {root, resizing, refresh}=useWorkspacePaneSizing();
+
+  useLayoutEffect(()=>refresh(),[children,navOpen,drawer,refresh]);
 
   useEffect(()=>{
     const handleKey=(event:KeyboardEvent)=>{
@@ -104,7 +110,7 @@ export function WorkspaceFrame({view,navigation,children,folder,chats=[],project
     }}>{menuContent[name]}</div>;
   }
 
-  return <div className="workspace-frame" onClick={event=>{
+  return <WorkspacePaneSizing.Provider value={resizing}><div className="workspace-frame" onClick={event=>{
     if(event.target instanceof Element&&!event.target.closest('[data-frame-menu]'))setMenu(null);
   }}>
     <header className="bar">
@@ -125,7 +131,7 @@ export function WorkspaceFrame({view,navigation,children,folder,chats=[],project
       <div className="right"><IconButton icon={Plus} label="新建工作区聊天" onClick={onNewChat}/></div>
     </header>
 
-    <div className="root">
+    <div className="root" ref={root}>
       <nav className="rail" aria-label="功能分区">
         <RailLink icon={House} label="主页" href="#workspace" active/>
         <RailLink icon={LibraryBig} label="资料空间" href="#resources"/>
@@ -148,7 +154,7 @@ export function WorkspaceFrame({view,navigation,children,folder,chats=[],project
         </div>
       </nav>
 
-      <aside className={'nav'+(!navOpen&&!drawer?' hid':'')+(drawer?' drawer':'')} aria-label="工作区">
+      <aside className={'nav'+(!navOpen&&!drawer?' hid':'')+(drawer?' drawer':'')} id="workspace-width-target-workspace" aria-label="工作区">
         <div className="navhead"><h2>工作区</h2>
           <IconButton icon={Search} label="搜索工作区聊天" onClick={showSearch}/>
           {onRegisterWorkspace&&<IconButton icon={FolderPlus} label="新建工作区" onClick={onRegisterWorkspace}/>}
@@ -159,6 +165,7 @@ export function WorkspaceFrame({view,navigation,children,folder,chats=[],project
           <span><HardDrive aria-hidden="true"/>本地空间</span><small>{localUse}</small><i aria-hidden="true"/>
         </a></div>
       </aside>
+      <WorkspacePaneBoundary pane="workspace"/>
       <main className="surface">{children}</main>
     </div>
 
@@ -178,5 +185,5 @@ export function WorkspaceFrame({view,navigation,children,folder,chats=[],project
         </div>
       </div>
     </dialog>
-  </div>;
+  </div></WorkspacePaneSizing.Provider>;
 }

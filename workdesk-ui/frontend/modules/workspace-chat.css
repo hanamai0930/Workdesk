@@ -1464,10 +1464,8 @@
   }
   .workspace-frame .wd-chat-handoff legend { padding-inline-end:6px; font-size:12px; color:var(--muted); }
   .workspace-frame .wd-chat-handoff label,
-  .workspace-frame .wd-chat-target label,
-  .workspace-frame .wd-chat-mention-picker label { display:flex; align-items:center; flex-wrap:wrap; gap:7px; }
-  .workspace-frame .wd-chat-handoff :is(input:not([type="checkbox"]),select),
-  .workspace-frame .wd-chat-mention-picker select {
+  .workspace-frame .wd-chat-target label { display:flex; align-items:center; flex-wrap:wrap; gap:7px; }
+  .workspace-frame .wd-chat-handoff :is(input:not([type="checkbox"]),select) {
     min-width:0;
     max-width:100%;
     padding:4px 7px;
@@ -1476,18 +1474,6 @@
     background:var(--workspace-white);
   }
   .workspace-frame .wd-chat-file-picker { display:flex; gap:5px; flex-wrap:wrap; margin-block:5px; }
-  .workspace-frame .wd-chat-mention-picker {
-    display:grid;
-    grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr));
-    gap:3px 8px;
-    margin-block:4px;
-    padding:6px;
-    border:1px solid var(--border);
-    border-radius:7px;
-    background:var(--workspace-bg);
-  }
-  .workspace-frame .wd-chat-mention-picker a { margin:3px; font-size:12px; }
-  .workspace-frame .wd-chat-mention-picker label { padding:3px; font-size:12px; }
   .workspace-frame .wd-chat-official summary {
     display:flex;
     align-items:center;

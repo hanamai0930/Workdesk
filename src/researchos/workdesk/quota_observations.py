@@ -7,12 +7,21 @@ import subprocess
 import time
 from hashlib import sha256
 from pathlib import Path
+from decimal import Decimal
 from urllib.request import Request, build_opener
 
 from .paths import clean_env, legacy
 
 
 QWEN_QUOTA_PROFILE='workdesk-quota'
+
+
+def quota_binding(connection):
+    if connection.get('kind') != 'partner_connection':
+        return None
+    from .store import digest
+    fields = ('id', 'revision', 'release_id', 'account_id', 'auth_generation', 'secret_version', 'route', 'api_provider')
+    return digest({key:connection.get(key) for key in fields})
 
 
 def qwen_cli(locations,source):
@@ -164,10 +173,14 @@ def money_text(value):
 
 
 def read_deepseek(secret):
+    return read_deepseek_key(secret.reveal_for_provider())
+
+
+def read_deepseek_key(key):
     from .profiles import NoRedirect
 
     request = Request('https://api.deepseek.com/user/balance', headers={
-        'Authorization': 'Bearer ' + secret.reveal_for_provider(), 'Accept': 'application/json'})
+        'Authorization': 'Bearer ' + key, 'Accept': 'application/json'})
     with build_opener(NoRedirect()).open(request, timeout=10) as response:
         body = json.loads(response.read(65537))
     if not isinstance(body,dict):raise ValueError('DeepSeek 余额响应格式无效。')
@@ -183,6 +196,34 @@ def read_deepseek(secret):
     return {'source': 'OFFICIAL_DEEPSEEK_API', 'buckets': [], 'balances': result,
             'is_available': body['is_available'], 'enforcement': 'INFORMATION_ONLY',
             'raw_identity_saved': False}
+
+
+def read_partner_api(locations, connection):
+    from .chat_api_credentials import read_key
+    from .profiles import NoRedirect
+
+    provider = connection['api_provider']
+    if provider not in ('deepseek', 'kimi'):
+        raise ValueError('此 API 未接通额度查询。')
+    key = read_key(locations, connection['account_id'], connection['secret_version']).decode('utf-8')
+    if not key or any(character.isspace() for character in key):
+        raise ValueError('原 API Key 无效。')
+    if provider == 'deepseek':
+        return read_deepseek_key(key)
+    request = Request('https://api.moonshot.ai/v1/users/me/balance', headers={
+        'Authorization':'Bearer '+key, 'Accept':'application/json'})
+    with build_opener(NoRedirect()).open(request, timeout=10) as response:
+        body = json.loads(response.read(65537), parse_float=Decimal)
+    if not isinstance(body, dict) or body.get('code') != 0 or body.get('status') is not True or not isinstance(body.get('data'), dict):
+        raise ValueError('Kimi 余额响应无效。')
+    balance = {'currency':'USD'}
+    for field, wire in (('total_balance','available_balance'), ('granted_balance','voucher_balance'), ('topped_up_balance','cash_balance')):
+        value = body['data'].get(wire)
+        if type(value) not in (int, Decimal) or not -10**18 < value < 10**18:
+            raise ValueError('Kimi 余额数值无效。')
+        balance[field] = money_text(format(value, 'f'))
+    return {'source':'OFFICIAL_KIMI_API', 'buckets':[], 'balances':[balance],
+            'enforcement':'INFORMATION_ONLY', 'raw_identity_saved':False}
 
 
 def number(value, maximum=None):
@@ -248,10 +289,30 @@ def normalize(value):
 
 def read_codex(locations):
     transport=legacy(locations,'codex-harness','rpc');executable=locations.codex
-    if not executable:raise ValueError('未找到本机Codex程序。')
+    if not executable:raise ValueError('未找到本机 ChatGPT 工作端。')
     env=clean_env();env['CODEX_HOME']=str(locations.codex_home)
     rpc=transport.Rpc(transport.codex_command(str(executable))+['-c','project_doc_max_bytes=0','-c','features.apps=false'],
                       locations.data,env,max_frame=None)
+    return _read_codex_metadata(rpc)
+
+
+def read_partner_codex(locations, connection):
+    from . import bridge
+    from ._compat.rpc import Rpc
+    from .partners.launch import build_launch
+    from .workspace import plain
+
+    target=bridge.call('partner.quota.prepare', {'connection_id':connection['id'],
+        'connection_revision':int(connection['revision']), 'account_revision':connection['account_revision']})
+    home=plain(Path(target['home']), locations.user)
+    plain(home/'.codex', home)
+    spec=build_launch({'partner_id':'codex','mode':'inspect','route':'account','entry':target['entry'],
+                       'home':str(home),'workspace':str(locations.data)})
+    rpc=Rpc(spec.argv+['-c','project_doc_max_bytes=0','-c','features.apps=false'],spec.cwd,spec.env)
+    return _read_codex_metadata(rpc)
+
+
+def _read_codex_metadata(rpc):
     deadline=time.monotonic()+16  # Leave time to close the owned reader within the HTTP timeout.
     def request(method,params,maximum=10):
         remaining=deadline-time.monotonic()

@@ -15,7 +15,7 @@ def qwen_runtime(spec):
 
 
 SERVICES = {
-    'codex': {'name': 'Codex', 'harness': 'Codex app-server',
+    'codex': {'name': 'ChatGPT', 'harness': 'Codex app-server',
               'execution': 'codex_native', 'native_resume': True,
               'interrupt': 'turn_interrupt',
               'source': 'https://developers.openai.com/codex/app-server'},

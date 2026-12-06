@@ -5,7 +5,7 @@ import json
 from pathlib import Path
 
 
-CODEX_WORKSPACE_REJECTION = 'Codex 未确认所选工作区写入权限和审批方式。请核对原生沙箱设置；未发送模型请求。'
+CODEX_WORKSPACE_REJECTION = 'ChatGPT 未确认所选工作区写入权限和审批方式。请核对原生沙箱设置；未发送模型请求。'
 
 
 def _catalog():
@@ -18,7 +18,7 @@ def _catalog():
     rows = []
     for partner in partners:
         row = deepcopy(by_id[partner['id']])
-        row['name'] = partner['name']
+        row['name'] = 'ChatGPT' if partner['id'] == 'codex' else partner['name']
         if row.get('default') != 'workspace' or not any(mode.get('id') == 'workspace' and mode.get('supported') is True for mode in row['modes']):
             raise ValueError('官方工作端缺少安全的默认审批方式。')
         rows.append(row)
@@ -91,7 +91,7 @@ def validate_codex_receipt(receipt, permission):
     expected = permission['native']['thread']
     for key in ('approvalPolicy','approvalsReviewer'):
         if key in receipt and receipt[key] != expected[key]:
-            raise ValueError('Codex 官方生效审批设置与本次选择不符；未发送模型请求。')
+            raise ValueError('ChatGPT 官方生效审批设置与本次选择不符；未发送模型请求。')
     sandbox = receipt.get('sandbox')
     if permission.get('value') == 'computer_only':
         if (receipt.get('approvalPolicy') != 'never' or receipt.get('approvalsReviewer') != 'user'
@@ -99,7 +99,7 @@ def validate_codex_receipt(receipt, permission):
                 or not isinstance(sandbox, dict) or sandbox.get('type') != 'readOnly'
                 or sandbox.get('networkAccess') is not False or receipt.get('runtimeWorkspaceRoots') != []
                 or (receipt.get('thread') or {}).get('environments') != []):
-            raise ValueError('Codex 未确认只读、无执行环境和空工作区权限；未发送消息。')
+            raise ValueError('ChatGPT 未确认只读、无执行环境和空工作区权限；未发送消息。')
         return
     if permission.get('value') == 'coordination_readonly':
         if (receipt.get('approvalPolicy') != 'never' or not isinstance(sandbox, dict)
@@ -113,4 +113,4 @@ def validate_codex_receipt(receipt, permission):
     if isinstance(sandbox, dict):
         native = {'workspace-write':'workspaceWrite','danger-full-access':'dangerFullAccess','read-only':'readOnly'}[expected['sandbox']]
         if sandbox.get('type') != native:
-            raise ValueError('Codex 官方生效文件权限与本次选择不符；未发送模型请求。')
+            raise ValueError('ChatGPT 官方生效文件权限与本次选择不符；未发送模型请求。')

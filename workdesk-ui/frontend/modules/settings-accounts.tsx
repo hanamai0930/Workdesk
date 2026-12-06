@@ -5,7 +5,7 @@ import { Card } from '../components/ui/card';
 import { NativeSelect } from '../components/ui/native-select';
 import './settings-accounts.css';
 
-const providers = { codex: 'Codex', deepseek: 'DeepSeek', qwen: 'Qwen' };
+const providers = { codex: 'ChatGPT', deepseek: 'DeepSeek', qwen: 'Qwen' };
 const modelFamilies = { codex: 'GPT', deepseek: 'DeepSeek', qwen: 'Qwen' };
 type Provider = keyof typeof providers;
 type Selection = { model: string; effort: string; tier: string };

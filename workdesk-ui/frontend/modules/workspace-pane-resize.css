@@ -1,0 +1,29 @@
+@scope ([data-ui-module="workspace-chat"]) {
+  .workspace-frame .workspace-pane-boundary {
+    position:relative;
+    flex:0 0 0;
+    z-index:2;
+  }
+  .workspace-frame .workspace-pane-grip {
+    position:absolute;
+    inset:0 -5px;
+    cursor:col-resize;
+    touch-action:none;
+    outline:none;
+  }
+  .workspace-frame .workspace-pane-grip::after {
+    content:"";
+    position:absolute;
+    inset:0 4px;
+  }
+  .workspace-frame .workspace-pane-grip:is(:hover,:focus-visible,[data-dragging])::after {
+    background:var(--accent);
+  }
+  .workspace-frame:has(.workspace-pane-grip[data-dragging]) {
+    user-select:none;
+    cursor:col-resize;
+  }
+  .workspace-frame .pane + .workspace-pane-boundary + .pane {
+    border-left:1px solid var(--border);
+  }
+}

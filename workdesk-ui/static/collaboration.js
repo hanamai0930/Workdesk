@@ -26,7 +26,7 @@
 
   const planLabels={PROPOSED:'待确认',APPROVED:'已确认',RETURN:'已退回',REJECT:'已拒绝',SUPERSEDED:'已由新版替代'};
   const queueLabels={RUNNING:'派发中',PAUSED:'队列已暂停',COMPLETE:'队列已完成'};
-  const displayProviders={codex:'Codex',deepseek:'DeepSeek',qwen:'Qwen'};
+  const displayProviders={codex:'ChatGPT',deepseek:'DeepSeek',qwen:'Qwen'};
   const label=(labels,key)=>Object.hasOwn(labels,key)?labels[key]:key||'状态待核对';
   const ledgerLink=(href,title,detail,status)=>`<li><a class="co-ledger-row" href="${h(href)}">
     <span class="co-ledger-text"><strong>${h(title)}</strong>${detail?`<small>${h(detail)}</small>`:''}</span>

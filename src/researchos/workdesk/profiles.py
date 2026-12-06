@@ -19,7 +19,7 @@ class NoRedirect(HTTPRedirectHandler):
 
 
 DEFAULTS={
- 'codex':{'name':'Codex','harness':'Codex app-server','model':'gpt-6-luna','effort':'low','tier':'fast',
+ 'codex':{'name':'ChatGPT','harness':'Codex app-server','model':'gpt-6-luna','effort':'low','tier':'fast',
           'auth':'subscription','resume':'native_session','interrupt':'turn_interrupt',
           'evidence':'2026-10-16有限真实样板；通用适配器须重新验证'},
  'deepseek':{'name':'DeepSeek','harness':'DeepSeek Harness','model':'deepseek-flash','effort':'off','tier':'standard',

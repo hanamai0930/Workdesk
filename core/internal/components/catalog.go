@@ -16,7 +16,7 @@ type Partner struct {
 
 func Catalog() []Partner {
 	return []Partner{
-		{ID: "codex", Name: "Codex", Endpoint: "Codex app-server", AccountSupport: "OFFICIAL_LOGIN", APISupport: "CUSTOM_PROVIDER", Package: "@openai/codex", Sources: []string{"https://github.com/openai/codex", "https://developers.openai.com/codex/auth/"}},
+		{ID: "codex", Name: "ChatGPT", Endpoint: "Codex app-server", AccountSupport: "OFFICIAL_LOGIN", APISupport: "CUSTOM_PROVIDER", Package: "@openai/codex", Sources: []string{"https://github.com/openai/codex", "https://developers.openai.com/codex/auth/"}},
 		{ID: "deepseek", Name: "DeepSeek", Endpoint: "DeepSeek Harness", AccountSupport: "OFFICIAL_LOGIN", APISupport: "OFFICIAL_API", Package: "@deepseek-ai/dsh", Sources: []string{"https://github.com/deepseek-ai/deepseek-harness", "https://deepseek-harness.github.io/deepseek-harness/en/guide/providers"}},
 		{ID: "qwen", Name: "Qwen", Endpoint: "Qwen Code", AccountSupport: "OFFICIAL_LOGIN", APISupport: "CUSTOM_PROVIDER", Package: "@qwen-code/qwen-code", Sources: []string{"https://qwenlm.github.io/qwen-code-docs/en/users/quickstart/", "https://qwenlm.github.io/qwen-code-docs/en/users/configuration/auth/"}, Notes: "官网Quickstart提供chat.qwen.ai Plus/Pro账号路线；旧OAuth终止与当前官方账号登录分别记录。"},
 		{ID: "claude", Name: "Claude", Endpoint: "Claude Code", AccountSupport: "OFFICIAL_LOGIN", APISupport: "ANTHROPIC_COMPATIBLE", Package: "@anthropic-ai/claude-code", Sources: []string{"https://code.claude.com/docs/en/authentication", "https://api-docs.deepseek.com/quick_start/agent_integrations/claude_code/"}},

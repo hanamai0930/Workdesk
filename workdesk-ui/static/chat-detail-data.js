@@ -135,7 +135,7 @@
     const model=text(config.config?.model),replies=savedReplies(messages);
     const metadata=[
       {label:'连接方式',value:apiChat?'API 连接':official?'官方网页':'本地保存的历史聊天'},
-      ...(providers[provider]?[{label:'服务提供方',value:provider==='codex'&&!official?'Codex':providers[provider]}]:[]),
+      ...(providers[provider]?[{label:'服务提供方',value:provider==='codex'&&!official?'ChatGPT':providers[provider]}]:[]),
       ...(model?[{label:official?'本地保存的型号':'模型',value:model}]:[]),
       {label:'本地消息记录',value:number.format(messages.length)+' 条'}
     ];

@@ -67,7 +67,7 @@ function InstalledNativeCapabilities({initialPartner}:{initialPartner?:string}) 
       <InventoryList title="含 MCP 配置的组件包" names={inventory.mcp_manifests}/>
       {inventory.task_mcp&&<><InventoryList title="最近任务传入的 MCP" names={inventory.task_mcp.servers}/>
         <p className="wd-settings-empty">{new Date(inventory.task_mcp.at*1000).toLocaleString()} · {inventory.task_mcp.connection_state==='OFFICIAL_CONNECTED'?'工作端已确认连接':'已配置，连接待工作端确认'}</p></>}
-      {partner==='codex'&&<p className="wd-settings-empty">Codex 桌面的 computer-use 依赖宿主电脑控制服务。OpenAI 的桌面 Office 插件依赖宿主运行环境。支持任务 MCP 的版本可在独立工作中通过 workdesk_documents 提请文档操作授权。</p>}
+      {partner==='codex'&&<p className="wd-settings-empty">ChatGPT 工作端的 computer-use 依赖宿主电脑控制服务。OpenAI 的桌面 Office 插件依赖宿主运行环境。支持任务 MCP 的版本可在独立工作中通过 workdesk_documents 提请文档操作授权。</p>}
       {partner==='deepseek'&&inventory.default_skills&&<p className="wd-settings-empty">DeepSeek SDK 预置 Office 技能；渲染、转换和重算由其 Office Kit 提供。工作台文档工具可另行发起授权。</p>}
       {observation?<><h3>最近一次原生会话报告</h3><p className="wd-settings-empty">{new Date(observation.at*1000).toLocaleString()}</p>
         <InventoryList title="会话 Skills" names={observation.skills}/><InventoryList title="会话 MCP 服务" names={observation.mcp}/>

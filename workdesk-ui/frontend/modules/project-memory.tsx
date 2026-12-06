@@ -20,7 +20,7 @@ const types:Record<string,string>={user_note:'用户交代事项',user_instructi
 const formations:Record<string,string>={explicit:'用户明确保存',observed:'伙伴观察整理',automatic:'本机自动整理'};
 const life:Record<string,string>={active:'当前适用',deferred:'暂缓',abandoned:'已放弃'};
 const linkKinds:Record<string,string>={project:'项目',partner:'伙伴小房间',room:'讨论室',dialogue:'对话'};
-const partners:Record<string,string>={codex:'Codex',deepseek:'DeepSeek',claude:'Claude',qwen:'Qwen',kimi:'Kimi',gemini:'Gemini',glm:'GLM',grok:'Grok'};
+const partners:Record<string,string>={codex:'ChatGPT',deepseek:'DeepSeek',claude:'Claude',qwen:'Qwen',kimi:'Kimi',gemini:'Gemini',glm:'GLM',grok:'Grok'};
 const blank={title:'',body:'',area:'note',record_type:'user_note',condition:'',lifecycle:'active',links:[] as MemoryLink[]};
 function sourceLink(ref:Source){
   const text=(ref.title||ref.id||ref.kind)+(ref.revision?' · r'+ref.revision:'');

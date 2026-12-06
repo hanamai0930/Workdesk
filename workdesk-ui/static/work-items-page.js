@@ -2148,7 +2148,7 @@
   const usageCurrency=new Intl.NumberFormat('zh-CN',{style:'currency',currency:'CNY',maximumFractionDigits:9});
   const usageColumns=[['input','输入'],['cache_hit','命中缓存输入'],['cache_miss','未命中缓存输入'],['output','输出'],['tokens','总 Token']];
   const usageHeadings='<th scope="col" class="wi-usage-model">模型</th>'+usageColumns.map(([,label])=>'<th scope="col">'+label+'</th>').join('')+'<th scope="col">估算费用</th>';
-  const usageProviders={codex:'Codex',deepseek:'DeepSeek',qwen:'Qwen'};
+  const usageProviders={codex:'ChatGPT',deepseek:'DeepSeek',qwen:'Qwen'};
   const usageNumber=value=>Number.isFinite(value)?usageInteger.format(value):'—';
   function usageTime(epoch){
     if(!Number.isFinite(epoch))return '—';
@@ -2619,7 +2619,7 @@
     try{
       const result=await S.request('work-items/public-thoughts?'+new URLSearchParams({id:item.id,run:runId}));
       if(!isSelected()||result.run_id!==runId)return;
-      const label={codex:'Codex 公开摘要',deepseek:'DeepSeek 公开思考',qwen:'Qwen Code 公开思考'}[result.provider];
+      const label={codex:'ChatGPT 公开摘要',deepseek:'DeepSeek 公开思考',qwen:'Qwen Code 公开思考'}[result.provider];
       content.innerHTML=result.notes.length
         ?`<p class="wi-thought-source">${h(label)}${result.more?' · 显示最近 80 段':''}</p>${result.notes.map(note=>
           `<article class="markdown">${markdown(note.text)}</article>`).join('')}`

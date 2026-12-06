@@ -1,0 +1,61 @@
+@scope ([data-ui-module="workspace-chat"]) {
+  .wd-turn-dialog {
+    width:min(635px,calc(100vw - 24px));max-height:min(86dvh,730px);margin:auto;padding:0;
+    color:var(--ink);background:var(--workspace-white);border:1px solid var(--border);border-radius:12px;
+    box-shadow:0 18px 60px #2030544d;overflow:auto;
+  }
+  .wd-turn-dialog::backdrop { background:#18213b54; }
+  .wd-turn-head,.wd-turn-top,.wd-turn-footer { display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 14px; }
+  .wd-turn-head,.wd-turn-top { border-bottom:1px solid var(--border);justify-content:space-between; }
+  .wd-turn-head h2 { font-size:17px; }
+  .wd-turn-top,.wd-turn-people,.wd-turn-permission { background:var(--workspace-bg); }
+  .wd-turn-dialog small { color:var(--muted); }
+  .wd-turn-scopes { display:flex;gap:3px;border:1px solid var(--border);border-radius:8px;padding:3px; }
+  .wd-turn-dialog .wd-turn-scopes button {
+    display:inline-flex;align-items:center;justify-content:center;min-width:61px;min-height:27px;
+    padding:3px 9px;border-radius:5px;font-size:13px;color:var(--muted);
+  }
+  .wd-turn-dialog .wd-turn-scopes button[aria-pressed=true] { color:var(--accent);background:var(--workspace-white);font-weight:650;box-shadow:var(--shadow); }
+  .wd-turn-layout { min-width:0; }
+  .wd-turn-layout.grouped { display:grid;grid-template-columns:160px minmax(0,1fr); }
+  .wd-turn-people { min-width:0;padding:8px 7px;border-right:1px solid var(--border); }
+  .wd-turn-people button {
+    display:flex;align-items:center;gap:6px;padding:4px 6px;border-radius:7px;min-height:34px;width:100%;
+    text-align:left;font-size:12px;
+  }
+  .wd-turn-people button:hover { background:var(--workspace-hover); }
+  .wd-turn-people button[aria-pressed=true] { background:var(--pale);color:var(--accent); }
+  .wd-turn-people small { margin-left:auto;font-size:10px;white-space:nowrap; }
+  .wd-turn-people .av { width:22px;height:22px;flex:none;font-size:11px;border-radius:6px; }
+  .wd-turn-panel { padding:14px 17px;min-width:0; }
+  .wd-turn-person { display:flex;align-items:center;gap:8px;margin-bottom:12px; }
+  .wd-turn-person small { display:block;font-size:11px; }
+  .wd-turn-person .chip { margin-left:auto; }
+  .wd-turn-person .chip[aria-pressed=true] { color:var(--accent);background:var(--pale); }
+  .wd-turn-fields { display:grid;gap:10px; }
+  .wd-turn-fields label { display:grid;gap:4px;min-width:0;font-weight:550;font-size:13px; }
+  .wd-turn-fields select { min-width:0;width:100%;padding:7px 8px;border:1px solid var(--border);border-radius:7px;background:var(--workspace-white);font-weight:400; }
+  .wd-turn-fields select:disabled { color:var(--muted);background:var(--workspace-bg); }
+  .wd-turn-model-row { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px; }
+  .wd-turn-permission { border:1px solid var(--border);border-radius:8px;padding:8px 10px; }
+  .wd-turn-permission p,.wd-turn-confirm { display:flex;align-items:center;gap:7px;font-size:12px; }
+  .wd-turn-permission p svg { color:var(--accent);width:15px;height:15px; }
+  .wd-turn-permission small { display:block;margin-top:3px; }
+  .wd-turn-confirm { margin-top:8px;color:light-dark(#815320,#ffddb2); }
+  .wd-turn-confirm input { accent-color:var(--accent);flex:none; }
+  .wd-turn-unavailable { padding:16px 4px; }
+  .wd-turn-footer { justify-content:flex-end;border-top:1px solid var(--border);font-size:12px; }
+  .wd-turn-footer .spacer { flex:1; }
+  .wd-turn-footer :is(.primary,.secondary) { padding:5px 10px; }
+  .wd-turn-chip { max-width:min(220px,100%);min-width:0;white-space:nowrap; }
+  .panehead .tail { flex-wrap:wrap;justify-content:flex-end; }
+  .panehead .trace { white-space:nowrap; }
+  @media(max-width:580px){
+    .wd-turn-layout.grouped { grid-template-columns:minmax(0,1fr); }
+    .wd-turn-people { display:flex;overflow:auto;gap:3px;border-right:0;border-bottom:1px solid var(--border); }
+    .wd-turn-people button { flex:none;width:max-content; }
+    .wd-turn-people small { margin-left:2px; }
+    .wd-turn-panel { padding:11px 12px; }
+    .wd-turn-footer { padding-inline:9px; }
+  }
+}

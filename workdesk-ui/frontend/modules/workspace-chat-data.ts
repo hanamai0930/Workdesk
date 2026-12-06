@@ -1,4 +1,5 @@
 import {modelName, partnerName} from '../lib/partner-labels';
+import {effortNames,reasoningLevels} from './work-model-picker';
 
 export type Side = 'chat' | 'work';
 export type Project = {id:string; name:string; root:string};
@@ -6,7 +7,8 @@ export type WorkspaceChat = {id:string; project_id:string; title:string; created
 export type Member = {provider:string; model:string; effort:string; tier:string; connection_id:string; connection_revision:string};
 type Model = {id:string; name?:string; default_effort?:string; efforts?:string[]; tiers?:string[]};
 type ConnectionRoute = 'account'|'api';
-export type Connection = {id:string; revision:string|number; provider:string; partner_id?:string; route?:ConnectionRoute; name:string; choice_label?:string; available:boolean; model?:string; effort?:string; turn_models?:Model[]};
+export type PermissionMode = {id:string; name:string; description?:string; supported?:boolean; requires_computer_window?:boolean};
+export type Connection = {id:string; revision:string|number; provider:string; partner_id?:string; route?:ConnectionRoute; name:string; choice_label?:string; source_label?:string; account_label?:string; available:boolean; model?:string; effort?:string; turn_models?:Model[]; chat_defaults?:{model:string;effort:string}; work_access?:string; permission_modes?:PermissionMode[]};
 export type Catalog = {connections:Connection[]; preferred_routes?:Record<string,ConnectionRoute>; endpoints:{id:string; model_catalog:{models:{model:string; display_name?:string; runnable?:boolean; selection_efforts?:string[]; efforts?:string[]; tiers?:string[]; default_effort?:string}[]}}[]};
 export type Quote = {message_id:string; revision:number; text_sha256:string; start:number; end:number};
 export type CapturedQuote = Quote & {text:string; author?:string; role?:string; member?:Member};
@@ -18,7 +20,7 @@ type Delivery = {at:number; result_id:string; snapshot_hash:string; attempt_id:s
 export type Work = {id:string; task_id:string; origin:Origin; title:string; file:string; partner_id:string; state:string; created:number; delivery?:Delivery|null};
 export type WorkReceipt = {id:string; work_id:string; channel:string; at:number; text:string};
 export type WorkRead = {tasks:Work[]; receipts:WorkReceipt[]};
-export type WorkDetail = Work & {instructions:{id:string; origin:Origin; text:string; references:CapturedQuote[]; at:number; attempt_id:string; baseline:{sha256:string; bytes:number}; deliver:boolean}[]; rounds:{attempt_id:string; run_id?:string; state:string; answer?:string; delivery?:Delivery|null; version?:Delivery|null; problem?:string}[]; source_messages?:Message[]};
+export type WorkDetail = Work & {instructions:{id:string; origin:Origin; text:string; references:CapturedQuote[]; at:number; attempt_id:string; baseline:{sha256:string; bytes:number}; deliver:boolean; configuration?:{model:string;effort:string;work_access?:string;work_access_label?:string;source_label?:string}}[]; rounds:{attempt_id:string; run_id?:string; state:string; answer?:string; delivery?:Delivery|null; version?:Delivery|null; problem?:string}[]; source_messages?:Message[]};
 export type Version = {file:string; sha256:string; bytes:number; content:string};
 export type VersionRead = {before:Version; after?:Version|null; diff?:string};
 
@@ -60,8 +62,51 @@ export function choices(catalog?:Catalog) {
     const label=connection.choice_label||[connection.name,modelName(model.id,model.name)].filter(Boolean).join(' · ');
     const routeLabel=connection.route==='account'?'官方账号':connection.route==='api'?'API':'';
     const preferred=!!connection.route&&catalog.preferred_routes?.[connection.provider]===connection.route;
-    return [{connection,member,label:[label,routeLabel,preferred?'默认':''].filter(Boolean).join(' · ')}];
+    return [{connection,member,models,label:[label,routeLabel,preferred?'默认':''].filter(Boolean).join(' · ')}];
   })||[];
+}
+
+export type Choice = ReturnType<typeof choices>[number];
+export type TurnSelection = {id:string; revision:string; model?:string; effort?:string; access?:string};
+export type TurnSelections = Record<string,TurnSelection|undefined>;
+export const effortLevels=reasoningLevels;
+export const availablePermissions=(choice:Choice)=>choice.connection.permission_modes?.filter(mode=>mode.supported===true&&!mode.requires_computer_window&&mode.id!=='computer_only')||[];
+export const effortLabel=(value:string)=>effortNames[value]||value;
+
+export function selectionFor(choice:Choice,side:Side,change?:Partial<TurnSelection>):TurnSelection {
+  const preferred=side==='chat'?choice.connection.chat_defaults:undefined;
+  const requested=change?.model||preferred?.model||choice.member.model;
+  const model=choice.models.find(value=>value.id===requested)||choice.models[0];
+  const effort=change?.effort||(side==='chat'&&preferred?.model===model.id?preferred.effort:undefined)||
+    (model.id===choice.member.model?choice.member.effort:model.default_effort)||'default';
+  return {id:choice.connection.id,revision:choice.member.connection_revision,model:model.id,
+    effort:effortLevels(model.efforts).includes(effort)?effort:'default',
+    ...(side==='work'?{access:change?.access||choice.connection.work_access||'workspace'}:{})};
+}
+
+export function effectiveTurn(options:Choice[],side:Side,selection?:TurnSelection,fallback?:Choice) {
+  const choice=selection?options.find(item=>item.connection.id===selection.id&&item.member.connection_revision===selection.revision):fallback;
+  if(!choice)return undefined;
+  const value=selectionFor(choice,side,selection);
+  if(selection?.model&&selection.model!==value.model||selection?.effort&&selection.effort!==value.effort)return undefined;
+  if(side==='work'&&value.access!=='workspace'&&!availablePermissions(choice).some(mode=>mode.id===value.access))return undefined;
+  const model=choice.models.find(item=>item.id===value.model)!;
+  const member={...choice.member,model:model.id,effort:value.effort!,tier:model.tiers?.includes('standard')||!model.tiers?.length?'standard':model.tiers[0]};
+  return {...choice,value,member};
+}
+
+export const selectionStamp=(value:TurnSelection)=>JSON.stringify([value.id,value.revision,value.model,value.effort,value.access]);
+
+export function readSessionTurn(key:string):TurnSelections {
+  if(!key)return {};
+  try {
+    const entries=JSON.parse(localStorage.getItem(key)||'{}');
+    return Object.fromEntries(Object.entries(entries||{}).flatMap(([id,item])=>{
+      const value=item as Partial<TurnSelection>|null;
+      return value&&typeof value.id==='string'&&typeof value.revision==='string'&&typeof value.model==='string'&&typeof value.effort==='string'&&
+        (value.access===undefined||typeof value.access==='string')?[[id,{id:value.id,revision:value.revision,model:value.model,effort:value.effort,access:value.access}]]:[];
+    }));
+  } catch {return {};}
 }
 
 export function quoteRange(message:Message,start=0,end=[...message.text].length):CapturedQuote {

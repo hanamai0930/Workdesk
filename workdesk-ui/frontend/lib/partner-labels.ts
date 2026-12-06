@@ -1,5 +1,5 @@
 const names: Record<string, string> = {
-  codex: 'Codex', deepseek: 'DeepSeek', claude: 'Claude', qwen: 'Qwen',
+  codex: 'ChatGPT', deepseek: 'DeepSeek', claude: 'Claude', qwen: 'Qwen',
   kimi: 'Kimi', gemini: 'Gemini', glm: 'GLM', grok: 'Grok',
 };
 

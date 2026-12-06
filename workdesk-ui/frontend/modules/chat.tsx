@@ -95,7 +95,7 @@ export function OfficialChat({v,chat}:any){
 
 export function ChatModels({v,names,chat}:any){
   const models=chat?.service?.models||[];
-  return <><NativeSelect key={v.chatProvider} id="wb-chat-provider" aria-label="Chat 大模型" className="wk-model-select" defaultValue={v.chatProvider}>{Object.entries(names).map(([id,n]:any)=><option key={id} value={id}>{id==='codex'?'ChatGPT / Codex':n}</option>)}</NativeSelect><NativeSelect key={v.chatProvider+':'+v.chatModel} id="wb-chat-model" aria-label="Chat 工作模型" className="wk-model-select" defaultValue={v.chatModel}>{models.map((m:any)=><option key={m.model} value={m.model}>{m.model}</option>)}</NativeSelect></>;
+  return <><NativeSelect key={v.chatProvider} id="wb-chat-provider" aria-label="Chat 大模型" className="wk-model-select" defaultValue={v.chatProvider}>{Object.entries(names).map(([id,n]:any)=><option key={id} value={id}>{n}</option>)}</NativeSelect><NativeSelect key={v.chatProvider+':'+v.chatModel} id="wb-chat-model" aria-label="Chat 工作模型" className="wk-model-select" defaultValue={v.chatModel}>{models.map((m:any)=><option key={m.model} value={m.model}>{m.model}</option>)}</NativeSelect></>;
 }
 export function ChatContext({chat,selected}:any){
   return <div className="wk-hint" data-chat-service><span>{chat?.changesConversation?'此选择会新建聊天 · 原聊天配置保留':selected?'使用本地保存正文建立上下文':'使用已配置的官方服务进行文本聊天'} · 不授予工具权限</span><div><Button type="button" variant="ghost" data-wb="chat-service">聊天服务与上下文</Button></div>{chat?.service&&!chat.service.runtime_present&&<p className="wk-error">本地运行服务不可用，可检查配置或使用官方网页。</p>}</div>;

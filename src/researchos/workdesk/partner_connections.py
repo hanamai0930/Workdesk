@@ -4,7 +4,7 @@ from copy import deepcopy
 import json
 from pathlib import Path
 
-from .partner_usage import catalog, objects
+from .partner_usage import catalog, display_account_label, objects
 from .partners.native_features import capabilities
 from .store import digest
 
@@ -180,7 +180,12 @@ def projection(db, locations=None, *, historical_connection=None):
     if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='collaboration'").fetchone():
         for (data,) in db.execute("SELECT data FROM collaboration WHERE kind='partner_model_defaults'"):
             pref = json.loads(data)
-            defaults[pref['connection_id']] = pref
+            defaults[(pref.get('scope','work'),pref['connection_id'])] = pref
+    from .desktop_preferences import read as desktop_preferences
+    try:
+        access_defaults = desktop_preferences(getattr(locations,'user',None))['workAccess']
+    except (OSError, ValueError):
+        access_defaults = {}
     connections = []
     for raw in objects(db, 'connection'):
         if raw.get('superseded_by') and raw['id'] != historical_connection:
@@ -199,36 +204,46 @@ def projection(db, locations=None, *, historical_connection=None):
         selectable_models=turn_models(db,row,apis.get(api,{}),model,locations,saved,observed)
         if model=='official-default' and selectable_models and selectable_models[0]['id']!='official-default':
             model=selectable_models[0]['id']
-        pref=defaults.get(row['id'],{})
-        if str(pref.get('revision'))!=str(row.get('revision')):
-            pref={}
-        model=pref.get('model',model)
-        entry=next((m for m in selectable_models if m['id']==model),{})
-        effort=(row.get('options') or {}).get('reasoningEffort') or entry.get('default_effort') or 'default'
-        if pref.get('effort'):
-            effort=pref['effort']
+        native_model = model
+        by_model = {m['id']:m for m in selectable_models}
+        def model_defaults(scope):
+            pref=defaults.get((scope,row['id']),{})
+            if str(pref.get('revision'))!=str(row.get('revision')):
+                pref={}
+            selected=pref.get('model',native_model)
+            entry=by_model.get(selected,{})
+            effort=pref.get('effort') or (row.get('options') or {}).get('reasoningEffort') or entry.get('default_effort') or 'default'
+            return pref,selected,effort
+        _,chat_model,chat_effort=model_defaults('chat')
+        pref,model,effort=model_defaults('work')
         if model!=configured_model:
             row['saved_model']=configured_model
         # The account label is user supplied; include each visible field only once.
         model_name = '默认模型' if model == 'official-default' else model
-        parts = (names.get(partner, partner), model_name, account.get('label'))
+        account_label = display_account_label(partner,account.get('label'))
+        parts = (names.get(partner, partner), model_name, account_label)
         choice_label = ' · '.join(dict.fromkeys(part for part in parts if part))
         row['native_adapter'] = adapters.get(row.get('release_id'))
         features = capabilities({'provider':partner,'route':route,'api_provider':api,'native_adapter':row['native_adapter'],
                                  'release_id':row.get('release_id'),'version':release.get('version')})
         permission_row = permission_rows.get(partner, {})
         modes = list(permission_row.get('modes', []))
+        work_access=pref.get('work_access') or access_defaults.get(partner,'workspace')
+        if not any(mode['id']==work_access and mode['supported'] for mode in modes):
+            work_access='workspace'
         if permission_row.get('computer_only') and 'http' in features.get('mcp_transports', []):
             modes.append(permission_row['computer_only'])
         row.update(configured_model=configured_model,catalog_complete=bool(saved or observed or pref),effort=effort,choice_label=choice_label, turn_models=selectable_models, kind='partner_connection', execution='partner_native', provider=partner,
+                   chat_defaults={'model':chat_model,'effort':chat_effort}, work_access=work_access,
+                   saved_work_access=pref.get('work_access'),
                    revision=str(row.get('revision', '')), api_provider=api, api_name=apis.get(api, {}).get('name'),
-                   account_label=account.get('label'), account_revision=account.get('revision'),
+                   account_label=account_label, account_revision=account.get('revision'),
                    auth_generation=account.get('auth_generation') or account.get('login_run_id'),
                    secret_version=account.get('secret_version'), available=available, enabled=row.get('state') != 'DISABLED',
                    reason=reason, status='CONNECTED' if available else 'UNAVAILABLE',
                    model=model, model_label='官方默认模型' if model == 'official-default' else model,
                    models=[{'id': model, 'name': '官方默认模型' if model == 'official-default' else model}],
-                   name=names.get(partner, partner) + ' · ' + source + ' · ' + account.get('label', '账号待核对'),
+                   name=names.get(partner, partner) + ' · ' + source + ' · ' + (account_label or '账号待核对'),
                    version=release.get('version'), is_default=False, quota_id='partner-quota:' + row['id'],
                    credential_reference={'credential_revision': account.get('secret_version') or str(account.get('revision', '')),
                                          'reference': 'partner:' + row['id'], 'file_revision': None},

@@ -70,7 +70,7 @@ type SettingsProps = {
 
 const groups: { title: string; items: Destination[] }[] = [
   { title: '连接与工作', items: [
-    { name: '伙伴连接', href: '#settings/partners', Icon: Users, aliases: '账号 连接 工作端 安装 登录 API 模型 Codex Qwen DeepSeek Claude Grok Gemini Kimi GLM' },
+    { name: '伙伴连接', href: '#settings/partners', Icon: Users, aliases: '账号 连接 工作端 安装 登录 API 模型 ChatGPT Qwen DeepSeek Claude Grok Gemini Kimi GLM' },
   ] },
   { title: '偏好', items: [
     { name: '常规', href: '#settings/general', Icon: Settings, aliases: '启动 关闭窗口 确认 文件 打开方式 对话昵称 称呼' },
