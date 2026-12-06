@@ -89,13 +89,17 @@ class WorkspaceChats:
         return receipt
 
     def catalog(self, identity=None, channel=None):
+        try:
+            records_bytes = self.s.store.path.stat().st_size
+        except OSError:
+            records_bytes = None
         with self.s.store.read() as db:
             projects = [{k: project[k] for k in ('id', 'name', 'root')}
                         for project in self.s.work_records.projects(db)]
             visible = {project['id'] for project in projects}
             value = {'projects': projects, 'channels': CHANNELS,
                      'chats': [chat for chat in self.s.collaboration.all(db, KIND) if chat['project_id'] in visible],
-                     'connections': self.s.resources.public_catalog(db), 'no_dispatch': True}
+                     'connections': self.s.resources.public_catalog(db), 'records_bytes': records_bytes, 'no_dispatch': True}
             if identity is None:
                 return value
             chat = self.chat(db, identity)

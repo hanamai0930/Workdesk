@@ -6,6 +6,7 @@ import {coreClient} from '../core/client';
 import {partnerName} from '../lib/partner-labels';
 import {TurnActivity} from './turn-activity';
 import {WorkspaceAvatar} from './workspace-avatar';
+import {WorkspaceFullRecord} from './workspace-full-record';
 import {isMarkdownPath, messageAuthor, quoteHref, quoteKey, roomName, stamp, workspaceHref, workState, type CapturedQuote, type VersionRead, type View, type Work, type WorkDetail} from './workspace-chat-data';
 
 type FileEntry = {name:string; file:string; directory:boolean};
@@ -206,6 +207,8 @@ export function WorkInspector({id,view,onClose,onFollowup,onRefresh,refreshKey}:
   const [work,setWork]=useState<WorkDetail>();
   const [error,setError]=useState('');
   const [version,setVersion]=useState<{attempt:string;tab:'before'|'after'|'diff'}>();
+  const [tab,setTab]=useState<'overview'|'activity'|'versions'|'review'|'record'>('overview');
+  useEffect(()=>{setTab('overview');setVersion(undefined);setWork(undefined);setError('');},[id]);
   useEffect(()=>{
     const ctl=new AbortController();
     coreClient.request<{work:WorkDetail}>('v1/workspace-work?'+new URLSearchParams({id}),{signal:ctl.signal})
@@ -220,14 +223,19 @@ export function WorkInspector({id,view,onClose,onFollowup,onRefresh,refreshKey}:
     <div className="panelbody">
       {error&&<p role="alert">{error} <Button size="xs" variant="outline" onClick={onRefresh}>重新读取任务</Button></p>}
       {!error&&!work&&<p role="status">正在读取任务详情…</p>}
-      {work&&(version?<>
+      {work?.id===id&&(version?<>
         <div className="tabline">
           <button type="button" className="chip" onClick={()=>setVersion(undefined)}><ArrowLeft aria-hidden="true"/>返回任务详情</button>
         </div>
         <VersionPreview key={version.attempt+':'+version.tab} id={work.id} attempt={version.attempt} initial={version.tab}/>
         {work.delivery?.attempt_id===version.attempt&&<DeliveryReview key={work.delivery.result_id} taskId={work.task_id} delivery={work.delivery}/>}
       </>:<>
-        <section className="detailbox">
+        <nav className="wd-work-detail-tabs" aria-label="任务详情分页">
+          {([['overview','任务详情'],['activity','运行记录'],['versions','文件版本'],['review','交付验收'],['record','完整记录']] as const).map(([key,label])=>
+            <button key={key} type="button" className={'chip'+(tab===key?' on':'')} aria-pressed={tab===key} onClick={()=>setTab(key)}>{label}</button>)}
+        </nav>
+        {tab==='record'&&<WorkspaceFullRecord key={id} work={work} view={view} onVersion={(attempt,tab)=>setVersion({attempt,tab})}/>}
+        {tab==='overview'&&<><section className="detailbox">
           <h4>任务要求</h4>
           <p><strong>{work.title}</strong></p>
           <div className="tabline"><span className="chip filechip"><FileText aria-hidden="true"/>{work.file}</span></div>
@@ -240,6 +248,7 @@ export function WorkInspector({id,view,onClose,onFollowup,onRefresh,refreshKey}:
           <div className="tabline">
             <a className="chip" href={workspaceHref(work.origin.chat_id,work.origin.channel,'chat')}>回到{roomName(work.origin.channel)} Chat</a>
             {!work.delivery&&<button type="button" className="chip" onClick={()=>onFollowup(work)}>补充修改</button>}
+            {work.delivery&&<button type="button" className="chip" onClick={()=>setVersion({attempt:work.delivery!.attempt_id,tab:'after'})}>查看交付版本</button>}
           </div>
         </section>
         {work.instructions.map((instruction,index)=><section key={instruction.id} className="detailbox wd-chat-round">
@@ -256,18 +265,20 @@ export function WorkInspector({id,view,onClose,onFollowup,onRefresh,refreshKey}:
             {message.href?.startsWith('#workspace/')?<a href={message.href}>{messageAuthor(message)} · 查看原文</a>:<strong>{messageAuthor(message)}</strong>}
             <p className="wd-chat-message-text">{message.text}</p>
           </article>)}
-        </details>}
-        {work.rounds.map((round,index)=><section className="detailbox wd-chat-round" key={round.attempt_id}>
+        </details>}</>}
+        {(tab==='activity'||tab==='versions')&&work.rounds.map((round,index)=><section className="detailbox wd-chat-round" key={round.attempt_id}>
           <h4>第 {index+1} 轮 · {round.delivery?'已交付':workState(round.state)}</h4>
-          {round.answer&&<SafeMarkdown text={round.answer}/>}
+          {tab==='activity'&&<>{round.answer&&<SafeMarkdown text={round.answer}/>}
           {round.problem&&<p role="status">{round.problem}</p>}
-          {round.run_id&&<TurnActivity key={round.run_id} runId={round.run_id} active={!work.delivery&&round.state.toLowerCase()==='running'} deferred/>}
+          {round.run_id&&<TurnActivity key={round.run_id} runId={round.run_id} active={!work.delivery&&round.state.toLowerCase()==='running'} deferred/>}</>}
+          {tab==='versions'&&<button type="button" className="chip" onClick={()=>setVersion({attempt:round.attempt_id,tab:'before'})}>查看本轮原稿</button>}
           {round.version&&<div className="tabline">
             <button type="button" className="chip" onClick={()=>setVersion({attempt:round.attempt_id,tab:'after'})}><FileText aria-hidden="true"/>{round.delivery?'交付版本':'本轮文件版本'}</button>
             <button type="button" className="chip" onClick={()=>setVersion({attempt:round.attempt_id,tab:'diff'})}><GitPullRequest aria-hidden="true"/>修改差异</button>
           </div>}
         </section>)}
-        {work.delivery&&<DeliveryReview key={work.delivery.result_id} taskId={work.task_id} delivery={work.delivery}/>}
+        {tab==='review'&&(work.delivery?<DeliveryReview key={work.delivery.result_id} taskId={work.task_id} delivery={work.delivery}/>:
+          <section className="detailbox"><p>等待交付后验收。</p></section>)}
       </>)}
     </div>
   </aside>;

@@ -1,7 +1,8 @@
 import { useEffect, useState, useSyncExternalStore } from 'react';
+import type { ReactNode } from 'react';
+import { Link, Package, ScrollText, Search } from 'lucide-react';
 import {SceneSharing} from './scene-sharing';
 import { loadLegacyModule } from '../core/legacy-loader';
-import {KitEditor} from './workspace-kit';
 import {NativeCapabilities} from './native-capabilities';
 import { Button } from '../components/ui/button';
 import { Card } from '../components/ui/card';
@@ -25,12 +26,15 @@ type ExtensionEntry = {
   revision: string;
   name: string;
   enabled: boolean;
+  source?: string;
+  updated?: number;
 };
 
 type ExtensionCatalog = {
-  capabilities: (ExtensionEntry & { kind: string })[];
-  extensions: ExtensionEntry[];
+  capabilities: (ExtensionEntry & { kind: string; skills?: { description?: string }[] })[];
+  extensions: (ExtensionEntry & { config?: { transport?: string } })[];
   checked_tools: Record<string, unknown[]>;
+  versions?: { owner: string; updated: number }[];
   scenes: {
     categories: { id: string; name: string }[];
     presets: (ExtensionEntry & { scene: string; default: boolean })[];
@@ -43,8 +47,10 @@ type Support = {
 };
 
 const extensionTabs = [
-  ['skills', 'Skills'], ['mcp', 'MCP 连接'], ['scenes', '场景与预设'],
+  ['plugins', '插件', Package], ['skills', '技能', ScrollText], ['mcp', 'MCP 连接', Link],
 ] as const;
+type Category = typeof extensionTabs[number][0];
+const pageSize = 12;
 
 function support() {
   return (window as Window & { WorkdeskSupport?: Support }).WorkdeskSupport!;
@@ -54,14 +60,63 @@ function SettingsLink({ href, label }: { href: string; label: string }) {
   return <Button asChild variant="outline" className="wd-settings-button"><a href={href}>{label}</a></Button>;
 }
 
-function extensionEditor(tab: typeof extensionTabs[number][0], entry?: ExtensionEntry) {
-  const action = tab === 'skills' ? 'view' : 'edit';
+function extensionEditor(tab: Category | 'scenes', entry?: ExtensionEntry) {
+  const action = tab === 'scenes' ? 'edit' : 'view';
   return `#extensions/${tab}/${entry ? `${action}/${encodeURIComponent(entry.id)}` : 'add'}`;
+}
+
+function ExtensionEntries({catalog, category, busy, toggle, navigation}: {
+  catalog: ExtensionCatalog; category: Category; busy: boolean; toggle: (entry: ExtensionEntry) => void; navigation: ReactNode;
+}) {
+  const [views,setViews] = useState<Partial<Record<Category,{query:string;page:number}>>>({});
+  const {query,page} = views[category] ?? {query:'',page:1};
+  const show = (query:string,page:number)=>setViews(previous=>({...previous,[category]:{query,page}}));
+  const [, label, Icon] = extensionTabs.find(([id])=>id===category)!;
+  const added = new Map<string,number>();
+  for (const version of catalog.versions || []) {
+    added.set(version.owner,Math.min(added.get(version.owner) ?? Infinity,version.updated));
+  }
+  const entries = category==='mcp' ? catalog.extensions.map(row=>({
+    row, description: [row.config?.transport==='http'?'HTTP':'本地 stdio',Array.isArray(catalog.checked_tools?.[row.id])?'已检查':'未检查',row.source].filter(Boolean).join(' · '),
+  })) : catalog.capabilities.filter(row=>row.kind===(category==='skills'?'skill':'plugin')).map(row=>({
+    row, description: row.skills?.[0]?.description || row.source || '',
+  }));
+  const search = query.trim().toLocaleLowerCase();
+  const importedAt = (row: ExtensionEntry) => added.get(row.id) ?? row.updated ?? 0;
+  const filtered = entries.filter(({row,description})=>(row.name+' '+description).toLocaleLowerCase().includes(search))
+    .sort((a,b)=>importedAt(a.row)-importedAt(b.row));
+  const pages = Math.max(1,Math.ceil(filtered.length/pageSize));
+  const current = Math.min(page,pages);
+  const results = filtered.slice((current-1)*pageSize,current*pageSize);
+  return <>
+    <div className="wd-extension-top">{navigation}
+      <label className="wd-extension-search"><Search aria-hidden="true"/><input type="search" value={query} aria-label={'搜索'+label} placeholder={'搜索'+label}
+        onChange={event=>show(event.currentTarget.value,1)}/></label>
+    </div>
+    <p className="wd-extension-count" role="status">{search?'找到':'共'} {filtered.length} 项</p>
+    {results.length ? <ul className="wd-extension-grid">
+      {results.map(({row,description})=><li className="wd-extension-card" key={row.id}>
+        <a href={extensionEditor(category,row)} aria-label={row.name} title={row.name}>
+          <span className="wd-extension-icon"><Icon aria-hidden="true"/></span>
+          <span className="wd-extension-copy"><strong>{row.name}</strong>{description&&<small title={description}>{description}</small>}</span>
+        </a>
+        <input className="wd-settings-switch" type="checkbox" role="switch" aria-label={`启用 ${row.name}`} checked={row.enabled}
+          disabled={busy} onChange={()=>toggle(row)}/>
+      </li>)}
+    </ul> : <Card className="wd-settings-card"><p className="wd-settings-empty">{search?'没有匹配的条目。':`暂无${label}。`}</p></Card>}
+    {pages>1&&<nav className="wd-extension-pages" aria-label="扩展列表分页">
+      <span>第 {current} / {pages} 页</span>
+      <Button variant="outline" size="sm" disabled={current===1} onClick={()=>show(query,current-1)}>上一页</Button>
+      <Button variant="outline" size="sm" disabled={current===pages} onClick={()=>show(query,current+1)}>下一页</Button>
+    </nav>}
+  </>;
 }
 
 export function SettingsExtensions({focus}:{focus?:string}) {
   const [catalog, setCatalog] = useState<ExtensionCatalog>();
-  const [tab, setTab] = useState<typeof extensionTabs[number][0]>('skills');
+  const category = extensionTabs.find(([id])=>focus===id)?.[0] ?? 'plugins';
+  const nativeTab = focus==='native'||focus?.startsWith('native-');
+  const sceneTab = focus==='scenes';
   const [sceneId, setSceneId] = useState('');
   const [refresh, setRefresh] = useState(0);
   const [error, setError] = useState('');
@@ -95,27 +150,21 @@ export function SettingsExtensions({focus}:{focus?:string}) {
   const selectedScene = scenes.find(scene => scene.id === sceneId) || scenes[0];
   const presets = catalog?.scenes.presets.filter(preset => preset.scene === selectedScene?.id) || [];
   const defaultPreset = presets.find(preset => preset.default && preset.enabled);
-  const entries = tab === 'mcp' ? catalog?.extensions : catalog?.capabilities.filter(entry => entry.kind === 'skill');
-  const panelTitle = tab === 'skills' ? '已导入 Skills' : tab === 'mcp' ? 'MCP 连接' : '场景';
+  const compactCatalog = !nativeTab&&!sceneTab&&catalog;
+  const navigation = <nav className="wd-settings-tabs" aria-label="扩展分类">
+    {extensionTabs.map(([id,label])=><a key={id} href={'#settings/extensions/'+id} aria-current={!nativeTab&&!sceneTab&&category===id?'page':undefined}>{label}</a>)}
+  </nav>;
   return <>
-    <div className="wd-settings-section-header">
-      <div className="wd-settings-theme" role="group" aria-label="扩展分类">
-        {extensionTabs.map(([id, label]) => <Button key={id} variant="ghost" aria-pressed={tab === id} onClick={() => setTab(id)}>{label}</Button>)}
-      </div>
-      <SettingsLink href={extensionEditor(tab)} label={tab === 'skills' ? '导入 Skill' : tab === 'mcp' ? '添加连接' : '新建预设'}/>
-    </div>
+    {!compactCatalog&&navigation}
     {error && <div className="wd-settings-row" role="alert"><span className="wd-settings-copy">{error}</span>
       <Button variant="outline" className="wd-settings-button" disabled={busy} onClick={() => setRefresh(count => count + 1)}>刷新列表</Button>
     </div>}
-    <section className="wd-settings-group">
+    {compactCatalog&&<ExtensionEntries category={category} catalog={compactCatalog} busy={busy} navigation={navigation}
+      toggle={row=>void toggle(row,category==='mcp'?'extension':'capability')}/>}
+    {!nativeTab&&!catalog&&!error&&<p className="wd-settings-empty" role="status">正在读取扩展…</p>}
+    {sceneTab&&catalog&&<section className="wd-settings-group">
       <Card className="wd-settings-card gap-0 py-0 shadow-none">
-        <h2 className="wd-settings-card-title">{panelTitle}</h2>
-        {tab === 'mcp' && <div className="wd-settings-row">
-          <div className="wd-settings-copy"><h3>电脑操作（Computer Use）</h3><p>在独立 Work 对话中按需操作选定的 Windows 窗口。</p></div>
-          <div className="wd-settings-value">内置 MCP</div>
-        </div>}
-        {!catalog && !error && <p className="wd-settings-empty" role="status">正在读取扩展…</p>}
-        {catalog && (tab === 'scenes' ? <>
+        <h2 className="wd-settings-card-title">场景与预设</h2>
           <div className="wd-settings-row">
             <div className="wd-settings-copy"><h3>选择场景</h3></div>
             <div className="wd-settings-value"><NativeSelect aria-label="选择场景" value={selectedScene?.id || ''} onChange={event => setSceneId(event.currentTarget.value)}>
@@ -128,34 +177,16 @@ export function SettingsExtensions({focus}:{focus?:string}) {
               {defaultPreset && <SettingsLink href={extensionEditor('scenes', defaultPreset)} label="编辑预设"/>}
             </div>
           </div>
-          <div className="wd-settings-actions"><SettingsLink href="#extensions/scenes" label="管理所有预设"/></div>
-        </> : entries?.length ? entries.map(row => {
-          const checked = tab === 'mcp' && Array.isArray(catalog.checked_tools?.[row.id]);
-          return <div className="wd-settings-row" key={row.id}>
-            <div className="wd-settings-copy"><h3>{row.name}</h3></div>
-            <div className="wd-settings-value">
-              {checked && <span>已检查</span>}
-              <SettingsLink href={extensionEditor(tab, row)} label={tab === 'skills' ? '查看' : '管理'}/>
-              <input className="wd-settings-switch" type="checkbox" role="switch" aria-label={`启用 ${row.name}`}
-                checked={row.enabled} disabled={busy} onChange={() => void toggle(row, tab === 'mcp' ? 'extension' : 'capability')}/>
-            </div>
-          </div>;
-        }) : tab === 'skills' ? <p className="wd-settings-empty">暂无 Skills。</p> : null)}
+          <div className="wd-settings-actions"><SettingsLink href={extensionEditor('scenes')} label="新建预设"/></div>
       </Card>
-    </section>
-    <section className="wd-settings-group">
-      <Card className="wd-settings-card gap-0 py-0 shadow-none">
-        <div className="wd-settings-row"><div className="wd-settings-copy"><h3>插件包</h3></div>
-          <div className="wd-settings-value"><SettingsLink href="#extensions/plugins" label="管理插件"/></div>
-        </div>
-        <div className="wd-settings-row"><div className="wd-settings-copy"><h3>加载与操作记录</h3></div>
-          <div className="wd-settings-value"><SettingsLink href="#extensions/records" label="查看记录"/></div>
-        </div>
-      </Card>
-    </section>
-    {document.documentElement.dataset.workdeskChannel&&<NativeCapabilities key={focus} initialPartner={focus?.startsWith('native-')?focus.slice(7):undefined}/>}
-    {catalog&&<SceneSharing catalog={catalog} refresh={()=>setRefresh(n=>n+1)}/>}
-    {document.documentElement.dataset.workdeskChannel&&<KitEditor/>}
+    </section>}
+    {nativeTab&&<NativeCapabilities key={focus} initialPartner={focus?.startsWith('native-')?focus.slice(7):undefined}/>}
+    {sceneTab&&catalog&&<SceneSharing catalog={catalog} refresh={()=>setRefresh(n=>n+1)}/>}
+    <div className="wd-extension-links">
+      <SettingsLink href="#settings/extensions/scenes" label="提示词与预设"/>
+      <SettingsLink href="#settings/extensions/native" label="伙伴自带能力"/>
+      <SettingsLink href="#extensions/records" label="加载与调用记录"/>
+    </div>
   </>;
 }
 

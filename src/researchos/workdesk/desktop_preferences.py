@@ -21,12 +21,16 @@ DEFAULTS = {
     'workDirectory': '',
     'notifications': {'approval': True, 'failure': True, 'review': True},
     'connectionNoticeSeconds': 10,
+    'resourceView': 'cards',
+    'resourceCollection': True,
+    'recordsPageSize': 12,
     'workAccess': permission_defaults(),
     'workProvider': 'codex',
     'chatDefaults': None,
     'lastLocation': 'chat',
 }
 _ENUMS = {'launch': {'chat', 'work', 'last'}, 'close': {'keyboard', 'always', 'never'},
+          'resourceView': {'cards', 'list'},
           'opener': {'system', 'explorer'}, 'workProvider': set(DEFAULTS['workAccess'])}
 _ROUTE = re.compile(r'(chat|work|work-items|resources|projects|records|results|files|monitor|control|operations|planning|libraries|extensions|management|collab|drafts|archives|schedules)(/[A-Za-z0-9._:%-]+){0,5}')
 
@@ -65,6 +69,12 @@ def _checked(key, value):
     elif key == 'connectionNoticeSeconds':
         if type(value) is not int or value not in (0, 5, 10, 15, 30):
             raise ValueError('请选择可用的连接提示时长。')
+    elif key == 'resourceCollection':
+        if type(value) is not bool:
+            raise ValueError('资料显示设置无效。')
+    elif key == 'recordsPageSize':
+        if type(value) is not int or value not in (6, 12, 24):
+            raise ValueError('请选择可用的记录分页大小。')
     elif key == 'workAccess':
         if not isinstance(value, dict) or not value or not set(value).issubset(DEFAULTS[key]):
             raise ValueError('请选择工作端支持的默认审批方式。')

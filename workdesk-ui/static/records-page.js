@@ -6,13 +6,14 @@
   const cooperationModes={fixed:'固定流程',leader:'负责人带队',host_experts:'主持人—专家'};
   const cooperationStates={DISCUSSING:'讨论中',PREPARING:'准备方案',PLAN_READY:'方案已就绪',PAUSED:'已暂停',SCHEDULED:'等待派发',ABANDONED:'已结束'};
   const archives=[['all','全部'],['active','未归档'],['archived','已归档']];
-  const v={rows:[],data:null,q:'',mode:'all',archive:'all',input:{q:'',archive:'all'},seq:0,busy:false,error:'',edit:null,focusSearch:false};
+  const pageSize=()=>window.WorkdeskSettingsPreferences?.get()?.recordsPageSize||12;
+  const v={rows:[],data:null,q:'',mode:'all',archive:'all',input:{q:'',archive:'all'},seq:0,busy:false,error:'',edit:null,focusSearch:false,pages:[''],size:pageSize()};
   const active=()=>location.hash.split('/')[0]==='#records';
   const isCooperation=r=>r.kind==='cooperation';
-  const recordKey=r=>r.kind+':'+r.id;
 
   function detailHref(r){
     const id=encodeURIComponent(r.id);
+    if(r.workspace_href)return r.workspace_href;
     if(r.kind==='partner_run')return r.href||'#work/partners/run/'+id;
     if(r.kind==='chat')return '#work-items/view-chat/'+id+'/from-records';
     if(r.kind==='task'&&r.independent_work)return '#work-items/view-work/'+id+'/from-records';
@@ -22,7 +23,7 @@
 
   function recordMetadata(r){
     const progress=r.progress;
-    const parts=[r.project_name,r.provider,cooperationModes[r.cooperation_mode],cooperationStates[r.state]||S.state(r.state)];
+    const parts=[cooperationModes[r.cooperation_mode]];
     if(isCooperation(r)&&progress){
       if(Number.isInteger(progress.round_count)&&progress.round_count>0)parts.push('计划 '+progress.round_count+' 轮');
       if(progress.run_until_complete){
@@ -32,7 +33,6 @@
         parts.push('派发 '+progress.dispatches+' / '+progress.limit+' 次');
       }
     }
-    if(r.created)parts.push(S.when(r.created));
     if(r.archived)parts.push('已归档');
     if(r.pinned)parts.push('已置顶');
     return parts.filter(Boolean).join(' · ');
@@ -54,14 +54,17 @@
     const type=r.kind==='chat'?modes.chat:isCooperation(r)?modes.cooperation:r.kind==='dialogue'?'合作 Work · 历史讨论':
       r.independent_work||r.kind==='partner_run'?modes.independent:'独立／后台工作';
     const detail=detailHref(r);
-    return `<article class="sp-card records-card" data-record-kind="${h(r.kind)}">
-      <div class="sp-row records-card-heading">
+    return `<article class="records-card" data-record-kind="${h(r.kind)}">
+      <div class="records-card-heading">
         <a class="sp-title" href="${h(r.href)}">${h(r.title)}</a>
-        <div class="records-card-aside"><span class="sp-badge">${h(type)}</span>
-          ${detail?`<a class="records-detail-link" href="${h(detail)}">查看详情</a>`:''}</div>
+        <div class="records-card-aside"><span class="sp-badge">${h(type)}</span>${h(recordMetadata(r))}</div>
       </div>
-      <p class="sp-note">${h(recordMetadata(r))}</p>
-      <div class="sp-actions">${recordActions(r)}</div>
+      <div class="records-facts" aria-label="工作区、伙伴、状态和更新时间">
+        <span>${h(r.project_name||'—')}</span><span>${h(r.provider||'—')}</span>
+        <span>${h(cooperationStates[r.state]||(r.state==='COMPLETE'?'已完成':S.state(r.state))||'—')}</span>
+        <span>${r.updated||r.created?h(S.when(r.updated||r.created)):'—'}</span>
+      </div>
+      <div class="sp-actions">${detail?`<a class="records-detail-link" href="${h(detail)}">查看详情</a>`:''}${recordActions(r)}</div>
     </article>`;
   }
 
@@ -69,6 +72,7 @@
     if(!active())return;
     const previous=$('#records-filter [name="q"]');
     const searchSelection=previous===document.activeElement?{start:previous.selectionStart,end:previous.selectionEnd}:null;
+    const pageFocus=document.activeElement?.dataset.rec;
     $('#main').innerHTML=`<section class="sp-page">
       ${S.nav('records')}
       <header class="sp-heading"><div><h1>全部对话记录</h1></div></header>
@@ -86,27 +90,32 @@
       ${v.edit?`<form id="records-rename">${S.field('记录名称','title',v.edit.title,'required maxlength="160"')}
         <div class="records-edit-actions"><button type="submit">保存名称</button>${S.button('取消','data-rec="cancel"')}</div>
       </form>`:''}
-      ${v.data?`<p class="sp-note" aria-live="polite">共 ${h(v.data.total)} 条，已显示 ${v.rows.length} 条。</p>
-        <div class="sp-list">${v.rows.map(recordCard).join('')||`<div class="sp-empty">${v.q||v.mode!=='all'||v.archive!=='all'?
+      ${v.data?`<div class="sp-list records-table">${v.rows.length?`<div class="records-table-head" aria-hidden="true"><span>任务与对话</span>
+        <div class="records-facts"><span>工作区</span><span>伙伴</span><span>状态</span><span>更新时间</span></div><span>操作</span></div>
+        ${v.rows.map(recordCard).join('')}`:`<div class="sp-empty">${v.q||v.mode!=='all'||v.archive!=='all'?
           `没有匹配记录。${S.button('清除筛选','data-rec="clear"')}`:
           '暂无保存的对话。<a href="#chat">新建 Chat</a> · <a href="#work">开始工作</a>'}</div>`}</div>
-        ${v.data.has_more?S.button('加载更多','data-rec="more"'):''}`:
+        <nav class="records-pages" aria-label="记录分页"><span class="sp-note" aria-live="polite">共 ${h(v.data.total)} 条 · 第 ${v.pages.length} / ${Math.max(1,Math.ceil(v.data.total/v.size))} 页</span>
+        ${S.button('上一页','data-rec="previous"'+(v.pages.length===1?' disabled':''))}
+        ${S.button('下一页','data-rec="next"'+(!v.data.has_more?' disabled':''))}</nav>`:
         v.error?'':'<p class="sp-note" role="status">正在读取记录…</p>'}
     </section>`;
     if(v.focusSearch||searchSelection){
       const input=$('#records-filter [name="q"]');
       if(input?.isConnected){input.focus();v.focusSearch=false;if(searchSelection)input.setSelectionRange(searchSelection.start,searchSelection.end);}
     }
+    if(pageFocus==='previous'||pageFocus==='next')$('#main .records-pages [data-rec="'+pageFocus+'"]:not(:disabled)')?.focus();
   }
 
-  async function load(more=false){
+  async function load(cursor=v.pages.at(-1),pageStack=v.pages){
     const seq=++v.seq;
-    const params=new URLSearchParams({scope:'directory',q:v.q,mode:v.mode,archive:v.archive});
-    if(more&&v.data?.next_cursor)params.set('cursor',v.data.next_cursor);
+    const params=new URLSearchParams({scope:'directory',q:v.q,mode:v.mode,archive:v.archive,limit:String(v.size)});
+    if(cursor)params.set('cursor',cursor);
     try{
       const data=await S.request('record-catalog?'+params);
       if(seq!==v.seq||!active())return;
-      v.rows=more?[...new Map([...v.rows,...data.records].map(r=>[recordKey(r),r])).values()]:data.records;
+      v.rows=data.records;
+      v.pages=pageStack;
       v.data=data;
     }catch(error){
       if(seq!==v.seq||!active())return;
@@ -121,6 +130,7 @@
     v.archive=v.input.archive;
     v.rows=[];
     v.data=null;
+    v.pages=[''];
     v.edit=null;
     draw();
     await load();
@@ -159,7 +169,7 @@
     }
     if(!active())return;
     await S.refreshChrome();
-    if(active())await load();
+    if(active())await load('', ['']);
   }
 
   const host=$('#main');
@@ -204,7 +214,8 @@
       if(mode){if(mode!==v.mode)await changedFilters(mode);return;}
       const action=button.dataset.rec;
       if(action==='clear'){v.input={q:'',archive:'all'};return await changedFilters('all');}
-      if(action==='more')return await load(true);
+      if(action==='next'&&v.data?.next_cursor){const cursor=v.data.next_cursor;return await load(cursor,[...v.pages,cursor]);}
+      if(action==='previous'&&v.pages.length>1){const pages=v.pages.slice(0,-1);return await load(pages.at(-1),pages);}
       if(action==='cancel'){v.edit=null;draw();return;}
       const r=v.rows.find(r=>r.id===button.dataset.id&&r.kind===button.dataset.kind);
       if(r && (action==='document-tools'||action==='computer-tools')){
@@ -241,9 +252,16 @@
     }catch(error){if(active()){v.error=error.message;draw();}}
     finally{v.busy=false;}
   });
+  window.addEventListener('workdesk:preferences',event=>{
+    const size=event.detail?.recordsPageSize||pageSize();
+    if(v.size===size)return;
+    v.size=size;
+    if(active())void changedFilters();
+    else v.pages=[''];
+  });
   window.WorkdeskModules.onLeave('records',()=>{++v.seq;v.edit=null;v.focusSearch=false;});
   window.WorkdeskRecordsPage={
-    render:()=>{v.edit=null;v.error='';draw();return load();},
+    render:()=>{v.edit=null;v.error='';v.size=pageSize();return changedFilters();},
     focusSearch:()=>{v.focusSearch=true;const input=$('#records-filter [name="q"]');if(active()&&input?.isConnected){input.focus();v.focusSearch=false;return true;}return false;}
   };
 })();

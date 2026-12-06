@@ -300,7 +300,7 @@
   function sceneControl(){return `<button class="wk-chip" data-wb-menu="scene" aria-label="选择工作场景" ${locked()?'disabled':''}>${icon(scenes[v.scene]?.icon||'folder')}<span>${scenes[v.scene]?.name||'未分类'}</span>${icon(locked()?'lock':'chevron')}</button>`;}
   function modelControl(){
     if(v.type==='cooperative')return `<button type="button" class="wk-chip" data-wb="${v.dialogue?'roles':'cooperation-settings'}" aria-label="合作方式与分工">${icon('workflow')}<span>${v.dialogue?'协作分工':h(cooperationSummary())}</span>${icon('chevron')}</button>`;
-    if(!v.detail&&!partnerConnections().connections.some(row=>row.available))return '<a href="#settings/accounts">配置账号与模型</a>';
+    if(!v.detail&&!partnerConnections().connections.some(row=>row.available))return '<a href="#settings/partners">伙伴连接</a>';
     if(!v.detail)return `<select class="wk-model-select" id="wb-provider" aria-label="选择工作端">${partnerConnections().partners.filter(p=>partnerConnections().connections.some(c=>c.available&&c.partner_id===p.id)).map(row=>`<option value="${h(row.id)}" ${v.provider===row.id?'selected':''}>${h(row.name)}</option>`).join('')}</select><select class="wk-model-select" id="wb-connection" aria-label="选择工作连接与模型"><option value="">选择连接</option>${partnerConnections().connections.filter(row=>row.available&&row.partner_id===v.provider).map(row=>`<option value="${h(row.id)}" ${v.connectionId===row.id?'selected':''} ${row.available?'':'disabled'}>${h(row.choice_label)}</option>`).join('')}</select>`;
     const p=profile();return `<select class="wk-model-select" id="wb-provider" aria-label="选择工作端" ${locked()?'disabled':''}>${Object.entries(names).map(([k,n])=>`<option value="${k}" ${v.provider===k?'selected':''}>${n}</option>`).join('')}</select><select class="wk-model-select" id="wb-model" aria-label="选择工作模型" ${locked()?'disabled':''}>${options(p?.enabled_models||p?.models||[],v.model)}</select>${locked()?`<span class="wk-lock" title="独立工作已开始，工作端和模型固定">${icon('lock')}</span>`:''}`;
   }
@@ -367,7 +367,7 @@
           'work-plan-mode','workflow',canPlan()?'':'disabled')+
         item('引用其他聊天<small>预览并插入正文</small>','work-context','chat');
     }
-    else if(kind==='app')body=`<div class="wk-menu-item">${icon('cpu')}<span>Workdesk<small>本地工作台</small></span></div><div class="wk-menu-divider"></div>${link('连接账号与 API','#connect','cpu')}${link('账号与模型','#settings/accounts','cpu')}${link('用量与预算','#settings/usage','history')}${link('插件与 Skills','#settings/extensions','plug')}${item('切换明暗主题','theme','sun')}${link('设置','#settings','settings')}<div class="wk-menu-divider"></div>${diagnosticsLink()}${link('运行与恢复','#settings/operations','refresh')}`;
+    else if(kind==='app')body=`<div class="wk-menu-item">${icon('cpu')}<span>Workdesk<small>本地工作台</small></span></div><div class="wk-menu-divider"></div>${link('伙伴连接','#settings/partners','cpu')}${link('额度与用量','#settings/usage','history')}${link('插件与 Skills','#extensions','plug')}${item('切换明暗主题','theme','sun')}${link('设置','#settings','settings')}<div class="wk-menu-divider"></div>${diagnosticsLink()}${link('运行与恢复','#settings/operations','refresh')}`;
     else if(kind==='more')body=item('新建页面','more-tool','edit','data-tool="page"')+
       item('新建演示文稿','more-tool','panel','data-tool="presentation"')+item('打开文件','more-tool','folder','data-tool="files"')+
       item('侧边聊天','sidechat','chat');
@@ -688,7 +688,7 @@
     return '<fieldset class="wk-pdca-mode" data-pdca-mode="'+mode+'" '+(active?'':'hidden disabled')+'>'+groups.join('')+'</fieldset>';
   }
   function connectionSetupDialog(){
-    modal('配置工作连接','<p>暂无可用连接。 <a href="#settings/accounts" data-wb-close-link>配置账号与模型</a></p>',b('关闭','close'));
+    modal('配置工作连接','<p>暂无可用连接。 <a href="#settings/partners" data-wb-close-link>打开伙伴连接</a></p>',b('关闭','close'));
   }
   function cooperationFields({families,mode,rounds,expertCount,assignments,roundConfigs,issues}){
     const modes=Object.entries(cooperationModes).map(([key,label])=>'<option value="'+key+'" '+(mode===key?'selected':'')+'>'+label+'</option>').join('');

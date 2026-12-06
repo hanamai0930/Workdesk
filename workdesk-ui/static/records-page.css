@@ -27,15 +27,23 @@
 .sp-page.sp-page .records-modes button{border-color:transparent;background:transparent;font-size:13px}
 .sp-page.sp-page .records-modes button:hover{background:var(--hover)}
 .sp-page.sp-page .records-modes button[aria-pressed=true]{background:var(--soft);border-color:var(--line);font-weight:600}
-.records-card{margin:8px 0;padding:13px 16px}
-.records-card-heading{align-items:baseline}
+.records-table{margin-top:12px;border:1px solid var(--line);border-radius:10px;background:var(--panel);min-width:0}
+.records-card,.records-table-head{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,2.4fr) 145px;align-items:center;gap:12px;padding:10px 14px}
+.records-table-head{background:var(--soft);border-radius:10px 10px 0 0;color:var(--muted);font-size:12px}
+.records-card+.records-card,.records-table-head+.records-card{border-top:1px solid var(--line)}
+.records-facts{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,.8fr) minmax(0,.9fr) minmax(0,1.1fr);align-items:center;gap:8px;font-size:12px}
+.records-facts>span{overflow-wrap:anywhere}
+.records-table-head>span:last-child{text-align:right}
+.records-pages{display:flex;align-items:center;justify-content:end;gap:8px;flex-wrap:wrap;padding-top:8px}
+.records-pages .sp-note{margin-right:auto}
+.records-card-heading{display:grid;gap:4px;min-width:0}
 .records-card-heading .sp-title{min-width:0}
 .records-card-heading .sp-title:hover,.records-detail-link:hover{text-decoration:underline;text-underline-offset:3px}
-.records-card-aside{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px}
+.records-card-aside{display:flex;align-items:center;flex-wrap:wrap;gap:4px 8px;color:var(--muted);font-size:11px}
 .sp-page .records-detail-link{color:var(--wk-good,var(--text));font-size:12px;white-space:nowrap}
 .records-card .sp-note{margin:6px 0}
-.records-card .sp-actions{gap:6px;margin-top:8px}
-.records-card .sp-actions{justify-content:flex-end}
+.records-card .sp-actions{gap:6px;margin:0;justify-content:flex-end}
+.records-card .sp-actions a{margin:0}
 .sp-page .records-more{position:relative;margin:0;font-size:12px}
 .records-more>summary{list-style:none;border:1px solid var(--line);border-radius:9px;padding:7px 11px;color:var(--text);background:var(--panel)}
 .records-more>summary::-webkit-details-marker{display:none}
@@ -48,5 +56,6 @@
 .sp-empty button,.sp-empty a{margin-left:8px}
 .records-edit-actions{display:flex;gap:8px}
 @media(max-width:920px){.sp-page{padding:20px 18px}.sp-grid{grid-template-columns:1fr}.sp-facts{grid-template-columns:135px 1fr}}
+@media(max-width:780px){.records-table-head{display:none}.records-card{grid-template-columns:minmax(0,1fr) auto}.records-facts{grid-row:2;grid-column:1/-1}.records-card .sp-actions{grid-row:1;grid-column:2}}
 @media(max-width:525px){.sp-filters .sp-field:first-child{min-width:100%;margin-bottom:0}}
 }

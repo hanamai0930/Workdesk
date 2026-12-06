@@ -103,8 +103,7 @@ async function route(){
   const request=++routeRequest;
   const originalRequest=location.hash.slice(1)||(document.documentElement.dataset.workdeskChannel==='development'?'workspace':'chat');
   if(!location.hash&&originalRequest==='workspace')history.replaceState(history.state,'','#workspace');
-  const requested=originalRequest.replace(/^settings\/partners(?=\/|$)/,'settings/accounts');
-  if(requested!==originalRequest)history.replaceState(history.state,'','#'+requested);
+  const requested=originalRequest;
   const localResources=/^(?:resources|workspace|discussion|maintenance)(?:\/|$)/.test(requested);
   if(requested!=='chat')chatEntry=null;
   let current=requested,connectionStatus=null,connectionRequired=false;
@@ -118,7 +117,7 @@ async function route(){
     // The installed project list exposes local document tools without a model account.
     const releaseProjects=document.documentElement.dataset.workdeskChannel==='release'&&
       requested==='projects'&&connectionStatus?.ready===false;
-    const partnerAccess=/^settings\/accounts(?:\/|$)|^work\/partners(?:\/|$)/.test(requested);
+    const partnerAccess=/^settings\/(?:accounts|partners)(?:\/|$)|^work\/partners(?:\/|$)/.test(requested);
     if(connectionRequired&&!localResources&&!developmentLocal&&!releaseProjects&&!partnerAccess&&!isConnect(requested)){
       document.body.dataset.connectionRequired='true';
       connectionReturn=requested;
@@ -142,6 +141,8 @@ async function route(){
   if(request!==routeRequest)return;
   showWorkspaceSurface(parts[0]==='workspace');
   document.body.dataset.activePage=parts[0];
+  document.body.toggleAttribute('data-v21-chrome',document.documentElement.dataset.workdeskChannel==='development'&&
+    ['settings','resources','extensions','records','work-items','results','monitor','files','planning','projects','maintenance','libraries','management'].includes(parts[0]));
   window.WorkdeskSupport?.renderManagementNavigation(location.hash);
   window.WorkdeskSettingsPreferences?.remember(current);
   const token=window.WorkdeskModules.activate(parts[0]);await Promise.resolve();if(!window.WorkdeskModules.isCurrent(token))return;

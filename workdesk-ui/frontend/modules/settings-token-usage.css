@@ -21,6 +21,7 @@
   .wd-token-plot-readout strong { color:var(--wk-text);font-weight:600; }
   .wd-token-plot .wd-token-detail { margin-top:5px; }
   .wd-token-calendar { display:grid;grid-auto-flow:column;grid-auto-columns:11px;gap:3px;width:max-content;padding:2px 12px 0 0; }
+  .wd-token-period-heatmap { padding-block:8px; }
   .wd-token-week { display:grid;grid-template-rows:repeat(7,11px) 18px;gap:3px; }
   .wd-token-square { display:block;width:11px;height:11px;padding:0;border:0;border-radius:3px;background:transparent;cursor:pointer; }
   .wd-token-square span,.wd-token-scale i { display:block;width:11px;height:11px;border-radius:3px;background:var(--token-level,var(--wk-soft)); }
@@ -45,6 +46,11 @@
   .wd-token-table tbody tr:last-child :is(th,td) { border-bottom:none; }
   .wd-token-usage-note { display:block; max-width:280px; margin-top:4px; white-space:normal; color:var(--wk-muted); font-size:12px; line-height:1.6; }
   .wd-token-report .wd-settings-note svg { display:inline-block;width:13px;height:13px;vertical-align:text-bottom; }
+  .wd-token-call-detail { width:min(34rem,calc(100vw - 32px));max-height:85vh;padding:16px;border:1px solid var(--wk-line);border-radius:12px;background:var(--wk-card,var(--wk-bg));color:var(--wk-text);margin:auto; }
+  .wd-token-call-detail::backdrop { background:#171c3c55; }
+  .wd-token-call-detail dl>div { display:grid;grid-template-columns:minmax(105px,.8fr) minmax(0,1.2fr);gap:12px;padding:8px 0;border-bottom:1px solid var(--wk-line); }
+  .wd-token-call-detail dt { color:var(--wk-muted); }
+  .wd-token-call-detail dd { margin:0;overflow-wrap:anywhere; }
   @media(max-width:680px) {
     .wd-token-metrics { grid-template-columns:repeat(2,minmax(0,1fr)); }
     .wd-token-section,.wd-token-metric { padding:11px; }

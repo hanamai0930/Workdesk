@@ -30,6 +30,8 @@ type Support = {
 };
 
 const support = () => (window as Window & { WorkdeskSupport?: Support }).WorkdeskSupport!;
+type ResourcePreferences = { resourceView?: 'cards' | 'list'; resourceCollection?: boolean };
+const resourcePreferences = () => (window as Window & { WorkdeskSettingsPreferences?: {get(): ResourcePreferences} }).WorkdeskSettingsPreferences?.get() ?? {};
 const MAX_FILE = 8 * 1024 * 1024;
 const MAX_TEXT_PREVIEW = 256 * 1024;
 const categories = {
@@ -325,7 +327,8 @@ function ResourceCatalog({ routeKey, onNewPresentation }: { routeKey?: string; o
   const item = showingItem && detail?.id === identity ? detail : null;
   const [query, setQuery] = useState(params.get('q') || '');
   const [category, setCategory] = useState<Category | ''>((Object.hasOwn(categories, categoryParam) ? categoryParam : '') as Category | '');
-  const [layout, setLayout] = useState<'cards' | 'list'>('cards');
+  const [layout, setLayout] = useState<'cards' | 'list'>(()=>resourcePreferences().resourceView ?? 'cards');
+  const [showCollection, setShowCollection] = useState(()=>resourcePreferences().resourceCollection ?? true);
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(true);
@@ -339,6 +342,17 @@ function ResourceCatalog({ routeKey, onNewPresentation }: { routeKey?: string; o
   const backTo = useRef(href());
   const listingKey = view + '/' + identity;
   const listHref = filteredHref(view, id, query, category);
+  const collectionTitles = new Map(catalog.collections.map(collection=>[collection.id,collection.title]));
+
+  useEffect(()=>{
+    function applyPreferences() {
+      const {resourceView,resourceCollection}=resourcePreferences();
+      setLayout(resourceView ?? 'cards');
+      setShowCollection(resourceCollection ?? true);
+    }
+    window.addEventListener('workdesk:preferences',applyPreferences);
+    return ()=>window.removeEventListener('workdesk:preferences',applyPreferences);
+  },[]);
 
   useEffect(() => {
     let cancelled = false;
@@ -464,6 +478,7 @@ function ResourceCatalog({ routeKey, onNewPresentation }: { routeKey?: string; o
           {description && <p>{description}</p>}
         </div>
         {!showingItem && !inTrash && <div className="wd-resource-heading-actions">
+          <Button asChild variant="ghost"><a href="#settings/resources">设置</a></Button>
           <details ref={newMenu} className="wd-resource-menu"><summary><Plus size={16}/>新建</summary>
             <div>
               <button type="button" onClick={() => begin('page')}><FilePlus2/>新建页面</button>
@@ -509,7 +524,7 @@ function ResourceCatalog({ routeKey, onNewPresentation }: { routeKey?: string; o
 
       {loadedFor === listingKey && !showingItem && !showingCollections && (rows.length ? <div className={'wd-resource-grid wd-resource-' + layout}>
         {rows.map(row => <article className="wd-resource-card" key={row.id}>
-          <a href={itemHref(row.id)}><Visual category={row.category}/><span className="wd-resource-card-text"><strong>{row.title}</strong><small>{categories[row.category]?.label || '文件'} · {dateLabel(row.trashed_at || row.updated)}</small></span></a>
+          <a href={itemHref(row.id)}><Visual category={row.category}/><span className="wd-resource-card-text"><strong>{row.title}</strong><small>{categories[row.category]?.label || '文件'} · {dateLabel(row.trashed_at || row.updated)}{showCollection&&row.collection_id&&collectionTitles.has(row.collection_id) ? ' · '+collectionTitles.get(row.collection_id) : ''}</small></span></a>
           <details className="wd-resource-card-menu"><summary aria-label={'更多操作：' + row.title}><Ellipsis aria-hidden="true" size={18}/></summary><div><button type="button" disabled={actionBusy} onClick={() => void changeTrash(row)}>{row.trashed ? <RotateCcw size={15}/> : <Trash2 size={15}/>} {row.trashed ? '恢复资料' : '移入回收站'}</button></div></details>
         </article>)}
       </div> : !busy && !error && <Empty icon={inTrash ? <Trash2 size={26}/> : <FolderOpen size={26}/>} title={query.trim() || category ? '没有匹配的资料' : inTrash ? '回收站为空' : '无收录资料'}>

@@ -1,7 +1,7 @@
 import { createPortal } from 'react-dom';
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import type { ComponentType, ReactNode } from 'react';
-import { Archive, ArrowRight, Bell, ChevronDown, ChevronRight, Cpu, Folder, History, Keyboard, LayoutGrid, LifeBuoy, MessageSquare, Moon, Plug, Search, Settings, ShieldCheck, Sparkles, Sun, Wrench } from 'lucide-react';
+import { Archive, ArrowRight, Bell, ChevronDown, ChevronRight, Database, Folder, Gauge, History, Keyboard, LayoutGrid, LibraryBig, LifeBuoy, MessageSquare, Moon, Plug, Search, Settings, ShieldCheck, Sparkles, Sun, Users, Wrench } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { Card } from '../components/ui/card';
 import { Input } from '../components/ui/input';
@@ -15,7 +15,9 @@ import { SettingsUsage } from './settings-usage';
 import { SettingsInbox } from './settings-inbox';
 import { SettingsTokenUsage } from './settings-token-usage';
 import { SettingsWorkUsage } from './settings-work-usage';
+import { SettingsProjectBudget } from './settings-project-budget';
 import { SettingsExtensions, SettingsManagementSummary } from './settings-extensions';
+import { KitEditor } from './workspace-kit';
 
 type Destination = { name: string; href: string; Icon: ComponentType; aliases: string };
 type NoticeKind = 'approval' | 'failure' | 'review';
@@ -42,6 +44,9 @@ type Snapshot = {
   chatWebProviders?: {id: string; name: string}[];
   chatDefaults?: {route: string; model: string; provider: string; apiProvider?: string} | null;
   workDirectory?: string;
+  resourceView?: 'cards' | 'list';
+  resourceCollection?: boolean;
+  recordsPageSize?: number;
 };
 type Notice = { kind: NoticeKind; title: string; href: string; at?: number };
 type PreferencesBridge = {
@@ -64,22 +69,26 @@ type SettingsProps = {
 };
 
 const groups: { title: string; items: Destination[] }[] = [
+  { title: '连接与工作', items: [
+    { name: '伙伴连接', href: '#settings/partners', Icon: Users, aliases: '账号 连接 工作端 安装 登录 API 模型 Codex Qwen DeepSeek Claude Grok Gemini Kimi GLM' },
+  ] },
   { title: '偏好', items: [
     { name: '常规', href: '#settings/general', Icon: Settings, aliases: '启动 关闭窗口 确认 文件 打开方式 对话昵称 称呼' },
     { name: '外观', href: '#settings/appearance', Icon: Sun, aliases: '浅色 深色 主题 色彩 区域配色' },
     { name: '键盘快捷键', href: '#settings/shortcuts', Icon: Keyboard, aliases: 'Enter Ctrl K Esc 发送 关闭 搜索' },
     { name: '通知', href: '#settings/notifications', Icon: Bell, aliases: '审批 失败 成果 验收 提醒 连接提示时长 浮层' },
+    { name: '个人工作台', href: '#settings/personal', Icon: LayoutGrid, aliases: '布局 工具 工作台配置' },
   ] },
-  { title: 'Chat 与 Work', items: [
-    { name: 'Chat 接入', href: '#settings/chat', Icon: MessageSquare, aliases: '渠道 DeepSeek API 官网 聊天 历史' },
-    { name: 'Work 权限', href: '#settings/access', Icon: ShieldCheck, aliases: '审批 执行权限 文件 网络 命令 PowerShell 默认 工作端' },
-    { name: '账号与模型', href: '#settings/accounts', Icon: Cpu, aliases: '账号 连接 工作端 安装 卸载 登录 API 模型 Codex Qwen DeepSeek Claude Grok Gemini Kimi GLM' },
-    { name: '新工作默认模型', href: '#settings/models', Icon: Cpu, aliases: '官方工作端 模型型号 默认型号 切换模型 选择模型 思考强度 推理 默认设置 Codex Qwen DeepSeek Claude Grok Gemini Kimi GLM' },
-    { name: '用量与预算', href: '#settings/usage', Icon: History, aliases: '额度 费用 使用情况 账单 预留' },
+  { title: '执行', items: [
+    { name: '执行与权限', href: '#settings/access', Icon: ShieldCheck, aliases: '审批 文件 网络 命令 PowerShell 默认 工作端' },
+    { name: '额度与用量', href: '#settings/usage', Icon: Gauge, aliases: '预算 费用 使用情况 账单 预留' },
+  ] },
+  { title: '资料', items: [
+    { name: '资料空间', href: '#settings/resources', Icon: LibraryBig, aliases: '默认视图 卡片 列表 知识库 来源 资料库' },
+    { name: '数据与记录', href: '#settings/records', Icon: Archive, aliases: '归档 恢复 导入 导出 Markdown JSON 项目外 工作目录' },
+    { name: '本地存储与恢复', href: '#settings/storage', Icon: Database, aliases: '备份 恢复 迁移 资料库' },
   ] },
   { title: '资料与扩展', items: [
-    { name: '数据与记录', href: '#settings/records', Icon: Archive, aliases: '归档 恢复 导入 导出 Markdown JSON 项目外 工作目录' },
-    { name: '本地存储与恢复', href: '#settings/storage', Icon: Folder, aliases: '备份 恢复 迁移 资料库' },
     { name: '插件与 Skills', href: '#settings/extensions', Icon: Plug, aliases: '插件 Skill MCP 安装 场景 能力预设' },
     { name: '自然语言管理', href: '#settings/management', Icon: Sparkles, aliases: '外观 场景 配置 技能 请求' },
   ] },
@@ -97,6 +106,8 @@ const searchable = [
   { name: '文件默认打开方式', href: '#settings/general/opener', Icon: Folder, group: '常规', aliases: '文件资源管理器 编辑器' },
   { name: '用户昵称', href: '#settings/general/user-nickname', Icon: MessageSquare, group: '常规', aliases: '对话称呼 User 显示名称' },
   { name: 'AI 称呼', href: '#settings/general/assistant-nickname', Icon: MessageSquare, group: '常规', aliases: '助手昵称 模型称呼 显示名称 AI昵称' },
+  { name: 'Chat 接入', href: '#settings/chat', Icon: MessageSquare, group: '伙伴连接', aliases: '渠道 DeepSeek API 官网 聊天 历史' },
+  { name: '新工作默认模型', href: '#settings/models', Icon: Users, group: '伙伴连接', aliases: '思考强度 推理 官方工作端 默认型号' },
   { name: '默认审批方式', href: '#settings/access/default', Icon: ShieldCheck, group: 'Work 权限', aliases: '默认权限 自动审核 请求批准' },
   { name: '查看与恢复归档', href: '#settings/records/archives', Icon: Archive, group: '数据与记录', aliases: '历史 归档 恢复' },
   { name: '查看与导出记录', href: '#settings/records/export', Icon: Archive, group: '数据与记录', aliases: '导出 Markdown JSON 下载' },
@@ -136,6 +147,7 @@ function SettingsNavigation({ page, search, setSearch }: { page: string; search:
     </a>;
   }
   return <nav className="wd-settings-nav" aria-label="设置分类">
+    <span className="wd-settings-nav-title">设置</span>
     <label className="wd-settings-search">
       <Search aria-hidden="true"/><input type="search" data-settings-search aria-label="搜索设置" placeholder="搜索设置" value={search}
         onChange={event => setSearch(event.currentTarget.value)}
@@ -163,7 +175,7 @@ function SettingsNavigation({ page, search, setSearch }: { page: string; search:
   </nav>;
 }
 
-function Group({ title, children, inside = false }: { title?: string; children: ReactNode; inside?: boolean }) {
+function Group({ title, children, inside = true }: { title?: string; children: ReactNode; inside?: boolean }) {
   return <section className="wd-settings-group">
     {title && !inside && <h2 className="wd-settings-group-title">{title}</h2>}
     <Card className="wd-settings-card gap-0 py-0 shadow-none">
@@ -191,6 +203,21 @@ function LinkRow({ destination }: { destination: Destination }) {
 
 function LinkButton({ href, children }: { href: string; children: ReactNode }) {
   return <Button asChild variant="outline" className="wd-settings-button"><a href={href}>{children}<ArrowRight aria-hidden="true"/></a></Button>;
+}
+
+function UsageNavigation({focus}: {focus?:string}) {
+  const links=[['models','按伙伴／模型'],['activity','按日期'],['calls','按调用'],['tasks','按工作任务']] as const;
+  const details=links.some(([id])=>id===focus);
+  return <>
+    <nav className="wd-settings-tabs" aria-label="额度与用量分页">
+      <a href="#settings/usage" aria-current={!details&&focus!=='budget'?'page':undefined}>账户额度</a>
+      <a href="#settings/usage/models" aria-current={details?'page':undefined}>使用明细</a>
+      <a href="#settings/usage/budget" aria-current={focus==='budget'?'page':undefined}>项目预算</a>
+    </nav>
+    {details&&<nav className="wd-settings-tabs" aria-label="使用明细分页">
+      {links.map(([id,label])=><a key={id} href={'#settings/usage/'+id} aria-current={focus===id?'page':undefined}>{label}</a>)}
+    </nav>}
+  </>;
 }
 
 function SelectRow({ label, value, onChange, values, disabled = false, target, unavailableLabel }: { label: string; value: string; onChange: (value: string) => void; values: Record<string, string>; disabled?: boolean; target?: string; unavailableLabel?: string }) {
@@ -310,7 +337,8 @@ function useSettingsRead<T>(route: string) {
   return { data, status, refresh: () => setRevision(value => value + 1) };
 }
 
-function StorageSettings() {
+function StorageSettings({focus}: {focus?: string}) {
+  const tab = focus === 'backups' || focus === 'restore' ? focus : 'catalog';
   const { data, status, refresh } = useSettingsRead<{
     current_data: string; backups: { id: string; created: number }[];
     restores: { state: string }[];
@@ -340,23 +368,30 @@ function StorageSettings() {
   const mostRecentBackup = data?.backups.reduce((latest, entry) => Math.max(latest, entry.created), 0);
   const staged = data?.restores.filter(entry => entry.state === 'STAGED').length;
   return <>
-    <Group title="资料库" inside>
+    <nav className="wd-settings-tabs" aria-label="存储分页">
+      {([['catalog','资料库'],['backups','备份'],['restore','恢复与迁移']] as const).map(([id,label])=>
+        <a key={id} href={'#settings/storage'+(id==='catalog'?'':'/'+id)} aria-current={tab===id?'page':undefined}>{label}</a>)}
+    </nav>
+    {tab==='catalog' && <Group title="当前资料库" inside>
       <Row label="当前资料库"><span>{data?.current_data.split(/[\\/]/).filter(Boolean).at(-1) || 'Workdesk 资料库'}</span></Row>
       {data && <details className="wd-settings-path-disclosure"><summary>查看保存位置</summary><p>{data.current_data}</p></details>}
-      {status && <div className="wd-settings-empty" role="status">{status}
-        {!status.startsWith('正在') && <div className="wd-settings-actions"><Button className="wd-settings-button" variant="outline" onClick={refresh}>重试</Button></div>}
-      </div>}
-    </Group>
+      <Row label="备份与迁移"><LinkButton href="#libraries">管理资料库</LinkButton></Row>
+    </Group>}
+    {status && <div className="wd-settings-empty" role="status">{status}
+      {!status.startsWith('正在') && <div className="wd-settings-actions"><Button className="wd-settings-button" variant="outline" onClick={refresh}>重试</Button></div>}
+    </div>}
+    {tab==='backups' && <>
     <Group title="备份" inside>
       <Row label="本地快照"><Button className="wd-settings-button wd-settings-primary" disabled={busy || !data} onClick={() => void saveBackup(false)}>创建备份</Button></Row>
       <Row label="最近备份"><span>{mostRecentBackup ? new Date(mostRecentBackup * 1000).toLocaleString('zh-CN', { hour12: false }) : data ? '暂无备份' : '—'}</span></Row>
       <Row label="备份副本"><LinkButton href="#libraries">管理备份</LinkButton></Row>
     </Group>
     <Group title="自动备份" inside><BackupPlanPanel/></Group>
-    <Group title="恢复与迁移" inside><PortablePreferences/>
+    </>}
+    {tab==='restore' && <Group title="恢复与迁移" inside><PortablePreferences/>
       <Row label="导入本机备份"><Button className="wd-settings-button" variant="outline" disabled={busy || !data} onClick={() => void saveBackup(true)}>选择备份</Button></Row>
       <Row label="恢复暂存"><span>{staged ? `${staged} 份待切换` : data ? '暂无暂存恢复' : '—'}</span><LinkButton href="#libraries">管理恢复</LinkButton></Row>
-    </Group>
+    </Group>}
     {message && <p className="wd-settings-empty" role="status">{message}</p>}
   </>;
 }
@@ -414,7 +449,11 @@ function OperationsSettings() {
 
 export function SettingsPage(props: SettingsProps) {
   const { page = '', theme, appearance, focus } = props;
-  const active = destinations.find(item => item.href === '#settings/' + page);
+  const navPage = ['accounts','models','chat'].includes(page) ? 'partners' : page;
+  const active = destinations.find(item => item.href === '#settings/' + navPage);
+  const title = page === 'models' ? '新工作默认模型' : page === 'chat' ? 'Chat 接入' : active?.name;
+  const standalonePartner = page === 'partners' || (page === 'accounts' && focus !== 'legacy');
+  const partnerMethod = props.detail === 'api' || props.detail === 'account' ? props.detail : undefined;
   const [search, setSearch] = useState('');
   const [provider, setProvider] = useState('codex');
   const [pendingPreference, setPendingPreference] = useState(false);
@@ -464,6 +503,7 @@ export function SettingsPage(props: SettingsProps) {
     const labels: Partial<Record<keyof Snapshot,string>> = {
       launch:'启动偏好', close:'关闭窗口偏好', opener:'文件打开方式', userNickname:'用户昵称', assistantNickname:'AI 称呼',
       notifications:'通知偏好', connectionNoticeSeconds:'连接提示时长', workAccess:'Work 权限偏好', chatDefaults:'Chat 默认设置', workDirectory:'工作目录',
+      resourceView:'资料空间视图', resourceCollection:'归属知识库显示', recordsPageSize:'记录分页偏好',
     };
     const label = labels[key] || '设置';
     setMessageKind('saving');
@@ -525,6 +565,7 @@ export function SettingsPage(props: SettingsProps) {
             placeholder="User" disabled={blocked} onSave={value => void save('userNickname', value)}/>
           <DisplayNameRow label="AI 称呼" target="assistant-nickname" value={preferences.assistantNickname ?? ''}
             placeholder="按角色和模型显示" disabled={blocked} onSave={value => void save('assistantNickname', value)}/>
+          <Row label="Chat 默认渠道"><LinkButton href="#settings/chat">管理聊天接入</LinkButton></Row>
         </Group>
         <Group title="文件">
           <SelectRow label="文件默认打开方式" target="opener" value={preferences.opener} onChange={value => void save('opener', value)} disabled={blocked}
@@ -620,6 +661,9 @@ export function SettingsPage(props: SettingsProps) {
       break;
     case 'records':
       content = <>
+        <Group title="记录显示">
+          <SelectRow label="每页记录数" value={String(preferences?.recordsPageSize ?? 12)} onChange={value=>void save('recordsPageSize',Number(value))} values={{6:'6 条',12:'12 条',24:'24 条'}} disabled={blocked}/>
+        </Group>
         <Group title="对话与任务记录">
           <Row label="已归档记录" target="archives"><LinkButton href="#archives">查看与恢复归档</LinkButton></Row>
           <Row label="当前记录" target="export"><LinkButton href="#records">查看与导出</LinkButton></Row>
@@ -649,13 +693,22 @@ export function SettingsPage(props: SettingsProps) {
         <Diagnostics {...props}/>
       </>;
       break;
-    case 'accounts': content = focus === 'legacy' ? <SettingsAccounts key={'legacy'+(preferences?.recovery?.revision||'ready')} preferenceBlocked={blocked}/> : <SettingsPartners key={focus || 'accounts'} initialPartner={focus}/>; break;
+    case 'accounts': content = focus === 'legacy' ? <SettingsAccounts key={'legacy'+(preferences?.recovery?.revision||'ready')} preferenceBlocked={blocked}/> : <SettingsPartners key={focus || 'partners'} initialPartner={focus} initialMethod={partnerMethod}/>; break;
     case 'models': content = <SettingsPartners key={'models-'+(focus||'')} initialPartner={focus} mode="defaults"/>; break;
-    case 'partners': content = <SettingsPartners key={focus || 'partners'} initialPartner={focus}/>; break;
-    case 'usage': content = focus === 'activity' || focus === 'calls' || focus === 'models'
-      ? <SettingsTokenUsage key={focus} mode={focus}/> : focus === 'tasks'
-      ? <SettingsWorkUsage key={props.detail||'tasks'} identity={props.detail?decodeURIComponent(props.detail):''}/> : <SettingsUsage/>; break;
-    case 'storage': content = <StorageSettings/>; break;
+    case 'partners': content = <SettingsPartners key={focus || 'partners'} initialPartner={focus} initialMethod={partnerMethod}/>; break;
+    case 'usage': content = <><UsageNavigation focus={focus}/>
+      {focus === 'activity' || focus === 'calls' || focus === 'models'
+        ? <SettingsTokenUsage key={focus} mode={focus}/>
+        : focus === 'tasks' ? <SettingsWorkUsage key={props.detail||'tasks'} identity={props.detail?decodeURIComponent(props.detail):''}/>
+        : focus === 'budget' ? <SettingsProjectBudget/> : <SettingsUsage/>}
+    </>; break;
+    case 'resources': content = <Group title="资料浏览">
+      <SelectRow label="默认视图" value={preferences?.resourceView || 'cards'} onChange={value=>void save('resourceView',value as Snapshot['resourceView'])} values={{cards:'卡片',list:'列表'}} disabled={blocked}/>
+      <Row label="显示归属知识库"><input className="wd-settings-switch" type="checkbox" role="switch" aria-label="显示归属知识库" checked={preferences?.resourceCollection !== false} onChange={event=>void save('resourceCollection',event.currentTarget.checked)} disabled={blocked}/></Row>
+      <Row label="所有资料"><LinkButton href="#resources">打开资料空间</LinkButton></Row>
+    </Group>; break;
+    case 'storage': content = <StorageSettings focus={focus}/>; break;
+    case 'personal': content = <KitEditor/>; break;
     case 'extensions': content = <SettingsExtensions focus={focus}/>; break;
     case 'management': content = <SettingsManagementSummary/>; break;
     case 'operations': content = <OperationsSettings/>; break;
@@ -667,15 +720,20 @@ export function SettingsPage(props: SettingsProps) {
       </>;
   }
 
-  const navigation = <SettingsNavigation page={active ? page : ''} search={search} setSearch={setSearch}/>;
+  const navigation = <SettingsNavigation page={active ? navPage : ''} search={search} setSearch={setSearch}/>;
   return <FeedbackContext.Provider value={{target:messageTarget,message,kind:messageKind}}><>
-    {sidebar && createPortal(navigation, sidebar)}
-    <section className="wd-settings" ref={root} aria-labelledby="wd-settings-title" data-react-settings>
-      <header className="wd-settings-header"><h1 id="wd-settings-title" className="wd-settings-title">{active?.name || '设置'}</h1></header>
+    {sidebar && !(standalonePartner && focus) && createPortal(navigation, sidebar)}
+    <nav className="wd-settings-breadcrumb" aria-label="当前位置"><a href="#settings"><Settings aria-hidden="true"/>设置</a>
+      <ChevronRight aria-hidden="true"/><span aria-current="page">{title || '总览'}</span></nav>
+    <section className={'wd-settings'+(standalonePartner && focus ? ' wd-settings-standalone' : '')} ref={root} aria-labelledby="wd-settings-title" data-react-settings>
+      {!standalonePartner ? <header className="wd-settings-header"><h1 id="wd-settings-title" className="wd-settings-title">{title || '设置'}</h1>
+        {page==='extensions'&&<Button asChild size="sm" variant="ghost"><a href={'#extensions/'+(focus&&['skills','mcp','scenes'].includes(focus)?focus:'plugins')}>管理扩展</a></Button>}
+      </header> :
+        <span className="sr-only" id="wd-settings-title">伙伴连接</span>}
       {['general','notifications','chat','access'].includes(page) && <p className="wd-settings-save-hint">
         {page==='general'?'选项自动保存，修改昵称后请点击“保存”。':'选项自动保存。'}</p>}
       {message && !messageTarget && <FeedbackMessage feedback={{target:null,message,kind:messageKind}}/>}
-      <details className={'wd-settings-mobile-nav' + (sidebar ? '' : ' standalone')}><summary>设置分类与搜索</summary>{navigation}</details>
+      {!(standalonePartner && focus) && <details className={'wd-settings-mobile-nav' + (sidebar ? '' : ' standalone')}><summary>设置分类与搜索</summary>{navigation}</details>}
       {preferences?.recovery && <section className="wd-settings-card wd-settings-group" role="alert">
         <h2>工作台偏好需要恢复</h2>
         <p>常规、通知、Chat 和 Work 默认值暂未读取。项目外目录与审批策略须重新确认。原文件会保留。</p>

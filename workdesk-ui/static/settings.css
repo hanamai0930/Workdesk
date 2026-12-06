@@ -69,7 +69,7 @@
   .wd-settings .wd-settings-direct > :last-child { margin-left:auto; width:16px; height:16px; flex:none; color:var(--wk-muted); }
   .wd-settings .wd-settings-direct > span:nth-child(2) { min-width:0; overflow-wrap:anywhere; }
   .wd-settings .wd-settings-direct small { display:block; margin-top:2px; font-size:12px; color:var(--wk-muted); }
-  .wd-settings .wd-settings-overview { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:16px; }
+  .wd-settings .wd-settings-overview { display:grid; grid-template-columns:minmax(0,1fr); gap:16px; }
   .wd-settings .wd-settings-overview .wd-settings-group { margin:0; }
   .wd-settings .wd-settings-path { color:var(--wk-muted); overflow-wrap:anywhere; }
   .wd-settings .wd-settings-empty,.wd-settings .wd-settings-note,.wd-settings .wd-settings-error { margin:0; padding:11px 14px; color:var(--wk-muted); overflow-wrap:anywhere; }

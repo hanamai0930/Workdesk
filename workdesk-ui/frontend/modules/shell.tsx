@@ -1,5 +1,5 @@
 import {WorkspaceViews} from './workspace-views';
-import { ArrowLeft, ArrowRight, PanelLeft, House, LibraryBig, ClipboardList, MessageSquare, Plug, Wrench, MoreHorizontal, Search, SquarePen, Plus, Bell, Settings, CircleHelp, Gauge, RefreshCw } from 'lucide-react';
+import { ArrowLeft, ArrowRight, PanelLeft, House, LibraryBig, ClipboardList, MessageSquare, Plug, Wrench, MoreHorizontal, Search, SquarePen, Plus, Bell, Settings, CircleHelp, Gauge, RefreshCw, CalendarDays, Check, Folder, Shield } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { Separator } from '../components/ui/separator';
 import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -84,7 +84,7 @@ function DevelopmentIdentity(){
   </>;
 }
 
-function QuotaPopup(){
+export function QuotaPopup({id='wd-quota-popup',className='wk-rail-button',label='额度'}:{id?:string;className?:string;label?:string}={}){
   const panel=useRef<HTMLDivElement>(null);
   const [open,setOpen]=useState(false);
   const [data,setData]=useState<Usage|null>(null);
@@ -126,9 +126,9 @@ function QuotaPopup(){
     reload(value=>value+1);
   }
   return <>
-    <Button type="button" variant="ghost" className="wk-rail-button" aria-label="额度" title="额度"
-      popoverTarget="wd-quota-popup" aria-haspopup="dialog" aria-expanded={open}><Gauge/></Button>
-    <div id="wd-quota-popup" ref={panel} popover="auto" role="dialog" aria-label="余额与用量" data-quota-popup=""
+    <Button type="button" variant="ghost" className={className} aria-label={label} title={label}
+      popoverTarget={id} aria-haspopup="dialog" aria-expanded={open}><Gauge/></Button>
+    <div id={id} ref={panel} popover="auto" role="dialog" aria-label="余额与用量" data-quota-popup=""
       onToggle={e=>{const visible=e.currentTarget.matches(':popover-open');setOpen(visible);if(!visible)setMessage('');}}>
       <header><strong>余额与用量</strong>
         <Button type="button" variant="ghost" size="icon" className="wk-icon" onClick={refresh}
@@ -168,8 +168,34 @@ function SidebarResize() {
 }
 
 export function Shell() {
+  const development=document.documentElement.dataset.workdeskChannel==='development';
+  const [hash,setHash]=useState(location.hash);
+  const workspacePath=useRef('#workspace');
+  useEffect(()=>{
+    const onRoute=()=>{
+      const path=location.hash;
+      if(/^#workspace\/[^/]+\/[^/]+/.test(path))workspacePath.current=path.split('/').slice(0,3).join('/');
+      setHash(path);
+    };
+    onRoute();
+    window.addEventListener('hashchange',onRoute);
+    return ()=>window.removeEventListener('hashchange',onRoute);
+  },[]);
+  const sideHref=(side:'chat'|'work')=>workspacePath.current==='#workspace'?'#workspace':workspacePath.current+'/'+side;
+  const section=hash.slice(1).split('/')[0];
+  const recordsSection=['files','records','work-items','projects','planning','results','monitor','libraries'].includes(section);
+  const nav=recordsSection?[
+    ['资料',[['files','文件与版本',Folder]]],
+    ['工作',[['records','工作与记录',ClipboardList],['projects','项目与工作区',Folder],['planning','计划与预约',CalendarDays],
+      ['results','成果与验收',Check],['monitor','运行监控',Gauge],['settings/notifications','任务通知',Bell]]],
+  ] as const:[
+    ['资料',[['resources','资料空间',LibraryBig]]],
+    ['资料与扩展',[['extensions','插件与 Skills',Plug]]],
+    ['帮助与维护',[['maintenance','维护中心',Shield]]],
+  ] as const;
   return <>
     <div className="wk-topbar">
+      {development&&<span className="wk-v21-brand"><span aria-hidden="true">W</span><b>Workdesk</b></span>}
       <Button variant="ghost" size="icon" className="wk-icon" data-wb="back" aria-label="后退" title="后退"><ArrowLeft/></Button>
       <Button variant="ghost" size="icon" className="wk-icon" data-wb="forward" aria-label="前进" title="前进"><ArrowRight/></Button>
       <Button variant="ghost" size="icon" className="wk-icon" data-wb="sidebar" aria-label="显示或收起侧栏" title="展开或收起侧栏" aria-controls="sidebar" aria-expanded="false"><PanelLeft/></Button>
@@ -179,6 +205,9 @@ export function Shell() {
         <div className="wk-mode-tabs" aria-label="对话模式"><a href="#chat" id="wb-chat-tab">Chat</a><a href="#work" id="wb-work-tab">Work</a></div>
         <div className="wk-header-actions" id="wb-header-actions"><Button variant="ghost" size="icon" className="wk-icon" data-wb="new" aria-label="新建对话" title="新建对话"><Plus/></Button></div>
       </div>
+      {development&&<nav className="wk-v21-tabs" aria-label="Chat 与 Work">
+        <a href={sideHref('chat')}>Chat</a><a href={sideHref('work')}>Work</a>
+      </nav>}
     </div>
     <DevelopmentIdentity/>
     <div className="wk-shell">
@@ -186,10 +215,12 @@ export function Shell() {
         <div className="wk-rail-group">
           <a className="wk-rail-button" href={document.documentElement.dataset.workdeskChannel==='development'?'#workspace':'#chat'} aria-label="主页" title="主页"><House/></a>
           <a className="wk-rail-button" href="#resources" data-resource-entry aria-label="资料空间" title="资料空间"><LibraryBig/></a>
-          <a className="wk-rail-button" href="#discussion" aria-label="讨论室" title="讨论室"><MessageSquare/></a>
+          <a className="wk-rail-button wk-v21-replaced" href="#discussion" aria-label="讨论室" title="讨论室"><MessageSquare/></a>
           <a className="wk-rail-button" href="#records" data-management-entry aria-label="工作与记录" title="工作与记录"><ClipboardList/></a>
         </div><Separator className="wk-rail-divider"/>
-        <div className="wk-rail-group"><a className="wk-rail-button" href="#settings/extensions" aria-label="插件与 Skills" title="插件与 Skills"><Plug/></a><a className="wk-rail-button" href="#maintenance" aria-label="维护中心" title="维护中心"><Wrench/></a><Button variant="ghost" className="wk-rail-button" data-wb-menu="more" aria-label="更多功能" title="更多功能" aria-haspopup="menu" aria-expanded="false"><MoreHorizontal/></Button></div>
+        <div className="wk-rail-group"><a className="wk-rail-button" href={development?'#extensions':'#settings/extensions'} aria-label="插件与 Skills" title="插件与 Skills"><Plug/></a>
+          {development&&<a className="wk-rail-button wk-v21-rail-extra" href="#planning" aria-label="计划与预约" title="计划与预约"><CalendarDays/></a>}
+          <a className="wk-rail-button" href="#maintenance" aria-label="维护中心" title="维护中心">{development?<Shield/>:<Wrench/>}</a><Button variant="ghost" className="wk-rail-button wk-v21-replaced" data-wb-menu="more" aria-label="更多功能" title="更多功能" aria-haspopup="menu" aria-expanded="false"><MoreHorizontal/></Button></div>
         <div className="wk-rail-footer">
           <a className="wk-rail-button" href="#settings/diagnostics" aria-label="帮助与诊断" title="帮助与诊断"><CircleHelp/></a>
           <a className="wk-rail-button" href="#settings/notifications" aria-label="任务通知" title="任务通知"><Bell/></a>
@@ -203,6 +234,13 @@ export function Shell() {
         <Button variant="ghost" className="wk-new" data-wb="new"><SquarePen/><span id="wb-new-label">新聊天</span></Button>
         <div id="wb-sidebar"/>
         <div id="wb-settings-sidebar" data-ui-module="settings"/>
+        {development&&section!=='settings'&&<nav className="wk-v21-sidebar" aria-label={recordsSection?'工作与记录':'功能'}>
+          <h2>{recordsSection?'工作与记录':'功能'}</h2>
+          {nav.map(([group,items])=><section key={group}><div>{group}</div>
+            {items.map(([path,label,Icon])=><a key={path} href={'#'+path} aria-current={hash==='#'+path||hash.startsWith('#'+path+'/')?'page':undefined}>
+              <Icon aria-hidden="true"/>{label}
+            </a>)}</section>)}
+        </nav>}
       </aside>
       <SidebarResize/>
       <section className="wk-main">
@@ -211,6 +249,7 @@ export function Shell() {
         <main id="main" tabIndex={-1}><div className="loading">正在读取工作台…</div></main>
       </section>
     </div>
+    {development&&<footer className="wk-v21-footer"><span>Workdesk · 开发</span><span>本地工作台</span></footer>}
     <div hidden aria-hidden="true"><span id="task-count"/><div id="recent-nav"/><span id="breadcrumb"/><span id="load-status"/><button data-action="theme"/></div>
     <dialog id="search-dialog" className="search-dialog" aria-label="搜索已保存记录"><div className="search-field"><Search/><input id="search-input" placeholder="搜索已保存记录…" aria-label="搜索已保存记录"/><kbd>Esc</kbd></div><div id="search-results" className="search-results"/><div className="search-foot">仅搜索本地记录</div></dialog>
     <dialog id="confirm-dialog" className="confirm-dialog" aria-labelledby="wd-stop-confirm-title"><h2 id="wd-stop-confirm-title">停止所选任务？</h2><p>提交请求后，可在任务详情查看进程退出状态。</p><div className="dialog-actions"><Button variant="outline" data-action="cancel-stop">取消</Button><Button variant="destructive" data-action="confirm-stop">请求停止</Button></div></dialog>

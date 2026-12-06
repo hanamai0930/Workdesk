@@ -2,10 +2,12 @@
 import base64
 import json
 import math
+from urllib.parse import quote
 
 from .cooperation_conversation import KIND as COOPERATION_KIND, key as cooperation_key
 from .cooperation_followup import preparing_successor, total_rounds
 from .store import digest
+from .workspace_work import KIND as WORKSPACE_WORK_KIND
 
 PROJECT_SCOPE="CASE WHEN EXISTS(SELECT 1 FROM record_scopes s WHERE s.kind=records.kind AND s.record_id=records.id) THEN (SELECT s.project_id FROM record_scopes s WHERE s.kind=records.kind AND s.record_id=records.id) ELSE project END"
 
@@ -181,6 +183,14 @@ def catalog(service,query='',mode='all',archive='all',cursor='',limit=40,scope='
                 row['revision']=service.work_records.view(db,row['kind'],source)['revision']
                 if scope in {'project','directory'} and row['kind']=='task':
                     row['independent_work']=source.get('work_mode')=='independent'
+                if scope=='directory' and row['kind']=='task':
+                    workspace_work=db.execute("SELECT data FROM collaboration WHERE kind=? AND id=?",
+                                              (WORKSPACE_WORK_KIND,'workspace-work:'+row['id'])).fetchone()
+                    if workspace_work:
+                        work=json.loads(workspace_work['data'])
+                        origin=work['origin']
+                        route=(origin['chat_id'],origin['channel'],'work','task',work['id'])
+                        row['workspace_href']='#workspace/'+'/'.join(quote(part,safe='') for part in route)
     more=len(rows)>limit;rows=rows[:limit];next_cursor=None
     if more:
         last=rows[-1];value={k:last[k] for k in ('pinned','created','kind','id')};value['filters']=filters
@@ -188,6 +198,8 @@ def catalog(service,query='',mode='all',archive='all',cursor='',limit=40,scope='
     for row in rows:
         if row['kind']=='partner_run':
             row['href']='#work/partners/run/'+row['id']
+        elif row.get('workspace_href'):
+            row['href']=row['workspace_href']
         elif row['kind']!='cooperation':
             row['href']=('#chat/'+row['id']) if row['kind']=='chat' else '#work/'+row['kind']+'/'+row['id']
     return {'records':rows,'total':total,'next_cursor':next_cursor,'has_more':more,'limit':limit,'query':query,'mode':mode,'archive':archive,'scope':scope,'project_id':project,'no_dispatch':True}

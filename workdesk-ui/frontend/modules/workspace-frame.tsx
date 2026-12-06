@@ -1,6 +1,7 @@
 import {useEffect, useRef, useState, type ComponentType, type ReactNode} from 'react';
-import {ArrowLeft, ArrowRight, Bell, ClipboardList, Ellipsis, FolderPlus, Gauge, HardDrive, House, LibraryBig, Menu, MessagesSquare, PanelLeft, Plug, Plus, Search, Settings, SquarePen, Wrench, X, CircleHelp, type LucideProps} from 'lucide-react';
-import {workspaceHref, type View, type WorkspaceChat} from './workspace-chat-data';
+import {ArrowLeft, ArrowRight, Bell, ClipboardList, Clock3, Ellipsis, FolderPlus, HardDrive, House, LibraryBig, Menu, MessagesSquare, PanelLeft, Plug, Plus, Search, Settings, SquarePen, Shield, X, CircleHelp, type LucideProps} from 'lucide-react';
+import {workspaceHref, type Project, type View, type WorkspaceChat} from './workspace-chat-data';
+import {QuotaPopup} from './shell';
 
 type Mode = 'chat' | 'work' | 'split';
 type MenuName = 'view' | 'file' | 'edit' | 'layout' | 'help' | 'compact' | 'more' | 'account';
@@ -11,6 +12,8 @@ type FrameProps = {
   children: ReactNode;
   folder?: string;
   chats?: readonly WorkspaceChat[];
+  projects?: readonly Project[];
+  localRecordsBytes?: number|null;
   onNewChat: () => void;
   onRegisterWorkspace?: () => void;
   mode?: Mode;
@@ -28,7 +31,7 @@ function RailLink({icon:Glyph,label,href,active=false}: {icon:Icon;label:string;
   return <a className={'ico'+(active?' on':'')} aria-label={label} title={label} href={href}><Glyph aria-hidden="true"/></a>;
 }
 
-export function WorkspaceFrame({view,navigation,children,folder,chats=[],onNewChat,onRegisterWorkspace,mode,onModeChange}:FrameProps) {
+export function WorkspaceFrame({view,navigation,children,folder,chats=[],projects=[],localRecordsBytes,onNewChat,onRegisterWorkspace,mode,onModeChange}:FrameProps) {
   const [navOpen,setNavOpen]=useState(true);
   const [drawer,setDrawer]=useState(false);
   const [menu,setMenu]=useState<MenuName|null>(null);
@@ -36,7 +39,6 @@ export function WorkspaceFrame({view,navigation,children,folder,chats=[],onNewCh
   const search=useRef<HTMLDialogElement>(null);
   const paneMode=mode||view.side;
   const groupHref=workspaceHref(view.chatId,'group',view.side);
-  const workHref=workspaceHref(view.chatId,view.channel,'work');
 
   useEffect(()=>{
     const handleKey=(event:KeyboardEvent)=>{
@@ -80,17 +82,21 @@ export function WorkspaceFrame({view,navigation,children,folder,chats=[],onNewCh
     </>,
     edit:<button type="button" onClick={()=>selectAction(showSearch)}>搜索工作区聊天</button>,
     layout:<>{layout}<button type="button" onClick={()=>selectAction(toggleNav)}>展开或收起工作区</button></>,
-    help:<a href="#settings/operations">帮助与诊断</a>,
+    help:<a href="#settings/diagnostics">帮助与诊断</a>,
     compact:<>
       <button type="button" onClick={()=>selectAction(onNewChat)}>新建工作区聊天</button>
       {onRegisterWorkspace&&<button type="button" onClick={()=>selectAction(onRegisterWorkspace)}>新建工作区</button>}
       <button type="button" onClick={()=>selectAction(showSearch)}>搜索工作区聊天</button>
-      <a href="#settings/operations">帮助与诊断</a>
+      <a href="#settings/diagnostics">帮助与诊断</a>
     </>,
     more:<><a href="#files">文件与版本</a><a href="#results">成果记录</a><a href="#planning">计划与预约</a></>,
-    account:<><a href="#settings/accounts">账号与模型</a><a href="#settings/usage">余额与用量</a><a href="#settings">设置</a></>,
+    account:<><a href="#settings/partners">伙伴连接</a><a href="#settings/usage">余额与用量</a><a href="#settings">设置总览</a></>,
   };
-  const results=chats.filter(chat=>chat.title.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase()));
+  const projectNames=new Map(projects.map(project=>[project.id,project.name]));
+  const searchText=query.trim().toLocaleLowerCase();
+  const results=chats.filter(chat=>[chat.title,projectNames.get(chat.project_id)].some(text=>text?.toLocaleLowerCase().includes(searchText)));
+  const localUse=localRecordsBytes==null?'—':new Intl.NumberFormat('zh-CN',{maximumFractionDigits:1}).format(
+    localRecordsBytes>=1048576?localRecordsBytes/1048576:localRecordsBytes/1024)+(localRecordsBytes>=1048576?' MB':' KB');
 
   function dropdown(name:MenuName) {
     return menu===name&&<div className="workspace-menu-items" onClick={event=>{
@@ -124,17 +130,18 @@ export function WorkspaceFrame({view,navigation,children,folder,chats=[],onNewCh
         <RailLink icon={House} label="主页" href="#workspace" active/>
         <RailLink icon={LibraryBig} label="资料空间" href="#resources"/>
         <RailLink icon={MessagesSquare} label="全员群聊" href={groupHref}/>
-        <RailLink icon={ClipboardList} label="工作与记录" href={workHref}/>
+        <RailLink icon={ClipboardList} label="工作与记录" href="#records"/>
+        <RailLink icon={Plug} label="插件与 Skills" href="#extensions"/>
+        <RailLink icon={Clock3} label="计划与预约" href="#planning"/>
         <i className="line" aria-hidden="true"/>
-        <RailLink icon={Plug} label="插件与 Skills" href="#settings/extensions"/>
-        <RailLink icon={Wrench} label="维护中心" href="#maintenance"/>
+        <RailLink icon={Shield} label="维护中心" href="#maintenance"/>
         <div className="workspace-menu workspace-menu-rail" data-frame-menu>
           <IconButton icon={Ellipsis} label="更多功能" expanded={menu==='more'} onClick={()=>toggleMenu('more')}/>{dropdown('more')}
         </div>
         <span className="spacer"/>
-        <RailLink icon={CircleHelp} label="帮助与诊断" href="#settings/operations"/>
-        <RailLink icon={Bell} label="任务通知" href="#monitor"/>
-        <RailLink icon={Gauge} label="余额与用量" href="#settings/usage"/>
+        <RailLink icon={CircleHelp} label="帮助与诊断" href="#settings/diagnostics"/>
+        <RailLink icon={Bell} label="任务通知" href="#settings/notifications"/>
+        <QuotaPopup id="workspace-quota-popup" className="ico" label="余额与用量"/>
         <RailLink icon={Settings} label="设置" href="#settings"/>
         <div className="workspace-menu workspace-menu-rail workspace-menu-bottom" data-frame-menu>
           <button type="button" className="account" aria-label="应用与设置" title="应用与设置" aria-expanded={menu==='account'} onClick={()=>toggleMenu('account')}>W</button>{dropdown('account')}
@@ -148,6 +155,9 @@ export function WorkspaceFrame({view,navigation,children,folder,chats=[],onNewCh
         </div>
         <button type="button" className="newchat" onClick={onNewChat}><SquarePen aria-hidden="true"/>新聊天</button>
         <div className="navscroll">{navigation&&<div className="label">我的工作区</div>}{navigation}</div>
+        <div className="navfoot"><a className="workspace-local-space" href="#settings/storage" title="活动资料库记录文件占用">
+          <span><HardDrive aria-hidden="true"/>本地空间</span><small>{localUse}</small><i aria-hidden="true"/>
+        </a></div>
       </aside>
       <main className="surface">{children}</main>
     </div>
@@ -159,10 +169,10 @@ export function WorkspaceFrame({view,navigation,children,folder,chats=[],onNewCh
     <dialog className="workspace-search" ref={search} aria-label="搜索工作区聊天">
       <header className="dlghead"><h2>搜索工作区聊天</h2><IconButton icon={X} label="关闭搜索" onClick={()=>search.current?.close()}/></header>
       <div className="dlgbody">
-        <input autoFocus type="search" aria-label="聊天标题" value={query} onChange={event=>setQuery(event.target.value)}/>
+        <input autoFocus type="search" aria-label="聊天标题或工作区名称" placeholder="搜索聊天或工作区" value={query} onChange={event=>setQuery(event.target.value)}/>
         <div className="workspace-search-results">
           {results.map(chat=><a className="entry" key={chat.id} href={workspaceHref(chat.id)} onClick={()=>search.current?.close()}>
-            <MessagesSquare aria-hidden="true"/>{chat.title}
+            <MessagesSquare aria-hidden="true"/><span>{chat.title}<small>{projectNames.get(chat.project_id)}</small></span>
           </a>)}
           {!results.length&&<p>没有匹配的工作区聊天。</p>}
         </div>

@@ -17,11 +17,13 @@ type Report = {partners?:Partner[];api_providers?:APIProvider[];partner_id?:stri
   date_first: string; date_last: string; totals: Counts; daily: Bucket[];
   billing?: { api?: Counts; deepseek_harness?: Counts }; models: (Counts & UsageIdentity & { provider: string; model: string })[]; rows: Call[] };
 type View = 'daily' | 'weekly' | 'cumulative';
+type Chart = 'heatmap' | 'bars';
 
 const count = new Intl.NumberFormat('zh-CN');
 const clock = new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', timeZone: 'Asia/Shanghai' });
 const dayMs = 86400000;
 const fields = [['tokens','总 Tokens'], ['cache_hit','缓存命中输入'], ['cache_miss','缓存未命中输入'], ['output','输出 Tokens']] as const;
+const breakdown = [['input','输入合计'], ...fields.slice(1), fields[0]] as const;
 const token = (value?: number | null) => value == null ? '—' : count.format(value);
 const partnerName = (report:Report,key:string) => report.partners?.find(item=>item.id===key)?.name||key;
 const apiName = (report:Report,key:string) => report.api_providers?.find(item=>item.id===key)?.name||key;
@@ -151,7 +153,7 @@ function Heatmap({ report }: { report: Report }) {
   </div>;
 }
 
-type Bar = { label: string; value: number; description: string };
+type Bar = { label: string; value: number; description: string; details?: string };
 function Bars({ bars, label, unit }: { bars: Bar[]; label: string; unit: 'Tokens' | 'CNY' | '条' }) {
   const [selected, setSelected] = useState<number | null>(null);
   const observedMax=Math.max(0,...bars.map(bar=>Number.isFinite(bar.value)?bar.value:0));
@@ -175,42 +177,73 @@ function Bars({ bars, label, unit }: { bars: Bar[]; label: string; unit: 'Tokens
     </div>
     </div>
     <div className="wd-token-plot-readout"><span>{bars[0]?.label}</span><strong>{current?.description || '暂无记录'}</strong><span>{bars.at(-1)?.label}</span></div>
+    {current?.details&&<p className="wd-token-detail">{current.details}</p>}
   </div>;
 }
 
-function tokenBars(report: Report, cumulative: boolean) {
+function tokenSeries(report: Report, view: View):Bar[] {
   const start=Date.parse(report.date_first), end=Date.parse(report.date_last);
-  const monday=start-((new Date(start).getUTCDay()+6)%7)*dayMs;
-  const weeks=new Map<number,number>();
-  for (const row of report.daily) {
-    if (row.tokens==null) continue;
-    const index=Math.floor((Date.parse(row.date)-monday)/(7*dayMs));
-    weeks.set(index,(weeks.get(index)??0)+row.tokens);
+  const daily=view==='daily', cumulative=view==='cumulative';
+  const first=daily?start:start-((new Date(start).getUTCDay()+6)%7)*dayMs;
+  const size=dayMs*(daily?1:7);
+  const slots=new Map<number,Partial<Tokens>>();
+  const keys=['tokens','cache_hit','cache_miss','output'] as const;
+  function add(bucket:Partial<Tokens>, source:Partial<Tokens>) {
+    for(const key of keys)if(source[key]!=null)bucket[key]=(bucket[key]??0)+source[key];
   }
-  let running:number|undefined;
-  return Array.from({length:Math.ceil((end-monday+dayMs)/(7*dayMs))},(_,i)=>{
-    const from=iso(Math.max(start,monday+i*7*dayMs)), to=iso(Math.min(end,monday+(i*7+6)*dayMs));
-    const weekly=weeks.get(i);
-    if (weekly!=null) running=(running??0)+weekly;
-    const value=cumulative?running:weekly, label=shortDate(from);
-    return {label,value:value??0,description:label+'–'+shortDate(to)+' · '+(value==null?'无 Token 回执':
-      (cumulative?'累计 ':'')+token(value)+' Tokens')};
+  for (const row of report.daily) {
+    const index=Math.floor((Date.parse(row.date)-first)/size);
+    const bucket=slots.get(index)||{};
+    add(bucket,row);slots.set(index,bucket);
+  }
+  const running:Partial<Tokens>={};
+  return Array.from({length:Math.ceil((end-first+dayMs)/size)},(_,i)=>{
+    const from=iso(Math.max(start,first+i*size)), to=iso(Math.min(end,first+(i+1)*size-dayMs));
+    const bucket=slots.get(i)||{};
+    if(cumulative)add(running,bucket);
+    const values=cumulative?running:bucket, label=shortDate(from);
+    const range=from===to?label:label+'–'+shortDate(to);
+    return {label,value:values.tokens??0,description:range+' · '+(values.tokens==null?'无 Token 回执':
+      (cumulative?'累计 ':'')+token(values.tokens)+' Tokens'), details:values.tokens==null?undefined:
+      '缓存命中 '+token(values.cache_hit)+' · 缓存未命中 '+token(values.cache_miss)+' · 输出 '+token(values.output)};
   });
+}
+
+function PeriodHeatmap({series}:{series:Bar[]}) {
+  const [selected,setSelected]=useState<number>();
+  const value=series[selected??series.map(row=>row.value>0).lastIndexOf(true)]??series.at(-1);
+  const max=Math.max(1,...series.map(row=>row.value));
+  return <div className="wd-token-plot">
+    <div className="wd-token-scroll"><div className="wd-token-calendar wd-token-period-heatmap" role="group" aria-label="每周 Token 活动图">
+      {series.map((row,index)=><button className="wd-token-square" type="button" key={row.label+index}
+        aria-label={row.description} aria-pressed={value===row} title={row.description}
+        data-level={Math.ceil(4*Math.sqrt(row.value/max))} onFocus={()=>setSelected(index)} onClick={()=>setSelected(index)}><span/></button>)}
+    </div></div>
+    <div className="wd-token-plot-readout"><strong>{value?.description||'暂无记录'}</strong>
+      <span className="wd-token-scale" aria-label="颜色由少到多">少 {[0,1,2,3,4].map(level=><i data-level={level} key={level}/>)} 多</span></div>
+    {value?.details&&<p className="wd-token-detail">{value.details}</p>}
+  </div>;
 }
 
 function TokenActivity({ report }: { report: Report }) {
   const [view,setView]=useState<View>('daily');
+  const [chart,setChart]=useState<Chart>('heatmap');
+  const series=tokenSeries(report,view);
+  const chartKey=view+report.provider+report.days;
   return <>
     <Metrics items={fields.map(([key,label])=>[label,token(report.totals[key])])}/>
     <section className="wd-settings-card wd-token-section" aria-label="Token 活动图">
       <div className="wd-token-heading"><h3>活动趋势</h3>
-        <div className="wd-settings-theme" role="group" aria-label="活动统计方式">
+        <div className="wd-token-filters"><div className="wd-settings-theme" role="group" aria-label="活动统计方式">
           {([['daily','每天'],['weekly','每周'],['cumulative','累计总量']] as const).map(([key,label])=>
             <Button key={key} type="button" variant="ghost" aria-pressed={view===key} onClick={()=>setView(key)}>{label}</Button>)}
-        </div>
+        </div><div className="wd-settings-theme" role="group" aria-label="活动图表类型">
+          {([['heatmap','热力图'],['bars','柱状图']] as const).map(([key,label])=>
+            <Button key={key} type="button" variant="ghost" aria-pressed={chart===key} onClick={()=>setChart(key)}>{label}</Button>)}
+        </div></div>
       </div>
-      {view==='daily'?<Heatmap key={report.provider+report.days} report={report}/>:
-        <Bars key={view+report.provider+report.days} bars={tokenBars(report,view==='cumulative')} label={view==='weekly'?'每周 Token 柱状图':'累计 Token 柱状图'} unit="Tokens"/>}
+      {chart==='bars'?<Bars key={chartKey} bars={series} label="Token 活动柱状图" unit="Tokens"/>:
+        view==='daily'?<Heatmap key={chartKey} report={report}/>:<PeriodHeatmap key={chartKey} series={series}/>}
     </section>
     <p className="wd-settings-note">每日、每周和累计均按当前所选周期及伙伴统计。</p>
   </>;
@@ -234,6 +267,9 @@ function ModelSummary({ report }: { report: Report }) {
 
 function CallDetails({ report, setPage }: { report: Report; setPage: (page: number) => void }) {
   const [graph,setGraph]=useState<'calls'|'cost'>('calls');
+  const [call,setCall]=useState<Call>();
+  const dialog=useRef<HTMLDialogElement>(null);
+  useEffect(()=>{if(call&&!dialog.current?.open)dialog.current?.showModal();},[call]);
   const maxPage=Math.max(1,Math.ceil(report.count/report.page_size));
   const days=Array.from({length:report.days},(_,i)=>iso(Date.parse(report.date_first)+i*dayMs));
   const daily=new Map(report.daily.map(day=>[day.date,day]));
@@ -263,14 +299,16 @@ function CallDetails({ report, setPage }: { report: Report; setPage: (page: numb
     <section className="wd-settings-card wd-token-section" aria-label="调用明细">
       <h3>调用明细</h3>
       {report.rows.length?<div className="wd-token-scroll"><table className="wd-token-table wd-token-call-table">
-        <thead><tr><th>时间</th><th>伙伴 / 型号</th><th>来源 / 账号</th><th>所属任务 / 阶段</th><th>渠道 / 状态</th><th>命中输入</th><th>未命中输入</th><th>输出</th><th>总 Tokens</th><th>参考费用</th></tr></thead>
+        <thead><tr><th>时间</th><th>伙伴 / 型号</th><th>来源 / 账号</th><th>所属任务 / 阶段</th><th>渠道 / 状态</th>
+          {breakdown.map(([key,label])=><th key={key}>{label}</th>)}<th>参考费用</th><th>详情</th></tr></thead>
         <tbody>{report.rows.map(row=><tr key={identityKey(row)+row.source+row.id}>
           <td><time dateTime={new Date(row.at*1000).toISOString()}>{clock.format(row.at*1000)}</time></td>
           <th scope="row">{row.run_id?<a href={'#work/partners/run/'+encodeURIComponent(row.run_id)}>{partnerName(report,row.partner_id||row.provider)} / {row.model}</a>:<>{partnerName(report,row.partner_id||row.provider)} / {row.model}</>}</th><td>{origin(report,row)}{row.usage_note&&<small className="wd-token-usage-note">{row.usage_note}</small>}</td>
           <td>{row.business_task_id?<a href={'#settings/usage/tasks/'+encodeURIComponent(row.business_task_id)}>{row.task_title||row.business_task_id}</a>:row.source==='api_chat'?'API Chat':'未关联工作任务'}{row.project&&<small className="wd-token-usage-note">{row.project}</small>}{row.stage&&<small className="wd-token-usage-note">{row.stage}</small>}</td>
           <td>{sources[row.source]||(row.run_id?'官方工作端回执':row.source)} · {statuses[row.status]||row.status||'待核对'}<small className="wd-token-usage-note">{row.granularity==='REQUEST_RECEIPT'?'逐请求回执':row.granularity==='NATIVE_CUMULATIVE'?'原生运行汇总':row.granularity==='NATIVE_MESSAGE'?'原生消息用量':row.granularity==='NO_USAGE_RECEIPT'?'缺少用量回执':'原生观测记录'}</small></td>
-          <td>{token(row.cache_hit)}</td><td>{token(row.cache_miss)}</td><td>{token(row.output)}</td>
-          <td>{token(row.tokens)}</td><td title={row.estimate ? '原始估算 '+row.estimate.currency+' '+row.estimate.amount+' · '+(timeBasis[row.estimate.time_basis] || '') : undefined}>{row.estimate?<>{price(row.estimate.amount,row.estimate.currency)} <small>{row.estimate.period==='peak'?'高峰':'空闲'}</small></>:'—'}</td>
+          {breakdown.map(([key])=><td key={key}>{token(row[key])}</td>)}
+          <td title={row.estimate ? '原始估算 '+row.estimate.currency+' '+row.estimate.amount+' · '+(timeBasis[row.estimate.time_basis] || '') : undefined}>{row.estimate?<>{price(row.estimate.amount,row.estimate.currency)} <small>{row.estimate.period==='peak'?'高峰':'空闲'}</small></>:'—'}</td>
+          <td><Button type="button" variant="ghost" size="sm" aria-label={'查看调用详情 '+row.id} onClick={()=>setCall(row)}>查看</Button></td>
         </tr>)}</tbody>
       </table></div>:<p className="wd-token-detail">这一周期暂无调用记录。</p>}
       {maxPage>1&&<div className="wd-token-page">
@@ -279,6 +317,15 @@ function CallDetails({ report, setPage }: { report: Report; setPage: (page: numb
         <Button type="button" variant="outline" className="wd-settings-button" disabled={report.page>=maxPage} onClick={()=>setPage(report.page+1)}>下一页</Button>
       </div>}
     </section>
+    {call&&<dialog ref={dialog} className="wd-token-call-detail" aria-label="调用详情" onClose={()=>setCall(undefined)}>
+      <div className="wd-token-heading"><h3>调用详情</h3><Button size="sm" variant="ghost" onClick={()=>dialog.current?.close()}>关闭</Button></div>
+      <dl>{([
+        ['时间',clock.format(call.at*1000)], ['伙伴 / 型号',partnerName(report,call.partner_id||call.provider)+' / '+call.model],
+        ['来源 / 账号',origin(report,call)], ...breakdown.map(([key,label])=>[label,token(call[key])]),
+        ['参考费用',call.estimate?price(call.estimate.amount,call.estimate.currency):'—'],
+      ]).map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
+      {call.usage_note&&<p className="wd-settings-note">{call.usage_note}</p>}
+    </dialog>}
     <div className="wd-settings-note">Token 费用按 Workdesk 已保存的用量和费率估算，覆盖 {count.format(report.totals.estimated_records)} 条记录。缺少价格或用量的记录显示为「—」。{report.rate_basis && <details><summary>计价依据 · {report.rate_basis.version}</summary><div>费率核对日 {report.rate_basis.reference_date}。<a href={report.rate_basis.source} target="_blank" rel="noreferrer">定价来源 <ArrowUpRight aria-hidden="true"/></a></div></details>}账号全部消费与搜索、抓取等费用请查看厂商官方账单。</div>
   </>;
 }

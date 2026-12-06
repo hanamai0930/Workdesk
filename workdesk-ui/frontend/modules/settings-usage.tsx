@@ -222,7 +222,7 @@ function QuotaRow({ quota, refresh, partnerName, apiName }: { quota: Quota; refr
     {quota.provider === 'qwen'&&(quota.legacy||!quota.partner_id) ? <QwenQuotaDetails sources={quota.console_sources ?? []}
       snapshots={quota.console_snapshots ?? []} refresh={refresh}/> :
       !balances.length && !buckets.length && !failed && quota.refresh_status !== 'FAILED' && <small>
-        {quota.refresh ? '点击刷新读取官方额度。' : quota.account_id?'暂无官方额度回执。':'请先在「账号与模型」中连接账户。'}</small>}
+        {quota.refresh ? '点击刷新读取官方额度。' : quota.account_id?'暂无官方额度回执。':'请先在「伙伴连接」中连接账户。'}</small>}
     {recordedTokens != null && <small className="wd-settings-recorded-tokens">近 7 天已记录 {count.format(recordedTokens)} Tokens</small>}
     {recordedTokens==null&&(input!=null||output!=null)&&<small className="wd-settings-recorded-tokens">近 7 天输入 {input==null?'—':count.format(input)} / 输出 {output==null?'—':count.format(output)} Tokens</small>}
   </div>;
@@ -253,15 +253,11 @@ export function SettingsUsage() {
     <section className="wd-settings-group wd-settings-card" aria-label="账户额度">
       <div className="wd-settings-usage-header">
         <h2>账户额度</h2>
-        <nav aria-label="用量报告">
+        <div>
           <NativeSelect aria-label="额度伙伴" size="sm" value={partnerId} onChange={event=>setPartnerId(event.currentTarget.value)}><option value="all">全部伙伴</option>{data?.partners?.map(partner=><option value={partner.id} key={partner.id}>{partner.name}</option>)}</NativeSelect>
-          <Button asChild size="sm" variant="outline" className="wd-settings-button"><a href="#settings/usage/models">按伙伴／模型</a></Button>
-          <Button asChild size="sm" variant="outline" className="wd-settings-button"><a href="#settings/usage/activity">按日期</a></Button>
-          <Button asChild size="sm" variant="outline" className="wd-settings-button"><a href="#settings/usage/calls">按调用</a></Button>
-          <Button asChild size="sm" variant="outline" className="wd-settings-button"><a href="#settings/usage/tasks">按工作任务</a></Button>
-        </nav>
+        </div>
       </div>
-      <p className="wd-settings-note">账号与 <a href="#settings/accounts">账号与模型</a> 保持一致，此处查看官方额度回执和已记录消耗。</p>
+      <p className="wd-settings-note">这里按 <a href="#settings/partners">伙伴连接</a> 中的账号显示官方额度回执和已记录消耗。</p>
       {quotaRows(visible.filter(quota=>!quota.legacy))}
       {visible.some(quota=>quota.legacy)&&<details className="wd-settings-row"><summary>历史连接额度</summary>{quotaRows(visible.filter(quota=>quota.legacy))}</details>}
       {error ? <div className="wd-settings-row" role="status">

@@ -34,9 +34,10 @@ function CellEditor({rows,change,expected=false}:{rows:CellRow[];change:(r:CellR
     <button type="button" onClick={()=>change([...rows,emptyCell((rows.at(-1)?.id||0)+1)])}>添加{expected?'核对项':'单元格'}</button></section>;
 }
 export type Capability = {ready:boolean;missing?:string[]};
-export function DocumentForm({disabled,submit,capabilities,checked,template,clearTemplate}:{template:VersionTemplate|null;clearTemplate:()=>void;disabled:boolean;submit:(input:DocumentInput)=>void;capabilities:Record<string,Capability>;checked:boolean}){
-  const [format,setFormat]=useState<Format>(template?.format||'xlsx'),[action,setAction]=useState<'create'|'edit'>(template?'edit':'create');
-  const [name,setName]=useState(''),[path,setPath]=useState(''),[sheet,setSheet]=useState(''),[content,setContent]=useState('');
+export function DocumentForm({disabled,submit,capabilities,checked,template,clearTemplate,mergePdf}:{template:VersionTemplate|null;clearTemplate:()=>void;disabled:boolean;submit:(input:DocumentInput)=>void;capabilities:Record<string,Capability>;checked:boolean;mergePdf?:string}){
+  const sourcePdf=template?undefined:mergePdf;
+  const [format,setFormat]=useState<Format>(template?.format||(sourcePdf?'pdf':'xlsx')),[action,setAction]=useState<'create'|'edit'>(template||sourcePdf?'edit':'create');
+  const [name,setName]=useState(''),[path,setPath]=useState(sourcePdf||''),[sheet,setSheet]=useState(''),[content,setContent]=useState('');
   const [objectMode,setObjectMode]=useState('text'),[objectIndex,setObjectIndex]=useState('1'),[assetPath,setAssetPath]=useState('');
   const [slide,setSlide]=useState('1'),[series,setSeries]=useState('1'),[point,setPoint]=useState('1'),[chartValue,setChartValue]=useState('0');
   const officeEdit=action==='edit'&&(format==='docx'||format==='pptx');
@@ -45,7 +46,7 @@ export function DocumentForm({disabled,submit,capabilities,checked,template,clea
   const [report,setReport]=useState(false),[header,setHeader]=useState(''),[footer,setFooter]=useState(''),[toc,setToc]=useState(false),[pageNumber,setPageNumber]=useState(false);
   const [chartKind,setChartKind]=useState(''),[chartRange,setChartRange]=useState('A1:B4'),[chartTitle,setChartTitle]=useState('');
   const spreadsheet=format==='xlsx'||format==='csv';
-  const [pdfMode,setPdfMode]=useState('append'),[pages,setPages]=useState(''),[field,setField]=useState(''),[value,setValue]=useState('');
+  const [pdfMode,setPdfMode]=useState(sourcePdf?'merge':'append'),[pages,setPages]=useState(''),[field,setField]=useState(''),[value,setValue]=useState('');
   const pdfEdit=action==='edit'&&format==='pdf';
   const [ocr,setOcr]=useState(false),[lang,setLang]=useState(''),[extract,setExtract]=useState(false),[previewPages,setPreviewPages]=useState('1');
   const replace=action==='edit'&&!spreadsheet&&!pdfEdit;

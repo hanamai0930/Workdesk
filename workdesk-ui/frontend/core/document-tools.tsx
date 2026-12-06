@@ -3,7 +3,7 @@ import {coreClient as core, CoreRequestError} from './client';
 import {DocumentForm, type DocumentInput, type Capability, type VersionTemplate, templateFormat} from './document-form';
 import './document-tools.css';
 
-type Target = {project_id:string; project_root?:string; task_id?:string};
+type Target = {project_id:string; project_root?:string; task_id?:string; merge_pdf?:string};
 type Binding = {task_id:string; attempt_id:string; spec_hash:string; title:string};
 type Artifact = {path:string; relative_path?:string; sha256:string; bytes:number; mime:string};
 type Decision = {path:string; sha256:string; decision:string; note?:string};
@@ -124,7 +124,7 @@ export default function DocumentTools({context,onClose}:{context:Target;onClose:
       {!context.task_id&&<option value="">仅关联当前项目</option>}
       {context.task_id&&!contexts.length&&<option value="">当前任务暂无可绑定的尝试</option>}
       {contexts.map(c=><option key={c.attempt_id} value={c.attempt_id}>{c.title||c.task_id} · {c.attempt_id.slice(0,8)}</option>)}</select></label>
-    <div ref={formArea}><DocumentForm key={template?template.ref.source+':'+template.ref.entry+':'+template.ref.sha256:'manual'} template={template} clearTemplate={()=>setTemplate(null)} disabled={blocked||!!context.task_id&&!binding} submit={submit} capabilities={catalog.capabilities||{}} checked={catalog.probe_state==='CHECKED'}/></div>
+    <div ref={formArea}><DocumentForm key={template?template.ref.source+':'+template.ref.entry+':'+template.ref.sha256:'manual'} template={template} clearTemplate={()=>setTemplate(null)} disabled={blocked||!!context.task_id&&!binding} submit={submit} capabilities={catalog.capabilities||{}} checked={catalog.probe_state==='CHECKED'} mergePdf={context.merge_pdf}/></div>
     {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
     {unknown&&<p>待核对操作 <code>{unknown}</code> <button disabled={busy} onClick={()=>perform(async()=>{
       const r=await core.receipt(unknown);if(r.state!=='RECORDED')return '原操作仍待核对。';
