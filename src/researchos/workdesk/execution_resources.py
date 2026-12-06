@@ -294,7 +294,7 @@ class ExecutionResources:
     @staticmethod
     def quota_readable(connection):
         if connection.get('kind')=='partner_connection':
-            return connection['available'] and (connection['route']=='account' and connection['provider']=='codex' or
+            return connection['available'] and (connection['route']=='account' and connection['provider'] in ('codex','kimi') or
                     connection['route']=='api' and connection['api_provider'] in ('deepseek','kimi'))
         return (connection['provider']=='codex' and connection['available'] or
                 connection['provider']=='deepseek' and connection['enabled'] and
@@ -386,11 +386,11 @@ class ExecutionResources:
                 self.quota_readers-=1
 
     def _quota_read(self,c,previous):
-        from .quota_observations import quota_binding, read_codex, read_deepseek, read_partner_api, read_partner_codex
+        from .quota_observations import quota_binding, read_codex, read_deepseek, read_partner_api, read_partner_account
         binding=quota_binding(c)
         try:
             if c.get('kind')=='partner_connection':
-                data=read_partner_codex(self.s.locations,c) if c['route']=='account' else read_partner_api(self.s.locations,c)
+                data=read_partner_account(self.s.locations,c) if c['route']=='account' else read_partner_api(self.s.locations,c)
             else:
                 context=self.context(c).validate()
                 data=read_codex(context) if c['provider']=='codex' else read_deepseek(context.credentials()['deepseek'])

@@ -296,7 +296,7 @@ def read_codex(locations):
     return _read_codex_metadata(rpc)
 
 
-def read_partner_codex(locations, connection):
+def read_partner_account(locations, connection):
     from . import bridge
     from ._compat.rpc import Rpc
     from .partners.launch import build_launch
@@ -305,6 +305,10 @@ def read_partner_codex(locations, connection):
     target=bridge.call('partner.quota.prepare', {'connection_id':connection['id'],
         'connection_revision':int(connection['revision']), 'account_revision':connection['account_revision']})
     home=plain(Path(target['home']), locations.user)
+    if connection['provider']=='kimi':
+        from .partners.kimi_quota import read_subscription
+        plain(home/'.kimi-code', home)
+        return read_subscription(target['entry'],home)
     plain(home/'.codex', home)
     spec=build_launch({'partner_id':'codex','mode':'inspect','route':'account','entry':target['entry'],
                        'home':str(home),'workspace':str(locations.data)})

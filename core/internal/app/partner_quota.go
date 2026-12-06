@@ -19,14 +19,15 @@ func (a *App) preparePartnerQuota(p map[string]any) (any, error) {
 	}
 	defer s.Rollback()
 	connection, err := partnerObject(s, "connection", str(p["connection_id"]))
-	if err != nil || connection["partner_id"] != "codex" || connection["route"] != "account" ||
+	partner := str(connection["partner_id"])
+	if err != nil || (partner != "codex" && partner != "kimi") || connection["route"] != "account" ||
 		connection["state"] == "DISABLED" || str(connection["superseded_by"]) != "" ||
 		number(connection["revision"]) != number(p["connection_revision"]) {
 		return nil, errors.New("额度连接已变化或不可用")
 	}
 	accountID, releaseID := str(connection["account_id"]), str(connection["release_id"])
 	account, err := partnerObject(s, "account", accountID)
-	if err != nil || !uuidPattern.MatchString(accountID) || account["partner_id"] != "codex" ||
+	if err != nil || !uuidPattern.MatchString(accountID) || account["partner_id"] != partner ||
 		account["kind"] != "official_login" || account["state"] == "DISCONNECTED" ||
 		account["state"] != "AUTHENTICATED" && account["auth_state"] != "AUTHENTICATED" ||
 		number(account["revision"]) != number(p["account_revision"]) {
@@ -39,8 +40,8 @@ func (a *App) preparePartnerQuota(p map[string]any) (any, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 12*time.Second)
 	defer cancel()
 	release, err := a.componentManager().Verify(ctx, releaseID)
-	if err != nil || release.ComponentID != "codex" || len(release.Entry) == 0 {
+	if err != nil || release.ComponentID != partner || len(release.Entry) == 0 {
 		return nil, errors.New("原官方工作端无法验证")
 	}
-	return map[string]any{"entry": release.Entry, "home": filepath.Join(a.Profile.UserRoot, "providers", "codex", "accounts", accountID)}, nil
+	return map[string]any{"entry": release.Entry, "home": filepath.Join(a.Profile.UserRoot, "providers", partner, "accounts", accountID)}, nil
 }
