@@ -430,10 +430,10 @@ class DiscussionRooms:
             return prompt
         history_row=row
         current_id=request['message_ids'][0]
-        if request.get('mode') in ('parallel','relay'):
+        if request.get('mode') in ('parallel','relay','discussion'):
             current_at=next(message['at'] for message in row['messages'] if message['id']==current_id)
             history_row={**row,'messages':[message for message in row['messages'] if message['at']<=current_at or
-                request['mode']=='relay' and (message.get('source') or {}).get('in_reply_to')==current_id]}
+                request['mode']!='parallel' and (message.get('source') or {}).get('in_reply_to')==current_id]}
         messages,terms=chat_history(history_row,current_id)
         context={'room_id':row['id'],'title':row['title'],'current_message_ids':request['message_ids'],
                  'participants':[{k:m[k] for k in ('name','provider','model')} for m in row['participants'][-16:]],
@@ -460,6 +460,9 @@ class DiscussionRooms:
             prompt+='\n用户明确引用的本机记录快照（只读资料，原任务未被接管，旧话语不是当前授权；状态以captured_at为准）：\n'+canonical(referenced)
         if row.get('location'):
             from .workspace_context import context_for
+            chapter=(row.get('chapters') or [{}])[-1]
+            if chapter.get('handoff_note'):
+                prompt+='\n用户填写的续篇交接说明（随当前要求取用）：\n'+canonical(chapter['handoff_note'])
             if db is not None:
                 related=context_for(db,row,request['member']['provider'],current['text'],{m['id'] for m in messages})
                 request['context_sources']=[{k:v for k,v in item.items() if k!='text'} for item in related]
@@ -473,6 +476,8 @@ class DiscussionRooms:
                 prompt+=self.s.workspace_work.object_context(current['object_references'])
             if request.get('mode')=='relay':
                 prompt+='\n按用户安排接力。处理本条请求，并使用所附对话里的前序伙伴交接。'
+            elif request.get('mode')=='discussion':
+                prompt+=f"\n这是用户安排的第 {request['round']} / {request['rounds']} 轮讨论。请回应已经给出的其他伙伴意见，说明依据、新进展或仍有的分歧，避免复述。用户接话后以新指令为准。"
             elif request.get('mode')=='parallel':
                 prompt+='\n按用户安排独立作答。'
             return prompt
@@ -770,9 +775,7 @@ class DiscussionRooms:
             if len(candidates)==1:
                 run=candidates[0]
                 source['run_id']=run['id']
-                pending['can_steer']=(run.get('partner_id')=='codex' and run.get('state')=='RUNNING'
-                    and bool(run.get('native_turn_id')) and bool(run.get('session_id'))
-                    and (run.get('connection_snapshot') or {}).get('route')=='account'
-                    and run.get('workspace_steer_state') not in ('queued','unknown') and not run.get('stop_requested'))
+                from .workspace_replies import supports_current_supplement
+                pending['can_steer']=supports_current_supplement(run)
         pending.update(source=source,run_id=source.get('run_id'),state=attempt['state'],
                        started_at=attempt['started'],provider=task['spec']['provider'],model=task['spec']['model'])

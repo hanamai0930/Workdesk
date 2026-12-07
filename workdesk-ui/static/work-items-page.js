@@ -2236,7 +2236,7 @@
       <div><span data-team-status-action>${actionStatus(item)}</span>
       ${S.button('公开思考','data-team-thoughts="" aria-haspopup="dialog"'+(cooperativeRuns(item).length?'':' hidden'))}</div></header>
       ${collaboration?`<details class="wi-artifacts"><summary>已确认的伙伴分工</summary>
-        <p>${collaboration.scope==='references'?'仅传入引用和上游交接':'可参考当前工作区'} · ${collaboration.output?h(collaboration.output):'文字交付'}</p>
+        <p>${collaboration.scope==='references'?'仅传入引用和上游交接':'可参考当前工作区'} · ${collaboration.output?h(collaboration.output):'文字交付'}${collaboration.parallel_experts?' · 专家可并发':''}</p>
         <ol>${collaboration.steps.map(step=>`<li>${h(step.title)}${step.write_paths.length?' · 写入 '+h(step.write_paths.join('、')):''}</li>`).join('')}</ol>
         ${collaboration.bindings.map(binding=>`<p><strong>${h(binding.role)}</strong> · ${h(binding.duty)}</p>`).join('')}
         ${collaboration.quotes.map(quote=>`<p>${h(quote.text)}</p>`).join('')}

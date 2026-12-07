@@ -10,6 +10,7 @@ const strategies={
   host_experts:{name:'主持人—专家',rule:'主持人给出同一议题，专家独立提交，主持人收齐意见后汇总。',roles:['主持人','内容专家','表达专家']},
 } as const;
 type Strategy=keyof typeof strategies;
+type MCPConnection = Connection & {capabilities?:{mcp_transports?:string[];mcp_project_trust?:boolean}};
 type CollaborationRead={extension:{revision:string; enabled:boolean}; records:{id:string; title:string; strategy:Strategy; state?:string; reason?:string; href:string}[]};
 const flowState:Record<string,string>={RUNNING:'执行中',PAUSED:'已暂停',BLOCKED:'待处理',RESULTS_AVAILABLE:'成果已齐备',ACTION_REQUIRED:'待确认'};
 
@@ -25,7 +26,7 @@ export function WorkspaceCollaboration({view,catalog,quotes=[],disabled=false}:{
   const owner=`workspace-collaboration:${view.chatId}:${view.channel}`;
   const pending=command || coreClient.uncertainCommands(owner).find(item=>item.kind==='workspace-collaboration.start')?.id;
   const options=choices(catalog).filter(({connection})=>connection.route&&
-    (connection as Connection & {capabilities?:{mcp_transports?:string[]}}).capabilities?.mcp_transports?.includes('http'));
+    (connection as MCPConnection).capabilities?.mcp_transports?.includes('http'));
   const rule=strategies[strategy];
   const selections=rule.roles.map((_,index)=>{
     const role=roles[index];
@@ -35,6 +36,10 @@ export function WorkspaceCollaboration({view,catalog,quotes=[],disabled=false}:{
   });
   const duplicate=new Set(selections.map(selection=>selection.member?.provider)).size<selections.length;
   const valid=!!text.trim()&&selections.every(selection=>selection.duty.trim()&&selection.member)&&!duplicate&&(!write||!!output.trim());
+  const parallel=strategy==='host_experts'&&scope==='references'&&selections.slice(1).every(selection=>{
+    const selected=options.find(option=>option.connection.id===selection.member?.connection_id);
+    return selected&&!(selected.connection as MCPConnection).capabilities?.mcp_project_trust;
+  });
   useEffect(()=>{
     if(!open)return;
     let active=true,looking=false;
@@ -107,7 +112,10 @@ export function WorkspaceCollaboration({view,catalog,quotes=[],disabled=false}:{
           {!!quotes.length&&<p>本次已引用 {quotes.length} 个原文片段。</p>}
           <label><input type="checkbox" checked={write} disabled={scope!=='workspace'} onChange={event=>{setWrite(event.currentTarget.checked);setPreview(false);}}/>允许交付角色写入成果文件</label>
           {write&&<label>成果相对路径<input required maxLength={500} placeholder="成果/摘要.md" value={output} onChange={event=>{setOutput(event.currentTarget.value);setPreview(false);}}/></label>}
-          {preview&&<p>角色、来源和交接顺序将保存到任务记录。工作端使用请求批准权限，原生工具的实际文件访问由工作端控制。</p>}
+          {preview&&<>
+            {strategy==='host_experts'&&<p>{parallel?'两位专家并发接话。各自使用空白工作目录，读取已确认引用和主持议题，额外审批请求将被拒绝。':'两位专家按顺序接话，各自读取同一主持议题。'}</p>}
+            <p>角色、来源和交接顺序将保存到任务记录。工作端使用请求批准权限，原生工具的实际文件访问由工作端控制。</p>
+          </>}
           <button type="button" className="primary" disabled={!valid} onClick={()=>void confirm()}>{preview?'确认分工并开始':'预览并核对分工'}</button>
         </fieldset>
       </section>

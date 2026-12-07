@@ -4,6 +4,7 @@ import {coreClient} from '../core/client';
 type Step = {id:string; label?:string; state:string; text?:string; append?:boolean; stream?:string};
 type ActivityPage = {steps:Step[]; reported_model?:string; upstream_model?:boolean; cursor:number; has_more:boolean};
 const states:Record<string,string> = {
+  accepted:'已接收，待下一步采用', not_applied:'本轮结束前未采用', unknown:'回执待核对',
   running:'执行中', in_progress:'执行中', pending:'等待执行', received:'已接收', completed:'已完成', failed:'失败', cancelled:'已取消',
 };
 

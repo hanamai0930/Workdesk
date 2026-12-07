@@ -368,6 +368,20 @@ func (a *App) partnerTask(method string, p map[string]any) (any, error) {
 					contract["connection_id"] != binding["id"] || contract["plan_version"] != cooperative["plan_version"] {
 					return nil, errors.New("协作 MCP 的角色与准确任务不符")
 				}
+				if contract["parallel_expert"] == true {
+					var baseline map[string]any
+					taskID := str(p["task_id"])
+					expertDir := filepath.Join(a.Profile.DataRoot, "tasks", taskID, "expert-work")
+					paths, valid := contract["write_paths"].([]any)
+					materials, hasManifest := spec["materials"].(map[string]any)
+					if value != "workspace" || len(resume) != 0 || filepath.Base(taskID) != taskID || !valid || len(paths) != 0 ||
+						!hasManifest || len(materials) != 0 || contract["access_boundary"] != "PRIVATE_WORKING_DIRECTORY_NO_APPROVAL_EXPANSION" ||
+						(contract["unit_key"] != "content" && contract["unit_key"] != "expression") || contract["strategy"] != "host_experts" ||
+						contract["scope"] != "references" || json.Unmarshal([]byte(str(parent["baseline"])), &baseline) != nil ||
+						!samePartnerWorkspace(parent["workspace"], expertDir) || !samePartnerWorkspace(baseline["expert_workspace"], expertDir) {
+						return nil, errors.New("专家回合与已确认的空工作目录及权限不符")
+					}
+				}
 				servers := []any{map[string]any{"config": map[string]any{"transport": "http"}}}
 				if err := a.checkPartnerTaskMCP(servers, binding, value, parent["workspace"]); err != nil {
 					return nil, err

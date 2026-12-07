@@ -42,7 +42,7 @@ func (a *App) documentMCP(ctx context.Context, run map[string]any, config map[st
 	if hasCollaboration {
 		name = "workdesk_collaboration"
 		collaboration = coordSelectFields(collaboration, "protocol", "item_id", "plan_version", "unit_key", "role", "provider",
-			"connection_id", "scope", "write_paths", "predecessors", "steps", "references", "sha256")
+			"connection_id", "scope", "write_paths", "predecessors", "steps", "references", "parallel_expert", "access_boundary", "sha256")
 	}
 	servers, _ := config["scene_mcp"].([]any)
 	for _, v := range servers {

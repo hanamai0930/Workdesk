@@ -1,12 +1,15 @@
 """Read original workspace records and preserve their locators in native turns."""
 import json
+import re
+from urllib.parse import quote
 
 from .discussion_references import workspace_message_href
 from .discussion_rooms import KIND, excerpt, text_hash, topic_terms
+from .result_records import delivered_answer
+from .work_records import WorkRecords
 
 
 def originals(db, room):
-    location = room['location']
     rows = db.execute("""SELECT data FROM collaboration WHERE kind=? AND id<>?
         AND json_extract(data,'$.project_id')=? AND json_extract(data,'$.location.chat_id') IS NOT NULL
         ORDER BY updated DESC""", (KIND, room['id'], room['project_id']))
@@ -14,17 +17,45 @@ def originals(db, room):
         place = source['location']
         for message in reversed(source['messages']):
             yield place, message, workspace_message_href(place, message['id'])
-    rows = db.execute("""SELECT data FROM collaboration WHERE kind='workspace_work'
-        AND json_extract(data,'$.project_id')=? ORDER BY updated DESC""", (room['project_id'],))
-    from urllib.parse import quote
+    visible=WorkRecords.visible('task', 't.id')
+    rows = db.execute(f"""SELECT c.data FROM collaboration c JOIN tasks t ON t.id=json_extract(c.data,'$.task_id')
+        LEFT JOIN record_scopes s ON s.kind='task' AND s.record_id=t.id
+        WHERE c.kind='workspace_work' AND json_extract(c.data,'$.project_id')=?
+        AND COALESCE(s.project_id,t.project_id)=? AND {visible} ORDER BY c.updated DESC""", (room['project_id'],)*2)
     for raw, in rows:
         work = json.loads(raw)
+        # Work messages are located in the task's owning conversation. A later instruction can
+        # originate in another channel, so keep its original user location for ranking.
+        origin=work['origin']
+        href = '#workspace/' + '/'.join(quote(part,safe='') for part in (origin['chat_id'],origin['channel'],'work','task',work['id']))
         for instruction in reversed(work['instructions']):
-            place = instruction['origin']
-            href = '#workspace/' + '/'.join(quote(part, safe='') for part in
-                                            (place['chat_id'], place['channel'], 'work', 'task', work['id']))
-            message = {**instruction, 'revision': 1, 'role': 'user', 'member': {'provider': work['partner_id']}}
-            yield {**place, 'side': 'work'}, message, href
+            place={**instruction['origin'],'side':'work'}
+            yield place, {**instruction,'revision':1,'role':'user','addressed_to':work['partner_id']}, href+'/instruction/'+quote(instruction['id'],safe='')
+            for answer in attempt_original(db,work['task_id'],instruction['attempt_id']):
+                yield {**origin,'side':'work'},answer,href+'/activity/'+quote(instruction['attempt_id'],safe='')
+    visible=WorkRecords.visible('item',"json_extract(c.data,'$.item_id')")
+    rows=db.execute(f"""SELECT c.data, u.data FROM collaboration c JOIN collaboration u
+        ON u.kind='work_unit_run' AND json_extract(u.data,'$.item_id')=json_extract(c.data,'$.item_id')
+        WHERE c.kind='workspace_collaboration' AND json_extract(c.data,'$.project_id')=? AND {visible}
+        ORDER BY u.updated DESC""", (room['project_id'],))
+    for stored, run in rows:
+        work, unit = json.loads(stored),json.loads(run)
+        if unit.get('task_id') and unit.get('attempt_id'):
+            for answer in attempt_original(db,unit['task_id'],unit['attempt_id']):
+                yield {**work['origin'],'side':'work'},answer,'#work-items/item/'+quote(work['item_id'],safe='')
+
+
+def attempt_original(db,task_id,attempt_id):
+    row=db.execute("""SELECT a.id,a.result,a.started,a.session_id,json_extract(t.spec,'$.provider') AS provider
+        FROM attempts a JOIN tasks t ON t.id=a.task_id WHERE a.id=? AND t.id=? AND a.state='COMPLETED'""",
+        (attempt_id,task_id)).fetchone()
+    if row is None:
+        return
+    result=json.loads(row['result'] or '{}')
+    answer=delivered_answer(db,{'id':row['id'],'result':result,'session_id':row['session_id'],'task_id':task_id,'state':'COMPLETED'})
+    if isinstance(answer,str) and answer.strip():
+        yield {'id':attempt_id,'revision':1,'role':'assistant','text':answer,'at':result.get('ended_at') or row['started'],
+               'member':{'provider':row['provider']},'source':{'task_id':task_id,'attempt_id':attempt_id}}
 
 
 def locate(place, message, href):
@@ -35,28 +66,76 @@ def locate(place, message, href):
 
 def context_for(db, room, provider, topic, excluded):
     terms = topic_terms(topic)
+    named_channel = focus_channel(topic)
     chapter = (room.get('chapters') or [None])[-1]
     found = []
     for place, message, href in originals(db, room):
         if message['id'] in excluded or message['role'] not in ('user', 'assistant'):
             continue
-        if message.get('source', {}).get('in_reply_to') in excluded and place == room['location']:
+        if (message.get('source') or {}).get('in_reply_to') in excluded and place==room['location']:
             continue
         same_chat = place['chat_id'] == room['location']['chat_id']
         author = (message.get('member') or {}).get('provider')
-        own = author == provider or (author is None and place['channel'] == provider)
+        named = {member['provider'] for member in message.get('mentions',[])}
+        own = author == provider or message.get('addressed_to')==provider or provider in named or (author is None and place['channel'] == provider)
         layer = (0 if same_chat else 2) + (0 if own else 1)
         sample = message['text'].lower()
         score = sum(term in sample for term in terms)
-        prior_chapter = chapter and same_chat and message['at'] <= chapter['at']
-        if score or prior_chapter:
+        if named_channel and place['channel']==named_channel:
+            score+=8
+        if score:
             found.append((layer, -score, -message['at'], place, message, href))
     result = []
-    for layer, _, _, place, message, href in sorted(found, key=lambda item:item[:3])[:12]:
+    if chapter:
+        saved=chapter.get('handoff',[])
+        # Check current visibility and exact originals. A moved/deleted record cannot be
+        # pulled back into the prompt just because it was once in a chapter's handoff.
+        wanted={value['message_id']:value for value in saved}
+        for place,message,href in originals(db,room):
+            prior=wanted.get(message['id'])
+            if prior and message['id'] not in excluded and prior['text_sha256']==text_hash(message['text']):
+                author=(message.get('member') or {}).get('provider')
+                layer=1 if author==provider or place['channel']==provider or message.get('addressed_to')==provider else 2
+                found.append((layer-1,0,-message['at'],place,message,href))
+    seen=set()
+    for layer, _, _, place, message, href in sorted(found, key=lambda item:item[:3]):
+        if message['id'] in seen:
+            continue
+        seen.add(message['id'])
         body, cut = excerpt(message['text'],terms,950)
         result.append({**locate(place,message,href), 'text':body, 'layer':layer + 1,
                        **({'excerpt':cut} if cut else {})})
+        if len(result)==12:
+            break
     return result
+
+
+def focus_channel(topic):
+    if not re.search(r'私聊|单独(?:聊|说)|一对一', topic):
+        return None
+    from .cooperation_followup_members import ALIASES
+    lowered=topic.casefold()
+    found=[provider for provider,names in ALIASES.items() if any(name.casefold() in lowered for name in (provider,*names))]
+    if len(found)==1:
+        return found[0]
+    return None
+
+
+def chapter_handoff(db,room):
+    """Rebuild a bounded handoff from full originals, including superseding decisions."""
+    decisions=re.compile(r'确认|决定|约定|最终|改成|改用|采用|保留|以后|先不|暂不|不要|必须|待(?:办|确认)|最终版|\b(?:decision|decided|must|instead|agreed|pending)\b',re.I)
+    seen=set()
+    found=[]
+    for place,message,href in originals(db,room):
+        if place['chat_id']!=room['location']['chat_id'] or message['role'] not in ('assistant','user'):
+            continue
+        body=' '.join(message['text'].split())
+        if not body or body in seen:
+            continue
+        seen.add(body)
+        weight=(2 if message['role']=='user' else 1) if decisions.search(body) else 0
+        found.append((weight,message['at'],place,message,href))
+    return [locate(place,message,href) for _,_,place,message,href in sorted(found,key=lambda item:item[:2],reverse=True)[:18]]
 
 
 def search(db, room, query):

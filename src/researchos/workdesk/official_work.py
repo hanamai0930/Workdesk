@@ -249,6 +249,10 @@ def send(service, db, payload, *, cooperative=None, workspace_relocated=False):
         raise ValueError('当前工作方式不能绑定窗口。')
     cooperation = spec.get('cooperative') or {}
     collaboration = cooperation.get('workspace_collaboration') or {}
+    if collaboration.get('parallel_expert'):
+        from .workspace_collaboration import expert_workspace
+        root = expert_workspace(service, task, collaboration)
+        baseline['expert_workspace'] = str(root)
     if not cooperation.get('room_id') and not (collaboration.get('scope') == 'references'
             or collaboration.get('strategy') == 'host_experts'):
         from .memory_runtime import context as memory_context

@@ -8,6 +8,7 @@ class DeepSeekTurnReply:
         self.user_messages = set()
         self.text = ''
         self.completed = {}
+        self.supplements = set()
 
     def observe(self, native):
         if not isinstance(native, dict) or native.get('method') != 'session.event':
@@ -29,7 +30,7 @@ class DeepSeekTurnReply:
         if kind == 'user/message':
             source = data.get('source')
             if (data.get('role') == 'user' and isinstance(source, dict) and source.get('kind') == 'user'
-                    and isinstance(data.get('id'), str) and data['id']):
+                    and isinstance(data.get('id'), str) and data['id'] and data['id'] not in self.supplements):
                 self.user_messages.add(data['id'])
             return
         if type(data.get('turn')) is not int or data['turn'] != self.turn:

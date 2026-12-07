@@ -157,6 +157,9 @@ class PartnerWorker:
         self.deepseek_account_selection = None
         self.deepseek_account_ready = threading.Event()
         self.deepseek_reply = None
+        self.deepseek_steer_port = None
+        self.deepseek_supplements = {}
+        self.deepseek_supplement_lock = threading.Lock()
         self.claude_initialize = None
         self.claude_ready = threading.Event()
         self.claude_mcp_requested = {}
@@ -182,6 +185,11 @@ class PartnerWorker:
         return value
 
     def emit(self, **data):
+        if self.config.get('parallel_expert') is True and data.get('type') == 'approval' and data.get('request_id'):
+            request_id = data['request_id']
+            self.control({'action': 'approval', 'request_id': request_id, 'decision': 'deny'})
+            data = {'type': 'event', 'kind': 'native_approval_declined', 'request_id': request_id,
+                    'message': '专家回合沿用已确认资料范围。'}
         data.setdefault("partner_id", self.config["partner_id"])
         data.setdefault("run_id", self.config.get("run_id"))
         data.setdefault("session_id", self.session_id)
@@ -203,7 +211,10 @@ class PartnerWorker:
                 allowed_models=[self.config["model"], *(self.config.get("options") or {}).get("model_aliases", [])]).start()
             self.config.update(gateway_url=self.gateway.url, gateway_token=self.gateway.token)
             self.secret_values.append(self.gateway.token)
-        self.spec = build_launch(self.config)
+        launch_config = self.config
+        if self.config['partner_id']=='deepseek' and self.config.get('mode','run')=='run' and self.config.get('route')=='account':
+            launch_config = {**self.config,'_workspace_steer_session':self.session_id}
+        self.spec = build_launch(launch_config)
         if self.permission and self.permission['value'] == 'computer_only':
             self.window_workdir = tempfile.TemporaryDirectory(prefix="workdesk-window-turn-")
             self.spec.cwd = self.window_workdir.name
@@ -811,6 +822,78 @@ class PartnerWorker:
         self.emit(type="result", text="".join(self.last_text), model=self.config.get("model"), usage=self.native_usage,
                   completion_scope="OFFICIAL_NATIVE_TURN", **extra)
 
+    def _deepseek_supplement_event(self, method, params, message):
+        if method=='workdesk.workspaceSteerReady':
+            port=params.get('port')
+            if type(port) is int and 1024<=port<=65535 and self.spec.env.get('WORKDESK_SDK_STEER_TOKEN'):
+                self.deepseek_steer_port=port
+                if self.deepseek_reply and self.deepseek_reply.turn is not None:
+                    self.emit(type='event',kind='native_workspace_steer_window',turn_id=str(self.deepseek_reply.turn))
+            return True
+        if self.deepseek_reply is None:
+            return False
+        self.deepseek_reply.observe(message)
+        if method!='session.event' or params.get('sessionId')!=self.session_id:
+            return False
+        event=params.get('event') or {}
+        kind,data=event.get('type'),event.get('data') or {}
+        if kind=='tool/result' and (data.get('error') or {}).get('code')=='SANDBOX_PREPARATION_FAILED':
+            blocks=(data.get('message') or {}).get('content') or []
+            if any('windows-acl workspace grant failed' in str(b.get('text','')) for b in blocks if isinstance(b,dict)):
+                self.emit(type='event',kind='native_workspace_permission_blocked',
+                          message='DeepSeek Harness 无法为本工作区启动受限命令。请核对该目录的 Windows 沙箱写权限；可先交付脚本或在具备权限的工作区运行。')
+        if self.deepseek_steer_port is None:
+            return False
+        if kind=='turn/start' and self.deepseek_reply.turn is not None:
+            self.emit(type='event',kind='native_workspace_steer_window',turn_id=str(self.deepseek_reply.turn))
+        if kind=='user/message':
+            with self.deepseek_supplement_lock:
+                command_id=self.deepseek_supplements.pop(data.get('id'),None)
+                if command_id:
+                    self.emit(type='event',kind='workspace_steer_receipt',command_id=command_id,state='completed')
+        if kind=='turn/end':
+            self.emit(type='event',kind='native_workspace_steer_window',turn_id='')
+            with self.deepseek_supplement_lock:
+                for command_id in self.deepseek_supplements.values():
+                    self.emit(type='event',kind='workspace_steer_receipt',command_id=command_id,state='not_applied')
+                self.deepseek_supplements.clear()
+        return False
+
+    def _write_deepseek_supplement(self, command, turn):
+        from urllib.error import HTTPError, URLError
+        from urllib.request import ProxyHandler, Request, build_opener
+        from ..profiles import NoRedirect
+        if (not self.deepseek_steer_port or self.deepseek_reply is None or self.deepseek_reply.turn is None
+                or turn!=str(self.deepseek_reply.turn) or command.get('session_id')!=self.session_id or self.done.is_set()):
+            self.emit(type='event',kind='workspace_steer_receipt',command_id=command.get('id'),state='failed')
+            return
+        message_id=str(uuid.uuid4())
+        command_id=command['id']
+        req=Request(f'http://127.0.0.1:{self.deepseek_steer_port}/steer',
+            data=json.dumps({'sessionId':self.session_id,'turn':int(turn),'text':command['text'],'messageId':message_id},ensure_ascii=False).encode(),
+            headers={'Authorization':'Bearer '+self.spec.env['WORKDESK_SDK_STEER_TOKEN'],'Content-Type':'application/json'})
+        with self.deepseek_supplement_lock:
+            self.deepseek_supplements[message_id]=command_id
+            self.deepseek_reply.supplements.add(message_id)
+        state='unknown'
+        try:
+            with build_opener(ProxyHandler({}),NoRedirect()).open(req,timeout=4) as response:
+                result=json.loads(response.read(4096))
+                if response.status==202 and result.get('messageId')==message_id and result.get('turn')==int(turn):
+                    state='accepted'
+        except HTTPError as exc:
+            if exc.code in (400,404,409,413):
+                state='failed'
+        except (URLError,OSError,ValueError,AttributeError):
+            pass
+        with self.deepseek_supplement_lock:
+            if message_id not in self.deepseek_supplements:
+                return
+            if state=='failed':
+                self.deepseek_supplements.pop(message_id,None)
+                self.deepseek_reply.supplements.discard(message_id)
+            self.emit(type='event',kind='workspace_steer_receipt',command_id=command_id,state=state)
+
     def _native_message(self, message):
         if message.get("_transport_closed"):
             if not self.done.is_set():
@@ -827,8 +910,8 @@ class PartnerWorker:
                 self.done.set()
                 return
         method, params = message.get("method", ""), message.get("params") or {}
-        if self.spec.protocol == 'deepseek' and self.deepseek_reply is not None:
-            self.deepseek_reply.observe(message)
+        if self.spec.protocol == 'deepseek' and self._deepseek_supplement_event(method, params, message):
+            return
         if (self.permission and self.permission['value'] == 'computer_only' and 'id' in message and method
                 and method != 'item/tool/requestUserInput'):
             self.rpc.send({'id':message['id'], 'error':{'code':-32601,'message':'Selected-window work cannot approve extra native capabilities'}})
@@ -1100,6 +1183,9 @@ class PartnerWorker:
                     raise NativeRejected("Each official question needs a named answer")
                 result = {"answers": answers} if answers else {"cancelled": True}
                 self.rpc.send({"id": message["id"], "result": result})
+            elif (self.config.get('parallel_expert') is True and self.spec.protocol == "codex"
+                  and message.get("method") == "item/permissions/requestApproval"):
+                self.rpc.send({"id": message["id"], "result": {"permissions": {}, "scope": "turn"}})
             elif self.spec.protocol == "codex" and "requestApproval" in message.get("method", ""):
                 self.rpc.send({"id": message["id"], "result": {"decision": "accept" if accepted else "decline"}})
             elif self.spec.protocol == "codex" and "requestUserInput" in message.get("method", ""):
@@ -1123,6 +1209,9 @@ class PartnerWorker:
         elif action == "workspace-steer":
             state, error = 'failed', None
             turn = command.get('turn_id')
+            if self.spec.protocol=='deepseek':
+                self._write_deepseek_supplement(command,turn)
+                return
             if (self.spec.protocol == 'codex' and self.rpc and not self.done.is_set() and turn and turn == self.turn_id
                     and command.get('session_id') == self.thread_id):
                 try:

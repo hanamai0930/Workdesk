@@ -170,9 +170,11 @@ class WorkArtifacts:
                 attempt = self.s.store.attempt(run['attempt_id'], db)
                 if workspace.current_manifest(self.folder(row), manifest) != manifest:
                     issues.append('保存的产物快照已变化或缺失')
-                if workspace.current_manifest(attempt['workspace'], manifest) != manifest:
+                move = self.s.workspace_chats.locations.result_move(db, attempt['task_id'], attempt['workspace'])
+                current = move['target'] if move else attempt['workspace']
+                if workspace.current_manifest(current, manifest) != manifest:
                     issues.append('项目产物已变化或缺失')
-                if any(workspace.io_path(Path(attempt['workspace']) / name).exists()
+                if any(workspace.io_path(Path(current) / name).exists()
                        for name in row['snapshot'].get('missing_outputs', [])):
                     issues.append('原缺失产物已在项目中出现，须重新核对')
             except (OSError, ValueError) as exc:
@@ -237,7 +239,9 @@ class WorkArtifacts:
         unit = self.unit(db, run)
         if not unit.get('outputs'):
             raise ValueError('本单元未声明文件产物。')
-        root = Path(self.s.store.attempt(run['attempt_id'], db)['workspace'])
+        attempt = self.s.store.attempt(run['attempt_id'], db)
+        move = self.s.workspace_chats.locations.result_move(db, attempt['task_id'], attempt['workspace'])
+        root = Path(move['target'] if move else attempt['workspace'])
         records = {}
         missing = []
         total_bytes = 0
@@ -286,6 +290,9 @@ class WorkArtifacts:
                 pass
             observations.append({'definition': c, 'passed': passed, **measurement})
         manifest = {n: {k: r[k] for k in ('sha256', 'bytes')} for n, r in records.items()}
+        if move and (any(move['manifest'].get(name) != version for name, version in manifest.items())
+                     or not set(missing) <= set(move.get('missing_files', []))):
+            raise ValueError('待登记产物与迁移时核对的版本不符。')
         if run['input'].get('workspace_collaboration') and manifest == run['input']['write_before_baseline']['manifest']:
             raise ValueError('声明的交付文件尚未生成新版本。')
         snapshot = {'run_id': run['id'], 'result_version': evidence['version'],

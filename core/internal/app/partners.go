@@ -1104,20 +1104,24 @@ func (a *App) partnerCommandWithParent(command map[string]any, parent map[string
 			input := strings.TrimSpace(str(p["text"]))
 			session, turn := str(run["session_id"]), str(run["native_turn_id"])
 			connection, _ := run["connection_snapshot"].(map[string]any)
+			provider := str(run["partner_id"])
 			if len(p) != 3 || attempt == "" || attempt != str(p["attempt_id"]) || input == "" || len(input) > 16000 ||
-				run["partner_id"] != "codex" || connection["route"] != "account" || run["state"] != "RUNNING" ||
+				(provider != "codex" && provider != "deepseek") || connection["route"] != "account" || run["state"] != "RUNNING" ||
 				run["stop_requested"] == true || session == "" || turn == "" {
-				return errors.New("当前运行未绑定到可补充的 ChatGPT 官方回合")
+				return errors.New("当前运行未绑定到支持本轮补充的官方回合")
 			}
 			prior := str(run["workspace_steer_state"])
-			if prior == "queued" || prior == "unknown" {
+			if prior == "queued" || prior == "accepted" || prior == "unknown" {
 				return errors.New("上一条补充回执待核对")
 			}
-			room, err := s.Execute(`SELECT c.id FROM collaboration c, json_each(c.data,'$.reply_active') a
+			binding, err := s.Execute(`SELECT c.id FROM collaboration c, json_each(c.data,'$.reply_active') a
 				WHERE c.kind='discussion_room' AND json_extract(c.data,'$.location.chat_id') IS NOT NULL
-				AND json_extract(a.value,'$.attempt_id')=? AND json_extract(a.value,'$.task_id')=?`, []any{attempt, run["parent_task_id"]})
-			if err != nil || len(room.Rows) != 1 {
-				return errors.New("本次运行没有准确的工作区群聊或私聊绑定")
+				AND json_extract(a.value,'$.attempt_id')=? AND json_extract(a.value,'$.task_id')=?
+				UNION ALL SELECT c.id FROM collaboration c, json_each(c.data,'$.instructions') i
+				WHERE c.kind='workspace_work' AND json_extract(i.value,'$.attempt_id')=?
+				AND json_extract(c.data,'$.task_id')=?`, []any{attempt, run["parent_task_id"], attempt, run["parent_task_id"]})
+			if err != nil || len(binding.Rows) != 1 {
+				return errors.New("本次运行没有准确的工作区聊天或委托绑定")
 			}
 			a.mu.Lock()
 			proc := a.partnerProcesses[rid]
@@ -1197,6 +1201,10 @@ func (a *App) partnerCommandWithParent(command map[string]any, parent map[string
 				}
 				if kind == "partner.approve" && str(p["decision"]) != "allow" && str(p["decision"]) != "deny" {
 					return errors.New("审批只接受本次允许或拒绝")
+				}
+				if contract, ok := run["workspace_collaboration"].(map[string]any); ok && contract["parallel_expert"] == true &&
+					kind == "partner.approve" && p["decision"] == "allow" {
+					return errors.New("此专家回合沿用已确认资料范围，请由主持人安排需要额外权限的工作")
 				}
 				run["pending_requests"] = remaining
 			}
@@ -1588,6 +1596,9 @@ func (a *App) runPartner(run map[string]any) {
 	if sceneMCP := run["scene_mcp"]; sceneMCP != nil {
 		config["scene_mcp"] = sceneMCP
 	}
+	if contract, ok := run["workspace_collaboration"].(map[string]any); ok && contract["parallel_expert"] == true {
+		config["parallel_expert"] = true
+	}
 	if run["document_mcp"] == true || run["computer_mcp"] == true || run["computer_window"] != nil || run["workspace_collaboration"] != nil {
 		closeServer, e := a.documentMCP(ctx, run, config, proc)
 		if e != nil {
@@ -1806,6 +1817,9 @@ func (a *App) partnerEvent(id string, event map[string]any) error {
 			m["model_selection_source"] = event["selection_source"]
 		}
 		if event["kind"] == "native_turn_bound" {
+			m["native_turn_id"] = event["turn_id"]
+		}
+		if m["partner_id"] == "deepseek" && event["kind"] == "native_workspace_steer_window" {
 			m["native_turn_id"] = event["turn_id"]
 		}
 		if event["kind"] == "workspace_steer_receipt" && event["command_id"] == m["workspace_steer_id"] {

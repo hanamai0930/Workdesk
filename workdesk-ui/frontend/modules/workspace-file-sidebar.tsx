@@ -6,13 +6,13 @@ import {canConvertFile} from '../core/document-form';
 import {isMarkdownPath} from './workspace-chat-data';
 
 type Entry={name:string;file:string;directory:boolean};
-type Preview={file:string;kind:string;sha256:string;content?:string;image?:string;mime?:string;data?:string;
+export type WorkspaceFilePreview={file:string;kind:string;sha256:string;content?:string;image?:string;mime?:string;data?:string;
   paragraphs?:string[];sheets?:string[];sheet?:string;columns?:number;rows?:string[][]};
 type Region={x:number;y:number;width:number;height:number};
 type Locator={kind:'text';start:number;end:number}|{kind:'page';page:number}|{kind:'paragraph';paragraph:number}|
   {kind:'column';sheet:string;column:number}|({kind:'region'}&Region)|{kind:'time';seconds:number};
 export type WorkspaceObjectReference=Locator & {file:string;sha256:string;version?:{id:string;attempt_id:string;tab:'before'|'after'}};
-export type FrozenWorkspaceObject=WorkspaceObjectReference & {text:string};
+export type FrozenWorkspaceObject=WorkspaceObjectReference & {text:string;snapshot_id?:string};
 const PdfPreview=lazy(async()=>({default:(await import('./document-preview')).PdfPreview}));
 
 const columnName=(index:number)=>index<26?String.fromCharCode(65+index):'A'+String.fromCharCode(65+index-26);
@@ -52,9 +52,9 @@ export function FileSourceSelection({content,onSelect}:{content:string;onSelect:
   </>;
 }
 
-function ImageRegion({source,name,onSelect}:{source:string;name:string;onSelect?:(region:Region)=>void}) {
+function ImageRegion({source,name,onSelect,fixed}:{source:string;name:string;onSelect?:(region:Region)=>void;fixed?:Region}) {
   const origin=useRef<{x:number;y:number}|null>(null);
-  const [region,setRegion]=useState<Region>();
+  const [region,setRegion]=useState<Region|undefined>(fixed);
   const [drawing,setDrawing]=useState(false);
   function point(event:PointerEvent<HTMLImageElement>) {
     const bounds=event.currentTarget.getBoundingClientRect();
@@ -76,11 +76,11 @@ function ImageRegion({source,name,onSelect}:{source:string;name:string;onSelect?
         onPointerCancel={()=>{origin.current=null;setRegion(undefined);}}/>
       {region&&<span aria-hidden="true" style={{left:100*region.x+'%',top:100*region.y+'%',width:100*region.width+'%',height:100*region.height+'%'}}/>}
     </div>
-    {region&&region.width>0&&region.height>0&&<button type="button" className="chip" onClick={()=>onSelect?.(region)}>引用图像选区</button>}
+    {onSelect&&region&&region.width>0&&region.height>0&&<button type="button" className="chip" onClick={()=>onSelect?.(region)}>引用图像选区</button>}
   </>;
 }
 
-function MediaObject({preview,onSelect}:{preview:Preview;onSelect?:(seconds:number)=>void}) {
+function MediaObject({preview,onSelect,initialTime}:{preview:WorkspaceFilePreview;onSelect?:(seconds:number)=>void;initialTime?:number}) {
   const media=useRef<HTMLMediaElement>(null);
   const [source,setSource]=useState('');
   useEffect(()=>{
@@ -90,11 +90,86 @@ function MediaObject({preview,onSelect}:{preview:Preview;onSelect?:(seconds:numb
     setSource(url);
     return ()=>URL.revokeObjectURL(url);
   },[preview.data,preview.mime]);
-  const binding={controls:true,preload:'metadata' as const,src:source,ref:(element:HTMLMediaElement|null)=>{media.current=element;}};
+  const binding={controls:true,preload:'metadata' as const,src:source,ref:(element:HTMLMediaElement|null)=>{media.current=element;},
+    onLoadedMetadata:()=>{if(media.current&&initialTime!==undefined)media.current.currentTime=Math.min(initialTime,media.current.duration);}};
   return <>
     {source&&(preview.mime?.startsWith('audio/')?<audio {...binding}/>:<video {...binding}/>)}
     {onSelect&&<button type="button" className="chip" onClick={()=>{if(media.current?.readyState)onSelect(media.current.currentTime);}}>引用当前播放位置</button>}
   </>;
+}
+
+export function FileObjectContents({preview,onReference,onSheet,selected}:{preview:WorkspaceFilePreview;
+  onReference?:(locator:Locator)=>void;onSheet?:(sheet:string)=>void;selected?:Locator}) {
+  const [source,setSource]=useState(selected?.kind==='text');
+  function select(locator:Locator){onReference?.(locator);}
+  return <>
+    {preview.kind==='text'&&<>
+      {isMarkdownPath(preview.file)&&<button type="button" className="chip" onClick={()=>setSource(!source)}>{source?'查看排版':'选择原文'}</button>}
+      {isMarkdownPath(preview.file)&&!source?<SafeMarkdown text={preview.content||''}/>:
+        onReference?<FileSourceSelection key={preview.sha256} content={preview.content||''} onSelect={(start,end)=>select({kind:'text',start,end})}/>:
+          selected?.kind==='text'?<MarkedText content={preview.content||''} start={selected.start} end={selected.end}/>:<pre>{preview.content}</pre>}
+    </>}
+    {preview.kind==='image'&&preview.image&&<ImageRegion source={preview.image} name={preview.file} fixed={selected?.kind==='region'?selected:undefined}
+      onSelect={onReference?region=>select({kind:'region',...region}):undefined}/>}
+    {preview.kind==='pdf'&&preview.data&&<Suspense fallback={<p role="status">正在打开 PDF…</p>}>
+      <PdfPreview source={preview.data} name={preview.file} initialPage={selected?.kind==='page'?selected.page:undefined} onReferencePage={onReference?page=>select({kind:'page',page}):undefined}/>
+    </Suspense>}
+    {preview.kind==='docx'&&<div aria-label="Word 正文段落">{preview.paragraphs?.map((paragraph,i)=><div className="wd-object-paragraph" data-selected={selected?.kind==='paragraph'&&selected.paragraph===i+1} key={i}>
+      <p>{paragraph||'（空段落）'}</p>{onReference&&paragraph&&<button type="button" className="chip" onClick={()=>select({kind:'paragraph',paragraph:i+1})}>引用第 {i+1} 段</button>}
+    </div>)}</div>}
+    {preview.kind==='table'&&<>
+      {!!preview.sheets?.[0]&&<label>工作表<select value={preview.sheet} onChange={event=>onSheet?.(event.target.value)}>
+        {preview.sheets.map(name=><option value={name} key={name}>{name}</option>)}
+      </select></label>}
+      <div className="wd-object-table"><table><thead><tr>{Array.from({length:preview.columns||0},(_,index)=><th key={index} scope="col" data-selected={selected?.kind==='column'&&selected.column===index+1}>
+        {onReference?<button type="button" className="chip" aria-label={'引用 '+columnName(index)+' 列'} onClick={()=>select({kind:'column',sheet:preview.sheet||'',column:index+1})}>{columnName(index)}</button>:columnName(index)}
+      </th>)}</tr></thead><tbody>{preview.rows?.map((row,index)=><tr key={index}>{row.map((cell,i)=><td key={i} data-selected={selected?.kind==='column'&&selected.column===i+1}>{cell}</td>)}</tr>)}</tbody></table></div>
+    </>}
+    {preview.kind==='media'&&<MediaObject preview={preview} initialTime={selected?.kind==='time'?selected.seconds:undefined} onSelect={onReference?seconds=>select({kind:'time',seconds}):undefined}/>}
+    {preview.kind==='binary'&&<p>请下载文件后在支持此格式的应用中查看。</p>}
+  </>;
+}
+
+function MarkedText({content,start,end}:{content:string;start:number;end:number}) {
+  const points=[...content];
+  return <pre>{points.slice(0,start).join('')}<mark>{points.slice(start,end).join('')}</mark>{points.slice(end).join('')}</pre>;
+}
+
+export function downloadWorkspaceFile(preview:WorkspaceFilePreview) {
+  const body=preview.data!==undefined?Uint8Array.from(atob(preview.data),char=>char.charCodeAt(0)):preview.content||'';
+  const url=URL.createObjectURL(new Blob([body],{type:preview.mime||'application/octet-stream'}));
+  const link=document.createElement('a');
+  link.href=url;link.download=preview.file.split('/').at(-1)||'文件';link.click();
+  window.setTimeout(()=>URL.revokeObjectURL(url),1000);
+}
+
+export function WorkspaceObjectSource({object}:{object:FrozenWorkspaceObject}) {
+  const [open,setOpen]=useState(false);
+  const [sheet,setSheet]=useState(object.kind==='column'?object.sheet:undefined);
+  const [preview,setPreview]=useState<WorkspaceFilePreview>();
+  const [error,setError]=useState('');
+  useEffect(()=>{
+    if(!open||!object.snapshot_id)return;
+    const ctl=new AbortController();
+    setPreview(undefined);setError('');
+    const params=new URLSearchParams({id:object.snapshot_id,...(sheet?{sheet}:{})});
+    coreClient.request<WorkspaceFilePreview>('v1/workspace-object-version?'+params,{signal:ctl.signal})
+      .then(value=>{if(ctl.signal.aborted)return;
+        if(value.sha256!==object.sha256||value.file!==object.file)throw Error('原文件版本与引文不符。');
+        setPreview(value);
+      }).catch(cause=>{if(!ctl.signal.aborted)setError(cause.message);});
+    return ()=>ctl.abort();
+  },[object.snapshot_id,object.file,object.sha256,sheet,open]);
+  const label=objectReferenceLabel(object);
+  if(!object.snapshot_id)return <blockquote><strong>{label}</strong>{object.text&&<p>{object.text}</p>}</blockquote>;
+  return <details className="detailbox wd-chat-file-preview" onToggle={event=>setOpen(event.currentTarget.open)}>
+    <summary>{label} · 查看引用版本</summary>
+    {object.text&&<blockquote>{object.text}</blockquote>}
+    {error?<p role="alert">{error}</p>:open&&(!preview?<p role="status">正在读取引用版本…</p>:<>
+      <button type="button" className="chip" onClick={()=>downloadWorkspaceFile(preview)}>下载引用版本</button>
+      <FileObjectContents preview={preview} onSheet={setSheet} selected={object}/>
+    </>)}
+  </details>;
 }
 
 export function WorkspaceFileSidebar({project,onClose,onReference,onTarget}:{project:string;onClose:()=>void;
@@ -102,19 +177,18 @@ export function WorkspaceFileSidebar({project,onClose,onReference,onTarget}:{pro
   const [folder,setFolder]=useState('');
   const [file,setFile]=useState('');
   const [entries,setEntries]=useState<Entry[]>();
-  const [preview,setPreview]=useState<Preview>();
+  const [preview,setPreview]=useState<WorkspaceFilePreview>();
   const [error,setError]=useState('');
   const [revision,reload]=useState(0);
   const [sheet,setSheet]=useState<string>();
   const [uploading,setUploading]=useState(false);
-  const [source,setSource]=useState(false);
   useEffect(()=>{
     const controller=new AbortController();
     const signal=controller.signal;
     setError('');setEntries(undefined);setPreview(undefined);
     const route=file?'file-inspect?'+new URLSearchParams({project,file,objects:'1',...(sheet!==undefined?{sheet}:{})}):'work-files?'+new URLSearchParams({project,folder});
     const request=file
-      ? coreClient.request<Preview>('v1/'+route,{signal}).then(result=>{if(!signal.aborted)setPreview(result);})
+      ? coreClient.request<WorkspaceFilePreview>('v1/'+route,{signal}).then(result=>{if(!signal.aborted)setPreview(result);})
       : coreClient.request<{files:Entry[]}>('v1/'+route,{signal}).then(result=>{if(!signal.aborted)setEntries(result.files);});
     void request.catch(cause=>{if(!signal.aborted)setError(cause instanceof Error?cause.message:'读取文件失败。');});
     return ()=>controller.abort();
@@ -133,8 +207,7 @@ export function WorkspaceFileSidebar({project,onClose,onReference,onTarget}:{pro
     }catch(error){setError(error instanceof Error?error.message:'添加文件失败。');}
     finally{setUploading(false);}
   }
-  function open(path:string) {setFile(path);setSheet(undefined);setSource(false);}
-  function select(locator:Locator) {if(preview&&onReference)onReference({...locator,file:preview.file,sha256:preview.sha256});}
+  function open(path:string) {setFile(path);setSheet(undefined);}
   function documentTool(payload:Record<string,unknown>) {
     window.dispatchEvent(new CustomEvent('workdesk-document-tools',{detail:{project_id:project,...payload}}));
   }
@@ -163,31 +236,10 @@ export function WorkspaceFileSidebar({project,onClose,onReference,onTarget}:{pro
           <div className="tabline">
             {preview.kind==='pdf'&&<button type="button" className="chip" onClick={()=>documentTool({merge_pdf:preview.file})}>合并 PDF</button>}
             {canConvertFile(preview.file)&&<button type="button" className="chip" onClick={()=>documentTool({convert_file:{file:preview.file,sha256:preview.sha256}})}>转换文件格式</button>}
-            {onTarget&&isMarkdownPath(preview.file)&&<button type="button" className="chip" onClick={()=>onTarget(preview.file)}>作为 Work 编辑目标</button>}
+            {onTarget&&<button type="button" className="chip" onClick={()=>onTarget(preview.file)}>作为 Work 编辑目标</button>}
           </div>
-          {preview.kind==='text'&&<>
-            {isMarkdownPath(preview.file)&&<button type="button" className="chip" onClick={()=>setSource(!source)}>{source?'查看排版':'选择原文'}</button>}
-            {isMarkdownPath(preview.file)&&!source?<SafeMarkdown text={preview.content||''}/>:
-              onReference?<FileSourceSelection key={preview.sha256} content={preview.content||''} onSelect={(start,end)=>select({kind:'text',start,end})}/>:<pre>{preview.content}</pre>}
-          </>}
-          {preview.kind==='image'&&preview.image&&<ImageRegion source={preview.image} name={preview.file}
-            onSelect={onReference?region=>select({kind:'region',...region}):undefined}/>}
-          {preview.kind==='pdf'&&preview.data&&<Suspense fallback={<p role="status">正在打开 PDF…</p>}>
-            <PdfPreview source={preview.data} name={preview.file} onReferencePage={onReference?page=>select({kind:'page',page}):undefined}/>
-          </Suspense>}
-          {preview.kind==='docx'&&<div aria-label="Word 正文段落">{preview.paragraphs?.map((paragraph,i)=><div className="wd-object-paragraph" key={i}>
-            <p>{paragraph||'（空段落）'}</p>{onReference&&paragraph&&<button type="button" className="chip" onClick={()=>select({kind:'paragraph',paragraph:i+1})}>引用第 {i+1} 段</button>}
-          </div>)}</div>}
-          {preview.kind==='table'&&<>
-            {!!preview.sheets?.[0]&&<label>工作表<select value={preview.sheet} onChange={event=>setSheet(event.target.value)}>
-              {preview.sheets.map(name=><option value={name} key={name}>{name}</option>)}
-            </select></label>}
-            <div className="wd-object-table"><table><thead><tr>{Array.from({length:preview.columns||0},(_,index)=><th key={index} scope="col">
-              {onReference?<button type="button" className="chip" aria-label={'引用 '+columnName(index)+' 列'} onClick={()=>select({kind:'column',sheet:preview.sheet||'',column:index+1})}>{columnName(index)}</button>:columnName(index)}
-            </th>)}</tr></thead><tbody>{preview.rows?.map((row,index)=><tr key={index}>{row.map((cell,i)=><td key={i}>{cell}</td>)}</tr>)}</tbody></table></div>
-          </>}
-          {preview.kind==='media'&&<MediaObject preview={preview} onSelect={onReference?seconds=>select({kind:'time',seconds}):undefined}/>}
-          {preview.kind==='binary'&&<p>可在「文件与版本」查看文件信息。</p>}
+          <FileObjectContents key={preview.sha256} preview={preview} onSheet={setSheet}
+            onReference={onReference?locator=>onReference({...locator,file:preview.file,sha256:preview.sha256}):undefined}/>
         </section>:<p role="status">正在读取文件…</p>):
           entries?<div className="wd-chat-files-list">
             {entries.length?entries.map(entry=><button type="button" className="chip" key={entry.file} onClick={()=>

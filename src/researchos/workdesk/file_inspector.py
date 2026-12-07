@@ -22,6 +22,9 @@ class FileInspector:
         workspace.select_files(p['root'],[name],self.s.locations.data)
         record=workspace.read_blob(p['root'],name);raw=record.pop('raw');suffix=Path(name).suffix.lower()
         value={**record,'file':name,'project_id':project,'no_dispatch':True,'processing':'SELECTED_OFFICIAL_RUNTIME','comprehension':'NOT_ATTESTED'}
+        if objects:
+            from .workspace_objects import present_blob
+            return {**value, **present_blob({**record, 'raw': raw}, objects=True, sheet=sheet)}
         if suffix=='.pdf' and raw.startswith(b'%PDF-'):
             value.update(kind='pdf',mime='application/pdf',data=base64.b64encode(raw).decode())
         elif suffix=='.docx' and raw.startswith(b'PK'):
@@ -33,19 +36,6 @@ class FileInspector:
                 if b'\0' in raw or len(raw)>workspace.MAX_FILE:raise UnicodeError()
                 value.update(kind='text',content=raw.decode('utf8'))
             except UnicodeError:value.update(kind='binary',content='保留原文件，由所选官方工作端按支持的格式处理。')
-        if objects:
-            from .workspace_objects import MEDIA, column_rows, paragraph_texts, spreadsheet_metadata
-            if suffix in {'.xlsx', '.csv'}:
-                sheets=spreadsheet_metadata(raw,suffix)
-                selected=sheets[0] if sheet is None else sheet
-                rows=column_rows(raw,suffix,selected)
-                width=max((i for row in rows for i, cell in enumerate(row[:50], 1) if cell is not None), default=0)
-                value.update(kind='table',sheets=sheets,sheet=selected,columns=width,
-                             rows=[[str(cell)[:200] if cell is not None else '' for cell in row[:width]] for row in rows[:20]])
-            elif value['kind']=='docx':
-                value['paragraphs']=[text[:4000] for text in paragraph_texts(raw)[:80]]
-            elif suffix in MEDIA:
-                value.update(kind='media',mime=MEDIA[suffix],data=base64.b64encode(raw).decode())
         return value
 
     def selections(self,project):

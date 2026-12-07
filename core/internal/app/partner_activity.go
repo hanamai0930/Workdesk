@@ -80,6 +80,8 @@ func conversationActivity(e map[string]any, seq int64) []activityStep {
 		add("steer/"+str(e["command_id"]), "本轮补充", "pending", str(e["text"]), false)
 	case "workspace_steer_receipt":
 		add("steer/"+str(e["command_id"]), "本轮补充", str(e["state"]), str(e["error"]), false)
+	case "native_workspace_permission_blocked":
+		add("sandbox-permission", "Windows 沙箱写权限", "failed", str(e["message"]), false)
 	}
 	if e["kind"] != "native_event" {
 		return rows

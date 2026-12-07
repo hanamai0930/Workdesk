@@ -31,9 +31,10 @@ export function WorkspaceOriginals({view,onQuote,onClose}:{view:View;onQuote:(qu
       <p>{record.text&&record.text.length>420?record.text.slice(0,420)+'…':record.text}</p>
       <div className="actions">
         <a className="chip" href={record.href} onClick={onClose}>打开原记录</a>
-        {record.location.side==='chat'&&record.text&&<button className="chip" type="button" onClick={()=>{
+        {record.text&&<button className="chip" type="button" onClick={()=>{
           const text=record.text!;
-          onQuote({chat_id:record.location.chat_id,channel:record.location.channel,message_id:record.message_id,revision:record.revision,
+          onQuote({chat_id:record.location.chat_id,channel:record.location.channel,side:record.location.side,href:record.href,
+            message_id:record.message_id,revision:record.revision,
             text_sha256:record.text_sha256,start:0,end:[...text].length,text,author:record.author?partnerName(record.author):'你'});
           onClose();
         }}>引用原文</button>}

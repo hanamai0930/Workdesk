@@ -162,6 +162,19 @@ class WorkFlows:
         if not auth:
             return 'BLOCKED', '缺少当前派发授权', None
         if waiting:
+            from .workspace_collaboration import EXPERT_SCHEDULING, expert_units, for_item, parallel_sibling
+            if row.get('scheduling') == EXPERT_SCHEDULING and len(waiting) == 1:
+                units = expert_units(for_item(db, item['id']), plan)
+                previous = {run['unit_key'] for run in current}
+                for key in units.keys() - previous:
+                    sibling = parallel_sibling(self.s, db, row, units, current, key)
+                    if sibling and sibling['attempt_id'] in waiting:
+                        blocked = self.dispatch_block(auth, runs)
+                        if blocked:
+                            return 'BLOCKED', blocked, None
+                        unit = units[key]
+                        self.s.work_units.input_for(db, item, plan, unit, runs)
+                        return 'READY', '主持议题已交接，第二位专家可独立接话', {'unit': {'key': key, 'revision': digest(unit)}}
             return 'WAITING', '等待准确单元回合、审批或输入完成', None
         recovery = row.get('chat_recovery')
         if recovery:
@@ -253,6 +266,8 @@ class WorkFlows:
                 raise ValueError('连续流程须绑定当前明确派发授权。')
             if p.get('frontier') != self.s.work_units.frontier(db, item['id']):
                 raise ValueError('单元执行前沿已变化，请刷新。')
+            from .workspace_collaboration import EXPERT_SCHEDULING, expert_units, for_item
+            parallel = expert_units(for_item(db, item['id']), plan)
             row = {'id': 'work-flow:' + item['id'], 'generation': uid(), 'item_id': item['id'],
                    'item_revision': item['revision'], 'driver_generation': driver['generation'], 'driver_revision': driver['revision'],
                    'plan': {k: plan[k] for k in ('id', 'version')}, 'authorization': self.s.work_units.auth_ref(auth),
@@ -260,8 +275,10 @@ class WorkFlows:
                    'previous_generation': old['generation'] if old else None, 'created': time.time(),
                    'reason': ('明确启动主持人—专家连续合作' if plan['mode'] == 'host_experts' and organization(self.s, db, plan)
                               else '明确启动负责人连续协调' if organization(self.s, db, plan)
+                              else '主持议题结束后独立派发两位专家' if parallel
                               else '明确启动固定流程，串行派发就绪单元'), 'last_unit_run': None,
-                   'command_id': self.s.command_identity, 'scheduling': 'CONTINUOUS_SERIAL', 'automatic_retry': False}
+                   'command_id': self.s.command_identity, 'scheduling': EXPERT_SCHEDULING if parallel else 'CONTINUOUS_SERIAL',
+                   'automatic_retry': False}
             if recovery:
                 row['chat_recovery'] = recovery
             state, reason, _ = self.decision(db, item, row)
@@ -459,6 +476,7 @@ class WorkFlows:
     def tick(self):
         # The existing scheduler supplies wakeups; only Service.command starts
         # attempts. The process lock and persisted references cover pause races.
+        from .workspace_collaboration import ExpertFrontierMoved
         with self.s.lock:
             if self.s.retiring or (self.s.locations.data / 'retired-target.json').exists():
                 return
@@ -527,6 +545,8 @@ class WorkFlows:
                         self.capture_with_retry(payload, command_id)
                     else:
                         self.s.command(command, payload, command_id)
+                except ExpertFrontierMoved:
+                    continue
                 except Exception as exc:
                     with self.s.store.write() as db:
                         current = self.current(db, row['item_id'])

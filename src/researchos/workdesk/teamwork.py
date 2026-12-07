@@ -233,7 +233,9 @@ class Teamwork:
         driver=self.s.work_drivers.current(db,item['id'])
         inherited=bool(driver and driver['state'] in {'RESERVED','PAUSED'} and driver['plan_id']==plan['id'] and
             driver['plan_version']==plan['version'] and driver['item_revision']==item['revision'])
-        stale=(plan['item_revision']!=item['revision'] and not inherited) or plan['project_id']!=item['project_id']
+        same_project=(plan['project_id']==item['project_id'] or
+                      self.s.workspace_chats.locations.collaboration_move(db,item,plan) is not None)
+        stale=(plan['item_revision']!=item['revision'] and not inherited) or not same_project
         if stale:blockers.append('WORK_ITEM_CHANGED')
         if item['state']!='OPEN':blockers.append('WORK_ITEM_NOT_OPEN')
         if plan['hard_cash_limit_cny'] is not None:blockers.append('HARD_CASH_LIMIT_UNSUPPORTED')

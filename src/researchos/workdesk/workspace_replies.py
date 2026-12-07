@@ -16,19 +16,38 @@ def provider(request):
     return request['member']['provider']
 
 
+def supports_current_supplement(run):
+    return (run.get('partner_id') in ('codex','deepseek') and run.get('state')=='RUNNING'
+            and bool(run.get('native_turn_id')) and bool(run.get('session_id'))
+            and (run.get('connection_snapshot') or {}).get('route')=='account'
+            and run.get('workspace_steer_state') not in ('queued','accepted','unknown') and not run.get('stop_requested'))
+
+
 class WorkspaceReplies:
     def __init__(self,service):
         self.s = service
         self.rooms = service.discussion_rooms
 
-    def queue(self,row,message,members,mode):
+    def queue(self,row,message,members,mode,rounds=1):
         turns = row.setdefault('reply_queue',[])
         history = row.setdefault('replies',[])
-        for index, member in enumerate(members):
+        # A new Human message takes precedence over the remainder of an open discussion.
+        suspended = {request['id'] for request in turns if request['mode']=='discussion'}
+        if suspended:
+            turns[:] = [request for request in turns if request['id'] not in suspended]
+            for entry in history:
+                if entry['id'] in suspended:
+                    entry.update(status='paused',problem='用户已接话，后续讨论轮次已暂停。')
+        previous = None
+        for index, member in enumerate(members * rounds):
+            cycle = index//len(members)+1
             request = {'id':uid(), 'kind':'message', 'member':member, 'message_ids':[message['id']],
-                       'at':message['at'], 'mode':mode, 'order':index, 'instance':self.s.instance, 'status':'queued'}
+                       'at':message['at'], 'mode':mode, 'order':index, 'instance':self.s.instance, 'status':'queued',
+                       'round':cycle,'rounds':rounds,'after':previous if mode!='parallel' else None}
             turns.append(request)
-            history.append({'id':request['id'], 'member':member, 'message_id':message['id'], 'at':message['at'], 'status':'queued'})
+            history.append({'id':request['id'], 'member':member, 'message_id':message['id'], 'at':message['at'], 'status':'queued',
+                            'round':cycle,'rounds':rounds,'mode':mode})
+            previous=request['id']
 
     def observation(self,row,request):
         return next(item for item in row['replies'] if item['id']==request['id'])
@@ -39,14 +58,18 @@ class WorkspaceReplies:
         reserved = {provider(request) for request in active}
         if row.get('pending'):
             reserved.add(provider(row['pending']))
+        observed={entry['id']:entry for entry in row.get('replies',[])}
         for request in list(row.setdefault('reply_queue',[])):
-            entry = self.observation(row,request)
-            predecessor = [item for item in row['replies'] if item['message_id']==entry['message_id']][:request['order']]
+            entry = observed[request['id']]
+            if 'after' in request:
+                predecessor = [observed[request['after']]] if request['after'] else []
+            else:
+                predecessor = [item for item in row['replies'] if item['message_id']==entry['message_id']][:request['order']] if request['mode']=='relay' else []
             if request['instance']!=self.s.instance:
                 entry.update(status='paused',problem='原排队请求保留。服务重启后，请重新明确接话伙伴。')
-            elif request['mode']=='relay' and any(item['status'] in ('failed','stopped','paused') for item in predecessor):
+            elif any(item['status'] in ('failed','stopped','paused') for item in predecessor):
                 entry.update(status='paused',problem='上一位尚未完成交接。')
-            elif provider(request) in reserved or request['mode']=='relay' and any(item['status']!='completed' for item in predecessor):
+            elif provider(request) in reserved or any(item['status']!='completed' for item in predecessor):
                 continue
             else:
                 db.execute('SAVEPOINT workspace_reply')
@@ -92,6 +115,8 @@ class WorkspaceReplies:
             source = {'task_id':task['id'],'attempt_id':attempt['id'],'run_id':result.get('partner_run_id'),
                       'session_id':attempt.get('session_id'),'in_reply_to':request['message_ids'][0],
                       'memory_references':request.get('memory_references',[]),'context_sources':request.get('context_sources',[])}
+            if request.get('mode')=='discussion':
+                source['discussion_round']=request['round']
             message = {'id':uid(),'revision':1,'role':'assistant','text':answer,'at':result.get('ended_at') or time.time(),
                        'member':request['member'],'source':source,'command_id':self.s.command_identity,'location':row['location']}
             row['messages'].append(message)

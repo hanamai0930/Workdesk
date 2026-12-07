@@ -20,6 +20,13 @@ MODES = {
     'leader': ('负责人带队', ('负责人', '执行', '复核')),
     'host_experts': ('主持人—专家', ('主持人', '内容专家', '表达专家')),
 }
+EXPERT_KEYS = frozenset({'content', 'expression'})
+EXPERT_SCHEDULING = 'CONTINUOUS_PARALLEL_EXPERTS'
+WAITING_ISSUES = frozenset({'CURRENT_TURN', 'LOCAL_WORKER', 'EXIT_UNPROVED', 'NONTERMINAL'})
+
+
+class ExpertFrontierMoved(ValueError):
+    """A sibling's evidence changed before the second reservation transaction."""
 
 
 def setting(service, db):
@@ -112,7 +119,8 @@ def start(service, db, payload):
     if not isinstance(rows, list) or len(rows) != 3:
         raise ValueError('请绑定三个已确认的角色和伙伴。')
     bindings = []
-    for role, row in zip(MODES[strategy][1], rows):
+    parallel_experts = strategy == 'host_experts' and scope == 'references'
+    for index, (role, row) in enumerate(zip(MODES[strategy][1], rows)):
         if not isinstance(row, dict) or set(row) != {'member', 'duty'}:
             raise ValueError('角色须包含准确连接及职责。')
         chosen = member(service, db, row['member'])
@@ -123,6 +131,8 @@ def start(service, db, payload):
         if 'http' not in mcp.get('transports', ()):
             raise ValueError(f'{role}所选官方工作端暂未提供此任务使用的 HTTP MCP 接入。')
         if mcp.get('project_trust'):
+            if index != 0:
+                parallel_experts = False
             from .partners.launch import _gemini_mcp_workspace_trusted
             home = service.locations.user / 'providers' / chosen['provider'] / 'accounts' / native['account_id']
             if not _gemini_mcp_workspace_trusted(home, Path(project['root'])):
@@ -145,10 +155,12 @@ def start(service, db, payload):
                                            'acceptance': '每个角色完成已确认分工。最后交付' + (output if output else '文字成果。')})['work_item']
     ref = {key: record[key] for key in ('id', 'revision')}
     plan = service.teamwork.save(db, {**ref, 'current_plan': None, 'mode': 'fixed', 'coordinator': bindings[0]['member'],
+                                      'max_parallel': 2 if parallel_experts else 1,
                                       'integrator': delivery['member'], 'access': 'workspace', 'units': units})['teamwork']['plan']
     plan_ref = {key: plan[key] for key in ('id', 'version')}
     contract = {'id': 'workspace-collaboration:' + record['id'], 'item_id': record['id'], 'project_id': room['project_id'],
                 'origin': {**room['location'], 'side': 'work'}, 'title': record['title'], 'strategy': strategy,
+                'parallel_experts': parallel_experts,
                 'bindings': bindings, 'scope': scope, 'output': output, 'output_baseline': baseline, 'quotes': quotes, 'plan': plan_ref,
                 'steps': [{key: unit[key] for key in ('key','title','depends','write_paths')} for unit in units],
                 'created': time.time(), 'extension_revision': control['revision']}
@@ -176,23 +188,108 @@ def role_contract(db, item, plan, unit):
               'predecessors': unit['depends'], 'steps': record['steps'],
               'references': [{key: quote[key] for key in ('message_id', 'revision', 'text', 'start', 'end', 'href') if key in quote}
                              for quote in record['quotes']]}
+    if unit['key'] in expert_units(record, plan):
+        result.update(parallel_expert=True, access_boundary='PRIVATE_WORKING_DIRECTORY_NO_APPROVAL_EXPANSION')
     result['sha256'] = digest(result)
     return result, record['output_baseline'] if unit['write_paths'] else None
 
 
-def preserve_output(service, db, item, baseline):
+def preserve_output(service, db, item, plan, baseline):
     name, = baseline['paths']
     if output_reserved(db, item['project_id'], name, exclude=item['id']):
         raise ValueError('成果文件已有其他伙伴协作在途。')
     service.workspace_work.check_target_available(db, item['project_id'], name, include_collaboration=False)
-    if service.work_file_rework_applications.root(db, item) != baseline['root']:
-        raise ValueError('工作区目录已变化，请重新确认合作交付位置。')
-    service.work_file_rework_applications.preserve(baseline)
+    checks = service.work_file_rework_applications
+    root = checks.root(db, item)
+    if Path(root) != Path(baseline['root']):
+        move = service.workspace_chats.locations.collaboration_move(db, item, plan)
+        if (not move or Path(move['source']) != Path(baseline['root']) or
+                baseline['version'] != digest({key: value for key, value in baseline.items() if key != 'version'})):
+            raise ValueError('工作区目录已变化，请重新确认合作交付位置。')
+        current = checks.observe(root, baseline['paths'])
+        if current['manifest'] != baseline['manifest'] or current['missing'] != baseline['missing']:
+            raise ValueError('迁移后的交付文件与原协作写入基线不一致。')
+        if (any(move['manifest'].get(path) != version for path, version in current['manifest'].items()) or
+                not set(current['missing']) <= set(move.get('missing_files', []))):
+            raise ValueError('迁移记录缺少原协作写入范围的准确版本。')
+        baseline = current
+    checks.preserve(baseline)
+    return baseline
 
 
 def for_item(db, item_id):
     row = db.execute('SELECT data FROM collaboration WHERE kind=? AND id=?', (KIND, 'workspace-collaboration:' + item_id)).fetchone()
     return json.loads(row['data']) if row else None
+
+
+def expert_units(record, plan):
+    """Recognize only the two sibling branches of the exact confirmed plan."""
+    if (not record or record.get('parallel_experts') is not True or record['strategy'] != 'host_experts'
+            or record['scope'] != 'references' or not plan or plan['max_parallel'] != 2
+            or record['plan'] != {key: plan[key] for key in ('id','version')}):
+        return {}
+    units = {unit['key']: unit for unit in plan['units'] if unit['key'] in EXPERT_KEYS}
+    if (units.keys() != EXPERT_KEYS or any(unit['depends'] != ['topic'] or unit['write_paths'] or unit['outputs']
+                                          or unit.get('scene_preset') for unit in units.values())
+            or len({unit['member']['reference']['connection_id'] for unit in units.values()}) != 2):
+        return {}
+    return units
+
+
+def live_expert(service, db, flow, run):
+    if (not flow or flow['state'] != 'RUNNING' or not run.get('flow')
+            or run['flow']['generation'] != flow['generation']
+            or run['plan_id'] != flow['plan']['id'] or run['plan_version'] != flow['plan']['version']
+            or not run['cooperative'].get('workspace_collaboration', {}).get('parallel_expert')):
+        return False
+    attempt = service.store.attempt(run['attempt_id'], db)
+    worker = service.workers.get(attempt['id'])
+    return bool(worker and worker['thread'].is_alive() and not attempt['stop_requested']
+                and attempt['state'] in {'RESERVED','SEND_INTENT','RUNNING','WAITING_INPUT','COMPLETED'})
+
+
+def parallel_sibling(service, db, flow, units, runs, candidate):
+    """Return the exact active sibling eligible to overlap this first dispatch."""
+    if candidate not in units or not flow:
+        return None
+    sibling, = units.keys() - {candidate}
+    exact = [run for run in runs if run['plan_id'] == flow['plan']['id'] and run['unit_key'] == sibling]
+    if len(exact) != 1 or not live_expert(service, db, flow, exact[0]):
+        return None
+    return exact[0]
+
+
+def dispatch_sibling(service, db, item, plan, command, *, reservation=None):
+    if not command.get('flow'):
+        return None
+    flow = service.work_flows.current(db, item['id'])
+    if (service.work_flows.reference(flow) != command['flow'] or flow.get('scheduling') != EXPERT_SCHEDULING
+            or flow['instance'] != service.instance):
+        return None
+    units = expert_units(for_item(db, item['id']), plan)
+    unit = command.get('unit')
+    key = reservation['unit_key'] if reservation else unit.get('key') if isinstance(unit, dict) else None
+    return parallel_sibling(service, db, flow, units, service.work_units.rows(db, item['id']), key)
+
+
+def parallel_issues(issues, sibling):
+    """Only benign in-flight evidence from the exact sibling can be deferred."""
+    if not sibling:
+        return issues
+    return [issue for issue in issues if not (issue.get('attempt_id') == sibling['attempt_id'] and issue['code'] in WAITING_ISSUES)]
+
+
+def expert_workspace(service, task, contract):
+    """One empty working directory per native expert task, under snapshot rollback."""
+    if (contract.get('scope') != 'references' or contract.get('unit_key') not in EXPERT_KEYS
+            or contract.get('write_paths') != [] or task['spec'].get('materials')
+            or task['spec'].get('access') != 'workspace'):
+        raise ValueError('专家回合的资料或执行范围与已确认分工不符。')
+    from .workspace import plain
+    root = service.locations.data / 'tasks' / task['id']
+    branch = plain(root / 'expert-work', root, missing=True)
+    branch.mkdir(exist_ok=False)
+    return branch
 
 
 def record_delivery(service, db, flow):

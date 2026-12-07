@@ -164,7 +164,8 @@ class Results:
     def capture_delivered(self,db,task,attempt):
         names=task['spec'].get('deliverable_files',[])
         try:
-            if not names:
+            names, planned_round = self.s.workspace_work.capture_names(db,task,attempt,names)
+            if not names and not planned_round:
                 answer=delivered_answer(db,attempt)
                 names,missing=delivered_files(db,task,attempt,answer)
                 if missing:
@@ -260,7 +261,10 @@ class Results:
         if task['spec_hash']!=snap['spec_hash']:problems.append('任务配置已变化')
         try:
             if workspace.current_manifest(self.s.locations.data/'results'/row['id'].split(':')[-1]/'files',snap['manifest'])!=snap['manifest']:problems.append('保存的成果文件已变化')
-            if latest and workspace.current_manifest(latest['workspace'],snap['manifest'])!=snap['manifest']:problems.append('项目中的成果文件已变化')
+            if latest:
+                move=self.s.workspace_chats.locations.result_move(db,task['id'],latest['workspace'])
+                if workspace.current_manifest(move['target'] if move else latest['workspace'],snap['manifest'])!=snap['manifest']:
+                    problems.append('项目中的成果文件已变化')
         except (ValueError,OSError) as exc:problems.append(str(exc))
         return {'state':'STALE' if problems else 'CURRENT','problems':problems,'checked_at':time.time(),'no_model_call':True,
                 'meaning':'版本与文件字节核对，不是质量评审或命令检查通过'}

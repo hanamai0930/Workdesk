@@ -189,7 +189,9 @@ class WorkspaceLocations:
             raise ValueError('请先结束或核对此工作区的聊天回复。')
         if db.execute("""SELECT 1 FROM collaboration c JOIN work_items w ON w.id=json_extract(c.data,'$.item_id')
             WHERE w.project_id=? AND ((c.kind='work_flow' AND json_extract(c.data,'$.state') IN ('SCHEDULED','RUNNING'))
-                 OR (c.kind='work_driver' AND json_extract(c.data,'$.state')='RESERVED')) LIMIT 1""",
+                 OR (c.kind='work_driver' AND json_extract(c.data,'$.state')='RESERVED'
+                     AND NOT EXISTS (SELECT 1 FROM collaboration x WHERE x.kind='workspace_collaboration'
+                                     AND x.id='workspace-collaboration:'||w.id))) LIMIT 1""",
                       (project_id,)).fetchone():
             raise ValueError('请先暂停此工作区的合作流程及新派发。')
         if self.s.store.managed:
@@ -232,9 +234,14 @@ class WorkspaceLocations:
             raise ValueError('该目录已有其他工作区，请确认目标位置。')
 
         linked = self.chat_records(db, chat) if split else None
+        items = linked['items'] if linked else self.collaboration_items(db, project_id)
+        tracked = linked['files'] if linked else {row['output'] for row in items if row.get('output')}
         manifest, folders = self.transfer_files(source, linked)
+        missing = self.missing_files(source, tracked)
         target.mkdir(exist_ok=True)
         workspace.plain(target, Path(target.anchor))
+        if self.missing_files(target, missing) != missing:
+            raise ValueError('正式目录已有同名的关联文件，请选择其他目录。')
         for relative, expected in manifest.items():
             destination = workspace.plain(target / relative, target, missing=True)
             if destination.exists() and (not destination.is_file() or file_version(destination) != expected):
@@ -248,7 +255,10 @@ class WorkspaceLocations:
             if destination.exists() and not destination.is_file():
                 raise ValueError('正式目录已有同名文件夹，请选择其他目录。')
             copy_verified(original, destination, expected)
-        if self.transfer_files(source, linked) != (manifest, folders) or not self.matches_target(target, manifest, folders):
+        if (self.transfer_files(source, linked) != (manifest, folders)
+                or self.missing_files(source, tracked) != missing
+                or self.missing_files(target, missing) != missing
+                or not self.matches_target(target, manifest, folders)):
             raise ValueError('核对期间文件已变化，聊天与原目录保留。')
         if linked:
             db.execute('INSERT INTO projects VALUES(?,?,?,?)', (destination_id, name, str(target), time.time()))
@@ -261,10 +271,13 @@ class WorkspaceLocations:
         else:
             db.execute('UPDATE projects SET name=?,root=? WHERE id=?', (name, str(target), project_id))
             db.execute('UPDATE tasks SET grant=NULL WHERE project_id=?', (project_id,))
+        bindings = self.move_collaborations(db, items, project_id, destination_id)
         self.s.work_records.save_project_meta(db, destination_id,
                     {'workspace_kind': 'formal', 'workspace_parent_id': parent_id})
         row = {'id': 'workspace-migration:' + destination_id, 'project_id': destination_id,
-               'source': str(source), 'target': str(target), 'manifest': manifest, 'folders': folders,
+               'source_project_id': project_id, 'source': str(source), 'target': str(target),
+               'manifest': manifest, 'folders': folders, 'missing_files': sorted(missing),
+               'task_ids': sorted(linked['tasks']) if linked else None, 'collaborations': bindings,
                'state': 'RETAINED_SHARED' if linked else 'COMMITTED', 'created': time.time()}
         self.s.collaboration.put(db, MIGRATION, row)
         self.s.store.event(None, None, 'workspace_location_migrated', {
@@ -273,12 +286,55 @@ class WorkspaceLocations:
         }, db)
         return {'project_id': destination_id, 'root': str(target), 'parent_id': parent_id, 'no_dispatch': True}
 
+    def collaboration_items(self, db, project_id, chat_id=None):
+        from .workspace_collaboration import KIND
+        sql = """SELECT data FROM collaboration WHERE kind=? AND json_extract(data,'$.project_id')=?"""
+        args = [KIND, project_id]
+        if chat_id is not None:
+            sql += " AND json_extract(data,'$.origin.chat_id')=?"
+            args.append(chat_id)
+        return [json.loads(raw) for raw, in db.execute(sql, args)]
+
+    def move_collaborations(self, db, items, source, destination):
+        from .workspace_collaboration import KIND
+        bindings = {}
+        for record in items:
+            item = self.s.work_items.item(db, record['item_id'])
+            if item['project_id'] != source:
+                raise ValueError('协作任务与原工作区位置已变化。')
+            driver = self.s.work_drivers.current(db, item['id'])
+            if self.s.work_drivers.execution_issues(db, item['id'], driver):
+                raise ValueError('请先核对协作单元及其工作端退出记录。')
+            if driver and driver['state'] == 'RESERVED':
+                self.s.work_drivers.save(db, {**driver, 'state': 'PAUSED', 'reason': 'WORKSPACE_MIGRATED'}, 'workspace_migrated')
+            if source != destination:
+                db.execute('UPDATE work_items SET project_id=? WHERE id=? AND project_id=?',
+                           (destination, item['id'], source))
+                self.s.collaboration.put(db, KIND, {**record, 'project_id': destination})
+            bindings[item['id']] = record['plan']
+        return bindings
+
+    @staticmethod
+    def missing_files(root, names):
+        missing = set()
+        for name in names:
+            path = workspace.io_path(workspace.plain(root / workspace.relative(name), root, missing=True))
+            if path.is_symlink():
+                raise ValueError('工作区关联文件不能使用链接。')
+            if not path.exists():
+                missing.add(name)
+        return missing
+
     def chat_records(self, db, chat):
+        from .workspace_objects import load_blob
+        from .workspace_work import work_files
         records = [('workspace_chat', chat)]
-        task_ids, names = set(), set()
-        if db.execute("""SELECT 1 FROM collaboration WHERE kind='workspace_collaboration'
-            AND json_extract(data,'$.origin.chat_id')=? LIMIT 1""", (chat['id'],)).fetchone():
-            raise ValueError('本聊天已有伙伴协作记录，请从临时工作区菜单整体迁移。')
+        task_ids, names, snapshots = set(), set(), set()
+        items = self.collaboration_items(db, chat['project_id'], chat['id'])
+        for item in items:
+            task_ids.update(run['task_id'] for run in self.s.work_units.rows(db, item['item_id']))
+            if item.get('output'):
+                names.add(item['output'])
         for kind, raw in db.execute("""SELECT kind,data FROM collaboration WHERE
             kind='discussion_room' AND json_extract(data,'$.location.chat_id')=? OR
             kind='workspace_work' AND json_extract(data,'$.origin.chat_id')=?""", (chat['id'], chat['id'])):
@@ -286,9 +342,13 @@ class WorkspaceLocations:
             records.append((kind, row))
             if kind == 'workspace_work':
                 task_ids.add(row['task_id'])
-                names.add(row['file'])
+                names.update(work_files(row))
             for message in (*row.get('messages', []), *row.get('instructions', [])):
-                names.update(ref['file'] for ref in message.get('object_references', []))
+                for ref in message.get('object_references', []):
+                    names.add(ref['file'])
+                    if ref.get('snapshot_id'):
+                        snapshots.add(ref['snapshot_id'])
+                snapshots.update(message.get('baseline_assets', {}).values())
                 if kind == 'discussion_room' and (message.get('source') or {}).get('task_id'):
                     task_ids.add(message['source']['task_id'])
             for reply in row.get('replies', []):
@@ -300,19 +360,49 @@ class WorkspaceLocations:
             if task['project_id'] != chat['project_id']:
                 raise ValueError('关联运行属于其他工作区，请核对记录后再迁移。')
             names.update(task['spec'].get('materials', {}))
-        return {'records': records, 'tasks': task_ids, 'files': sorted(names)}
+        for identity in snapshots:
+            load_blob(self.s, db, identity)
+        return {'records': records, 'tasks': task_ids, 'files': sorted(names), 'items': items}
 
     @staticmethod
     def transfer_files(source, linked):
         if not linked:
             return tree(source, verify=True)
         files, folders = {}, set()
+        missing = WorkspaceLocations.missing_files(source, linked['files'])
         for name in linked['files']:
+            if name in missing:
+                continue
             path = workspace.plain(source / workspace.relative(name), source)
             files[name] = file_version(path)
             folders.update(parent.relative_to(source).as_posix() for parent in path.parents
                            if parent != source and parent.is_relative_to(source))
         return files, sorted(folders)
+
+    def migration(self, db, project_id):
+        row = db.execute('SELECT data FROM collaboration WHERE kind=? AND id=?',
+                         (MIGRATION, 'workspace-migration:' + project_id)).fetchone()
+        return json.loads(row[0]) if row else None
+
+    def collaboration_move(self, db, item, plan):
+        move = self.migration(db, item['project_id']) if item.get('project_id') else None
+        if move and move.get('collaborations', {}).get(item['id']) == {key: plan[key] for key in ('id', 'version')}:
+            source_id = move.get('source_project_id', move['project_id'])
+            target = db.execute('SELECT root FROM projects WHERE id=?', (item['project_id'],)).fetchone()
+            if source_id == plan['project_id'] and target and Path(target[0]) == Path(move['target']):
+                return move
+        return None
+
+    def result_move(self, db, task_id, attempt_root):
+        row = db.execute('SELECT project_id FROM tasks WHERE id=?', (task_id,)).fetchone()
+        move = self.migration(db, row['project_id']) if row else None
+        if not move or Path(move['source']) != Path(attempt_root):
+            return None
+        tasks = move.get('task_ids')
+        if tasks is not None and task_id not in tasks:
+            return None
+        target = db.execute('SELECT root FROM projects WHERE id=?', (move['project_id'],)).fetchone()
+        return move if target and Path(target[0]) == Path(move['target']) else None
 
     @staticmethod
     def matches_target(target, manifest, folders):

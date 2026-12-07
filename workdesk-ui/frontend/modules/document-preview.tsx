@@ -65,7 +65,7 @@ function WordTextPreview({source}:{source:DocumentSource}) {
     })}</div>;
 }
 
-export function PdfPreview({source,name,onReferencePage}:{source:DocumentSource;name:string;onReferencePage?:(page:number)=>void}) {
+export function PdfPreview({source,name,onReferencePage,initialPage}:{source:DocumentSource;name:string;onReferencePage?:(page:number)=>void;initialPage?:number}) {
   const [doc,setDoc]=useState<PDFDocumentProxy>();
   const [page,setPage]=useState(1);
   const [width,setWidth]=useState(0);
@@ -85,10 +85,11 @@ export function PdfPreview({source,name,onReferencePage}:{source:DocumentSource;
       pdf.GlobalWorkerOptions.workerSrc=worker.default;
       const loading=pdf.getDocument({data:bytesOf(source).slice(),isEvalSupported:false,useSystemFonts:true,useWasm:false});
       close=()=>{void loading.destroy();};
-      const loaded=await loading.promise;if(live)setDoc(loaded);
+      const loaded=await loading.promise;
+      if(live){setPage(Math.min(loaded.numPages,Math.max(1,initialPage||1)));setDoc(loaded);}
     }
     open().catch(e=>{if(live)setError(String(e.message||e));});return ()=>{live=false;close?.();};
-  },[source]);
+  },[source,initialPage]);
   useEffect(()=>{
     const el=canvas.current;if(!doc||!width||!el)return;
     let live=true,cancel:(()=>void)|undefined;

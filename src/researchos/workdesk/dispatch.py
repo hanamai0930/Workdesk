@@ -29,8 +29,12 @@ class Dispatch:
         return payload,ref
 
     def guard(self,db,item,excluding,*,unit_run=None):
-        if unit_run is None:self.s.work_runtime.guard(db,item['id'])
-        else:self.s.work_units.permit(db,item,unit_run)
+        if unit_run is None:
+            self.s.work_runtime.guard(db,item['id'])
+        else:
+            sibling_task = self.s.work_units.permit(db,item,unit_run)
+            if isinstance(sibling_task, str):
+                excluding = {*excluding, sibling_task}
         if item['state']!='OPEN':raise ValueError('工作任务未处于进行中，请先在任务页调整状态。')
         for r in db.execute("SELECT record_id FROM work_item_records WHERE item_id=? AND kind='task'",(item['id'],)):
             if r[0] in excluding:continue

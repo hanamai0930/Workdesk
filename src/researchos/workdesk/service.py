@@ -343,6 +343,8 @@ class Service(TaskDraftCommands, TaskExecutionCommands):
                 self.discussion_rooms.prepare_context(kind,payload)
             elif kind==workspace_chat_message:
                 self.workspace_chats.prepare_context(payload)
+            elif kind in workspace_chat_dispatches:
+                self.discussion_rooms.memory_contexts={}
             def perform(db):
                 from .work_coordinator_handoff_post_round_successor_commands import command as successor_command, finish as successor_finish
                 from .work_coordinator_handoff_post_round_v2_command_scope import command as v2_command
@@ -417,7 +419,8 @@ class Service(TaskDraftCommands, TaskExecutionCommands):
             if kind == 'work-item.unit-send' and isinstance(payload.get('id'), str):
                 with self.store.read() as db:
                     plan = self.teamwork.current(db, payload['id'])
-                    pdca_snapshot = bool(plan and plan.get('pdca'))
+                    pdca_snapshot = bool(plan and (plan.get('pdca') or workspace_collaboration.expert_units(
+                        workspace_collaboration.for_item(db, payload['id']), plan)))
             snapshot_guard = task_snapshot_transaction(self.locations.data/'tasks') if pdca_snapshot or kind in workspace_work_commands else nullcontext()
             try:
                 with post_material_transaction(self), snapshot_guard:

@@ -176,18 +176,23 @@ export function WorkspaceFullRecord({work,view,onVersion}:{
       id:item.id,round:i+1,at:item.at,actor:'你',type:'委托',title:i?'补充任务要求':'原始委托',body:[item.text,...(item.references||[]).map(quote=>quote.text),
         ...(item.object_references||[]).map(object=>[objectReferenceLabel(object),object.text].filter(Boolean).join('\n'))].join('\n\n'),
       links:[{label:'打开'+roomName(item.origin.channel)+' '+(item.origin.side==='chat'?'Chat':'Work'),href:workspaceHref(item.origin.chat_id,item.origin.channel,item.origin.side)},
-        ...(item.references||[]).map(quote=>({label:'打开引用原文',href:quoteHref({...view,chatId:item.origin.chat_id,channel:item.origin.channel},quote)}))],
-      version:item.baseline&&{attempt:item.attempt_id,tab:'before'},
+        ...(item.references||[]).map(quote=>({label:'打开引用原文',href:quoteHref({...view,chatId:item.origin.chat_id,channel:item.origin.channel},quote)})),
+        ...(item.context_sources||[]).map(source=>({label:'查看本轮参考原文',href:source.href}))],
+      version:{attempt:item.attempt_id,tab:'before'},
     }));
     for(const [i,round] of work.rounds.entries()){
       const actor=partnerName(work.partner_id);
       const links=round.run_id?[{label:'打开原生运行',href:'#work/partners/run/'+encodeURIComponent(round.run_id)}]:undefined;
       if(round.answer)timeline.push({id:round.attempt_id+'/answer',round:i+1,at:round.version?.at,actor,type:'工作端事件',title:'本轮回复',body:round.answer,links});
       if(round.problem)timeline.push({id:round.attempt_id+'/problem',round:i+1,actor,type:'失败与重试',title:workState(round.state),body:round.problem,links});
-      if(round.version)timeline.push({
-        id:round.attempt_id+'/version',round:i+1,at:round.version.at,actor,type:round.delivery?'交付与验收':'文件版本',
-        title:round.delivery?'交付 '+work.file:'保存本轮文件版本',body:'SHA-256 '+round.version.sha256,links,version:{attempt:round.attempt_id,tab:'after'},
-      });
+      if(round.version){
+        const files=round.version.manifest?Object.entries(round.version.manifest):[[work.file,{sha256:round.version.sha256}]] as const;
+        if(files.length)timeline.push({
+          id:round.attempt_id+'/version',round:i+1,at:round.version.at,actor,type:round.delivery?'交付与验收':'文件版本',
+          title:round.delivery?`交付 ${files.length} 个文件`:'保存本轮文件版本',
+          body:files.map(([file,version])=>file+' · SHA-256 '+version.sha256).join('\n'),links,version:{attempt:round.attempt_id,tab:'after'},
+        });
+      }
     }
     for(const message of work.source_messages||[])timeline.push({id:message.id,at:message.at,actor:messageAuthor(message),type:'委托',title:'引用来源消息',body:message.text,
       links:message.href?.startsWith('#workspace/')?[{label:'打开原文',href:message.href}]:undefined});

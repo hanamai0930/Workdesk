@@ -323,6 +323,13 @@ def build_launch(config: dict) -> LaunchSpec:
                 _write(overlay, json.dumps([{"insert": [{"id": "workdesk-account-selection",
                     "name": _module_uri("deepseek_account.mjs")}]}]))
                 argv += ["--patch", str(overlay)]
+            if mode == 'run' and config.get('_workspace_steer_session'):
+                overlay = home / '.dsh/.workdesk/workspace-steer.patch.yml'
+                _write(overlay,json.dumps([{'insert':[{'id':'workdesk-workspace-steer',
+                    'name':_module_uri('deepseek_workspace_steer.mjs')}]}]))
+                env['WORKDESK_SDK_STEER_TOKEN']=uuid.uuid4().hex
+                env['WORKDESK_SDK_STEER_SESSION']=config['_workspace_steer_session']
+                argv += ['--patch',str(overlay)]
     elif partner == "qwen":
         argv += ["--acp"]
     elif partner == "claude":

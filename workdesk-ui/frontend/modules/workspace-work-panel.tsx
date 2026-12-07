@@ -5,88 +5,136 @@ import {SafeMarkdown} from '../components/safe-markdown';
 import {coreClient,CoreRequestError} from '../core/client';
 import {modelName,partnerName} from '../lib/partner-labels';
 import {TurnActivity} from './turn-activity';
+import {WorkspaceRunSupplement} from './workspace-run-supplement';
 import {WorkspaceAvatar} from './workspace-avatar';
 import {WorkspaceFullRecord} from './workspace-full-record';
-import {FileSourceSelection,objectReferenceLabel,type WorkspaceObjectReference} from './workspace-file-sidebar';
-import {effortLabel,isMarkdownPath, messageAuthor, quoteHref, quoteKey, roomName, stamp, workspaceHref, workState, type CapturedQuote, type VersionRead, type View, type Work, type WorkDetail} from './workspace-chat-data';
+import {downloadWorkspaceFile,FileObjectContents,WorkspaceObjectSource,type WorkspaceFilePreview,type WorkspaceObjectReference} from './workspace-file-sidebar';
+import {effortLabel, messageAuthor, quoteHref, quoteKey, roomName, stamp, workspaceHref, workState, type CapturedQuote, type Version, type VersionRead, type View, type Work, type WorkDetail} from './workspace-chat-data';
 
 type FileEntry = {name:string; file:string; directory:boolean};
-type FileInspection = {file:string; sha256:string; kind:string; content:string};
 type Review = {id:string; revision:string; snapshot_hash:string; decision?:{value:'accept'|'return'}};
 type ReviewChoice = 'accept'|'return';
 const clock = new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false});
 const permissionSummary:Record<string,string>={workspace:'请求批准',auto:'官方自动审核',full:'完全访问权限'};
-export function MarkdownTarget({projectId,file,fixed,onFile,onVersion}:{
-  projectId:string; file:string; fixed:boolean; onFile:(file:string)=>void; onVersion:(sha256:string)=>void;
+export type FileTarget = {file:string;sha256:string};
+type TargetVersion = FileTarget & {bytes:number};
+
+export function WorkspaceWorkTargets({projectId,targets,fixed,onTargets,onVersions}:{
+  projectId:string;targets:string[];fixed:boolean;onTargets:(files:string[])=>void;onVersions:(versions:FileTarget[])=>void;
 }) {
   const [folder,setFolder]=useState('');
   const [entries,setEntries]=useState<FileEntry[]>([]);
   const [fileError,setFileError]=useState('');
-  const [preview,setPreview]=useState<FileInspection>();
+  const [versions,setVersions]=useState<TargetVersion[]>([]);
   const [versionError,setVersionError]=useState('');
   const [retry,setRetry]=useState(0);
-  const picker=useRef<HTMLDetailsElement>(null);
-  const versionCallback=useRef(onVersion);
-  versionCallback.current=onVersion;
   const [browse,setBrowse]=useState(false);
+  const [slot,setSlot]=useState(0);
+  const picker=useRef<HTMLDetailsElement>(null);
+  const versionCallback=useRef(onVersions);
+  versionCallback.current=onVersions;
+  const files=targets.length?targets:[''];
+  const signature=JSON.stringify(targets);
   useEffect(()=>{
     if(!browse)return;
     const ctl=new AbortController();
     setEntries([]);setFileError('');
     coreClient.request<{files:FileEntry[]}>('v1/work-files?'+new URLSearchParams({project:projectId,folder}),{signal:ctl.signal})
-      .then(result=>{if(!ctl.signal.aborted)setEntries(result.files.filter(entry=>entry.directory||isMarkdownPath(entry.file)));})
+      .then(result=>{if(!ctl.signal.aborted)setEntries(result.files);})
       .catch(error=>{if(!ctl.signal.aborted)setFileError(error.message);});
     return ()=>ctl.abort();
   },[projectId,folder,browse]);
   useEffect(()=>{
-    setPreview(undefined);setVersionError('');versionCallback.current('');
-    if(!isMarkdownPath(file))return;
+    const names=JSON.parse(signature) as string[];
+    setVersions([]);setVersionError('');versionCallback.current([]);
+    if(!names.length||names.some(name=>!name.trim()))return;
     const ctl=new AbortController();
     const timer=window.setTimeout(()=>{
-      coreClient.request<FileInspection>('v1/file-inspect?'+new URLSearchParams({project:projectId,file}),{signal:ctl.signal})
-        .then(value=>{
+      const params=new URLSearchParams({project:projectId});
+      for(const name of names)params.append('file',name);
+      coreClient.request<{targets:TargetVersion[]}>('v1/workspace-work-targets?'+params,{signal:ctl.signal})
+        .then(result=>{
           if(ctl.signal.aborted)return;
-          if(value.kind!=='text'||!value.sha256)throw Error('目标文件须为 UTF-8 Markdown。');
-          setPreview(value);versionCallback.current(value.sha256);
-        }).catch(error=>{if(!ctl.signal.aborted)setVersionError(error.message);});
+          setVersions(result.targets);
+          versionCallback.current(result.targets.map(({file,sha256})=>({file,sha256})));
+        })
+        .catch(error=>{if(!ctl.signal.aborted)setVersionError(error.message);});
     },250);
     return ()=>{clearTimeout(timer);ctl.abort();};
-  },[file,projectId,retry]);
+  },[signature,projectId,retry]);
+
+  function change(next:string[]) {
+    setVersions([]);versionCallback.current([]);onTargets(next);
+  }
   return <div className="wd-chat-target">
-    <label>目标 Markdown 文件
-      <input value={file} readOnly={fixed} onChange={event=>{versionCallback.current('');onFile(event.target.value);}}
-        placeholder="工作区内的相对路径" required/>
-    </label>
+    {files.map((file,index)=><div className="tabline" key={index}>
+      <label>{files.length===1?'交付文件路径':`交付文件 ${index+1}`}
+        <input value={file} readOnly={fixed} onFocus={()=>setSlot(index)}
+          onChange={event=>change(files.map((value,i)=>i===index?event.target.value:value))}
+          placeholder="工作区内的相对路径" required/>
+      </label>
+      {!fixed&&files.length>1&&<button type="button" className="chip" aria-label={`移除交付文件 ${index+1}`}
+        onClick={()=>{change(files.filter((_,i)=>i!==index));setSlot(0);}}>移除</button>}
+    </div>)}
+    {!fixed&&files.length<8&&<button type="button" className="chip" onClick={()=>{change([...files,'']);setSlot(files.length);}}>添加交付文件</button>}
     {!fixed&&<details ref={picker} onToggle={event=>setBrowse(event.currentTarget.open)}>
       <summary>浏览工作区文件</summary>
-      {folder&&<Button type="button" size="xs" variant="outline" onClick={()=>setFolder(folder.split(/[\\/]/).slice(0,-1).join('/'))}><ArrowLeft size={14}/>上一级</Button>}
+      {folder&&<Button type="button" size="xs" variant="outline" onClick={()=>setFolder(folder.split('/').slice(0,-1).join('/'))}><ArrowLeft size={14}/>上一级</Button>}
       <div className="wd-chat-file-picker" aria-label="工作区文件">
         {entries.map(entry=><Button type="button" key={entry.file} variant="ghost" size="sm" onClick={()=>{
           if(entry.directory)setFolder(entry.file);
-          else {versionCallback.current('');onFile(entry.file);if(picker.current)picker.current.open=false;}
+          else {
+            change(files.map((name,i)=>i===slot?entry.file:name));
+            if(picker.current)picker.current.open=false;
+          }
         }}>{entry.name}{entry.directory?' /':''}</Button>)}
         {fileError&&<p role="alert">{fileError}</p>}
       </div>
     </details>}
-    {!!file&&(!isMarkdownPath(file)?<p role="status">请选择 Markdown 文件。</p>:preview?
-      <details><summary>查看原稿 · {preview.sha256.slice(0,12)}</summary><pre>{preview.content}</pre></details>:
-      <p role={versionError?'alert':'status'}>{versionError||'正在核对原稿版本…'}</p>)}
-    {isMarkdownPath(file)&&<Button type="button" size="xs" variant="ghost" onClick={()=>{versionCallback.current('');setRetry(value=>value+1);}}>重新核对原稿</Button>}
+    {versionError&&<p role="alert">{versionError}</p>}
+    {!versionError&&targets.length>0&&targets.every(Boolean)&&!versions.length&&<p role="status">正在核对交付文件…</p>}
+    {!!versions.length&&<ul>{versions.map(({file,sha256,bytes})=><li key={file}>
+      {file} · {sha256?sha256.slice(0,12)+' · '+bytes.toLocaleString()+' 字节':'本轮新建'}
+    </li>)}</ul>}
+    {targets.length>0&&targets.every(Boolean)&&<Button type="button" size="xs" variant="ghost"
+      onClick={()=>{setVersions([]);versionCallback.current([]);setRetry(value=>value+1);}}>重新核对目标版本</Button>}
   </div>;
 }
 
-function downloadVersion(file:string,content:string) {
-  const url=URL.createObjectURL(new Blob([content],{type:'text/markdown;charset=utf-8'}));
-  const link=document.createElement('a');
-  link.href=url;link.download=file.split(/[\\/]/).at(-1)||'交付.md';
-  link.click();
-  window.setTimeout(()=>URL.revokeObjectURL(url),1000);
+function VersionFile({id,attempt,tab,version,onReference}:{id:string;attempt:string;tab:'before'|'after';
+  version:Version;onReference?:(reference:WorkspaceObjectReference)=>void}) {
+  const [file,setFile]=useState<WorkspaceFilePreview>();
+  const [sheet,setSheet]=useState<string>();
+  const [error,setError]=useState('');
+  const inline=version.kind==='text'&&!/\.csv$/i.test(version.file);
+  useEffect(()=>{
+    if(inline)return;
+    const ctl=new AbortController();
+    setFile(undefined);setError('');
+    const query=new URLSearchParams({id,attempt_id:attempt,file:version.file,tab,...(sheet?{sheet}:{})});
+    coreClient.request<WorkspaceFilePreview>('v1/workspace-work-version?'+query,{signal:ctl.signal}).then(value=>{
+      if(ctl.signal.aborted)return;
+      if(value.sha256!==version.sha256||value.file!==version.file)throw Error('文件字节与版本记录不一致。');
+      setFile(value);
+    }).catch(cause=>{if(!ctl.signal.aborted)setError(cause.message);});
+    return ()=>ctl.abort();
+  },[id,attempt,tab,version.file,version.sha256,inline,sheet]);
+  const preview=inline?version:file;
+  if(error)return <p role="alert">{error}</p>;
+  if(!preview)return <p role="status">正在读取文件版本…</p>;
+  return <div className="wd-chat-file-preview">
+    <button type="button" className="chip" onClick={()=>downloadWorkspaceFile(preview)}><Download aria-hidden="true"/>下载此版本</button>
+    <p className="wd-chat-hash">SHA-256 <code>{version.sha256}</code></p>
+    <FileObjectContents preview={preview} onSheet={setSheet} onReference={onReference?locator=>onReference({...locator,
+      file:version.file,sha256:version.sha256,version:{id,attempt_id:attempt,tab}}):undefined}/>
+  </div>;
 }
 
-type VersionComparison=VersionRead & {current?:{sha256:string};current_diff?:string;undo_block?:string;can_undo?:boolean};
-function VersionPreview({id,attempt,initial,onReference,onContinue,onRefresh}:{id:string;attempt:string;initial:'before'|'after'|'diff';
-  onReference?:(reference:WorkspaceObjectReference)=>void;onContinue?:()=>void;onRefresh:()=>void}) {
+type VersionComparison=VersionRead & {current?:{sha256:string}|null;current_diff?:string;undo_block?:string;can_undo?:boolean};
+function VersionPreview({id,attempt,initial,initialFile,onReference,onContinue,onRefresh}:{id:string;attempt:string;initial:'before'|'after'|'diff';
+  initialFile?:string;onReference?:(reference:WorkspaceObjectReference)=>void;onContinue?:(file:string)=>void;onRefresh:()=>void}) {
   const [active,setActive]=useState<'before'|'after'|'diff'|'current'>(initial);
+  const [selectedFile,setSelectedFile]=useState(initialFile);
   const [version,setVersion]=useState<VersionComparison>();
   const [error,setError]=useState('');
   const [retry,setRetry]=useState(0);
@@ -99,21 +147,23 @@ function VersionPreview({id,attempt,initial,onReference,onContinue,onRefresh}:{i
   useEffect(()=>{
     const ctl=new AbortController();
     setVersion(undefined);setError('');
-    coreClient.request<VersionComparison>('v1/workspace-work-version?'+new URLSearchParams({id,attempt_id:attempt}),{signal:ctl.signal})
+    const query=new URLSearchParams({id,attempt_id:attempt,...(selectedFile?{file:selectedFile}:{})});
+    coreClient.request<VersionComparison>('v1/workspace-work-version?'+query,{signal:ctl.signal})
       .then(value=>{if(!ctl.signal.aborted)setVersion(value);})
       .catch(error=>{if(!ctl.signal.aborted)setError(error.message);});
     return ()=>ctl.abort();
-  },[id,attempt,retry]);
+  },[id,attempt,retry,selectedFile]);
   if(error)return <p role="alert">{error} <Button size="xs" variant="outline" onClick={()=>setRetry(n=>n+1)}>重新读取版本</Button></p>;
   if(!version)return <p role="status">正在读取文件版本…</p>;
   const selected=active==='before'?version.before:active==='after'?version.after:undefined;
   const after=version.after;
+  const compareObjects=active==='diff'&&version.before&&after&&(version.before.kind!=='text'||after.kind!=='text');
   async function undo() {
     if(!after||busy||unknown)return;
     setBusy(true);setUndoError('');setConfirm(false);
     try{
-      await coreClient.command('workspace-work.undo',{id,attempt_id:attempt,sha256:after.sha256,confirm:true},undefined,owner);
-      setNotice('已恢复本轮改前版本。');onRefresh();
+      await coreClient.command('workspace-work.undo',{id,attempt_id:attempt,file:after.file,sha256:after.sha256,confirm:true},undefined,owner);
+      setNotice(version?.before?'已恢复本轮改前版本。':'已撤销本轮创建的文件。');onRefresh();
     }catch(cause){
       setUndoError(cause instanceof Error?cause.message:'撤销失败。');
       if(cause instanceof CoreRequestError&&cause.unknown)setUnknown(cause.commandId||'');
@@ -129,24 +179,33 @@ function VersionPreview({id,attempt,initial,onReference,onContinue,onRefresh}:{i
     finally{setBusy(false);}
   }
   return <section className="detailbox wd-chat-version" aria-label="文件版本">
+    {version.files.length>1&&<label>查看文件<select value={version.file} onChange={event=>{
+      setSelectedFile(event.target.value);setVersion(undefined);setConfirm(false);setUndoError('');setNotice('');
+    }}>{version.files.map(file=><option key={file}>{file}</option>)}</select></label>}
     <div className="tabs">
       {([['before','改前版本'],['after','交付版本'],['diff','修改差异'],['current','交付与当前']] as const)
-        .filter(([key])=>key==='before'||(key==='current'?version.current:after)).map(([key,label])=>
+        .filter(([key])=>key==='before'||(key==='current'?version.current!==undefined:after)).map(([key,label])=>
         <button key={key} type="button" className={'chip'+(active===key?' on':'')} aria-pressed={active===key} onClick={()=>setActive(key)}>{label}</button>)}
-      {selected&&<button type="button" className="chip" onClick={()=>downloadVersion(selected.file,selected.content)}><Download aria-hidden="true"/>下载此版本</button>}
     </div>
-    {selected&&<p className="wd-chat-hash">SHA-256 <code>{selected.sha256}</code></p>}
     {active==='current'&&version.current&&<p className="wd-chat-hash">当前 SHA-256 <code>{version.current.sha256}</code></p>}
-    {selected&&onReference&&(active==='before'||active==='after')?
-      <FileSourceSelection key={active} content={selected.content} onSelect={(start,end)=>onReference({kind:'text',start,end,file:selected.file,
-        sha256:selected.sha256,version:{id,attempt_id:attempt,tab:active}})}/>:
-      <pre>{selected?.content??(active==='current'?version.current_diff||'当前文件与交付版本一致。':version.diff)??''}</pre>}
+    {selected&&(active==='before'||active==='after')?<VersionFile key={active+':'+selected.file} id={id} attempt={attempt}
+      tab={active} version={selected} onReference={onReference}/>:
+      active==='before'?<p>本轮开始时此文件尚不存在。</p>:
+        active==='after'?<p>本轮尚无此文件的交付版本。</p>:
+        compareObjects?<>
+          <p>{version.diff||'文件内容没有变化。'}</p>
+          <div className="wd-work-version-compare" aria-label="改前与交付版本对照">
+            <section><h5>改前版本</h5><VersionFile id={id} attempt={attempt} tab="before" version={version.before!} onReference={onReference}/></section>
+            <section><h5>交付版本</h5><VersionFile id={id} attempt={attempt} tab="after" version={after!} onReference={onReference}/></section>
+          </div>
+        </>:
+          <pre>{active==='current'?(version.current===null?'当前工作区中找不到此文件。':version.current_diff||'当前文件与交付版本一致。'):version.diff||'文件内容没有变化。'}</pre>}
     {after&&<div className="tabline">
       {version.can_undo&&!confirm&&!unknown&&<button type="button" className="chip" disabled={busy} onClick={()=>setConfirm(true)}>撤销本轮修改</button>}
-      {onContinue&&<button type="button" className="chip" onClick={onContinue}>继续修改</button>}
+      {onContinue&&<button type="button" className="chip" onClick={()=>onContinue(version.file)}>继续修改</button>}
       <button type="button" className="chip" disabled={busy} onClick={()=>{setConfirm(false);setRetry(n=>n+1);}}>重新检查当前文件</button>
     </div>}
-    {confirm&&<div className="detailbox"><p>将当前工作区文件恢复成本轮改前版本。任务中仍可查看交付版本。</p>
+    {confirm&&<div className="detailbox"><p>{version.before?'将 '+version.file+' 恢复成本轮改前版本。':'将删除本轮新建的 '+version.file+'。'}任务中仍可查看交付版本。</p>
       <button type="button" className="chip" onClick={()=>void undo()}>确认撤销</button>
       <button type="button" className="chip" onClick={()=>setConfirm(false)}>取消</button>
     </div>}
@@ -184,7 +243,8 @@ export function WorkCard({work,chatId}: {work:Work;chatId:string}) {
         <div className="row"><strong>{work.title}</strong><span className="worktag" role="status">{workState(work.state)}</span></div>
         <small>委托 {clock.format(work.created*1000)}{work.delivery&&<>　交付 {clock.format(work.delivery.at*1000)}</>}</small>
         <div className="row">
-          <a className="chip filechip" href={workspaceHref(chatId,work.origin.channel,'work',{kind:'task',id:work.id,file:true})}><FileText aria-hidden="true"/>{work.file}</a>
+          <a className="chip filechip" href={workspaceHref(chatId,work.origin.channel,'work',{kind:'task',id:work.id,file:true})}><FileText aria-hidden="true"/>
+            {(work.files?.length||0)>1?`${work.files!.length} 个交付文件`:work.file}</a>
           <a className="chip" href={workspaceHref(chatId,work.origin.channel,'work',{kind:'task',id:work.id})}><ClipboardList aria-hidden="true"/>任务详情</a>
         </div>
       </div>
@@ -249,11 +309,11 @@ function DeliveryReview({taskId,delivery}:{taskId:string;delivery:NonNullable<Wo
   </section>;
 }
 
-type VersionSelection = {attempt:string;tab:'before'|'after'|'diff'};
+type VersionSelection = {attempt:string;tab:'before'|'after'|'diff';file?:string};
 
 function taskFileVersion(work:WorkDetail):VersionSelection {
   if(work.delivery)return {attempt:work.delivery.attempt_id,tab:'after'};
-  const lastVersion=[...work.rounds].reverse().find(round=>round.version);
+  const lastVersion=[...work.rounds].reverse().find(round=>round.version&&(!round.version.manifest||Object.keys(round.version.manifest).length));
   return lastVersion?{attempt:lastVersion.attempt_id,tab:'after'}:
     {attempt:work.instructions.at(-1)!.attempt_id,tab:'before'};
 }
@@ -265,8 +325,15 @@ export function WorkInspector({id,view,onClose,onFollowup,onRefresh,refreshKey,o
   const [work,setWork]=useState<WorkDetail>();
   const [error,setError]=useState('');
   const [selectedVersion,setVersion]=useState<VersionSelection>();
-  const [tab,setTab]=useState<'overview'|'activity'|'versions'|'review'|'record'>('overview');
-  useEffect(()=>{setTab('overview');setVersion(undefined);setWork(undefined);setError('');},[id]);
+  const [tab,setTab]=useState<'overview'|'activity'|'versions'|'review'|'record'>(view.workAttempt?'activity':'overview');
+  useEffect(()=>{setTab(view.workAttempt?'activity':'overview');setVersion(undefined);},[id,view.workAttempt,view.workInstruction]);
+  useEffect(()=>{setWork(undefined);setError('');},[id]);
+  const sourceShown=work?.id===id;
+  useEffect(()=>{
+    if(!sourceShown||!view.workAttempt&&!view.workInstruction)return;
+    const location=view.workAttempt?'workspace-round-'+view.workAttempt:'workspace-instruction-'+view.workInstruction;
+    document.getElementById(location)?.scrollIntoView({block:'nearest'});
+  },[sourceShown,view.workAttempt,view.workInstruction,tab]);
   useEffect(()=>{
     const ctl=new AbortController();
     coreClient.request<{work:WorkDetail}>('v1/workspace-work?'+new URLSearchParams({id}),{signal:ctl.signal})
@@ -287,8 +354,8 @@ export function WorkInspector({id,view,onClose,onFollowup,onRefresh,refreshKey,o
           <a className="chip" href={workspaceHref(view.chatId,view.channel,'work',{kind:'task',id})}><ArrowLeft aria-hidden="true"/>返回任务详情</a>:
           <button type="button" className="chip" onClick={()=>setVersion(undefined)}><ArrowLeft aria-hidden="true"/>返回任务详情</button>}
         </div>
-        <VersionPreview key={version.attempt+':'+version.tab} id={work.id} attempt={version.attempt} initial={version.tab} onRefresh={onRefresh}
-          onReference={onReference} onContinue={work.delivery?(onContinue?()=>onContinue(work.file):undefined):()=>onFollowup(work)}/>
+        <VersionPreview key={version.attempt+':'+version.tab+':'+(version.file||'')} id={work.id} attempt={version.attempt} initial={version.tab}
+          initialFile={version.file} onRefresh={onRefresh} onReference={onReference} onContinue={work.delivery?onContinue:()=>onFollowup(work)}/>
         {work.delivery?.attempt_id===version.attempt&&<DeliveryReview key={work.delivery.result_id} taskId={work.task_id} delivery={work.delivery}/>}
       </>:<>
         <nav className="wd-work-detail-tabs" aria-label="任务详情分页">
@@ -299,7 +366,8 @@ export function WorkInspector({id,view,onClose,onFollowup,onRefresh,refreshKey,o
         {tab==='overview'&&<><section className="detailbox">
           <h4>任务要求</h4>
           <p><strong>{work.title}</strong></p>
-          <div className="tabline"><button type="button" className="chip filechip" onClick={()=>setVersion(taskFileVersion(work))}><FileText aria-hidden="true"/>{work.file}</button></div>
+          <div className="tabline">{(work.files||[work.file]).map(file=><button key={file} type="button" className="chip filechip" onClick={()=>setVersion({...taskFileVersion(work),file})}>
+            <FileText aria-hidden="true"/>{file}</button>)}</div>
         </section>
         <section className="detailbox">
           <h4>分工与时间</h4>
@@ -312,17 +380,20 @@ export function WorkInspector({id,view,onClose,onFollowup,onRefresh,refreshKey,o
             {work.delivery&&<button type="button" className="chip" onClick={()=>setVersion({attempt:work.delivery!.attempt_id,tab:'after'})}>查看交付版本</button>}
           </div>
         </section>
-        {work.instructions.map((instruction,index)=><section key={instruction.id} className="detailbox wd-chat-round">
+        {work.instructions.map((instruction,index)=><section key={instruction.id} id={'workspace-instruction-'+instruction.id} className="detailbox wd-chat-round">
           <h4>{index===0?'原委托':'后续指令'} · {roomName(instruction.origin.channel)} {instruction.origin.side==='chat'?'Chat':'Work'}</h4>
           <small><time>{stamp.format(instruction.at*1000)}</time></small>
           {instruction.configuration&&<p className="sub" aria-label="派工时的配置">{[instruction.configuration.source_label,modelName(instruction.configuration.model),effortLabel(instruction.configuration.effort),instruction.configuration.work_access_label||permissionSummary[instruction.configuration.work_access||'']].filter(Boolean).join(' · ')}</p>}
           <p className="wd-chat-message-text">{instruction.text}</p>
           <QuoteList quotes={instruction.references||[]} view={{...view,chatId:instruction.origin.chat_id,channel:instruction.origin.channel}}/>
-          {(instruction.object_references||[]).map((entry,i)=><blockquote key={i}>
-            <strong>{objectReferenceLabel(entry)}</strong>{entry.text&&<p>{entry.text}</p>}
-          </blockquote>)}
+          {(instruction.object_references||[]).map((entry,i)=><WorkspaceObjectSource key={i} object={entry}/>)}
+          {!!instruction.context_sources?.length&&<details><summary>本轮参考的工作区原文</summary><ul>
+            {instruction.context_sources.map(source=><li key={source.message_id}><a href={source.href}>{roomName(source.location.channel)} · {source.location.side==='work'?'Work':'Chat'} · {stamp.format(source.at*1000)}</a></li>)}
+          </ul></details>}
           {instruction.attempt_id&&<button type="button" className="chip" onClick={()=>setVersion({attempt:instruction.attempt_id,tab:'before'})}>查看本轮原稿</button>}
-          {instruction.baseline?.sha256&&<p className="wd-chat-hash">改前 SHA-256 <code>{instruction.baseline.sha256}</code></p>}
+          {Object.entries(instruction.baselines||{[work.file]:instruction.baseline}).map(([file,baseline])=><p key={file} className="wd-chat-hash">
+            {file} · {baseline?<>改前 SHA-256 <code>{baseline.sha256}</code></>:'本轮开始时尚不存在'}
+          </p>)}
         </section>)}
         {!!work.source_messages?.length&&<details className="detailbox">
           <summary>查看来源消息</summary>
@@ -331,13 +402,17 @@ export function WorkInspector({id,view,onClose,onFollowup,onRefresh,refreshKey,o
             <p className="wd-chat-message-text">{message.text}</p>
           </article>)}
         </details>}</>}
-        {(tab==='activity'||tab==='versions')&&work.rounds.map((round,index)=><section className="detailbox wd-chat-round" key={round.attempt_id}>
+        {(tab==='activity'||tab==='versions')&&work.rounds.map((round,index)=><section className="detailbox wd-chat-round" id={'workspace-round-'+round.attempt_id} key={round.attempt_id}>
           <h4>第 {index+1} 轮 · {round.delivery?'已交付':workState(round.state)}</h4>
           {tab==='activity'&&<>{round.answer&&<SafeMarkdown text={round.answer}/>}
           {round.problem&&<p role="status">{round.problem}</p>}
-          {round.run_id&&<TurnActivity key={round.run_id} runId={round.run_id} active={!work.delivery&&round.state.toLowerCase()==='running'} deferred/>}</>}
+          {round.run_id&&<>
+            <TurnActivity key={round.run_id} runId={round.run_id} active={!work.delivery&&round.state.toLowerCase()==='running'} deferred/>
+            <WorkspaceRunSupplement runId={round.run_id} attemptId={round.attempt_id} enabled={round.can_steer}
+              label="补充当前执行" onRefresh={onRefresh}/>
+          </>}</>}
           {tab==='versions'&&<button type="button" className="chip" onClick={()=>setVersion({attempt:round.attempt_id,tab:'before'})}>查看本轮原稿</button>}
-          {round.version&&<div className="tabline">
+          {round.version&&(!round.version.manifest||Object.keys(round.version.manifest).length>0)&&<div className="tabline">
             <button type="button" className="chip" onClick={()=>setVersion({attempt:round.attempt_id,tab:'after'})}><FileText aria-hidden="true"/>{round.delivery?'交付版本':'本轮文件版本'}</button>
             <button type="button" className="chip" onClick={()=>setVersion({attempt:round.attempt_id,tab:'diff'})}><GitPullRequest aria-hidden="true"/>修改差异</button>
           </div>}

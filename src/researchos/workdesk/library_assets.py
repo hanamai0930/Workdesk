@@ -46,6 +46,10 @@ def _required_assets(db, *, catalog=None):
         r=json.loads(row[0]);version=r['id'].split(':')[-1]
         if not re.fullmatch('[a-f0-9]{64}',version):raise ValueError('成果指纹无效。')
         for name,item in r['snapshot']['manifest'].items():required['results/'+version+'/files/'+name]=item
+    from .workspace_objects import SNAPSHOT, blob_path
+    for row in db.execute('SELECT data FROM collaboration WHERE kind=?', (SNAPSHOT,)):
+        record = json.loads(row[0])
+        required[blob_path(record['sha256'])] = {key: record[key] for key in ('sha256', 'bytes')}
     for row in db.execute("SELECT data FROM collaboration WHERE kind='work_unit_artifact'"):
         r=json.loads(row[0]);version=r['id'].split(':')[-1]
         if not re.fullmatch('[a-f0-9]{64}',version):raise ValueError('单元产物指纹无效。')
