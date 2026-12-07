@@ -7,7 +7,7 @@ from .contracts import bounded_text
 from .cooperation_followup_members import ALIASES
 from .discussion_references import selected_text
 from .discussion_rooms import KIND as ROOM, MESSAGE as DISCUSSION_MESSAGE, text_hash
-from .store import uid
+from .store import ACTIVE, UNKNOWN, uid
 from .workspace_locations import WorkspaceLocations
 from .workspace_replies import SETTLE, STOP, WorkspaceReplies
 
@@ -150,6 +150,35 @@ class WorkspaceChats:
             raise ValueError('引用原文过长，请减少所选消息。')
         return frozen
 
+    def chapter_anchor(self, db, room):
+        if room.get('pending') or room.get('reply_active') or room.get('reply_queue'):
+            return None
+        place = room['location']
+        newest = max(room['messages'], key=lambda message: message['at'], default=None)
+        for raw, state in db.execute("""SELECT c.data,a.state FROM collaboration c JOIN attempts a
+            ON a.id=json_extract(c.data,'$.instructions[#-1].attempt_id')
+            WHERE c.kind='workspace_work' AND json_extract(c.data,'$.origin.chat_id')=?
+            AND json_extract(c.data,'$.origin.channel')=?""", (place['chat_id'], place['channel'])):
+            work = json.loads(raw)
+            if self.s.work_records.display(db, 'task', work['task_id']).get('deleted'):
+                continue
+            if state in ACTIVE or state in UNKNOWN:
+                return None
+            instruction = work['instructions'][-1]
+            if newest is None or instruction['at'] > newest['at']:
+                newest = instruction
+        from .workspace_collaboration import catalog_records
+        for team in catalog_records(self.s, db, place['chat_id'], place['channel']):
+            attempts = db.execute("""SELECT a.state FROM collaboration u JOIN attempts a
+                ON a.id=json_extract(u.data,'$.attempt_id') WHERE u.kind='work_unit_run'
+                AND json_extract(u.data,'$.item_id')=?""", (team['id'],))
+            if team['state'] in ('SCHEDULED', 'RUNNING') or any(state in ACTIVE | UNKNOWN for state, in attempts):
+                return None
+            if newest is None or team['created'] > newest['at']:
+                newest = {'id': team['id'], 'at': team['created']}
+        chapters = room.get('chapters') or []
+        return newest if newest and (not chapters or newest['at'] > chapters[-1]['at']) else None
+
     def continue_chat(self,db,payload):
         required={'chat_id','channel','revision','title'}
         if not required<=set(payload)<=required|{'handoff_note'}:
@@ -157,17 +186,16 @@ class WorkspaceChats:
         room = self.room(db,payload['chat_id'],payload['channel'])
         if type(payload['revision']) is not int or payload['revision']!=room['revision']:
             raise ValueError('聊天已更新，请刷新后核对。')
-        if not room['messages'] or room.get('pending') or room.get('reply_active') or room.get('reply_queue'):
-            raise ValueError('请在有聊天记录且伙伴均结束本轮后开启续篇。')
+        anchor = self.chapter_anchor(db, room)
+        if anchor is None:
+            raise ValueError('当前篇有新的 Chat 或 Work 记录，且执行已结束后，才可开启续篇。')
         chapters = room.setdefault('chapters',[])
-        if chapters and room['messages'][-1]['at']<=chapters[-1]['at']:
-            raise ValueError('请在当前续篇中开始聊天后再开启下一篇。')
         note=payload.get('handoff_note','')
         if not isinstance(note,str) or len(note)>4000:
             raise ValueError('续篇交接说明最多 4,000 字。')
         from .workspace_context import chapter_handoff
         chapter = {'id':uid(),'title':bounded_text(payload['title'],'续篇标题',160),'at':time.time(),
-                   'previous_message_id':room['messages'][-1]['id'],'number':len(chapters)+2,
+                   'previous_message_id':anchor['id'],'number':len(chapters)+2,
                    'handoff_note':note.strip(),'handoff':chapter_handoff(db,room)}
         chapters.append(chapter)
         self.s.discussion_rooms.save(db,room)
@@ -198,4 +226,5 @@ class WorkspaceChats:
                 message['text_sha256'] = text_hash(message['text'])
             self.s.discussion_rooms.enrich_pending(db, room)
             self.replies.enrich(db,room)
+            room['can_continue'] = self.chapter_anchor(db, room) is not None
             return {**value, 'chat': chat, 'channel': room['location']['channel'], 'room': room}

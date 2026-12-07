@@ -1,7 +1,7 @@
 import {lazy,Suspense,useEffect,useRef,useState,type PointerEvent} from 'react';
 import {ArrowLeft,ArrowUpRight,FileText,Folder,PanelRight,Upload,X} from 'lucide-react';
 import {SafeMarkdown} from '../components/safe-markdown';
-import {coreClient} from '../core/client';
+import {CoreRequestError,coreClient} from '../core/client';
 import {canConvertFile} from '../core/document-form';
 import {isMarkdownPath} from './workspace-chat-data';
 
@@ -172,6 +172,39 @@ export function WorkspaceObjectSource({object}:{object:FrozenWorkspaceObject}) {
   </details>;
 }
 
+const importCommand='resource-space.import-workspace-file';
+
+function ImportWorkspaceFile({project,file}:{project:string;file:WorkspaceFilePreview}) {
+  const owner=JSON.stringify([importCommand,project,file.file,file.sha256]);
+  const [pending,setPending]=useState(()=>coreClient.uncertainCommands(owner).find(item=>item.owner===owner&&item.kind===importCommand)?.id);
+  const [resource,setResource]=useState<string>();
+  const [busy,setBusy]=useState(false);
+  const [message,setMessage]=useState('');
+  const active=useRef(false);
+
+  async function save() {
+    if(active.current)return;
+    active.current=true;setBusy(true);setMessage('');
+    try{
+      const result=pending?await coreClient.receipt(pending):await coreClient.command<{item:{id:string}}>(importCommand,
+        {project_id:project,file:file.file,sha256:file.sha256},undefined,owner);
+      if(result.receipt?.item?.id){setPending(undefined);setResource(result.receipt.item.id);}
+      else setMessage('原收录操作仍待核对。');
+    }catch(cause){
+      if(cause instanceof CoreRequestError&&cause.unknown)setPending(cause.commandId);
+      setMessage(cause instanceof Error?cause.message:'收录文件失败。');
+    }finally{active.current=false;setBusy(false);}
+  }
+
+  if(resource)return <a className="chip" href={'#resources/item/'+encodeURIComponent(resource)}>查看已收录资料<ArrowUpRight aria-hidden="true"/></a>;
+  return <>
+    <button type="button" className="chip" disabled={busy} onClick={()=>void save()}>
+      {busy?'正在核对收录…':pending?'核对收录回执':'收录到资料空间'}
+    </button>
+    {message&&<p role="status">{message}</p>}
+  </>;
+}
+
 export function WorkspaceFileSidebar({project,onClose,onReference,onTarget}:{project:string;onClose:()=>void;
   onReference?:(reference:WorkspaceObjectReference)=>void;onTarget?:(file:string)=>void}) {
   const [folder,setFolder]=useState('');
@@ -237,6 +270,7 @@ export function WorkspaceFileSidebar({project,onClose,onReference,onTarget}:{pro
             {preview.kind==='pdf'&&<button type="button" className="chip" onClick={()=>documentTool({merge_pdf:preview.file})}>合并 PDF</button>}
             {canConvertFile(preview.file)&&<button type="button" className="chip" onClick={()=>documentTool({convert_file:{file:preview.file,sha256:preview.sha256}})}>转换文件格式</button>}
             {onTarget&&<button type="button" className="chip" onClick={()=>onTarget(preview.file)}>作为 Work 编辑目标</button>}
+            {preview.file===file&&<ImportWorkspaceFile key={JSON.stringify([project,preview.file,preview.sha256])} project={project} file={preview}/>}
           </div>
           <FileObjectContents key={preview.sha256} preview={preview} onSheet={setSheet}
             onReference={onReference?locator=>onReference({...locator,file:preview.file,sha256:preview.sha256}):undefined}/>

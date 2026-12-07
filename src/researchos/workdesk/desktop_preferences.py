@@ -23,6 +23,7 @@ DEFAULTS = {
     'connectionNoticeSeconds': 10,
     'resourceView': 'cards',
     'resourceCollection': True,
+    'resourceSource': True,
     'recordsPageSize': 12,
     'workAccess': permission_defaults(),
     'workProvider': 'codex',
@@ -69,7 +70,7 @@ def _checked(key, value):
     elif key == 'connectionNoticeSeconds':
         if type(value) is not int or value not in (0, 5, 10, 15, 30):
             raise ValueError('请选择可用的连接提示时长。')
-    elif key == 'resourceCollection':
+    elif key in ('resourceCollection', 'resourceSource'):
         if type(value) is not bool:
             raise ValueError('资料显示设置无效。')
     elif key == 'recordsPageSize':

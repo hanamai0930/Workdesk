@@ -327,7 +327,7 @@ class WorkspaceLocations:
 
     def chat_records(self, db, chat):
         from .workspace_objects import load_blob
-        from .workspace_work import work_files
+        from .workspace_work import delivery_manifest, work_files
         records = [('workspace_chat', chat)]
         task_ids, names, snapshots = set(), set(), set()
         items = self.collaboration_items(db, chat['project_id'], chat['id'])
@@ -343,6 +343,8 @@ class WorkspaceLocations:
             if kind == 'workspace_work':
                 task_ids.add(row['task_id'])
                 names.update(work_files(row))
+                for version in row['versions'].values():
+                    names.update(delivery_manifest(row, version))
             for message in (*row.get('messages', []), *row.get('instructions', [])):
                 for ref in message.get('object_references', []):
                     names.add(ref['file'])

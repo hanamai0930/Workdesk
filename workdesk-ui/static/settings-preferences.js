@@ -3,7 +3,7 @@
   'use strict';
   const endpoint='preferences';
   const defaults={launch:'chat',close:'keyboard',opener:'system',userNickname:'',assistantNickname:'',workDirectory:'',lastLocation:'chat',chatDefaults:null,workProvider:'codex',
-    resourceView:'cards',resourceCollection:true,recordsPageSize:12,
+    resourceView:'cards',resourceCollection:true,resourceSource:true,recordsPageSize:12,
     notifications:{approval:true,failure:true,review:true},connectionNoticeSeconds:10,workAccess:{codex:'workspace',deepseek:'workspace',qwen:'workspace',claude:'workspace',grok:'workspace',gemini:'workspace',kimi:'workspace',glm:'workspace'}};
   const launchRoute=/^(?:chat|work|work-items|resources|projects|records|results|files|monitor|control|operations|planning|libraries|extensions|management|collab|drafts|archives|schedules)(?:\/[A-Za-z0-9._:%-]+){0,5}$/;
   const failed=new Set(['FAILED','FAILED_NO_SEND']);

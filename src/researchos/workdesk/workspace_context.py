@@ -34,6 +34,15 @@ def originals(db, room):
             for answer in attempt_original(db,work['task_id'],instruction['attempt_id']):
                 yield {**origin,'side':'work'},answer,href+'/activity/'+quote(instruction['attempt_id'],safe='')
     visible=WorkRecords.visible('item',"json_extract(c.data,'$.item_id')")
+    rows=db.execute(f"""SELECT c.data, json_extract(v.snapshot,'$.goal') AS goal
+        FROM collaboration c JOIN work_item_versions v ON v.item_id=json_extract(c.data,'$.item_id') AND v.revision=1
+        WHERE c.kind='workspace_collaboration' AND json_extract(c.data,'$.project_id')=? AND {visible}""", (room['project_id'],))
+    for stored, goal in rows:
+        if isinstance(goal, str) and goal.strip():
+            work = json.loads(stored)
+            href = '#work-items/item/' + quote(work['item_id'], safe='') + '/record'
+            yield {**work['origin'],'side':'work'}, {'id':work['item_id'],'revision':1,'role':'user',
+                 'text':goal,'at':work['created']}, href
     rows=db.execute(f"""SELECT c.data, u.data FROM collaboration c JOIN collaboration u
         ON u.kind='work_unit_run' AND json_extract(u.data,'$.item_id')=json_extract(c.data,'$.item_id')
         WHERE c.kind='workspace_collaboration' AND json_extract(c.data,'$.project_id')=? AND {visible}
@@ -42,7 +51,7 @@ def originals(db, room):
         work, unit = json.loads(stored),json.loads(run)
         if unit.get('task_id') and unit.get('attempt_id'):
             for answer in attempt_original(db,unit['task_id'],unit['attempt_id']):
-                yield {**work['origin'],'side':'work'},answer,'#work-items/item/'+quote(work['item_id'],safe='')
+                yield {**work['origin'],'side':'work'},answer,'#work-items/item/'+quote(work['item_id'],safe='')+'/record'
 
 
 def attempt_original(db,task_id,attempt_id):

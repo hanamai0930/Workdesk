@@ -52,6 +52,7 @@ const ResourceSpace = lazy(async () => ({ default: (await import('./modules/reso
 const MaintenanceCenter = lazy(async () => ({default: (await import("./modules/maintenance-center")).MaintenanceCenter}));
 const DiscussionRoom = lazy(async () => ({ default: (await import('./modules/discussion-room')).DiscussionRoom }));
 const WorkspaceChat = lazy(async () => ({default:(await import('./modules/workspace-chat')).WorkspaceChatPage}));
+const WorkspaceTeamRecord = lazy(async () => ({default:(await import('./modules/workspace-full-record')).WorkspaceTeamRecord}));
 const DocumentTools = lazy(() => import('./core/document-tools'));
 const ToolSchedules = lazy(() => import('./core/tool-schedules'));
 const ProjectArchive = lazy(() => import('./core/project-archive'));
@@ -137,6 +138,11 @@ window.WorkdeskReact = {
   workspaceChat(host:HTMLElement, props:ComponentProps<typeof WorkspaceChat>) {
     renderInto(host,<Suspense fallback={<div className="workspace-frame"><p role="status">正在打开协作工作台…</p></div>}>
       <WorkspaceChat {...props}/>
+    </Suspense>);
+  },
+  workspaceTeamRecord(host:HTMLElement, props:ComponentProps<typeof WorkspaceTeamRecord>) {
+    renderInto(host,<Suspense fallback={<p role="status">正在打开完整记录…</p>}>
+      <WorkspaceTeamRecord key={props.item.id} {...props}/>
     </Suspense>);
   },
   connectionSetup(host:HTMLElement, props:any) { renderInto(host,<ConnectionSetup key={props.routeKey} {...props}/>); },

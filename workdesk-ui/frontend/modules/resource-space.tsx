@@ -19,6 +19,7 @@ type Item = {
   id: string; title: string; kind: Kind; category: Category; revision: number; note?: string; tags?: string[];
   collection_id?: string | null; updated: number; trashed: boolean; trashed_at?: number | null;
   body?: string; url?: string; filename?: string; bytes?: number; preview?: 'image' | 'pdf' | 'text' | null;
+  source_workspace?: { project_id: string; project_name: string; file: string };
 };
 type Catalog = { items: Item[]; collections: Collection[] };
 type StoredFile = { name: string; mime: string; data: string; sha256: string; preview?: Item['preview'] };
@@ -30,7 +31,7 @@ type Support = {
 };
 
 const support = () => (window as Window & { WorkdeskSupport?: Support }).WorkdeskSupport!;
-type ResourcePreferences = { resourceView?: 'cards' | 'list'; resourceCollection?: boolean };
+type ResourcePreferences = { resourceView?: 'cards' | 'list'; resourceCollection?: boolean; resourceSource?: boolean };
 const resourcePreferences = () => (window as Window & { WorkdeskSettingsPreferences?: {get(): ResourcePreferences} }).WorkdeskSettingsPreferences?.get() ?? {};
 const MAX_FILE = 8 * 1024 * 1024;
 const MAX_TEXT_PREVIEW = 256 * 1024;
@@ -329,6 +330,7 @@ function ResourceCatalog({ routeKey, onNewPresentation }: { routeKey?: string; o
   const [category, setCategory] = useState<Category | ''>((Object.hasOwn(categories, categoryParam) ? categoryParam : '') as Category | '');
   const [layout, setLayout] = useState<'cards' | 'list'>(()=>resourcePreferences().resourceView ?? 'cards');
   const [showCollection, setShowCollection] = useState(()=>resourcePreferences().resourceCollection ?? true);
+  const [showSource, setShowSource] = useState(()=>resourcePreferences().resourceSource ?? true);
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [revision, setRevision] = useState(0);
   const [busy, setBusy] = useState(true);
@@ -346,9 +348,10 @@ function ResourceCatalog({ routeKey, onNewPresentation }: { routeKey?: string; o
 
   useEffect(()=>{
     function applyPreferences() {
-      const {resourceView,resourceCollection}=resourcePreferences();
+      const {resourceView,resourceCollection,resourceSource}=resourcePreferences();
       setLayout(resourceView ?? 'cards');
       setShowCollection(resourceCollection ?? true);
+      setShowSource(resourceSource ?? true);
     }
     window.addEventListener('workdesk:preferences',applyPreferences);
     return ()=>window.removeEventListener('workdesk:preferences',applyPreferences);
@@ -510,6 +513,7 @@ function ResourceCatalog({ routeKey, onNewPresentation }: { routeKey?: string; o
       {busy && <p className="wd-resource-muted" role="status">{loadedFor === listingKey ? '正在更新资料…' : '正在读取资料…'}</p>}
       {!busy && !error && showingItem && item && <div className="wd-resource-detail">
         <div className="wd-resource-item-info"><span>{categories[item.category]?.label || '文件'}</span><time dateTime={new Date(item.updated * 1000).toISOString()}>更新于 {dateLabel(item.updated)}</time>{item.trashed && <span>回收站</span>}</div>
+        {item.source_workspace && <p className="wd-resource-item-note">来源工作区 · {item.source_workspace.project_name} / {item.source_workspace.file}</p>}
         {item.note && <p className="wd-resource-item-note">{item.note}</p>}
         {item.tags?.length ? <div className="wd-resource-tags">{item.tags.map(tag => <span key={tag}>{tag}</span>)}</div> : null}
         {item.kind === 'page' && <section className="wd-resource-detail-card"><Markdown text={item.body || ''}/></section>}
@@ -524,7 +528,7 @@ function ResourceCatalog({ routeKey, onNewPresentation }: { routeKey?: string; o
 
       {loadedFor === listingKey && !showingItem && !showingCollections && (rows.length ? <div className={'wd-resource-grid wd-resource-' + layout}>
         {rows.map(row => <article className="wd-resource-card" key={row.id}>
-          <a href={itemHref(row.id)}><Visual category={row.category}/><span className="wd-resource-card-text"><strong>{row.title}</strong><small>{categories[row.category]?.label || '文件'} · {dateLabel(row.trashed_at || row.updated)}{showCollection&&row.collection_id&&collectionTitles.has(row.collection_id) ? ' · '+collectionTitles.get(row.collection_id) : ''}</small></span></a>
+          <a href={itemHref(row.id)}><Visual category={row.category}/><span className="wd-resource-card-text"><strong>{row.title}</strong><small>{categories[row.category]?.label || '文件'} · {dateLabel(row.trashed_at || row.updated)}{showCollection&&row.collection_id&&collectionTitles.has(row.collection_id) ? ' · '+collectionTitles.get(row.collection_id) : ''}{showSource&&row.source_workspace ? ' · 来源工作区 '+ row.source_workspace.project_name : ''}</small></span></a>
           <details className="wd-resource-card-menu"><summary aria-label={'更多操作：' + row.title}><Ellipsis aria-hidden="true" size={18}/></summary><div><button type="button" disabled={actionBusy} onClick={() => void changeTrash(row)}>{row.trashed ? <RotateCcw size={15}/> : <Trash2 size={15}/>} {row.trashed ? '恢复资料' : '移入回收站'}</button></div></details>
         </article>)}
       </div> : !busy && !error && <Empty icon={inTrash ? <Trash2 size={26}/> : <FolderOpen size={26}/>} title={query.trim() || category ? '没有匹配的资料' : inTrash ? '回收站为空' : '无收录资料'}>

@@ -281,7 +281,7 @@ class Service(TaskDraftCommands, TaskExecutionCommands):
         handlers.update(self.file_inspector.handlers());handlers.update(self.results.handlers());handlers.update(self.monitor.handlers())
         from .workspace_work import COMMANDS as workspace_work_commands
         handlers.update(self.workspace_work.handlers())
-        handlers.update(self.resource_space.handlers(command_id))
+        handlers.update(self.resource_space.handlers(command_id, self))
         handlers.update(self.ui_features.handlers())
         handlers.update(self.management.handlers())
         handlers.update(self.work_items.handlers())

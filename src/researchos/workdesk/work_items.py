@@ -612,6 +612,15 @@ class WorkItems:
             item = self.item(db, identity)
             self.s.work_records.guard(db,'item',identity)
             item['cooperation_conversation'] = self.s.cooperation_conversation.exists(db,identity)
+            from .workspace_collaboration import for_item
+            collaboration = for_item(db, identity)
+            if collaboration:
+                item['workspace_collaboration'] = collaboration
+                item['workspace_record_revisions'] = [
+                    {key: version[key] for key in ('revision', 'updated', 'goal', 'constraints_text', 'acceptance', 'state')}
+                    for row in db.execute('SELECT snapshot FROM work_item_versions WHERE item_id=? ORDER BY revision', (identity,))
+                    if (version := json.loads(row['snapshot']))
+                ]
             plan = self.s.teamwork.current(db, identity)
             if not plan:
                 return {'work_items': []}
@@ -633,6 +642,8 @@ class WorkItems:
                               'answer': answer if isinstance(answer, str) else '',
                               'result_available': bool(exact and attempt['state'] == 'COMPLETED'
                                                        and isinstance(answer, str) and answer.strip())}
+                    if collaboration and exact:
+                        result.update(partner_run_id=observed.get('partner_run_id'), ended_at=observed.get('ended_at'))
                     artifact = self.s.work_artifacts.current(db, run['id'])
                     if artifact and result['exact_identity']:
                         snapshot = artifact['snapshot']
@@ -640,6 +651,8 @@ class WorkItems:
                             result['file_artifacts'] = {'state': 'SAVED', 'manifest': snapshot['manifest'],
                                                         'checks': snapshot['observations']}
                             result['check_status'] = snapshot['check_status']
+                            if collaboration:
+                                result['file_artifacts']['created'] = artifact.get('created')
                 except (ValueError, OSError):
                     result = {'state': 'UNKNOWN', 'exact_identity': False}
                 frozen = run['input']

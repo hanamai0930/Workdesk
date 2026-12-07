@@ -1340,6 +1340,16 @@
   .workspace-frame .composer { max-height:55%; overflow:auto; }
   .workspace-frame .composer textarea { border-radius:0; }
   .workspace-frame .composebar .send { width:31px; height:29px; margin-left:auto; }
+  .workspace-frame .wd-work-detail-tabs { display:flex;flex-wrap:wrap;gap:4px;padding:4px;margin-bottom:10px;
+    border:1px solid var(--border,var(--wk-line));border-radius:8px; }
+  .workspace-frame .workspace-composer-tools summary { list-style:none;cursor:pointer; }
+  .workspace-frame .workspace-composer-tools summary::-webkit-details-marker { display:none; }
+  .workspace-frame .wk-window-picker { width:min(30rem,90vw);max-height:80vh;margin:auto;padding:16px;overflow:auto;
+    border:1px solid var(--line);border-radius:12px;background:var(--surface,Canvas);color:var(--ink); }
+  .workspace-frame .wk-window-picker::backdrop { background:rgb(0 0 0 / 28%); }
+  .workspace-frame .wk-window-picker ul { max-height:45vh;overflow:auto;list-style:none;padding:0; }
+  .workspace-frame .wk-window-picker li button { width:100%;display:grid;gap:2px;padding:6px;text-align:left;overflow-wrap:anywhere; }
+  .workspace-frame .wk-window-picker footer { display:flex;flex-wrap:wrap;justify-content:flex-end;gap:8px; }
   .workspace-frame .trace { border:0; margin:0; }
   .workspace-frame .msg .meta strong { font-size:13px; }
   .workspace-frame .msg :is(p,.wd-chat-message-text) mark {

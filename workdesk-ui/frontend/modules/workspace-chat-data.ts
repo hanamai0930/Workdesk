@@ -14,15 +14,16 @@ export type Quote = {message_id:string; revision:number; text_sha256:string; sta
 export type CapturedQuote = Quote & {text:string; author?:string; role?:string; member?:Member; href?:string; location?:Original['location']};
 export type Original = {location:{chat_id:string;channel:string;side:Side};message_id:string;revision:number;text_sha256:string;href:string;at:number;author?:string;role:string;text?:string;layer?:number};
 export type Message = {id:string; revision:number; text_sha256:string; role:string; text:string; at:number; href?:string; command_id?:string; member?:Member; mentions?:Member[]; quotes?:CapturedQuote[]; object_references?:import('./workspace-file-sidebar').FrozenWorkspaceObject[]; source?:{run_id?:string;context_sources?:Original[];discussion_round?:number}; output_images?:import('../components/output-images').OutputImage[]};
-export type Room = {id:string; revision:number; messages:Message[]; problem?:string; pending?:{member:Member; run_id?:string; source?:{run_id?:string}}; chapters?:{id:string;title:string;at:number;previous_message_id:string;number:number;handoff?:Original[];handoff_note?:string}[];
+export type Room = {id:string; revision:number; messages:Message[]; can_continue?:boolean; problem?:string; pending?:{member:Member; run_id?:string; source?:{run_id?:string}}; chapters?:{id:string;title:string;at:number;previous_message_id:string;number:number;handoff?:Original[];handoff_note?:string}[];
   replies?:{id:string;member:Member;message_id:string;status:string;at:number;started_at?:number;state?:string;problem?:string;can_steer?:boolean;round?:number;mode?:string;source?:{run_id?:string;attempt_id:string}}[]};
 export type ChatRead = {projects:Project[]; chats:WorkspaceChat[]; connections:Catalog; records_bytes?:number|null; chat?:WorkspaceChat; room?:Room};
 type Origin = {chat_id:string; channel:string; side:Side};
 type FileFingerprint = {sha256:string; bytes:number};
 type Delivery = {at:number; result_id:string; snapshot_hash:string; attempt_id:string; sha256?:string; manifest?:Record<string,FileFingerprint>};
-export type Work = {id:string; task_id:string; origin:Origin; title:string; file:string; files?:string[]; partner_id:string; state:string; created:number; delivery?:Delivery|null};
+export type Work = {id:string; task_id:string; origin:Origin; title:string; requirement?:string; file:string; files?:string[]; partner_id:string; state:string; created:number; last_instruction_at?:number; delivery?:Delivery|null};
 export type WorkReceipt = {id:string; work_id:string; channel:string; at:number; text:string; href?:string};
-export type WorkRead = {tasks:Work[]; receipts:WorkReceipt[]};
+export type TeamWork = {id:string; origin:Origin; title:string; requirement:string; participants:string[]; state:string; created:number; href:string; strategy:string};
+export type WorkRead = {tasks:Work[]; receipts:WorkReceipt[]; collaborations?:TeamWork[]};
 export type WorkDetail = Work & {instructions:{id:string; origin:Origin; text:string; references:CapturedQuote[]; object_references?:import('./workspace-file-sidebar').FrozenWorkspaceObject[]; context_sources?:Original[]; at:number; attempt_id:string; baseline:FileFingerprint|null; baselines?:Record<string,FileFingerprint|null>; deliver:boolean; configuration?:{model:string;effort:string;work_access?:string;work_access_label?:string;source_label?:string}}[]; rounds:{attempt_id:string; run_id?:string; can_steer?:boolean; state:string; answer?:string; delivery?:Delivery|null; version?:Delivery|null; problem?:string}[]; source_messages?:Message[]};
 export type Version = import('./workspace-file-sidebar').WorkspaceFilePreview & {bytes:number};
 export type VersionRead = {file:string; files:string[]; before:Version|null; after:Version|null; diff?:string};
@@ -48,7 +49,8 @@ export function workState(state:string) {
     failed_no_send:'派发失败', interrupted:'执行中断', stopped_runtime:'工作端已停止', cancelled:'已取消',
     send_unknown:'派发回执待核对', stop_unknown:'停止结果待核对', orphaned_unknown:'执行状态待核对',
     delivery_pending:'待交付文件', round_complete:'本轮已完成', no_file_change:'目标文件尚无改动',
-    delivered:'已交付',
+    delivered:'已交付', scheduled:'已预约', paused:'已暂停', blocked:'待处理', results_available:'成果已齐备',
+    action_required:'待确认', accepted:'已验收', open:'待启动', abandoned:'已结束',
   };
   return labels[state.toLowerCase()]||state;
 }

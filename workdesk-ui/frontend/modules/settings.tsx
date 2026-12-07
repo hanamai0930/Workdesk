@@ -46,6 +46,7 @@ type Snapshot = {
   workDirectory?: string;
   resourceView?: 'cards' | 'list';
   resourceCollection?: boolean;
+  resourceSource?: boolean;
   recordsPageSize?: number;
 };
 type Notice = { kind: NoticeKind; title: string; href: string; at?: number };
@@ -503,7 +504,7 @@ export function SettingsPage(props: SettingsProps) {
     const labels: Partial<Record<keyof Snapshot,string>> = {
       launch:'启动偏好', close:'关闭窗口偏好', opener:'文件打开方式', userNickname:'用户昵称', assistantNickname:'AI 称呼',
       notifications:'通知偏好', connectionNoticeSeconds:'连接提示时长', workAccess:'Work 权限偏好', chatDefaults:'Chat 默认设置', workDirectory:'工作目录',
-      resourceView:'资料空间视图', resourceCollection:'归属知识库显示', recordsPageSize:'记录分页偏好',
+      resourceView:'资料空间视图', resourceCollection:'归属知识库显示', resourceSource:'来源工作区显示', recordsPageSize:'记录分页偏好',
     };
     const label = labels[key] || '设置';
     setMessageKind('saving');
@@ -622,9 +623,14 @@ export function SettingsPage(props: SettingsProps) {
               unavailableLabel="原官网当前不可用，请重新选择"
               onChange={provider=>void save('chatDefaults',{...chat,provider})} disabled={blocked || !preferences.chatWebProviders?.length}/>}
           </> : <Row label="启动默认渠道"><span>DeepSeek API</span></Row>}
-          <Row label="API Chat Key"><LinkButton href={'#connect/chat-api/'+encodeURIComponent(apiProvider)}>管理 API Key</LinkButton></Row>
-          <Row label="官网登录"><LinkButton href="#connect/web">管理官网 Chat</LinkButton></Row>
-          <Row label="打开聊天"><LinkButton href="#chat">打开 Chat</LinkButton></Row>
+          {document.documentElement.dataset.workdeskChannel==='development'?<>
+            <Row label="连接与账号"><LinkButton href="#settings/partners">管理伙伴连接</LinkButton></Row>
+            <Row label="打开聊天"><LinkButton href="#workspace">打开 Chat</LinkButton></Row>
+          </>:<>
+            <Row label="API Chat Key"><LinkButton href={'#connect/chat-api/'+encodeURIComponent(apiProvider)}>管理 API Key</LinkButton></Row>
+            <Row label="官网登录"><LinkButton href="#connect/web">管理官网 Chat</LinkButton></Row>
+            <Row label="打开聊天"><LinkButton href="#chat">打开 Chat</LinkButton></Row>
+          </>}
         </Group>
         <Group title="聊天记录"><Row label="历史与归档"><LinkButton href="#records">查看记录</LinkButton></Row></Group>
       </>;
@@ -654,7 +660,7 @@ export function SettingsPage(props: SettingsProps) {
           </> : <p className="wd-settings-note" role="status">无法读取工作端权限，请刷新设置。</p>}
         </Group>
         <Group title="本次工作的访问范围">
-          <Row label="文件、命令与网络"><LinkButton href="#work">在 Work 中查看</LinkButton></Row>
+          <Row label="文件、命令与网络"><LinkButton href={document.documentElement.dataset.workdeskChannel==='development'?'#workspace//group/work':'#work'}>在 Work 中查看</LinkButton></Row>
           <p className="wd-settings-note">默认设置用于新任务，实际权限由所选工作端决定。</p>
         </Group>
       </> : <p role="status">暂无可用的权限偏好。</p>;
@@ -705,6 +711,7 @@ export function SettingsPage(props: SettingsProps) {
     case 'resources': content = <Group title="资料浏览">
       <SelectRow label="默认视图" value={preferences?.resourceView || 'cards'} onChange={value=>void save('resourceView',value as Snapshot['resourceView'])} values={{cards:'卡片',list:'列表'}} disabled={blocked}/>
       <Row label="显示归属知识库"><input className="wd-settings-switch" type="checkbox" role="switch" aria-label="显示归属知识库" checked={preferences?.resourceCollection !== false} onChange={event=>void save('resourceCollection',event.currentTarget.checked)} disabled={blocked}/></Row>
+      <Row label="显示来源工作区"><input className="wd-settings-switch" type="checkbox" role="switch" aria-label="显示来源工作区" checked={preferences?.resourceSource !== false} onChange={event=>void save('resourceSource',event.currentTarget.checked)} disabled={blocked}/></Row>
       <Row label="所有资料"><LinkButton href="#resources">打开资料空间</LinkButton></Row>
     </Group>; break;
     case 'storage': content = <StorageSettings focus={focus}/>; break;

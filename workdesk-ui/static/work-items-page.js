@@ -12,7 +12,7 @@
       ?p.pop().slice(5):null;
     let id=p[2];
     try{if(id)id=decodeURIComponent(id);}catch{ /* leave invalid route for the normal missing-record response */ }
-    const tab=['controls','notes','delivery','usage'].includes(p[3])?p[3]:'trace';
+    const tab=['controls','notes','delivery','usage','record'].includes(p[3])?p[3]:'trace';
     const conversationFile=p[1]==='conversation'&&p[3]==='file';
     let file=null;
     if((tab==='delivery'||conversationFile)&&p.length===6&&p[4]&&p[5]){
@@ -2133,6 +2133,7 @@
 
   function teamPanel(item,tab){
     if(tab==='usage')return taskUsagePanel(item.id);
+    if(tab==='record'&&item.workspace_collaboration)return '<section class="wi-note-card" data-team-record></section>';
     if(tab==='controls'){
       if(v.error&&(v.data.history_only||v.loadingControls!==null))
         return `<div class="wi-note-card">${S.button('重新读取操作与配置','data-team-load-retry')}</div>`;
@@ -2231,6 +2232,7 @@
   function teamworkOverview(item,tab){
     const collaboration=item.workspace_collaboration;
     const mode=collaboration?.strategy||item.teamwork.plan.mode;
+    const tabs=collaboration?[...workTabs,['record','完整记录']]:workTabs;
     return `<section class="wi-team-view" aria-label="合作任务记录">${cooperationPath(item)}
       <header class="wi-team-heading"><div><h1>${h(item.title)}</h1><div><span>${h(teamworkModes[mode]||'合作任务')}</span>${item.teamwork.plan.pdca?`<span>${h(pdcaRounds(item.teamwork.plan.pdca.rounds))}</span>`:''}<span class="wi-state" data-team-live-state>${h(historyState(item))}</span></div></div>
       <div><span data-team-status-action>${actionStatus(item)}</span>
@@ -2241,7 +2243,7 @@
         ${collaboration.bindings.map(binding=>`<p><strong>${h(binding.role)}</strong> · ${h(binding.duty)}</p>`).join('')}
         ${collaboration.quotes.map(quote=>`<p>${h(quote.text)}</p>`).join('')}
       </details>`:''}
-      <nav class="wi-team-tabs" aria-label="合作任务视图">${workTabs.map(([id,title])=>`<a href="${teamworkHref(item,id)}" data-team-tab="${id}" aria-current="${tab===id?'page':'false'}">${title}</a>`).join('')}</nav>
+      <nav class="wi-team-tabs" aria-label="合作任务视图">${tabs.map(([id,title])=>`<a href="${teamworkHref(item,id)}" data-team-tab="${id}" aria-current="${tab===id?'page':'false'}">${title}</a>`).join('')}</nav>
       <div class="wi-team-pane" data-team-history-panel data-team-view="${tab}">${teamPanel(item,tab)}</div>
       <dialog class="wi-trace-dialog" data-team-trace-dialog aria-labelledby="wi-trace-title"></dialog>
       <dialog class="wi-thought-dialog" data-team-thought-dialog aria-labelledby="wi-thought-title"></dialog></section>`;
@@ -2447,7 +2449,16 @@
       </dialog>
     </section>`;
   }
+  function releaseTeamRecord(){
+    const host=$('#main [data-team-record]');
+    if(host)window.WorkdeskReact.release(host);
+  }
+  function mountTeamRecord(item){
+    const host=$('#main [data-team-record]');
+    if(host)window.WorkdeskReact.workspaceTeamRecord(host,{item,onRefresh:refreshTeamHistory});
+  }
   function draw(){const c=current();if(!c.active||!v.data)return;
+    releaseTeamRecord();
     const item=c.id?v.data.work_items[0]:null,project=item?.project_id||c.project;
     if(item?.teamwork?.plan&&item.id===c.id){
       if(teamHistoryFilter.item!==item.id)Object.assign(teamHistoryFilter,{item:item.id,plan:'',step:'',kind:'',limit:12,earlier:new Map()});
@@ -2457,6 +2468,7 @@
         ${teamworkOverview(item,c.tab)}</section>`;
       busy(v.busy);
       if(c.tab==='usage')void loadTaskUsage(item.id);
+      if(c.tab==='record')mountTeamRecord(item);
       if(stage&&c.thoughts)openThoughts(item,$('#main [data-team-thoughts]'),stage.id);
       return;
     }
@@ -2503,11 +2515,13 @@
       window.WorkdeskSettingsPreferences?.remember(href.slice(1));
     }
     panel.dataset.teamView=tab;
+    releaseTeamRecord();
     panel.innerHTML=teamPanel(item,tab);
     $('#main [data-team-status-action]').innerHTML=actionStatus(item,tab);
     for(const link of $('#main').querySelectorAll('.wi-team-tabs [data-team-tab]'))
       link.setAttribute('aria-current',link.dataset.teamTab===tab?'page':'false');
     if(tab==='usage')void loadTaskUsage(item.id,switching);
+    if(tab==='record')mountTeamRecord(item);
   }
   async function acceptDelivery(item){
     const seq=v.seq;
@@ -2701,6 +2715,7 @@
       const statusAction=$('#main [data-team-status-action]');
       statusAction.innerHTML=actionStatus(item,tab);
       if(tab==='trace')historyPane(item,tab);
+      if(tab==='record')mountTeamRecord(item);
       if(trigger)$('#main [data-team-refresh]')?.focus({preventScroll:true});
     }catch{
       if(trigger&&current().id===id&&seq===v.seq)toast('暂时无法刷新执行记录');
@@ -2882,6 +2897,7 @@
   }
   async function load(full=false){const seq=++v.seq,c=current();try{
     unmountCompact();
+    releaseTeamRecord();
     compactProject=null;
     const previous=v.data?.work_items[0];
     clearTimeout(teamRefreshTimer);
@@ -3587,6 +3603,7 @@
   });});
   WorkdeskModules.onLeave('workitems',()=>{
     unmountCompact();
+    releaseTeamRecord();
     $('#main')?.querySelectorAll('.wi-team-view dialog[open],[data-project-create-dialog][open]').forEach(dialog=>dialog.close());
     clearTimeout(teamRefreshTimer);++v.seq;v.data=null;v.loadingControls=null;v.teamDraft=null;v.handoffDraft=null;
     $('#main')?.querySelectorAll('[data-cooperation-file-preview],[data-cooperation-summary-host]')

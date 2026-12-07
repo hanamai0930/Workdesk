@@ -100,7 +100,9 @@
         <div class="records-facts"><span>工作区</span><span>伙伴</span><span>状态</span><span>更新时间</span></div><span>操作</span></div>
         `}${v.rows.map(recordCard).join('')}`:`<div class="sp-empty">${v.mode==='documents'?'暂无文档作业。':v.q||v.mode!=='all'||v.archive!=='all'?
           `没有匹配记录。${S.button('清除筛选','data-rec="clear"')}`:
-          '暂无保存的对话。<a href="#chat">新建 Chat</a> · <a href="#work">开始工作</a>'}</div>`}</div>
+           document.documentElement.dataset.workdeskChannel==='development'?
+             '暂无保存的对话。<a href="#workspace">打开 Chat</a> · <a href="#workspace//group/work">开始工作</a>':
+             '暂无保存的对话。<a href="#chat">新建 Chat</a> · <a href="#work">开始工作</a>'}</div>`}</div>
         <nav class="records-pages" aria-label="记录分页"><span class="sp-note" aria-live="polite">${v.mode==='documents'?'第 '+v.pages.length+' 页':`共 ${h(v.data.total)} 条 · 第 ${v.pages.length} / ${Math.max(1,Math.ceil(v.data.total/v.size))} 页`}</span>
         ${S.button('上一页','data-rec="previous"'+(v.pages.length===1?' disabled':''))}
         ${S.button('下一页','data-rec="next"'+(!v.data.has_more?' disabled':''))}</nav>`:

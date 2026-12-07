@@ -146,8 +146,7 @@ export function WorkspaceFullRecord({work,view,onVersion}:{
   work:WorkDetail;view:View;
   onVersion:(attempt:string,tab:VersionTab)=>void;
 }) {
-  const [query,setQuery]=useState(''),[kind,setKind]=useState(''),[filterRound,setFilterRound]=useState(''),[filterActor,setFilterActor]=useState('');
-  const [page,setPage]=useState(1),[refresh,setRefresh]=useState(0);
+  const [refresh,setRefresh]=useState(0);
   const [logs,setLogs]=useState<Entry[]>([]),[loading,setLoading]=useState(true),[unavailable,setUnavailable]=useState(0);
   const runIds=work.rounds.map(round=>round.run_id||'').join('|');
   const attemptIds=work.rounds.map(round=>round.attempt_id).join('|');
@@ -199,17 +198,27 @@ export function WorkspaceFullRecord({work,view,onVersion}:{
     return [...timeline,...logs].sort((a,b)=>(a.at??Infinity)-(b.at??Infinity));
   },[work,logs,view]);
 
+  return <RecordTimeline entries={entries} rounds={work.rounds.length} loading={loading} unavailable={unavailable}
+    onRefresh={()=>setRefresh(n=>n+1)} onVersion={onVersion}/>;
+}
+
+function RecordTimeline({entries,rounds,loading,unavailable,onRefresh,onVersion}:{
+  entries:Entry[];rounds:number;loading:boolean;unavailable:number;onRefresh:()=>void;
+  onVersion?:(attempt:string,tab:VersionTab)=>void;
+}) {
+  const [query,setQuery]=useState(''),[kind,setKind]=useState(''),[filterRound,setFilterRound]=useState(''),[filterActor,setFilterActor]=useState('');
+  const [page,setPage]=useState(1);
   const search=query.trim().toLocaleLowerCase();
   const result=entries.filter(entry=>(!kind||entry.type===kind)&&(!filterRound||String(entry.round)===filterRound)&&
     (!filterActor||entry.actor===filterActor)&&(!search||[entry.title,entry.actor,entry.body].join(' ').toLocaleLowerCase().includes(search)));
   const limit=12, pages=Math.max(1,Math.ceil(result.length/limit)), current=Math.min(page,pages);
   return <section className="detailbox wd-work-full-record" aria-label="完整记录">
-    <div className="row"><h4>完整记录</h4><Button type="button" size="xs" variant="outline" disabled={loading} onClick={()=>setRefresh(n=>n+1)}>刷新记录</Button></div>
+    <div className="row"><h4>完整记录</h4><Button type="button" size="xs" variant="outline" disabled={loading} onClick={onRefresh}>刷新记录</Button></div>
     <div className="wd-full-record-filters">
       <label>搜索正文或文件名<input type="search" value={query} onChange={e=>{setQuery(e.currentTarget.value);setPage(1);}}/></label>
       <label>事件类型<select value={kind} onChange={e=>{setKind(e.currentTarget.value);setPage(1);}}><option value="">全部事件</option>{[...new Set(entries.map(e=>e.type))].map(value=><option key={value}>{value}</option>)}</select></label>
       <label>参与者<select value={filterActor} onChange={e=>{setFilterActor(e.currentTarget.value);setPage(1);}}><option value="">全部参与者</option>{[...new Set(entries.map(e=>e.actor))].map(value=><option key={value}>{value}</option>)}</select></label>
-      <label>执行轮次<select value={filterRound} onChange={e=>{setFilterRound(e.currentTarget.value);setPage(1);}}><option value="">全部轮次</option>{work.rounds.map((round,i)=><option key={round.attempt_id} value={i+1}>第 {i+1} 轮</option>)}</select></label>
+      <label>执行轮次<select value={filterRound} onChange={e=>{setFilterRound(e.currentTarget.value);setPage(1);}}><option value="">全部轮次</option>{Array.from({length:rounds},(_,i)=><option key={i} value={i+1}>第 {i+1} 轮</option>)}</select></label>
     </div>
     {loading&&<p role="status">正在读取执行记录…</p>}
     {unavailable>0&&<p role="alert">{unavailable} 个记录来源暂时无法读取。</p>}
@@ -222,7 +231,7 @@ export function WorkspaceFullRecord({work,view,onVersion}:{
       {entry.body&&<pre>{entry.body}</pre>}
       {(entry.links||entry.version)&&<div className="tabline">
         {entry.links?.map((link,i)=><a className="chip" key={link.href+i} href={link.href}>{link.label}</a>)}
-        {entry.version&&<button className="chip" type="button" onClick={()=>onVersion(entry.version!.attempt,entry.version!.tab)}>查看文件版本</button>}
+        {entry.version&&onVersion&&<button className="chip" type="button" onClick={()=>onVersion(entry.version!.attempt,entry.version!.tab)}>查看文件版本</button>}
       </div>}
       {!entry.body&&!entry.links&&!entry.version&&<p>此事件已记录状态和时间。</p>}
     </details>)}</div>
@@ -232,4 +241,107 @@ export function WorkspaceFullRecord({work,view,onVersion}:{
       <Button type="button" size="xs" variant="outline" disabled={current>=pages} onClick={()=>setPage(current+1)}>下一页</Button>
     </div>}
   </section>;
+}
+
+type TeamFile = {sha256:string};
+type TeamRound = {
+  id:string; task_id:string; attempt_id:string; created:number; retry_of?:string;
+  input:{unit:{title:string;goal:string;member:{provider:string}};dependencies:{run_id:string;task_id:string;unit_key:string}[]};
+  result:{state:string;exact_identity:boolean;answer?:string;partner_run_id?:string;ended_at?:number;
+    file_artifacts?:{manifest:Record<string,TeamFile>;created?:number}};
+};
+export type TeamRecord = {
+  id:string; workspace_collaboration:{created:number;origin:{chat_id:string;channel:string;side:'chat'|'work'};
+    bindings:{provider:string;role:string;duty:string}[]; quotes:{text:string;href?:string}[]};
+  workspace_record_revisions:{revision:number;updated:number;goal:string;constraints_text:string;acceptance:string;state:string}[];
+  cooperation:{runs:TeamRound[];flow:{delivery?:{recorded_at:number;units:{run_id:string;title:string;final:boolean;
+    manifest:Record<string,TeamFile>}[]}|null}};
+};
+
+function teamEntries(item:TeamRecord) {
+  const contract=item.workspace_collaboration, runs=item.cooperation.runs;
+  const taskHref='#work-items/item/'+encodeURIComponent(item.id);
+  const traceLink=(task:string)=>({label:'查看原执行',href:taskHref+'/trace/'+encodeURIComponent(task)});
+  const entries:Entry[]=[];
+  const add=(entry:Entry)=>entries.push(entry);
+  const origin={label:'返回发起聊天',href:workspaceHref(contract.origin.chat_id,contract.origin.channel,contract.origin.side)};
+  for(const [i,revision] of item.workspace_record_revisions.entries()){
+    const prior=item.workspace_record_revisions[i-1];
+    if(!prior||revision.goal!==prior.goal||revision.constraints_text!==prior.constraints_text||revision.acceptance!==prior.acceptance){
+      add({id:'requirement/'+revision.revision,at:revision.updated,actor:'你',type:'委托',title:i?'更新任务要求':'原始委托',
+        body:[revision.goal,revision.constraints_text,revision.acceptance].filter(Boolean).join('\n\n'),links:[origin]});
+    }
+    if(revision.state==='ACCEPTED'&&revision.state!==prior?.state)
+      add({id:'accept/'+revision.revision,at:revision.updated,actor:'你',type:'交付与验收',title:'已登记任务验收',
+        links:[{label:'查看交付与验收',href:taskHref+'/delivery'}]});
+  }
+  for(const [i,quote] of contract.quotes.entries())
+    add({id:'quote/'+i,at:contract.created,actor:'你',type:'委托',title:'引用来源消息',body:quote.text,
+      links:quote.href?.startsWith('#workspace/')?[{label:'打开引用原文',href:quote.href}]:undefined});
+  for(const [i,binding] of contract.bindings.entries())
+    add({id:'role/'+i,at:contract.created,actor:partnerName(binding.provider),type:'分工',title:binding.role,body:binding.duty});
+
+  const byId=new Map(runs.map(run=>[run.id,run]));
+  for(const [i,run] of runs.entries()){
+    const unit=run.input.unit, result=run.result;
+    const links=[traceLink(run.task_id)];
+    const prior=run.retry_of&&byId.get(run.retry_of);
+    const trace={round:i+1,actor:partnerName(unit.member.provider)};
+    add({id:run.id+'/dispatch',at:run.created,...trace,type:prior?'失败与重试':'分工',
+      title:prior?unit.title+' · 重试':unit.title,body:unit.goal,links:prior?[...links,{...traceLink(prior.task_id),label:'查看被重试的执行'}]:links});
+    const dependencies=run.input.dependencies.map(source=>({run:byId.get(source.run_id),source}));
+    if(dependencies.length) add({id:run.id+'/handoff',at:run.created,...trace,type:'分工',title:unit.title+' · 上游交接',
+      body:dependencies.map(({run:source,source:ref})=>source?.input.unit.title||ref.unit_key).join('\n'),
+      links:dependencies.map(({run:source,source:ref})=>({...traceLink(ref.task_id),label:source?.input.unit.title||ref.unit_key}))});
+    if(result.exact_identity&&result.answer)
+      add({id:run.id+'/answer',at:result.ended_at,...trace,type:'工作端事件',title:unit.title+' · 本轮回复',body:result.answer,links});
+    if(!result.exact_identity||/^(FAILED|INTERRUPTED|SEND_UNKNOWN|STOP_UNKNOWN|ORPHANED_UNKNOWN)/.test(result.state))
+      add({id:run.id+'/problem',at:result.ended_at,...trace,type:'失败与重试',title:unit.title+' · '+workState(result.state),links});
+    if(result.file_artifacts)
+      add({id:run.id+'/version',at:result.file_artifacts.created,...trace,type:'文件版本',
+        title:unit.title+' · 保存文件版本',body:Object.entries(result.file_artifacts.manifest).map(([file,value])=>file+' · SHA-256 '+value.sha256).join('\n'),links});
+  }
+  const delivery=item.cooperation.flow.delivery;
+  if(delivery)for(const unit of delivery.units.filter(unit=>unit.final)){
+    const run=byId.get(unit.run_id);
+    const links=Object.keys(unit.manifest||{}).map(file=>({label:'打开 '+file,
+      href:taskHref+'/delivery/'+encodeURIComponent(unit.run_id)+'/'+encodeURIComponent(file)}));
+    add({id:unit.run_id+'/delivery',at:delivery.recorded_at,actor:run?partnerName(run.input.unit.member.provider):'Workdesk',
+      type:'交付与验收',title:'已交付 · '+unit.title,body:run?.result.answer,
+      links:[...links,{label:'查看交付与验收',href:taskHref+'/delivery'}]});
+  }
+  return entries;
+}
+
+export function WorkspaceTeamRecord({item,onRefresh}:{item:TeamRecord;onRefresh:()=>void}) {
+  const [refresh,setRefresh]=useState(0),[sources,setSources]=useState<Entry[]>([]);
+  const [loading,setLoading]=useState(true),[unavailable,setUnavailable]=useState(0);
+  useEffect(()=>{
+    const ctl=new AbortController();
+    setLoading(true);
+    const requests=item.cooperation.runs.flatMap((run,i)=>{
+      if(!run.result.exact_identity)return [];
+      const round=i+1, actor=partnerName(run.input.unit.member.provider);
+      const link={label:'查看原执行',href:'#work-items/item/'+encodeURIComponent(item.id)+'/trace/'+encodeURIComponent(run.task_id)};
+      const addIdentity=(entry:Entry):Entry=>({...entry,id:run.id+'/'+entry.id,links:[link]});
+      const index=new Map([[run.attempt_id,round]]);
+      const task=loadTaskEvents(run.task_id,ctl.signal).then(events=>events.flatMap(event=>{
+        if(event.attempt_id&&event.attempt_id!==run.attempt_id)return [];
+        const entry=stage(event,index,actor);
+        return entry?[addIdentity({...entry,round})]:[];
+      }));
+      const native=run.result.partner_run_id;
+      return [task,...(native?[loadNativeEvents(native,ctl.signal).then(events=>events.flatMap(event=>observedNative(event,round,actor).map(addIdentity)))]:[])];
+    });
+    void Promise.allSettled(requests).then(results=>{
+      if(ctl.signal.aborted)return;
+      setSources(results.flatMap(result=>result.status==='fulfilled'?result.value:[]));
+      setUnavailable(results.filter(result=>result.status==='rejected').length);
+      setLoading(false);
+    });
+    return ()=>ctl.abort();
+  },[item,refresh]);
+  const entries=useMemo(()=>[...teamEntries(item),...sources].sort((a,b)=>(a.at??Infinity)-(b.at??Infinity)),[item,sources]);
+  return <RecordTimeline entries={entries} rounds={item.cooperation.runs.length} loading={loading} unavailable={unavailable}
+    onRefresh={()=>{setRefresh(n=>n+1);onRefresh();}}/>;
 }

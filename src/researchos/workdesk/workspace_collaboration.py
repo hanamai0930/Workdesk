@@ -25,6 +25,10 @@ EXPERT_SCHEDULING = 'CONTINUOUS_PARALLEL_EXPERTS'
 WAITING_ISSUES = frozenset({'CURRENT_TURN', 'LOCAL_WORKER', 'EXIT_UNPROVED', 'NONTERMINAL'})
 
 
+def record_href(item_id):
+    return '#work-items/item/' + item_id + '/record'
+
+
 class ExpertFrontierMoved(ValueError):
     """A sibling's evidence changed before the second reservation transaction."""
 
@@ -172,7 +176,7 @@ def start(service, db, payload):
     flow = service.work_flows.change(db, {**ready, 'authorization': service.work_units.auth_ref(auth),
         'frontier': service.work_units.frontier(db, record['id']), 'flow': None, 'action': 'start'})['flow']
     service.store.event(None, None, 'workspace_collaboration_confirmed', {**contract, 'command_id': service.command_identity}, db)
-    return {'item_id': record['id'], 'href': '#work-items/item/' + record['id'], 'state': flow['state']}
+    return {'item_id': record['id'], 'href': record_href(record['id']), 'state': flow['state']}
 
 
 def role_contract(db, item, plan, unit):
@@ -307,7 +311,7 @@ def record_delivery(service, db, flow):
     origin = collaboration['origin']
     row = {'id': identity, 'work_id': flow['item_id'], 'origin': origin,
            'channel': origin['channel'], 'at': (attempt.get('result') or {}).get('ended_at') or flow['updated'],
-           'href': '#work-items/item/' + flow['item_id'], 'attempt_id': attempt['id'],
+           'href': record_href(flow['item_id']), 'attempt_id': attempt['id'],
            'text': '已交付《' + Path(collaboration['output']).name + '》' if collaboration['output'] else '协作已交付：' + collaboration['title']}
     service.collaboration.put(db, RECEIPT, row)
 
@@ -315,8 +319,32 @@ def record_delivery(service, db, flow):
 def delivery_receipts(service, db, chat_id):
     rows = (json.loads(row[0]) for row in db.execute("SELECT data FROM collaboration WHERE kind=? AND json_extract(data,'$.origin.chat_id')=?",
                                                     (RECEIPT, chat_id)))
-    return [{key: row[key] for key in ('id','work_id','channel','at','href','text')} for row in rows
+    return [{**{key: row[key] for key in ('id','work_id','channel','at','text')},
+             'href': record_href(row['work_id'])} for row in rows
             if not service.work_records.display(db, 'item', row['work_id']).get('deleted')]
+
+
+def catalog_records(service, db, chat_id, channel=None):
+    rows = db.execute("""SELECT c.data, w.goal, w.state, json_extract(v.snapshot, '$.goal') AS original_goal
+        FROM collaboration c JOIN work_items w ON w.id=json_extract(c.data,'$.item_id')
+        LEFT JOIN work_item_versions v ON v.item_id=w.id AND v.revision=1
+        WHERE c.kind=? AND json_extract(c.data,'$.origin.chat_id')=?
+        AND (? IS NULL OR json_extract(c.data,'$.origin.channel')=?)
+        ORDER BY json_extract(c.data,'$.created'), c.id""", (KIND, chat_id, channel, channel))
+    result = []
+    for row in rows:
+        item = json.loads(row['data'])
+        identity = item['item_id']
+        if service.work_records.display(db, 'item', identity).get('deleted'):
+            continue
+        flow = service.work_flows.current(db, identity) or {}
+        state = row['state'] if row['state'] in ('ACCEPTED', 'CANCELLED') else flow.get('state') or row['state']
+        result.append({'id': identity, 'title': item['title'], 'strategy': item['strategy'],
+                       'origin': item['origin'], 'created': item['created'], 'state': state,
+                       'reason': flow.get('reason'), 'requirement': row['original_goal'] or row['goal'],
+                       'participants': [binding['provider'] for binding in item['bindings']],
+                       'href': record_href(identity)})
+    return result
 
 
 def view(service, chat_id=None, channel=None):
@@ -325,14 +353,5 @@ def view(service, chat_id=None, channel=None):
         if chat_id is None:
             return result
         room = service.workspace_chats.room(db, chat_id, channel or 'group')
-        for row in db.execute("""SELECT data FROM collaboration WHERE kind=?
-                AND json_extract(data,'$.origin.chat_id')=? AND json_extract(data,'$.origin.channel')=?
-                ORDER BY updated DESC LIMIT 20""", (KIND, chat_id, room['location']['channel'])):
-            item = json.loads(row['data'])
-            if service.work_records.display(db,'item',item['item_id']).get('deleted'):
-                continue
-            flow = service.work_flows.current(db, item['item_id'])
-            result['records'].append({'id':item['item_id'], 'title': item['title'], 'strategy': item['strategy'],
-                'created': item['created'], 'state': (flow or {}).get('state'), 'reason': (flow or {}).get('reason'),
-                'href': '#work-items/item/' + item['item_id']})
+        result['records'] = list(reversed(catalog_records(service, db, chat_id, room['location']['channel'])[-20:]))
         return result

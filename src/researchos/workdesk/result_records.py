@@ -163,6 +163,7 @@ class Results:
 
     def capture_delivered(self,db,task,attempt):
         names=task['spec'].get('deliverable_files',[])
+        missing=False
         try:
             names, planned_round = self.s.workspace_work.capture_names(db,task,attempt,names)
             if not names and not planned_round:
@@ -171,9 +172,9 @@ class Results:
                 if missing:
                     self.s.store.event(task['id'],attempt['id'],'work_result_capture_pending',
                                        {'files':names,'reason':'工作端已报告交付，但部分文件未能在本回合的工作目录中核实。'},db)
-                if not names and not answer:return
+                if not names and not answer.strip():return
             captured=self.capture(db,{'task_id':task['id'],'attempt_id':attempt['id'],'owner':attempt['owner'],'files':names},finishing=True)
-            self.s.workspace_work.capture(db,task,attempt,captured['result'])
+            self.s.workspace_work.capture(db,task,attempt,captured['result'],missing=missing)
         except (ValueError,OSError) as exc:
             self.s.store.event(task['id'],attempt['id'],'work_result_capture_pending',{'files':names,'reason':str(exc)},db)
 

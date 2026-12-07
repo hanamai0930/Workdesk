@@ -11,6 +11,7 @@ from pathlib import PurePath
 from urllib.parse import urlsplit
 from uuid import UUID
 
+from . import workspace
 from .store import canonical, uid
 
 
@@ -25,8 +26,10 @@ SPREADSHEETS = {'.xls', '.xlsx', '.xlsm', '.ods', '.csv', '.tsv', '.numbers'}
 COMMON_FIELDS = {'title', 'note', 'tags', 'collection_id'}
 CONTENT_FIELDS = {'page': 'body', 'link': 'url', 'file': 'file'}
 SUMMARY_FIELDS = '''r.id, r.collection_id, r.title, r.kind, r.category, r.note, r.tags,
-    r.created, r.updated, r.trashed_at, r.revision, f.filename, f.mime, f.bytes, f.preview'''
-FILE_JOIN = 'LEFT JOIN resource_space_files AS f ON f.item_id=r.id'
+    r.created, r.updated, r.trashed_at, r.revision, f.filename, f.mime, f.bytes, f.preview,
+    w.project_id AS source_project_id, w.project_name AS source_project_name, w.file AS source_file'''
+ITEM_JOINS = '''LEFT JOIN resource_space_files AS f ON f.item_id=r.id
+    LEFT JOIN resource_space_workspaces AS w ON w.item_id=r.id'''
 
 
 def valid_id(value):
@@ -115,6 +118,10 @@ def file_fields(value):
         raise ValueError('文件内容编码无效。') from None
     if len(content) > MAX_FILE_BYTES:
         raise ValueError('请选择 8 MiB 以内的文件。')
+    return file_record(name, content)
+
+
+def file_record(name, content):
     trusted_mime, preview, search_text = file_format(content)
     suffix = PurePath(name).suffix.lower()
     if preview == 'image':
@@ -133,6 +140,9 @@ def item_dict(row, *, detail=False):
     item = dict(row)
     item['tags'] = json.loads(item['tags'])
     item['trashed'] = item['trashed_at'] is not None
+    source = {key: item.pop('source_' + key) for key in ('project_id', 'project_name', 'file')}
+    if source['project_id']:
+        item['source_workspace'] = source
     if item['kind'] != 'file':
         for key in ('filename', 'mime', 'bytes', 'preview'):
             item.pop(key, None)
@@ -152,12 +162,13 @@ class ResourceSpace:
     def __init__(self, store):
         self.store = store
 
-    def handlers(self, command_id):
+    def handlers(self, command_id, service):
         from .knowledge import save_scope, reindex, search
         from .references import import_bibtex, export_bibtex
         return {'knowledge.scope-save': lambda db,p: save_scope(db,p,command_id), 'knowledge.reindex': reindex, 'knowledge.search': search,
                 'knowledge.bibtex-import': import_bibtex, 'knowledge.bibtex-export': export_bibtex,
                 'resource-space.collection-create': self.collection_create, 'resource-space.create': self.create,
+                'resource-space.import-workspace-file': lambda db,p: self.import_workspace_file(service, db, p),
                 'resource-space.update': self.update, 'resource-space.trash': self.trash}
 
     def collection(self, db, identity):
@@ -178,17 +189,17 @@ class ResourceSpace:
                 filters.append('r.collection_id=?')
                 params.append(collection_id)
             for term in terms:
-                filters.append('(instr(r.search_text,?)>0 OR instr(f.search_text,?)>0)')
-                params.extend((term, term))
+                filters.append('(instr(r.search_text,?)>0 OR instr(f.search_text,?)>0 OR instr(w.search_text,?)>0)')
+                params.extend((term, term, term))
             order = 'r.updated DESC,r.id' if view == 'active' else 'r.trashed_at DESC,r.id'
-            rows = db.execute(f'SELECT {SUMMARY_FIELDS} FROM resource_space_items AS r {FILE_JOIN} '
+            rows = db.execute(f'SELECT {SUMMARY_FIELDS} FROM resource_space_items AS r {ITEM_JOINS} '
                               f'WHERE {" AND ".join(filters)} ORDER BY {order}', params)
             items = [item_dict(row) for row in rows]
             collections = [dict(row) for row in db.execute('SELECT * FROM resource_space_collections ORDER BY created,id')]
         return {'items': items, 'collections': collections}
 
     def read_item(self, db, identity):
-        row = db.execute(f'SELECT {SUMMARY_FIELDS},r.body,r.url FROM resource_space_items AS r {FILE_JOIN} WHERE r.id=?',
+        row = db.execute(f'SELECT {SUMMARY_FIELDS},r.body,r.url FROM resource_space_items AS r {ITEM_JOINS} WHERE r.id=?',
                          (valid_id(identity),)).fetchone()
         if not row:
             raise ValueError('资料不存在。')
@@ -242,17 +253,33 @@ class ResourceSpace:
         if (not isinstance(kind, str) or kind not in CONTENT_FIELDS
                 or set(payload) - (COMMON_FIELDS | {'kind', CONTENT_FIELDS[kind]})):
             raise ValueError('资料类型或字段无效。')
+        file = file_fields(payload.get('file')) if kind == 'file' else None
+        return self.save_item(db, kind, self.fields(db, payload), file)
+
+    def import_workspace_file(self, service, db, payload):
+        if set(payload) != {'project_id', 'file', 'sha256'} or not re.fullmatch(r'[a-f0-9]{64}', str(payload['sha256'])):
+            raise ValueError('请选择准确的工作区文件版本。')
+        project = service.file_inspector.project(db, payload['project_id'])
+        name = workspace.relative(payload['file'])
+        workspace.select_files(project['root'], [name], service.locations.data, directories=False)
+        record = workspace.read_blob(project['root'], name, MAX_FILE_BYTES)
+        if record['sha256'] != payload['sha256']:
+            raise ValueError('工作区文件版本已变化，请重新打开文件。')
+        filename = PurePath(name).name
+        source = (project['id'], project['name'], name)
+        return self.save_item(db, 'file', {'title': filename[:MAX_TITLE]}, file_record(filename, record['raw']), source)
+
+    def save_item(self, db, kind, fields, file, source=None):
         now = time.time()
         row = {'id': uid(), 'kind': kind, 'category': kind, 'note': '', 'tags': [], 'collection_id': None,
                'body': '' if kind == 'page' else None, 'url': None, 'revision': 1, 'created': now, 'updated': now,
-               **self.fields(db, payload)}
+               **fields}
         if 'title' not in row:
             raise ValueError('请输入标题。')
         if kind == 'link' and row['url'] is None:
             raise ValueError('请输入链接地址。')
-        file = None
-        if kind == 'file':
-            row['category'], file = file_fields(payload.get('file'))
+        if file:
+            row['category'], file = file
         row['search_text'] = item_index(row, file['filename'] if file else None)
         row['tags'] = canonical(row['tags'])
         db.execute('''INSERT INTO resource_space_items(id,kind,category,title,note,tags,collection_id,body,url,
@@ -263,6 +290,9 @@ class ResourceSpace:
             db.execute('''INSERT INTO resource_space_files(item_id,filename,mime,preview,sha256,bytes,content,search_text)
                 VALUES (?,?,?,?,?,?,?,?)''',
                        (row['id'], *(file[k] for k in ('filename','mime','preview','sha256','bytes','content','search_text'))))
+        if source:
+            db.execute('INSERT INTO resource_space_workspaces(item_id,project_id,project_name,file,search_text) VALUES (?,?,?,?,?)',
+                       (row['id'], *source, fold(' '.join(source[1:]))))
         return {'item': self.read_item(db, row['id']), 'no_dispatch': True}
 
     def checked_item(self, db, payload):

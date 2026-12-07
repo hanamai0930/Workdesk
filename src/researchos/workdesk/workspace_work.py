@@ -1,4 +1,4 @@
-"""Workspace Chat and Work assignments with verified file versions."""
+"""Workspace assignments with native results and verified file versions."""
 from difflib import unified_diff
 from hashlib import sha256
 import json
@@ -28,7 +28,7 @@ def version_of(record):
 
 
 def work_files(work):
-    return work.get('files') or [work['file']]
+    return work['files'] if 'files' in work else [work['file']]
 
 
 def baseline_manifest(work, instruction):
@@ -112,9 +112,9 @@ class WorkspaceWork:
             entries = [{'file': work['file'] if work else payload.get('file'), 'sha256': payload.get('sha256')}]
         elif 'file' in payload or 'sha256' in payload:
             raise ValueError('请只提交一份交付清单。')
-        if (not isinstance(entries, list) or not 1 <= len(entries) <= MAX_TARGETS or
+        if (not isinstance(entries, list) or len(entries) > MAX_TARGETS or
                 any(not isinstance(item, dict) or set(item) != {'file', 'sha256'} for item in entries)):
-            raise ValueError('请选择 1 至 8 个具体交付文件，并核对当前版本。')
+            raise ValueError('最多选择 8 个具体交付文件，并核对当前版本。')
         names = target_names([item['file'] for item in entries])
         if work and names != work_files(work):
             raise ValueError('后续回合沿用原交付文件清单。')
@@ -135,12 +135,14 @@ class WorkspaceWork:
             fields.add('id')
         else:
             fields.update({'file', 'partner_id', 'connection_id', 'connection_revision',
-                           'model', 'effort', 'work_access', 'confirm_full_access', 'method'})
+                           'model', 'effort', 'work_access', 'confirm_full_access', 'method',
+                           'title', 'computer_window'})
         side = payload.get('side')
         deliver = payload.get('deliver', True)
         if set(payload) - fields or side not in ('chat', 'work') or type(deliver) is not bool:
             raise ValueError('请核对委托指令和发起位置。')
         text = bounded_text(payload.get('text'), '委托指令')
+        title = bounded_text(payload['title'], '任务名称', 120) if 'title' in payload else text[:100]
         chat = self.s.workspace_chats.chat(db, payload.get('chat_id'))
         room = self.s.workspace_chats.room(db, chat['id'], payload.get('channel'))
         project_id = chat['project_id']
@@ -149,7 +151,7 @@ class WorkspaceWork:
         if work and work['project_id'] != project_id:
             raise ValueError('请在任务所属工作区补充指令。')
         names, targets = self.targets(db, payload, work, project['root'], project_id)
-        name = names[0]
+        name = names[0] if names else ''
         baselines = {name: version_of(value) if value else None for name, value in targets.items()}
 
         origin = {'chat_id': chat['id'], 'channel': payload['channel'], 'side': side}
@@ -159,17 +161,24 @@ class WorkspaceWork:
         candidates = [message for message in room['messages'] if message.get('role') == 'assistant' and
                       (message.get('source') or {}).get('in_reply_to') in reply_to]
         excerpts = [{'member': (ref.get('member') or {}).get('name'), 'text': ref['text']} for ref in references]
-        goal = (text + '\n\n本轮交付的工作区相对路径及改前版本（空值表示待新建）：\n'
-                + json.dumps(baselines, ensure_ascii=False))
+        goal = text
+        if names:
+            goal += '\n\n本轮交付的工作区相对路径及改前版本（空值表示待新建）：\n' + json.dumps(baselines, ensure_ascii=False)
         if excerpts:
-            goal += '\n\n用户选定的编辑素材：\n' + json.dumps(excerpts, ensure_ascii=False)
+            goal += '\n\n用户选定的素材：\n' + json.dumps(excerpts, ensure_ascii=False)
         goal += self.object_context(objects)
-        goal += ('\n在工作区中保存全部指定文件。完成后说明改动和交付文件。' if deliver else
-                 '\n根据本轮指令处理上述文件并说明进展，整项工作在后续回合交付。')
+        if names:
+            goal += ('\n在工作区中保存全部指定文件。完成后说明改动和交付文件。' if deliver else
+                     '\n根据本轮指令处理上述文件并说明进展，整项工作在后续回合交付。')
+        else:
+            goal += ('\n交付时请在最终回复中写明实际结果。有文件产物时，使用工作端的交付功能或给出以文件名为标签的工作区文件链接。' if deliver else
+                     '\n根据本轮指令执行并说明实际进展，整项工作在后续回合交付。')
 
         migration = None
         if work:
             self.s.work_records.guard(db, 'task', work['task_id'])
+            if objects and self.s.store.task(work['task_id'], db)['spec'].get('access') == 'computer_only':
+                raise ValueError('仅操作选定窗口的委托不使用项目文件或文件对象。')
             latest = db.execute('SELECT id,owner,workspace FROM attempts WHERE task_id=? ORDER BY started DESC,id DESC LIMIT 1',
                                 (work['task_id'],)).fetchone()
             migration = self.s.workspace_chats.locations.restart_context(db, work, project['root'], latest)
@@ -207,6 +216,9 @@ class WorkspaceWork:
         effective, resource = self.s.resources.before(db, 'independent.send', effective)
         from .workspace_context import context_for
         provider = effective['_connection_binding']['provider']
+        chapter = (room.get('chapters') or [{}])[-1]
+        if chapter.get('handoff_note'):
+            effective['goal'] += '\n\n用户填写的续篇交接说明：\n' + json.dumps(chapter['handoff_note'], ensure_ascii=False)
         related = context_for(db, {**room, 'location': {**room['location'], 'side': 'work'}}, provider, text,
                               {ref['message_id'] for ref in references})
         if related:
@@ -214,9 +226,13 @@ class WorkspaceWork:
         if not work:
             binding=effective['_connection_binding']
             access=payload.get('work_access',binding.get('work_access','workspace'))
-            if not any(mode['id']==access and mode['supported'] and not mode.get('requires_computer_window')
-                       for mode in binding.get('permission_modes',())):
-                raise ValueError('请选择此文件委托支持的 Work 权限。')
+            mode = next((mode for mode in binding.get('permission_modes', ()) if mode['id'] == access and mode['supported']), None)
+            if mode is None:
+                raise ValueError('请选择当前工作端支持的 Work 权限。')
+            if mode.get('requires_computer_window') and (access != 'computer_only' or names or objects):
+                raise ValueError('仅操作选定窗口的委托不使用项目文件或文件对象。')
+            if payload.get('computer_window') is not None:
+                effective['computer_window'] = payload['computer_window']
             if access=='full' and payload.get('confirm_full_access') is not True:
                 raise ValueError('请确认本轮的完全访问权限。')
             effective['access']=access
@@ -234,7 +250,7 @@ class WorkspaceWork:
             raise ValueError('准备执行时目标文件已变化，请重新查看当前版本。')
 
         instruction = {'id': self.s.command_identity, 'origin': origin, 'text': text, 'references': references,
-                       'at': time.time(), 'attempt_id': result['launch_attempt'], 'baseline': baselines[name],
+                       'at': time.time(), 'attempt_id': result['launch_attempt'], 'baseline': baselines.get(name),
                        'baselines': baselines, 'deliver': deliver}
         if related:
             instruction['context_sources'] = [{key: value for key, value in item.items() if key != 'text'} for item in related]
@@ -251,7 +267,7 @@ class WorkspaceWork:
             instruction['baseline_assets'] = {path: freeze_blob(self.s, db, value) for path, value in targets.items() if value is not None}
         else:
             work = {'id': 'workspace-work:' + task['id'], 'task_id': task['id'], 'project_id': project_id,
-                    'origin': origin, 'title': text[:100], 'file': name, 'files': names, 'partner_id': task['spec']['provider'],
+                    'origin': origin, 'title': title, 'file': name, 'files': names, 'partner_id': task['spec']['provider'],
                     'created': instruction['at'], 'instructions': [], 'source_messages': [], 'versions': {}, 'delivery': None}
         work['instructions'].append(instruction)
         existing = {message['id'] for message in work['source_messages']}
@@ -298,7 +314,7 @@ class WorkspaceWork:
                         or archived['tab'] not in ('before', 'after')):
                     raise ValueError('请选择已固定的任务文件版本。')
                 work = self.c.get(db, KIND, archived['id'])
-                if work['project_id'] != project_id or file not in work_files(work):
+                if work['project_id'] != project_id:
                     raise ValueError('所选文件版本不属于这个工作区。')
                 self.s.work_records.guard(db, 'task', work['task_id'])
                 before, after = self.version_pair(db, work, archived['attempt_id'], file)
@@ -343,19 +359,20 @@ class WorkspaceWork:
 
     def capture_names(self, db, task, attempt, names):
         work, instruction = self.linked(db, task, attempt)
-        if instruction and not instruction['deliver']:
+        if instruction and not instruction['deliver'] and work_files(work):
             return [name for name in work_files(work) if self.current_target(attempt['workspace'], name)], True
         return names, False
 
-    def capture(self, db, task, attempt, result):
+    def capture(self, db, task, attempt, result, *, missing=False):
         work, instruction = self.linked(db, task, attempt)
         if instruction is None or attempt['id'] in work['versions']:
             return
         names = work_files(work)
         manifest = result['snapshot']['manifest']
-        expected = {name: manifest[name] for name in names if name in manifest}
+        expected = {name: manifest[name] for name in names if name in manifest} if names else manifest
         result_data = attempt['result'] or {}
-        if (instruction['deliver'] and set(expected) != set(names)) or attempt.get('stop_requested') or result_data.get('stop_requested'):
+        if (instruction['deliver'] and (missing or (names and set(expected) != set(names)))
+                or attempt.get('stop_requested') or result_data.get('stop_requested')):
             return
         folder = self.s.locations.data / 'results' / result['id'].split(':')[1] / 'files'
         for name, check in expected.items():
@@ -364,7 +381,7 @@ class WorkspaceWork:
                    'attempt_id': attempt['id'], 'manifest': expected, **expected.get(work['file'], {})}
         work['versions'][attempt['id']] = version
         original = baseline_manifest(work, work['instructions'][0])
-        if instruction['deliver'] and expected != original and work['delivery'] is None:
+        if instruction['deliver'] and (not names or expected != original) and work['delivery'] is None:
             work['delivery'] = version
             self.s.store.event(task['id'], attempt['id'], 'workspace_work_delivered',
                                {'work_id': work['id'], 'origin': work['origin'], 'delivery': version}, db)
@@ -387,14 +404,21 @@ class WorkspaceWork:
                 state = self.round_state(work, work['instructions'][-1], self.s.store.attempt(work['instructions'][-1]['attempt_id'], db))
                 files = work_files(work)
                 tasks.append({**{key: work[key] for key in ('id', 'task_id', 'origin', 'title', 'file', 'partner_id', 'created', 'delivery')},
-                              'state': state, 'files': files})
+                              'state': state, 'files': files, 'requirement': work['instructions'][0]['text'],
+                              'last_instruction_at': work['instructions'][-1]['at']})
                 if work['delivery']:
-                    text = '已交付《' + Path(work['file']).name + '》' if len(files) == 1 else f'已交付 {len(files)} 个文件'
+                    names = files or list(delivery_manifest(work, work['delivery']))
+                    text = '已交付结果'
+                    if len(names) == 1:
+                        text = '已交付《' + Path(names[0]).name + '》'
+                    elif names:
+                        text = f'已交付 {len(names)} 个文件'
                     receipts.append({'id': 'delivery:' + work['id'], 'work_id': work['id'], 'channel': work['origin']['channel'],
                                      'at': work['delivery']['at'], 'text': text})
-            from .workspace_collaboration import delivery_receipts
+            from .workspace_collaboration import catalog_records, delivery_receipts
             receipts.extend(delivery_receipts(self.s, db, chat_id))
-            return {'tasks': tasks, 'receipts': sorted(receipts, key=lambda item: (item['at'], item['id']))}
+            return {'tasks': tasks, 'receipts': sorted(receipts, key=lambda item: (item['at'], item['id'])),
+                    'collaborations': catalog_records(self.s, db, chat_id)}
 
     def round_state(self, work, instruction, attempt):
         state = attempt['state']
@@ -405,7 +429,7 @@ class WorkspaceWork:
             return 'DELIVERY_PENDING' if instruction['deliver'] else 'ROUND_COMPLETE'
         if not instruction['deliver']:
             return 'ROUND_COMPLETE'
-        if delivery_manifest(work, version) == baseline_manifest(work, work['instructions'][0]):
+        if work_files(work) and delivery_manifest(work, version) == baseline_manifest(work, work['instructions'][0]):
             return 'NO_FILE_CHANGE'
         return 'DELIVERED'
 
@@ -435,9 +459,11 @@ class WorkspaceWork:
 
     def version_pair(self, db, work, attempt_id, name):
         instruction = next((item for item in work['instructions'] if item['attempt_id'] == attempt_id), None)
-        if not instruction or name not in work_files(work):
+        version = work['versions'].get(attempt_id)
+        files = work_files(work) or (delivery_manifest(work, version) if version else {})
+        if not instruction or name not in files:
             raise ValueError('此回合不属于该工作。')
-        baseline = baseline_manifest(work, instruction)[name]
+        baseline = baseline_manifest(work, instruction).get(name)
         before = None
         if baseline is not None:
             if instruction == work['instructions'][0]:
@@ -453,7 +479,6 @@ class WorkspaceWork:
                 if record['file'] != name or version_of(record) != expected or baseline != expected:
                     raise ValueError('保存的回合原稿与记录版本不符。')
                 before = {'file': name, **expected, 'raw': raw}
-        version = work['versions'].get(attempt_id)
         if not version:
             return before, None
         expected = delivery_manifest(work, version).get(name)
@@ -472,7 +497,9 @@ class WorkspaceWork:
         with self.s.store.read() as db:
             work = self.c.get(db, KIND, identity)
             self.s.work_records.guard(db, 'task', work['task_id'])
-            name = name or work['file']
+            version = work['versions'].get(attempt_id)
+            files = work_files(work) or (list(delivery_manifest(work, version)) if version else [])
+            name = name or next(iter(files), None)
             raw_before, raw_after = self.version_pair(db, work, attempt_id, name)
             if tab is not None:
                 selected = {'before': raw_before, 'after': raw_after}.get(tab)
@@ -481,9 +508,9 @@ class WorkspaceWork:
                 return present_blob(selected, objects=True, sheet=sheet)
             before = present_blob(raw_before, include_data=False) if raw_before else None
             after = present_blob(raw_after, include_data=False) if raw_after else None
-            value = {'file': name, 'files': work_files(work), 'before': before, 'after': after,
-                     'diff': compare_text(before, after, '改前', '交付') if after else ''}
-            if after is None:
+            value = {'file': name, 'files': files, 'before': before, 'after': after,
+                     'diff': compare_text(before, after, '改前', '交付') if after and work_files(work) else ''}
+            if after is None or not work_files(work):
                 return value
             try:
                 project = self.s.file_inspector.project(db, work['project_id'])
@@ -509,6 +536,8 @@ class WorkspaceWork:
             raise ValueError('请确认要撤销的文件版本。')
         work = self.c.get(db, KIND, payload.get('id'))
         self.s.work_records.guard(db, 'task', work['task_id'])
+        if not work_files(work):
+            raise ValueError('此文件在执行前没有登记原稿，无法撤销。')
         project = self.s.file_inspector.project(db, work['project_id'])
         name = payload.get('file', work['file'])
         before, after = self.version_pair(db, work, payload.get('attempt_id'), name)

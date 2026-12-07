@@ -104,6 +104,8 @@ class Store:
             CREATE TABLE IF NOT EXISTS resource_space_files(item_id TEXT PRIMARY KEY REFERENCES resource_space_items(id),
                 filename TEXT NOT NULL,mime TEXT NOT NULL,preview TEXT,sha256 TEXT NOT NULL,bytes INTEGER NOT NULL,
                 content BLOB NOT NULL,search_text TEXT NOT NULL);
+            CREATE TABLE IF NOT EXISTS resource_space_workspaces(item_id TEXT PRIMARY KEY REFERENCES resource_space_items(id),
+                project_id TEXT NOT NULL,project_name TEXT NOT NULL,file TEXT NOT NULL,search_text TEXT NOT NULL);
             CREATE INDEX IF NOT EXISTS resource_space_item_list ON resource_space_items(collection_id,trashed_at,updated);
             CREATE INDEX IF NOT EXISTS work_item_project ON work_items(project_id,created);
             CREATE INDEX IF NOT EXISTS event_task ON events(task_id,seq);
