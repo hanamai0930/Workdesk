@@ -841,7 +841,7 @@ export function WorkspaceChatPage({view}:{view:View}) {
           changeDraft(previous=>({quotes:previous.quotes.some(item=>quoteKey(item)===quoteKey(quote))?previous.quotes:[...previous.quotes,quote]}),focusedSide);
         }}/>}
       </dialog>
-      <dialog className="wd-chat-new" ref={decisionsDialog} aria-label={decisionEditor?'确认约定':'生效约定'} onClose={()=>{
+      <dialog className="wd-chat-new wd-chat-decisions" ref={decisionsDialog} aria-label={decisionEditor?'确认约定':'生效约定'} onClose={()=>{
         setDecisionsOpen(false);setDecisionEditor(undefined);setArchiveDecision(undefined);
       }}>
         <header><h2>{decisionEditor?'确认约定':'生效约定'}</h2><IconButton label="关闭约定" onClick={()=>decisionsDialog.current?.close()}><X/></IconButton></header>

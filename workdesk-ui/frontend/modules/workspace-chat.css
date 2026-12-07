@@ -1403,6 +1403,7 @@
     border-bottom:1px solid var(--border);
   }
   .workspace-frame .wd-chat-new h2 { margin:0; font-size:16px; font-weight:600; }
+  .workspace-frame .wd-chat-decisions > header { padding-inline:20px; margin-bottom:10px; }
   .workspace-frame .wd-chat-new label { display:grid; gap:5px; color:var(--muted); }
   .workspace-frame .wd-chat-new :is(input,select) {
     width:100%;
