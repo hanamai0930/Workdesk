@@ -707,7 +707,7 @@ export function WorkspaceChatPage({view}:{view:View}) {
             <CandidateCompare messages={messages.filter(item=>selected.includes(item.id))} view={view}
               onQuote={quote=>{addQuote(quote);setComparison({key,ids:selected,open:false});}} onClose={()=>setComparison({key,ids:selected,open:false})}/>:
             visibleSides.map(side=><Fragment key={side}>{pane(side)}{side==='chat'&&visibleSides.length===2&&<WorkspacePaneBoundary pane="split"/>}</Fragment>)}
-          {!pure&&view.taskId&&<WorkInspector key={view.taskId} id={view.taskId} view={view} refreshKey={String(workRevision)+':'+revision} onRefresh={reload}
+          {!pure&&view.taskId&&<WorkInspector key={view.taskId+(view.taskFile?':file':'')} id={view.taskId} view={view} refreshKey={String(workRevision)+':'+revision} onRefresh={reload}
             onClose={openSide} onReference={addObject} onContinue={selectTarget} onFollowup={task=>{selectFollowup(task,'work');location.hash=workspaceHref(chat.id,view.channel,'work');}}/>}
           {!pure&&!view.taskId&&showFiles&&<WorkspaceFileSidebar key={chat.project_id} project={chat.project_id} onReference={addObject} onTarget={selectTarget} onClose={()=>setShowFiles(false)}/>}
         </div>

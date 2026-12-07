@@ -26,9 +26,9 @@ export type WorkDetail = Work & {instructions:{id:string; origin:Origin; text:st
 export type Version = {file:string; sha256:string; bytes:number; content:string};
 export type VersionRead = {before:Version; after?:Version|null; diff?:string};
 
-export type View = {chatId:string; channel:string; side:Side; taskId?:string; messageId?:string; selection?:{revision:number;start:number;end:number}};
-export function workspaceHref(chatId:string, channel='group', side:Side='chat', item?:{kind:'task'|'message'; id:string}) {
-  return chatId?'#workspace/'+[chatId,channel,side,...(item?[item.kind,item.id]:[])].map(encodeURIComponent).join('/'):'#workspace';
+export type View = {chatId:string; channel:string; side:Side; taskId?:string; taskFile?:boolean; messageId?:string; selection?:{revision:number;start:number;end:number}};
+export function workspaceHref(chatId:string, channel='group', side:Side='chat', item?:{kind:'task'|'message'; id:string; file?:boolean}) {
+  return chatId?'#workspace/'+[chatId,channel,side,...(item?[item.kind,item.id]:[]),...(item?.kind==='task'&&item.file?['file']:[])].map(encodeURIComponent).join('/'):'#workspace';
 }
 export function quoteHref(view:View,quote:Quote) {
   const location=(quote as CapturedQuote&{location?:Original['location']}).location;

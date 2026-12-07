@@ -178,6 +178,7 @@ async function route(){
       chatId:decode(parts[1]),channel:window.WorkdeskReact.partnerIds.includes(channel)?channel:'group',
       side:parts[3]==='work'?'work':'chat',
       taskId:parts[4]==='task'?decode(parts[5]):undefined,
+      taskFile:parts[4]==='task'&&parts[6]==='file',
       messageId:parts[4]==='message'?decode(parts[5]):undefined,
       selection,
     }});

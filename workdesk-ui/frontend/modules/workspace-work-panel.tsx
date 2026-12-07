@@ -184,7 +184,7 @@ export function WorkCard({work,chatId}: {work:Work;chatId:string}) {
         <div className="row"><strong>{work.title}</strong><span className="worktag" role="status">{workState(work.state)}</span></div>
         <small>委托 {clock.format(work.created*1000)}{work.delivery&&<>　交付 {clock.format(work.delivery.at*1000)}</>}</small>
         <div className="row">
-          <span className="chip filechip"><FileText aria-hidden="true"/>{work.file}</span>
+          <a className="chip filechip" href={workspaceHref(chatId,work.origin.channel,'work',{kind:'task',id:work.id,file:true})}><FileText aria-hidden="true"/>{work.file}</a>
           <a className="chip" href={workspaceHref(chatId,work.origin.channel,'work',{kind:'task',id:work.id})}><ClipboardList aria-hidden="true"/>任务详情</a>
         </div>
       </div>
@@ -249,13 +249,22 @@ function DeliveryReview({taskId,delivery}:{taskId:string;delivery:NonNullable<Wo
   </section>;
 }
 
+type VersionSelection = {attempt:string;tab:'before'|'after'|'diff'};
+
+function taskFileVersion(work:WorkDetail):VersionSelection {
+  if(work.delivery)return {attempt:work.delivery.attempt_id,tab:'after'};
+  const lastVersion=[...work.rounds].reverse().find(round=>round.version);
+  return lastVersion?{attempt:lastVersion.attempt_id,tab:'after'}:
+    {attempt:work.instructions.at(-1)!.attempt_id,tab:'before'};
+}
+
 export function WorkInspector({id,view,onClose,onFollowup,onRefresh,refreshKey,onReference,onContinue}:{
   id:string;view:View;onClose:()=>void;onFollowup:(work:Work)=>void;onRefresh:()=>void;refreshKey:string;
   onReference?:(reference:WorkspaceObjectReference)=>void;onContinue?:(file:string)=>void;
 }) {
   const [work,setWork]=useState<WorkDetail>();
   const [error,setError]=useState('');
-  const [version,setVersion]=useState<{attempt:string;tab:'before'|'after'|'diff'}>();
+  const [selectedVersion,setVersion]=useState<VersionSelection>();
   const [tab,setTab]=useState<'overview'|'activity'|'versions'|'review'|'record'>('overview');
   useEffect(()=>{setTab('overview');setVersion(undefined);setWork(undefined);setError('');},[id]);
   useEffect(()=>{
@@ -265,6 +274,7 @@ export function WorkInspector({id,view,onClose,onFollowup,onRefresh,refreshKey,o
       .catch(error=>{if(!ctl.signal.aborted)setError(error.message);});
     return ()=>ctl.abort();
   },[id,view.chatId,refreshKey]);
+  const version=selectedVersion||(view.taskFile&&work?taskFileVersion(work):undefined);
   return <aside className="sidepanel wd-chat-inspector" aria-label="任务详情">
     <header className="panelhead"><PanelRight size={16} aria-hidden="true"/><span>{version?'文件版本':'任务详情'}</span>
       <button type="button" className="ico" aria-label="关闭任务详情" title="关闭右侧栏" onClick={onClose}><X/></button>
@@ -273,8 +283,9 @@ export function WorkInspector({id,view,onClose,onFollowup,onRefresh,refreshKey,o
       {error&&<p role="alert">{error} <Button size="xs" variant="outline" onClick={onRefresh}>重新读取任务</Button></p>}
       {!error&&!work&&<p role="status">正在读取任务详情…</p>}
       {work?.id===id&&(version?<>
-        <div className="tabline">
-          <button type="button" className="chip" onClick={()=>setVersion(undefined)}><ArrowLeft aria-hidden="true"/>返回任务详情</button>
+        <div className="tabline">{view.taskFile?
+          <a className="chip" href={workspaceHref(view.chatId,view.channel,'work',{kind:'task',id})}><ArrowLeft aria-hidden="true"/>返回任务详情</a>:
+          <button type="button" className="chip" onClick={()=>setVersion(undefined)}><ArrowLeft aria-hidden="true"/>返回任务详情</button>}
         </div>
         <VersionPreview key={version.attempt+':'+version.tab} id={work.id} attempt={version.attempt} initial={version.tab} onRefresh={onRefresh}
           onReference={onReference} onContinue={work.delivery?(onContinue?()=>onContinue(work.file):undefined):()=>onFollowup(work)}/>
@@ -288,7 +299,7 @@ export function WorkInspector({id,view,onClose,onFollowup,onRefresh,refreshKey,o
         {tab==='overview'&&<><section className="detailbox">
           <h4>任务要求</h4>
           <p><strong>{work.title}</strong></p>
-          <div className="tabline"><span className="chip filechip"><FileText aria-hidden="true"/>{work.file}</span></div>
+          <div className="tabline"><button type="button" className="chip filechip" onClick={()=>setVersion(taskFileVersion(work))}><FileText aria-hidden="true"/>{work.file}</button></div>
         </section>
         <section className="detailbox">
           <h4>分工与时间</h4>
