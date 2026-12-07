@@ -250,6 +250,9 @@ func (a *App) chatHandoff(s *storage.Session, id string, p map[string]any) (map[
 	if e != nil {
 		return nil, e
 	}
+	if e = a.guardChatCopies(project, list); e != nil {
+		return nil, e
+	}
 	selected, texts, att, e := saveChatCopies(root, id, list)
 	if e != nil {
 		return nil, e

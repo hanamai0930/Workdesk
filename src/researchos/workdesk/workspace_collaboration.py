@@ -119,6 +119,8 @@ def start(service, db, payload):
     else:
         output = None
         baseline = None
+    if output:
+        service.workspace_chats.locations.space.guard(db, room['project_id'], project['root'])
     rows = payload.get('bindings')
     if not isinstance(rows, list) or len(rows) != 3:
         raise ValueError('请绑定三个已确认的角色和伙伴。')

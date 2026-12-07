@@ -107,6 +107,7 @@ class Service(TaskDraftCommands, TaskExecutionCommands):
         from .workspace_chats import WorkspaceChats
         self.workspace_chats=WorkspaceChats(self)
         self.workspace_chats.locations.reconcile()
+        self.workspace_chats.locations.space.reconcile_moves(None)
         from .work_management import WorkManagement
         self.management=WorkManagement(self)
         from .work_proposals import WorkProposals
@@ -303,7 +304,8 @@ class Service(TaskDraftCommands, TaskExecutionCommands):
         from .discussion_rooms import COMMANDS as discussion_room_commands
         handlers.update(self.discussion_rooms.handlers())
         from .workspace_chats import MESSAGE as workspace_chat_message, SETTLE as workspace_chat_settle, STOP as workspace_chat_stop
-        workspace_chat_dispatches={workspace_chat_message,workspace_chat_settle,workspace_chat_stop}
+        from .workspace_handoff import OPEN as workspace_chat_open
+        workspace_chat_dispatches={workspace_chat_message,workspace_chat_settle,workspace_chat_stop,workspace_chat_open}
         handlers.update(self.workspace_chats.handlers())
         handlers.update(self.host_experts.handlers())
         handlers.update(self.leader_revisions.handlers())
@@ -436,6 +438,8 @@ class Service(TaskDraftCommands, TaskExecutionCommands):
             self.local_storage.reconcile()
             if kind in {'workspace-location.migrate', 'workspace-location.release'}:
                 self.workspace_chats.locations.reconcile(receipt['project_id'])
+            if kind == 'workspace-location.relocate-unused':
+                self.workspace_chats.locations.space.reconcile_moves(receipt['project_id'])
             if fresh and kind=='discussion.message':
                 self.discussion_rooms.capture_current(payload['id'])
             elif fresh and kind==workspace_chat_message:

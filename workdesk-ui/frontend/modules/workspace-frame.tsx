@@ -1,8 +1,8 @@
 import {useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode} from 'react';
 import {ArrowLeft, ArrowRight, Bell, ClipboardList, Clock3, Ellipsis, FolderPlus, HardDrive, House, LibraryBig, Menu, MessagesSquare, PanelLeft, Plug, Plus, Search, Settings, SquarePen, Shield, X, CircleHelp, type LucideProps} from 'lucide-react';
-import {workspaceHref, type Project, type View, type WorkspaceChat} from './workspace-chat-data';
+import {workspaceHref, type Project, type View, type WorkspaceChat, type WorkspaceSpaceRead} from './workspace-chat-data';
 import {QuotaPopup} from './shell';
-import {localSpace} from './workspace-location-dialogs';
+import {localSpace, WorkspaceSpaceDialog} from './workspace-location-dialogs';
 import {WorkspacePaneBoundary, WorkspacePaneSizing, useWorkspacePaneSizing} from './workspace-pane-resize';
 
 export {WorkspacePaneBoundary};
@@ -18,6 +18,9 @@ type FrameProps = {
   chats?: readonly WorkspaceChat[];
   projects?: readonly Project[];
   localRecordsBytes?: number|null;
+  space?: WorkspaceSpaceRead;
+  onSpaceRefresh?: () => void;
+  onSpaceMigrate?: (id:string) => void;
   chatOnly?: boolean;
   onNewChat: () => void;
   onRegisterWorkspace?: () => void;
@@ -36,11 +39,13 @@ function RailLink({icon:Glyph,label,href,active=false}: {icon:Icon;label:string;
   return <a className={'ico'+(active?' on':'')} aria-label={label} title={label} href={href}><Glyph aria-hidden="true"/></a>;
 }
 
-export function WorkspaceFrame({view,navigation,children,folder,chats=[],projects=[],localRecordsBytes,chatOnly,onNewChat,onRegisterWorkspace,mode,onModeChange}:FrameProps) {
+export function WorkspaceFrame({view,navigation,children,folder,chats=[],projects=[],localRecordsBytes,space,
+  onSpaceRefresh,onSpaceMigrate,chatOnly,onNewChat,onRegisterWorkspace,mode,onModeChange}:FrameProps) {
   const [navOpen,setNavOpen]=useState(true);
   const [drawer,setDrawer]=useState(false);
   const [menu,setMenu]=useState<MenuName|null>(null);
   const [query,setQuery]=useState('');
+  const [spaceOpen,setSpaceOpen]=useState(false);
   const search=useRef<HTMLDialogElement>(null);
   const paneMode=mode||view.side;
   const groupHref=workspaceHref(view.chatId,'group',chatOnly?'chat':view.side);
@@ -164,9 +169,14 @@ export function WorkspaceFrame({view,navigation,children,folder,chats=[],project
         </div>
         <button type="button" className="newchat" onClick={onNewChat}><SquarePen aria-hidden="true"/>新聊天</button>
         <div className="navscroll">{navigation&&<div className="label">我的工作区</div>}{navigation}</div>
-        <div className="navfoot"><a className="workspace-local-space" href="#settings/storage" title="活动资料库记录与临时工作区文件占用">
+        <div className="navfoot">{space?<button type="button" className="workspace-local-space" aria-haspopup="dialog" onClick={()=>setSpaceOpen(true)}>
+          <span><HardDrive aria-hidden="true"/>本地空间</span><small>{localSpace(space.used_bytes)}</small>
+          {space.state!=='available'||space.volumes.some(volume=>volume.state!=='available')?
+            <small role="status">{space.state==='blocked'?'临时额度已满':space.volumes.some(volume=>volume.state==='blocked')?
+              '磁盘空间不足':space.state==='unknown'?'占用待核对':'空间预警'}</small>:<i aria-hidden="true"/>}
+        </button>:<a className="workspace-local-space" href="#settings/storage" title="活动资料库记录与临时工作区文件占用">
           <span><HardDrive aria-hidden="true"/>本地空间</span><small>{localSpace(localUse)}</small><i aria-hidden="true"/>
-        </a></div>
+        </a>}</div>
       </aside>
       <WorkspacePaneBoundary pane="workspace"/>
       <main className="surface">{children}</main>
@@ -175,6 +185,9 @@ export function WorkspaceFrame({view,navigation,children,folder,chats=[],project
     <footer className="statusbar">
       {folder&&<><HardDrive aria-hidden="true"/><span className="cut" title={folder}>{folder}</span></>}
     </footer>
+
+    {spaceOpen&&space&&<WorkspaceSpaceDialog data={space} onClose={()=>setSpaceOpen(false)} onRefresh={onSpaceRefresh}
+      onMigrate={onSpaceMigrate?id=>{setSpaceOpen(false);onSpaceMigrate(id);}:undefined}/>}
 
     <dialog className="workspace-search" ref={search} aria-label="搜索工作区聊天">
       <header className="dlghead"><h2>搜索工作区聊天</h2><IconButton icon={X} label="关闭搜索" onClick={()=>search.current?.close()}/></header>

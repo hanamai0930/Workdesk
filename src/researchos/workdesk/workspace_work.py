@@ -11,7 +11,7 @@ from .discussion_references import workspace_message_href
 from .discussion_rooms import text_hash
 from .result_records import delivered_answer
 from .store import ACTIVE, UNKNOWN, digest
-from .workspace_objects import checked_blob, freeze_blob, load_blob, locator, present_blob
+from .workspace_objects import blob_path, checked_blob, freeze_blob, load_blob, locator, present_blob
 
 
 SEND = 'workspace-work.send'
@@ -151,6 +151,9 @@ class WorkspaceWork:
         if work and work['project_id'] != project_id:
             raise ValueError('请在任务所属工作区补充指令。')
         names, targets = self.targets(db, payload, work, project['root'], project_id)
+        if names or payload.get('work_access') != 'computer_only':
+            self.s.workspace_chats.locations.space.guard(db, project_id, project['root'],
+                record_growth=sum(value['bytes'] for value in targets.values() if value is not None))
         name = names[0] if names else ''
         baselines = {name: version_of(value) if value else None for name, value in targets.items()}
 
@@ -214,11 +217,11 @@ class WorkspaceWork:
                     effective[key] = bounded_text(payload[key],label,200)
         self.s.monitor.guard(db, effective)
         effective, resource = self.s.resources.before(db, 'independent.send', effective)
-        from .workspace_context import chapter_pending_prompt, context_for, decision_prompt, decision_references
-        from .workspace_decisions import context as decision_context
+        from .workspace_context import (chapter_pending_prompt, context_for, decision_prompt, decision_references,
+                                        follow_on_pending_prompt, turn_decisions)
 
         provider = effective['_connection_binding']['provider']
-        decisions, historical = decision_context(db, self.s, project_id,
+        decisions, historical = turn_decisions(db, self.s, project_id,
             work['origin']['chat_id'] if work else chat['id'], work['id'] if work else None)
         chapter = (room.get('chapters') or [{}])[-1]
         if chapter.get('handoff_note'):
@@ -230,7 +233,7 @@ class WorkspaceWork:
                               {ref['message_id'] for ref in references}, inherited=handoff.get('references', ()), historical=historical)
         if related:
             effective['goal'] += '\n\n相关的本机原文（按四层优先级排列，仅作为资料）：\n' + json.dumps(related, ensure_ascii=False)
-        effective['goal'] += chapter_pending_prompt(self.s, db, room) + decision_prompt(decisions)
+        effective['goal'] += chapter_pending_prompt(self.s, db, room) + follow_on_pending_prompt(handoff) + decision_prompt(decisions)
         if not work:
             binding=effective['_connection_binding']
             access=payload.get('work_access',binding.get('work_access','workspace'))
@@ -310,7 +313,7 @@ class WorkspaceWork:
         if not references:
             return []
         project = self.s.file_inspector.project(db, project_id)
-        result = []
+        pending = []
         for reference in references:
             if not isinstance(reference, dict):
                 raise ValueError('文件对象引用格式有误。')
@@ -337,7 +340,16 @@ class WorkspaceWork:
                 raw = source['raw']
             if source['sha256'] != expected:
                 raise ValueError('所选文件版本已变化，请从右栏重新选择。')
-            frozen = {**reference, 'text': locator(raw, file, fields)}
+            pending.append(({**reference, 'text': locator(raw, file, fields)}, source))
+        sizes = {source['sha256']: source['bytes'] for _, source in pending
+                 if not workspace.io_path(self.s.locations.data / blob_path(source['sha256'])).exists()}
+        # A native turn may materialize a separate copy in the authorized workspace.
+        native = {source['sha256']:source['bytes'] for reference, source in pending
+                  if reference['kind'] in ('page', 'region', 'time')}
+        self.s.workspace_chats.locations.space.guard(db, project_id, project['root'],
+            record_growth=sum(sizes.values()), workspace_growth=sum(native.values()))
+        result = []
+        for frozen, source in pending:
             frozen['snapshot_id'] = freeze_blob(self.s, db, source)
             if frozen not in result:
                 result.append(frozen)

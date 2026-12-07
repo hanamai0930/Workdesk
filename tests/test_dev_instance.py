@@ -126,6 +126,60 @@ class DevelopmentToolsTests(unittest.TestCase):
             fence = dev.read_json(Path(profile['user_root']) / 'runtime/development-stop.json')
             self.assertEqual(fence['instance_id'], profile['instance_id'])
 
+    @unittest.skipUnless(dev.os.name == 'nt', 'Windows development retirement')
+    def test_closed_listeners_require_exact_committed_stop_before_finishing_original_owner(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            profile = self.profile(Path(tmp).resolve())
+            backend = {'app': 'workdesk-control-v1', 'protocol': 2, 'viewer': 'v' * 43, 'control': 'c' * 43,
+                       'pid': 98765, 'instance': 'backend-run', 'port': 12345, 'core_engine': 'go'}
+            revision, identity = 'a' * 64, str(uuid.uuid4())
+            executable = Path(profile['program_root']) / 'runtime/workdesk-core' / revision / 'workdesk-core.exe'
+            executable.parent.mkdir(parents=True)
+            executable.touch()
+            data = Path(profile['data_root'])
+            (data / 'backend.json').write_text(json.dumps(backend), encoding='utf-8')
+            marker = dev.stop_marker(profile)
+            marker.parent.mkdir(parents=True)
+            marker.write_text(json.dumps({'instance_id': profile['instance_id'], 'operation_id': identity, 'at': 1,
+                'go_backend': {'pid': 98765, 'instance': 'backend-run', 'port': 12345,
+                               'revision': revision, 'creation': 'original'}}), encoding='utf-8')
+            receipt = {'instance': 'backend-run', 'retire_service': True, 'no_dispatch': True, 'history_preserved': True}
+            with closing(sqlite3.connect(data / 'tasks.sqlite3')) as db:
+                db.execute('CREATE TABLE commands (id TEXT,kind TEXT,payload_hash TEXT,receipt TEXT,created REAL)')
+                db.execute('INSERT INTO commands VALUES(?,?,?,?,?)',
+                           (str(uuid.uuid4()), 'service.reload', dev.digest(dev.IDLE_EXIT_PAYLOAD), json.dumps(receipt), 2))
+                db.commit()
+                with patch.object(dev, 'process_identity', return_value={'alive': True, 'creation': 'original'}), \
+                        patch.object(dev, 'listener_closed', return_value=True) as closed, \
+                        patch.object(dev, 'request_json', side_effect=dev.RequestUncertain('closed')) as request, \
+                        patch.object(dev, 'finish_retirement', return_value=True) as finish, \
+                        patch.object(dev, '_close_desktop', return_value={'state': 'CLOSED'}), \
+                        patch.object(dev, 'active_desktop', return_value={'pid': 12345, 'process_instance': 'backend-run'}):
+                    with self.assertRaises(dev.BackendHealthUnknown):
+                        dev.stop(profile)
+                    finish.assert_not_called()
+                    db.execute('INSERT INTO commands VALUES(?,?,?,?,?)',
+                               (identity, 'service.reload', dev.digest({}), json.dumps(receipt), 2))
+                    db.commit()
+                    self.assertIsNone(dev.accepted_retirement(profile))
+                    db.execute('UPDATE commands SET payload_hash=? WHERE id=?',
+                               (dev.digest(dev.IDLE_EXIT_PAYLOAD), identity))
+                    db.commit()
+                    self.assertEqual(dev.status(profile)['backend_state'], 'STOPPING')
+                    self.assertEqual(dev.close_desktop(profile, 12345, probe=True)['state'], 'FINISHING_RETIREMENT')
+                    self.assertIsNone(dev.accepted_retirement(profile, 'replacement-window'))
+                    finish.assert_not_called()
+                    closed.return_value = False
+                    self.assertIsNone(dev.accepted_retirement(profile))
+                    closed.return_value = True
+                    with patch.object(dev, 'process_identity', return_value={'alive': True, 'creation': 'reused'}):
+                        self.assertIsNone(dev.accepted_retirement(profile))
+                    finish.side_effect = lambda *_: (data / 'backend.json').unlink() is None
+                    self.assertEqual(dev.stop(profile)['state'], 'STOPPED')
+                    self.assertEqual(finish.call_args.args[1]['executable'], executable)
+                    self.assertEqual(finish.call_args.args[1]['creation'], 'original')
+                    self.assertTrue(all('payload' not in call.kwargs for call in request.call_args_list))
+
     def test_ui_exit_waits_for_the_original_backend_process(self):
         with tempfile.TemporaryDirectory() as tmp:
             profile = self.profile(Path(tmp))

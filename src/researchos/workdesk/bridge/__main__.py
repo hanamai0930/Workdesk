@@ -274,6 +274,20 @@ class Legacy:
             with self.service.store.read() as db:
                 self.service.persistence.idle(db)
             return {'idle': True, 'health': self.service.health()}
+        if method == 'legacy.workspace-space.guard':
+            from ..workspace_space import GIB, policy, verify_volume
+
+            project_id = params['project_id']
+            workspace_growth = params['workspace_growth']
+            record_growth = params['record_growth']
+            with self.service.store.read() as db:
+                if project_id:
+                    project = self.service.file_inspector.project(db, project_id)
+                    self.service.workspace_chats.locations.space.guard(db, project_id, project['root'],
+                        workspace_growth=workspace_growth, record_growth=record_growth)
+                else:
+                    verify_volume(self.service.locations.data, policy(db)['volume_reserve_gib'] * GIB, record_growth)
+            return {'space_checked': True}
         if method == 'legacy.close':
             self.service.close()
             self.closed = True

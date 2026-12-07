@@ -239,6 +239,9 @@ func (a *App) toolCommandMemoryAccess(command map[string]any, memoryAccess int) 
 				}
 				job = &Job{ID: jobID, ProjectID: project, State: "QUEUED", Artifacts: []Artifact{}, Created: now(), Updated: now(), OwnerEpoch: a.Epoch, ProjectRoot: root, OutputDir: output, InputFiles: files, ProcessInstance: a.Process, DataRoot: a.Profile.DataRoot, ImplementationRevision: a.Implementation, ToolVersion: "material-summary/1"}
 			}
+			if e = a.guardNewToolSpace(job); e != nil {
+				return e
+			}
 			job.CommandID = id
 			e = insertToolJob(s, job)
 			if e != nil {

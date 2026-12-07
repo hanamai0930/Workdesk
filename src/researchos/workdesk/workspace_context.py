@@ -166,6 +166,25 @@ def decision_prompt(decisions):
             + json.dumps(decision_references(decisions), ensure_ascii=False))
 
 
+def turn_decisions(db, service, project_id, chat_id, work_id=None):
+    from .workspace_decisions import SCOPE_ORDER, context, title_key
+
+    current, historical = context(db, service, project_id, chat_id, work_id)
+    handoff = service.workspace_chats.chat(db, chat_id).get('handoff') or {}
+    carried = handoff.get('carry_scope')
+    if not carried:
+        return current, historical
+    try:
+        inherited, retired = context(db, service, project_id, carried['chat_id'], carried.get('work_id'))
+    except ValueError:
+        return current, historical
+    merged = {}
+    for row in sorted([*current, *inherited], key=lambda row: SCOPE_ORDER[row['scope']]):
+        merged.setdefault(title_key(row['title']), row)
+    originals = {row['source']['message_id'] for row in merged.values()}
+    return list(merged.values()), (historical | retired) - originals
+
+
 def chapter_work(service, db, room, work_id=None, *, previous=None):
     place = room['location']
     visible = WorkRecords.visible('task', 't.id')
@@ -213,6 +232,11 @@ def chapter_pending_prompt(service, db, room):
     chapter = (room.get('chapters') or [{}])[-1]
     pending = chapter_work(service, db, room, previous=chapter.get('pending_work', ()))
     return ('\n\n续篇仍未完成的原任务（只供交接参考）：\n' + json.dumps(pending, ensure_ascii=False)) if pending else ''
+
+
+def follow_on_pending_prompt(handoff):
+    pending = handoff.get('pending_work') or []
+    return ('\n\n交接时尚未完成的任务（供定位原记录）：\n' + json.dumps(pending, ensure_ascii=False)) if pending else ''
 
 
 def follow_on_originals(db, room, side, work_id):

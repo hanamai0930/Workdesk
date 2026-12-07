@@ -202,6 +202,9 @@ func (a *App) coordInputs(p *coordPlan, n *coordNode, root, id string) ([]map[st
 	if len(copies) == 0 {
 		return resolved, []string{}, []map[string]string{}, nil
 	}
+	if e := a.guardChatCopies(p.ProjectID, copies); e != nil {
+		return nil, nil, nil, e
+	}
 	records, files, attachments, e := saveChatCopies(root, id, copies)
 	if e != nil {
 		return nil, nil, nil, e

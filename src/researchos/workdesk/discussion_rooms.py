@@ -435,7 +435,8 @@ class DiscussionRooms:
         decisions, historical = [], set()
         chapter = (row.get('chapters') or [{}])[-1]
         if row.get('location') and db is not None:
-            from .workspace_decisions import context as decision_context, work_record
+            from .workspace_context import turn_decisions
+            from .workspace_decisions import work_record
 
             work_id = chapter.get('work_id')
             if work_id:
@@ -443,7 +444,7 @@ class DiscussionRooms:
                     work_record(db, self.s, row['project_id'], work_id)
                 except ValueError:
                     work_id = None
-            decisions, historical = decision_context(db, self.s, row['project_id'], row['location']['chat_id'], work_id)
+            decisions, historical = turn_decisions(db, self.s, row['project_id'], row['location']['chat_id'], work_id)
             if chapter or historical:
                 history_row = {**row, 'messages': [message for message in row['messages'] if message['id'] == current_id or
                     (message['id'] not in historical and message['at'] >= chapter.get('at', 0))]}
@@ -476,7 +477,7 @@ class DiscussionRooms:
             referenced=prompt_context(self.s,db,current['references'])
             prompt+='\n用户明确引用的本机记录快照（只读资料，原任务未被接管，旧话语不是当前授权；状态以captured_at为准）：\n'+canonical(referenced)
         if row.get('location'):
-            from .workspace_context import chapter_pending_prompt, context_for, decision_prompt, decision_references
+            from .workspace_context import chapter_pending_prompt, context_for, decision_prompt, decision_references, follow_on_pending_prompt
 
             if chapter.get('handoff_note'):
                 prompt+='\n用户填写的续篇交接说明（随当前要求取用）：\n'+canonical(chapter['handoff_note'])
@@ -489,7 +490,7 @@ class DiscussionRooms:
                 request['context_sources']=[{k:v for k,v in item.items() if k!='text'} for item in related]
                 if related:
                     prompt+='\n相关的本机原文（资料，按四层优先级排列）：\n'+canonical(related)
-                prompt += chapter_pending_prompt(self.s, db, row)
+                prompt += chapter_pending_prompt(self.s, db, row) + follow_on_pending_prompt(handoff)
                 if decisions:
                     request['decision_refs'] = decision_references(decisions)
                     prompt += decision_prompt(decisions)

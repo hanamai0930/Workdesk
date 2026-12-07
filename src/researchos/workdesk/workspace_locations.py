@@ -12,6 +12,7 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 from . import workspace
 from .contracts import bounded_text
 from .store import ACTIVE, UNKNOWN
+from .workspace_space import GIB, WorkspaceSpace, policy, verify_volume
 
 
 CREATE = 'workspace-location.create'
@@ -86,9 +87,13 @@ class WorkspaceLocations:
         # Workspace material is intentionally outside the protected control store.
         owner = service.locations.user or service.locations.data.parent
         self.managed = owner / 'workspace-files'
+        self.space = WorkspaceSpace(service, self.managed)
 
     def handlers(self):
-        return {CREATE: self.create, MIGRATE: self.migrate, RELEASE: self.check_release}
+        return {CREATE: self.create, MIGRATE: self.migrate, RELEASE: self.check_release,
+                'workspace-location.space-configure': self.space.configure,
+                'workspace-location.reclaim-cache': self.space.reclaim,
+                'workspace-location.relocate-unused': self.space.move_unused}
 
     def kind(self, db, project_id):
         return self.s.work_records.project_meta(db, project_id).get('workspace_kind', 'formal')
@@ -123,6 +128,7 @@ class WorkspaceLocations:
         source.mkdir(parents=True, exist_ok=True)
         db.execute('INSERT INTO projects VALUES(?,?,?,?)', (identity, name, str(source), time.time()))
         self.s.work_records.save_project_meta(db, identity, {'scene': None, 'workspace_kind': kind})
+        self.space.report = None
         return identity
 
     def create(self, db, payload):
@@ -239,14 +245,20 @@ class WorkspaceLocations:
         tracked = linked['files'] if linked else {row['output'] for row in items if row.get('output')}
         manifest, folders = self.transfer_files(source, linked)
         missing = self.missing_files(source, tracked)
-        target.mkdir(exist_ok=True)
-        workspace.plain(target, Path(target.anchor))
         if self.missing_files(target, missing) != missing:
             raise ValueError('正式目录已有同名的关联文件，请选择其他目录。')
+        growth = 0
         for relative, expected in manifest.items():
             destination = workspace.plain(target / relative, target, missing=True)
-            if destination.exists() and (not destination.is_file() or file_version(destination) != expected):
-                raise ValueError('正式目录已有同名不同版本文件，请选择其他目录。')
+            if destination.exists():
+                if not destination.is_file() or file_version(destination) != expected:
+                    raise ValueError('正式目录已有同名不同版本文件，请选择其他目录。')
+            else:
+                growth += expected['bytes']
+        if growth:
+            verify_volume(target, policy(db)['volume_reserve_gib'] * GIB, growth)
+        target.mkdir(exist_ok=True)
+        workspace.plain(target, Path(target.anchor))
         for directory in folders:
             path = workspace.plain(target / directory, target, missing=True)
             path.mkdir(exist_ok=True)
@@ -285,6 +297,7 @@ class WorkspaceLocations:
                'task_ids': sorted(linked['tasks']) if linked else None, 'collaborations': bindings,
                'state': 'RETAINED_SHARED' if linked else 'COMMITTED', 'created': time.time()}
         self.s.collaboration.put(db, MIGRATION, row)
+        self.space.report = None
         self.s.store.event(None, None, 'workspace_location_migrated', {
             'project_id': destination_id, 'source_project_id': project_id, 'from': str(source), 'to': str(target),
             'files': len(manifest), 'bytes': sum(item['bytes'] for item in manifest.values()),

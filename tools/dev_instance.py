@@ -9,6 +9,7 @@ import json
 import os
 from pathlib import Path, PurePosixPath
 import sqlite3
+import socket
 import subprocess
 import sys
 import time
@@ -22,7 +23,11 @@ sys.path.insert(0, str(BASE / 'src'))
 from researchos.workdesk.instance import configure_environment, load_profile
 from researchos.workdesk.paths import atomic_json, process_identity
 from researchos.workdesk.persistence import BACKUP_SECONDS, MAX_TOTAL, snapshot_file_limit
+from researchos.workdesk.store import digest
 from researchos.workdesk.workspace import io_path
+
+
+IDLE_EXIT_PAYLOAD = {'desktop_exit': True}
 
 
 class RequestRejected(RuntimeError):
@@ -31,6 +36,10 @@ class RequestRejected(RuntimeError):
 
 class RequestUncertain(RuntimeError):
     """Transport failed; a submitted command must not be repeated automatically."""
+
+
+class BackendHealthUnknown(ValueError):
+    """The registered listener disappeared while its owning process was still present."""
 
 
 class DesktopWorkActive(RuntimeError):
@@ -98,7 +107,7 @@ def checked_backend(profile):
     except RequestUncertain:
         if process_identity(state['pid'])['alive'] is False:
             return None
-        raise ValueError('开发服务健康状态未知；保留原进程，未发送控制命令。') from None
+        raise BackendHealthUnknown('开发服务健康状态未知；保留原进程，未发送控制命令。') from None
     if (health.get('app') != state['app'] or health.get('protocol') != state.get('protocol')
             or health.get('instance') != state.get('instance')
             or not same_path(health.get('program_base'), profile['program_root'])):
@@ -181,15 +190,135 @@ def command(profile, backend, kind, payload, *, operation_id=None):
     return receipt
 
 
+def stop_marker(profile):
+    return Path(profile['user_root']) / 'runtime/development-stop.json'
+
+
+def retirement_snapshot(profile, backend, ui):
+    if os.name != 'nt' or profile['channel'] != 'development' or not backend or not ui:
+        return None
+    state = backend['state']
+    revision = backend['identity'].get('implementation_revision')
+    if (state.get('core_engine') != 'go' or ui['state']['pid'] != state['pid']
+            or ui['state'].get('instance') != state.get('instance') or not isinstance(revision, str)
+            or len(revision) != 64 or any(c not in '0123456789abcdef' for c in revision)):
+        return None
+    return {'pid': state['pid'], 'creation': backend['process']['creation'], 'instance': state['instance'],
+            'port': state['port'], 'revision': revision}
+
+
+def listener_closed(port):
+    try:
+        # Windows may delay the local refusal for about two seconds.
+        with socket.create_connection(('127.0.0.1', port), timeout=2.5):
+            return False
+    except ConnectionRefusedError:
+        return True
+    except OSError:
+        return False
+
+
+def accepted_retirement(profile, desktop_instance=None):
+    """Find the exact stop command even when both of its listeners have closed."""
+    if os.name != 'nt' or profile['channel'] != 'development':
+        return None
+    try:
+        marker = read_json(stop_marker(profile))
+        if marker.get('instance_id') != profile['instance_id']:
+            return None
+        target = marker['go_backend']
+        identity, at = marker['operation_id'], marker['at']
+        if str(uuid.UUID(identity)) != identity or type(at) not in (int, float):
+            return None
+        data = Path(profile['data_root'])
+        state = read_json(data / 'backend.json')
+        if (state.get('core_engine') != 'go' or type(target['pid']) is not int or target['pid'] <= 0
+                or type(target['port']) is not int or not 1024 <= target['port'] <= 65535
+                or not all(state.get(key) == target[key] for key in ('pid', 'port', 'instance'))
+                or (desktop_instance is not None and target['instance'] != desktop_instance)):
+            return None
+        current = process_identity(target['pid'])
+        if (current['alive'] is not True or not isinstance(target.get('creation'), str)
+                or current['creation'] != target['creation']):
+            return None
+        revision = target['revision']
+        if not isinstance(revision, str) or len(revision) != 64 or any(c not in '0123456789abcdef' for c in revision):
+            return None
+        db_path = data / 'tasks.sqlite3'
+        if db_path.resolve() != db_path or not db_path.is_file():
+            return None
+        with closing(sqlite3.connect(db_path.as_uri() + '?mode=ro', uri=True, timeout=1)) as db:
+            saved = db.execute('SELECT receipt,created FROM commands WHERE id=? AND kind=? AND payload_hash=?',
+                               (identity, 'service.reload', digest(IDLE_EXIT_PAYLOAD))).fetchone()
+        if not saved or saved[1] < at:
+            return None
+        receipt = json.loads(saved[0])
+        if (receipt.get('instance') != target['instance'] or receipt.get('retire_service') is not True
+                or receipt.get('no_dispatch') is not True or receipt.get('history_preserved') is not True
+                or not listener_closed(target['port']) or not listener_closed(profile['ui_port'])):
+            return None
+        executable = Path(profile['program_root']) / 'runtime/workdesk-core' / revision / 'workdesk-core.exe'
+        if executable.resolve() != executable or not executable.is_file():
+            return None
+        return {**target, 'accepted_at': saved[1], 'executable': executable}
+    except (KeyError, TypeError, ValueError, AttributeError, OSError, sqlite3.Error):
+        return None
+
+
+def finish_retirement(profile, target):
+    """Finish the already retired Go owner by its verified Windows process handle."""
+    import ctypes as c
+    from ctypes import wintypes as w
+
+    kernel = c.WinDLL('kernel32', use_last_error=True)
+    kernel.OpenProcess.argtypes = [w.DWORD, w.BOOL, w.DWORD]
+    kernel.OpenProcess.restype = w.HANDLE
+    kernel.GetProcessTimes.argtypes = [w.HANDLE] + [c.POINTER(w.FILETIME)] * 4
+    kernel.QueryFullProcessImageNameW.argtypes = [w.HANDLE, w.DWORD, w.LPWSTR, c.POINTER(w.DWORD)]
+    kernel.WaitForSingleObject.argtypes = [w.HANDLE, w.DWORD]
+    kernel.WaitForSingleObject.restype = w.DWORD
+    kernel.TerminateProcess.argtypes = [w.HANDLE, w.UINT]
+    kernel.CloseHandle.argtypes = [w.HANDLE]
+    handle = kernel.OpenProcess(0x100000 | 0x1000 | 0x0001, False, target['pid'])
+    if not handle:
+        return process_identity(target['pid'])['alive'] is False
+    try:
+        size = w.DWORD(32768)
+        image = c.create_unicode_buffer(size.value)
+        created, ended, kernel_time, user_time = (w.FILETIME() for _ in range(4))
+        if (not kernel.GetProcessTimes(handle, c.byref(created), c.byref(ended), c.byref(kernel_time), c.byref(user_time))
+                or str((created.dwHighDateTime << 32) | created.dwLowDateTime) != target['creation']
+                or not kernel.QueryFullProcessImageNameW(handle, 0, image, c.byref(size))
+                or not same_path(image.value, target['executable'])):
+            return False
+        grace = max(0, min(10, target['accepted_at'] + 10 - time.time()))
+        event = kernel.WaitForSingleObject(handle, int(grace * 1000))
+        if event == 0:
+            return True
+        if event != 258 or not listener_closed(target['port']) or not listener_closed(profile['ui_port']):
+            return False
+        # The Go owner has already retired. Closing it also closes its
+        # non-inheritable kill-on-close Job handle for the compatibility bridge.
+        return kernel.TerminateProcess(handle, 137) and kernel.WaitForSingleObject(handle, 3000) == 0
+    finally:
+        kernel.CloseHandle(handle)
+
+
 def status(profile):
-    backend, ui = checked_backend(profile), checked_ui(profile)
+    stopping = False
+    try:
+        backend, ui = checked_backend(profile), checked_ui(profile)
+    except BackendHealthUnknown:
+        if accepted_retirement(profile) is None:
+            raise
+        backend, ui, stopping = None, None, True
     return {'channel': profile['channel'], 'instance_id': profile['instance_id'],
             'program_root': profile['program_root'], 'user_root': profile['user_root'],
             'data_root': profile['data_root'], 'ui_origin': ui['origin'] if ui else None,
             'ui_state': 'RUNNING' if ui else 'STOPPED',
-            'backend_state': 'RUNNING' if backend else 'STOPPED',
+            'backend_state': 'STOPPING' if stopping else 'RUNNING' if backend else 'STOPPED',
             'backend_identity': backend['identity'] if backend else None,
-            'stop_requested': (Path(profile['user_root']) / 'runtime/development-stop.json').exists()}
+            'stop_requested': stop_marker(profile).exists()}
 
 
 @contextmanager
@@ -286,11 +415,13 @@ def open_desktop(profile, ui):
 
 
 def start(profile, *, open_window=True):
-    marker = Path(profile['user_root']) / 'runtime/development-stop.json'
+    marker = stop_marker(profile)
     if marker.exists():
         saved = read_json(marker)
         if saved.get('instance_id') != profile['instance_id']:
             raise ValueError('停止意图不属于此开发实例；保留原文件。')
+        if accepted_retirement(profile):
+            raise ValueError('原开发进程仍在退出，请从开发停止入口完成退出后再启动。')
         # A fresh, explicit start is the only operation which clears the fence.
         marker.unlink()
     configure_environment(profile['program_root'])
@@ -390,7 +521,17 @@ def _close_desktop(profile):
 
 def stop(profile, *, desktop_instance=None):
     # Validate all reachable owners before creating the stop fence.
-    backend, ui = checked_backend(profile), checked_ui(profile)
+    try:
+        backend, ui = checked_backend(profile), checked_ui(profile)
+    except BackendHealthUnknown:
+        target = accepted_retirement(profile, desktop_instance)
+        if target is None:
+            raise
+        if not finish_retirement(profile, target):
+            raise RequestUncertain('原开发服务已接受退出，仍未确认进程结束；保留停止回执。') from None
+        backend, ui = checked_backend(profile), checked_ui(profile)
+        if backend or ui:
+            raise RequestUncertain('原开发服务正在退出时发现其他入口，保留实例状态以待核对。') from None
     if desktop_instance is not None:
         for owner in (ui, backend if backend and backend['state'].get('core_engine') == 'go' else None):
             if owner and owner['state'].get('instance') != desktop_instance:
@@ -398,8 +539,9 @@ def stop(profile, *, desktop_instance=None):
     for owner in (backend, ui):
         if owner and (owner['process']['alive'] is not True or owner['process']['creation'] is None):
             raise ValueError('开发进程创建身份未核对；未请求停止。')
-    marker = Path(profile['user_root']) / 'runtime/development-stop.json'
+    marker = stop_marker(profile)
     operation = str(uuid.uuid4())
+    target = retirement_snapshot(profile, backend, ui)
     marker.parent.mkdir(parents=True, exist_ok=True)
     if marker.exists():
         if read_json(marker).get('instance_id') != profile['instance_id']:
@@ -407,13 +549,16 @@ def stop(profile, *, desktop_instance=None):
         if backend:
             raise ValueError('开发停止意图已存在，原服务仍在；请核对原回执。')
     else:
+        stop_intent = {'instance_id': profile['instance_id'], 'operation_id': operation, 'at': time.time()}
+        if target:
+            stop_intent['go_backend'] = target
         with marker.open('x', encoding='utf-8') as stream:
-            json.dump({'instance_id': profile['instance_id'], 'operation_id': operation, 'at': time.time()}, stream)
+            json.dump(stop_intent, stream)
     can_undo_stop = backend is not None
     try:
         if backend:
-            payload = {'desktop_exit': True} if desktop_instance is not None else {}
-            receipt = command(profile, backend, 'service.reload', payload)
+            payload = IDLE_EXIT_PAYLOAD if desktop_instance is not None or target else {}
+            receipt = command(profile, backend, 'service.reload', payload, operation_id=operation if target else None)
             if not receipt.get('retire_service'):
                 raise RequestUncertain('开发服务尚未确认退休；保留停止意图与命令回执。')
             can_undo_stop = False
@@ -426,7 +571,9 @@ def stop(profile, *, desktop_instance=None):
                     raise RequestUncertain('开发控制进程状态未知；保留停止意图，未关闭界面。')
                 time.sleep(.1)
             else:
-                raise RequestUncertain('开发控制服务仍未退出；保留停止意图，不关闭未知后台。')
+                target = accepted_retirement(profile, desktop_instance)
+                if target is None or not finish_retirement(profile, target):
+                    raise RequestUncertain('开发控制服务仍未退出；保留停止意图，不关闭未知后台。')
         if ui and not (backend and ui['state']['pid'] == backend['state']['pid']
                        and backend['state'].get('core_engine') == 'go'):
             request_json(ui['origin'] + '/s/' + ui['state']['token'] + '/api/dev-exit',
@@ -507,7 +654,16 @@ def close_desktop(profile, pid, *, probe=False, pause_running=False):
     owner = active_desktop(profile)
     if not owner or pid != owner.get('pid'):
         raise ValueError('当前窗口与实例的桌面登记不符，请核对本机运行状态。')
-    backend, ui = checked_backend(profile), checked_ui(profile)
+    try:
+        backend, ui = checked_backend(profile), checked_ui(profile)
+    except BackendHealthUnknown:
+        desktop_instance = owner.get('process_instance')
+        if not desktop_instance or accepted_retirement(profile, desktop_instance) is None:
+            raise
+        if probe:
+            return {'state': 'FINISHING_RETIREMENT'}
+        stop(profile, desktop_instance=desktop_instance)
+        backend, ui = None, None
     if ui and ui['state'].get('instance') != owner.get('process_instance'):
         raise ValueError('界面服务已更换，请在当前实例核对后退出。')
     if backend:

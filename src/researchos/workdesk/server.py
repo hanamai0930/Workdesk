@@ -87,6 +87,10 @@ class Handler(BaseHTTPRequestHandler):
             elif parsed.path=='/api/v1/discussion-rooms':value=self.server.service.discussion_rooms.catalog(args.get('id',[None])[0])
             elif parsed.path=='/api/v1/workspace-chats':
                 value=self.server.service.workspace_chats.catalog(args.get('id',[None])[0],args.get('channel',[None])[0])
+            elif parsed.path=='/api/v1/workspace-space-files':
+                service = self.server.service
+                with service.store.read() as db:
+                    value = service.workspace_chats.locations.space.files(db, args.get('project_id', [''])[0])
             elif parsed.path=='/api/v1/workspace-context':
                 value=self.server.service.workspace_chats.search(args.get('id',[None])[0],args.get('channel',[None])[0],args.get('q',[''])[0])
             elif parsed.path=='/api/v1/workspace-decisions':

@@ -27,8 +27,10 @@ class WorkspaceChats:
 
     def handlers(self):
         from .workspace_decisions import save, archive
+        from .workspace_handoff import OPEN, execute
 
         return {CREATE: self.create, MESSAGE: self.message, CONTINUE: self.continue_chat,
+                OPEN: lambda db, payload: execute(self.s, db, payload),
                 'workspace-decision.save': lambda db, payload: save(db, self.s, payload),
                 'workspace-decision.archive': lambda db, payload: archive(db, self.s, payload),
                 SETTLE: self.replies.settle, STOP: self.replies.stop, **self.locations.handlers()}
@@ -250,6 +252,7 @@ class WorkspaceChats:
             visible = {project['id'] for project in projects}
             value = {'projects': projects, 'channels': CHANNELS,
                      'chats': [chat for chat in self.s.collaboration.all(db, KIND) if chat['project_id'] in visible],
+                     'space': self.locations.space.status(db, records_bytes),
                      'connections': self.s.resources.public_catalog(db), 'records_bytes': records_bytes, 'no_dispatch': True}
             if identity is None:
                 return value
