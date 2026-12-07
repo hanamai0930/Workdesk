@@ -160,9 +160,15 @@ def gemini_response(body: dict) -> dict:
 class RunGateway:
     def __init__(self, api_key: str, model: str, *, emit=lambda **v: None, binding=None,
                  allowed_models=None, upstream=None, _test_upstream=False, api_provider=None,
-                 provider_snapshot=None, catalog_sha256=None):
+                 provider_snapshot=None, catalog_sha256=None, antigravity_deepseek=False, grok_deepseek=False):
         self.provider = provider_for(api_provider, snapshot=provider_snapshot, catalog_sha256=catalog_sha256)
         self.provider_id = self.provider["id"]
+        if antigravity_deepseek and self.provider_id != "deepseek":
+            raise ValueError("Antigravity's DeepSeek wire requires the frozen DeepSeek provider")
+        self.antigravity_deepseek = antigravity_deepseek
+        if grok_deepseek and self.provider_id != "deepseek":
+            raise ValueError("Grok's DeepSeek wire requires the frozen DeepSeek provider")
+        self.grok_deepseek = grok_deepseek
         parsed = urlsplit(upstream or self.provider["base_url"])
         if _test_upstream:
             if parsed.scheme != "http" or parsed.hostname not in {"127.0.0.1", "localhost", "::1"} or parsed.username or parsed.password:
@@ -282,6 +288,12 @@ class RunGateway:
                     return handler.send_json(400, {"error": {"message": str(exc)}})
                 stream = operation == "streamGenerateContent"
                 body["stream"] = stream
+                if self.antigravity_deepseek:
+                    # The Gemini wire cannot replay DeepSeek's required reasoning
+                    # for tool turns. Use DeepSeek's non-thinking tool contract.
+                    body["thinking"] = {"type": "disabled"}
+                    if stream:
+                        body["stream_options"] = {"include_usage": True}
                 wire, translated = "chat_completions", True
         else:
             routes = {"/chat/completions": "chat_completions", "/v1/chat/completions": "chat_completions",
@@ -297,6 +309,14 @@ class RunGateway:
                 requested = body.get("model", self.model)
                 if requested.removesuffix("[1m]") != self.model:
                     return handler.send_json(400, {"error": {"message": "Model differs from the frozen connection"}})
+                if self.grok_deepseek and wire == "chat_completions":
+                    # The native OpenAI tool loop does not preserve DeepSeek-specific reasoning.
+                    if "max_completion_tokens" in body:
+                        body.setdefault("max_tokens", body.pop("max_completion_tokens"))
+                    body.pop("reasoning_effort", None)
+                    body["thinking"] = {"type": "disabled"}
+                    if stream:
+                        body["stream_options"] = {**(body.get("stream_options") or {}), "include_usage": True}
         try:
             endpoint = self._endpoint(wire, operation=operation)
         except ProtocolUnsupported as exc:
@@ -309,6 +329,10 @@ class RunGateway:
         attempt = uuid.uuid4().hex
         common = {"request_id": attempt, "api_provider": self.provider_id, "provider": self.provider_id,
                   "model": self.model, "protocol": wire, "binding": self.binding}
+        if google and self.antigravity_deepseek:
+            common.update(native_model_alias=selected, reasoning_mode="disabled")
+        elif self.grok_deepseek and wire == "chat_completions":
+            common["reasoning_mode"] = "disabled"
         self.emit(type="event", kind="model_request_intent", **common)
         headers = {"Content-Type": "application/json"}
         auth_type = self.provider.get("auth_by_wire", {}).get(wire, self.provider["auth"]["type"])

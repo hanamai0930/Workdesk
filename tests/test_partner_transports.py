@@ -354,8 +354,55 @@ sys.exit(7)
             native_config.write_text('# personal Grok settings\n', encoding='utf8')
             build_launch({**config, 'release_version':'2.0.9'})
             self.assertEqual(native_config.read_text(encoding='utf8'), '# personal Grok settings\n')
-            with self.assertRaisesRegex(ValueError, '官方账号'):
-                build_launch({**config, 'release_version':'2.0.9', 'route':'api'})
+            with self.assertRaisesRegex(ValueError, '未核实'):
+                build_launch({**config, 'release_version':'2.0.10', 'route':'api'})
+
+    def test_grok_build_byok_freezes_local_endpoint_and_model(self):
+        import tomllib
+        from researchos.workdesk.partners.worker import NativeRejected, PartnerWorker
+
+        class Rpc:
+            def __init__(self, actual_model):
+                self.actual_model = actual_model
+                self.calls = []
+
+            def request(self, method, params, **kwargs):
+                self.calls.append(method)
+                if method == 'initialize':
+                    return {'authMethods': [{'id': 'xai.api_key'}, {'id': 'grok.com'}]}
+                if method == 'session/new':
+                    return {'sessionId': 'native-grok', 'models': {
+                        'currentModelId': 'deepseek-flash',
+                        'availableModels': [{'modelId': 'deepseek-flash'}]}}
+                if method == 'session/prompt':
+                    return {'stopReason': 'end_turn', '_meta': {'modelId': self.actual_model}}
+                raise AssertionError(method)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            config = {'partner_id': 'grok', 'release_version': '2.0.9', 'route': 'api',
+                      'api_provider': 'deepseek', 'model': 'deepseek-flash', 'entry': [sys.executable],
+                      'home': str(Path(tmp) / 'account'), 'workspace': tmp,
+                      'gateway_url': 'http://127.0.0.1:1234', 'gateway_token': 'run-token'}
+            with self.assertRaisesRegex(ValueError, '本地'):
+                build_launch({**config, 'gateway_url': 'http://127.0.0.1:1234@external.invalid'})
+            for actual_model in ('deepseek-flash', 'unexpected-model'):
+                receipts = []
+                worker = PartnerWorker(config, receipts.append)
+                worker.spec = build_launch(config)
+                worker.rpc = Rpc(actual_model)
+                cfg = Path(worker.spec.env['GROK_HOME']) / 'config.toml'
+                native = tomllib.loads(cfg.read_text(encoding='utf8'))
+                self.assertEqual(worker.spec.argv[-3:], ['--model', 'deepseek-flash', 'acp'])
+                self.assertEqual(native['model']['deepseek-flash']['base_url'], 'http://127.0.0.1:1234/v1')
+                self.assertEqual(native['models']['allowed_models'], ['deepseek-flash'])
+                self.assertEqual(native['ui']['permission_mode'], 'ask')
+                self.assertNotIn('run-token', cfg.read_text(encoding='utf8'))
+                if actual_model == config['model']:
+                    worker._acp()
+                else:
+                    with self.assertRaisesRegex(NativeRejected, '任务回执'):
+                        worker._acp()
+                self.assertEqual(worker.rpc.calls, ['initialize', 'session/new', 'session/prompt'])
 
     def test_grok_build_sends_only_with_native_model_and_permission_receipts(self):
         from researchos.workdesk.partners.worker import NativeModelUnavailable, NativeRejected, PartnerWorker

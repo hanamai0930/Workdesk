@@ -22,7 +22,7 @@ import uuid
 
 from .model_options import ModelSelectionRejected, acp_catalog, apply_acp_models, claude_catalog, codex_protocol_catalog, grok_model, zcode_models
 from .gateway import RunGateway
-from .launch import build_launch, scene_mcp, unified_grok, uses_antigravity
+from .launch import ANTIGRAVITY_DEEPSEEK_ALIASES, antigravity_deepseek, build_launch, grok_byok, grok_byok_home, scene_mcp, unified_grok, uses_antigravity
 from .native_inventory import codex_inventory, claude_inventory
 from .permissions import checked as checked_permission, apply_acp, validate_codex_receipt
 from .auth import LoginOutput, redact_login_chunk
@@ -133,6 +133,7 @@ class PartnerWorker:
         self.config, self.output = dict(config), emit
         self.secret_values = [str(config.get("api_key", ""))]
         self.gateway = None
+        self.grok_api_lock = None
         self.window_workdir = None
         self.process = None
         self.rpc = None
@@ -198,19 +199,38 @@ class PartnerWorker:
     def start(self):
         if self.config.get("mode", "run") == "run":
             self.permission = checked_permission(self.config)
-        if unified_grok(self.config) and self.config.get("route") == "api":
-            raise NativeRejected("新版 Grok Build 当前仅支持官方账号连接；未发送模型请求。")
-        if self.config.get("route") == "api" and self.config.get("mode", "run") == "run" and not uses_antigravity(self.config):
+        if unified_grok(self.config) and self.config.get("route") == "api" and not grok_byok(self.config):
+            raise NativeRejected("该 Grok Build 版本未核实 DeepSeek API 接法；未发送模型请求。")
+        substitute_antigravity = antigravity_deepseek(self.config)
+        direct_antigravity = uses_antigravity(self.config) and not substitute_antigravity
+        if self.config.get("route") == "api" and self.config.get("mode", "run") == "run" and not direct_antigravity:
             provider = validate_binding(self.config)
             self.config["api_provider"] = provider["id"]
             key = self.config.pop("api_key", None)
             if not key:
                 raise NativeRejected("The selected API provider key is required; no model request was sent")
+            if grok_byok(self.config):
+                if provider["id"] != "deepseek":
+                    raise NativeRejected("此新版 Grok 工作连接使用 DeepSeek API；未发送模型请求。")
+                from ..paths import data_owner_lock
+                home = grok_byok_home(self.config)
+                if not home.is_absolute():
+                    raise NativeRejected("Grok Build 缺少可核对的本地工作端目录。")
+                home.mkdir(parents=True, exist_ok=True)
+                lock = data_owner_lock(home)
+                try:
+                    lock.__enter__()
+                except ValueError as exc:
+                    raise NativeRejected("此 Grok Build API 工作端正在运行另一条任务；未发送模型请求。") from exc
+                self.grok_api_lock = lock
+            allowed_models = (ANTIGRAVITY_DEEPSEEK_ALIASES if substitute_antigravity else
+                              [self.config["model"], *(self.config.get("options") or {}).get("model_aliases", [])])
             self.gateway = RunGateway(key, self.config["model"], emit=self.emit,
                 api_provider=provider["id"], provider_snapshot=self.config.get("api_provider_snapshot"),
                 catalog_sha256=self.config.get("api_catalog_sha256"),
                 binding={k: self.config.get(k) for k in ("run_id", "instance_id", "owner_epoch", "connection_id", "account_id", "secret_version", "api_catalog_sha256")},
-                allowed_models=[self.config["model"], *(self.config.get("options") or {}).get("model_aliases", [])]).start()
+                allowed_models=allowed_models, antigravity_deepseek=substitute_antigravity,
+                grok_deepseek=grok_byok(self.config)).start()
             self.config.update(gateway_url=self.gateway.url, gateway_token=self.gateway.token)
             self.secret_values.append(self.gateway.token)
         launch_config = self.config
@@ -408,7 +428,9 @@ class PartnerWorker:
              "clientCapabilities": {"fs": {"readTextFile": False, "writeTextFile": False}, "terminal": False}})
         methods = initialized.get("authMethods", [])
         antigravity = uses_antigravity(self.config)
+        substitute_antigravity = antigravity_deepseek(self.config)
         grok_v2 = unified_grok(self.config)
+        grok_api = grok_byok(self.config)
         self.emit(type="ready", native=initialized, auth_methods=methods)
         if self.config.get("mode") == "inspect":
             fields = self._auth_status("UNKNOWN", "OFFICIAL_INITIALIZE_ONLY")
@@ -454,7 +476,7 @@ class PartnerWorker:
             self.completed = True
             self.done.set()
             return
-        if grok_v2:
+        if grok_v2 and not grok_api:
             requested = self.config.get("model")
             if requested not in (None, "", "official-default") and not grok_model(requested):
                 raise NativeModelUnavailable("Grok 伙伴仅使用官方 Grok 型号；未发送消息。")
@@ -465,8 +487,9 @@ class PartnerWorker:
             if not any(method.get('id') == 'gemini-api-key' for method in methods):
                 raise NativeRejected('Antigravity CLI 未声明 Gemini API Key 认证，未发送模型请求。')
             self.rpc.request('authenticate', {'methodId': 'gemini-api-key'})
-            self.emit(type='event', kind='native_api_authentication_confirmed', api_provider='gemini',
-                      source='OFFICIAL_ACP_AUTHENTICATE_RECEIPT')
+            self.emit(type='event', kind='native_api_authentication_confirmed',
+                      api_provider='deepseek' if substitute_antigravity else 'gemini',
+                      native_auth_method='gemini-api-key', source='OFFICIAL_ACP_AUTHENTICATE_RECEIPT')
         servers = scene_mcp(self.config, self.spec.cwd)
         mcp_servers = [({'type': 'http', 'name': name, 'url': cfg['url'], 'headers': []}
                         if cfg['transport'] == 'http' else {'name': name, 'command': cfg['command'], 'args': cfg['args'], 'env': []})
@@ -504,12 +527,25 @@ class PartnerWorker:
         if grok_v2:
             actual_permission = (result.get("_meta") or {}).get("permissionMode")
             accepted = {"workspace": {"ask", "default"}, "full": {"always-approve", "bypassPermissions"}}[permission["value"]]
-            if not isinstance(actual_permission, str) or actual_permission not in accepted:
+            if (not isinstance(actual_permission, str) or actual_permission not in accepted) and not (grok_api and actual_permission is None):
                 raise NativeRejected("新版 Grok ACP 未确认所选审批方式；未发送消息。")
-            self.emit(type="event", kind="native_permission_applied", resolved_permission=permission,
-                      native={"permissionMode": actual_permission}, source="OFFICIAL_ACP_SESSION_CONFIGURATION")
-        if self.spec.route == "account" or antigravity:
-            if grok_v2:
+            if actual_permission is None:
+                self.emit(type="event", kind="native_permission_applied", resolved_permission=permission,
+                          source="OFFICIAL_ACP_LAUNCH_CONFIGURATION")
+            else:
+                self.emit(type="event", kind="native_permission_applied", resolved_permission=permission,
+                          native={"permissionMode": actual_permission}, source="OFFICIAL_ACP_SESSION_CONFIGURATION")
+        if substitute_antigravity:
+            if not self.gateway:
+                raise NativeRejected('Antigravity CLI 的 DeepSeek API 转发未就绪，未发送模型请求。')
+            _, native_model = apply_acp_models(self.rpc, self.session_id, result, 'gemini-3.1-pro', 'low')
+            if native_model != 'gemini-3.1-pro':
+                raise NativeModelUnavailable('Antigravity ACP 未确认已核对的型号，未发送模型请求。')
+            self.emit(type='event', kind='native_driver_alias_map', source='VERIFIED_ANTIGRAVITY_GEMINI_WIRE',
+                      native_model=native_model, api_provider='deepseek', model=self.config['model'],
+                      mapping={alias: self.config['model'] for alias in ANTIGRAVITY_DEEPSEEK_ALIASES})
+        elif self.spec.route == "account" or antigravity or grok_api:
+            if grok_v2 and not grok_api:
                 entries, current, model_option, _ = acp_catalog(result)
                 requested = self.config.get("model")
                 if requested in (None, "", "official-default"):
@@ -519,14 +555,17 @@ class PartnerWorker:
                     raise NativeModelUnavailable("新版 Grok ACP 未确认所选的官方 Grok 型号；未发送消息。")
             models,active=apply_acp_models(self.rpc,self.session_id,result,self.config.get("model"),
                                          (self.config.get("options") or {}).get("reasoningEffort"))
-            if grok_v2:
+            if grok_api:
+                if active != self.config.get("model") or not any(row["id"] == active for row in models):
+                    raise NativeModelUnavailable("新版 Grok ACP 未确认所选的 DeepSeek 型号；未发送消息。")
+            elif grok_v2:
                 models = [row for row in models if grok_model(row["id"])]
                 if active != requested or not any(row["id"] == active for row in models):
                     raise NativeModelUnavailable("新版 Grok ACP 未确认所选的官方 Grok 型号；未发送消息。")
                 self.config["model"] = active
             if models:
                 self.emit(type="event",kind="native_model_catalog",models=models,model=active)
-        if self.spec.partner_id == "gemini" and self.gateway:
+        if self.spec.partner_id == "gemini" and self.gateway and not antigravity:
             aliases = {m.get("modelId") for m in (result.get("models") or {}).get("availableModels", [])}
             aliases.discard(None)
             # This fixed runtime advertises the aliases its native helper and
@@ -541,6 +580,8 @@ class PartnerWorker:
         if self.stop_requested.is_set() or result.get("stopReason") == "cancelled":
             self.emit(type="stopped", native=result, remote_state="NATIVE_PROMPT_CANCELLED")
         else:
+            if grok_api and (result.get("_meta") or {}).get("modelId") != self.config.get("model"):
+                raise NativeRejected("Grok ACP 任务回执未确认所选的 DeepSeek 型号。")
             self._finish(native=result)
         self.done.set()
 
@@ -1319,6 +1360,9 @@ class PartnerWorker:
             self.window_workdir.cleanup()
         if self.gateway:
             self.gateway.close()
+        if self.grok_api_lock is not None:
+            self.grok_api_lock.__exit__(None, None, None)
+            self.grok_api_lock = None
         if self.process and hasattr(self.process, "close_transport"):
             self.process.close_transport()
 

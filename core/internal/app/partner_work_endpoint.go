@@ -16,7 +16,7 @@ func partnerReleaseView(release components.Release) map[string]any {
 	_ = json.Unmarshal(raw, &value)
 	if endpoint := workEndpointForRelease(value); endpoint != "" {
 		value["work_endpoint"] = endpoint
-		value["api_provider_allowlist"] = workEndpointAPIProviders(endpoint)
+		value["api_provider_allowlist"] = workEndpointAPIProviders(release.ComponentID, release.Version)
 		value["work_access_allowlist"] = migratedWorkAccess
 	}
 	return value
@@ -44,15 +44,34 @@ func workEndpointForRelease(release map[string]any) string {
 	return partnerWorkEndpoint(str(release["component_id"]), str(release["version"]))
 }
 
-func workEndpointAPIProviders(endpoint string) []string {
-	switch endpoint {
+func workEndpointAPIProviders(partner, version string) []string {
+	switch partnerWorkEndpoint(partner, version) {
 	case "antigravity":
+		if version == "1.5.25" {
+			return []string{"gemini", "deepseek"}
+		}
 		return []string{"gemini"}
 	case "grok-build-2":
+		if version == "2.0.9" {
+			return []string{"deepseek"}
+		}
 		return []string{}
 	default:
 		return nil
 	}
+}
+
+func workEndpointAllowsAPI(partner, version, provider string) bool {
+	allowed := workEndpointAPIProviders(partner, version)
+	return allowed == nil || slices.Contains(allowed, provider)
+}
+
+func workEndpointAllowsUpgrade(target components.Release, connection map[string]any) bool {
+	snapshot, _ := connection["release_snapshot"].(map[string]any)
+	current := partnerWorkEndpoint(target.ComponentID, str(snapshot["version"]))
+	next := partnerWorkEndpoint(target.ComponentID, target.Version)
+	return current == next && (str(connection["route"]) != "api" ||
+		workEndpointAllowsAPI(target.ComponentID, target.Version, connectionAPIProvider(connection)))
 }
 
 func checkWorkEndpointRoute(release, account map[string]any, route string) error {
@@ -60,15 +79,8 @@ func checkWorkEndpointRoute(release, account map[string]any, route string) error
 	if route == "account" && str(account["work_endpoint"]) != endpoint {
 		return errors.New("请选择此代工作端单独添加的官方账号")
 	}
-	if route == "api" {
-		switch endpoint {
-		case "antigravity":
-			if accountAPIProvider(account) != "gemini" {
-				return errors.New("Antigravity CLI 仅接入 Google / Gemini 官方 API")
-			}
-		case "grok-build-2":
-			return errors.New("Grok Build 2 目前使用官方账号连接，既有 API 连接可继续使用 Grok Build 1")
-		}
+	if route == "api" && !workEndpointAllowsAPI(str(release["component_id"]), str(release["version"]), accountAPIProvider(account)) {
+		return errors.New("此版本工作端未接入所选 API，请另选工作端版本或 API 服务")
 	}
 	return nil
 }

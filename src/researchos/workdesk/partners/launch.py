@@ -74,10 +74,28 @@ def unified_grok(config):
     return config.get("partner_id") == "grok" and str(config.get("release_version", "")).startswith("2.")
 
 
+def grok_byok(config):
+    return (unified_grok(config) and config.get("release_version") == "2.0.9" and config.get("route") == "api"
+            and config.get("mode", "run") == "run")
+
+
+def grok_byok_home(config):
+    return Path(config["home"]) / "grok-build-v2-deepseek"
+
+
 def uses_antigravity(config):
     entry = config.get('entry')
     return (config.get('partner_id') == 'gemini' and isinstance(entry, list) and bool(entry)
             and isinstance(entry[0], str) and Path(entry[0]).name.casefold() in {'agy.exe', 'agy'})
+
+
+ANTIGRAVITY_DEEPSEEK_RELEASE = '1.5.25'
+ANTIGRAVITY_DEEPSEEK_ALIASES = ('gemini-3.1-pro-preview', 'gemini-3.1-flash-lite-preview')
+
+
+def antigravity_deepseek(config):
+    return (uses_antigravity(config) and config.get('route') == 'api'
+            and config.get('api_provider') in (None, 'deepseek'))
 
 
 def _prepare_antigravity_settings(home, ask_approval, api_key_route):
@@ -214,11 +232,19 @@ def build_launch(config: dict) -> LaunchSpec:
     home, workspace = Path(config["home"]), Path(config["workspace"])
     if not home.is_absolute() or not workspace.is_absolute() or not workspace.is_dir():
         raise ValueError("Home and existing workspace must be absolute")
+    substitute_antigravity = antigravity_deepseek(config)
+    if substitute_antigravity:
+        if config.get('release_version') != ANTIGRAVITY_DEEPSEEK_RELEASE:
+            raise ValueError('此 Antigravity CLI 版本尚未核对 DeepSeek API 的原生消息格式。')
+        home /= 'antigravity-deepseek'
     grok_v2 = unified_grok(config)
     if grok_v2:
-        if route != "account":
-            raise ValueError("新版 Grok Build 当前仅支持官方账号连接，请使用原版本运行已有 API 连接。")
-        home = home / "grok-build-v2"
+        if route == "account":
+            home = home / "grok-build-v2"
+        elif grok_byok(config):
+            home = grok_byok_home(config)
+        else:
+            raise ValueError("该 Grok Build 版本未核实 DeepSeek API 接法。")
     home.mkdir(parents=True, exist_ok=True)
     # Account-mode startup also needs the official home to exist. API preset
     # writers happened to create it; login/inspection must prepare it explicitly.
@@ -256,12 +282,17 @@ def build_launch(config: dict) -> LaunchSpec:
         api = validate_binding(config)
         api_id, api_name = api["id"], api["name"]
         model_meta = next((row for row in api["models"] if row["id"] == model), {})
-        if antigravity:
+        if antigravity and not substitute_antigravity:
             if api_id != "gemini" or not config.get("api_key"):
                 raise ValueError("Antigravity CLI 的 API 连接需要对应的 Google Gemini API Key。")
         elif not model or not url or not token or not url.startswith("http://127.0.0.1:"):
             raise ValueError("API runs require the frozen model and a running bound loopback gateway")
-        if antigravity:
+        if substitute_antigravity:
+            if options.get('reasoningEffort') not in (None, '', 'default'):
+                raise ValueError('Antigravity CLI 的 DeepSeek 工具接线使用非思考模式，请选择默认强度。')
+            env.update(GOOGLE_GEMINI_BASE_URL=url, GEMINI_API_KEY=token)
+            limitations.append('ANTIGRAVITY_DEEPSEEK_TOOL_CALLS_USE_NON_THINKING_MODE')
+        elif antigravity:
             env["GEMINI_API_KEY"] = config["api_key"]
             limitations.append("ANTIGRAVITY_NATIVE_API; ONLY_NATIVE_USAGE_RECEIPTS_AVAILABLE")
         elif partner == "codex":
@@ -298,10 +329,25 @@ def build_launch(config: dict) -> LaunchSpec:
                        ANTHROPIC_DEFAULT_FABLE_MODEL=model,
                        CLAUDE_CODE_SUBAGENT_MODEL=model)
         elif partner == "grok":
-            native_id = "workdesk_" + api_id
-            _write(home / ".grok/config.toml", '\n'.join(['[models]', 'default = ' + _text(native_id),
-                   '[model.' + native_id + ']', 'model = ' + _text(model), 'base_url = ' + _text(url + "/v1"),
-                   'env_key = "WORKDESK_RUN_TOKEN"', 'api_backend = "chat_completions"', '']))
+            if grok_v2:
+                if api_id != "deepseek" or not re.fullmatch(r"http://127\.0\.0\.1:\d{1,5}", url):
+                    raise ValueError("Grok Build 2.0.9 的新版 API 路径仅接入 Workdesk 本地 DeepSeek 转发。")
+                if not model_meta or not isinstance(model_meta.get("context_tokens"), int):
+                    raise ValueError("新版 Grok Build 需要 DeepSeek 目录中已登记的型号。")
+                approval_mode = {"workspace": "ask", "full": "always-approve"}[permission["value"]]
+                env["GROK_MODELS_BASE_URL"] = url + "/v1"
+                _write(home / ".grok/config.toml", '\n'.join([
+                    '[models]', 'default = ' + _text(model), 'allowed_models = [' + _text(model) + ']',
+                    '[model.' + _text(model) + ']', 'model = ' + _text(model), 'base_url = ' + _text(url + "/v1"),
+                    'env_key = "WORKDESK_RUN_TOKEN"', 'api_backend = "chat_completions"',
+                    'context_window = ' + str(model_meta["context_tokens"]), '[ui]',
+                    'permission_mode = ' + _text(approval_mode),
+                    *(['[permission]', 'ask = ["Edit"]'] if approval_mode == "ask" else []), '']))
+            else:
+                native_id = "workdesk_" + api_id
+                _write(home / ".grok/config.toml", '\n'.join(['[models]', 'default = ' + _text(native_id),
+                       '[model.' + native_id + ']', 'model = ' + _text(model), 'base_url = ' + _text(url + "/v1"),
+                       'env_key = "WORKDESK_RUN_TOKEN"', 'api_backend = "chat_completions"', '']))
             env["WORKDESK_RUN_TOKEN"] = token
         elif partner == "gemini":
             env.update(GOOGLE_GEMINI_BASE_URL=url, GEMINI_API_KEY=token)
@@ -439,6 +485,8 @@ def build_launch(config: dict) -> LaunchSpec:
                 if permission:
                     approval_flags = {"workspace": ["--permission-mode", "default"], "full": ["--always-approve"]}
                     argv += approval_flags[permission["value"]]
+                if grok_byok(config):
+                    argv += ["--model", model]
                 argv += ["acp"]
             else:
                 argv += ["agent", "--no-leader", *permission["native"]["argv"], "stdio"] if permission else ["agent", "--no-leader", "stdio"]

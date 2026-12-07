@@ -255,6 +255,7 @@ export function SettingsPartners({initialPartner,initialMethod,mode='all',onRead
  const official=release?allOfficial.filter(a=>a.work_endpoint===release.work_endpoint):allOfficial;
  const account=official.find(a=>a.id===currentAccount?.id)||official.find(a=>a.auth_state==='AUTHENTICATED')||official[0];
  const apiSupported=compatibility?.state==='supported'&&allowsApi(release,selectedApiProvider);
+ const permittedApiNames=release?.api_provider_allowlist?.map(provider=>apiProviders.find(entry=>entry.id===provider)?.name||provider);
  const familyConnections=connections.filter(c=>!release||c.release_id===release.id||
   releases.some(r=>r.id===c.release_id&&r.work_endpoint===release.work_endpoint));
  const apiConnection=familyConnections.find(c=>c.route==='api'&&c.account_id===api?.id);
@@ -381,7 +382,7 @@ export function SettingsPartners({initialPartner,initialMethod,mode='all',onRead
    {dedicated&&<div className="wd-partners-method-heading"><div><h2>连接 API</h2><p>选择要使用的 API 服务，连接到 {endpointLabel(partner,release)}。</p></div>{apiAvailable&&<Status state={apiConnection?.state} text={apiConnection?.state==='VERIFIED'?'已连接':'已配置'}/>}</div>}
    <form className="wd-partners-api-form" onSubmit={event=>{event.preventDefault();void saveKey();}}>
     <label>{dedicated?'API 服务':'大模型 API'}<NativeSelect aria-label={dedicated?'API 服务':'大模型 API'} value={selectedApiProvider} disabled={blocked||savingApi||!apiProviders.length} onChange={event=>{setNotice('');setError('');setApiProviderId(event.currentTarget.value);}}>{!apiProviders.length&&<option value="">API 列表暂不可用</option>}{apiProviders.map(provider=><option key={provider.id} value={provider.id}>{provider.name}</option>)}</NativeSelect></label>
-    {!apiSupported&&<p className="wd-partners-note">{release?.api_provider_allowlist?.length===0?`${endpointLabel(partner,release)} 使用官方账号连接。`:release?.api_provider_allowlist?.length?`${endpointLabel(partner,release)} 支持 Google / Gemini 官方 API。`:compatibility?.reason||'当前工作端不支持所选 API。'}</p>}
+    {!apiSupported&&<p className="wd-partners-note">{permittedApiNames?.length===0?`${endpointLabel(partner,release)} 使用官方账号连接。`:permittedApiNames?.length?`${endpointLabel(partner,release)} 支持 ${permittedApiNames.join('、')}。`:compatibility?.reason||'当前工作端不支持所选 API。'}</p>}
     <label>API Key<Input aria-label="API Key" type="password" autoComplete="off" spellCheck={false} value={apiKey} disabled={blocked||savingApi||!apiSupported} onChange={event=>setApiKey(event.currentTarget.value)}/></label>
     {apiSupported&&readyChatKey&&api?.key_ready!==true&&<div><Button type="button" variant="outline" disabled={blocked||savingApi} onClick={()=>void saveKey(true)}>{dedicated?'使用已有 Key':'使用 Chat 的 Key'}</Button>
     {dedicated&&<p className="wd-partners-note">共用此服务已保存的 Chat API Key。</p>}</div>}

@@ -144,9 +144,20 @@ func TestMajorWorkEndpointMigrationKeepsOriginalConnections(t *testing.T) {
 		t.Fatal(original)
 	}
 	payload["release_id"] = candidate.ID
-	if _, err := a.partnerCommand(map[string]any{"id": ID(), "kind": "connection.save", "payload": payload}); err == nil {
-		t.Fatal("legacy API account accepted by Grok Build 2")
+	newAPI := partnerCommandReceipt(t, a, ID(), "connection.save", payload)
+	newAPIID := str(newAPI["receipt"].(map[string]any)["connection_id"])
+	if newAPIID == str(connection["id"]) {
+		t.Fatal("the replacement overwrote the original API connection")
 	}
+	unvalidated := localPartnerReleaseVersion(t, a, "grok", "2.0.13")
+	if workEndpointAllowsUpgrade(unvalidated, readPartnerObject(t, a, "connection", newAPIID)) {
+		t.Fatal("unvalidated Grok release can silently replace a DeepSeek connection")
+	}
+	payload["release_id"] = unvalidated.ID
+	if _, err := a.partnerCommand(map[string]any{"id": ID(), "kind": "connection.save", "payload": payload}); err == nil {
+		t.Fatal("unvalidated Grok release accepted the DeepSeek API connection")
+	}
+	payload["release_id"] = candidate.ID
 	payload["route"] = "account"
 	payload["account_id"] = newPartnerAccount(t, a, "grok", "official_login", "old account")
 	if _, err := a.partnerCommand(map[string]any{"id": ID(), "kind": "connection.save", "payload": payload}); err == nil {
@@ -155,4 +166,24 @@ func TestMajorWorkEndpointMigrationKeepsOriginalConnections(t *testing.T) {
 	newAccount := partnerCommandReceipt(t, a, ID(), "account.create", map[string]any{"partner_id": "grok", "kind": "official_login", "label": "Grok Build 2", "release_id": candidate.ID})
 	payload["account_id"] = newAccount["receipt"].(map[string]any)["account_id"]
 	partnerCommandReceipt(t, a, ID(), "connection.save", payload)
+}
+
+func TestWorkEndpointDeepSeekSupportIsReleaseSpecific(t *testing.T) {
+	for _, row := range []struct {
+		partner, version, provider string
+		allowed                    bool
+	}{
+		{"gemini", "1.5.25", "deepseek", true},
+		{"gemini", "1.5.25", "gemini", true},
+		{"gemini", "1.5.25", "openai", false},
+		{"gemini", "1.5.26", "deepseek", false},
+		{"gemini", "1.5.26", "gemini", true},
+		{"grok", "2.0.9", "deepseek", true},
+		{"grok", "2.0.9", "openai", false},
+		{"grok", "2.0.13", "deepseek", false},
+	} {
+		if got := workEndpointAllowsAPI(row.partner, row.version, row.provider); got != row.allowed {
+			t.Errorf("%s %s %s allow = %t, want %t", row.partner, row.version, row.provider, got, row.allowed)
+		}
+	}
 }

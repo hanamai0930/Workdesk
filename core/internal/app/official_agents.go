@@ -334,7 +334,6 @@ func (a *App) activateOfficialAgent(ctx context.Context, row officialAgentUpdate
 		}
 		targets := []map[string]any{}
 		retained := 0
-		targetEndpoint := partnerWorkEndpoint(release.ComponentID, release.Version)
 		gaps := []string{}
 		oldIDs := []string{}
 		var adapted *partnerNativeRelease
@@ -351,7 +350,7 @@ func (a *App) activateOfficialAgent(ctx context.Context, row officialAgentUpdate
 			if n >= 0 {
 				continue
 			}
-			if partnerWorkEndpoint(release.ComponentID, version) != targetEndpoint {
+			if !workEndpointAllowsUpgrade(release, c) {
 				retained++
 				continue
 			}
@@ -405,7 +404,7 @@ func (a *App) activateOfficialAgent(ctx context.Context, row officialAgentUpdate
 		for _, c := range conns {
 			snap, _ := c["release_snapshot"].(map[string]any)
 			version := str(snap["version"])
-			if n, _ := components.CompareVersions(version, release.Version); n > 0 || partnerWorkEndpoint(release.ComponentID, version) != targetEndpoint {
+			if n, _ := components.CompareVersions(version, release.Version); n > 0 || !workEndpointAllowsUpgrade(release, c) {
 				versions = append(versions, version)
 			}
 		}
@@ -493,7 +492,7 @@ func (a *App) applyOfficialAgent(ctx context.Context, row officialAgentUpdate) (
 	for _, c := range conns {
 		snap, _ := c["release_snapshot"].(map[string]any)
 		version := str(snap["version"])
-		if n, ok := components.CompareVersions(version, candidate.Version); ok && n < 0 && partnerWorkEndpoint(candidate.ComponentID, version) == partnerWorkEndpoint(candidate.ComponentID, candidate.Version) {
+		if n, ok := components.CompareVersions(version, candidate.Version); ok && n < 0 && workEndpointAllowsUpgrade(candidate, c) {
 			ids = append(ids, str(c["release_id"]))
 		}
 	}
