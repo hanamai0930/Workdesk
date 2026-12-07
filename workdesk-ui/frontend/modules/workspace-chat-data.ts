@@ -14,8 +14,19 @@ export type Catalog = {connections:Connection[]; preferred_routes?:Record<string
 export type Quote = {message_id:string; revision:number; text_sha256:string; start:number; end:number; chat_id?:string; channel?:string; side?:Side};
 export type CapturedQuote = Quote & {text:string; author?:string; role?:string; member?:Member; href?:string; location?:Original['location']};
 export type Original = {location:{chat_id:string;channel:string;side:Side};message_id:string;revision:number;text_sha256:string;href:string;at:number;author?:string;role:string;text?:string;layer?:number};
-export type Message = {id:string; revision:number; text_sha256:string; role:string; text:string; at:number; href?:string; command_id?:string; member?:Member; mentions?:Member[]; quotes?:CapturedQuote[]; object_references?:import('./workspace-file-sidebar').FrozenWorkspaceObject[]; source?:{run_id?:string;context_sources?:Original[];discussion_round?:number}; output_images?:import('../components/output-images').OutputImage[]};
-export type Room = {id:string; revision:number; messages:Message[]; can_continue?:boolean; problem?:string; pending?:{member:Member; run_id?:string; source?:{run_id?:string}}; chapters?:{id:string;title:string;at:number;previous_message_id:string;number:number;handoff?:Original[];handoff_note?:string}[];
+export type DecisionScope = 'project'|'chat'|'work';
+export type DecisionSourceKey = {
+  chat_id:string;channel:string;side:Side;message_id:string;revision:number;text_sha256:string;work_id?:string;
+};
+export type DecisionSource = DecisionSourceKey & {href:string;text:string;available?:boolean};
+export type DecisionProof = {id:string;revision:number;title:string;text:string;scope:DecisionScope;scope_id:string;source:DecisionSource};
+type DecisionVersion = DecisionProof & {project_id:string;state:'active'|'archived';updated:number};
+export type WorkspaceDecision = DecisionVersion & {history:DecisionVersion[];effective?:boolean};
+export type DecisionRead = {decisions:WorkspaceDecision[];no_dispatch:true};
+export type ChapterTask = {id:string;title:string;state:string;href:string;requirement?:string};
+export type Message = {id:string; revision:number; text_sha256:string; role:string; text:string; at:number; href?:string; command_id?:string; member?:Member; mentions?:Member[]; quotes?:CapturedQuote[]; object_references?:import('./workspace-file-sidebar').FrozenWorkspaceObject[]; source?:{run_id?:string;context_sources?:Original[];decision_refs?:DecisionProof[];discussion_round?:number}; output_images?:import('../components/output-images').OutputImage[]};
+export type Room = {id:string; revision:number; messages:Message[]; can_continue?:boolean; problem?:string; pending?:{member:Member; run_id?:string; source?:{run_id?:string}}; chapters?:{id:string;title:string;at:number;previous_message_id:string;number:number;handoff?:Original[];handoff_note?:string;work_id?:string;
+  decision_refs?:DecisionProof[];pending_work?:ChapterTask[]}[];
   replies?:{id:string;member:Member;message_id:string;status:string;at:number;started_at?:number;state?:string;problem?:string;can_steer?:boolean;round?:number;mode?:string;source?:{run_id?:string;attempt_id:string}}[]};
 export type ChatRead = {projects:Project[]; chats:WorkspaceChat[]; connections:Catalog; records_bytes?:number|null; chat?:WorkspaceChat; room?:Room};
 type Origin = {chat_id:string; channel:string; side:Side};
@@ -25,7 +36,7 @@ export type Work = {id:string; task_id:string; origin:Origin; title:string; requ
 export type WorkReceipt = {id:string; work_id:string; channel:string; at:number; text:string; href?:string};
 export type TeamWork = {id:string; origin:Origin; title:string; requirement:string; participants:string[]; state:string; created:number; href:string; strategy:string};
 export type WorkRead = {tasks:Work[]; followups?:Work[]; receipts:WorkReceipt[]; collaborations?:TeamWork[]};
-export type WorkDetail = Work & {instructions:{id:string; origin:Origin; text:string; references:CapturedQuote[]; object_references?:import('./workspace-file-sidebar').FrozenWorkspaceObject[]; context_sources?:Original[]; at:number; attempt_id:string; baseline:FileFingerprint|null; baselines?:Record<string,FileFingerprint|null>; deliver:boolean; configuration?:{model:string;effort:string;work_access?:string;work_access_label?:string;source_label?:string}}[]; rounds:{attempt_id:string; run_id?:string; can_steer?:boolean; state:string; answer?:string; delivery?:Delivery|null; version?:Delivery|null; problem?:string}[]; source_messages?:Message[]};
+export type WorkDetail = Work & {instructions:{id:string; origin:Origin; text:string; references:CapturedQuote[]; object_references?:import('./workspace-file-sidebar').FrozenWorkspaceObject[]; context_sources?:Original[]; decision_refs?:DecisionProof[]; at:number; attempt_id:string; baseline:FileFingerprint|null; baselines?:Record<string,FileFingerprint|null>; deliver:boolean; configuration?:{model:string;effort:string;work_access?:string;work_access_label?:string;source_label?:string}}[]; rounds:{attempt_id:string; run_id?:string; can_steer?:boolean; state:string; answer?:string; delivery?:Delivery|null; version?:Delivery|null; problem?:string}[]; source_messages?:Message[]};
 export type Version = import('./workspace-file-sidebar').WorkspaceFilePreview & {bytes:number};
 export type VersionRead = {file:string; files:string[]; before:Version|null; after:Version|null; diff?:string};
 

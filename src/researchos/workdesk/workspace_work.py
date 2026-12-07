@@ -214,8 +214,12 @@ class WorkspaceWork:
                     effective[key] = bounded_text(payload[key],label,200)
         self.s.monitor.guard(db, effective)
         effective, resource = self.s.resources.before(db, 'independent.send', effective)
-        from .workspace_context import context_for
+        from .workspace_context import chapter_pending_prompt, context_for, decision_prompt, decision_references
+        from .workspace_decisions import context as decision_context
+
         provider = effective['_connection_binding']['provider']
+        decisions, historical = decision_context(db, self.s, project_id,
+            work['origin']['chat_id'] if work else chat['id'], work['id'] if work else None)
         chapter = (room.get('chapters') or [{}])[-1]
         if chapter.get('handoff_note'):
             effective['goal'] += '\n\n用户填写的续篇交接说明：\n' + json.dumps(chapter['handoff_note'], ensure_ascii=False)
@@ -223,9 +227,10 @@ class WorkspaceWork:
         if handoff.get('note'):
             effective['goal'] += '\n\n用户填写的后续聊天交接说明（资料，随当前要求取用）：\n' + json.dumps(handoff['note'], ensure_ascii=False)
         related = context_for(db, {**room, 'location': {**room['location'], 'side': 'work'}}, provider, text,
-                              {ref['message_id'] for ref in references}, inherited=handoff.get('references', ()))
+                              {ref['message_id'] for ref in references}, inherited=handoff.get('references', ()), historical=historical)
         if related:
             effective['goal'] += '\n\n相关的本机原文（按四层优先级排列，仅作为资料）：\n' + json.dumps(related, ensure_ascii=False)
+        effective['goal'] += chapter_pending_prompt(self.s, db, room) + decision_prompt(decisions)
         if not work:
             binding=effective['_connection_binding']
             access=payload.get('work_access',binding.get('work_access','workspace'))
@@ -257,6 +262,8 @@ class WorkspaceWork:
                        'baselines': baselines, 'deliver': deliver}
         if related:
             instruction['context_sources'] = [{key: value for key, value in item.items() if key != 'text'} for item in related]
+        if decisions:
+            instruction['decision_refs'] = decision_references(decisions)
         if objects:
             instruction['object_references'] = objects
         spec=task['spec']

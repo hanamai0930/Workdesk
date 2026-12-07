@@ -332,10 +332,11 @@ function taskFileVersion(work:WorkDetail):VersionSelection {
     {attempt:work.instructions.at(-1)!.attempt_id,tab:'before'};
 }
 
-export function WorkInspector({id,view,onClose,onFollowup,onRefresh,refreshKey,onReference,onContinue,onTool}:{
+export function WorkInspector({id,view,onClose,onFollowup,onRefresh,refreshKey,onReference,onContinue,onTool,onDecisionSource}:{
   id:string;view:View;onClose:()=>void;onFollowup:(work:Work)=>void;onRefresh:()=>void;refreshKey:string;
   onReference?:(reference:WorkspaceObjectReference)=>void;onContinue?:(file:string)=>void;
   onTool?:(kind:'document'|'computer',taskId:string)=>void;
+  onDecisionSource?:(work:Work, origin:Work['origin'], id:string, text:string, kind:'instruction'|'activity')=>void;
 }) {
   const [work,setWork]=useState<WorkDetail>();
   const [error,setError]=useState('');
@@ -407,10 +408,16 @@ export function WorkInspector({id,view,onClose,onFollowup,onRefresh,refreshKey,o
           <small><time>{stamp.format(instruction.at*1000)}</time></small>
           {instruction.configuration&&<p className="sub" aria-label="派工时的配置">{[instruction.configuration.source_label,modelName(instruction.configuration.model),effortLabel(instruction.configuration.effort),instruction.configuration.work_access_label||permissionSummary[instruction.configuration.work_access||'']].filter(Boolean).join(' · ')}</p>}
           <p className="wd-chat-message-text">{instruction.text}</p>
+          {onDecisionSource&&instruction.text.trim()&&<button type="button" className="chip" onClick={()=>
+            onDecisionSource(work,instruction.origin,instruction.id,instruction.text,'instruction')}>设为约定</button>}
           <QuoteList quotes={instruction.references||[]} view={{...view,chatId:instruction.origin.chat_id,channel:instruction.origin.channel}}/>
           {(instruction.object_references||[]).map((entry,i)=><WorkspaceObjectSource key={i} object={entry}/>)}
-          {!!instruction.context_sources?.length&&<details><summary>本轮参考的工作区原文</summary><ul>
-            {instruction.context_sources.map(source=><li key={source.message_id}><a href={source.href}>{roomName(source.location.channel)} · {source.location.side==='work'?'Work':'Chat'} · {stamp.format(source.at*1000)}</a></li>)}
+          {!!(instruction.context_sources?.length||instruction.decision_refs?.length)&&<details><summary>本轮参考的工作区原文</summary><ul>
+            {instruction.decision_refs?.map(decision=><li key={decision.id}>
+              <strong>{decision.title}</strong> · 第 {decision.revision} 版 · {decision.source.available!==false&&decision.source.href?.startsWith('#workspace/')?
+                <a href={decision.source.href}>查看原文</a>:<small>原文当前不可访问</small>}
+            </li>)}
+            {instruction.context_sources?.map(source=><li key={source.message_id}><a href={source.href}>{roomName(source.location.channel)} · {source.location.side==='work'?'Work':'Chat'} · {stamp.format(source.at*1000)}</a></li>)}
           </ul></details>}
            {fixed&&instruction.attempt_id&&<button type="button" className="chip" onClick={()=>setVersion({attempt:instruction.attempt_id,tab:'before'})}>查看本轮原稿</button>}
            {Object.entries(instruction.baselines||(work.file?{[work.file]:instruction.baseline}:{})).map(([file,baseline])=><p key={file} className="wd-chat-hash">
@@ -427,6 +434,8 @@ export function WorkInspector({id,view,onClose,onFollowup,onRefresh,refreshKey,o
         {(tab==='activity'||tab==='versions')&&work.rounds.map((round,index)=><section className="detailbox wd-chat-round" id={'workspace-round-'+round.attempt_id} key={round.attempt_id}>
           <h4>第 {index+1} 轮 · {round.delivery?'已交付':workState(round.state)}</h4>
           {tab==='activity'&&<>{round.answer&&<SafeMarkdown text={round.answer}/>}
+          {onDecisionSource&&round.answer?.trim()&&['COMPLETED','DELIVERY_PENDING','ROUND_COMPLETE','NO_FILE_CHANGE','DELIVERED'].includes(round.state.toUpperCase())&&
+            <button type="button" className="chip" onClick={()=>onDecisionSource(work,work.origin,round.attempt_id,round.answer!,'activity')}>设为约定</button>}
           {round.problem&&<p role="status">{round.problem}</p>}
           {round.run_id&&<>
              <a className="chip" href={'#work/partners/run/'+encodeURIComponent(round.run_id)}>打开原生运行与审批</a>

@@ -89,6 +89,11 @@ class Handler(BaseHTTPRequestHandler):
                 value=self.server.service.workspace_chats.catalog(args.get('id',[None])[0],args.get('channel',[None])[0])
             elif parsed.path=='/api/v1/workspace-context':
                 value=self.server.service.workspace_chats.search(args.get('id',[None])[0],args.get('channel',[None])[0],args.get('q',[''])[0])
+            elif parsed.path=='/api/v1/workspace-decisions':
+                from .workspace_decisions import catalog as decision_catalog
+                service = self.server.service
+                with service.store.read() as db:
+                    value = decision_catalog(db, service, args.get('chat_id',[None])[0],args.get('work_id',[None])[0])
             elif parsed.path=='/api/v1/workspace-collaboration':
                 from .workspace_collaboration import view as collaboration_view
                 value=collaboration_view(self.server.service,args.get('id',[None])[0],args.get('channel',[None])[0])

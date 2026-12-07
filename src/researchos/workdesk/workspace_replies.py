@@ -84,6 +84,8 @@ class WorkspaceReplies:
                     launches.append(result['launch_attempt'])
                     reserved.add(provider(request))
                     entry.update(status='running',attempt_id=pending['attempt_id'],context_sources=pending.get('context_sources',[]))
+                    if pending.get('decision_refs'):
+                        entry['decision_refs'] = pending['decision_refs']
                 finally:
                     db.execute('RELEASE workspace_reply')
             row['reply_queue'].remove(request)
@@ -117,6 +119,8 @@ class WorkspaceReplies:
                       'memory_references':request.get('memory_references',[]),'context_sources':request.get('context_sources',[])}
             if request.get('mode')=='discussion':
                 source['discussion_round']=request['round']
+            if request.get('decision_refs'):
+                source['decision_refs'] = request['decision_refs']
             message = {'id':uid(),'revision':1,'role':'assistant','text':answer,'at':result.get('ended_at') or time.time(),
                        'member':request['member'],'source':source,'command_id':self.s.command_identity,'location':row['location']}
             row['messages'].append(message)

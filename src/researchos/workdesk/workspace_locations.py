@@ -269,6 +269,10 @@ class WorkspaceLocations:
                 db.execute('UPDATE tasks SET project_id=?,grant=NULL WHERE id=?', (destination_id, task_id))
                 db.execute("UPDATE record_scopes SET project_id=? WHERE kind='task' AND record_id=? AND project_id=?",
                            (destination_id, task_id, project_id))
+            from .workspace_decisions import move_chat
+
+            work_ids = [record['id'] for kind, record in linked['records'] if kind == 'workspace_work']
+            move_chat(db, self.s, project_id, destination_id, chat['id'], work_ids)
         else:
             db.execute('UPDATE projects SET name=?,root=? WHERE id=?', (name, str(target), project_id))
             db.execute('UPDATE tasks SET grant=NULL WHERE project_id=?', (project_id,))

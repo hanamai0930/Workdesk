@@ -26,7 +26,11 @@ class WorkspaceChats:
         self.locations = WorkspaceLocations(service)
 
     def handlers(self):
+        from .workspace_decisions import save, archive
+
         return {CREATE: self.create, MESSAGE: self.message, CONTINUE: self.continue_chat,
+                'workspace-decision.save': lambda db, payload: save(db, self.s, payload),
+                'workspace-decision.archive': lambda db, payload: archive(db, self.s, payload),
                 SETTLE: self.replies.settle, STOP: self.replies.stop, **self.locations.handlers()}
 
     def chat(self, db, identity):
@@ -202,7 +206,7 @@ class WorkspaceChats:
 
     def continue_chat(self,db,payload):
         required={'chat_id','channel','revision','title'}
-        if not required<=set(payload)<=required|{'handoff_note'}:
+        if not required<=set(payload)<=required|{'handoff_note','work_id'}:
             raise ValueError('请填写续篇标题。')
         room = self.room(db,payload['chat_id'],payload['channel'])
         if type(payload['revision']) is not int or payload['revision']!=room['revision']:
@@ -214,10 +218,18 @@ class WorkspaceChats:
         note=payload.get('handoff_note','')
         if not isinstance(note,str) or len(note)>4000:
             raise ValueError('续篇交接说明最多 4,000 字。')
-        from .workspace_context import chapter_handoff
+        from .workspace_context import chapter_handoff, chapter_work, decision_references
+        from .workspace_decisions import context
+
+        work_id = payload.get('work_id')
+        pending = chapter_work(self.s, db, room, work_id)
+        decisions, hidden = context(db, self.s, room['project_id'], room['location']['chat_id'], work_id)
         chapter = {'id':uid(),'title':bounded_text(payload['title'],'续篇标题',160),'at':time.time(),
                    'previous_message_id':anchor['id'],'number':len(chapters)+2,
-                   'handoff_note':note.strip(),'handoff':chapter_handoff(db,room)}
+                   'handoff_note':note.strip(),'handoff':chapter_handoff(db,room,hidden),
+                   'decision_refs':decision_references(decisions),'pending_work':pending}
+        if work_id is not None:
+            chapter['work_id'] = work_id
         chapters.append(chapter)
         self.s.discussion_rooms.save(db,room)
         return {'id':room['id'],'chapter':chapter,'no_dispatch':True}

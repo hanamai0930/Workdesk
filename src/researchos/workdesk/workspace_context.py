@@ -73,21 +73,22 @@ def locate(place, message, href):
             'author': (message.get('member') or {}).get('provider'), 'role': message['role']}
 
 
-def context_for(db, room, provider, topic, excluded, *, inherited=()):
+def context_for(db, room, provider, topic, excluded, *, inherited=(), historical=()):
     terms = topic_terms(topic)
     named_channel = focus_channel(topic)
     chapter = (room.get('chapters') or [None])[-1]
     found = []
     for place, message, href in originals(db, room):
-        if message['id'] in excluded or message['role'] not in ('user', 'assistant'):
+        if message['id'] in excluded or message['id'] in historical or message['role'] not in ('user', 'assistant'):
             continue
         if (message.get('source') or {}).get('in_reply_to') in excluded and place==room['location']:
             continue
-        same_chat = place['chat_id'] == room['location']['chat_id']
+        same_session = (place['chat_id'], place['channel']) == (room['location']['chat_id'], room['location']['channel'])
+        same_session = same_session and (chapter is None or message['at'] >= chapter['at'])
         author = (message.get('member') or {}).get('provider')
         named = {member['provider'] for member in message.get('mentions',[])}
         own = author == provider or message.get('addressed_to')==provider or provider in named or (author is None and place['channel'] == provider)
-        layer = (0 if same_chat else 2) + (0 if own else 1)
+        layer = (0 if same_session else 2) + (0 if own else 1)
         sample = message['text'].lower()
         score = sum(term in sample for term in terms)
         if named_channel and place['channel']==named_channel:
@@ -102,7 +103,8 @@ def context_for(db, room, provider, topic, excluded, *, inherited=()):
         wanted={value['message_id']:value for value in saved}
         for place,message,href in originals(db,room):
             prior=wanted.get(message['id'])
-            if prior and message['id'] not in excluded and prior['text_sha256']==text_hash(message['text']):
+            if (prior and message['id'] not in excluded and message['id'] not in historical
+                    and prior['text_sha256']==text_hash(message['text'])):
                 author=(message.get('member') or {}).get('provider')
                 layer=1 if author==provider or place['channel']==provider or message.get('addressed_to')==provider else 2
                 found.append((layer-1,0,-message['at'],place,message,href))
@@ -130,13 +132,14 @@ def focus_channel(topic):
     return None
 
 
-def chapter_handoff(db,room):
-    """Rebuild a bounded handoff from full originals, including superseding decisions."""
+def chapter_handoff(db, room, historical=()):
+    """Rebuild supporting material from full originals, keeping it distinct from decisions."""
     decisions=re.compile(r'确认|决定|约定|最终|改成|改用|采用|保留|以后|先不|暂不|不要|必须|待(?:办|确认)|最终版|\b(?:decision|decided|must|instead|agreed|pending)\b',re.I)
     seen=set()
     found=[]
     for place,message,href in originals(db,room):
-        if place['chat_id']!=room['location']['chat_id'] or message['role'] not in ('assistant','user'):
+        if (place['chat_id'] != room['location']['chat_id'] or message['id'] in historical
+                or message['role'] not in ('assistant','user')):
             continue
         body=' '.join(message['text'].split())
         if not body or body in seen:
@@ -145,6 +148,71 @@ def chapter_handoff(db,room):
         weight=(2 if message['role']=='user' else 1) if decisions.search(body) else 0
         found.append((weight,message['at'],place,message,href))
     return [locate(place,message,href) for _,_,place,message,href in sorted(found,key=lambda item:item[:2],reverse=True)[:18]]
+
+
+def decision_references(decisions):
+    return [{**{key: row[key] for key in ('id', 'revision', 'title', 'text', 'scope', 'scope_id')},
+             'source': {key: value for key, value in row['source'].items() if key != 'text'}}
+            for row in decisions]
+
+
+def decision_prompt(decisions):
+    if not decisions:
+        return ''
+    return ('\n\n本轮适用的用户确认约定\n'
+            '按当前明确指令执行；本轮例外只适用于本轮。以下约定已经按适用范围和当前版本核对。'
+            '任务范围的约定用于所交接的任务。历史消息和旧交接中的不同做法只用于回看。'
+            '约定提供工作背景，授权仍以本轮权限为准。\n'
+            + json.dumps(decision_references(decisions), ensure_ascii=False))
+
+
+def chapter_work(service, db, room, work_id=None, *, previous=None):
+    place = room['location']
+    visible = WorkRecords.visible('task', 't.id')
+    query = f"""SELECT c.data FROM collaboration c JOIN tasks t ON t.id=json_extract(c.data,'$.task_id')
+      LEFT JOIN record_scopes s ON s.kind='task' AND s.record_id=t.id
+      WHERE c.kind='workspace_work' AND json_extract(c.data,'$.project_id')=?
+      AND COALESCE(s.project_id,t.project_id)=? AND json_extract(c.data,'$.origin.chat_id')=?
+      AND {visible}"""
+    values = [room['project_id'], room['project_id'], place['chat_id']]
+    if previous is not None:
+        if not previous:
+            return []
+        keys = [row['id'] for row in previous]
+        query += ' AND c.id IN (' + ','.join('?' for _ in keys) + ')'
+        values.extend(keys)
+    elif work_id is not None:
+        if not isinstance(work_id, str):
+            raise ValueError('请选择要交接的 Work 任务。')
+        query += ' AND c.id=?'
+        values.append(work_id)
+    else:
+        query += " AND json_extract(c.data,'$.origin.channel')=?"
+        values.append(place['channel'])
+    rows = db.execute(query + ' ORDER BY c.updated DESC,c.id', values).fetchall()
+    if work_id is not None and not rows:
+        raise ValueError('请选择本聊天可用的 Work 任务。')
+    pending = []
+    for raw, in rows:
+        work = json.loads(raw)
+        instruction = work['instructions'][-1]
+        attempt = service.store.attempt(instruction['attempt_id'], db)
+        state = service.workspace_work.round_state(work, instruction, attempt)
+        if state == 'DELIVERED':
+            continue
+        href = '#workspace/' + '/'.join(quote(part,safe='') for part in
+            (work['origin']['chat_id'], work['origin']['channel'], 'work', 'task', work['id']))
+        pending.append({'id': work['id'], 'title': work['title'], 'state': state, 'href': href,
+                        'requirement': instruction['text'][:600]})
+        if len(pending) == 6:
+            break
+    return pending
+
+
+def chapter_pending_prompt(service, db, room):
+    chapter = (room.get('chapters') or [{}])[-1]
+    pending = chapter_work(service, db, room, previous=chapter.get('pending_work', ()))
+    return ('\n\n续篇仍未完成的原任务（只供交接参考）：\n' + json.dumps(pending, ensure_ascii=False)) if pending else ''
 
 
 def follow_on_originals(db, room, side, work_id):
