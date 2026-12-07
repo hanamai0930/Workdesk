@@ -26,7 +26,7 @@ SPREADSHEETS = {'.xls', '.xlsx', '.xlsm', '.ods', '.csv', '.tsv', '.numbers'}
 COMMON_FIELDS = {'title', 'note', 'tags', 'collection_id'}
 CONTENT_FIELDS = {'page': 'body', 'link': 'url', 'file': 'file'}
 SUMMARY_FIELDS = '''r.id, r.collection_id, r.title, r.kind, r.category, r.note, r.tags,
-    r.created, r.updated, r.trashed_at, r.revision, f.filename, f.mime, f.bytes, f.preview,
+    r.created, r.updated, r.trashed_at, r.revision, f.filename, f.mime, f.bytes, f.preview, f.sha256,
     w.project_id AS source_project_id, w.project_name AS source_project_name, w.file AS source_file'''
 ITEM_JOINS = '''LEFT JOIN resource_space_files AS f ON f.item_id=r.id
     LEFT JOIN resource_space_workspaces AS w ON w.item_id=r.id'''
@@ -144,7 +144,7 @@ def item_dict(row, *, detail=False):
     if source['project_id']:
         item['source_workspace'] = source
     if item['kind'] != 'file':
-        for key in ('filename', 'mime', 'bytes', 'preview'):
+        for key in ('filename', 'mime', 'bytes', 'preview', 'sha256'):
             item.pop(key, None)
     if detail:
         if item['kind'] != 'page':

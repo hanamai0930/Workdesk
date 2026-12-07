@@ -130,7 +130,7 @@ class Handler(BaseHTTPRequestHandler):
             elif parsed.path=='/api/v1/workspace-work':
                 value=self.server.service.workspace_work.catalog(args.get('chat_id',[None])[0],args.get('id',[None])[0])
             elif parsed.path=='/api/v1/workspace-work-version':
-                value=self.server.service.workspace_work.version(*(args.get(key,[None])[0] for key in ('id','attempt_id','file','tab','sheet')))
+                value=self.server.service.workspace_work.version(*(args.get(key,[None])[0] for key in ('id','attempt_id','file','tab','sheet','sha256')))
             elif parsed.path=='/api/v1/workspace-work-targets':
                 value=self.server.service.workspace_work.target_versions(args.get('project',[''])[0],args.get('file',[]))
             elif parsed.path=='/api/v1/workspace-object-version':

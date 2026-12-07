@@ -73,7 +73,7 @@ def locate(place, message, href):
             'author': (message.get('member') or {}).get('provider'), 'role': message['role']}
 
 
-def context_for(db, room, provider, topic, excluded):
+def context_for(db, room, provider, topic, excluded, *, inherited=()):
     terms = topic_terms(topic)
     named_channel = focus_channel(topic)
     chapter = (room.get('chapters') or [None])[-1]
@@ -95,8 +95,8 @@ def context_for(db, room, provider, topic, excluded):
         if score:
             found.append((layer, -score, -message['at'], place, message, href))
     result = []
-    if chapter:
-        saved=chapter.get('handoff',[])
+    if chapter or inherited:
+        saved=[*inherited, *(chapter.get('handoff',[]) if chapter else [])]
         # Check current visibility and exact originals. A moved/deleted record cannot be
         # pulled back into the prompt just because it was once in a chapter's handoff.
         wanted={value['message_id']:value for value in saved}
@@ -145,6 +145,30 @@ def chapter_handoff(db,room):
         weight=(2 if message['role']=='user' else 1) if decisions.search(body) else 0
         found.append((weight,message['at'],place,message,href))
     return [locate(place,message,href) for _,_,place,message,href in sorted(found,key=lambda item:item[:2],reverse=True)[:18]]
+
+
+def follow_on_originals(db, room, side, work_id):
+    place = {**room['location'], 'side': side}
+    href = '#workspace/' + '/'.join(quote(place[key], safe='') for key in ('chat_id', 'channel', 'side'))
+    if work_id is not None:
+        if side != 'work' or not isinstance(work_id, str):
+            raise ValueError('交接任务来源无效。')
+        row = db.execute("SELECT data FROM collaboration WHERE kind='workspace_work' AND id=?", (work_id,)).fetchone()
+        work = json.loads(row[0]) if row else {}
+        if work.get('project_id') != room['project_id'] or any(
+            work.get('origin', {}).get(key) != place[key] for key in ('chat_id', 'channel')
+        ):
+            raise ValueError('请选择当前聊天中的 Work 任务。')
+        instruction = work['instructions'][-1]
+        ids = {instruction['id'], instruction['attempt_id']}
+        found = [locate(location, message, link) for location, message, link in originals(db, room)
+                 if message['id'] in ids]
+        if not found:
+            raise ValueError('原任务已无法回读。')
+        return href + '/task/' + quote(work_id, safe=''), sorted(found, key=lambda item: item['at'])
+    rows = (locate(location, message, link) for location, message, link in originals(db, room)
+            if location == place and message['role'] in ('user', 'assistant'))
+    return href, sorted(rows, key=lambda item: item['at'], reverse=True)[:2]
 
 
 def search(db, room, query):

@@ -228,6 +228,9 @@ class TaskExecutionCommands:
             db.execute('UPDATE attempts SET result=?,state=? WHERE id=?',(canonical(recovered),recovered['state'],attempt['id']))
             db.execute('UPDATE tasks SET state=?,updated=? WHERE id=?',(recovered['state'],time.time(),task['id']))
             report['recovered_state']=recovered['state']
+            if task['spec'].get('execution')=='partner_native':
+                from .workspace_objects import cleanup_exited_native_inputs
+                cleanup_exited_native_inputs(db,self.store.attempt(attempt['id'],db))
         if (task['spec'].get('runtime_mode')=='official' and not active and report['known_local_scopes_exited']
                 and (report.get('exact_turn') or {}).get('account_verified') is True
                 and report.get('protocol_terminal') in {'completed','failed','interrupted'}

@@ -453,6 +453,8 @@ def run(service, task, attempt, stop, resume=None, note='', *, rpc=None, poll_in
     # lost: that is an unknown delivery, never a reason to call start again.
     started = False
     run_id = None
+    object_inputs = None
+    tools_exited = False
     try:
         with service.store.write() as db:
             latest=service.store.attempt(attempt['id'],db)
@@ -461,6 +463,13 @@ def run(service, task, attempt, stop, resume=None, note='', *, rpc=None, poll_in
                         'owned_job':{'active_processes':0,'no_process_started':True},'remote_model_state':'NOT_SENT',
                         'execution':'partner_native','stop_requested':True,'errors':[]}
             service.workspace_work.check_start(db, task, latest)
+            from .workspace_objects import prepare_native_inputs
+            object_inputs = prepare_native_inputs(service, db, task, latest)
+            if object_inputs is not None:
+                text += object_inputs.prompt()
+                service.store.event(task['id'], attempt['id'], 'workspace_object_input_prepared',
+                                    {'files': object_inputs.records, 'staging': object_inputs.receipt(),
+                                     'comprehension': 'NOT_ATTESTED'}, db)
             service.store.update_attempt(attempt['id'],'SEND_INTENT',db=db)
             service.store.event(task['id'],attempt['id'],'partner_dispatch_intent',
                                 {**identity,'connection_id':binding['id'],'connection_revision':binding['revision'],'no_retry_on_unknown':True},db)
@@ -482,7 +491,9 @@ def run(service, task, attempt, stop, resume=None, note='', *, rpc=None, poll_in
             state = current.get('state')
             if state in {'COMPLETED', 'FAILED', 'FAILED_NO_SEND', 'CANCELLED', 'STOPPED_RUNTIME'} | UNKNOWN:
                 with service.store.read() as db:
-                    return normalize(current, task, attempt, stop_requested=bool(stop_wanted), db=db)
+                    result = normalize(current, task, attempt, stop_requested=bool(stop_wanted), db=db)
+                tools_exited = result.get('known_tools_exited') is True
+                return result
             # Event.wait returns immediately after stop; use time.sleep then
             # continue polling the same owner until its exit/unknown receipt.
             time.sleep(poll_interval)
@@ -498,3 +509,6 @@ def run(service, task, attempt, stop, resume=None, note='', *, rpc=None, poll_in
                 'known_tools_exited': not started, 'owned_job': None if started else {'active_processes': 0},
                 'remote_model_state': 'UNKNOWN' if started else 'NOT_SENT', 'errors': [{'class': type(exc).__name__, 'message': str(exc)[:1200]}],
                 'usage_source': 'CORE_PARTNER_REQUEST_RECEIPTS', 'usage_mirrored': False}
+    finally:
+        if object_inputs is not None and (not started or tools_exited):
+            object_inputs.close()

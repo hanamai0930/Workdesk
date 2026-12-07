@@ -67,8 +67,10 @@ for (const [eventName, title, Panel] of [
 ] as const) {
   window.addEventListener(eventName, event => {
     const context = (event as CustomEvent).detail;
-    if (typeof context?.project_id !== 'string' || !context.project_id || document.querySelector('dialog[data-project-tool]')) return;
-    void projectMemory(context.project_id);
+    const resourceDocument=eventName==='workdesk-document-tools'&&context?.project_id===''&&
+      (context.convert_file?.ref?.kind==='resource'||context.resource_merge?.source?.ref?.kind==='resource'||typeof context.focus_job==='string');
+    if (typeof context?.project_id !== 'string' || (!context.project_id&&!resourceDocument) || document.querySelector('dialog[data-project-tool]')) return;
+    if(context.project_id)void projectMemory(context.project_id);
     const dialog = document.createElement('dialog');
     dialog.id = eventName.slice('workdesk-'.length)+'-dialog';
     dialog.dataset.projectTool = '';

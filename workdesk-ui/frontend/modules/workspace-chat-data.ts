@@ -3,7 +3,8 @@ import {effortNames,reasoningLevels} from './work-model-picker';
 
 export type Side = 'chat' | 'work';
 export type Project = {id:string; name:string; root:string; kind?:'formal'|'temporary'|'pure'; parent_id?:string|null; local_bytes?:number|null; migration_problem?:string};
-export type WorkspaceChat = {id:string; project_id:string; title:string; created:number; updated:number};
+export type WorkspaceChat = {id:string; project_id:string; title:string; created:number; updated:number;
+  handoff?:{chat_id:string;title:string;note:string;href:string;references:Original[]}};
 export type Member = {provider:string; model:string; effort:string; tier:string; connection_id:string; connection_revision:string};
 type Model = {id:string; name?:string; default_effort?:string; efforts?:string[]; tiers?:string[]};
 type ConnectionRoute = 'account'|'api';
@@ -23,7 +24,7 @@ type Delivery = {at:number; result_id:string; snapshot_hash:string; attempt_id:s
 export type Work = {id:string; task_id:string; origin:Origin; title:string; requirement?:string; file:string; files?:string[]; partner_id:string; state:string; created:number; last_instruction_at?:number; delivery?:Delivery|null};
 export type WorkReceipt = {id:string; work_id:string; channel:string; at:number; text:string; href?:string};
 export type TeamWork = {id:string; origin:Origin; title:string; requirement:string; participants:string[]; state:string; created:number; href:string; strategy:string};
-export type WorkRead = {tasks:Work[]; receipts:WorkReceipt[]; collaborations?:TeamWork[]};
+export type WorkRead = {tasks:Work[]; followups?:Work[]; receipts:WorkReceipt[]; collaborations?:TeamWork[]};
 export type WorkDetail = Work & {instructions:{id:string; origin:Origin; text:string; references:CapturedQuote[]; object_references?:import('./workspace-file-sidebar').FrozenWorkspaceObject[]; context_sources?:Original[]; at:number; attempt_id:string; baseline:FileFingerprint|null; baselines?:Record<string,FileFingerprint|null>; deliver:boolean; configuration?:{model:string;effort:string;work_access?:string;work_access_label?:string;source_label?:string}}[]; rounds:{attempt_id:string; run_id?:string; can_steer?:boolean; state:string; answer?:string; delivery?:Delivery|null; version?:Delivery|null; problem?:string}[]; source_messages?:Message[]};
 export type Version = import('./workspace-file-sidebar').WorkspaceFilePreview & {bytes:number};
 export type VersionRead = {file:string; files:string[]; before:Version|null; after:Version|null; diff?:string};

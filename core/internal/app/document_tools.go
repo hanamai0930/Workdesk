@@ -31,6 +31,7 @@ type toolGrant struct {
 	Process            string            `json:"process_instance"`
 	Expires            float64           `json:"expires_at"`
 	Tool               string            `json:"tool_version"`
+	ResourceOnly       bool              `json:"resource_only,omitempty"`
 	RepositoryVersions map[string]string `json:"repository_versions,omitempty"`
 	Inputs             []Artifact        `json:"input_versions"`
 	Parameters         map[string]any    `json:"parameters"`
@@ -62,6 +63,13 @@ const eligibleContexts = ` FROM tasks t JOIN attempts a ON a.task_id=t.id
  AND a.id=(SELECT id FROM attempts WHERE task_id=t.id ORDER BY started DESC,id DESC LIMIT 1)`
 
 func checkToolBinding(s *storage.Session, g toolGrant) error {
+	if g.ResourceOnly {
+		if g.Tool != documentVersion || g.ProjectID != "" || g.ProjectRoot != "" || g.TaskID != "" ||
+			g.AttemptID != "" || g.SpecHash != "" || g.RequestID != "" {
+			return errors.New("资料文件作业不能关联项目任务")
+		}
+		return nil
+	}
 	root, e := projectRoot(s, g.ProjectID)
 	if e != nil {
 		return e
@@ -143,9 +151,12 @@ func (a *App) createToolGrant(s *storage.Session, id string, p map[string]any) (
 	}
 	g := toolGrant{RequestID: str(p["request_id"]), ID: id, Actor: "Human control command", ProjectID: str(p["project_id"]), TaskID: str(p["task_id"]), AttemptID: str(p["attempt_id"]), SpecHash: str(p["spec_hash"]), Tool: str(p["tool_version"]), Parameters: params, Expires: now() + 900, Process: a.Process, Implementation: a.Implementation, Inputs: []Artifact{}}
 	var e error
-	g.ProjectRoot, e = projectRoot(s, g.ProjectID)
-	if e != nil {
-		return nil, e
+	g.ResourceOnly = g.Tool == documentVersion && g.ProjectID == ""
+	if !g.ResourceOnly {
+		g.ProjectRoot, e = projectRoot(s, g.ProjectID)
+		if e != nil {
+			return nil, e
+		}
 	}
 	if e = checkToolBinding(s, g); e != nil {
 		return nil, e
@@ -195,7 +206,7 @@ func (a *App) freezeDocumentInputs(s *storage.Session, g *toolGrant, params map[
 	if action == "convert" {
 		source := str(params["source_format"])
 		if (format != "pdf" && format != "docx" && format != "md" && format != "html") ||
-			(source != "pdf" && source != "docx" && source != "md" && source != "markdown" && source != "html" && source != "txt") ||
+			(source != "pdf" && source != "docx" && source != "md" && source != "markdown" && source != "html" && source != "txt" && source != "csv" && source != "pptx") ||
 			source == format || (source == "markdown" && format == "md") || len(files) != 1 || str(params["expected_input_sha256"]) == "" {
 			return errors.New("请选择可转换的文件版本和不同的输出格式")
 		}
@@ -223,11 +234,29 @@ func (a *App) freezeDocumentInputs(s *storage.Session, g *toolGrant, params map[
 	if (action != "edit" && action != "create" && action != "convert") || (action == "edit" && (len(files) < 1 || len(files) > maxInputs)) || (action == "create" && len(files) != 0) {
 		return errors.New("输入数量不符合所选的文档操作")
 	}
+	if g.ResourceOnly && action != "convert" &&
+		!(action == "edit" && format == "pdf" && len(files) >= 2 &&
+			params["pages"] == nil && params["fields"] == nil && params["content"] == nil) {
+		return errors.New("资料文件支持格式转换或合并 2 至 16 个 PDF")
+	}
 	total := 0
+	resources := map[string]bool{}
 	for _, v := range files {
 		var input Artifact
 		var e error
-		if ref, ok := v.(map[string]any); ok {
+		if g.ResourceOnly {
+			ref, ok := v.(map[string]any)
+			if !ok || len(ref) != 4 || ref["kind"] != "resource" {
+				return errors.New("请选择准确的资料文件版本")
+			}
+			input, _, e = resourceDocumentInput(s, str(ref["source"]), number(ref["revision"]), str(ref["sha256"]))
+			if e == nil {
+				if resources[input.ResourceID] || (action == "edit" && (input.Mime != "application/pdf" || !strings.EqualFold(filepath.Ext(input.Path), ".pdf"))) {
+					return errors.New("合并时请选择不同的 PDF 资料文件")
+				}
+				resources[input.ResourceID] = true
+			}
+		} else if ref, ok := v.(map[string]any); ok {
 			input, e = a.priorDocumentInput(s, g.ProjectID, ref)
 		} else {
 			name := str(v)
@@ -250,6 +279,33 @@ func (a *App) freezeDocumentInputs(s *storage.Session, g *toolGrant, params map[
 		g.Inputs = append(g.Inputs, input)
 	}
 	return nil
+}
+
+// Resource files are stored in the library. Never reopen a linked workspace
+// path, which can point to different bytes after the file was collected.
+func resourceDocumentInput(s *storage.Session, id string, revision int64, digest string) (Artifact, []byte, error) {
+	invalid := errors.New("资料文件版本已变化或已移入回收站，请重新选择")
+	if !uuidPattern.MatchString(id) || revision < 1 || len(digest) != 64 {
+		return Artifact{}, nil, invalid
+	}
+	rows, err := s.Execute(`SELECT f.filename,f.mime,f.bytes,f.content
+		FROM resource_space_items r JOIN resource_space_files f ON f.item_id=r.id
+		WHERE r.id=? AND r.revision=? AND r.kind='file' AND r.trashed_at IS NULL AND f.sha256=?
+		AND f.bytes BETWEEN 1 AND ? AND length(f.content)=f.bytes`, []any{id, revision, digest, documentInputLimit})
+	if err != nil {
+		return Artifact{}, nil, err
+	}
+	if len(rows.Rows) != 1 {
+		return Artifact{}, nil, invalid
+	}
+	row := rows.Rows[0]
+	name := str(row[0])
+	data, ok := row[3].([]byte)
+	if !ok || !filepath.IsLocal(name) || filepath.Base(name) != name || strings.ContainsAny(name, "/\\:") ||
+		fmt.Sprintf("%x", sha256.Sum256(data)) != digest {
+		return Artifact{}, nil, invalid
+	}
+	return Artifact{ResourceID: id, ResourceRev: revision, Path: name, Mime: str(row[1]), Bytes: int64(len(data)), SHA256: digest}, data, nil
 }
 
 // Resolve a project artifact version to its immutable job result. The caller
@@ -367,10 +423,27 @@ func (a *App) newAuthorizedJob(g toolGrant) *Job {
 // could race a subsequent user edit.
 func (a *App) documentRequest(job *Job) (map[string]any, func(), error) {
 	var g toolGrant
+	resourceBytes := map[string][]byte{}
 	e := a.write(func(s *storage.Session) error {
 		var err error
 		g, err = a.loadToolGrant(s, job.AuthorizationID)
-		return err
+		if err != nil {
+			return err
+		}
+		for _, input := range g.Inputs {
+			if input.ResourceID == "" {
+				continue
+			}
+			current, raw, err := resourceDocumentInput(s, input.ResourceID, input.ResourceRev, input.SHA256)
+			if err != nil {
+				return err
+			}
+			if current != input {
+				return errors.New("资料文件版本已变化")
+			}
+			resourceBytes[input.ResourceID] = raw
+		}
+		return nil
 	})
 	if e != nil {
 		return nil, nil, e
@@ -389,7 +462,9 @@ func (a *App) documentRequest(job *Job) (map[string]any, func(), error) {
 	files := []string{}
 	for i, v := range g.Inputs {
 		var data []byte
-		if v.SourceJobID != "" {
+		if v.ResourceID != "" {
+			data = resourceBytes[v.ResourceID]
+		} else if v.SourceJobID != "" {
 			data, e = readProjectVersion(a.Profile.DataRoot, filepath.FromSlash(v.RelativePath), v.Bytes, v.SHA256)
 		} else {
 			data, e = inputBytes(g.ProjectRoot, v.Path)
@@ -468,6 +543,9 @@ func (a *App) documentJobs(q url.Values, id string) (any, error) {
 	}
 	args := []any{}
 	sql := "SELECT data,state FROM core_tool_jobs WHERE 1=1"
+	if q.Get("resource_only") == "1" {
+		sql += " AND project_id='' AND json_extract(data,'$.tool_version')='document/1'"
+	}
 	if id != "" {
 		sql += " AND id=?"
 		args = append(args, id)

@@ -1,10 +1,12 @@
 import {useEffect, useRef, useState} from 'react';
 import {coreClient as core, CoreRequestError} from './client';
-import {DocumentForm, type DocumentInput, type Capability, type VersionTemplate, templateFormat} from './document-form';
+import {DocumentForm, type DocumentInput, type Capability, type VersionTemplate, type ResourceVersionRef, templateFormat} from './document-form';
 import './document-tools.css';
 
-type ConversionSource = {file:string;sha256:string};
-type Target = {project_id:string; project_root?:string; task_id?:string; merge_pdf?:string; convert_file?:ConversionSource; focus_job?:string};
+type ConversionSource = {file:string;sha256:string;ref?:ResourceVersionRef};
+type ResourcePDF = {file:string;title?:string;ref:ResourceVersionRef};
+type ResourceMerge = {source:ResourcePDF;choices:ResourcePDF[]};
+type Target = {project_id:string; project_root?:string; task_id?:string; merge_pdf?:string; convert_file?:ConversionSource; resource_merge?:ResourceMerge; focus_job?:string};
 type Binding = {task_id:string; attempt_id:string; spec_hash:string; title:string};
 type Artifact = {path:string; relative_path?:string; sha256:string; bytes:number; mime:string};
 type Decision = {path:string; sha256:string; decision:string; note?:string};
@@ -26,20 +28,50 @@ function ConversionForm({source,disabled,submit,capabilities}:{source:Conversion
   const [basename,setBasename]=useState(baseName(source.file).replace(/\.[^.]+$/,'')+'-转换');
   const [error,setError]=useState('');
   const name=basename.trim()+'.'+format;
+  const officePdf=(from==='docx'||from==='pptx')&&format==='pdf';
+  const missingOffice=officePdf&&capabilities[from]?.operations?.render_pages===false;
+  const dependencyMissing=missingOffice||capabilities[format]?.ready===false||(from==='pptx'&&capabilities.pptx?.ready===false);
   return <form onSubmit={event=>{
     event.preventDefault();setError('');
     if(!basename.trim()||/[\\/:*?"<>|]/.test(basename)||name.length>140){setError('请输入普通文件名，格式后缀会自动添加。');return;}
-    submit({files:[source.file],parameters:{action:'convert',format,name,source_format:from,expected_input_sha256:source.sha256}});
+    if(!dependencyMissing)submit({files:[source.ref||source.file],parameters:{action:'convert',format,name,source_format:from,expected_input_sha256:source.sha256}});
   }}><fieldset disabled={disabled}>
     <label>源文件<output>{source.file}</output></label>
     <small>SHA-256 {source.sha256}</small>
     <div className="dt-cols"><label>保存格式<select value={format} onChange={event=>setFormat(event.target.value as Format)}>
       {choices.map(value=><option value={value} key={value}>{conversionFormats[value]}</option>)}
     </select></label><label>输出文件名<input required value={basename} onChange={event=>setBasename(event.target.value)}/></label></div>
-    <p>{from==='docx'&&format==='pdf'?'使用本机 Office 转换器保留分页。':'转换可读取的正文，扫描件可先做 OCR。'}</p>
+    <p>{officePdf?'使用本机 Office 转换器导出原版式。':from==='pptx'?'按幻灯片顺序提取文字和表格正文。':
+      from==='csv'?(format==='html'?'读取 UTF-8 CSV 并输出 HTML 表格。':'读取 UTF-8 CSV 并转换数据正文。'):'转换可读取的正文，扫描件可先做 OCR。'}</p>
     {error&&<p role="alert">{error}</p>}
-    {capabilities[format]?.ready===false&&<p role="status">当前实例缺少此格式的文档组件。</p>}
-    <button type="submit" disabled={capabilities[format]?.ready===false}>确认转换并登记作业</button>
+    {dependencyMissing&&<p role="status">{missingOffice?'当前实例缺少 Office 页面渲染组件。':'当前实例缺少所需的文档组件。'}</p>}
+    <button type="submit" disabled={dependencyMissing}>确认转换并登记作业</button>
+  </fieldset></form>;
+}
+
+function ResourceMergeForm({merge,disabled,submit}:{merge:ResourceMerge;disabled:boolean;submit:(input:DocumentInput)=>void}) {
+  const [selected,setSelected]=useState<ResourcePDF[]>([]),[choice,setChoice]=useState(''),[basename,setBasename]=useState('合并文件');
+  const remaining=merge.choices.filter(file=>!selected.some(other=>other.ref.source===file.ref.source));
+  const candidate=remaining.find(file=>file.ref.source===choice);
+  const name=basename.trim()+'.pdf';
+  const validName=!!basename.trim()&&!/[\\/:*?"<>|]/.test(basename)&&name.length<=140;
+  return <form onSubmit={event=>{
+    event.preventDefault();
+    if(validName&&selected.length)submit({files:[merge.source,...selected].map(file=>file.ref),parameters:{action:'edit',format:'pdf',name}});
+  }}><fieldset disabled={disabled}>
+    <ol aria-label="合并顺序"><li>{merge.source.file}</li>{selected.map(file=><li key={file.ref.source}>{file.file}{' '}
+      <button type="button" aria-label={'移除 '+file.file} onClick={()=>setSelected(previous=>previous.filter(item=>item!==file))}>移除</button>
+    </li>)}</ol>
+    {remaining.length>0&&<><label>添加其他 PDF 资料<select value={choice} onChange={event=>setChoice(event.target.value)}>
+      <option value="">请选择 PDF</option>{remaining.map(file=><option key={file.ref.source} value={file.ref.source}>
+        {file.title&&file.title!==file.file?file.title+' · ':''}{file.file}
+      </option>)}</select></label>
+      <button type="button" disabled={!candidate||selected.length>=15} onClick={()=>{
+        if(candidate){setSelected([...selected,candidate]);setChoice('');}
+      }}>追加到合并顺序</button></>}
+    {!selected.length&&!remaining.length&&<p>资料空间至少要有两份 PDF 才能合并。</p>}
+    <label>输出文件名<input required value={basename} onChange={event=>setBasename(event.target.value)}/></label>
+    <button type="submit" disabled={!validName||!selected.length}>确认合并并登记作业</button>
   </fieldset></form>;
 }
 
@@ -86,7 +118,7 @@ export default function DocumentTools({context,onClose}:{context:Target;onClose:
       if(identity.core_engine!=='go'||identity.protocol!==2)throw Error('此实例尚未启用文档工具。');
       const [catalog,{contexts:all}]=await Promise.all([
         core.request<{tools:Array<{tool_version:string;worker_present:boolean;capabilities?:Record<string,Capability>;probe_state?:string}>}>('v2/tools',{signal:ctl.signal}),
-        core.request<{contexts:Binding[]}>('v2/tool-contexts?'+new URLSearchParams({project_id:context.project_id}),{signal:ctl.signal})
+        context.project_id?core.request<{contexts:Binding[]}>('v2/tool-contexts?'+new URLSearchParams({project_id:context.project_id}),{signal:ctl.signal}):{contexts:[]}
       ]);
       if(ctl.signal.aborted)return;
       const documentTool=catalog.tools.find(t=>t.tool_version==='document/1');
@@ -102,7 +134,7 @@ export default function DocumentTools({context,onClose}:{context:Target;onClose:
     const ctl=new AbortController();let timer:ReturnType<typeof setTimeout>;
     async function poll(){
       try{
-        const query=new URLSearchParams({project_id:context.project_id,limit:'50'});
+        const query=new URLSearchParams({limit:'50',...(context.project_id?{project_id:context.project_id}:{resource_only:'1'})});
         if(taskId)query.set('task_id',taskId);
         const rows:Job[]=[];let hasMore=false;
         do{
@@ -146,14 +178,16 @@ export default function DocumentTools({context,onClose}:{context:Target;onClose:
   const blocked=busy||!!unknown||!ready;
   const list=focusJob?[focusJob,...jobs.filter(j=>j.id!==focusJob.id)]:jobs;
   return <section className="dt-panel">
-    <header><h2>{context.convert_file?'转换文件格式':context.focus_job?'文档作业详情':'文档工具'}</h2><button onClick={onClose}>关闭</button></header>
-    <p className="dt-root">{context.project_root||'项目 '+context.project_id}</p>
-    {(!context.focus_job||template)&&<><label>关联任务<select disabled={blocked} value={attempt} onChange={e=>{setAttempt(e.target.value);setFocusId(context.focus_job||'');setFocusJob(null);setJobs([]);setDecision(null);setPreview(null);setTemplate(null);}}>
+    <header><h2>{context.convert_file?'转换文件格式':context.resource_merge?'合并 PDF':context.focus_job?'文档作业详情':'文档工具'}</h2><button onClick={onClose}>关闭</button></header>
+    <p className="dt-root">{context.project_root||(context.project_id?'项目 '+context.project_id:'资料空间')}</p>
+    {(!context.focus_job||template)&&<>{context.project_id&&<label>关联任务<select disabled={blocked} value={attempt} onChange={e=>{setAttempt(e.target.value);setFocusId(context.focus_job||'');setFocusJob(null);setJobs([]);setDecision(null);setPreview(null);setTemplate(null);}}>
       {!context.task_id&&<option value="">仅关联当前项目</option>}
       {context.task_id&&!contexts.length&&<option value="">当前任务暂无可绑定的尝试</option>}
-      {contexts.map(c=><option key={c.attempt_id} value={c.attempt_id}>{c.title||c.task_id} · {c.attempt_id.slice(0,8)}</option>)}</select></label>
+      {contexts.map(c=><option key={c.attempt_id} value={c.attempt_id}>{c.title||c.task_id} · {c.attempt_id.slice(0,8)}</option>)}</select></label>}
     <div ref={formArea}>{context.convert_file&&!template?
       <ConversionForm source={context.convert_file} disabled={blocked||!!context.task_id&&!binding} submit={submit} capabilities={catalog.capabilities||{}}/>:
+      context.resource_merge?<><ResourceMergeForm merge={context.resource_merge} disabled={blocked||catalog.capabilities?.pdf?.ready===false} submit={submit}/>
+        {catalog.capabilities?.pdf?.ready===false&&<p role="status">当前实例缺少 PDF 文档组件。</p>}</>:
       <DocumentForm key={template?template.ref.source+':'+template.ref.entry+':'+template.ref.sha256:'manual'} template={template} clearTemplate={()=>setTemplate(null)} disabled={blocked||!!context.task_id&&!binding} submit={submit} capabilities={catalog.capabilities||{}} checked={catalog.probe_state==='CHECKED'} mergePdf={context.merge_pdf}/>}</div></>}
     {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
     {unknown&&<p>待核对操作 <code>{unknown}</code> <button disabled={busy} onClick={()=>perform(async()=>{
@@ -176,7 +210,7 @@ export default function DocumentTools({context,onClose}:{context:Target;onClose:
         <small>{file.bytes.toLocaleString()} 字节 · SHA-256 {file.sha256.slice(0,12)}</small>
         <div className="dt-actions"><a href={artifactUrl(job.id,file)} download>下载</a>
         {/^(text\/|application\/(pdf|json)|image\/(png|jpeg))/.test(file.mime)&&<button onClick={()=>setPreview({job:job.id,file})}>预览</button>}
-        {templateFormat(file.path)&&<button disabled={blocked} onClick={()=>{
+        {context.project_id&&templateFormat(file.path)&&<button disabled={blocked} onClick={()=>{
           const format=templateFormat(file.path);if(!format)return;
           setTemplate({name:baseName(file.path),format,ref:{kind:'job',source:job.id,entry:String(index),sha256:file.sha256}});
           setError('');setNotice('');formArea.current?.scrollIntoView({block:'start'});

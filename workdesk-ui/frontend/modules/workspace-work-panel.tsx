@@ -102,7 +102,7 @@ export function WorkspaceWorkTargets({projectId,targets,fixed,onTargets,onVersio
   </div>;
 }
 
-function VersionFile({id,attempt,tab,version,onReference}:{id:string;attempt:string;tab:'before'|'after';
+function VersionFile({id,attempt,tab,version,onReference}:{id:string;attempt:string;tab:'before'|'after'|'current';
   version:Version;onReference?:(reference:WorkspaceObjectReference)=>void}) {
   const [file,setFile]=useState<WorkspaceFilePreview>();
   const [sheet,setSheet]=useState<string>();
@@ -112,7 +112,8 @@ function VersionFile({id,attempt,tab,version,onReference}:{id:string;attempt:str
     if(inline)return;
     const ctl=new AbortController();
     setFile(undefined);setError('');
-    const query=new URLSearchParams({id,attempt_id:attempt,file:version.file,tab,...(sheet?{sheet}:{})});
+    const query=new URLSearchParams({id,attempt_id:attempt,file:version.file,tab,...(sheet?{sheet}:{}),
+      ...(tab==='current'?{sha256:version.sha256}:{})});
     coreClient.request<WorkspaceFilePreview>('v1/workspace-work-version?'+query,{signal:ctl.signal}).then(value=>{
       if(ctl.signal.aborted)return;
       if(value.sha256!==version.sha256||value.file!==version.file)throw Error('文件字节与版本记录不一致。');
@@ -127,11 +128,11 @@ function VersionFile({id,attempt,tab,version,onReference}:{id:string;attempt:str
     <button type="button" className="chip" onClick={()=>downloadWorkspaceFile(preview)}><Download aria-hidden="true"/>下载此版本</button>
     <p className="wd-chat-hash">SHA-256 <code>{version.sha256}</code></p>
     <FileObjectContents preview={preview} onSheet={setSheet} onReference={onReference?locator=>onReference({...locator,
-      file:version.file,sha256:version.sha256,version:{id,attempt_id:attempt,tab}}):undefined}/>
+      file:version.file,sha256:version.sha256,...(tab==='current'?{}:{version:{id,attempt_id:attempt,tab}})}):undefined}/>
   </div>;
 }
 
-type VersionComparison=VersionRead & {current?:{sha256:string}|null;current_diff?:string;undo_block?:string;can_undo?:boolean};
+type VersionComparison=VersionRead & {current?:Version|null;current_diff?:string;undo_block?:string;can_undo?:boolean};
 function VersionPreview({id,attempt,initial,initialFile,onReference,onContinue,onRefresh}:{id:string;attempt:string;initial:'before'|'after'|'diff';
   initialFile?:string;onReference?:(reference:WorkspaceObjectReference)=>void;onContinue?:(file:string)=>void;onRefresh:()=>void}) {
   const [active,setActive]=useState<'before'|'after'|'diff'|'current'>(initial);
@@ -159,6 +160,7 @@ function VersionPreview({id,attempt,initial,initialFile,onReference,onContinue,o
   const selected=active==='before'?version.before:active==='after'?version.after:undefined;
   const after=version.after;
   const compareObjects=active==='diff'&&version.before&&after&&(version.before.kind!=='text'||after.kind!=='text');
+  const compareCurrent=active==='current'&&version.current&&after&&(version.current.kind!=='text'||after.kind!=='text');
   async function undo() {
     if(!after||busy||unknown)return;
     setBusy(true);setUndoError('');setConfirm(false);
@@ -188,12 +190,18 @@ function VersionPreview({id,attempt,initial,initialFile,onReference,onContinue,o
         .filter(([key])=>key==='before'||(key==='current'?version.current!==undefined:after)).map(([key,label])=>
         <button key={key} type="button" className={'chip'+(active===key?' on':'')} aria-pressed={active===key} onClick={()=>setActive(key)}>{label}</button>)}
     </div>
-    {active==='current'&&version.current&&<p className="wd-chat-hash">当前 SHA-256 <code>{version.current.sha256}</code></p>}
+    {active==='current'&&version.current&&!compareCurrent&&<p className="wd-chat-hash">当前 SHA-256 <code>{version.current.sha256}</code></p>}
     {selected&&(active==='before'||active==='after')?<VersionFile key={active+':'+selected.file} id={id} attempt={attempt}
       tab={active} version={selected} onReference={onReference}/>:
       active==='before'?<p>本轮开始时此文件尚不存在。</p>:
         active==='after'?<p>本轮尚无此文件的交付版本。</p>:
-        compareObjects?<>
+        compareCurrent?<>
+          <p>{version.current_diff||'当前文件与交付版本一致。'}</p>
+          <div className="wd-work-version-compare" aria-label="交付与当前版本对照">
+            <section><h5>交付版本</h5><VersionFile id={id} attempt={attempt} tab="after" version={after!} onReference={onReference}/></section>
+            <section><h5>当前版本</h5><VersionFile id={id} attempt={attempt} tab="current" version={version.current!} onReference={onReference}/></section>
+          </div>
+        </>:compareObjects?<>
           <p>{version.diff||'文件内容没有变化。'}</p>
           <div className="wd-work-version-compare" aria-label="改前与交付版本对照">
             <section><h5>改前版本</h5><VersionFile id={id} attempt={attempt} tab="before" version={version.before!} onReference={onReference}/></section>
@@ -440,12 +448,20 @@ export function WorkInspector({id,view,onClose,onFollowup,onRefresh,refreshKey,o
   </aside>;
 }
 
-export function WorkOptions({works,channel,value,onChange}:{works:Work[];channel:string;value:string;onChange:(id:string)=>void}) {
-  const open=works.filter(work=>!work.delivery);
-  return open.length>0&&<label>补充已有任务
+export function WorkOptions({works,chats,chatId,channel,value,onChange}:{
+  works:Work[];chats:{id:string;title:string}[];chatId:string;channel:string;value:string;onChange:(id:string)=>void;
+}) {
+  const unavailable=!!value&&!works.some(work=>work.id===value);
+  return (works.length>0||unavailable)&&<label>补充已有任务
     <select value={value} onChange={event=>onChange(event.target.value)}>
       <option value="">发起新任务</option>
-      {open.map(work=><option key={work.id} value={work.id}>{work.title} · {work.origin.channel===channel?'当前位置':roomName(work.origin.channel)}</option>)}
+      {unavailable&&<option value={value} disabled>原任务暂不可选</option>}
+      {works.map(work=>{
+        const originChat=chats.find(chat=>chat.id===work.origin.chat_id);
+        const location=work.origin.chat_id!==chatId?[originChat?.title||'工作区其他聊天',roomName(work.origin.channel)].join(' · '):
+          work.origin.channel===channel?'当前位置':roomName(work.origin.channel);
+        return <option key={work.id} value={work.id}>{work.title} · {location}</option>;
+      })}
     </select>
   </label>;
 }

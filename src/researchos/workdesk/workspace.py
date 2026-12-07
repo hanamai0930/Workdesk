@@ -39,6 +39,7 @@ MAX_FILE = 1024 * 1024
 MAX_BINARY = 8 * MAX_FILE
 MAX_ATTACHMENT_TOTAL = 32 * MAX_FILE
 MAX_TOTAL = 8 * MAX_FILE
+TURN_INPUT_PREFIX = '.workdesk-turn-input-'
 PRIVATE = {'.git','.env','.codex','.qwen','auth.json','credentials.json','backend.json','backend.lock',
            'tasks.sqlite3','tasks.sqlite3-wal','tasks.sqlite3-shm'}
 SKIP_DIRS = {'build','node_modules','.venv','venv','__pycache__','.pytest_cache'}
@@ -63,7 +64,7 @@ def relative(name):
         raise ValueError('不允许绝对路径或目录越界。')
     for part in path.parts:
         low=part.lower()
-        if low in PRIVATE or low.startswith('.env.') or low.endswith(('.pem','.key')) or part.endswith((' ','.')):
+        if low in PRIVATE or low.startswith(('.env.', TURN_INPUT_PREFIX)) or low.endswith(('.pem','.key')) or part.endswith((' ','.')):
             raise ValueError('该路径属于凭据、控制数据或不支持的文件。')
     return path.as_posix()
 

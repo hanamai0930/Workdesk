@@ -33,6 +33,67 @@ func TestDocumentConversionRequiresPreviewedVersion(t *testing.T) {
 	}
 }
 
+func TestResourceDocumentMergeKeepsExactOrderedVersions(t *testing.T) {
+	a := toolFixture(t)
+	first, second := ID(), ID()
+	files := []any{}
+	content := [][]byte{[]byte("%PDF-first"), []byte("%PDF-second")}
+	err := a.write(func(s *storage.Session) error {
+		for _, sql := range []string{
+			"CREATE TABLE resource_space_items(id TEXT, revision INTEGER, kind TEXT, trashed_at REAL)",
+			"CREATE TABLE resource_space_files(item_id TEXT, filename TEXT, mime TEXT, bytes INTEGER, sha256 TEXT, content BLOB)",
+		} {
+			if _, e := s.Execute(sql, nil); e != nil {
+				return e
+			}
+		}
+		for i, id := range []string{first, second} {
+			raw := content[i]
+			digest := fmt.Sprintf("%x", sha256.Sum256(raw))
+			if _, e := s.Execute("INSERT INTO resource_space_items VALUES (?,1,'file',NULL)", []any{id}); e != nil {
+				return e
+			}
+			if _, e := s.Execute("INSERT INTO resource_space_files VALUES (?,'source.pdf','application/pdf',?,?,?)", []any{id, len(raw), digest, raw}); e != nil {
+				return e
+			}
+			files = append(files, map[string]any{"kind": "resource", "source": id, "revision": 1, "sha256": digest})
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := map[string]any{"project_id": "", "confirm": true, "tool_version": documentVersion,
+		"input_files": files, "parameters": map[string]any{"action": "edit", "format": "pdf"}}
+	status, reply := postToolCommand(t, a, "tool.authorize", p)
+	if status != 200 {
+		t.Fatalf("resource merge rejected: %v", reply)
+	}
+	auth := reply["receipt"].(map[string]any)["authorization_id"].(string)
+	job := &Job{AuthorizationID: auth, OutputDir: filepath.Join(a.Profile.DataRoot, "results", "job")}
+	req, release, err := a.documentRequest(job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer release()
+	staged := req["input_files"].([]string)
+	for i, f := range staged {
+		raw, err := os.ReadFile(f)
+		if err != nil || string(raw) != string(content[i]) {
+			t.Fatalf("incorrect staged PDF at %d: %v", i, err)
+		}
+	}
+	if err = a.write(func(s *storage.Session) error {
+		_, e := s.Execute("UPDATE resource_space_items SET revision=2 WHERE id=?", []any{first})
+		return e
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err = a.documentRequest(job); err == nil {
+		t.Fatal("accepted an outdated resource revision")
+	}
+}
+
 func TestDocumentGrantChecksOriginalInputAndParentBeforeDispatch(t *testing.T) {
 	a := toolFixture(t)
 	path := filepath.Join(a.Profile.ProgramRoot, "budget.xlsx")

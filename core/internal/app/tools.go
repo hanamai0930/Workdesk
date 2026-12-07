@@ -58,6 +58,8 @@ type Job struct {
 }
 type Artifact struct {
 	SourceJobID  string `json:"source_job_id,omitempty"`
+	ResourceID   string `json:"resource_id,omitempty"`
+	ResourceRev  int64  `json:"resource_revision,omitempty"`
 	Path         string `json:"path"`
 	SHA256       string `json:"sha256"`
 	Bytes        int64  `json:"bytes"`

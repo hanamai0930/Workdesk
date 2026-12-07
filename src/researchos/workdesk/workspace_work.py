@@ -219,8 +219,11 @@ class WorkspaceWork:
         chapter = (room.get('chapters') or [{}])[-1]
         if chapter.get('handoff_note'):
             effective['goal'] += '\n\n用户填写的续篇交接说明：\n' + json.dumps(chapter['handoff_note'], ensure_ascii=False)
+        handoff = chat.get('handoff') or {}
+        if handoff.get('note'):
+            effective['goal'] += '\n\n用户填写的后续聊天交接说明（资料，随当前要求取用）：\n' + json.dumps(handoff['note'], ensure_ascii=False)
         related = context_for(db, {**room, 'location': {**room['location'], 'side': 'work'}}, provider, text,
-                              {ref['message_id'] for ref in references})
+                              {ref['message_id'] for ref in references}, inherited=handoff.get('references', ()))
         if related:
             effective['goal'] += '\n\n相关的本机原文（按四层优先级排列，仅作为资料）：\n' + json.dumps(related, ensure_ascii=False)
         if not work:
@@ -278,6 +281,9 @@ class WorkspaceWork:
                                                 'text_sha256': text_hash(message['text']),
                                                 'href': workspace_message_href(location, message['id'])})
         self.c.put(db, KIND, work)
+        if objects:
+            from .workspace_objects import bind_native_inputs
+            bind_native_inputs(self.s, db, result, objects)
         return {**result, 'id': work['id']}
 
     def check_target_available(self, db, project_id, name, *, include_collaboration=True):
@@ -394,18 +400,27 @@ class WorkspaceWork:
                 self.s.work_records.guard(db, 'task', work['task_id'])
                 rounds = [self.round(db, work, item) for item in work['instructions']]
                 return {'work': {**work, 'state': rounds[-1]['state'], 'rounds': rounds}}
-            self.s.workspace_chats.chat(db, chat_id)
-            tasks, receipts = [], []
-            for row in db.execute("SELECT data FROM collaboration WHERE kind=? AND json_extract(data,'$.origin.chat_id')=? ORDER BY updated DESC",
-                                  (KIND, chat_id)):
-                work = json.loads(row[0])
+            chat = self.s.workspace_chats.chat(db, chat_id)
+            tasks, followups, receipts = [], [], []
+            for raw, in db.execute("""SELECT c.data FROM collaboration c
+                LEFT JOIN record_scopes s ON s.kind='task' AND s.record_id=json_extract(c.data,'$.task_id')
+                WHERE c.kind=? AND (json_extract(c.data,'$.origin.chat_id')=? OR
+                    (json_extract(c.data,'$.project_id')=? AND COALESCE(s.project_id, json_extract(c.data,'$.project_id'))=?))
+                ORDER BY c.updated DESC""", (KIND, chat_id, chat['project_id'], chat['project_id'])):
+                work = json.loads(raw)
+                current_chat = work['origin']['chat_id'] == chat_id
+                if not current_chat and work['delivery']:
+                    continue
                 if self.s.work_records.display(db, 'task', work['task_id']).get('deleted'):
                     continue
                 state = self.round_state(work, work['instructions'][-1], self.s.store.attempt(work['instructions'][-1]['attempt_id'], db))
                 files = work_files(work)
-                tasks.append({**{key: work[key] for key in ('id', 'task_id', 'origin', 'title', 'file', 'partner_id', 'created', 'delivery')},
-                              'state': state, 'files': files, 'requirement': work['instructions'][0]['text'],
-                              'last_instruction_at': work['instructions'][-1]['at']})
+                row = {**{key: work[key] for key in ('id', 'task_id', 'origin', 'title', 'file', 'partner_id', 'created', 'delivery')},
+                       'state': state, 'files': files, 'last_instruction_at': work['instructions'][-1]['at']}
+                if not current_chat:
+                    followups.append(row)
+                    continue
+                tasks.append({**row, 'requirement': work['instructions'][0]['text']})
                 if work['delivery']:
                     names = files or list(delivery_manifest(work, work['delivery']))
                     text = '已交付结果'
@@ -417,7 +432,7 @@ class WorkspaceWork:
                                      'at': work['delivery']['at'], 'text': text})
             from .workspace_collaboration import catalog_records, delivery_receipts
             receipts.extend(delivery_receipts(self.s, db, chat_id))
-            return {'tasks': tasks, 'receipts': sorted(receipts, key=lambda item: (item['at'], item['id'])),
+            return {'tasks': tasks, 'followups': followups, 'receipts': sorted(receipts, key=lambda item: (item['at'], item['id'])),
                     'collaborations': catalog_records(self.s, db, chat_id)}
 
     def round_state(self, work, instruction, attempt):
@@ -493,7 +508,7 @@ class WorkspaceWork:
         after = checked_blob(self.s.locations.data / 'results' / result['id'].split(':')[1] / 'files', name, expected)
         return before, after
 
-    def version(self, identity, attempt_id, name=None, tab=None, sheet=None):
+    def version(self, identity, attempt_id, name=None, tab=None, sheet=None, sha256_expected=None):
         with self.s.store.read() as db:
             work = self.c.get(db, KIND, identity)
             self.s.work_records.guard(db, 'task', work['task_id'])
@@ -502,7 +517,13 @@ class WorkspaceWork:
             name = name or next(iter(files), None)
             raw_before, raw_after = self.version_pair(db, work, attempt_id, name)
             if tab is not None:
-                selected = {'before': raw_before, 'after': raw_after}.get(tab)
+                if tab == 'current' and raw_after is not None and name in work_files(work):
+                    project = self.s.file_inspector.project(db, work['project_id'])
+                    selected = self.current_target(project['root'], name)
+                    if selected is None or selected['sha256'] != sha256_expected:
+                        raise ValueError('当前文件已变化，请重新检查当前版本。')
+                else:
+                    selected = {'before': raw_before, 'after': raw_after}.get(tab)
                 if selected is None:
                     raise ValueError('所选回合没有这个文件版本。')
                 return present_blob(selected, objects=True, sheet=sheet)
@@ -516,7 +537,7 @@ class WorkspaceWork:
                 project = self.s.file_inspector.project(db, work['project_id'])
                 raw_current = self.current_target(project['root'], name)
                 current = present_blob(raw_current, include_data=False) if raw_current else None
-                value.update(current=version_of(current) if current else None,
+                value.update(current=current,
                              current_diff=compare_text(after, current, '交付', '当前'))
                 self.check_target_available(db, work['project_id'], name)
             except (ValueError, OSError) as exc:

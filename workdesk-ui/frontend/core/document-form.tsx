@@ -1,7 +1,8 @@
 import {useState} from 'react';
 
 export type VersionRef = {kind:'job';source:string;entry:string;sha256:string};
-export type DocumentInput = {files:(string|VersionRef)[];parameters:Record<string,unknown>};
+export type ResourceVersionRef = {kind:'resource';source:string;revision:number;sha256:string};
+export type DocumentInput = {files:(string|VersionRef|ResourceVersionRef)[];parameters:Record<string,unknown>};
 const formats = {xlsx:'Excel 工作簿',csv:'CSV 表格',docx:'Word 文档',pptx:'PowerPoint 演示文稿',pdf:'PDF',md:'Markdown',tex:'LaTeX',html:'HTML'} as const;
 type Format=keyof typeof formats;
 export type VersionTemplate={ref:VersionRef;name:string;format:Format};
@@ -10,7 +11,7 @@ export function templateFormat(name:string):Format|null{
   return ext&&Object.hasOwn(formats,ext)?ext as Format:null;
 }
 export function canConvertFile(file:string) {
-  return /\.(pdf|docx|md|markdown|html|txt)$/i.test(file);
+  return /\.(pdf|docx|md|markdown|html|txt|csv|pptx)$/i.test(file);
 }
 type CellRow={id:number;address:string;value:string;kind:'text'|'number'|'formula'};
 const emptyCell=(id:number):CellRow=>({id,address:'',value:'',kind:'number'});
@@ -36,7 +37,7 @@ function CellEditor({rows,change,expected=false}:{rows:CellRow[];change:(r:CellR
       {rows.length>1&&<button type="button" aria-label={'移除第 '+(i+1)+' 行'} onClick={()=>change(rows.filter(item=>item.id!==r.id))}>移除</button>}</div>)}
     <button type="button" onClick={()=>change([...rows,emptyCell((rows.at(-1)?.id||0)+1)])}>添加{expected?'核对项':'单元格'}</button></section>;
 }
-export type Capability = {ready:boolean;missing?:string[]};
+export type Capability = {ready:boolean;missing?:string[];operations?:{render_pages?:boolean}};
 export function DocumentForm({disabled,submit,capabilities,checked,template,clearTemplate,mergePdf}:{template:VersionTemplate|null;clearTemplate:()=>void;disabled:boolean;submit:(input:DocumentInput)=>void;capabilities:Record<string,Capability>;checked:boolean;mergePdf?:string}){
   const sourcePdf=template?undefined:mergePdf;
   const [format,setFormat]=useState<Format>(template?.format||(sourcePdf?'pdf':'xlsx')),[action,setAction]=useState<'create'|'edit'>(template||sourcePdf?'edit':'create');

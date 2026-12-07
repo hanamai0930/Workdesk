@@ -1,6 +1,8 @@
 """Local document/1 worker. Reads only selected versions and emits verified files."""
 from hashlib import sha256
+import csv
 import html
+from io import StringIO
 import json
 import mimetypes
 from pathlib import Path, PureWindowsPath
@@ -12,7 +14,7 @@ from .document_pages import office, pdf_file
 from .document_sheet import csv_file, xlsx_file
 
 FORMATS={'xlsx','csv','docx','pptx','pdf','md','tex','html'}
-CONVERT_INPUTS={'pdf','docx','md','markdown','html','txt'}
+CONVERT_INPUTS={'pdf','docx','md','markdown','html','txt','csv','pptx'}
 CONVERT_OUTPUTS={'pdf','docx','md','html'}
 MIME={'xlsx':'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
       'docx':'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
@@ -84,14 +86,59 @@ def text_files(path,template,p):
     return checks,[preview]
 
 
+def slides_to_text(deck):
+    def text_blocks(shapes):
+        for shape in shapes:
+            if shape.has_text_frame:
+                yield shape.text_frame.text
+            if shape.has_table:
+                for row in shape.table.rows:
+                    yield '\t'.join(cell.text for cell in row.cells)
+            if hasattr(shape, 'shapes'):
+                yield from text_blocks(shape.shapes)
+
+    slides = []
+    has_text = False
+    for page, slide in enumerate(deck.slides, 1):
+        blocks = [text for text in text_blocks(slide.shapes) if text.strip()]
+        has_text = has_text or bool(blocks)
+        slides.append(f'第 {page} 张幻灯片\n' + ('\n'.join(blocks) if blocks else '（无可读取文字）'))
+    if not has_text:
+        raise ValueError('演示文稿没有可提取的文字。可使用 PDF 导出保留图片与版式。')
+    return '\n\n'.join(slides)
+
+
+def csv_table(source):
+    if source.stat().st_size > 4 * 1024 * 1024:
+        raise ValueError('CSV 转换支持 4 MiB 内的 UTF-8 文件。')
+    with source.open(encoding='utf-8-sig', newline='') as stream:
+        content = stream.read()
+    rows = []
+    cells = 0
+    for row in csv.reader(StringIO(content, newline=''), strict=True):
+        cells += len(row)
+        if len(rows) >= 100_000 or cells > 200_000:
+            raise ValueError('CSV 转换最多支持 10 万行或 20 万个单元格。')
+        rows.append(row)
+    if not any(any(cell.strip() for cell in row) for row in rows):
+        raise ValueError('CSV 文件没有可转换的数据。')
+    return content, rows
+
+
 def convert_file(path, source, source_format, params):
     fmt = params['format']
-    if source_format == 'docx' and fmt == 'pdf':
+    csv_rows = None
+    if source_format in ('docx', 'pptx') and fmt == 'pdf':
         from .office_render import convert
         from .document_pages import preview
         rendered = convert(source, path.parent / 'render', 'pdf')
         rendered.replace(path)
-        return preview(path, params)
+        expected_pages = None
+        if source_format == 'pptx':
+            from pptx import Presentation
+            expected_pages = len(Presentation(source).slides)
+        checks, extra = preview(path, params, expected_pages=expected_pages)
+        return checks + [('Office 导出', 'PASSED', '已用本机 Office 转换器导出原始版式。')], extra
     if source_format == 'pdf':
         from pypdf import PdfReader
         content = '\n\n'.join(page.extract_text() or '' for page in PdfReader(source).pages)
@@ -101,6 +148,11 @@ def convert_file(path, source, source_format, params):
         document = Document(source)
         content = '\n\n'.join('\n'.join('\t'.join(cell.text for cell in row.cells) for row in block.rows)
                                if isinstance(block, Table) else block.text for block in document.iter_inner_content())
+    elif source_format == 'pptx':
+        from pptx import Presentation
+        content = slides_to_text(Presentation(source))
+    elif source_format == 'csv':
+        content, csv_rows = csv_table(source)
     else:
         content = source.read_text(encoding='utf-8-sig')
         if source_format == 'html':
@@ -112,8 +164,14 @@ def convert_file(path, source, source_format, params):
     if not content.strip() or len(content.encode('utf-8')) > 4 * 1024 * 1024:
         raise ValueError('转换需要可读取的正文，且提取内容须在 4 MiB 内。扫描 PDF 可先提取或识别文字。')
     markdown = source_format in {'md', 'markdown'}
+    if fmt == 'md' and csv_rows is not None:
+        content = '\n'.join('    ' + line for line in content.split('\n'))
     if fmt == 'html':
-        if markdown:
+        if csv_rows is not None:
+            content = '<table><tbody>' + ''.join('<tr>' + ''.join(
+                '<td>' + html.escape(cell) + '</td>' for cell in row
+            ) + '</tr>' for row in csv_rows) + '</tbody></table>'
+        elif markdown:
             from markdown_it import MarkdownIt
             content = MarkdownIt('commonmark', {'html': False}).render(content)
         else:
@@ -129,7 +187,11 @@ def convert_file(path, source, source_format, params):
         checks, extra = pdf_file(path, [], destination)
     else:
         checks, extra = text_files(path, None, destination)
-    return checks + [('正文转换', 'PASSED', '使用原文件的可读取正文生成目标格式。')], extra
+    detail = {
+        'csv': '已验证 CSV 行和单元格，保留数据正文。HTML 成果使用表格。',
+        'pptx': '已按幻灯片顺序提取文字与表格正文。',
+    }.get(source_format, '使用原文件的可读取正文生成目标格式。')
+    return checks + [('正文转换', 'PASSED', detail)], extra
 
 
 def execute(request):

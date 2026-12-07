@@ -10,6 +10,7 @@ import { Textarea } from '../components/ui/textarea';
 import { Template } from '../components/template';
 import { ProjectMemory } from './project-memory';
 import { ResourceKnowledge } from './resource-knowledge';
+import { canConvertFile, type ResourceVersionRef } from '../core/document-form';
 import './resource-space.css';
 
 type Category = 'page' | 'presentation' | 'spreadsheet' | 'image' | 'link' | 'file';
@@ -18,7 +19,7 @@ type Collection = { id: string; title: string; description: string };
 type Item = {
   id: string; title: string; kind: Kind; category: Category; revision: number; note?: string; tags?: string[];
   collection_id?: string | null; updated: number; trashed: boolean; trashed_at?: number | null;
-  body?: string; url?: string; filename?: string; bytes?: number; preview?: 'image' | 'pdf' | 'text' | null;
+  body?: string; url?: string; filename?: string; bytes?: number; sha256?: string; preview?: 'image' | 'pdf' | 'text' | null;
   source_workspace?: { project_id: string; project_name: string; file: string };
 };
 type Catalog = { items: Item[]; collections: Collection[] };
@@ -255,11 +256,36 @@ function ResourceDialog({ state, collectionId, collections, onClose, onSave }: {
   </dialog>;
 }
 
+function resourceFileVersion(item:Item) {
+  if(item.kind!=='file'||item.trashed||!item.filename||!item.sha256||!/^[a-f0-9]{64}$/.test(item.sha256))return null;
+  const ref:ResourceVersionRef={kind:'resource',source:item.id,revision:item.revision,sha256:item.sha256};
+  return {file:item.filename,title:item.title,sha256:item.sha256,ref};
+}
+
 function FilePreview({ item }: { item: Item }) {
   const [file, setFile] = useState<StoredFile | null>(null);
   const [objectUrl, setObjectUrl] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
+  const panel=useRef<HTMLElement>(null);
+  const version=resourceFileVersion(item);
+  function documentTool(data:object) {
+    window.dispatchEvent(new CustomEvent('workdesk-document-tools',{detail:{project_id:'',...data}}));
+  }
+  async function merge() {
+    if(!version)return;
+    setLoading(true);
+    setError('');
+    try {
+      const {items}=await support().request<Catalog>('resource-space?view=active');
+      if(!panel.current)return;
+      const choices=items.filter(other=>other.id!==item.id&&other.preview==='pdf'&&/\.pdf$/i.test(other.filename||''))
+        .map(resourceFileVersion).filter(choice=>choice!==null);
+      documentTool({resource_merge:{source:version,choices}});
+    } catch (cause) {
+      setError(cause instanceof Error?cause.message:'无法读取可合并的 PDF 资料。');
+    } finally { setLoading(false); }
+  }
   const text = useMemo(() => file?.preview === 'text'
     ? new TextDecoder().decode(Uint8Array.from(atob(file.data.slice(0, Math.ceil(MAX_TEXT_PREVIEW / 3) * 4)), byte => byte.charCodeAt(0)).subarray(0, MAX_TEXT_PREVIEW))
     : '', [file]);
@@ -293,10 +319,12 @@ function FilePreview({ item }: { item: Item }) {
     }
   }
 
-  return <section className="wd-resource-detail-card wd-resource-file" aria-label="文件预览">
+  return <section ref={panel} className="wd-resource-detail-card wd-resource-file" aria-label="文件预览">
     <header><Visual category={item.category}/><div><h2>{item.filename || item.title}</h2><p>{item.bytes !== undefined && sizeLabel(item.bytes)}</p></div><div className="wd-resource-file-actions">
       {item.preview && !file && <Button type="button" variant="outline" onClick={() => void read(false)} disabled={loading}>预览</Button>}
       <Button type="button" variant="outline" onClick={() => void read(true)} disabled={loading}><Download size={15}/>下载文件</Button>
+      {version&&item.preview==='pdf'&&/\.pdf$/i.test(version.file)&&<Button type="button" variant="outline" disabled={loading} onClick={()=>void merge()}>合并 PDF</Button>}
+      {version&&canConvertFile(version.file)&&<Button type="button" variant="outline" disabled={loading} onClick={()=>documentTool({convert_file:version})}>转换文件格式</Button>}
     </div></header>
     {file?.preview === 'image' && objectUrl && <img src={objectUrl} alt={item.title}/>}
     {file?.preview === 'pdf' && /^[a-f0-9]{64}$/.test(file.sha256) && <iframe src={'api/resource-space-pdf?' + new URLSearchParams({ id: item.id, sha256: file.sha256 })} title={item.title + ' PDF 预览'}/>}

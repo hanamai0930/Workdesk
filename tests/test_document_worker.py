@@ -3,6 +3,7 @@ from hashlib import sha256
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 from zipfile import ZipFile
 
 from openpyxl import Workbook, load_workbook
@@ -12,6 +13,50 @@ from researchos.workdesk.professional_tools.office_render import office_executab
 
 
 class DocumentWorkerTest(unittest.TestCase):
+    def test_csv_to_html_escapes_cells_and_preserves_rows(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / 'values.csv'
+            raw = '\ufeff名称,观测\r\n"样品,一","001 <tag>"\r\n'.encode()
+            source.write_bytes(raw)
+            params = {'format': 'html', 'name': 'values.html', 'action': 'convert',
+                      'source_format': 'csv', 'expected_input_sha256': sha256(raw).hexdigest()}
+            result = execute({'project_root': str(root), 'input_files': [source.name],
+                              'output_dir': str(root / 'out'), 'parameters': params})
+            self.assertEqual(result['state'], 'COMPLETED')
+            body = (root / 'out' / 'values.html').read_text(encoding='utf-8')
+            self.assertIn('<tr><td>样品,一</td><td>001 &lt;tag&gt;</td></tr>', body)
+            self.assertEqual(source.read_bytes(), raw)
+
+    def test_pptx_to_markdown_uses_slide_order(self):
+        from pptx import Presentation
+        from pptx.util import Inches
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root / 'talk.pptx'
+            deck = Presentation()
+            for title in ('阶段一', '阶段二'):
+                slide = deck.slides.add_slide(deck.slide_layouts[6])
+                slide.shapes.add_textbox(0, 0, Inches(4), Inches(1)).text = title
+            deck.save(source)
+            raw = source.read_bytes()
+            params = {'format': 'md', 'name': 'talk.md', 'action': 'convert',
+                      'source_format': 'pptx', 'expected_input_sha256': sha256(raw).hexdigest()}
+            result = execute({'project_root': str(root), 'input_files': [source.name],
+                              'output_dir': str(root / 'out'), 'parameters': params})
+            self.assertEqual(result['state'], 'COMPLETED')
+            self.assertEqual((root / 'out' / 'talk.md').read_text(encoding='utf-8'),
+                             '第 1 张幻灯片\n阶段一\n\n第 2 张幻灯片\n阶段二')
+            self.assertEqual(source.read_bytes(), raw)
+            pdf = {**params, 'format': 'pdf', 'name': 'talk.pdf'}
+            with patch('researchos.workdesk.professional_tools.office_render.office_executable',
+                       side_effect=FileNotFoundError('未发现 LibreOffice')):
+                with self.assertRaisesRegex(FileNotFoundError, '未发现 LibreOffice'):
+                    execute({'project_root': str(root), 'input_files': [source.name],
+                             'output_dir': str(root / 'without-office'), 'parameters': pdf})
+            self.assertFalse((root / 'without-office' / 'talk.pdf').exists())
+
     def test_conversion_uses_confirmed_version_and_keeps_source(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)

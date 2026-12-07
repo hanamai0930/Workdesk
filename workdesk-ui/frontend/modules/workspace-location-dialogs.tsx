@@ -1,11 +1,12 @@
 import {useEffect, useRef, useState, type FormEvent} from 'react';
 import {FolderOpen, X} from 'lucide-react';
 import {Button} from '../components/ui/button';
-import type {ChatRead, Project} from './workspace-chat-data';
+import type {ChatRead, Project, Side} from './workspace-chat-data';
 
 type CreationKind = 'existing' | 'formal' | 'temporary' | 'pure';
 export type LocationInput = {kind:'formal'|'temporary'|'pure'; name?:string; root?:string};
-export type ChatCreation = {project_id:string|null; title:string; location?:LocationInput};
+export type ChatCreation = {project_id:string|null; title:string; location?:LocationInput;
+  handoff?:{chat_id:string;channel:string;side:Side;revision:number;note:string;work_id?:string}};
 export type LocationDialog = {kind:'create'} | {kind:'migrate'; project:Project; chat?:{id:string;title:string}};
 export type MigrationInput = {project_id:string;name:string;root:string;chat_id?:string};
 

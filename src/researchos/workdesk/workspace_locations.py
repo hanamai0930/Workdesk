@@ -222,6 +222,7 @@ class WorkspaceLocations:
         if source != Path(project['root']) or source.parent != self.managed:
             raise ValueError('应用内工作区目录与记录不一致。')
         workspace.plain(source, Path(source.anchor))
+        self.cleanup_turn_inputs(db, project_id, source)
         target = self.formal_path(payload.get('root'))
         # An existing workspace can contain a promoted workspace with the same
         # file-relative paths and a distinct, stable project identity.
@@ -285,6 +286,24 @@ class WorkspaceLocations:
             'files': len(manifest), 'bytes': sum(item['bytes'] for item in manifest.values()),
         }, db)
         return {'project_id': destination_id, 'root': str(target), 'parent_id': parent_id, 'no_dispatch': True}
+
+    @staticmethod
+    def cleanup_turn_inputs(db, project_id, source):
+        from .workspace_objects import cleanup_exited_native_inputs
+
+        def reserved_present():
+            return any(entry.name.lower().startswith(workspace.TURN_INPUT_PREFIX)
+                       for entry in workspace.io_path(source).iterdir())
+
+        if not reserved_present():
+            return
+        rows = db.execute("""SELECT a.* FROM attempts a JOIN tasks t ON t.id=a.task_id
+            WHERE t.project_id=? AND EXISTS (SELECT 1 FROM events e WHERE e.attempt_id=a.id
+                AND e.task_id=a.task_id AND e.kind='workspace_object_input_prepared')""", (project_id,))
+        for row in rows:
+            cleanup_exited_native_inputs(db, row, root=source)
+        if reserved_present():
+            raise ValueError('临时工作区仍有无法核对归属或退出状态的原生输入副本，已保留。请核对原回合和文件后再迁移。')
 
     def collaboration_items(self, db, project_id, chat_id=None):
         from .workspace_collaboration import KIND

@@ -202,6 +202,40 @@ func TestPartnerTaskMCPRequiresExactTransportAndProjectScope(t *testing.T) {
 	}
 }
 
+func TestMigratedWorkEndpointsKeepProvenDeepSeekCapabilities(t *testing.T) {
+	a, p, _ := taskPartnerFixture(t)
+	servers := []any{map[string]any{"name": "task_fixture", "config": map[string]any{"transport": "http"}}}
+	for _, tt := range []struct{ partner, version, release string }{
+		{"gemini", "1.5.25", "gemini-1.5.25-windows-amd64-78b68aa31b0ad7f5"},
+		{"grok", "2.0.9", "grok-2.0.9-windows-amd64-06e305fc890b800c"},
+	} {
+		t.Run(tt.partner, func(t *testing.T) {
+			binding := map[string]any{"provider": tt.partner, "version": tt.version, "release_id": tt.release,
+				"route": "api", "api_provider": "deepseek"}
+			release, err := a.partnerNativeRelease(binding)
+			if err != nil || release.Resume.Method != "session/load" || !release.Resume.Automatic || !release.Resume.supports(binding, "workspace") {
+				t.Fatalf("recorded session/load lacks an exact DeepSeek binding: %+v (%v)", release, err)
+			}
+			if err := a.checkPartnerTaskMCP(servers, binding, "workspace", p["workspace"]); err != nil {
+				t.Fatalf("verified DeepSeek route could not attach task HTTP MCP: %v", err)
+			}
+			local := []any{map[string]any{"name": "task_local_fixture", "config": map[string]any{
+				"transport": "stdio", "cwd": p["workspace"],
+			}}}
+			if err := a.checkPartnerTaskMCP(local, binding, "workspace", p["workspace"]); err != nil {
+				t.Fatalf("verified DeepSeek route could not attach project-local MCP: %v", err)
+			}
+			if a.checkPartnerTaskMCP(local, binding, "workspace", "different-project") == nil {
+				t.Fatal("stdio process admitted outside the verified project scope")
+			}
+			binding["route"] = "account"
+			if release.Resume.supports(binding, "workspace") || a.checkPartnerTaskMCP(servers, binding, "workspace", p["workspace"]) == nil {
+				t.Fatal("the DeepSeek receipt must not certify the official account route")
+			}
+		})
+	}
+}
+
 func TestPartnerTaskModelRecoveryValidatesOldRunBeforeHandoff(t *testing.T) {
 	a, p, _ := taskPartnerFixture(t)
 	old := map[string]any{"id": ID(), "mode": "run", "state": "FAILED", "partner_id": "codex", "parent_task_id": p["task_id"], "parent_attempt_id": "failed",

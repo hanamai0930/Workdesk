@@ -28,6 +28,12 @@
       "resume": {"method": "session/load", "routes": ["account", "api"], "automatic": true},
       "mcp": {"routes": ["account", "api"], "transports": ["http", "stdio"], "stdio_cwd": "project"}
     },
+    "grok-2.0.9-windows-amd64-06e305fc890b800c": {
+      "partner_id": "grok",
+      "version": "2.0.9",
+      "resume": {"method": "session/load", "routes": ["api"], "api_providers": ["deepseek"], "automatic": true},
+      "mcp": {"routes": ["api"], "api_providers": ["deepseek"], "transports": ["http", "stdio"], "stdio_cwd": "project"}
+    },
     "claude-2.1.332-windows-amd64-081538ebd1276b11": {
       "partner_id": "claude",
       "version": "2.1.332",
@@ -40,6 +46,12 @@
       "version": "0.71.1",
       "resume": {"method": "session/load", "routes": ["account", "api"], "automatic": true},
       "mcp": {"routes": ["account", "api"], "transports": ["http", "stdio"], "stdio_cwd": "project", "project_trust": true}
+    },
+    "gemini-1.5.25-windows-amd64-78b68aa31b0ad7f5": {
+      "partner_id": "gemini",
+      "version": "1.5.25",
+      "resume": {"method": "session/load", "routes": ["api"], "api_providers": ["deepseek"], "automatic": true},
+      "mcp": {"routes": ["api"], "api_providers": ["deepseek"], "transports": ["http", "stdio"], "stdio_cwd": "project"}
     },
     "kimi-2.8.0-windows-amd64-94a3c94be41b0d78": {
       "partner_id": "kimi",

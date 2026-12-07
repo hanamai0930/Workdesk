@@ -52,13 +52,34 @@ class WorkspaceChats:
 
     def create(self, db, payload):
         required = {'project_id', 'title'}
-        if not required <= set(payload) <= required | {'location'}:
+        if not required <= set(payload) <= required | {'location', 'handoff'}:
             raise ValueError('请选择工作区并填写聊天名称。')
+        if 'handoff' in payload and 'location' in payload:
+            raise ValueError('后续聊天须在原工作区内创建。')
         now = time.time()
         chat = {'id': uid(), 'project_id': self.locations.chat_project(db,payload),
                 'title': bounded_text(payload['title'], '聊天名称', 160), 'created': now, 'updated': now}
+        if 'handoff' in payload:
+            chat['handoff'] = self.follow_on_source(db, chat['project_id'], payload['handoff'])
         self.s.collaboration.put(db, KIND, chat)
         return {'id': chat['id'], 'chat': chat, 'no_dispatch': True}
+
+    def follow_on_source(self, db, project_id, value):
+        required = {'chat_id', 'channel', 'side', 'revision', 'note'}
+        if (not isinstance(value, dict) or not required <= set(value) <= required | {'work_id'}
+                or value['side'] not in ('chat', 'work')):
+            raise ValueError('请核对后续聊天的来源。')
+        source = self.chat(db, value['chat_id'])
+        if source['project_id'] != project_id:
+            raise ValueError('后续聊天须在原工作区内创建。')
+        room = self.room(db, source['id'], value['channel'])
+        if type(value['revision']) is not int or value['revision'] != room['revision']:
+            raise ValueError('来源聊天已更新，请重新核对交接内容。')
+        note = bounded_text(value['note'], '交接说明', 4000)
+        from .workspace_context import follow_on_originals
+        href, references = follow_on_originals(db, room, value['side'], value.get('work_id'))
+        return {'chat_id': source['id'], 'title': source['title'], 'note': note,
+                'href': href, 'references': references}
 
     def prepare_context(self, payload):
         self.s.discussion_rooms.memory_contexts = {}

@@ -1,22 +1,27 @@
 """Version-bound locators for material selected in the workspace sidebar."""
-import csv
 import base64
+import csv
+from hashlib import sha256
 from io import BytesIO, StringIO
 from itertools import islice
+import json
 import math
 from pathlib import Path
 import re
+import tempfile
 from zipfile import ZipFile
 
 from . import workspace
 from .paths import atomic_bytes
-from .store import digest
+from .store import ACTIVE, digest
 
 
 MEDIA = {'.mp4': 'video/mp4', '.webm': 'video/webm', '.mp3': 'audio/mpeg',
          '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.m4a': 'audio/mp4'}
 IMAGES = {'.png', '.jpg', '.jpeg', '.gif', '.webp'}
 SNAPSHOT = 'workspace_object_blob'
+NATIVE_INPUT = 'workspace_object_native_input'
+NATIVE_LOCATORS = {'page', 'region', 'time'}
 
 
 def blob_path(fingerprint):
@@ -54,6 +59,170 @@ def load_blob(service, db, identity):
     if identity != 'workspace-object:' + digest(fields):
         raise ValueError('保存的文件对象与对应版本不一致。')
     return {**checked_blob(service.locations.data, blob_path(record['sha256']), record), 'file': file}
+
+
+def bind_native_inputs(service, db, result, references):
+    selected = [ref for ref in references if ref.get('kind') in NATIVE_LOCATORS and ref.get('snapshot_id')]
+    if selected:
+        attempt = result['launch_attempt']
+        service.collaboration.put(db, NATIVE_INPUT, {
+            'id': 'workspace-object-native-input:' + attempt,
+            'task_id': result['task_id'], 'attempt_id': attempt, 'references': selected,
+        })
+
+
+def file_identity(path):
+    info = workspace.io_path(path).lstat()
+    return info.st_dev, info.st_ino
+
+
+def cleanup_native_input_receipt(root, receipt, *, verify_content=True):
+    """Return false if any part of the recorded stage must be preserved."""
+    root = Path(root).absolute()
+    try:
+        name = receipt['directory']
+        if not re.fullmatch(re.escape(workspace.TURN_INPUT_PREFIX) + r'[a-z0-9_]{8}', name):
+            return False
+        workspace.plain(root, Path(root.anchor))
+        directory = root / name
+        physical = workspace.io_path(directory)
+        try:
+            identity = file_identity(directory)
+        except FileNotFoundError:
+            return True
+        workspace.plain(directory, Path(root.anchor))
+        metadata = receipt['files']
+        files = {entry['name']: entry for entry in metadata}
+        if (identity != tuple(receipt['identity']) or not physical.is_dir() or len(metadata) != len(files)
+                or not all(re.fullmatch(r'asset-[1-8]\.[a-z0-9]+', name) for name in files)):
+            return False
+        found = {child.name for child in physical.iterdir()}
+        if not found <= files.keys():
+            return False
+        for name in sorted(found):
+            path = workspace.plain(directory / name, Path(root.anchor))
+            entry = files[name]
+            node = workspace.io_path(path)
+            if file_identity(path) != tuple(entry['identity']) or not node.is_file():
+                return False
+            if verify_content:
+                with node.open('rb') as stream:
+                    raw = stream.read(workspace.MAX_BINARY + 1)
+                if len(raw) != entry['bytes'] or sha256(raw).hexdigest() != entry['sha256']:
+                    return False
+        for name in sorted(found):
+            path = workspace.plain(directory / name, Path(root.anchor))
+            if file_identity(directory) != identity or file_identity(path) != tuple(files[name]['identity']):
+                return False
+            workspace.io_path(path).unlink()
+        physical.rmdir()
+        return True
+    except (OSError, ValueError, TypeError, KeyError):
+        return False
+
+
+def cleanup_exited_native_inputs(db, attempt, root=None):
+    """Use an exact attempt's own exit proof, never infer it from the folder."""
+    from .operations import Operations
+    if attempt['state'] in ACTIVE or not Operations.exit_proved(attempt):
+        return False
+    workspace_root = Path(attempt['workspace']).absolute()
+    if root is not None and Path(root).absolute() != workspace_root:
+        return False
+    rows = db.execute("""SELECT payload FROM events
+        WHERE task_id=? AND attempt_id=? AND kind='workspace_object_input_prepared'""",
+        (attempt['task_id'], attempt['id'])).fetchall()
+    all_removed = True
+    for raw, in rows:
+        try:
+            staging = json.loads(raw).get('staging')
+        except (ValueError, TypeError, AttributeError):
+            staging = None
+        if staging is None or not cleanup_native_input_receipt(workspace_root, staging):
+            all_removed = False
+    return all_removed
+
+
+class NativeInputs:
+    """Files in an already authorized workspace, separate from task outputs."""
+
+    def __init__(self, root):
+        self.root = Path(root).absolute()
+        workspace.plain(self.root, Path(self.root.anchor))
+        created = tempfile.mkdtemp(prefix=workspace.TURN_INPUT_PREFIX, dir=workspace.io_path(self.root))
+        self.directory = self.root / Path(created).name
+        workspace.plain(self.directory, Path(self.root.anchor))
+        self.identity = file_identity(self.directory)
+        self.files = {}
+        self.records = []
+
+    def add(self, blob):
+        if file_identity(self.directory) != self.identity:
+            raise ValueError('原生材料目录已更换。')
+        # Keep the original format but use only generated names in the work copy.
+        name = f'asset-{len(self.files) + 1}' + Path(blob['file']).suffix.lower()
+        destination = workspace.plain(self.directory / name, Path(self.root.anchor), missing=True)
+        physical = workspace.io_path(destination)
+        with physical.open('xb') as stream:
+            self.files[name] = {'name': name, 'identity': file_identity(destination),
+                                'bytes': blob['bytes'], 'sha256': blob['sha256']}
+            stream.write(blob['raw'])
+        workspace.plain(destination, Path(self.root.anchor))
+        if file_identity(destination) != self.files[name]['identity']:
+            raise ValueError('已准备的原生材料被替换。')
+        with physical.open('rb') as stream:
+            copied = stream.read(workspace.MAX_BINARY + 1)
+        if len(copied) != blob['bytes'] or sha256(copied).hexdigest() != blob['sha256']:
+            raise ValueError('原生材料副本与选中版本不一致。')
+        return destination
+
+    def prompt(self):
+        return (
+            '\n\n本回合明确引用的固定版本：请用本工作端的原生文件或媒体工具读取'
+            '以下工作目录内的资料路径，按选区定位。引用副本仅用作输入，编辑目标仍为用户指定的工作文件。'
+            '如果当前模型或工具读不了这种格式，请明确说明。\n'
+            + json.dumps(self.records, ensure_ascii=False)
+        )
+
+    def receipt(self):
+        return {'directory': self.directory.name, 'identity': self.identity, 'files': list(self.files.values())}
+
+    def close(self, *, verify_content=True):
+        return cleanup_native_input_receipt(self.root, self.receipt(), verify_content=verify_content)
+
+
+def prepare_native_inputs(service, db, task, attempt):
+    identity = 'workspace-object-native-input:' + attempt['id']
+    row = db.execute('SELECT data FROM collaboration WHERE id=? AND kind=?', (identity, NATIVE_INPUT)).fetchone()
+    if row is None:
+        return None
+    record = json.loads(row[0])
+    references = record['references']
+    if (record['task_id'] != task['id'] or record['attempt_id'] != attempt['id']
+            or not 1 <= len(references) <= 8):
+        raise ValueError('原生材料不属于指定执行回合。')
+    prepared = NativeInputs(attempt['workspace'])
+    snapshots = {}
+    total = 0
+    try:
+        for ref in references:
+            blob = load_blob(service, db, ref['snapshot_id'])
+            if ref['kind'] not in NATIVE_LOCATORS or (ref['file'], ref['sha256']) != (blob['file'], blob['sha256']):
+                raise ValueError('文件对象定位与冻结版本不一致。')
+            key = blob['sha256'], Path(blob['file']).suffix.lower()
+            destination = snapshots.get(key)
+            if destination is None:
+                total += blob['bytes']
+                if total > workspace.MAX_ATTACHMENT_TOTAL:
+                    raise ValueError('本回合引用的文件快照合计超过 32 MiB。')
+                destination = snapshots[key] = prepared.add(blob)
+            location = {k: ref[k] for k in ref.keys() - {'file', 'sha256', 'snapshot_id', 'text', 'version'}}
+            prepared.records.append({'file': blob['file'], 'sha256': blob['sha256'],
+                                     'location': location, 'workspace_input': str(destination)})
+        return prepared
+    except (OSError, ValueError, KeyError, TypeError):
+        prepared.close(verify_content=False)
+        raise
 
 
 def present_blob(record, *, objects=False, sheet=None, include_data=True):

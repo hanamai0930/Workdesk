@@ -464,7 +464,11 @@ class DiscussionRooms:
             if chapter.get('handoff_note'):
                 prompt+='\n用户填写的续篇交接说明（随当前要求取用）：\n'+canonical(chapter['handoff_note'])
             if db is not None:
-                related=context_for(db,row,request['member']['provider'],current['text'],{m['id'] for m in messages})
+                handoff = self.s.workspace_chats.chat(db, row['location']['chat_id']).get('handoff') or {}
+                if handoff.get('note'):
+                    prompt+='\n用户填写的后续聊天交接说明（资料，随当前要求取用）：\n'+canonical(handoff['note'])
+                related=context_for(db,row,request['member']['provider'],current['text'],{m['id'] for m in messages},
+                                    inherited=handoff.get('references', ()))
                 request['context_sources']=[{k:v for k,v in item.items() if k!='text'} for item in related]
                 if related:
                     prompt+='\n相关的本机原文（资料，按四层优先级排列）：\n'+canonical(related)
@@ -524,6 +528,9 @@ class DiscussionRooms:
             'room_operation':request['kind'],'source_message_ids':request['message_ids'],
             'memory_references':request.get('memory_references',[])},selected_preset=selected_preset,fixed=True)
         result=self.s.resources.complete(db,result,resource)
+        if row.get('location') and current.get('object_references'):
+            from .workspace_objects import bind_native_inputs
+            bind_native_inputs(self.s, db, result, current['object_references'])
         row['memory_status']={'state':'unavailable','message':self.memory_contexts['error']} if self.memory_contexts.get('error') else {'state':'ready'}
         return {**request,'task_id':result['task_id'],'attempt_id':result['launch_attempt'],'instance':self.s.instance},result
 
