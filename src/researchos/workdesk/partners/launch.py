@@ -70,6 +70,39 @@ def _module_uri(name: str):
     return _file_uri(Path(__file__).with_name(name))
 
 
+def unified_grok(config):
+    return config.get("partner_id") == "grok" and str(config.get("release_version", "")).startswith("2.")
+
+
+def uses_antigravity(config):
+    entry = config.get('entry')
+    return (config.get('partner_id') == 'gemini' and isinstance(entry, list) and bool(entry)
+            and isinstance(entry[0], str) and Path(entry[0]).name.casefold() in {'agy.exe', 'agy'})
+
+
+def _prepare_antigravity_settings(home, ask_approval, api_key_route):
+    path = home / '.gemini/antigravity-cli/settings.json'
+    try:
+        settings = json.loads(path.read_text(encoding='utf-8'))
+    except FileNotFoundError:
+        settings = {}
+    if not isinstance(settings, dict):
+        raise ValueError('Antigravity CLI 的原生设置格式不正确。')
+    updates = {}
+    if ask_approval and (settings.get('agentMode', '') != ''
+                         or settings.get('toolPermission', 'request-review') not in ('request-review', 'strict')):
+        raise ValueError('Antigravity CLI 的原生执行模式与「请求批准」不一致，请先核对原生设置。')
+    if ask_approval:
+        # In 1.5.25, omitting agentMode can activate Auto on eligible accounts.
+        updates = {'agentMode': '', 'toolPermission': settings.get('toolPermission', 'request-review')}
+    if api_key_route:
+        updates['modelProvider'] = 'gemini'
+    elif settings.get('modelProvider'):
+        raise ValueError('此独立 Antigravity CLI 账号目录启用了 API 模式，请核对连接方式。')
+    if any(settings.get(key) != value for key, value in updates.items()):
+        _write(path, {**settings, **updates})
+
+
 def _gemini_mcp_workspace_trusted(home, workspace):
     """Check pinned Gemini's explicit native trust rules without granting trust."""
     try:
@@ -106,7 +139,7 @@ def scene_mcp(config, cwd):
     partner = config['partner_id']
     if rows and partner not in {'codex', 'deepseek', 'qwen', 'claude', 'grok', 'gemini', 'kimi', 'glm'}:
         raise ValueError('当前官方工作端未接入每任务 MCP。')
-    if rows and partner == 'gemini' and not _gemini_mcp_workspace_trusted(config.get('home'), cwd):
+    if rows and partner == 'gemini' and not uses_antigravity(config) and not _gemini_mcp_workspace_trusted(config.get('home'), cwd):
         raise ValueError('Gemini 官方工作端须先信任此项目目录才能加载 MCP；未修改信任设置，未发送消息。')
     for row in rows:
         name = row['name']
@@ -181,6 +214,11 @@ def build_launch(config: dict) -> LaunchSpec:
     home, workspace = Path(config["home"]), Path(config["workspace"])
     if not home.is_absolute() or not workspace.is_absolute() or not workspace.is_dir():
         raise ValueError("Home and existing workspace must be absolute")
+    grok_v2 = unified_grok(config)
+    if grok_v2:
+        if route != "account":
+            raise ValueError("新版 Grok Build 当前仅支持官方账号连接，请使用原版本运行已有 API 连接。")
+        home = home / "grok-build-v2"
     home.mkdir(parents=True, exist_ok=True)
     # Account-mode startup also needs the official home to exist. API preset
     # writers happened to create it; login/inspection must prepare it explicitly.
@@ -213,13 +251,20 @@ def build_launch(config: dict) -> LaunchSpec:
     argv, protocol, limitations = list(entry), "acp", []
     model = config.get("model")
     url, token = config.get("gateway_url"), config.get("gateway_token")
+    antigravity = uses_antigravity(config)
     if route == "api" and mode == "run":
         api = validate_binding(config)
         api_id, api_name = api["id"], api["name"]
         model_meta = next((row for row in api["models"] if row["id"] == model), {})
-        if not model or not url or not token or not url.startswith("http://127.0.0.1:"):
+        if antigravity:
+            if api_id != "gemini" or not config.get("api_key"):
+                raise ValueError("Antigravity CLI 的 API 连接需要对应的 Google Gemini API Key。")
+        elif not model or not url or not token or not url.startswith("http://127.0.0.1:"):
             raise ValueError("API runs require the frozen model and a running bound loopback gateway")
-        if partner == "codex":
+        if antigravity:
+            env["GEMINI_API_KEY"] = config["api_key"]
+            limitations.append("ANTIGRAVITY_NATIVE_API; ONLY_NATIVE_USAGE_RECEIPTS_AVAILABLE")
+        elif partner == "codex":
             provider = "workdesk_" + api_id
             config_text = '\n'.join([
                 'model = ' + _text(model), 'model_provider = ' + _text(provider),
@@ -374,6 +419,12 @@ def build_launch(config: dict) -> LaunchSpec:
                 argv += ["--mcp-config", str(overlay)]
             protocol = "claude"
     elif partner == "grok":
+        if grok_v2:
+            native_config = home / ".grok/config.toml"
+            if not native_config.exists():
+                # Constrain the native picker as well as Workdesk's route and model selection.
+                _write(native_config, '[models]\nallowed_models = ["grok-*"]\n')
+            argv += ["--no-auto-update"]
         if mode == "login":
             device = auth_options.get("auth_method") != "oauth"
             if device:
@@ -384,13 +435,31 @@ def build_launch(config: dict) -> LaunchSpec:
         else:
             if config.get("resume") and (not isinstance(config.get("session_id"), str) or not config["session_id"].strip()):
                 raise ValueError("Grok Build 续跑缺少准确的原生会话编号，未新建会话。")
-            argv += ["agent", "--no-leader", *permission["native"]["argv"], "stdio"] if permission else ["agent", "--no-leader", "stdio"]
+            if grok_v2:
+                if permission:
+                    approval_flags = {"workspace": ["--permission-mode", "default"], "full": ["--always-approve"]}
+                    argv += approval_flags[permission["value"]]
+                argv += ["acp"]
+            else:
+                argv += ["agent", "--no-leader", *permission["native"]["argv"], "stdio"] if permission else ["agent", "--no-leader", "stdio"]
     elif partner == "gemini":
-        if mode == "run":
-            scene_mcp(config, workspace)
-        argv += ["--experimental-acp"]
-        if model and mode == "run":
-            argv += ["--model", model]
+        servers = scene_mcp(config, workspace) if mode == "run" else {}
+        if antigravity:
+            gemini_dir = str(home / '.gemini')
+            argv += ['acp', '--gemini-dir', gemini_dir, '--app-data-dir', 'antigravity-cli', '--disable-telemetry']
+            env.update(GEMINI_HOME=gemini_dir, AGY_CLI_FORCE_FILE_TOKEN_STORAGE='1', AGY_CLI_DISABLE_AUTO_UPDATE='true')
+            if permission and permission['value'] == 'auto':
+                raise ValueError('Antigravity CLI 未核实自动批准编辑模式，请选择请求批准。')
+            if permission:
+                _prepare_antigravity_settings(home, permission['value'] == 'workspace', route == 'api')
+            if permission and permission['value'] == 'full':
+                argv.append('--dangerously-skip-permissions')
+            if any(server['transport'] == 'http' for server in servers.values()):
+                argv.append('--process-per-session')
+        else:
+            argv += ["--experimental-acp"]
+            if model and model != 'official-default' and mode == "run":
+                argv += ["--model", model]
     elif partner == "kimi":
         if mode == "login":
             # The installed server advertises terminal-auth: run its exact

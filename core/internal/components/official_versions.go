@@ -86,6 +86,9 @@ func (m *Manager) OfficialVersion(ctx context.Context, id string) (version, sour
 	}
 	switch id {
 	case "grok", "kimi":
+		if id == "grok" && platform() == "windows-amd64" {
+			return m.unifiedGrokVersion(ctx)
+		}
 		source = "https://code.kimi.com/kimi-code/latest"
 		if id == "grok" {
 			source = "https://x.ai/cli/stable"
@@ -114,10 +117,17 @@ func (m *Manager) OfficialVersion(ctx context.Context, id string) (version, sour
 			}
 		}
 	default:
-		source = "https://registry.npmjs.org/" + p.Package + "/latest"
-		var meta npmMetadata
-		meta, err = m.metadata(ctx, p.Package, "latest")
-		version = meta.Version
+		if id == "gemini" && platform() == "windows-amd64" {
+			source = antigravityManifestURL
+			var manifest antigravityManifest
+			manifest, err = m.antigravityRelease(ctx)
+			version = manifest.Version
+		} else {
+			source = "https://registry.npmjs.org/" + p.Package + "/latest"
+			var meta npmMetadata
+			meta, err = m.metadata(ctx, p.Package, "latest")
+			version = meta.Version
+		}
 	}
 	if err == nil && versionParts(version) == nil {
 		err = errors.New("官方版本指针无效")

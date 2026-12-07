@@ -105,7 +105,7 @@ def descriptor(binding):
             'execution': 'partner_native', 'native_resume': native_continuation(binding), 'context_resume': False,
             'native_tools': True, 'origin': 'MODEL_VENDOR_OFFICIAL', 'agent_loop': 'VENDOR_RUNTIME',
             'third_party_client': False, 'configuration': 'FROZEN_PARTNER_CONNECTION',
-            'scope': 'INDEPENDENT_WORK', 'access_modes': permissions(partner['id']),
+            'scope': 'INDEPENDENT_WORK', 'access_modes': binding.get('permission_modes') or permissions(partner['id']),
             'native_controls': [], 'connection_id': binding['id'], 'connection_revision': binding['revision'],
             'release_id': binding.get('release_id'), 'route': binding.get('route'),
             'api_provider': binding.get('api_provider'), 'account_id': binding.get('account_id')}

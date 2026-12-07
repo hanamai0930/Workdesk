@@ -70,6 +70,18 @@ func (m *Manager) prepareKimi(ctx context.Context, version, program string, r *R
 }
 
 func (m *Manager) prepareGrok(ctx context.Context, version, program string, r *Release) error {
+	if platform() == "windows-amd64" {
+		if version == "" || version == "latest" {
+			var err error
+			version, _, err = m.OfficialVersion(ctx, "grok")
+			if err != nil {
+				return err
+			}
+		}
+		if majorAtLeast(version, "2") {
+			return m.prepareUnifiedGrok(ctx, version, program, r)
+		}
+	}
 	base := "https://x.ai/cli/"
 	if version == "" || version == "latest" {
 		raw, e := m.get(ctx, base+"stable", 4096)

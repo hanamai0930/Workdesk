@@ -292,6 +292,12 @@ func (m *Manager) PrepareSelected(ctx context.Context, componentID, version, exp
 		switch componentID {
 		case "grok":
 			e = m.prepareGrok(ctx, version, program, &r)
+		case "gemini":
+			if platform() == "windows-amd64" && (version == "" || version == "latest" || majorAtLeast(version, "1")) {
+				e = m.prepareAntigravity(ctx, version, program, &r)
+			} else {
+				e = m.prepareNPM(ctx, p, version, program, &r)
+			}
 		case "kimi":
 			e = m.prepareKimi(ctx, version, program, &r)
 		case "glm":
@@ -526,7 +532,18 @@ func (m *Manager) Inspect(ctx context.Context, id string) (map[string]any, error
 		}
 	}
 	args := append(append([]string{}, r.Entry...), "--version")
-	output, e := run(ctx, args, home, environment(home, map[string]string{"DSH_HOME": filepath.Join(home, "dsh"), "CODEX_HOME": filepath.Join(home, "codex"), "KIMI_CODE_HOME": filepath.Join(home, "kimi"), "ZCODE_DATA_BASE_DIR": home, "GEMINI_CLI_HOME": home, "CLAUDE_CONFIG_DIR": filepath.Join(home, "claude"), "DISABLE_AUTOUPDATER": "1", "DISABLE_TELEMETRY": "1"}))
+	options := map[string]string{
+		"DSH_HOME": filepath.Join(home, "dsh"), "CODEX_HOME": filepath.Join(home, "codex"),
+		"KIMI_CODE_HOME": filepath.Join(home, "kimi"), "ZCODE_DATA_BASE_DIR": home,
+		"GROK_HOME": filepath.Join(home, ".grok"), "GEMINI_CLI_HOME": home,
+		"CLAUDE_CONFIG_DIR": filepath.Join(home, "claude"), "DISABLE_AUTOUPDATER": "1", "DISABLE_TELEMETRY": "1",
+	}
+	if r.ComponentID == "gemini" && antigravityEntry(r.Entry[0]) {
+		options["GEMINI_HOME"] = filepath.Join(home, ".gemini")
+		options["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] = "1"
+		options["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true"
+	}
+	output, e := run(ctx, args, home, environment(home, options))
 	result := map[string]any{"release": r, "version_output": strings.TrimSpace(output), "exit_confirmed": true, "model_requests": 0, "credentials_used": false, "component_integrity": "VERIFIED"}
 	if e != nil {
 		result["state"] = "DIAGNOSTIC_FAILED"

@@ -49,7 +49,10 @@ func allowedURL(raw string) bool {
 	case "registry.npmjs.org", "nodejs.org", "x.ai", "api.github.com", "github.com", "release-assets.githubusercontent.com", "objects.githubusercontent.com":
 		return true
 	case "storage.googleapis.com":
-		return strings.HasPrefix(u.Path, "/grok-build-public-artifacts/cli/")
+		return strings.HasPrefix(u.Path, "/grok-build-public-artifacts/cli/") ||
+			strings.HasPrefix(u.Path, "/antigravity-public/antigravity-cli/")
+	case "antigravity-cli-auto-updater-974169037036.us-central1.run.app":
+		return u.Path == "/manifests/windows_amd64.json"
 	case "code.kimi.com", "cdn.kimi.com":
 		return strings.HasPrefix(u.Path, "/kimi-code/")
 	}

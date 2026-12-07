@@ -227,11 +227,17 @@ def projection(db, locations=None, *, historical_connection=None):
         features = capabilities({'provider':partner,'route':route,'api_provider':api,'native_adapter':row['native_adapter'],
                                  'release_id':row.get('release_id'),'version':release.get('version')})
         permission_row = permission_rows.get(partner, {})
-        modes = list(permission_row.get('modes', []))
+        access_allowlist = release.get('work_access_allowlist')
+        modes = [mode for mode in permission_row.get('modes', [])
+                 if access_allowlist is None or mode['id'] in access_allowlist]
+        if release.get('work_endpoint') == 'antigravity':
+            descriptions = {'workspace': '通过官方工作端将操作审批交给你。',
+                            'full': '使用 Antigravity 官方完全访问模式。'}
+            modes = [{**mode, 'description': descriptions[mode['id']]} for mode in modes]
         work_access=pref.get('work_access') or access_defaults.get(partner,'workspace')
         if not any(mode['id']==work_access and mode['supported'] for mode in modes):
             work_access='workspace'
-        if permission_row.get('computer_only') and 'http' in features.get('mcp_transports', []):
+        if access_allowlist is None and permission_row.get('computer_only') and 'http' in features.get('mcp_transports', []):
             modes.append(permission_row['computer_only'])
         row.update(configured_model=configured_model,catalog_complete=bool(saved or observed or pref),effort=effort,choice_label=choice_label, turn_models=selectable_models, kind='partner_connection', execution='partner_native', provider=partner,
                    chat_defaults={'model':chat_model,'effort':chat_effort}, work_access=work_access,

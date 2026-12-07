@@ -20,9 +20,9 @@ import tempfile
 import time
 import uuid
 
-from .model_options import ModelSelectionRejected, apply_acp_models, claude_catalog, codex_protocol_catalog, zcode_models
+from .model_options import ModelSelectionRejected, acp_catalog, apply_acp_models, claude_catalog, codex_protocol_catalog, grok_model, zcode_models
 from .gateway import RunGateway
-from .launch import build_launch, scene_mcp
+from .launch import build_launch, scene_mcp, unified_grok, uses_antigravity
 from .native_inventory import codex_inventory, claude_inventory
 from .permissions import checked as checked_permission, apply_acp, validate_codex_receipt
 from .auth import LoginOutput, redact_login_chunk
@@ -198,7 +198,9 @@ class PartnerWorker:
     def start(self):
         if self.config.get("mode", "run") == "run":
             self.permission = checked_permission(self.config)
-        if self.config.get("route") == "api" and self.config.get("mode", "run") == "run":
+        if unified_grok(self.config) and self.config.get("route") == "api":
+            raise NativeRejected("新版 Grok Build 当前仅支持官方账号连接；未发送模型请求。")
+        if self.config.get("route") == "api" and self.config.get("mode", "run") == "run" and not uses_antigravity(self.config):
             provider = validate_binding(self.config)
             self.config["api_provider"] = provider["id"]
             key = self.config.pop("api_key", None)
@@ -405,6 +407,8 @@ class PartnerWorker:
         initialized = self.rpc.request("initialize", {"protocolVersion": 1, "clientInfo": {"name": "workdesk", "version": "2.0"},
              "clientCapabilities": {"fs": {"readTextFile": False, "writeTextFile": False}, "terminal": False}})
         methods = initialized.get("authMethods", [])
+        antigravity = uses_antigravity(self.config)
+        grok_v2 = unified_grok(self.config)
         self.emit(type="ready", native=initialized, auth_methods=methods)
         if self.config.get("mode") == "inspect":
             fields = self._auth_status("UNKNOWN", "OFFICIAL_INITIALIZE_ONLY")
@@ -418,6 +422,8 @@ class PartnerWorker:
             # authenticate implementation and user docs retain qwen-oauth.
             if not selected and self.spec.partner_id == "qwen":
                 selected = "qwen-oauth"
+            if not selected and antigravity:
+                selected = "oauth-personal"
             if not selected:
                 candidates = [m for m in methods if not any(word in (str(m.get("id", "")) + str(m.get("name", ""))).lower() for word in ("api-key", "api key", "vertex"))]
                 preferred = [m for m in candidates if any(word in (str(m.get("id", "")) + str(m.get("name", ""))).lower() for word in ("oauth", "account", "google", "qwen", "登录"))]
@@ -448,6 +454,19 @@ class PartnerWorker:
             self.completed = True
             self.done.set()
             return
+        if grok_v2:
+            requested = self.config.get("model")
+            if requested not in (None, "", "official-default") and not grok_model(requested):
+                raise NativeModelUnavailable("Grok 伙伴仅使用官方 Grok 型号；未发送消息。")
+            if not any(method.get("id") == "cached_token" for method in methods):
+                raise NativeRejected("新版 Grok Build 没有可用的账号会话，请在连接设置中完成官方登录；未发送消息。")
+            self.rpc.request("authenticate", {"methodId": "cached_token", "_meta": {"headless": True}})
+        if antigravity and self.spec.route == 'api':
+            if not any(method.get('id') == 'gemini-api-key' for method in methods):
+                raise NativeRejected('Antigravity CLI 未声明 Gemini API Key 认证，未发送模型请求。')
+            self.rpc.request('authenticate', {'methodId': 'gemini-api-key'})
+            self.emit(type='event', kind='native_api_authentication_confirmed', api_provider='gemini',
+                      source='OFFICIAL_ACP_AUTHENTICATE_RECEIPT')
         servers = scene_mcp(self.config, self.spec.cwd)
         mcp_servers = [({'type': 'http', 'name': name, 'url': cfg['url'], 'headers': []}
                         if cfg['transport'] == 'http' else {'name': name, 'command': cfg['command'], 'args': cfg['args'], 'env': []})
@@ -476,12 +495,35 @@ class PartnerWorker:
             self.session_id = result["sessionId"]
         self._mcp_configured(servers, 'OFFICIAL_ACP_SESSION_CONFIGURATION')
         permission = self.permission or checked_permission(self.config)
-        if permission["native"]["transport"] == "acp":
+        if antigravity:
+            self.emit(type='event', kind='native_permission_applied', resolved_permission=permission,
+                      source='OFFICIAL_ACP_LAUNCH_CONFIGURATION')
+        elif permission["native"]["transport"] == "acp":
             receipt = apply_acp(self.rpc, result, self.session_id, permission)
             self.emit(type="event", kind="native_permission_applied", resolved_permission=permission, native=receipt)
-        if self.spec.route == "account":
+        if grok_v2:
+            actual_permission = (result.get("_meta") or {}).get("permissionMode")
+            accepted = {"workspace": {"ask", "default"}, "full": {"always-approve", "bypassPermissions"}}[permission["value"]]
+            if not isinstance(actual_permission, str) or actual_permission not in accepted:
+                raise NativeRejected("新版 Grok ACP 未确认所选审批方式；未发送消息。")
+            self.emit(type="event", kind="native_permission_applied", resolved_permission=permission,
+                      native={"permissionMode": actual_permission}, source="OFFICIAL_ACP_SESSION_CONFIGURATION")
+        if self.spec.route == "account" or antigravity:
+            if grok_v2:
+                entries, current, model_option, _ = acp_catalog(result)
+                requested = self.config.get("model")
+                if requested in (None, "", "official-default"):
+                    requested = current
+                if (not grok_model(requested) or not any(row["id"] == requested for row in entries)
+                        or (requested != current and not model_option)):
+                    raise NativeModelUnavailable("新版 Grok ACP 未确认所选的官方 Grok 型号；未发送消息。")
             models,active=apply_acp_models(self.rpc,self.session_id,result,self.config.get("model"),
                                          (self.config.get("options") or {}).get("reasoningEffort"))
+            if grok_v2:
+                models = [row for row in models if grok_model(row["id"])]
+                if active != requested or not any(row["id"] == active for row in models):
+                    raise NativeModelUnavailable("新版 Grok ACP 未确认所选的官方 Grok 型号；未发送消息。")
+                self.config["model"] = active
             if models:
                 self.emit(type="event",kind="native_model_catalog",models=models,model=active)
         if self.spec.partner_id == "gemini" and self.gateway:

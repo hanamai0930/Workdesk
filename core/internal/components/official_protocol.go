@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"workdesk/core/internal/processowner"
@@ -23,20 +24,32 @@ type ACPProbe struct {
 	HTTP              bool     `json:"http"`
 	AgentVersion      string   `json:"agent_version,omitempty"`
 	SessionExtensions []string `json:"session_extensions,omitempty"`
+	AuthMethodIDs     []string `json:"auth_method_ids,omitempty"`
 }
 
-func acpEntry(partner string) []string {
-	switch partner {
+func acpEntry(verified Release) []string {
+	switch verified.ComponentID {
 	case "qwen":
 		return []string{"--acp"}
 	case "grok":
+		if strings.HasPrefix(verified.Version, "2.") {
+			return []string{"--no-auto-update", "acp"}
+		}
 		return []string{"agent", "--no-leader", "stdio"}
 	case "gemini":
+		if len(verified.Entry) > 0 && antigravityEntry(verified.Entry[0]) {
+			return []string{"acp", "--disable-telemetry", "--process-per-session"}
+		}
 		return []string{"--experimental-acp"}
 	case "kimi":
 		return []string{"acp"}
 	}
 	return nil
+}
+
+func antigravityEntry(executable string) bool {
+	name := filepath.Base(executable)
+	return strings.EqualFold(name, "agy.exe") || strings.EqualFold(name, "agy")
 }
 
 func readACPReply(r io.Reader) (ACPProbe, error) {
@@ -58,6 +71,9 @@ func readACPReply(r io.Reader) (ACPProbe, error) {
 				Agent struct {
 					Version string `json:"version"`
 				} `json:"agentInfo"`
+				AuthMethods []struct {
+					ID string `json:"id"`
+				} `json:"authMethods"`
 			} `json:"result"`
 		}
 		if json.Unmarshal(lines.Bytes(), &row) != nil || row.ID != 1 || row.RPC != "2.0" {
@@ -71,6 +87,11 @@ func readACPReply(r io.Reader) (ACPProbe, error) {
 		if versionParts(v.Agent.Version) != nil {
 			proof.AgentVersion = v.Agent.Version
 		}
+		for _, method := range v.AuthMethods {
+			if method.ID != "" && len(method.ID) <= 80 && len(proof.AuthMethodIDs) < 32 {
+				proof.AuthMethodIDs = append(proof.AuthMethodIDs, method.ID)
+			}
+		}
 		for _, name := range []string{"fork", "list", "delete"} {
 			if value := v.Capabilities.Sessions[name]; len(value) > 0 && (value[0] == '{' || string(value) == "true") {
 				proof.SessionExtensions = append(proof.SessionExtensions, "session/"+name)
@@ -82,7 +103,7 @@ func readACPReply(r io.Reader) (ACPProbe, error) {
 }
 
 func (m *Manager) ProbeACP(ctx context.Context, verified Release) (*ACPProbe, error) {
-	flags := acpEntry(verified.ComponentID)
+	flags := acpEntry(verified)
 	if flags == nil {
 		return nil, nil
 	}
@@ -104,6 +125,13 @@ func (m *Manager) ProbeACP(ctx context.Context, verified Release) (*ACPProbe, er
 	}
 	argv := append(append([]string{}, verified.Entry...), flags...)
 	options := map[string]string{"GROK_HOME": filepath.Join(home, ".grok"), "KIMI_CODE_HOME": filepath.Join(home, ".kimi-code"), "GEMINI_CLI_HOME": home, "DISABLE_AUTOUPDATER": "1", "DISABLE_TELEMETRY": "1"}
+	if verified.ComponentID == "gemini" && antigravityEntry(verified.Entry[0]) {
+		geminiDir := filepath.Join(home, ".gemini")
+		argv = append(argv, "--gemini-dir", geminiDir, "--app-data-dir", "antigravity-cli")
+		options["GEMINI_HOME"] = geminiDir
+		options["AGY_CLI_FORCE_FILE_TOKEN_STORAGE"] = "1"
+		options["AGY_CLI_DISABLE_AUTO_UPDATE"] = "true"
+	}
 	var proof ACPProbe
 	e = initializeProtocol(ctx, argv, home, environment(home, options), `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":1,"clientInfo":{"name":"workdesk","version":"2.0"},"clientCapabilities":{"fs":{"readTextFile":false,"writeTextFile":false},"terminal":false}}}`, func(output io.Reader) error {
 		var err error

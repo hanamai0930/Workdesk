@@ -116,3 +116,43 @@ func TestOfficialAgentEmptyInstallationCheck(t *testing.T) {
 		}
 	}
 }
+
+func TestMajorWorkEndpointMigrationKeepsOriginalConnections(t *testing.T) {
+	a := partnerFixture(t)
+	installPartnerAPICatalogFixture(t, a)
+	old := localPartnerReleaseVersion(t, a, "grok", "1.0.92")
+	candidate := localPartnerReleaseVersion(t, a, "grok", "2.0.9")
+	account := newGenericPartnerAPIAccount(t, a, "grok", "deepseek")
+	payload := map[string]any{"partner_id": "grok", "route": "api", "account_id": account, "release_id": old.ID}
+	result := partnerCommandReceipt(t, a, ID(), "connection.save", payload)
+	connection := readPartnerObject(t, a, "connection", str(result["receipt"].(map[string]any)["connection_id"]))
+	s, err := a.DB.OpenSession(false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	conns, err := agentConnections(s, "grok")
+	s.Rollback()
+	if err != nil {
+		t.Fatal(err)
+	}
+	row := officialAgentUpdate{PartnerID: "grok", State: "AVAILABLE", LatestVersion: candidate.Version, Baseline: agentBaseline(conns)}
+	done, err := a.activateOfficialAgent(context.Background(), row, candidate, &components.ACPProbe{Protocol: 1}, nil)
+	if err != nil || done.State != "INSTALLED" || done.CurrentVersion != "1.0.92、2.0.9" {
+		t.Fatal(done, err)
+	}
+	if original := readPartnerObject(t, a, "connection", str(connection["id"])); original["release_id"] != old.ID || original["superseded_by"] != nil {
+		t.Fatal(original)
+	}
+	payload["release_id"] = candidate.ID
+	if _, err := a.partnerCommand(map[string]any{"id": ID(), "kind": "connection.save", "payload": payload}); err == nil {
+		t.Fatal("legacy API account accepted by Grok Build 2")
+	}
+	payload["route"] = "account"
+	payload["account_id"] = newPartnerAccount(t, a, "grok", "official_login", "old account")
+	if _, err := a.partnerCommand(map[string]any{"id": ID(), "kind": "connection.save", "payload": payload}); err == nil {
+		t.Fatal("legacy login accepted by Grok Build 2")
+	}
+	newAccount := partnerCommandReceipt(t, a, ID(), "account.create", map[string]any{"partner_id": "grok", "kind": "official_login", "label": "Grok Build 2", "release_id": candidate.ID})
+	payload["account_id"] = newAccount["receipt"].(map[string]any)["account_id"]
+	partnerCommandReceipt(t, a, ID(), "connection.save", payload)
+}

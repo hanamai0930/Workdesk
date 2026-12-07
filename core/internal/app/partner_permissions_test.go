@@ -49,12 +49,20 @@ func TestPartnerPermissionFrozenDefaultOverrideAndFullConfirmation(t *testing.T)
 	if err = os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err = os.WriteFile(path, []byte(`{"schema":1,"values":{"workAccess":{"codex":"auto"}}}`), 0600); err != nil {
+	if err = os.WriteFile(path, []byte(`{"schema":1,"values":{"workAccess":{"codex":"auto","gemini":"auto"}}}`), 0600); err != nil {
 		t.Fatal(err)
 	}
 	permission, source, err = a.freezePartnerPermission("codex", nil, nil)
 	if err != nil || source != "DESKTOP_DEFAULT" || permission["value"] != "auto" {
 		t.Fatalf("preference: %v", err)
+	}
+	migrated := map[string]any{"release_snapshot": map[string]any{"component_id": "gemini", "version": "1.5.25"}}
+	permission, source, err = a.freezePartnerPermission("gemini", migrated, nil)
+	if err != nil || source != "SAFE_DEFAULT" || permission["value"] != "workspace" {
+		t.Fatalf("old Gemini default carried forward: %v, %v, %v", permission, source, err)
+	}
+	if _, _, err = a.freezePartnerPermission("gemini", migrated, map[string]any{"work_access": "auto"}); err == nil {
+		t.Fatal("Antigravity accepted legacy auto edit")
 	}
 }
 

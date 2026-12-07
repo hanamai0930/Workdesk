@@ -1,6 +1,8 @@
 """Translate only model controls advertised by this native session."""
 from __future__ import annotations
 
+import re
+
 
 def choices(option):
     result=[]
@@ -28,6 +30,10 @@ def acp_catalog(session):
 
 class ModelSelectionRejected(ValueError):
     """The account session rejected a local selection before session/prompt."""
+
+
+def grok_model(model):
+    return isinstance(model, str) and re.fullmatch(r'grok-[a-z0-9]+(?:[.-][a-z0-9]+)*', model) is not None
 
 
 def apply_acp_models(rpc,session_id,session,requested,effort):

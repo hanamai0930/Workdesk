@@ -15,7 +15,7 @@ import (
 
 func main() {
 	root := flag.String("root", "", "absolute development components root")
-	action := flag.String("action", "list", "list, catalog, prepare, inspect, verify, remove")
+	action := flag.String("action", "list", "list, catalog, prepare, inspect, verify, probe-acp, remove")
 	component := flag.String("component", "", "official partner id")
 	version := flag.String("version", "latest", "exact version or latest")
 	id := flag.String("id", "", "exact release id")
@@ -38,6 +38,12 @@ func main() {
 		result, err = m.Inspect(ctx, *id)
 	case "verify":
 		result, err = m.Verify(ctx, *id)
+	case "probe-acp":
+		var release components.Release
+		release, err = m.Verify(ctx, *id)
+		if err == nil {
+			result, err = m.ProbeACP(ctx, release)
+		}
 	case "remove":
 		err = fmt.Errorf("移除需经核心引用保护；此诊断入口不提供绕过活动库引用检查的删除操作")
 	default:

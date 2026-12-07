@@ -80,6 +80,13 @@ func (a *App) freezePartnerPermission(partner string, connection, payload map[st
 	if mode, exists := payload["work_access"]; exists {
 		value, source = str(mode), "COMMAND"
 	}
+	release, _ := connection["release_snapshot"].(map[string]any)
+	if !workEndpointSupportsPermission(release, value) {
+		if source != "DESKTOP_DEFAULT" {
+			return nil, "", errors.New("此工作端版本支持请求批准和完全访问权限，请重新选择")
+		}
+		value, source = "workspace", "SAFE_DEFAULT"
+	}
 	if value == "full" && payload["confirm_full_access"] != true {
 		return nil, "", errors.New("完全访问须在本次工作中明确确认")
 	}

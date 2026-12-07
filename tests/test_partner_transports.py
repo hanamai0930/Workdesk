@@ -338,6 +338,77 @@ sys.exit(7)
                 self.assertNotIn('DEEPSEEK_API_KEY',spec.env)
                 if partner=='glm':self.assertIn('--json',spec.argv)
 
+    def test_grok_build_launch_isolates_account_from_legacy_provider(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            home = Path(tmp) / 'account'
+            config = {'partner_id':'grok', 'mode':'run', 'route':'account', 'entry':[sys.executable],
+                      'home':str(home), 'workspace':tmp}
+            legacy = build_launch({**config, 'release_version':'1.0.92'})
+            unified = build_launch({**config, 'release_version':'2.0.9'})
+            self.assertEqual(legacy.argv[1:], ['agent', '--no-leader', 'stdio'])
+            self.assertEqual(unified.argv[1:], ['--no-auto-update', '--permission-mode', 'default', 'acp'])
+            self.assertEqual(Path(unified.env['GROK_HOME']).parent, home / 'grok-build-v2')
+            self.assertEqual(Path(legacy.env['GROK_HOME']).parent, home)
+            native_config = Path(unified.env['GROK_HOME']) / 'config.toml'
+            self.assertIn('allowed_models = ["grok-*"]', native_config.read_text(encoding='utf8'))
+            native_config.write_text('# personal Grok settings\n', encoding='utf8')
+            build_launch({**config, 'release_version':'2.0.9'})
+            self.assertEqual(native_config.read_text(encoding='utf8'), '# personal Grok settings\n')
+            with self.assertRaisesRegex(ValueError, '官方账号'):
+                build_launch({**config, 'release_version':'2.0.9', 'route':'api'})
+
+    def test_grok_build_sends_only_with_native_model_and_permission_receipts(self):
+        from researchos.workdesk.partners.worker import NativeModelUnavailable, NativeRejected, PartnerWorker
+
+        class Rpc:
+            def __init__(self, active, permission, methods=None):
+                self.active, self.permission, self.calls = active, permission, []
+                self.methods = methods or ('grok.com', 'cached_token')
+
+            def request(self, method, params, **kwargs):
+                self.calls.append(method)
+                if method == 'initialize':
+                    return {'authMethods':[{'id':method_id} for method_id in self.methods]}
+                if method == 'authenticate':
+                    if params != {'methodId':'cached_token', '_meta':{'headless':True}}:
+                        raise AssertionError('Only the official account route may be used')
+                    return {}
+                if method == 'session/new':
+                    return {'sessionId':'native-grok', '_meta':{'permissionMode':self.permission},
+                            'models':{'currentModelId':self.active, 'availableModels':[
+                                {'modelId':'grok-4.7'}, {'modelId':'other-v1'}]}}
+                if method == 'session/prompt':
+                    return {'stopReason':'end_turn'}
+                raise AssertionError(method)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            config = {'partner_id':'grok', 'release_version':'2.0.9', 'route':'account',
+                      'entry':[sys.executable], 'home':str(Path(tmp) / 'account'), 'workspace':tmp}
+            signed_out = PartnerWorker(config.copy(), lambda _: None)
+            signed_out.spec = build_launch(config)
+            signed_out.rpc = Rpc('grok-4.7', 'ask', methods=('grok.com',))
+            with self.assertRaisesRegex(NativeRejected, '连接设置'):
+                signed_out._acp()
+            self.assertEqual(signed_out.rpc.calls, ['initialize'])
+            for active, access, expected in [
+                ('grok-4.7', 'ask', None), ('grok-4.7', 'auto', NativeRejected),
+                ('grok-4.7', None, NativeRejected), ('other-v1', 'ask', NativeModelUnavailable),
+            ]:
+                with self.subTest(active=active, access=access):
+                    events = []
+                    worker = PartnerWorker(config.copy(), events.append)
+                    worker.spec = build_launch(config)
+                    worker.rpc = Rpc(active, access)
+                    if expected:
+                        with self.assertRaises(expected):
+                            worker._acp()
+                        self.assertNotIn('session/prompt', worker.rpc.calls)
+                    else:
+                        worker._acp()
+                        self.assertEqual(worker.rpc.calls[-1], 'session/prompt')
+                        receipt = next(row for row in events if row.get('kind') == 'native_model_catalog')
+                        self.assertEqual([row['id'] for row in receipt['models']], ['grok-4.7'])
+
     def test_deepseek_web_profile_overlay_preserves_user_patch(self):
         import yaml
         for content in ('# Official user selection\r\n- id: agent-default-model\r\n  config:\r\n    provider: deepseek-account\r\n    model: saved-account-model\r\n    extra: !!js process.env.PRIVATE_SETTING\r\n',

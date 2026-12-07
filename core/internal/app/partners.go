@@ -510,9 +510,7 @@ func (a *App) partnersView(path string) (any, error) {
 		return nil, e
 	}
 	for _, r := range releases {
-		raw, _ := json.Marshal(r)
-		var m map[string]any
-		_ = json.Unmarshal(raw, &m)
+		m := partnerReleaseView(r)
 		for _, policy := range policies {
 			if policy["id"] == m["id"] && policy["state"] == "DISABLED" {
 				m["state"] = "DISABLED"
@@ -579,14 +577,11 @@ func (a *App) partnerRelease(id string) (map[string]any, error) {
 		return nil, e
 	}
 	for _, r := range releases {
-		raw, _ := json.Marshal(r)
-		var m map[string]any
-		_ = json.Unmarshal(raw, &m)
-		if str(m["id"]) == id {
-			if str(m["state"]) != "AVAILABLE" {
+		if r.ID == id {
+			if r.State != "AVAILABLE" {
 				return nil, errors.New("组件版本当前不可用，请重新准备准确版本")
 			}
-			return m, nil
+			return partnerReleaseView(r), nil
 		}
 	}
 	return nil, errors.New("请先准备所选官方端的准确版本")
@@ -649,6 +644,24 @@ func (a *App) partnerCommandWithParent(command map[string]any, parent map[string
 				return errors.New("请选择伙伴、账号类型并填写标签")
 			}
 			m := map[string]any{"id": ID(), "partner_id": partner, "label": label, "kind": k, "state": "NOT_CONFIGURED", "created": now()}
+			if rid := str(p["release_id"]); rid != "" {
+				if k != "official_login" {
+					return errors.New("只有官方账号可指定工作端版本")
+				}
+				release, err := a.partnerRelease(rid)
+				if err != nil {
+					return err
+				}
+				if str(release["component_id"]) != partner {
+					return errors.New("组件版本不属于所选伙伴")
+				}
+				if e = releaseEnabled(s, rid); e != nil {
+					return e
+				}
+				if endpoint := workEndpointForRelease(release); endpoint != "" {
+					m["work_endpoint"] = endpoint
+				}
+			}
 			if k == "api" || k == "deepseek_api" {
 				provider := str(p["api_provider"])
 				if k == "deepseek_api" {
@@ -757,6 +770,9 @@ func (a *App) partnerCommandWithParent(command map[string]any, parent map[string
 			if (route == "account" && str(account["kind"]) != "official_login") || (route == "api" && accountAPIProvider(account) == "") {
 				return errors.New("账号与连接路线不符")
 			}
+			if e = checkWorkEndpointRoute(release, account, route); e != nil {
+				return e
+			}
 			if account["state"] == "DISCONNECTED" {
 				return errors.New("账号引用已断开")
 			}
@@ -769,6 +785,10 @@ func (a *App) partnerCommandWithParent(command map[string]any, parent map[string
 				}
 				if number(p["revision"]) != number(m["revision"]) {
 					return errors.New("连接已在另一处修改，请刷新")
+				}
+				prior, _ := m["release_snapshot"].(map[string]any)
+				if workEndpointForRelease(prior) != workEndpointForRelease(release) {
+					return errors.New("此代工作端需要新连接，原连接仍可查看和使用")
 				}
 			} else {
 				cid = ID()
@@ -987,6 +1007,9 @@ func (a *App) partnerCommandWithParent(command map[string]any, parent map[string
 			}
 			if str(account["state"]) == "DISCONNECTED" {
 				return errors.New("账号引用已断开")
+			}
+			if e = checkWorkEndpointRoute(release, account, str(connection["route"])); e != nil {
+				return e
 			}
 			if str(connection["route"]) == "api" {
 				if str(account["partner_id"]) != str(connection["partner_id"]) {
@@ -1570,7 +1593,14 @@ func (a *App) runPartner(run map[string]any) {
 	defer func() { a.mu.Lock(); delete(a.partnerProcesses, rid); a.mu.Unlock() }()
 	connection, _ := run["connection_snapshot"].(map[string]any)
 	release, _ := run["release_snapshot"].(map[string]any)
-	config := map[string]any{"partner_id": run["partner_id"], "route": connection["route"], "mode": run["mode"], "entry": release["entry"], "home": filepath.Join(a.Profile.UserRoot, "providers", str(run["partner_id"]), "accounts", str(run["account_id"])), "workspace": run["workspace"], "model": connection["model"], "prompt": run["prompt"], "options": connection["options"], "run_id": rid, "instance_id": a.Profile.InstanceID, "owner_epoch": a.Epoch}
+	home := filepath.Join(a.Profile.UserRoot, "providers", str(run["partner_id"]), "accounts", str(run["account_id"]))
+	if str(connection["route"]) == "account" && workEndpointForRelease(release) != "" {
+		if err := preparePrivateNativeHome(home); err != nil {
+			a.failPartnerBeforeStart(rid, fmt.Errorf("无法准备新版工作端的私有账号目录: %w", err))
+			return
+		}
+	}
+	config := map[string]any{"partner_id": run["partner_id"], "route": connection["route"], "mode": run["mode"], "entry": release["entry"], "home": home, "workspace": run["workspace"], "model": connection["model"], "prompt": run["prompt"], "options": connection["options"], "run_id": rid, "instance_id": a.Profile.InstanceID, "owner_epoch": a.Epoch}
 	if run["computer_mcp"] == true {
 		config["computer_mcp"] = true
 	}

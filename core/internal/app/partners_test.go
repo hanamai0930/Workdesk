@@ -76,6 +76,11 @@ func putPartnerFixture(t *testing.T, a *App, kind string, row map[string]any) {
 
 func localPartnerRelease(t *testing.T, a *App, partner string) components.Release {
 	t.Helper()
+	return localPartnerReleaseVersion(t, a, partner, "1.0.0")
+}
+
+func localPartnerReleaseVersion(t *testing.T, a *App, partner, version string) components.Release {
+	t.Helper()
 	body := []byte("Inert official-component fixture; never executed.\n")
 	fileHash := sha256.Sum256(body)
 	manifest, err := json.Marshal([]components.File{{Path: "fixture.txt", SHA256: hex.EncodeToString(fileHash[:]), Bytes: int64(len(body))}})
@@ -86,8 +91,8 @@ func localPartnerRelease(t *testing.T, a *App, partner string) components.Releas
 	digest := hex.EncodeToString(treeHash[:])
 	platform := runtime.GOOS + "-" + runtime.GOARCH
 	root := filepath.Join(a.Profile.DevelopmentRoot, "components")
-	location := filepath.Join(root, partner, "1.0.0-"+platform+"-"+digest[:16])
-	release := components.Release{Schema: 1, ID: partner + "-1.0.0-" + platform + "-" + digest[:16], ComponentID: partner, Version: "1.0.0", Platform: platform, Path: location, SHA256: digest, Entry: []string{filepath.Join(location, "must-not-run.exe")}, State: "AVAILABLE", Managed: true, Files: 1, Bytes: int64(len(body)), Source: "local-test-fixture"}
+	location := filepath.Join(root, partner, version+"-"+platform+"-"+digest[:16])
+	release := components.Release{Schema: 1, ID: partner + "-" + version + "-" + platform + "-" + digest[:16], ComponentID: partner, Version: version, Platform: platform, Path: location, SHA256: digest, Entry: []string{filepath.Join(location, "must-not-run.exe")}, State: "AVAILABLE", Managed: true, Files: 1, Bytes: int64(len(body)), Source: "local-test-fixture"}
 	if err = os.MkdirAll(location, 0700); err != nil {
 		t.Fatal(err)
 	}

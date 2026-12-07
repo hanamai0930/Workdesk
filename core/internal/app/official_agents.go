@@ -152,6 +152,10 @@ func (a *App) checkOfficialAgents(ctx context.Context) ([]officialAgentUpdate, e
 			}
 			row.State = "CURRENT"
 			for _, v := range current[i] {
+				if row.ReleaseID != "" && partnerWorkEndpoint(row.PartnerID, v) != partnerWorkEndpoint(row.PartnerID, latest) {
+					// Both families may stay installed for independent connections.
+					continue
+				}
 				n, ok := components.CompareVersions(v, latest)
 				if !ok {
 					row.State = "FAILED"
@@ -188,7 +192,7 @@ func replaceAgentConnection(s *storage.Session, old map[string]any, release comp
 			next[k] = v
 		}
 	}
-	next["id"], next["state"], next["release_id"], next["release_snapshot"] = ID(), "SAVED_UNVERIFIED", release.ID, release
+	next["id"], next["state"], next["release_id"], next["release_snapshot"] = ID(), "SAVED_UNVERIFIED", release.ID, partnerReleaseView(release)
 	next["previous_connection_id"] = old["id"]
 	if err := putPartner(s, "connection", next); err != nil {
 		return err
@@ -329,6 +333,8 @@ func (a *App) activateOfficialAgent(ctx context.Context, row officialAgentUpdate
 			return errors.New("候选组件已变化，请重新检查")
 		}
 		targets := []map[string]any{}
+		retained := 0
+		targetEndpoint := partnerWorkEndpoint(release.ComponentID, release.Version)
 		gaps := []string{}
 		oldIDs := []string{}
 		var adapted *partnerNativeRelease
@@ -337,11 +343,16 @@ func (a *App) activateOfficialAgent(ctx context.Context, row officialAgentUpdate
 		}
 		for _, c := range conns {
 			snap, _ := c["release_snapshot"].(map[string]any)
-			n, valid := components.CompareVersions(str(snap["version"]), release.Version)
+			version := str(snap["version"])
+			n, valid := components.CompareVersions(version, release.Version)
 			if !valid {
 				return errors.New("本机连接版本无法比较，已保留原连接")
 			}
 			if n >= 0 {
+				continue
+			}
+			if partnerWorkEndpoint(release.ComponentID, version) != targetEndpoint {
+				retained++
 				continue
 			}
 			if e = releaseEnabled(s, str(c["release_id"])); e != nil {
@@ -393,13 +404,17 @@ func (a *App) activateOfficialAgent(ctx context.Context, row officialAgentUpdate
 		versions := []string{release.Version}
 		for _, c := range conns {
 			snap, _ := c["release_snapshot"].(map[string]any)
-			if n, _ := components.CompareVersions(str(snap["version"]), release.Version); n > 0 {
-				versions = append(versions, str(snap["version"]))
+			version := str(snap["version"])
+			if n, _ := components.CompareVersions(version, release.Version); n > 0 || partnerWorkEndpoint(release.ComponentID, version) != targetEndpoint {
+				versions = append(versions, version)
 			}
 		}
 		row.CurrentVersion = strings.Join(sortVersions(versions), "、")
 		row.InstalledVersions = sortVersions(append(row.InstalledVersions, release.Version))
 		row.Message = fmt.Sprintf("已验证本机版本并更新 %d 个连接，保留旧版本和原回合绑定", len(targets))
+		if retained > 0 {
+			row.Message += fmt.Sprintf("。%d 个旧工作端连接仍可用，请在伙伴连接中单独配置新版。", retained)
+		}
 		if probe != nil && len(probe.SessionExtensions) > 0 {
 			methods := strings.Join(probe.SessionExtensions, "、")
 			row.UpgradeID, e = ensureCapabilityUpgrade(s, row.PartnerID, release.ID, "接入官方 ACP 会话管理 "+methods, "候选 "+release.ID+" 在 initialize 的 agentCapabilities.sessionCapabilities 中声明了 "+methods+"。当前 ACP 执行器未调度这些方法。")
@@ -477,7 +492,8 @@ func (a *App) applyOfficialAgent(ctx context.Context, row officialAgentUpdate) (
 	ids := []string{}
 	for _, c := range conns {
 		snap, _ := c["release_snapshot"].(map[string]any)
-		if n, ok := components.CompareVersions(str(snap["version"]), candidate.Version); ok && n < 0 {
+		version := str(snap["version"])
+		if n, ok := components.CompareVersions(version, candidate.Version); ok && n < 0 && partnerWorkEndpoint(candidate.ComponentID, version) == partnerWorkEndpoint(candidate.ComponentID, candidate.Version) {
 			ids = append(ids, str(c["release_id"]))
 		}
 	}
