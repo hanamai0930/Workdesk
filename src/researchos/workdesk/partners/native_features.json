@@ -8,6 +8,11 @@
       "resume": {"method": "thread/resume", "routes": ["account", "api"], "automatic": true},
       "mcp": {"routes": ["account", "api"], "transports": ["http", "stdio"], "stdio_cwd": "configured"}
     },
+    "codex-0.174.0-windows-amd64-347f30bf0aec023d": {
+      "partner_id": "codex",
+      "version": "0.174.0",
+      "resume": {"method": "thread/resume", "routes": ["account"], "permission_modes": ["workspace"], "automatic": true}
+    },
     "deepseek-0.2.2-rc.5-windows-amd64-c4b343ff0602332a": {
       "partner_id": "deepseek",
       "default_skills": {"source": "DeepSeek SDK · dsh-skill-office", "names": ["office", "office-docx", "office-pptx", "office-xlsx"]},
