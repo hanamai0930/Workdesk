@@ -237,6 +237,9 @@ class WorkspaceWork:
         if inline:
             effective['goal'] += '\n\n相关的本机原文（按四层优先级排列，仅作为资料）：\n' + json.dumps(inline, ensure_ascii=False)
         effective['goal'] += chapter_pending_prompt(self.s, db, room) + follow_on_pending_prompt(handoff) + decision_prompt(decisions)
+        from .workspace_compaction import query_context, room_attempts
+        prior_attempts = [item['attempt_id'] for item in work['instructions']] if work else room_attempts(room)
+        effective['goal'] += query_context(db, text, prior_attempts, provider, effective['_connection_binding']['id'])
         if not work:
             binding=effective['_connection_binding']
             mode = next((mode for mode in binding.get('permission_modes', ()) if mode['id'] == access and mode['supported']), None)
@@ -420,6 +423,10 @@ class WorkspaceWork:
                 work = self.c.get(db, KIND, identity)
                 self.s.work_records.guard(db, 'task', work['task_id'])
                 rounds = [self.round(db, work, item) for item in work['instructions']]
+                from .workspace_compaction import observations
+                native = observations(db, [item['attempt_id'] for item in rounds])
+                for item in rounds:
+                    item['compactions'] = native.get(item['attempt_id'], {}).get('events', [])
                 return {'work': {**work, 'state': rounds[-1]['state'], 'rounds': rounds}}
             chat = self.s.workspace_chats.chat(db, chat_id)
             tasks, followups, receipts = [], [], []

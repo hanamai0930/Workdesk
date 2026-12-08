@@ -199,8 +199,9 @@ export function WorkspaceChatPage({view}:{view:View}) {
   const messages=room?.messages||[];
   const receipts=work.receipts.filter(item=>item.channel===view.channel);
   const timeline=[
-    ...messages.map(item=>({at:item.at,id:item.id,message:item,receipt:undefined})),
-    ...receipts.map(item=>({at:item.at,id:item.id,message:undefined,receipt:item})),
+    ...messages.map(item=>({at:item.at,id:item.id,message:item,receipt:undefined,compaction:undefined})),
+    ...receipts.map(item=>({at:item.at,id:item.id,message:undefined,receipt:item,compaction:undefined})),
+    ...(room?.compactions||[]).map(item=>({at:item.at,id:'compaction:'+item.id,message:undefined,receipt:undefined,compaction:item})),
   ].sort((a,b)=>a.at-b.at);
   const chapter=room?.chapters?.at(-1);
   const earlierVisible=showEarlier||!!view.messageId&&messages.some(message=>message.id===view.messageId&&message.at<=(chapter?.at||0));
@@ -716,7 +717,10 @@ export function WorkspaceChatPage({view}:{view:View}) {
                   {(index===0||date!==day.format(visibleTimeline[index-1].at*1000))&&<div className="date">{date}</div>}
                   {item.message?<MessageCard message={item.message} view={view} focused={view.messageId===item.id} sourceSelection={view.selection}
                     selected={selected.includes(item.id)} onCompare={()=>toggleCompare(item.id)} onQuote={addQuote}
-                    onDecision={blocked?undefined:openDecision}/>:
+                    onDecision={blocked?undefined:openDecision}/>:item.compaction?
+                    <article className="task-receipt">{timeElement(item.at)}
+                      <span>{partnerName(item.compaction.provider)} 完成第 {item.compaction.number} 次压缩</span>
+                    </article>:
                     <article className="task-receipt" data-work-receipt={item.receipt!.work_id}>
                       {timeElement(item.at)}<span>{partnerName(work.tasks.find(task=>task.id===item.receipt!.work_id)?.partner_id||'')} {item.receipt!.text}</span>
                       <a className="receipt-link" href={item.receipt!.href||workspaceHref(chat.id,view.channel,'work',{kind:'task',id:item.receipt!.work_id})}>去 Work 查看<ArrowUpRight/></a>

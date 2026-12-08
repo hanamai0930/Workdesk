@@ -433,7 +433,10 @@ export function WorkInspector({id,view,onClose,onFollowup,onRefresh,refreshKey,o
         </details>}</>}
         {(tab==='activity'||tab==='versions')&&work.rounds.map((round,index)=><section className="detailbox wd-chat-round" id={'workspace-round-'+round.attempt_id} key={round.attempt_id}>
           <h4>第 {index+1} 轮 · {round.delivery?'已交付':workState(round.state)}</h4>
-          {tab==='activity'&&<>{round.answer&&<SafeMarkdown text={round.answer}/>}
+          {tab==='activity'&&<>{round.compactions?.map(item=><div className="task-receipt" key={item.id}>
+            <time dateTime={new Date(item.at*1000).toISOString()}>{stamp.format(item.at*1000)}</time>
+            <span>{partnerName(item.provider)} 完成第 {item.number} 次压缩</span>
+          </div>)}{round.answer&&<SafeMarkdown text={round.answer}/>}
           {onDecisionSource&&round.answer?.trim()&&['COMPLETED','DELIVERY_PENDING','ROUND_COMPLETE','NO_FILE_CHANGE','DELIVERED'].includes(round.state.toUpperCase())&&
             <button type="button" className="chip" onClick={()=>onDecisionSource(work,work.origin,round.attempt_id,round.answer!,'activity')}>设为约定</button>}
           {round.problem&&<p role="status">{round.problem}</p>}

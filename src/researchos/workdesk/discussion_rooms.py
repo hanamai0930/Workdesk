@@ -498,6 +498,10 @@ class DiscussionRooms:
                 if decisions:
                     request['decision_refs'] = decision_references(decisions)
                     prompt += decision_prompt(decisions)
+                from .workspace_compaction import query_context, room_attempts
+                member = request['member']
+                prompt += query_context(db, current['text'], room_attempts(row), member['provider'],
+                                        (member.get('reference') or {}).get('connection_id'))
             if current.get('quotes'):
                 fragments=[{key: quote[key] for key in ('message_id','revision','start','end','text')}
                            for quote in current['quotes']]

@@ -34,9 +34,10 @@ export type ChapterTask = {id:string;title:string;state:string;href:string;requi
 export type HandoffReceipt = {id:string;href:string;title:string;side:Side;at:number;status:'created'|'started'|'linked';command_text:string;member?:Member;original_work_href?:string};
 export const isOpenChatRequest = (text:string)=>/^(?:(?:下面|接下来|现在|请|先|帮我|给我)\s*){0,5}(?:另开|转个|切到|开个|开一条|新开|新建|开|转)\s*(?:一个|一条|个)?\s*(?:新聊天|新聊|另一条聊天|一条聊|条聊|聊天)(?![记史])/.test(text.trim());
 export type Message = {id:string; revision:number; text_sha256:string; role:string; text:string; at:number; href?:string; command_id?:string; member?:Member; mentions?:Member[]; quotes?:CapturedQuote[]; object_references?:import('./workspace-file-sidebar').FrozenWorkspaceObject[]; source?:{run_id?:string;context_sources?:Original[];decision_refs?:DecisionProof[];discussion_round?:number}; output_images?:import('../components/output-images').OutputImage[]};
+export type Compaction = {id:string;provider:string;at:number;number:number};
 export type Room = {id:string; revision:number; messages:Message[]; can_continue?:boolean; problem?:string; pending?:{member:Member; run_id?:string; source?:{run_id?:string}}; chapters?:{id:string;title:string;at:number;previous_message_id:string;number:number;handoff?:Original[];handoff_note?:string;work_id?:string;
   decision_refs?:DecisionProof[];pending_work?:ChapterTask[]}[];
-  handoff_receipts?:HandoffReceipt[];
+  handoff_receipts?:HandoffReceipt[]; compactions?:Compaction[];
   replies?:{id:string;member:Member;message_id:string;status:string;at:number;started_at?:number;state?:string;problem?:string;can_steer?:boolean;round?:number;mode?:string;source?:{run_id?:string;attempt_id:string}}[]};
 export type ChatRead = {projects:Project[]; chats:WorkspaceChat[]; connections:Catalog; records_bytes?:number|null;space?:WorkspaceSpaceRead; chat?:WorkspaceChat; room?:Room};
 type Origin = {chat_id:string; channel:string; side:Side};
@@ -46,7 +47,7 @@ export type Work = {id:string; task_id:string; origin:Origin; title:string; requ
 export type WorkReceipt = {id:string; work_id:string; channel:string; at:number; text:string; href?:string};
 export type TeamWork = {id:string; origin:Origin; title:string; requirement:string; participants:string[]; state:string; created:number; href:string; strategy:string};
 export type WorkRead = {tasks:Work[]; followups?:Work[]; receipts:WorkReceipt[]; collaborations?:TeamWork[]};
-export type WorkDetail = Work & {instructions:{id:string; origin:Origin; text:string; references:CapturedQuote[]; object_references?:import('./workspace-file-sidebar').FrozenWorkspaceObject[]; context_sources?:Original[]; decision_refs?:DecisionProof[]; at:number; attempt_id:string; baseline:FileFingerprint|null; baselines?:Record<string,FileFingerprint|null>; deliver:boolean; configuration?:{model:string;effort:string;work_access?:string;work_access_label?:string;source_label?:string}}[]; rounds:{attempt_id:string; run_id?:string; can_steer?:boolean; state:string; answer?:string; delivery?:Delivery|null; version?:Delivery|null; problem?:string}[]; source_messages?:Message[]};
+export type WorkDetail = Work & {instructions:{id:string; origin:Origin; text:string; references:CapturedQuote[]; object_references?:import('./workspace-file-sidebar').FrozenWorkspaceObject[]; context_sources?:Original[]; decision_refs?:DecisionProof[]; at:number; attempt_id:string; baseline:FileFingerprint|null; baselines?:Record<string,FileFingerprint|null>; deliver:boolean; configuration?:{model:string;effort:string;work_access?:string;work_access_label?:string;source_label?:string}}[]; rounds:{attempt_id:string; run_id?:string; can_steer?:boolean; state:string; answer?:string; delivery?:Delivery|null; version?:Delivery|null; problem?:string; compactions?:Compaction[]}[]; source_messages?:Message[]};
 export type Version = import('./workspace-file-sidebar').WorkspaceFilePreview & {bytes:number};
 export type VersionRead = {file:string; files:string[]; before:Version|null; after:Version|null; diff?:string};
 

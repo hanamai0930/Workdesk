@@ -262,5 +262,8 @@ class WorkspaceChats:
                 message['text_sha256'] = text_hash(message['text'])
             self.s.discussion_rooms.enrich_pending(db, room)
             self.replies.enrich(db,room)
+            from .workspace_compaction import observations, room_attempts
+            room['compactions'] = [event for observed in observations(db, room_attempts(room)).values()
+                                   for event in observed['events']]
             room['can_continue'] = self.chapter_anchor(db, room) is not None
             return {**value, 'chat': chat, 'channel': room['location']['channel'], 'room': room}

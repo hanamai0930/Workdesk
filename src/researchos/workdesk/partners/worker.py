@@ -924,7 +924,7 @@ class PartnerWorker:
             blocks=(data.get('message') or {}).get('content') or []
             if any('windows-acl workspace grant failed' in str(b.get('text','')) for b in blocks if isinstance(b,dict)):
                 self.emit(type='event',kind='native_workspace_permission_blocked',
-                          message='DeepSeek Harness 无法为本工作区启动受限命令。请核对该目录的 Windows 沙箱写权限；可先交付脚本或在具备权限的工作区运行。')
+                          message='DeepSeek Harness 在准备 Windows 写入沙箱时失败，命令未启动。可先交付脚本，再由你在 Workdesk 中确认「运行项目脚本」，执行结果会保存在本机。')
         if self.deepseek_steer_port is None:
             return False
         if kind=='turn/start' and self.deepseek_reply.turn is not None:
