@@ -20,7 +20,7 @@ export type Connection = {id:string; revision:string|number; provider:string; pa
 export type Catalog = {connections:Connection[]; preferred_routes?:Record<string,ConnectionRoute>; endpoints:{id:string; model_catalog:{models:{model:string; display_name?:string; runnable?:boolean; selection_efforts?:string[]; efforts?:string[]; tiers?:string[]; default_effort?:string}[]}}[]};
 export type Quote = {message_id:string; revision:number; text_sha256:string; start:number; end:number; chat_id?:string; channel?:string; side?:Side};
 export type CapturedQuote = Quote & {text:string; author?:string; role?:string; member?:Member; href?:string; location?:Original['location']};
-export type Original = {location:{chat_id:string;channel:string;side:Side};message_id:string;revision:number;text_sha256:string;href:string;at:number;author?:string;role:string;text?:string;layer?:number};
+export type Original = {location:{chat_id:string;channel:string;side:Side};message_id:string;revision:number;text_sha256:string;href:string;at:number;author?:string;role:string;text?:string;layer?:number;on_demand?:boolean};
 export type DecisionScope = 'project'|'chat'|'work';
 export type DecisionSourceKey = {
   chat_id:string;channel:string;side:Side;message_id:string;revision:number;text_sha256:string;work_id?:string;

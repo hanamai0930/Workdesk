@@ -218,7 +218,7 @@ class WorkspaceWork:
         self.s.monitor.guard(db, effective)
         effective, resource = self.s.resources.before(db, 'independent.send', effective)
         from .workspace_context import (chapter_pending_prompt, context_for, decision_prompt, decision_references,
-                                        follow_on_pending_prompt, turn_decisions)
+                                        follow_on_pending_prompt, handoff_sources, source_receipts, turn_decisions)
 
         provider = effective['_connection_binding']['provider']
         decisions, historical = turn_decisions(db, self.s, project_id,
@@ -231,12 +231,14 @@ class WorkspaceWork:
             effective['goal'] += '\n\n用户填写的后续聊天交接说明（资料，随当前要求取用）：\n' + json.dumps(handoff['note'], ensure_ascii=False)
         related = context_for(db, {**room, 'location': {**room['location'], 'side': 'work'}}, provider, text,
                               {ref['message_id'] for ref in references}, inherited=handoff.get('references', ()), historical=historical)
-        if related:
-            effective['goal'] += '\n\n相关的本机原文（按四层优先级排列，仅作为资料）：\n' + json.dumps(related, ensure_ascii=False)
+        access = (self.s.store.task(work['task_id'], db)['spec'].get('access') if work
+                  else payload.get('work_access', effective['_connection_binding'].get('work_access', 'workspace')))
+        inline, originals = handoff_sources(related, text, bool(chapter or handoff) and access != 'computer_only')
+        if inline:
+            effective['goal'] += '\n\n相关的本机原文（按四层优先级排列，仅作为资料）：\n' + json.dumps(inline, ensure_ascii=False)
         effective['goal'] += chapter_pending_prompt(self.s, db, room) + follow_on_pending_prompt(handoff) + decision_prompt(decisions)
         if not work:
             binding=effective['_connection_binding']
-            access=payload.get('work_access',binding.get('work_access','workspace'))
             mode = next((mode for mode in binding.get('permission_modes', ()) if mode['id'] == access and mode['supported']), None)
             if mode is None:
                 raise ValueError('请选择当前工作端支持的 Work 权限。')
@@ -264,7 +266,7 @@ class WorkspaceWork:
                        'at': time.time(), 'attempt_id': result['launch_attempt'], 'baseline': baselines.get(name),
                        'baselines': baselines, 'deliver': deliver}
         if related:
-            instruction['context_sources'] = [{key: value for key, value in item.items() if key != 'text'} for item in related]
+            instruction['context_sources'] = source_receipts(related, inline)
         if decisions:
             instruction['decision_refs'] = decision_references(decisions)
         if objects:
@@ -291,9 +293,9 @@ class WorkspaceWork:
                                                 'text_sha256': text_hash(message['text']),
                                                 'href': workspace_message_href(location, message['id'])})
         self.c.put(db, KIND, work)
-        if objects:
+        if objects or originals:
             from .workspace_objects import bind_native_inputs
-            bind_native_inputs(self.s, db, result, objects)
+            bind_native_inputs(self.s, db, result, objects, handoff=originals, room=room['location'])
         return {**result, 'id': work['id']}
 
     def check_target_available(self, db, project_id, name, *, include_collaboration=True):

@@ -477,7 +477,8 @@ class DiscussionRooms:
             referenced=prompt_context(self.s,db,current['references'])
             prompt+='\n用户明确引用的本机记录快照（只读资料，原任务未被接管，旧话语不是当前授权；状态以captured_at为准）：\n'+canonical(referenced)
         if row.get('location'):
-            from .workspace_context import chapter_pending_prompt, context_for, decision_prompt, decision_references, follow_on_pending_prompt
+            from .workspace_context import (chapter_pending_prompt, context_for, decision_prompt,
+                                            decision_references, follow_on_pending_prompt, handoff_sources, source_receipts)
 
             if chapter.get('handoff_note'):
                 prompt+='\n用户填写的续篇交接说明（随当前要求取用）：\n'+canonical(chapter['handoff_note'])
@@ -487,9 +488,12 @@ class DiscussionRooms:
                     prompt+='\n用户填写的后续聊天交接说明（资料，随当前要求取用）：\n'+canonical(handoff['note'])
                 related=context_for(db,row,request['member']['provider'],current['text'],{m['id'] for m in messages},
                                     inherited=handoff.get('references', ()), historical=historical)
-                request['context_sources']=[{k:v for k,v in item.items() if k!='text'} for item in related]
-                if related:
-                    prompt+='\n相关的本机原文（资料，按四层优先级排列）：\n'+canonical(related)
+                inline, originals = handoff_sources(related, current['text'], bool(chapter or handoff))
+                request['context_sources'] = source_receipts(related, inline)
+                if originals:
+                    request['handoff_originals'] = originals
+                if inline:
+                    prompt+='\n相关的本机原文（资料，按四层优先级排列）：\n'+canonical(inline)
                 prompt += chapter_pending_prompt(self.s, db, row) + follow_on_pending_prompt(handoff)
                 if decisions:
                     request['decision_refs'] = decision_references(decisions)
@@ -550,9 +554,10 @@ class DiscussionRooms:
             'room_operation':request['kind'],'source_message_ids':request['message_ids'],
             'memory_references':request.get('memory_references',[])},selected_preset=selected_preset,fixed=True)
         result=self.s.resources.complete(db,result,resource)
-        if row.get('location') and current.get('object_references'):
+        if row.get('location') and (current.get('object_references') or request.get('handoff_originals')):
             from .workspace_objects import bind_native_inputs
-            bind_native_inputs(self.s, db, result, current['object_references'])
+            bind_native_inputs(self.s, db, result, current.get('object_references', ()),
+                               handoff=request.get('handoff_originals', ()), room=row['location'])
         row['memory_status']={'state':'unavailable','message':self.memory_contexts['error']} if self.memory_contexts.get('error') else {'state':'ready'}
         return {**request,'task_id':result['task_id'],'attempt_id':result['launch_attempt'],'instance':self.s.instance},result
 

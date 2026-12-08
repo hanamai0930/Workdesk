@@ -412,12 +412,12 @@ export function WorkInspector({id,view,onClose,onFollowup,onRefresh,refreshKey,o
             onDecisionSource(work,instruction.origin,instruction.id,instruction.text,'instruction')}>设为约定</button>}
           <QuoteList quotes={instruction.references||[]} view={{...view,chatId:instruction.origin.chat_id,channel:instruction.origin.channel}}/>
           {(instruction.object_references||[]).map((entry,i)=><WorkspaceObjectSource key={i} object={entry}/>)}
-          {!!(instruction.context_sources?.length||instruction.decision_refs?.length)&&<details><summary>本轮参考的工作区原文</summary><ul>
+          {!!(instruction.context_sources?.length||instruction.decision_refs?.length)&&<details><summary>本轮上下文来源</summary><ul>
             {instruction.decision_refs?.map(decision=><li key={decision.id}>
               <strong>{decision.title}</strong> · 第 {decision.revision} 版 · {decision.source.available!==false&&decision.source.href?.startsWith('#workspace/')?
                 <a href={decision.source.href}>查看原文</a>:<small>原文当前不可访问</small>}
             </li>)}
-            {instruction.context_sources?.map(source=><li key={source.message_id}><a href={source.href}>{roomName(source.location.channel)} · {source.location.side==='work'?'Work':'Chat'} · {stamp.format(source.at*1000)}</a></li>)}
+            {instruction.context_sources?.map(source=><li key={source.message_id}><a href={source.href}>{roomName(source.location.channel)} · {source.location.side==='work'?'Work':'Chat'} · {stamp.format(source.at*1000)}</a>{source.on_demand&&' · 按需回读'}</li>)}
           </ul></details>}
            {fixed&&instruction.attempt_id&&<button type="button" className="chip" onClick={()=>setVersion({attempt:instruction.attempt_id,tab:'before'})}>查看本轮原稿</button>}
            {Object.entries(instruction.baselines||(work.file?{[work.file]:instruction.baseline}:{})).map(([file,baseline])=><p key={file} className="wd-chat-hash">

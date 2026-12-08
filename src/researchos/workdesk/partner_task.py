@@ -469,6 +469,9 @@ def run(service, task, attempt, stop, resume=None, note='', *, rpc=None, poll_in
                 text += object_inputs.prompt()
                 service.store.event(task['id'], attempt['id'], 'workspace_object_input_prepared',
                                     {'files': object_inputs.records, 'staging': object_inputs.receipt(),
+                                     **({'handoff_originals': object_inputs.handoff_records,
+                                         'unavailable_handoff_originals': object_inputs.unavailable_handoff}
+                                        if object_inputs.handoff_records or object_inputs.unavailable_handoff else {}),
                                      'comprehension': 'NOT_ATTESTED'}, db)
             service.store.update_attempt(attempt['id'],'SEND_INTENT',db=db)
             service.store.event(task['id'],attempt['id'],'partner_dispatch_intent',

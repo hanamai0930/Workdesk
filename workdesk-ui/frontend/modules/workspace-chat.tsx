@@ -92,12 +92,12 @@ function MessageCard({message,view,selected,focused,sourceSelection,onCompare,on
         {copyStatus&&<span role="status" className="trace">{copyStatus}</span>}
         {message.source?.run_id&&<TurnActivity runId={message.source.run_id} active={false} deferred/>}
       </div>
-      {!!(message.source?.context_sources?.length||message.source?.decision_refs?.length)&&<details><summary>本轮读取的原文</summary><ul>
+      {!!(message.source?.context_sources?.length||message.source?.decision_refs?.length)&&<details><summary>本轮上下文来源</summary><ul>
         {message.source?.decision_refs?.map(decision=><li key={decision.id}>
           <strong>{decision.title}</strong> · 第 {decision.revision} 版 · <DecisionSourceLink source={decision.source}/>
         </li>)}
         {message.source?.context_sources?.map(item=><li key={item.message_id}>
-          <a href={item.href}>{roomName(item.location.channel)} · {item.location.side==='work'?'Work':'Chat'} · {clock.format(item.at*1000)}</a>
+          <a href={item.href}>{roomName(item.location.channel)} · {item.location.side==='work'?'Work':'Chat'} · {clock.format(item.at*1000)}</a>{item.on_demand&&' · 按需回读'}
       </li>)}</ul></details>}
     </div>
   </article>;

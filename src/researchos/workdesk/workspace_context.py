@@ -9,12 +9,17 @@ from .result_records import delivered_answer
 from .work_records import WorkRecords
 
 
+HANDOFF_ORIGINAL_LIMIT = 4
+HANDOFF_ORIGINAL_BYTES = 64 * 1024
+HANDOFF_EXCERPT = 240
+
+
 def originals(db, room):
     rows = db.execute("""SELECT data FROM collaboration WHERE kind=? AND id<>?
         AND json_extract(data,'$.project_id')=? AND json_extract(data,'$.location.chat_id') IS NOT NULL
         ORDER BY updated DESC""", (KIND, room['id'], room['project_id']))
     for source in (room, *(json.loads(raw) for raw, in rows)):
-        place = source['location']
+        place = {**source['location'], 'side': 'chat'}
         for message in reversed(source['messages']):
             yield place, message, workspace_message_href(place, message['id'])
     visible=WorkRecords.visible('task', 't.id')
@@ -130,6 +135,47 @@ def focus_channel(topic):
     if len(found)==1:
         return found[0]
     return None
+
+
+def handoff_sources(related, topic, enabled):
+    """Keep short matching records inline and reference older or longer ones."""
+    if not enabled:
+        return related, []
+    terms = topic_terms(topic)
+    inline, originals = [], []
+    for item in related:
+        text = item['text']
+        matches = any(term in text.casefold() for term in terms)
+        cut = item.get('excerpt')
+        length = cut['original_length'] if cut else len(text)
+        if (not cut and matches or length * 4 > HANDOFF_ORIGINAL_BYTES
+                or len(originals) >= HANDOFF_ORIGINAL_LIMIT):
+            inline.append(item)
+            continue
+        ref = {key: value for key, value in item.items() if key not in ('text', 'excerpt')}
+        ref['original_length'] = length
+        originals.append(ref)
+        if matches:
+            snippet, span = excerpt(text, terms, HANDOFF_EXCERPT)
+            if not span:
+                inline.append(item)
+                continue
+            start = cut['start'] + span['start']
+            inline.append({**item, 'text': snippet, 'excerpt': {**cut, 'start': start, 'end': start + len(snippet)}})
+    return inline, originals
+
+
+def source_receipts(related, inline):
+    sent = {row['message_id']: row for row in inline}
+    receipts = []
+    for source in related:
+        row = sent.get(source['message_id'])
+        receipt = {key: value for key, value in (row or source).items() if key != 'text'}
+        if row is None:
+            receipt.pop('excerpt', None)
+            receipt['on_demand'] = True
+        receipts.append(receipt)
+    return receipts
 
 
 def chapter_handoff(db, room, historical=()):
