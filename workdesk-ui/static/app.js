@@ -179,6 +179,7 @@ async function route(){
       side:parts[3]==='work'?'work':'chat',
       taskId:parts[4]==='task'?decode(parts[5]):undefined,
       taskFile:parts[4]==='task'&&parts[6]==='file',
+      workVersion:parts[4]==='task'&&parts[6]==='file'?decode(parts[7]):undefined,
       workAttempt:parts[4]==='task'&&parts[6]==='activity'?decode(parts[7]):undefined,
       workInstruction:parts[4]==='task'&&parts[6]==='instruction'?decode(parts[7]):undefined,
       messageId:parts[4]==='message'?decode(parts[5]):undefined,

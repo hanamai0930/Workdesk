@@ -1175,6 +1175,9 @@ func (a *App) partnerCommandWithParent(command map[string]any, parent map[string
 				return e
 			}
 			rid := str(run["id"])
+			if kind == "partner.approve" && (run["stop_requested"] == true || str(run["state"]) == "STOP_REQUESTED" || terminalPartner(str(run["state"]))) {
+				return errors.New("本次运行已请求停止或已结束，审批不再有效")
+			}
 			if kind == "account.login-input" && (str(run["mode"]) != "login" || run["stop_requested"] == true || terminalPartner(str(run["state"])) || str(p["text"]) == "" || len(str(p["text"])) > 16384 || strings.ContainsAny(str(p["text"]), "\r\n\x00")) {
 				return errors.New("登录回填须对应当前未停止的官方登录请求")
 			}

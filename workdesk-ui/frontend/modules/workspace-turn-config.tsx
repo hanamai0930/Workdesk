@@ -124,8 +124,8 @@ export function WorkspaceTurnConfig({side,grouped,partners,initialScope,focusPer
                 {modes.map(mode=><option key={mode.id} value={mode.id}>{mode.name}</option>)}
               </select></label>
               <small>{modes.find(mode=>mode.id===value?.value.access)?.description}</small>
-            </>:<><p><Shield aria-hidden="true"/><strong>操作权限</strong><span>仅对话</span></p>
-              <small>如需改文件、运行命令或操作电脑，可交给 Work 后设置权限。</small></>}
+            </>:<><p><Shield aria-hidden="true"/><strong>操作权限</strong><span>工作区内按工作端审批</span></p>
+              <small>明确要求修改选中的 Markdown 时，可直接在 Chat 处理。</small></>}
           </div>
         </div>:<div className="wd-turn-unavailable"><p>请先连接 {partnerName(active)}。</p><a href={'#settings/partners/'+encodeURIComponent(active)} onClick={onCancel}>查看伙伴连接</a></div>}
         {requireAck&&<label className="wd-turn-confirm">

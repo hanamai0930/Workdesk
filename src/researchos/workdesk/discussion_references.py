@@ -13,7 +13,8 @@ SNAPSHOT='discussion_reference_snapshot'
 
 
 def workspace_message_href(location, message_id=None):
-    href = '#workspace/' + quote(location['chat_id'], safe='') + '/' + quote(location['channel'], safe='') + '/chat'
+    side = 'work' if location.get('side') == 'work' else 'chat'
+    href = '#workspace/' + '/'.join(quote(part, safe='') for part in (location['chat_id'], location['channel'], side))
     return href + '/message/' + quote(message_id, safe='') if message_id else href
 
 

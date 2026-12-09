@@ -19,8 +19,8 @@ def originals(db, room):
         AND json_extract(data,'$.project_id')=? AND json_extract(data,'$.location.chat_id') IS NOT NULL
         ORDER BY updated DESC""", (KIND, room['id'], room['project_id']))
     for source in (room, *(json.loads(raw) for raw, in rows)):
-        place = {**source['location'], 'side': 'chat'}
         for message in reversed(source['messages']):
+            place = message.get('location', source['location'])
             yield place, message, workspace_message_href(place, message['id'])
     visible=WorkRecords.visible('task', 't.id')
     rows = db.execute(f"""SELECT c.data FROM collaboration c JOIN tasks t ON t.id=json_extract(c.data,'$.task_id')

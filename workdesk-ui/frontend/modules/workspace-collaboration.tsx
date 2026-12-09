@@ -1,7 +1,8 @@
 import {useEffect,useRef,useState} from 'react';
 import {Users,X} from 'lucide-react';
 import {coreClient} from '../core/client';
-import {choices,effectiveTurn,quoteWire,type CapturedQuote,type Catalog,type Connection,type View} from './workspace-chat-data';
+import {partnerIds,partnerName} from '../lib/partner-labels';
+import {choices,effectiveTurn,quoteWire,type CapturedQuote,type Catalog,type Choice,type Connection,type View} from './workspace-chat-data';
 import './workspace-methods.css';
 
 const strategies={
@@ -11,31 +12,59 @@ const strategies={
 } as const;
 type Strategy=keyof typeof strategies;
 type MCPConnection = Connection & {capabilities?:{mcp_transports?:string[];mcp_project_trust?:boolean}};
-type CollaborationRead={extension:{revision:string; enabled:boolean}; records:{id:string; title:string; strategy:Strategy; state?:string; reason?:string; href:string}[]};
-const flowState:Record<string,string>={RUNNING:'执行中',PAUSED:'已暂停',BLOCKED:'待处理',RESULTS_AVAILABLE:'成果已齐备',ACTION_REQUIRED:'待确认'};
+type CollaborationRead={extension:{revision:string; enabled:boolean}; records:{id:string; title:string; strategy:Strategy; state?:string; reason?:string; href:string; approvals?:WorkspaceApproval[]}[]};
+const flowState:Record<string,string>={RUNNING:'执行中',WAITING_APPROVAL:'等待审批',PAUSED:'已暂停',BLOCKED:'待处理',RESULTS_AVAILABLE:'成果已齐备',ACTION_REQUIRED:'待确认'};
 
-export function WorkspaceCollaboration({view,catalog,quotes=[],disabled=false}:{
-  view:View; catalog:Catalog; quotes?:CapturedQuote[]; disabled?:boolean;
+type Assignment={id?:string;duty?:string};
+const namedPartners:Record<string,string>=Object.fromEntries(
+  partnerIds.flatMap(id=>[[id,id],[partnerName(id).toLowerCase(),id]]));
+const fixedActions=['起草|草拟|拟稿','复核|审阅|审核','交付|定稿|统稿|整合'];
+const namedAssignment=new RegExp('^(?:(?:请|先|再|最后|然后|由|让)\\s*){0,4}@?('+Object.keys(namedPartners).join('|')+
+  ')\\s*(?:[:：]\\s*)?(?:负责\\s*)?('+fixedActions.join('|')+')(.*)$','i');
+
+function fixedAssignments(text:string,options:Choice[],preferred:Catalog['preferred_routes']) {
+  const assignments:Record<number,Assignment>={};
+  const seen=new Set<number>();
+  for(const clause of text.split(/[，,、。；;！？!?\n]/)){
+    const match=namedAssignment.exec(clause.trim());
+    if(!match||/或(?:者|是)|还是/.test(clause))continue;
+    const [,label,action,detail]=match;
+    const index=fixedActions.findIndex(actions=>actions.split('|').includes(action));
+    if(seen.has(index)){delete assignments[index];continue;}
+    seen.add(index);
+    const provider=namedPartners[label.toLowerCase()];
+    const route=preferred?.[provider];
+    const matches=options.filter(({member,connection})=>member.provider===provider&&(!route||connection.route===route));
+    assignments[index]={id:matches.length===1?matches[0].connection.id:'',duty:(action+detail).trim()};
+  }
+  return assignments;
+}
+
+export function WorkspaceCollaboration({view,catalog,quotes=[],disabled=false,instruction='',onStarted}:{
+  view:View; catalog:Catalog; quotes?:CapturedQuote[]; disabled?:boolean; instruction?:string; onStarted?:(source:string)=>void;
 }) {
   const dialog=useRef<HTMLDialogElement>(null);
+  const draftSource=useRef('');
   const [open,setOpen]=useState(false),[data,setData]=useState<CollaborationRead>(),[error,setError]=useState('');
   const [busy,setBusy]=useState(false),[refresh,update]=useState(0),[strategy,setStrategy]=useState<Strategy>('fixed');
-  const [text,setText]=useState(''),[roles,setRoles]=useState<Record<number,{id:string;duty:string}>>({});
+  const [text,setText]=useState(''),[roles,setRoles]=useState<Record<number,Assignment>>({});
   const [scope,setScope]=useState('references'),[write,setWrite]=useState(false),[output,setOutput]=useState('');
-  const [preview,setPreview]=useState(false),[command,setCommand]=useState('');
+  const [command,setCommand]=useState('');
   const owner=`workspace-collaboration:${view.chatId}:${view.channel}`;
   const pending=command || coreClient.uncertainCommands(owner).find(item=>item.kind==='workspace-collaboration.start')?.id;
   const options=choices(catalog).filter(({connection})=>connection.route&&
     (connection as MCPConnection).capabilities?.mcp_transports?.includes('http'));
   const rule=strategies[strategy];
-  const selections=rule.roles.map((_,index)=>{
-    const role=roles[index];
+  const suggested=strategy==='fixed'?fixedAssignments(text,options,catalog.preferred_routes):{};
+  const assignments=rule.roles.map((_,index)=>({...suggested[index],...roles[index]}));
+  const selections=assignments.map(role=>{
     const choice=options.find(item=>item.connection.id===role?.id);
     const selection=effectiveTurn(options,'work',undefined,choice);
     return {duty:role?.duty||'',member:selection?.member};
   });
   const duplicate=new Set(selections.map(selection=>selection.member?.provider)).size<selections.length;
-  const valid=!!text.trim()&&selections.every(selection=>selection.duty.trim()&&selection.member)&&!duplicate&&(!write||!!output.trim());
+  const tooLong=text.trim().length>8000||selections.some(selection=>selection.duty.trim().length>2000);
+  const valid=!tooLong&&!!text.trim()&&selections.every(selection=>selection.duty.trim()&&selection.member)&&!duplicate&&(!write||!!output.trim());
   const parallel=strategy==='host_experts'&&scope==='references'&&selections.slice(1).every(selection=>{
     const selected=options.find(option=>option.connection.id===selection.member?.connection_id);
     return selected&&!(selected.connection as MCPConnection).capabilities?.mcp_project_trust;
@@ -55,13 +84,17 @@ export function WorkspaceCollaboration({view,catalog,quotes=[],disabled=false}:{
     const timer=window.setInterval(()=>void read(),2500);
     return ()=>{active=false;window.clearInterval(timer);};
   },[view.chatId,view.channel,open,refresh]);
-  function reset(){setPreview(false);setText('');setRoles({});setOutput('');setWrite(false);setError('');update(value=>value+1);}
-  function editRole(index:number,change:Partial<{id:string;duty:string}>) {
-    setRoles(current=>({...current,[index]:{...(current[index]||{id:'',duty:''}),...change}}));setPreview(false);
+  function started(){
+    const source=draftSource.current;
+    draftSource.current='';
+    if(source)onStarted?.(source);
+    setText('');setRoles({});setOutput('');setWrite(false);setError('');update(value=>value+1);
+  }
+  function editRole(index:number,change:Assignment) {
+    setRoles(current=>({...current,[index]:{...current[index],...change}}));
   }
   async function confirm() {
     if(!valid||!data?.extension.enabled||busy||pending)return;
-    if(!preview){setPreview(true);return;}
     const identity=crypto.randomUUID();
     setBusy(true);setError('');
     try {
@@ -69,7 +102,7 @@ export function WorkspaceCollaboration({view,catalog,quotes=[],disabled=false}:{
         chat_id:view.chatId,channel:view.channel,strategy,text,bindings:selections,scope,output:write?output.trim():undefined,
         quotes:quoteWire(quotes),confirmed:true,extension_revision:data.extension.revision,
       },identity,owner);
-      reset();
+      started();
     } catch (failure) {
       if(coreClient.uncertainCommands(owner).some(item=>item.id===identity))setCommand(identity);
       setError(failure instanceof Error?failure.message:'无法确认协作。');
@@ -80,13 +113,18 @@ export function WorkspaceCollaboration({view,catalog,quotes=[],disabled=false}:{
     setBusy(true);
     try {
       const result=await coreClient.receipt(pending);
-      if(result.state==='RECORDED'){setCommand('');reset();}
+      if(result.state==='RECORDED'){setCommand('');started();}
       else setError('原协作回执仍待核对。');
     } catch {setError('无法读取原协作回执。');}
     finally {setBusy(false);}
   }
   return <>
-    <button type="button" className="trace" disabled={disabled} onClick={()=>{dialog.current?.showModal();setOpen(true);}}><Users aria-hidden="true"/>协作分工</button>
+    <button type="button" className="trace" disabled={disabled} onClick={()=>{
+      if(!text.trim()&&instruction.trim()){
+        draftSource.current=instruction;setText(instruction.trim());
+      }
+      dialog.current?.showModal();setOpen(true);
+    }}><Users aria-hidden="true"/>协作分工</button>
     <dialog ref={dialog} className="wd-chat-new wd-method-dialog" aria-label="伙伴协作" onClose={()=>setOpen(false)} onKeyDown={event=>{if(event.key==='Enter')event.stopPropagation();}}>
       <header><h2>伙伴协作</h2><button type="button" className="ico" aria-label="关闭协作分工" onClick={()=>dialog.current?.close()}><X/></button></header>
       <a href="#settings/extensions/mcp">管理伙伴协作 MCP</a>
@@ -95,28 +133,26 @@ export function WorkspaceCollaboration({view,catalog,quotes=[],disabled=false}:{
       {new Set(options.map(({member})=>member.provider)).size<3&&<p>请连接三位支持当前任务 MCP 的官方伙伴。<a href="#settings/partners">打开伙伴连接</a></p>}
       <section>
         <fieldset disabled={busy||!!pending||!data?.extension.enabled||options.length<3}>
-          <label>合作方式<select value={strategy} onChange={event=>{setStrategy(event.currentTarget.value as Strategy);setRoles({});setPreview(false);}}>
+          <label>合作方式<select value={strategy} onChange={event=>{setStrategy(event.currentTarget.value as Strategy);setRoles({});}}>
             {Object.entries(strategies).map(([id,item])=><option key={id} value={id}>{item.name}</option>)}
           </select></label>
           <p>{rule.rule}</p>
-          <label>口头分工<textarea required maxLength={8000} value={text} onChange={event=>{setText(event.currentTarget.value);setPreview(false);}}/></label>
+          <label>口头分工<textarea required maxLength={8000} value={text} onChange={event=>setText(event.currentTarget.value)}/></label>
           {rule.roles.map((name,index)=><div key={name}>
-            <label>{name}<select required value={roles[index]?.id||''} onChange={event=>editRole(index,{id:event.currentTarget.value})}>
+            <label>{name}<select required value={assignments[index].id||''} onChange={event=>editRole(index,{id:event.currentTarget.value})}>
               <option value="">选择伙伴和连接</option>{options.map(item=><option key={item.connection.id} value={item.connection.id}>{item.label}</option>)}
             </select></label>
-            <label>{name}的实际职责<input required maxLength={2000} value={roles[index]?.duty||''} onChange={event=>editRole(index,{duty:event.currentTarget.value})}/></label>
+            <label>{name}的实际职责<input required maxLength={2000} value={assignments[index].duty||''} onChange={event=>editRole(index,{duty:event.currentTarget.value})}/></label>
           </div>)}
-          <label>本次资料<select value={scope} onChange={event=>{const next=event.currentTarget.value;setScope(next);if(next==='references')setWrite(false);setPreview(false);}}>
+          <label>本次资料<select value={scope} onChange={event=>{const next=event.currentTarget.value;setScope(next);if(next==='references')setWrite(false);}}>
             <option value="references">仅传入引用和上游交接</option><option value="workspace">可参考当前工作区</option>
           </select></label>
           {!!quotes.length&&<p>本次已引用 {quotes.length} 个原文片段。</p>}
-          <label><input type="checkbox" checked={write} disabled={scope!=='workspace'} onChange={event=>{setWrite(event.currentTarget.checked);setPreview(false);}}/>允许交付角色写入成果文件</label>
-          {write&&<label>成果相对路径<input required maxLength={500} placeholder="成果/摘要.md" value={output} onChange={event=>{setOutput(event.currentTarget.value);setPreview(false);}}/></label>}
-          {preview&&<>
-            {strategy==='host_experts'&&<p>{parallel?'两位专家并发接话。各自使用空白工作目录，读取已确认引用和主持议题，额外审批请求将被拒绝。':'两位专家按顺序接话，各自读取同一主持议题。'}</p>}
-            <p>角色、来源和交接顺序将保存到任务记录。工作端使用请求批准权限，原生工具的实际文件访问由工作端控制。</p>
-          </>}
-          <button type="button" className="primary" disabled={!valid} onClick={()=>void confirm()}>{preview?'确认分工并开始':'预览并核对分工'}</button>
+          <label><input type="checkbox" checked={write} disabled={scope!=='workspace'} onChange={event=>setWrite(event.currentTarget.checked)}/>允许交付角色写入成果文件</label>
+          {write&&<label>成果相对路径<input required maxLength={500} placeholder="成果/摘要.md" value={output} onChange={event=>setOutput(event.currentTarget.value)}/></label>}
+          {strategy==='host_experts'&&<p>{parallel?'两位专家并发接话。各自使用空白工作目录，读取已确认引用和主持议题，额外审批请求将被拒绝。':'两位专家按顺序接话，各自读取同一主持议题。'}</p>}
+          {tooLong&&<p role="status">请精简过长的内容。口头分工最多 8000 字，每位伙伴的职责最多 2000 字。</p>}
+          <button type="button" className="primary" disabled={!valid} onClick={()=>void confirm()}>确认分工并开始</button>
         </fieldset>
       </section>
       {error&&<p role="alert">{error}</p>}
@@ -124,7 +160,78 @@ export function WorkspaceCollaboration({view,catalog,quotes=[],disabled=false}:{
       {!!data?.records.length&&<section aria-label="最近的伙伴协作"><h3>最近的伙伴协作</h3><ul>{data.records.map(record=><li key={record.id}>
         <a href={record.href}>{record.title}</a> · {strategies[record.strategy]?.name} · {flowState[record.state||'']||record.state}
         {record.reason&&record.state!=='RUNNING'&&<p>{record.reason}</p>}
+        <WorkspaceApprovals approvals={record.approvals} disabled={disabled} onRefresh={()=>update(value=>value+1)}/>
       </li>)}</ul></section>}
     </dialog>
   </>;
+}
+
+export type WorkspaceApproval = {
+  run_id:string; attempt_id:string; request_id:string; provider:string;
+  role?:string|null; operation?:string|null; target?:string|null; can_allow:boolean;
+};
+
+function WorkspaceApprovalCard({approval,disabled,onRefresh}:{approval:WorkspaceApproval;disabled?:boolean;onRefresh?:()=>void}) {
+  const owner=`workspace-approval:${approval.run_id}:${approval.request_id}`;
+  const lock=useRef(false);
+  const [busy,setBusy]=useState(false), [handled,setHandled]=useState(false);
+  const [details,setDetails]=useState<string>(), [problem,setProblem]=useState('');
+  const [pending,setPending]=useState(()=>coreClient.uncertainCommands(owner).find(item=>item.kind==='partner.approve')?.id);
+  const label=partnerName(approval.provider)+(approval.role?' · '+approval.role:'');
+  const fullRun='#work/partners/run/'+encodeURIComponent(approval.run_id);
+  async function readDetails() {
+    try {
+      const {run}=await coreClient.request<{run:{id:string;parent_attempt_id:string;state:string;stop_requested?:boolean;
+        pending_requests?:{id:string;kind:string;sensitive?:boolean;details?:unknown}[]}}>('v2/partner-runs/'+encodeURIComponent(approval.run_id));
+      const request=run.pending_requests?.find(item=>item.kind==='approval'&&!item.sensitive&&item.id===approval.request_id);
+      if(run.id!==approval.run_id||run.parent_attempt_id!==approval.attempt_id||run.state!=='WAITING_APPROVAL'||run.stop_requested||!request){
+        setProblem('原生请求已变化，正在核对当前状态。');onRefresh?.();return;
+      }
+      setDetails(request.details==null?'工作端未提供详细参数。':JSON.stringify(request.details,null,2));
+    } catch(error){setProblem(error instanceof Error?error.message:'无法读取本次操作。');}
+  }
+  async function respond(decision:'allow'|'deny') {
+    if(lock.current||disabled||pending||handled||decision==='allow'&&(!approval.can_allow||(!approval.operation&&!details)))return;
+    const id=crypto.randomUUID();
+    lock.current=true;setBusy(true);setProblem('');
+    try {
+      await coreClient.command('partner.approve',{run_id:approval.run_id,request_id:approval.request_id,decision},id,owner);
+      setHandled(true);
+    } catch(error){
+      if(coreClient.uncertainCommands(owner).some(item=>item.id===id))setPending(id);
+      setProblem(error instanceof Error?error.message:'本次审批未提交。');
+    } finally {lock.current=false;setBusy(false);onRefresh?.();}
+  }
+  async function checkReceipt() {
+    if(lock.current||!pending)return;
+    lock.current=true;setBusy(true);setProblem('');
+    try {
+      const receipt=await coreClient.receipt(pending);
+      if(receipt.state==='RECORDED'){setPending(undefined);setHandled(true);}
+      else setProblem('原审批回执仍待核对。');
+    } catch(error){setProblem(error instanceof Error?error.message:'无法读取原审批回执。');}
+    finally{lock.current=false;setBusy(false);onRefresh?.();}
+  }
+  return <section className="detailbox" aria-label={label+'等待审批'}>
+    <strong>{label} · 等待审批</strong>
+    <p>{approval.operation||'工作端请求批准本次操作。'}{approval.target&&<> · <code>{approval.target}</code></>}</p>
+    <details onToggle={event=>{if(event.currentTarget.open&&!details)void readDetails();}}>
+      <summary>本次操作内容</summary>
+      {details?<pre className="wd-chat-message-text">{details}</pre>:<p>正在读取原生请求…</p>}
+    </details>
+    <div className="tabline">
+      {pending?<button className="chip" type="button" disabled={busy} onClick={()=>void checkReceipt()}>核对原审批回执</button>:handled?
+        <span role="status">审批已提交，等待工作端处理。</span>:<>
+          {approval.can_allow&&<button className="chip" type="button" disabled={disabled||busy||(!approval.operation&&!details)} onClick={()=>void respond('allow')}>允许本次操作</button>}
+          <button className="chip" type="button" disabled={disabled||busy} onClick={()=>void respond('deny')}>拒绝本次操作</button>
+        </>}
+      <a className="chip" href={fullRun}>查看原运行</a>
+    </div>
+    {problem&&<p role="status">{problem}</p>}
+  </section>;
+}
+
+export function WorkspaceApprovals({approvals,disabled,onRefresh}:{approvals?:WorkspaceApproval[];disabled?:boolean;onRefresh?:()=>void}) {
+  return <>{approvals?.map(approval=><WorkspaceApprovalCard key={approval.run_id+':'+approval.request_id}
+    approval={approval} disabled={disabled} onRefresh={onRefresh}/>)}</>;
 }

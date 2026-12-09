@@ -301,6 +301,37 @@ func TestPartnerRecoveryRetainsUnknownIdentityAndDoesNotReplay(t *testing.T) {
 	}
 }
 
+func TestPartnerApprovalRejectsStoppedOrTerminalRun(t *testing.T) {
+	a := partnerFixture(t)
+	for _, test := range []struct {
+		state   string
+		stopped bool
+	}{
+		{state: "WAITING_APPROVAL", stopped: true},
+		{state: "STOP_REQUESTED"},
+		{state: "COMPLETED"},
+	} {
+		t.Run(test.state, func(t *testing.T) {
+			runID, commandID := ID(), ID()
+			putPartnerFixture(t, a, "run", map[string]any{"id": runID, "state": test.state, "stop_requested": test.stopped,
+				"pending_requests": []any{map[string]any{"id": "exact-request", "kind": "approval"}}})
+			input := &loginInputBuffer{}
+			a.partnerProcesses[runID] = &partnerProcess{input: input}
+			t.Cleanup(func() { delete(a.partnerProcesses, runID) })
+			_, err := a.partnerCommand(map[string]any{"id": commandID, "kind": "partner.approve", "payload": map[string]any{
+				"run_id": runID, "request_id": "exact-request", "decision": "allow",
+			}})
+			if err == nil || err.Error() != "本次运行已请求停止或已结束，审批不再有效" {
+				t.Fatalf("expected inactive approval rejection, got %v", err)
+			}
+			run := readPartnerObject(t, a, "run", runID)
+			if input.Len() != 0 || len(run["pending_requests"].([]any)) != 1 {
+				t.Fatal("inactive approval sent a native frame or changed the original request")
+			}
+		})
+	}
+}
+
 func TestPartnerComponentRemovalDoesNotProtectItsOwnOperation(t *testing.T) {
 	a := partnerFixture(t)
 	release := localPartnerRelease(t, a, "codex")

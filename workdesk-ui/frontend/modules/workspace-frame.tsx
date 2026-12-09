@@ -106,7 +106,8 @@ export function WorkspaceFrame({view,navigation,children,folder,chats=[],project
     account:<><a href="#settings/partners">伙伴连接</a><a href="#settings/usage">余额与用量</a><a href="#settings">设置总览</a></>,
   };
   const projectNames=new Map(projects.map(project=>[project.id,project.name]));
-  const searchText=query.trim().toLocaleLowerCase();
+  const keyword=query.trim();
+  const searchText=keyword.toLocaleLowerCase();
   const results=chats.filter(chat=>[chat.title,projectNames.get(chat.project_id)].some(text=>text?.toLocaleLowerCase().includes(searchText)));
   const localFiles=projects.filter(item=>item.local_bytes!=null);
   const localUse=localRecordsBytes==null&&!localFiles.length?null:(localRecordsBytes||0)+localFiles.reduce(
@@ -192,7 +193,9 @@ export function WorkspaceFrame({view,navigation,children,folder,chats=[],project
     <dialog className="workspace-search" ref={search} aria-label="搜索工作区聊天">
       <header className="dlghead"><h2>搜索工作区聊天</h2><IconButton icon={X} label="关闭搜索" onClick={()=>search.current?.close()}/></header>
       <div className="dlgbody">
-        <input autoFocus type="search" aria-label="聊天标题或工作区名称" placeholder="搜索聊天或工作区" value={query} onChange={event=>setQuery(event.target.value)}/>
+        <input autoFocus type="search" aria-label="聊天标题或工作区名称" placeholder="搜索聊天或工作区" maxLength={200} value={query} onChange={event=>setQuery(event.target.value)}/>
+        {keyword&&<a className="chip" href={'#records/search?'+new URLSearchParams({q:keyword})}
+          onClick={()=>search.current?.close()}>在工作与记录中搜正文</a>}
         <div className="workspace-search-results">
           {results.map(chat=><a className="entry" key={chat.id} href={workspaceHref(chat.id)} onClick={()=>search.current?.close()}>
             <MessagesSquare aria-hidden="true"/><span>{chat.title}<small>{projectNames.get(chat.project_id)}</small></span>

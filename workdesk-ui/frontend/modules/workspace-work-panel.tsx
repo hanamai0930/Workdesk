@@ -6,6 +6,7 @@ import {coreClient,CoreRequestError} from '../core/client';
 import {modelName,partnerName} from '../lib/partner-labels';
 import {TurnActivity} from './turn-activity';
 import {WorkspaceRunSupplement} from './workspace-run-supplement';
+import {WorkspaceApprovals} from './workspace-collaboration';
 import {WorkspaceAvatar} from './workspace-avatar';
 import {WorkspaceFullRecord} from './workspace-full-record';
 import {downloadWorkspaceFile,FileObjectContents,WorkspaceObjectSource,type WorkspaceFilePreview,type WorkspaceObjectReference} from './workspace-file-sidebar';
@@ -133,8 +134,8 @@ function VersionFile({id,attempt,tab,version,onReference}:{id:string;attempt:str
 }
 
 type VersionComparison=VersionRead & {current?:Version|null;current_diff?:string;undo_block?:string;can_undo?:boolean};
-function VersionPreview({id,attempt,initial,initialFile,onReference,onContinue,onRefresh}:{id:string;attempt:string;initial:'before'|'after'|'diff';
-  initialFile?:string;onReference?:(reference:WorkspaceObjectReference)=>void;onContinue?:(file:string)=>void;onRefresh:()=>void}) {
+function VersionPreview({id,attempt,initial,initialFile,onReference,onContinue,onCurrent,onRefresh}:{id:string;attempt:string;initial:'before'|'after'|'diff';
+  initialFile?:string;onReference?:(reference:WorkspaceObjectReference)=>void;onContinue?:()=>void;onCurrent?:(file:FileTarget)=>void;onRefresh:()=>void}) {
   const [active,setActive]=useState<'before'|'after'|'diff'|'current'>(initial);
   const [selectedFile,setSelectedFile]=useState(initialFile);
   const [version,setVersion]=useState<VersionComparison>();
@@ -211,7 +212,9 @@ function VersionPreview({id,attempt,initial,initialFile,onReference,onContinue,o
           <pre>{active==='current'?(version.current===null?'当前工作区中找不到此文件。':version.current_diff||'当前文件与交付版本一致。'):version.diff||'文件内容没有变化。'}</pre>}
     {after&&<div className="tabline">
       {version.can_undo&&!confirm&&!unknown&&<button type="button" className="chip" disabled={busy} onClick={()=>setConfirm(true)}>撤销本轮修改</button>}
-      {onContinue&&<button type="button" className="chip" onClick={()=>onContinue(version.file)}>继续修改</button>}
+      {onContinue&&<button type="button" className="chip" onClick={onContinue}>继续修改</button>}
+      {onCurrent&&active==='current'&&version.current&&version.files.length===1&&version.current.sha256!==after.sha256&&
+        <button type="button" className="chip" onClick={()=>onCurrent({file:version.file,sha256:version.current!.sha256})}>以当前版继续</button>}
       <button type="button" className="chip" disabled={busy} onClick={()=>{setConfirm(false);setRetry(n=>n+1);}}>重新检查当前文件</button>
     </div>}
     {confirm&&<div className="detailbox"><p>{version.before?'将 '+version.file+' 恢复成本轮改前版本。':'将删除本轮新建的 '+version.file+'。'}任务中仍可查看交付版本。</p>
@@ -243,7 +246,7 @@ export function QuoteList({quotes,view,onRemove}:{quotes:CapturedQuote[];view:Vi
   </div>;
 }
 
-export function WorkCard({work,chatId}: {work:Work;chatId:string}) {
+export function WorkCard({work,chatId,disabled,onRefresh}: {work:Work;chatId:string;disabled?:boolean;onRefresh?:()=>void}) {
   const files=workFiles(work);
   return <article className="msg wd-chat-work-card">
     <WorkspaceAvatar provider={work.partner_id}/>
@@ -258,6 +261,7 @@ export function WorkCard({work,chatId}: {work:Work;chatId:string}) {
           <a className="chip" href={workspaceHref(chatId,work.origin.channel,'work',{kind:'task',id:work.id})}><ClipboardList aria-hidden="true"/>任务详情</a>
         </div>
       </div>
+      <WorkspaceApprovals approvals={work.approvals} disabled={disabled} onRefresh={onRefresh}/>
     </div>
   </article>;
 }
@@ -332,9 +336,9 @@ function taskFileVersion(work:WorkDetail):VersionSelection {
     {attempt:work.instructions.at(-1)!.attempt_id,tab:'before'};
 }
 
-export function WorkInspector({id,view,onClose,onFollowup,onRefresh,refreshKey,onReference,onContinue,onTool,onDecisionSource}:{
-  id:string;view:View;onClose:()=>void;onFollowup:(work:Work)=>void;onRefresh:()=>void;refreshKey:string;
-  onReference?:(reference:WorkspaceObjectReference)=>void;onContinue?:(file:string)=>void;
+export function WorkInspector({id,view,onClose,onFollowup,onRefresh,refreshKey,onReference,onTool,onDecisionSource}:{
+  id:string;view:View;onClose:()=>void;onFollowup:(work:Work,basedOn?:string,currentBase?:FileTarget)=>void;onRefresh:()=>void;refreshKey:string;
+  onReference?:(reference:WorkspaceObjectReference)=>void;
   onTool?:(kind:'document'|'computer',taskId:string)=>void;
   onDecisionSource?:(work:Work, origin:Work['origin'], id:string, text:string, kind:'instruction'|'activity')=>void;
 }) {
@@ -360,7 +364,9 @@ export function WorkInspector({id,view,onClose,onFollowup,onRefresh,refreshKey,o
   const files=work?workFiles(work):[];
   const fixed=!!(work?.files?.length||work?.file);
   const resultAnswer=work?.rounds.find(round=>round.attempt_id===work?.delivery?.attempt_id)?.answer;
-  const version=selectedVersion||(view.taskFile&&work&&files.length?taskFileVersion(work):undefined);
+  const version=selectedVersion||(view.taskFile&&work&&files.length?
+    view.workVersion?{attempt:view.workVersion,tab:'after' as const}:taskFileVersion(work):undefined);
+  const versionDelivery=work?.rounds.find(round=>round.attempt_id===version?.attempt)?.delivery;
   return <aside className="sidepanel wd-chat-inspector" aria-label="任务详情">
     <header className="panelhead"><PanelRight size={16} aria-hidden="true"/><span>{version?'文件版本':'任务详情'}</span>
       <button type="button" className="ico" aria-label="关闭任务详情" title="关闭右侧栏" onClick={onClose}><X/></button>
@@ -370,12 +376,13 @@ export function WorkInspector({id,view,onClose,onFollowup,onRefresh,refreshKey,o
       {!error&&!work&&<p role="status">正在读取任务详情…</p>}
       {work?.id===id&&(version?<>
         <div className="tabline">{view.taskFile?
-          <a className="chip" href={workspaceHref(view.chatId,view.channel,'work',{kind:'task',id})}><ArrowLeft aria-hidden="true"/>返回任务详情</a>:
+          <a className="chip" href={workspaceHref(view.chatId,view.channel,view.side,{kind:'task',id})}><ArrowLeft aria-hidden="true"/>返回任务详情</a>:
           <button type="button" className="chip" onClick={()=>setVersion(undefined)}><ArrowLeft aria-hidden="true"/>返回任务详情</button>}
         </div>
         <VersionPreview key={version.attempt+':'+version.tab+':'+(version.file||'')} id={work.id} attempt={version.attempt} initial={version.tab}
-          initialFile={version.file} onRefresh={onRefresh} onReference={onReference} onContinue={work.delivery?onContinue:()=>onFollowup(work)}/>
-        {work.delivery?.attempt_id===version.attempt&&<DeliveryReview key={work.delivery.result_id} taskId={work.task_id} delivery={work.delivery}/>}
+          initialFile={version.file} onRefresh={onRefresh} onReference={onReference} onContinue={()=>onFollowup(work,versionDelivery?.attempt_id)}
+          onCurrent={fixed?current=>onFollowup(work,undefined,current):undefined}/>
+        {versionDelivery&&<DeliveryReview key={versionDelivery.result_id} taskId={work.task_id} delivery={versionDelivery}/>}
       </>:<>
         <nav className="wd-work-detail-tabs" aria-label="任务详情分页">
           {([['overview','任务详情'],['activity','运行记录'],['versions','文件版本'],['review','交付验收'],['record','完整记录']] as const).filter(([key])=>key!=='versions'||files.length).map(([key,label])=>
@@ -395,7 +402,7 @@ export function WorkInspector({id,view,onClose,onFollowup,onRefresh,refreshKey,o
             {work.delivery&&<>　交付 <time>{stamp.format(work.delivery.at*1000)}</time></>}</p>
           <div className="tabline">
             <a className="chip" href={workspaceHref(work.origin.chat_id,work.origin.channel,'chat')}>回到{roomName(work.origin.channel)} Chat</a>
-            {!work.delivery&&<button type="button" className="chip" onClick={()=>onFollowup(work)}>补充修改</button>}
+            <button type="button" className="chip" onClick={()=>onFollowup(work)}>{work.delivery?'继续修改':'补充修改'}</button>
              {work.delivery&&<button type="button" className="chip" onClick={()=>files.length?setVersion({attempt:work.delivery!.attempt_id,tab:'after'}):setTab('review')}>{files.length?'查看交付版本':'查看交付结果'}</button>}
              {onTool&&<>
                <button type="button" className="chip" onClick={()=>onTool('document',work.task_id)}>文档工具</button>
@@ -408,6 +415,8 @@ export function WorkInspector({id,view,onClose,onFollowup,onRefresh,refreshKey,o
           <small><time>{stamp.format(instruction.at*1000)}</time></small>
           {instruction.configuration&&<p className="sub" aria-label="派工时的配置">{[instruction.configuration.source_label,modelName(instruction.configuration.model),effortLabel(instruction.configuration.effort),instruction.configuration.work_access_label||permissionSummary[instruction.configuration.work_access||'']].filter(Boolean).join(' · ')}</p>}
           <p className="wd-chat-message-text">{instruction.text}</p>
+          {instruction.source_message_id&&<a className="chip" href={workspaceHref(instruction.origin.chat_id,instruction.origin.channel,'chat',
+            {kind:'message',id:instruction.source_message_id})}>回到原指令</a>}
           {onDecisionSource&&instruction.text.trim()&&<button type="button" className="chip" onClick={()=>
             onDecisionSource(work,instruction.origin,instruction.id,instruction.text,'instruction')}>设为约定</button>}
           <QuoteList quotes={instruction.references||[]} view={{...view,chatId:instruction.origin.chat_id,channel:instruction.origin.channel}}/>
@@ -442,7 +451,8 @@ export function WorkInspector({id,view,onClose,onFollowup,onRefresh,refreshKey,o
           {round.problem&&<p role="status">{round.problem}</p>}
           {round.run_id&&<>
              <a className="chip" href={'#work/partners/run/'+encodeURIComponent(round.run_id)}>打开原生运行与审批</a>
-            <TurnActivity key={round.run_id} runId={round.run_id} active={!work.delivery&&round.state.toLowerCase()==='running'} deferred/>
+            <TurnActivity key={round.run_id} runId={round.run_id} active={round.state.toLowerCase()==='running'} deferred/>
+            <WorkspaceApprovals approvals={round.approvals} onRefresh={onRefresh}/>
             <WorkspaceRunSupplement runId={round.run_id} attemptId={round.attempt_id} enabled={round.can_steer}
               label="补充当前执行" onRefresh={onRefresh}/>
           </>}</>}

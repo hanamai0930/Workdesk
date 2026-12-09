@@ -326,6 +326,82 @@ def delivery_receipts(service, db, chat_id):
             if not service.work_records.display(db, 'item', row['work_id']).get('deleted')]
 
 
+def approvals_for_run(run, *, role=None):
+    """Project actionable requests from the already matched native run."""
+    pending = run.get('pending_requests')
+    if (run.get('state') != 'WAITING_APPROVAL' or run.get('stop_requested') or
+            not isinstance(pending, list) or
+            not all(isinstance(run.get(key), str) and run[key] for key in ('id', 'parent_attempt_id', 'partner_id'))):
+        return []
+    result = []
+    contract = run.get('workspace_collaboration') or {}
+    for request in pending:
+        if (not isinstance(request, dict) or request.get('kind') != 'approval' or request.get('sensitive') or
+                not isinstance(request.get('id'), str) or not request['id']):
+            continue
+        details = request.get('details')
+        details = details if isinstance(details, dict) else {}
+        tool = details.get('toolCall')
+        tool = tool if isinstance(tool, dict) else {}
+        command = details.get('command') or details.get('commandLine')
+        if isinstance(command, list) and all(isinstance(part, str) for part in command):
+            command = json.dumps(command, ensure_ascii=False)
+        operation = tool.get('title') or tool.get('name') or details.get('tool_name') or command
+        raw_input = tool.get('rawInput')
+        tool_name = tool.get('name') or (raw_input.get('tool_name') if isinstance(raw_input, dict) else None)
+        if contract and tool_name in ('workdesk_collaboration_role', 'mcp_workdesk_collaboration_workdesk_collaboration_role',
+                                      'workdesk_collaboration__workdesk_collaboration_role'):
+            operation = '读取本任务分工和交接材料'
+        if not operation:
+            method = request.get('message')
+            if method == 'item/fileChange/requestApproval':
+                operation = '修改文件'
+            elif method == 'item/permissions/requestApproval':
+                operation = '请求额外权限'
+        locations = tool.get('locations')
+        paths = [value.get('path') for value in locations if isinstance(value, dict)] if isinstance(locations, list) else []
+        target = next((value for value in [*paths, details.get('path'), details.get('filePath'), details.get('cwd')]
+                       if isinstance(value, str) and value.strip()), None)
+        native_options = request.get('options')
+        can_allow = contract.get('parallel_expert') is not True
+        if request.get('message') == 'session/request_permission':
+            can_allow = can_allow and isinstance(native_options, list) and any(isinstance(option, dict) and option.get('kind') == 'allow_once'
+                                          for option in native_options)
+        result.append({
+            'run_id': run['id'], 'attempt_id': run['parent_attempt_id'], 'request_id': request['id'],
+            'provider': run['partner_id'], 'role': role,
+            'operation': operation[:240] if isinstance(operation, str) and operation.strip() else None,
+            'target': target[:512] if target else None, 'can_allow': can_allow,
+        })
+    return result
+
+
+def collaboration_approvals(service, db, item, flow):
+    if (not flow or flow['state'] != 'RUNNING' or flow.get('instance') != service.instance or
+            flow['plan'] != item['plan'] or not db.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' AND name='core_partner_objects'").fetchone()):
+        return []
+    result = []
+    for unit in service.work_units.rows(db, item['item_id']):
+        expected = unit.get('cooperative', {}).get('workspace_collaboration')
+        if not expected or (unit.get('flow') or {}).get('generation') != flow['generation']:
+            continue
+        attempt = service.store.attempt(unit['attempt_id'], db)
+        if attempt['state'] not in ACTIVE or attempt['state'] == 'STOP_REQUESTED' or attempt.get('stop_requested'):
+            continue
+        matches = db.execute("""SELECT r.data FROM core_partner_objects r JOIN tasks t ON t.id=?
+            WHERE r.kind='run' AND json_extract(r.data,'$.parent_task_id')=t.id
+              AND json_extract(r.data,'$.parent_attempt_id')=?
+              AND json_extract(r.data,'$.parent_spec_hash')=t.spec_hash""", (unit['task_id'], unit['attempt_id'])).fetchall()
+        if len(matches) != 1:
+            continue
+        run = json.loads(matches[0][0])
+        if (run.get('workspace_collaboration') == expected and run.get('partner_id') == expected['provider'] and
+                run.get('connection_id') == expected['connection_id']):
+            result.extend(approvals_for_run(run, role=expected['role']))
+    return result
+
+
 def catalog_records(service, db, chat_id, channel=None):
     rows = db.execute("""SELECT c.data, w.goal, w.state, json_extract(v.snapshot, '$.goal') AS original_goal
         FROM collaboration c JOIN work_items w ON w.id=json_extract(c.data,'$.item_id')
@@ -341,9 +417,11 @@ def catalog_records(service, db, chat_id, channel=None):
             continue
         flow = service.work_flows.current(db, identity) or {}
         state = row['state'] if row['state'] in ('ACCEPTED', 'CANCELLED') else flow.get('state') or row['state']
+        approvals = collaboration_approvals(service, db, item, flow) if state == 'RUNNING' else []
         result.append({'id': identity, 'title': item['title'], 'strategy': item['strategy'],
-                       'origin': item['origin'], 'created': item['created'], 'state': state,
-                       'reason': flow.get('reason'), 'requirement': row['original_goal'] or row['goal'],
+                       'origin': item['origin'], 'created': item['created'], 'state': 'WAITING_APPROVAL' if approvals else state,
+                       'approvals': approvals, 'reason': None if approvals else flow.get('reason'),
+                       'requirement': row['original_goal'] or row['goal'],
                        'participants': [binding['provider'] for binding in item['bindings']],
                        'href': record_href(identity)})
     return result

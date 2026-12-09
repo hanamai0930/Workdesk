@@ -114,6 +114,9 @@ class WorkspaceReplies:
         exact = all(result.get(k)==v for k,v in (('task_id',task['id']),('attempt_id',attempt['id']),('owner',attempt['owner'])))
         answer = result.get('answer')
         if exact and attempt['state']=='COMPLETED' and not attempt.get('stop_requested') and isinstance(answer,str) and answer.strip():
+            from .workspace_turn_choices import split_answer
+            answer, choice = split_answer(answer) if request.get('mode') != 'discussion' else (answer, None)
+            question = next(item for item in row['messages'] if item['id'] == request['message_ids'][0])
             source = {'task_id':task['id'],'attempt_id':attempt['id'],'run_id':result.get('partner_run_id'),
                       'session_id':attempt.get('session_id'),'in_reply_to':request['message_ids'][0],
                       'memory_references':request.get('memory_references',[]),'context_sources':request.get('context_sources',[])}
@@ -122,7 +125,10 @@ class WorkspaceReplies:
             if request.get('decision_refs'):
                 source['decision_refs'] = request['decision_refs']
             message = {'id':uid(),'revision':1,'role':'assistant','text':answer,'at':result.get('ended_at') or time.time(),
-                       'member':request['member'],'source':source,'command_id':self.s.command_identity,'location':row['location']}
+                       'member':request['member'],'source':source,'command_id':self.s.command_identity,
+                       'location':question.get('location', row['location'])}
+            if choice:
+                message['choice'] = choice
             row['messages'].append(message)
             row['messages'].sort(key=lambda item:item['at'])
             entry.update(status='completed',reply_id=message['id'],ended_at=message['at'])

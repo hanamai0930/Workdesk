@@ -1,6 +1,8 @@
 """Stable workspace chat locations backed by the native discussion rooms."""
 import json
+import re
 import time
+from pathlib import PurePosixPath
 from uuid import NAMESPACE_URL, uuid5
 
 from .contracts import bounded_text
@@ -17,6 +19,36 @@ CREATE = 'workspace-chat.create'
 MESSAGE = 'workspace-chat.message'
 CONTINUE = 'workspace-chat.continue'
 CHANNELS = ('group', *ALIASES)
+WORK_IN_CHAT = re.compile(r'^(?:请\s*)?(?:帮我\s*)?(?:把|将)\s*(?:这段|这一段|这句|这一句|所选(?:的)?(?:段落|文字|内容)|选中(?:的)?(?:段落|文字|内容))\s*(?:再\s*)?(?:收短|缩短|精简|改写|改成|改为|润色|重写|简化|压缩)')
+SEND_TO_WORK = re.compile(r'^(?:请\s*)?(?:帮我\s*)?(?:直接\s*)?(?:(?:交给|转到|转给|用)\s*Work\s*[:：，,]?\s*|(?:批量|逐个|逐份|逐张)\s*(?:处理|修改|转换|生成|绘制|导出))', re.IGNORECASE)
+CONTINUE_EDIT = re.compile(r'^(?:请\s*)?(?:把[^，,。]{1,40}保留[，,]|[^，,。]{1,32}保留[，,]|保留[^，,。]{1,32}[，,])?\s*(?:再|继续|接着)\s*(?:收短|缩短|短一点|精简|改写|改成|改为|润色|重写|修改|简化|压缩)')
+
+
+def requested_work(text, references, continuation):
+    """Route direct commands with exact targets without intercepting a discussion."""
+    from .discussion_actions import execution_requested
+
+    instruction = re.sub(r'^\s*@[^\s，,：:]+[\s，,：:]+', '', text).strip()
+    if not instruction or re.search(r'[？?]|(?:怎么|如何|是不是|可不可以|行不行|怎么样|试试看怎么)', instruction):
+        return None
+    pattern = CONTINUE_EDIT.match(instruction)
+    if (continuation and not references and pattern and
+            execution_requested(text, {'explicit': True, 'evidence': re.split(r'[，,]', pattern[0])[-1].strip()})):
+        return 'continue'
+    for pattern, side in ((SEND_TO_WORK, 'work'), (WORK_IN_CHAT, 'chat')):
+        match = pattern.match(instruction)
+        if not match or not execution_requested(text, {'explicit': True, 'evidence': match[0].strip()}):
+            continue
+        if side == 'work' and not instruction[match.end():].strip():
+            return None
+        if side == 'chat' and not references:
+            return None
+        if references and (len(references) != 1 or references[0].get('version') or
+                           references[0].get('kind') != 'text' or
+                           PurePosixPath(references[0]['file']).suffix.lower() not in ('.md', '.markdown')):
+            return None
+        return side
+    return None
 
 
 class WorkspaceChats:
@@ -101,19 +133,39 @@ class WorkspaceChats:
 
     def message(self, db, payload):
         required = {'chat_id', 'channel', 'revision', 'text', 'mentions'}
-        if not required <= set(payload) <= required | {'references','quotes','mode','discussion_rounds','object_references','method'}:
+        if not required <= set(payload) <= required | {'references','quotes','mode','discussion_rounds','object_references','method','side','choice'}:
             raise ValueError('聊天消息字段无效。')
         room = self.room(db, payload['chat_id'], payload['channel'])
         if type(payload['revision']) is not int or payload['revision'] != room['revision']:
             raise ValueError('聊天已更新，请刷新后核对。')
         raw = payload['mentions']
+        side = payload.get('side', 'chat')
+        if side not in ('chat', 'work') or side == 'work' and self.locations.kind(db, room['project_id']) == 'pure':
+            raise ValueError('请选择可用的会话位置。')
+        choice_reply = None
+        if 'choice' in payload:
+            from .workspace_turn_choices import resolve as resolve_choice
+
+            if raw != [] or payload['text'] != '' or set(payload) - required - {'side', 'choice'}:
+                raise ValueError('选择只提交本次的决定。')
+            choice_reply, answer = resolve_choice(room, payload['choice'])
+            if choice_reply.get('location', {}).get('side', 'chat') != side:
+                raise ValueError('请在原会话位置答复。')
+            raw = [choice_reply['member']]
+            text = '关于「' + choice_reply['choice']['question'] + '」，我的选择是：' + answer
+        else:
+            text = bounded_text(payload['text'], '聊天消息', 16000)
+        previous = next((item for item in reversed(room['messages']) if item.get('location', {}).get('side', 'chat') == side), None)
+        previous_work = previous.get('work_id') if previous and previous.get('role') == 'user' else None
+        if (raw == [] and side == 'chat' and not choice_reply and not payload.get('object_references') and
+                requested_work(text, [], previous_work) == 'continue'):
+            raw = previous.get('mentions', [])
         if not isinstance(raw, list):
             raise ValueError('请选择本条消息点名的伙伴。')
         mentions = self.s.discussion_rooms.members(db, raw) if raw else []
         providers = [member['provider'] for member in mentions]
         if len(set(providers)) != len(providers) or any(provider not in room['members'] for provider in providers):
             raise ValueError('请为每位接话伙伴选择一个连接，并核对此聊天入口。')
-        text = bounded_text(payload['text'], '聊天消息', 16000)
         mode = payload.get('mode','parallel')
         if mode not in ('parallel','relay','discussion'):
             raise ValueError('请选择分别回复、按顺序接力或相互讨论。')
@@ -125,7 +177,10 @@ class WorkspaceChats:
             raise ValueError('仅相互讨论可指定讨论轮数。')
         from .discussion_references import resolve
         msg = {'id':uid(),'revision':1,'role':'user','text':text,'at':time.time(),'command_id':self.s.command_identity,
-               'location':room['location'],'mentions':mentions,'mode':mode}
+               'location':{**room['location'], 'side': side},'mentions':mentions,'mode':mode}
+        if choice_reply:
+            choice_reply['choice']['answer_id'] = msg['id']
+            msg['choice_reply'] = choice_reply['id']
         if mode=='discussion':
             msg['discussion_rounds']=rounds
         msg['references'] = resolve(self.s,db,room,msg,text,payload.get('references'))
@@ -139,8 +194,46 @@ class WorkspaceChats:
         room['messages'].append(msg)
         known = {member['reference']['connection_id'] for member in room['participants']}
         room['participants'].extend(member for member in mentions if member['reference']['connection_id'] not in known)
-        self.replies.queue(room,msg,mentions,mode,rounds)
-        receipt = self.replies.advance(db,room)
+        previous_work = previous_work if previous_work and len(mentions) == 1 and any(
+            item['provider'] == mentions[0]['provider'] for item in previous.get('mentions', [])) else None
+        display_side = (requested_work(text, msg.get('object_references', []), previous_work)
+                        if side == 'chat' and not choice_reply and len(mentions) == 1 and
+                        self.locations.kind(db, room['project_id']) != 'pure' else None)
+        if display_side:
+            # Keep the exact original message addressable before reserving work under the same command.
+            self.replies.queue(room, msg, [], mode, rounds)
+            self.s.discussion_rooms.save(db, room)
+            member = mentions[0]
+            picked = msg.get('object_references', [])
+            request = {
+                'chat_id': payload['chat_id'], 'channel': payload['channel'], 'side': 'chat',
+                'text': text, 'references': payload.get('quotes', []),
+                'source_message_id': msg['id'],
+                'object_references': payload.get('object_references', []),
+            }
+            if display_side == 'continue':
+                from .workspace_work import KIND as WORK, delivery_manifest, work_files
+
+                work = self.s.collaboration.get(db, WORK, previous_work)
+                if not work.get('delivery') or work['origin']['chat_id'] != payload['chat_id'] or work['partner_id'] != member['provider']:
+                    raise ValueError('上次工作尚未交付。请在该任务上补充当前执行。')
+                manifest = delivery_manifest(work, work['delivery'])
+                receipt = self.s.workspace_work.follow_up(db, {**request, 'id': previous_work,
+                    'based_on_attempt_id': work['delivery']['attempt_id'],
+                    'targets': [{'file': file, 'sha256': manifest[file]['sha256']} for file in work_files(work)]})
+            else:
+                receipt = self.s.workspace_work.send(db, {**request, 'display_side': display_side,
+                    'partner_id': member['provider'], **{key: member[key] for key in
+                        ('connection_id', 'connection_revision', 'model', 'effort')},
+                    'work_access': 'workspace',
+                    'targets': [{key: item[key] for key in ('file', 'sha256')} for item in picked],
+                    **({'method': payload['method']} if 'method' in payload else {})})
+            msg['work_id'] = receipt['id']
+            self.s.collaboration.put(db, ROOM, room)
+            receipt = {**receipt, 'work_id': receipt['id'], 'id': room['id'], 'room_revision': room['revision']}
+        else:
+            self.replies.queue(room,msg,mentions,mode,rounds)
+            receipt = self.replies.advance(db,room)
         chat = self.chat(db, payload['chat_id'])
         chat['updated'] = room['updated']
         self.s.collaboration.put(db, KIND, chat)
@@ -163,7 +256,8 @@ class WorkspaceChats:
             if source['project_id']!=room['project_id']:
                 raise ValueError('请选择当前工作区的聊天原文。')
             if side=='chat':
-                frozen.extend(selected_text(source,refs))
+                frozen.extend(selected_text({**source,'messages':[msg for msg in source['messages']
+                              if msg.get('location', {}).get('side', 'chat') == 'chat']},refs))
             elif side=='work':
                 from .workspace_context import originals
                 wanted = {ref.get('message_id') for ref in refs if isinstance(ref.get('message_id'),str)}

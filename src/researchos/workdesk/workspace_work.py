@@ -39,6 +39,13 @@ def delivery_manifest(work, version):
     return version['manifest'] if 'manifest' in version else {work['file']: version_of(version)}
 
 
+def delivery_attempts(work):
+    if 'delivery_attempts' in work:
+        return work['delivery_attempts']
+    legacy = work.get('delivery')
+    return [legacy['attempt_id']] if legacy else []
+
+
 def target_path(name):
     name = workspace.relative(name)
     if any(c in '<>"|?*' or ord(c) < 32 for c in name) or any(
@@ -130,21 +137,29 @@ class WorkspaceWork:
         return names, current
 
     def launch(self, db, payload, work):
-        fields = {'chat_id', 'channel', 'side', 'text', 'targets', 'sha256', 'references', 'object_references', 'deliver'}
+        fields = {'chat_id', 'channel', 'side', 'text', 'targets', 'sha256', 'references', 'object_references', 'deliver', 'source_message_id'}
         if work:
-            fields.add('id')
+            fields.update({'id', 'based_on_attempt_id', 'base_mode'})
         else:
             fields.update({'file', 'partner_id', 'connection_id', 'connection_revision',
                            'model', 'effort', 'work_access', 'confirm_full_access', 'method',
-                           'title', 'computer_window'})
+                           'title', 'computer_window', 'display_side'})
         side = payload.get('side')
         deliver = payload.get('deliver', True)
         if set(payload) - fields or side not in ('chat', 'work') or type(deliver) is not bool:
             raise ValueError('请核对委托指令和发起位置。')
+        display_side = work.get('display_side', 'work') if work else payload.get('display_side', 'work')
+        if not work and (display_side not in ('chat', 'work') or display_side == 'chat' and side != 'chat'):
+            raise ValueError('请核对执行过程的显示位置。')
         text = bounded_text(payload.get('text'), '委托指令')
         title = bounded_text(payload['title'], '任务名称', 120) if 'title' in payload else text[:100]
         chat = self.s.workspace_chats.chat(db, payload.get('chat_id'))
         room = self.s.workspace_chats.room(db, chat['id'], payload.get('channel'))
+        source_message_id = payload.get('source_message_id')
+        if source_message_id and (side != 'chat' or not any(
+                item['id'] == source_message_id and item['role'] == 'user' and item['text'] == text and
+                item.get('command_id') == self.s.command_identity for item in room['messages'])):
+            raise ValueError('请核对当前聊天指令。')
         project_id = chat['project_id']
         self.s.workspace_chats.locations.require_work(db, project_id)
         project = self.s.file_inspector.project(db, project_id)
@@ -156,6 +171,7 @@ class WorkspaceWork:
                 record_growth=sum(value['bytes'] for value in targets.values() if value is not None))
         name = names[0] if names else ''
         baselines = {name: version_of(value) if value else None for name, value in targets.items()}
+        base_attempt = self.continuation_base(work, payload, baselines) if work else None
 
         origin = {'chat_id': chat['id'], 'channel': payload['channel'], 'side': side}
         references = self.s.workspace_chats.quotes(db, room, payload.get('references', []))
@@ -165,6 +181,10 @@ class WorkspaceWork:
                       (message.get('source') or {}).get('in_reply_to') in reply_to]
         excerpts = [{'member': (ref.get('member') or {}).get('name'), 'text': ref['text']} for ref in references]
         goal = text
+        if base_attempt:
+            goal += '\n\n本轮以已核对的上一版本为基础。'
+        elif payload.get('base_mode') == 'current':
+            goal += '\n\n用户明确选择按当前文件版本继续。'
         if names:
             goal += '\n\n本轮交付的工作区相对路径及改前版本（空值表示待新建）：\n' + json.dumps(baselines, ensure_ascii=False)
         if excerpts:
@@ -229,7 +249,7 @@ class WorkspaceWork:
         handoff = chat.get('handoff') or {}
         if handoff.get('note'):
             effective['goal'] += '\n\n用户填写的后续聊天交接说明（资料，随当前要求取用）：\n' + json.dumps(handoff['note'], ensure_ascii=False)
-        related = context_for(db, {**room, 'location': {**room['location'], 'side': 'work'}}, provider, text,
+        related = context_for(db, {**room, 'location': {**room['location'], 'side': display_side}}, provider, text,
                               {ref['message_id'] for ref in references}, inherited=handoff.get('references', ()), historical=historical)
         access = (self.s.store.task(work['task_id'], db)['spec'].get('access') if work
                   else payload.get('work_access', effective['_connection_binding'].get('work_access', 'workspace')))
@@ -268,6 +288,12 @@ class WorkspaceWork:
         instruction = {'id': self.s.command_identity, 'origin': origin, 'text': text, 'references': references,
                        'at': time.time(), 'attempt_id': result['launch_attempt'], 'baseline': baselines.get(name),
                        'baselines': baselines, 'deliver': deliver}
+        if source_message_id:
+            instruction['source_message_id'] = source_message_id
+        if base_attempt:
+            instruction['based_on_attempt_id'] = base_attempt
+        if payload.get('base_mode') == 'current':
+            instruction['base_mode'] = 'current'
         if related:
             instruction['context_sources'] = source_receipts(related, inline)
         if decisions:
@@ -286,7 +312,8 @@ class WorkspaceWork:
         else:
             work = {'id': 'workspace-work:' + task['id'], 'task_id': task['id'], 'project_id': project_id,
                     'origin': origin, 'title': title, 'file': name, 'files': names, 'partner_id': task['spec']['provider'],
-                    'created': instruction['at'], 'instructions': [], 'source_messages': [], 'versions': {}, 'delivery': None}
+                    'created': instruction['at'], 'instructions': [], 'source_messages': [], 'versions': {}, 'delivery': None,
+                    'display_side': display_side, 'delivery_attempts': []}
         work['instructions'].append(instruction)
         existing = {message['id'] for message in work['source_messages']}
         for message in candidates:
@@ -300,6 +327,27 @@ class WorkspaceWork:
             from .workspace_objects import bind_native_inputs
             bind_native_inputs(self.s, db, result, objects, handoff=originals, room=room['location'])
         return {**result, 'id': work['id']}
+
+    @staticmethod
+    def continuation_base(work, payload, baselines):
+        selected = payload.get('based_on_attempt_id')
+        if 'base_mode' in payload:
+            if payload['base_mode'] != 'current' or 'based_on_attempt_id' in payload:
+                raise ValueError('请选择一个明确的续改基准版本。')
+            return None
+        deliveries = delivery_attempts(work)
+        if 'based_on_attempt_id' in payload:
+            if not isinstance(selected, str) or selected not in deliveries:
+                raise ValueError('所选交付版本不属于此任务，请重新选择。')
+        elif deliveries:
+            selected = next(item['attempt_id'] for item in reversed(work['instructions'])
+                            if item['attempt_id'] in work['versions'])
+        if selected and baselines:
+            version = work['versions'][selected]
+            expected = delivery_manifest(work, version)
+            if baselines != {name: expected.get(name) for name in baselines}:
+                raise ValueError('当前文件已有其他改动，请对比交付与当前版本，确认续改基准。')
+        return selected
 
     def check_target_available(self, db, project_id, name, *, include_collaboration=True):
         rows = db.execute("""SELECT c.data, t.state FROM collaboration c JOIN tasks t
@@ -410,8 +458,10 @@ class WorkspaceWork:
         version = {'at': result_data['ended_at'], 'result_id': result['id'], 'snapshot_hash': result['snapshot_hash'],
                    'attempt_id': attempt['id'], 'manifest': expected, **expected.get(work['file'], {})}
         work['versions'][attempt['id']] = version
-        original = baseline_manifest(work, work['instructions'][0])
-        if instruction['deliver'] and (not names or expected != original) and work['delivery'] is None:
+        prior = (delivery_manifest(work, work['delivery']) if work['delivery']
+                 else baseline_manifest(work, work['instructions'][0]))
+        if instruction['deliver'] and (not names or expected != prior):
+            work['delivery_attempts'] = [*delivery_attempts(work), attempt['id']]
             work['delivery'] = version
             self.s.store.event(task['id'], attempt['id'], 'workspace_work_delivered',
                                {'work_id': work['id'], 'origin': work['origin'], 'delivery': version}, db)
@@ -427,9 +477,11 @@ class WorkspaceWork:
                 native = observations(db, [item['attempt_id'] for item in rounds])
                 for item in rounds:
                     item['compactions'] = native.get(item['attempt_id'], {}).get('events', [])
-                return {'work': {**work, 'state': rounds[-1]['state'], 'rounds': rounds}}
+                return {'work': {**work, 'display_side': work.get('display_side', 'work'),
+                                 'state': rounds[-1]['state'], 'rounds': rounds}}
             chat = self.s.workspace_chats.chat(db, chat_id)
             tasks, followups, receipts = [], [], []
+            from .workspace_replies import supports_current_supplement
             for raw, in db.execute("""SELECT c.data FROM collaboration c
                 LEFT JOIN record_scopes s ON s.kind='task' AND s.record_id=json_extract(c.data,'$.task_id')
                 WHERE c.kind=? AND (json_extract(c.data,'$.origin.chat_id')=? OR
@@ -437,27 +489,37 @@ class WorkspaceWork:
                 ORDER BY c.updated DESC""", (KIND, chat_id, chat['project_id'], chat['project_id'])):
                 work = json.loads(raw)
                 current_chat = work['origin']['chat_id'] == chat_id
-                if not current_chat and work['delivery']:
-                    continue
                 if self.s.work_records.display(db, 'task', work['task_id']).get('deleted'):
                     continue
-                state = self.round_state(work, work['instructions'][-1], self.s.store.attempt(work['instructions'][-1]['attempt_id'], db))
+                instruction = work['instructions'][-1]
+                attempt = self.s.store.attempt(instruction['attempt_id'], db)
+                run, approvals = self.active_run(db, work, attempt)
+                state = 'WAITING_APPROVAL' if approvals else self.round_state(work, instruction, attempt)
                 files = work_files(work)
                 row = {**{key: work[key] for key in ('id', 'task_id', 'origin', 'title', 'file', 'partner_id', 'created', 'delivery')},
-                       'state': state, 'files': files, 'last_instruction_at': work['instructions'][-1]['at']}
+                       'state': state, 'files': files, 'last_instruction_at': instruction['at'],
+                       'display_side': work.get('display_side', 'work'), 'approvals': approvals}
+                if run:
+                    row.update(run_id=run['id'], active_attempt_id=attempt['id'],
+                               can_steer=supports_current_supplement(run))
                 if not current_chat:
                     followups.append(row)
                     continue
                 tasks.append({**row, 'requirement': work['instructions'][0]['text']})
-                if work['delivery']:
-                    names = files or list(delivery_manifest(work, work['delivery']))
+                for index, attempt_id in enumerate(delivery_attempts(work)):
+                    delivery = work['versions'][attempt_id]
+                    names = files or list(delivery_manifest(work, delivery))
                     text = '已交付结果'
                     if len(names) == 1:
                         text = '已交付《' + Path(names[0]).name + '》'
                     elif names:
                         text = f'已交付 {len(names)} 个文件'
-                    receipts.append({'id': 'delivery:' + work['id'], 'work_id': work['id'], 'channel': work['origin']['channel'],
-                                     'at': work['delivery']['at'], 'text': text})
+                    identity = 'delivery:' + work['id']
+                    if index:
+                        identity += ':' + attempt_id
+                        text += f'（第 {index + 1} 版）'
+                    receipts.append({'id': identity, 'work_id': work['id'], 'channel': work['origin']['channel'],
+                                     'at': delivery['at'], 'text': text, 'attempt_id': attempt_id, 'version': index + 1})
             from .workspace_collaboration import catalog_records, delivery_receipts
             receipts.extend(delivery_receipts(self.s, db, chat_id))
             return {'tasks': tasks, 'followups': followups, 'receipts': sorted(receipts, key=lambda item: (item['at'], item['id'])),
@@ -472,9 +534,25 @@ class WorkspaceWork:
             return 'DELIVERY_PENDING' if instruction['deliver'] else 'ROUND_COMPLETE'
         if not instruction['deliver']:
             return 'ROUND_COMPLETE'
-        if work_files(work) and delivery_manifest(work, version) == baseline_manifest(work, work['instructions'][0]):
-            return 'NO_FILE_CHANGE'
-        return 'DELIVERED'
+        return 'DELIVERED' if attempt['id'] in delivery_attempts(work) else 'NO_FILE_CHANGE'
+
+    @staticmethod
+    def active_run(db, work, attempt):
+        if attempt['state'] not in ACTIVE or attempt.get('stop_requested') or not db.execute(
+                "SELECT 1 FROM sqlite_master WHERE name='core_partner_objects'").fetchone():
+            return None, []
+        rows = db.execute("""SELECT r.id,r.data,t.spec_hash FROM core_partner_objects r JOIN tasks t ON t.id=?
+            WHERE r.kind='run' AND json_extract(r.data,'$.parent_task_id')=t.id
+              AND json_extract(r.data,'$.parent_attempt_id')=?""",
+                          (work['task_id'], attempt['id'])).fetchall()
+        if len(rows) != 1:
+            return None, []
+        run = json.loads(rows[0]['data'])
+        run['id'] = rows[0]['id']
+        if run.get('partner_id') != work['partner_id'] or run.get('parent_spec_hash') != rows[0]['spec_hash']:
+            return None, []
+        from .workspace_collaboration import approvals_for_run
+        return run, approvals_for_run(run)
 
     def round(self, db, work, instruction):
         attempt = self.s.store.attempt(instruction['attempt_id'], db)
@@ -485,20 +563,13 @@ class WorkspaceWork:
         problem = json.loads(event[0]).get('reason') if event else next(
             (str(error['message']) for error in errors if isinstance(error, dict) and 'message' in error), None)
         version = work['versions'].get(attempt['id'])
-        delivery = work['delivery'] if version and version == work['delivery'] else None
-        run_id = result.get('partner_run_id')
-        can_steer=False
-        if attempt['state'] in ACTIVE and db.execute("SELECT 1 FROM sqlite_master WHERE name='core_partner_objects'").fetchone():
-            rows = db.execute("""SELECT id,data FROM core_partner_objects WHERE kind='run'
-                AND json_extract(data,'$.parent_task_id')=? AND json_extract(data,'$.parent_attempt_id')=?""",
-                              (work['task_id'], attempt['id'])).fetchall()
-            if len(rows)==1:
-                from .workspace_replies import supports_current_supplement
-                run_id=rows[0]['id']
-                can_steer=supports_current_supplement(json.loads(rows[0]['data']))
-        return {'attempt_id': attempt['id'], 'state': self.round_state(work, instruction, attempt),
-                'answer': delivered_answer(db, attempt), 'run_id': run_id, 'version': version, 'can_steer':can_steer,
-                'delivery': delivery, 'problem': problem}
+        delivery = version if attempt['id'] in delivery_attempts(work) else None
+        run, approvals = self.active_run(db, work, attempt)
+        from .workspace_replies import supports_current_supplement
+        return {'attempt_id': attempt['id'], 'state': 'WAITING_APPROVAL' if approvals else self.round_state(work, instruction, attempt),
+                'answer': delivered_answer(db, attempt), 'run_id': run['id'] if run else result.get('partner_run_id'),
+                'version': version, 'can_steer': bool(run and supports_current_supplement(run)),
+                'delivery': delivery, 'problem': problem, 'approvals': approvals}
 
     def version_pair(self, db, work, attempt_id, name):
         instruction = next((item for item in work['instructions'] if item['attempt_id'] == attempt_id), None)
