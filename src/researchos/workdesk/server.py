@@ -141,6 +141,8 @@ class Handler(BaseHTTPRequestHandler):
             elif parsed.path=='/api/v1/result-preview':value=self.server.service.results.preview(args.get('id',[''])[0],args.get('file',[''])[0],args.get('snapshot_hash',[''])[0],args.get('baseline_file',[None])[0])
             elif parsed.path=='/api/v1/workspace-work':
                 value=self.server.service.workspace_work.catalog(args.get('chat_id',[None])[0],args.get('id',[None])[0])
+            elif parsed.path=='/api/v1/workspace-work-artifact':
+                value=self.server.service.work_artifacts.workspace_preview(*(args.get(k,[''])[0] for k in ('item','run','file','sha256')),sheet=args.get('sheet',[None])[0])
             elif parsed.path=='/api/v1/workspace-work-version':
                 value=self.server.service.workspace_work.version(*(args.get(key,[None])[0] for key in ('id','attempt_id','file','tab','sheet','sha256')))
             elif parsed.path=='/api/v1/workspace-work-targets':

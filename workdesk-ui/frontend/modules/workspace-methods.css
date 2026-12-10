@@ -44,3 +44,13 @@
     overflow-wrap:anywhere;
   }
 }
+
+@scope ([data-ui-module="workspace-chat"]) {
+  .workspace-frame .wd-team-settings:popover-open {
+    display:grid; gap:12px; position:fixed; inset:12px 12px 12px auto;
+    margin:0; width:min(410px,calc(100vw - 24px)); max-height:calc(100dvh - 24px);
+    background:var(--background,Canvas); color:var(--foreground,CanvasText);
+    border:1px solid var(--border); border-radius:14px; box-shadow:0 6px 28px #16254d20;
+    align-content:start;
+  }
+}

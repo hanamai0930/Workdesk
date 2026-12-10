@@ -9,6 +9,7 @@ import {WorkspaceRunSupplement,SupplementQueue} from './workspace-run-supplement
 import {WorkspaceApprovals} from './workspace-collaboration';
 import {WorkspaceAvatar} from './workspace-avatar';
 import {WorkspaceFullRecord} from './workspace-full-record';
+import {DeliveryPreview} from './workspace-delivery-preview';
 import {downloadWorkspaceFile,FileObjectContents,WorkspaceObjectSource,type WorkspaceFilePreview,type WorkspaceObjectReference} from './workspace-file-sidebar';
 import {effortLabel, messageAuthor, quoteHref, quoteKey, roomName, stamp, workspaceHref, workState, type CapturedQuote, type Version, type VersionRead, type View, type Work, type WorkDetail} from './workspace-chat-data';
 
@@ -251,16 +252,20 @@ export function WorkCard({work,chatId,disabled,onRefresh}: {work:Work;chatId:str
   return <article className="msg wd-chat-work-card">
     <WorkspaceAvatar provider={work.partner_id}/>
     <div className="body">
-      <div className="meta"><b>{partnerName(work.partner_id)}</b><time>{clock.format(work.created*1000)}</time></div>
-      <div className="deliver">
-        <div className="row"><strong>{work.title}</strong><span className="worktag" role="status">{workState(work.state)}</span></div>
-        <small>委托 {clock.format(work.created*1000)}{work.delivery&&<>　交付 {clock.format(work.delivery.at*1000)}</>}</small>
+      <div className="meta"><b>{partnerName(work.partner_id)}</b><time>{clock.format((work.answered_at||work.created)*1000)}</time>
+        <span className="sub" role="status">{workState(work.state)}</span></div>
+      <div>
+        <p className={work.answer?'wd-work-subject':''}>{work.title}</p>
+        {work.answer&&<SafeMarkdown text={work.answer}/>}
         <div className="row">
-          {files.length>0&&<a className="chip filechip" href={workspaceHref(chatId,work.origin.channel,'work',{kind:'task',id:work.id,file:true})}><FileText aria-hidden="true"/>
+          {files.length>0&&<a className="trace filechip" href={workspaceHref(chatId,work.origin.channel,'work',{kind:'task',id:work.id,file:true})}><FileText aria-hidden="true"/>
             {files.length>1?`${files.length} 个交付文件`:files[0]}</a>}
-          <a className="chip" href={workspaceHref(chatId,work.origin.channel,'work',{kind:'task',id:work.id})}><ClipboardList aria-hidden="true"/>任务详情</a>
+          <a className="trace" href={workspaceHref(chatId,work.origin.channel,'work',{kind:'task',id:work.id})}><ClipboardList aria-hidden="true"/>任务详情</a>
+          {work.truncated&&<span className="sub">详情中可查看完整回复</span>}
         </div>
       </div>
+      {work.delivery&&files[0]&&<DeliveryPreview work={work.id} attempt={work.delivery.attempt_id} file={files[0]}
+        sha256={work.delivery.manifest?.[files[0]]?.sha256||(files.length===1?work.delivery.sha256:undefined)}/>}
       <SupplementQueue work={work} disabled={disabled} onRefresh={onRefresh}/>
       <WorkspaceApprovals approvals={work.approvals} disabled={disabled} onRefresh={onRefresh}/>
     </div>

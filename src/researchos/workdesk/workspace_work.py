@@ -548,6 +548,9 @@ class WorkspaceWork:
                 if not current_chat:
                     followups.append(row)
                     continue
+                if attempt['state'] == 'COMPLETED':
+                    answer = delivered_answer(db, attempt)
+                    row.update(answer=answer[:3200], truncated=len(answer) > 3200, answered_at=(attempt.get('result') or {}).get('ended_at'))
                 tasks.append({**row, 'requirement': work['instructions'][0]['text']})
                 for index, attempt_id in enumerate(delivery_attempts(work)):
                     delivery = work['versions'][attempt_id]

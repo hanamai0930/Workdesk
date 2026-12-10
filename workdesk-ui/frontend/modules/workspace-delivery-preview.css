@@ -1,0 +1,15 @@
+.workspace-frame .wd-delivery-preview {margin:8px 0;min-height:1px;max-width:100%;width:min(420px,100%);font-size:12px;color:var(--muted)}
+.workspace-frame .wd-delivery-preview figcaption {display:flex;flex-wrap:wrap;align-items:center;gap:6px;overflow-wrap:anywhere}
+.workspace-frame .wd-delivery-preview figcaption span {min-width:0;flex:1}
+.workspace-frame .wd-delivery-preview .wd-image-button {display:block;background:transparent;border:none;cursor:zoom-in;padding:0;max-width:100%}
+.workspace-frame .wd-delivery-preview img {display:block;max-width:100%;max-height:230px;object-fit:contain;border-radius:6px}
+.workspace-frame .wd-delivery-preview>pre,.workspace-frame .wd-inline-table {margin:0;max-height:10em;overflow:hidden;background:var(--surface,light-dark(#f6f8fb,#212630));padding:8px 10px;border-radius:6px;line-height:1.6;color:light-dark(#283246,#e2e7ef);white-space:pre-wrap;overflow-wrap:anywhere}
+.workspace-frame .wd-inline-table {overflow:auto}
+.workspace-frame .wd-inline-table table {font-variant-numeric:tabular-nums;width:100%;border-collapse:collapse}
+.workspace-frame .wd-inline-table td {padding:3px 8px;white-space:nowrap;border-bottom:1px solid var(--border)}
+.workspace-frame .wd-inline-pdf {width:min(260px,100%)}
+.workspace-frame .wd-reader .panelhead {display:flex;align-items:center;gap:8px}
+.workspace-frame .wd-reader .panelhead span {min-width:0;overflow-wrap:anywhere}
+.workspace-frame .wd-open-file pre {white-space:pre-wrap;overflow-wrap:anywhere}
+.workspace-frame .panes.split:has(.wd-reader) .wd-reader {width:36%}
+@media(max-width:900px){.workspace-frame .panes:has(.wd-reader) .wd-reader {position:absolute;inset:0;z-index:8;width:auto}}

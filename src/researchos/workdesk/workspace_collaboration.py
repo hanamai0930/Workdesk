@@ -94,8 +94,18 @@ def output_reserved(db, project_id, name, *, exclude=None):
 
 
 def start(service, db, payload):
-    allowed = {'chat_id', 'channel', 'side', 'strategy', 'text', 'bindings', 'scope', 'output', 'quotes', 'confirmed', 'extension_revision', 'review_file', 'repair_missing', 'new_file'}
-    if set(payload) - allowed or payload.get('confirmed') is not True:
+    allowed = {'chat_id', 'channel', 'side', 'strategy', 'text', 'bindings', 'scope', 'output', 'quotes', 'confirmed', 'extension_revision', 'review_file', 'repair_missing', 'new_file', 'direct', 'access', 'confirm_full_access'}
+    direct = payload.get('direct', False)
+    if type(direct) is not bool or direct and (payload.get('strategy') != 'pair' or 'confirmed' in payload):
+        raise ValueError('直接发送仅用于双人协作。')
+    access = payload.get('access', 'workspace')
+    if access not in ('workspace', 'full') or (access == 'full' and
+            (not direct or payload.get('confirm_full_access') is not True)):
+        raise ValueError('请为本次双人协作明确选择权限。')
+    if direct and payload.get('output') is not None and not all(
+            payload.get(key) is True for key in ('new_file', 'review_file')):
+        raise ValueError('直接协作仅可新建待审稿及成品。')
+    if set(payload) - allowed or not direct and payload.get('confirmed') is not True:
         raise ValueError('请确认伙伴、职责、交付及资料范围后再开始。')
     control = setting(service, db)
     if not control['enabled'] or control['revision'] != payload.get('extension_revision'):
@@ -161,7 +171,7 @@ def start(service, db, payload):
         from .partner_connections import selected
         ref = chosen['reference']
         native = selected(db, ref['connection_id'], ref['connection_revision'], service.locations) if chosen.get('partner_connection') else {}
-        mcp = feature(native, 'mcp', 'workspace') if native else {}
+        mcp = feature(native, 'mcp', access) if native else {}
         if 'http' not in mcp.get('transports', ()):
             raise ValueError(f'{role}所选官方工作端暂未提供此任务使用的 HTTP MCP 接入。')
         if mcp.get('project_trust'):
@@ -199,11 +209,11 @@ def start(service, db, payload):
     ref = {key: record[key] for key in ('id', 'revision')}
     plan = service.teamwork.save(db, {**ref, 'current_plan': None, 'mode': 'fixed', 'coordinator': bindings[0]['member'],
                                       'max_parallel': 2 if parallel_experts else 1,
-                                      'integrator': delivery['member'], 'access': 'workspace', 'units': units})['teamwork']['plan']
+                                      'integrator': delivery['member'], 'access': access, 'units': units})['teamwork']['plan']
     plan_ref = {key: plan[key] for key in ('id', 'version')}
     contract = {'id': 'workspace-collaboration:' + record['id'], 'item_id': record['id'], 'project_id': room['project_id'],
                 'origin': {**room['location'], 'side': side}, 'title': record['title'], 'strategy': strategy,
-                'parallel_experts': parallel_experts,
+                'parallel_experts': parallel_experts, 'access': access, 'direct': direct,
                 'candidate': candidate, 'candidate_baseline': candidate_baseline, 'repair_missing': repair,
                 'bindings': bindings, 'scope': scope, 'output': output, 'output_baseline': baseline, 'quotes': quotes, 'plan': plan_ref,
                 'steps': [{key: unit[key] for key in ('key','title','depends','write_paths')} for unit in units],
@@ -216,7 +226,7 @@ def start(service, db, payload):
                                              'dispatch_before': time.time() + 86400})['authorization']
     flow = service.work_flows.change(db, {**ready, 'authorization': service.work_units.auth_ref(auth),
         'frontier': service.work_units.frontier(db, record['id']), 'flow': None, 'action': 'start'})['flow']
-    service.store.event(None, None, 'workspace_collaboration_confirmed', {**contract, 'command_id': service.command_identity}, db)
+    service.store.event(None, None, 'workspace_collaboration_sent' if direct else 'workspace_collaboration_confirmed', {**contract, 'command_id': service.command_identity}, db)
     return {'item_id': record['id'], 'href': record_href(record['id']), 'state': flow['state']}
 
 
@@ -363,7 +373,7 @@ def delivery_receipts(service, db, chat_id):
     rows = (json.loads(row[0]) for row in db.execute("SELECT data FROM collaboration WHERE kind=? AND json_extract(data,'$.origin.chat_id')=?",
                                                     (RECEIPT, chat_id)))
     return [{**{key: row[key] for key in ('id','work_id','channel','at','text')},
-             'href': record_href(row['work_id'])} for row in rows
+             'attempt_id': row.get('attempt_id'), 'href': record_href(row['work_id'])} for row in rows
             if not service.work_records.display(db, 'item', row['work_id']).get('deleted')]
 
 
@@ -467,6 +477,34 @@ def pause_detail(db, item, flow):
     return '操作未获批准，工作端取消了本轮。' + reason + '，请先核对执行记录。' if cancelled else reason
 
 
+def partner_turns(service, db, item):
+    """Project only this plan's exact, visible partner turns, in reply order."""
+    from .result_records import delivered_answer
+
+    turns = []
+    for run in service.work_units.rows(db, item['item_id']):
+        if (run['plan_id'], run['plan_version']) != (item['plan']['id'], item['plan']['version']):
+            continue
+        if service.work_records.display(db, 'task', run['task_id']).get('deleted'):
+            continue
+        attempt, task, result, exact = service.work_units.recorded_attempt(db, run)
+        if not exact:
+            continue
+        answer = delivered_answer(db, attempt) if attempt['state'] == 'COMPLETED' else ''
+        turn = {'id': run['id'], 'attempt_id': attempt['id'], 'step': run['unit_key'],
+                'provider': task['spec']['provider'], 'at': result.get('ended_at') or run['created'],
+                'state': attempt['state'], 'answer': answer[:3200], 'truncated': len(answer) > 3200}
+        if run['unit_key'] in ('draft', 'deliver'):
+            file = item.get('candidate' if run['unit_key'] == 'draft' else 'output')
+            artifact = service.work_artifacts.current(db, run['id']) if file else None
+            if artifact and artifact['snapshot']['check_status'] != 'FAIL':
+                entry = artifact['snapshot']['manifest'].get(file)
+                if entry:
+                    turn.update(file=file, sha256=entry['sha256'])
+        turns.append(turn)
+    return sorted(turns, key=lambda turn: turn['at'])
+
+
 def catalog_records(service, db, chat_id, channel=None):
     rows = db.execute("""SELECT c.data, w.goal, w.state, json_extract(v.snapshot, '$.goal') AS original_goal
         FROM collaboration c JOIN work_items w ON w.id=json_extract(c.data,'$.item_id')
@@ -493,7 +531,7 @@ def catalog_records(service, db, chat_id, channel=None):
         result.append({'id': identity, 'title': item['title'], 'strategy': item['strategy'],
                        'origin': item['origin'], 'created': item['created'], 'state': 'WAITING_APPROVAL' if approvals else state,
                        'approvals': approvals, 'reason': None if approvals else reason,
-                       'requirement': row['original_goal'] or row['goal'],
+                       'requirement': row['original_goal'] or row['goal'], 'turns': partner_turns(service, db, item),
                        'output': item.get('output'), 'candidate': item.get('candidate'),
                        'handoff_revision': handoff,
                        'participants': [binding['provider'] for binding in item['bindings']],

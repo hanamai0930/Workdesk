@@ -1,0 +1,17 @@
+.workspace-frame .wd-team-turn .body,
+.workspace-frame .wd-chat-work-card .body { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.workspace-frame .wd-team-turn .meta,
+.workspace-frame .wd-chat-work-card .meta,
+.workspace-frame .wd-team-actions .row { flex-wrap: wrap; gap: 8px; align-items: center; }
+.workspace-frame .wd-team-turn .meta small { color: var(--muted); }
+.workspace-frame .wd-team-actions { margin: -6px 0 22px 36px; overflow-wrap: anywhere; }
+.workspace-frame .wd-team-actions .row { display: flex; }
+.workspace-frame .wd-team-actions p { margin: 6px 0; font-size: 13px; }
+.workspace-frame .wd-team-actions a.trace, .workspace-frame .wd-team-turn a.trace,
+.workspace-frame .wd-chat-work-card a.trace { color: var(--accent); text-decoration: none; font-size: 12px; }
+.workspace-frame .wd-team-turn .wd-safe-markdown p,
+.workspace-frame .wd-chat-work-card .wd-safe-markdown p { white-space: normal; }
+.workspace-frame .wd-chat-work-card .wd-work-subject { margin-bottom: 5px; color: var(--muted); font-size: 12px; }
+.workspace-frame .wd-chat-work-card .row { display: flex; flex-wrap: wrap; gap: 10px; }
+.workspace-frame .wd-chat-work-card .meta { flex-wrap: wrap; }
+.workspace-frame .wd-team-turn .wd-safe-markdown, .workspace-frame .wd-chat-work-card .wd-safe-markdown { margin: 5px 0; max-width: 100%; }

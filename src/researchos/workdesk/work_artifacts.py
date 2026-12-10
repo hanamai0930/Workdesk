@@ -133,7 +133,24 @@ class WorkArtifacts:
             raise ValueError('文件产物单元版本不一致。')
         return unit
 
-    def preview(self, item_id, run_id, version, name):
+    def workspace_preview(self, item_id, run_id, name, sha256, sheet=None):
+        """Use a declared workspace attachment, never a path in the live project."""
+        from .workspace_collaboration import for_item
+        if not isinstance(sha256, str) or not re.fullmatch(r'[a-f0-9]{64}', sha256):
+            raise ValueError('缺少协作文件版本。')
+        with self.s.store.read() as db:
+            contract = for_item(db, item_id)
+            run = self.s.collaboration.get(db, 'work_unit_run', run_id)
+            row = self.current(db, run_id)
+            if (not contract or run['item_id'] != item_id or not row or
+                    contract['plan'] != {'id': run['plan_id'], 'version': run['plan_version']} or
+                    name not in (contract.get('candidate'), contract.get('output'))):
+                raise ValueError('文件不属于本次协作。')
+            self.s.work_records.guard(db, 'item', item_id)
+            self.s.work_records.guard(db, 'task', run['task_id'])
+        return self.preview(item_id, run_id, row['version'], name, object_hash=sha256, sheet=sheet)
+
+    def preview(self, item_id, run_id, version, name, *, object_hash=None, sheet=None):
         from .result_records import preview_file
 
         if not isinstance(version, str) or not re.fullmatch(r'[a-f0-9]{64}', version):
@@ -155,6 +172,11 @@ class WorkArtifacts:
             expected = snapshot['manifest'].get(name)
             if not expected or name not in self.unit(db, run).get('outputs', []):
                 raise ValueError('文件不属于此固定成果版本。')
+        if object_hash is not None:
+            from .workspace_objects import checked_blob, present_blob
+            if expected['sha256'] != object_hash:
+                raise ValueError('协作文件版本已变化，请刷新后再看。')
+            return present_blob(checked_blob(self.folder(row), name, expected), objects=True, sheet=sheet)
         return preview_file(self.folder(row), name, expected)
 
     def status(self, db, run, evidence):
