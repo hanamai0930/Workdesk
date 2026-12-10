@@ -5,7 +5,7 @@ import {SafeMarkdown} from '../components/safe-markdown';
 import {coreClient,CoreRequestError} from '../core/client';
 import {modelName,partnerName} from '../lib/partner-labels';
 import {TurnActivity} from './turn-activity';
-import {WorkspaceRunSupplement} from './workspace-run-supplement';
+import {WorkspaceRunSupplement,SupplementQueue} from './workspace-run-supplement';
 import {WorkspaceApprovals} from './workspace-collaboration';
 import {WorkspaceAvatar} from './workspace-avatar';
 import {WorkspaceFullRecord} from './workspace-full-record';
@@ -261,6 +261,7 @@ export function WorkCard({work,chatId,disabled,onRefresh}: {work:Work;chatId:str
           <a className="chip" href={workspaceHref(chatId,work.origin.channel,'work',{kind:'task',id:work.id})}><ClipboardList aria-hidden="true"/>任务详情</a>
         </div>
       </div>
+      <SupplementQueue work={work} disabled={disabled} onRefresh={onRefresh}/>
       <WorkspaceApprovals approvals={work.approvals} disabled={disabled} onRefresh={onRefresh}/>
     </div>
   </article>;
@@ -384,7 +385,8 @@ export function WorkInspector({id,view,onClose,onFollowup,onRefresh,refreshKey,o
           onCurrent={fixed?current=>onFollowup(work,undefined,current):undefined}/>
         {versionDelivery&&<DeliveryReview key={versionDelivery.result_id} taskId={work.task_id} delivery={versionDelivery}/>}
       </>:<>
-        <nav className="wd-work-detail-tabs" aria-label="任务详情分页">
+        <SupplementQueue work={work} onRefresh={onRefresh}/>
+        <nav className="wd-work-detail-tabs"  aria-label="任务详情分页">
           {([['overview','任务详情'],['activity','运行记录'],['versions','文件版本'],['review','交付验收'],['record','完整记录']] as const).filter(([key])=>key!=='versions'||files.length).map(([key,label])=>
             <button key={key} type="button" className={'chip'+(tab===key?' on':'')} aria-pressed={tab===key} onClick={()=>setTab(key)}>{label}</button>)}
         </nav>

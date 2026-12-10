@@ -44,3 +44,29 @@ export function WorkspaceRunSupplement({runId,attemptId,enabled,label,disabled,o
     {notice&&<p role="status">{notice}</p>}
   </>;
 }
+
+export function SupplementQueue({work,onRefresh,disabled}:{work:import('./workspace-chat-data').Work;onRefresh?:()=>void;disabled?:boolean}){
+  const [busy,setBusy]=useState(false);
+  const [problem,setProblem]=useState('');
+  const state=work.steer_state;
+  const status=state&&({queued:'本轮补充已提交',accepted:'工作端已接收补充',applied:'本轮已采用补充',unknown:'本轮补充回执待核对',failed:'本轮补充发送失败',not_applied:'本轮未采用补充'} as Record<string,string>)[state];
+  if(!work.supplements?.length)return status?<p role="status">{status}</p>:null;
+  async function cancel(id:string){
+    if(busy||disabled)return;
+    setBusy(true);setProblem('');
+    try{
+      await coreClient.command('workspace-work.cancel-queue',{id:work.id,supplement_id:id},undefined,'workspace-work:'+work.origin.chat_id);
+    }catch(error){setProblem(error instanceof Error?error.message:String(error));}
+    finally{setBusy(false);onRefresh?.();}
+  }
+  return <section aria-label="下一轮补充" className="detailbox">
+    {status&&<p role="status">{status}</p>}
+    <strong>{work.queue_problem?'补充未执行':'已排到下一轮'}</strong>
+    {work.queue_problem&&<p role="status">{work.queue_problem}</p>}
+    {work.supplements.map(item=><div className="row" key={item.id}>
+      <span style={{whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{item.text}</span>
+      <button className="chip" type="button" disabled={disabled||busy} onClick={()=>void cancel(item.id)}>{work.queue_problem?'移除':'取消排队'}</button>
+    </div>)}
+    {problem&&<p role="status">{problem}</p>}
+  </section>;
+}

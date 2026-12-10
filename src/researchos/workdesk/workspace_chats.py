@@ -19,9 +19,10 @@ CREATE = 'workspace-chat.create'
 MESSAGE = 'workspace-chat.message'
 CONTINUE = 'workspace-chat.continue'
 CHANNELS = ('group', *ALIASES)
-WORK_IN_CHAT = re.compile(r'^(?:请\s*)?(?:帮我\s*)?(?:把|将)\s*(?:这段|这一段|这句|这一句|所选(?:的)?(?:段落|文字|内容)|选中(?:的)?(?:段落|文字|内容))\s*(?:再\s*)?(?:收短|缩短|精简|改写|改成|改为|润色|重写|简化|压缩)')
+WORK_IN_CHAT = re.compile(r'^(?:请\s*)?(?:帮我\s*)?(?:把|将)\s*(?:刚才选中的|原文中的|刚才引用的)?(?:这段|这一段|这句|这一句|所选(?:的)?(?:段落|文字|内容)|选中(?:的)?(?:段落|文字|内容))\s*(?:再\s*)?(?:收短|缩短|精简|改写|改成|改为|润色|重写|简化|压缩)')
 SEND_TO_WORK = re.compile(r'^(?:请\s*)?(?:帮我\s*)?(?:直接\s*)?(?:(?:交给|转到|转给|用)\s*Work\s*[:：，,]?\s*|(?:批量|逐个|逐份|逐张)\s*(?:处理|修改|转换|生成|绘制|导出))', re.IGNORECASE)
-CONTINUE_EDIT = re.compile(r'^(?:请\s*)?(?:把[^，,。]{1,40}保留[，,]|[^，,。]{1,32}保留[，,]|保留[^，,。]{1,32}[，,])?\s*(?:再|继续|接着)\s*(?:收短|缩短|短一点|精简|改写|改成|改为|润色|重写|修改|简化|压缩)')
+LONG_EDIT = re.compile(r'^(?:那就?|好[，,]?)?\s*(?:请|麻烦)?(?:你|帮我)?\s*(?:按(?:照)?(?:刚才|前面|我们)?(?:讨论|确定|商量)?的?(?:方案|要求|思路|约定)[，,]?\s*)?(?:把|将)\s*(?:整个|整篇|整份|全部|所有|全文|全篇)[^，。！？,!?]{0,24}?(?:重新整理|重写|整理|润色|改写|修订|翻译|统一格式|批量处理)')
+CONTINUE_EDIT = re.compile(r'^(?:请\s*)?(?:把[^，,。]{1,40}保留[，,]|[^，,。]{1,32}保留[，,]|保留[^，,。]{1,32}[，,])?\s*(?:再|继续|接着)\s*(?:收短|缩短|短点|短一点|精简|改写|改成|改为|润色|重写|修改|简化|压缩|调整|补上|加上)')
 
 
 def requested_work(text, references, continuation):
@@ -30,6 +31,15 @@ def requested_work(text, references, continuation):
 
     instruction = re.sub(r'^\s*@[^\s，,：:]+[\s，,：:]+', '', text).strip()
     if not instruction or re.search(r'[？?]|(?:怎么|如何|是不是|可不可以|行不行|怎么样|试试看怎么)', instruction):
+        return None
+    if re.search(r'先不|暂缓|先别|先等等|不动|只想|不做|不改|不需要|取消|等我|先说说|只要建议|先看看|能不能|是否|的话|[吗呢么][。！!]*$', instruction):
+        return None
+    full = LONG_EDIT.match(instruction)
+    if full and execution_requested(text, {'explicit': True, 'evidence': re.split(r'[，,]', full[0])[-1].strip()}):
+        if not references:
+            return 'extend' if continuation else 'work'
+        if len(references) == 1 and not references[0].get('version') and references[0].get('kind') == 'text' and PurePosixPath(references[0]['file']).suffix.lower() in ('.md', '.markdown'):
+            return 'work'
         return None
     pattern = CONTINUE_EDIT.match(instruction)
     if (continuation and not references and pattern and
@@ -156,10 +166,24 @@ class WorkspaceChats:
         else:
             text = bounded_text(payload['text'], '聊天消息', 16000)
         previous = next((item for item in reversed(room['messages']) if item.get('location', {}).get('side', 'chat') == side), None)
+        if previous and previous['at'] <= (room.get('chapters') or [{}])[-1].get('at', 0):
+            previous = None
+        # Only carry the immediately discussed, exact selection when the user refers to the original paragraph.
+        if (side == 'chat' and not choice_reply and not payload.get('quotes') and not payload.get('object_references')
+                and previous and previous['role'] == 'assistant' and isinstance(raw, list) and len(raw) == 1
+                and isinstance(raw[0], dict) and raw[0].get('connection_id') == (previous.get('member') or {}).get('connection_id')
+                and re.match(r'^(?:请)?(?:帮我)?(?:把|将)(?:刚才选中的|原文中的|刚才引用的)这段', text)):
+            source_id = (previous.get('source') or {}).get('in_reply_to')
+            source = next((row for row in reversed(room['messages']) if row['role'] == 'user'
+                           and row.get('location', {}).get('side', 'chat') == 'chat'), None)
+            refs = (source or {}).get('object_references') or []
+            if (source and source['id'] == source_id and len(source.get('mentions', [])) == 1 and len(refs) == 1
+                    and refs[0]['kind'] == 'text' and not refs[0].get('version')):
+                payload = {**payload, 'object_references': [{k: refs[0][k] for k in ('kind', 'file', 'sha256', 'start', 'end')}]}
         previous_work = previous.get('work_id') if previous and previous.get('role') == 'user' else None
         if (raw == [] and side == 'chat' and not choice_reply and not payload.get('object_references') and
-                requested_work(text, [], previous_work) == 'continue'):
-            raw = previous.get('mentions', [])
+                requested_work(text, [], previous_work) in ('continue', 'extend')):
+            raw = [member.get('reference', member) for member in previous.get('mentions', [])]
         if not isinstance(raw, list):
             raise ValueError('请选择本条消息点名的伙伴。')
         mentions = self.s.discussion_rooms.members(db, raw) if raw else []
@@ -211,11 +235,17 @@ class WorkspaceChats:
                 'source_message_id': msg['id'],
                 'object_references': payload.get('object_references', []),
             }
-            if display_side == 'continue':
+            if display_side in ('continue', 'extend'):
                 from .workspace_work import KIND as WORK, delivery_manifest, work_files
 
                 work = self.s.collaboration.get(db, WORK, previous_work)
-                if not work.get('delivery') or work['origin']['chat_id'] != payload['chat_id'] or work['partner_id'] != member['provider']:
+                if (work['origin']['chat_id'] != payload['chat_id'] or work['origin']['channel'] != payload['channel']
+                        or work['partner_id'] != member['provider']):
+                    raise ValueError('请核对原任务与执行伙伴。')
+                if display_side == 'extend':
+                    work['display_side'] = 'work'
+                    self.s.collaboration.put(db, WORK, work)
+                if not work.get('delivery'):
                     raise ValueError('上次工作尚未交付。请在该任务上补充当前执行。')
                 manifest = delivery_manifest(work, work['delivery'])
                 receipt = self.s.workspace_work.follow_up(db, {**request, 'id': previous_work,

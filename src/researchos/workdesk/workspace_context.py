@@ -14,7 +14,7 @@ HANDOFF_ORIGINAL_BYTES = 64 * 1024
 HANDOFF_EXCERPT = 240
 
 
-def originals(db, room):
+def originals(db, room, *, include_index=False):
     rows = db.execute("""SELECT data FROM collaboration WHERE kind=? AND id<>?
         AND json_extract(data,'$.project_id')=? AND json_extract(data,'$.location.chat_id') IS NOT NULL
         ORDER BY updated DESC""", (KIND, room['id'], room['project_id']))
@@ -33,6 +33,15 @@ def originals(db, room):
         # originate in another channel, so keep its original user location for ranking.
         origin=work['origin']
         href = '#workspace/' + '/'.join(quote(part,safe='') for part in (origin['chat_id'],origin['channel'],'work','task',work['id']))
+        if include_index:
+            from .workspace_work import delivery_attempts, delivery_manifest
+            place = {**origin, 'side':'work'}
+            yield place, {'role':'task','text':work['title'],'at':work['created']}, href
+            for number, attempt in enumerate(delivery_attempts(work), 1):
+                version = work['versions'][attempt]
+                names = list(delivery_manifest(work, version))
+                if names:
+                    yield place, {'role':'file','text':'、'.join(names),'at':version['at'],'version':number}, href+'/file/'+quote(attempt,safe='')
         for instruction in reversed(work['instructions']):
             place={**instruction['origin'],'side':'work'}
             yield place, {**instruction,'revision':1,'role':'user','addressed_to':work['partner_id']}, href+'/instruction/'+quote(instruction['id'],safe='')

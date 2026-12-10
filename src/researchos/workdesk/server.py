@@ -91,6 +91,9 @@ class Handler(BaseHTTPRequestHandler):
                 service = self.server.service
                 with service.store.read() as db:
                     value = service.workspace_chats.locations.space.files(db, args.get('project_id', [''])[0])
+            elif parsed.path=='/api/v1/workspace-search':
+                from .workspace_search import search
+                value=search(self.server.service,args.get('q',[''])[0])
             elif parsed.path=='/api/v1/workspace-context':
                 value=self.server.service.workspace_chats.search(args.get('id',[None])[0],args.get('channel',[None])[0],args.get('q',[''])[0])
             elif parsed.path=='/api/v1/workspace-decisions':

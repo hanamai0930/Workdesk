@@ -16,6 +16,7 @@ ENABLE = 'workspace-collaboration.enable'
 START = 'workspace-collaboration.start'
 SETTING = 'builtin-workspace-collaboration'
 MODES = {
+    'pair': ('双人协作', ('主办', '复核')),
     'fixed': ('固定流程', ('起草', '复核', '交付')),
     'leader': ('负责人带队', ('负责人', '执行', '复核')),
     'host_experts': ('主持人—专家', ('主持人', '内容专家', '表达专家')),
@@ -53,6 +54,10 @@ def enable(service, db, payload):
 
 
 def stage_definitions(strategy):
+    if strategy == 'pair':
+        return [('draft', 0, 'plan', [], '完成初步工作，提交候选结果和需要核对的要点。'),
+                ('review', 1, 'review', ['draft'], '核对候选与原要求，指出遗漏、错误和具体修改建议。'),
+                ('deliver', 0, 'integrate', ['draft', 'review'], '逐项处理复核意见，交付最终结果并标明未解决的问题。')]
     if strategy == 'fixed':
         return [('draft', 0, 'plan', [], '拟写本次工作候选。'),
                 ('review', 1, 'review', ['draft'], '核对候选，指出需修订的地方。'),
@@ -88,7 +93,7 @@ def output_reserved(db, project_id, name, *, exclude=None):
 
 
 def start(service, db, payload):
-    allowed = {'chat_id', 'channel', 'strategy', 'text', 'bindings', 'scope', 'output', 'quotes', 'confirmed', 'extension_revision'}
+    allowed = {'chat_id', 'channel', 'side', 'strategy', 'text', 'bindings', 'scope', 'output', 'quotes', 'confirmed', 'extension_revision'}
     if set(payload) - allowed or payload.get('confirmed') is not True:
         raise ValueError('请确认伙伴、职责、交付及资料范围后再开始。')
     control = setting(service, db)
@@ -97,6 +102,9 @@ def start(service, db, payload):
     strategy = payload.get('strategy')
     if not isinstance(strategy, str) or strategy not in MODES:
         raise ValueError('请选择合作方式。')
+    side = payload.get('side', 'work')
+    if side not in ('chat', 'work'):
+        raise ValueError('协作发起位置无效。')
     scope = payload.get('scope')
     if scope not in ('references', 'workspace'):
         raise ValueError('请选择本次资料范围。')
@@ -122,8 +130,8 @@ def start(service, db, payload):
     if output:
         service.workspace_chats.locations.space.guard(db, room['project_id'], project['root'])
     rows = payload.get('bindings')
-    if not isinstance(rows, list) or len(rows) != 3:
-        raise ValueError('请绑定三个已确认的角色和伙伴。')
+    if not isinstance(rows, list) or len(rows) != len(MODES[strategy][1]):
+        raise ValueError('请为每个角色确认一位伙伴。')
     bindings = []
     parallel_experts = strategy == 'host_experts' and scope == 'references'
     for index, (role, row) in enumerate(zip(MODES[strategy][1], rows)):
@@ -146,7 +154,7 @@ def start(service, db, payload):
         bindings.append({'role': role, 'provider': chosen['provider'], 'member': chosen['reference'],
                          'duty': bounded_text(row['duty'], '角色职责', 2000)})
     if len({row['provider'] for row in bindings}) != len(bindings):
-        raise ValueError('请为三个角色选择三个不同的伙伴。')
+        raise ValueError('请为不同角色选择不同的伙伴。')
     units = []
     delivery = bindings[2 if strategy == 'fixed' else 0]
     criteria = '完成已确认的角色职责，并留下可交接的文字结果。'
@@ -165,7 +173,7 @@ def start(service, db, payload):
                                       'integrator': delivery['member'], 'access': 'workspace', 'units': units})['teamwork']['plan']
     plan_ref = {key: plan[key] for key in ('id', 'version')}
     contract = {'id': 'workspace-collaboration:' + record['id'], 'item_id': record['id'], 'project_id': room['project_id'],
-                'origin': {**room['location'], 'side': 'work'}, 'title': record['title'], 'strategy': strategy,
+                'origin': {**room['location'], 'side': side}, 'title': record['title'], 'strategy': strategy,
                 'parallel_experts': parallel_experts,
                 'bindings': bindings, 'scope': scope, 'output': output, 'output_baseline': baseline, 'quotes': quotes, 'plan': plan_ref,
                 'steps': [{key: unit[key] for key in ('key','title','depends','write_paths')} for unit in units],

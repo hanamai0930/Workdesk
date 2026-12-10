@@ -1,6 +1,9 @@
 import {useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode} from 'react';
 import {ArrowLeft, ArrowRight, Bell, ClipboardList, Clock3, Ellipsis, FolderPlus, HardDrive, House, LibraryBig, Menu, MessagesSquare, PanelLeft, Plug, Plus, Search, Settings, SquarePen, Shield, X, CircleHelp, type LucideProps} from 'lucide-react';
-import {workspaceHref, type Project, type View, type WorkspaceChat, type WorkspaceSpaceRead} from './workspace-chat-data';
+import {workspaceHref, roomName, stamp, type Side, type Project, type View, type WorkspaceChat, type WorkspaceSpaceRead} from './workspace-chat-data';
+import {coreClient} from '../core/client';
+import {partnerName} from '../lib/partner-labels';
+import './workspace-search.css';
 import {QuotaPopup} from './shell';
 import {localSpace, WorkspaceSpaceDialog} from './workspace-location-dialogs';
 import {WorkspacePaneBoundary, WorkspacePaneSizing, useWorkspacePaneSizing} from './workspace-pane-resize';
@@ -93,22 +96,18 @@ export function WorkspaceFrame({view,navigation,children,folder,chats=[],project
       <button type="button" onClick={()=>selectAction(onNewChat)}>新建工作区聊天</button>
       {onRegisterWorkspace&&<button type="button" onClick={()=>selectAction(onRegisterWorkspace)}>新建工作区</button>}
     </>,
-    edit:<button type="button" onClick={()=>selectAction(showSearch)}>搜索工作区聊天</button>,
+    edit:<button type="button" onClick={()=>selectAction(showSearch)}>搜索工作区</button>,
     layout:<>{layout}<button type="button" onClick={()=>selectAction(toggleNav)}>展开或收起工作区</button></>,
     help:<a href="#settings/diagnostics">帮助与诊断</a>,
     compact:<>
       <button type="button" onClick={()=>selectAction(onNewChat)}>新建工作区聊天</button>
       {onRegisterWorkspace&&<button type="button" onClick={()=>selectAction(onRegisterWorkspace)}>新建工作区</button>}
-      <button type="button" onClick={()=>selectAction(showSearch)}>搜索工作区聊天</button>
+      <button type="button" onClick={()=>selectAction(showSearch)}>搜索工作区</button>
       <a href="#settings/diagnostics">帮助与诊断</a>
     </>,
     more:<><a href="#files">文件与版本</a><a href="#results">成果记录</a><a href="#planning">计划与预约</a></>,
     account:<><a href="#settings/partners">伙伴连接</a><a href="#settings/usage">余额与用量</a><a href="#settings">设置总览</a></>,
   };
-  const projectNames=new Map(projects.map(project=>[project.id,project.name]));
-  const keyword=query.trim();
-  const searchText=keyword.toLocaleLowerCase();
-  const results=chats.filter(chat=>[chat.title,projectNames.get(chat.project_id)].some(text=>text?.toLocaleLowerCase().includes(searchText)));
   const localFiles=projects.filter(item=>item.local_bytes!=null);
   const localUse=localRecordsBytes==null&&!localFiles.length?null:(localRecordsBytes||0)+localFiles.reduce(
     (total,project)=>total+(project.local_bytes||0),0);
@@ -165,7 +164,7 @@ export function WorkspaceFrame({view,navigation,children,folder,chats=[],project
 
       <aside className={'nav'+(!navOpen&&!drawer?' hid':'')+(drawer?' drawer':'')} id="workspace-width-target-workspace" aria-label="工作区">
         <div className="navhead"><h2>工作区</h2>
-          <IconButton icon={Search} label="搜索工作区聊天" onClick={showSearch}/>
+          <IconButton icon={Search} label="搜索工作区" onClick={showSearch}/>
           {onRegisterWorkspace&&<IconButton icon={FolderPlus} label="新建工作区" onClick={onRegisterWorkspace}/>}
         </div>
         <button type="button" className="newchat" onClick={onNewChat}><SquarePen aria-hidden="true"/>新聊天</button>
@@ -190,19 +189,66 @@ export function WorkspaceFrame({view,navigation,children,folder,chats=[],project
     {spaceOpen&&space&&<WorkspaceSpaceDialog data={space} onClose={()=>setSpaceOpen(false)} onRefresh={onSpaceRefresh}
       onMigrate={onSpaceMigrate?id=>{setSpaceOpen(false);onSpaceMigrate(id);}:undefined}/>}
 
-    <dialog className="workspace-search" ref={search} aria-label="搜索工作区聊天">
-      <header className="dlghead"><h2>搜索工作区聊天</h2><IconButton icon={X} label="关闭搜索" onClick={()=>search.current?.close()}/></header>
+    <dialog className="workspace-search" ref={search} aria-label="搜索工作区" onClose={()=>setQuery('')}>
+      <header className="dlghead"><h2>搜索工作区</h2><IconButton icon={X} label="关闭搜索" onClick={()=>search.current?.close()}/></header>
       <div className="dlgbody">
-        <input autoFocus type="search" aria-label="聊天标题或工作区名称" placeholder="搜索聊天或工作区" maxLength={200} value={query} onChange={event=>setQuery(event.target.value)}/>
-        {keyword&&<a className="chip" href={'#records/search?'+new URLSearchParams({q:keyword})}
-          onClick={()=>search.current?.close()}>在工作与记录中搜正文</a>}
-        <div className="workspace-search-results">
-          {results.map(chat=><a className="entry" key={chat.id} href={workspaceHref(chat.id)} onClick={()=>search.current?.close()}>
-            <MessagesSquare aria-hidden="true"/><span>{chat.title}<small>{projectNames.get(chat.project_id)}</small></span>
-          </a>)}
-          {!results.length&&<p>没有匹配的工作区聊天。</p>}
-        </div>
+        <input autoFocus type="search" aria-label="搜索聊天、正文、任务和交付文件名" placeholder="聊天、正文、任务或交付文件名" maxLength={200}
+          value={query} onChange={event=>setQuery(event.target.value)}/>
+        <SearchResults key={query.trim()} keyword={query.trim()} chats={chats} projects={projects} close={()=>search.current?.close()}/>
       </div>
     </dialog>
   </div></WorkspacePaneSizing.Provider>;
+}
+
+type SearchHit={href:string;chat_id:string;channel:string;side:Side;at:number;author?:string;version?:number;
+  kind:'file'|'message'|'instruction'|'answer'|'task';before:string;match:string;after:string};
+type RecordHit={href:string;title:string;project_name?:string;updated:number};
+type SearchData={hits:SearchHit[];more:boolean};
+function SearchResults({keyword,chats,projects,close}:{keyword:string;chats:readonly WorkspaceChat[];projects:readonly Project[];close:()=>void}) {
+  const [data,setData]=useState<SearchData>();
+  const [records,setRecords]=useState<RecordHit[]>();
+  const [problem,setProblem]=useState(false);
+  const [recordsProblem,setRecordsProblem]=useState(false);
+  const [expanded,setExpanded]=useState(false);
+  useEffect(()=>{
+    if(!keyword)return;
+    const abort=new AbortController();
+    const {signal}=abort;
+    const timer=setTimeout(()=>{
+      void coreClient.request<SearchData>('v1/workspace-search?'+new URLSearchParams({q:keyword}),{signal})
+        .then(result=>{if(!signal.aborted)setData(result);})
+        .catch(()=>{if(!signal.aborted)setProblem(true);});
+      void coreClient.request<{records:RecordHit[]}>('v1/record-catalog?'+new URLSearchParams({scope:'directory',q:keyword,limit:'8'}),{signal})
+        .then(result=>{if(!signal.aborted)setRecords(result.records);})
+        .catch(()=>{if(!signal.aborted)setRecordsProblem(true);});
+    },280);
+    return ()=>{clearTimeout(timer);abort.abort();};
+  },[keyword]);
+  const projectNames=new Map(projects.map(project=>[project.id,project.name]));
+  const chatNames=new Map(chats.map(chat=>[chat.id,chat.title]));
+  const matches=chats.filter(chat=>[chat.title,projectNames.get(chat.project_id)].some(text=>text?.toLocaleLowerCase().includes(keyword.toLocaleLowerCase())));
+  const hits=data?.hits||[];
+  const other=records?.filter(row=>!hits.some(hit=>hit.href===row.href||hit.href.startsWith(row.href+'/')))||[];
+  const loaded=!!data&&!!records;
+  const label={file:'交付文件',message:'消息',instruction:'委托',answer:'任务答复',task:'任务'};
+  return <div className="workspace-search-results">
+    {(keyword&&!expanded?matches.slice(0,3):matches).map(chat=><a className="entry" key={chat.id} href={workspaceHref(chat.id)} onClick={close}>
+      <MessagesSquare aria-hidden="true"/><span>{chat.title}<small>{projectNames.get(chat.project_id)}</small></span>
+    </a>)}
+    {keyword&&!expanded&&matches.length>3&&<button type="button" className="chip" onClick={()=>setExpanded(true)}>展开全部 {matches.length} 条聊天</button>}
+    {hits.map(hit=><a key={hit.href} href={hit.href} onClick={close} className="hit">
+      <span><small>{chatNames.get(hit.chat_id)} · {roomName(hit.channel)} · {hit.side==='work'?'Work':'Chat'} {label[hit.kind]}
+        {hit.version?' · 第 '+hit.version+' 版':''}{hit.author&&hit.channel!==hit.author?' · '+partnerName(hit.author):''} · {stamp.format(hit.at*1000)}</small>
+        {hit.before}<mark>{hit.match}</mark>{hit.after}</span>
+    </a>)}
+    {data?.more&&<p>仅显示最近的 40 条命中，请补充关键词缩小范围。</p>}
+    {other.map(row=><a key={row.href} href={row.href} onClick={close} className="hit">
+      <span><small>{row.project_name||'工作与记录'} · {stamp.format(row.updated*1000)}</small>{row.title}</span>
+    </a>)}
+    {problem&&<p role="status">工作区原文和交付文件名读取失败，请重新搜索。</p>}
+    {recordsProblem&&<p role="status">工作与记录读取失败，请重新搜索。</p>}
+    {keyword&&(!data&&!problem||!records&&!recordsProblem)&&<p role="status">正在查找记录…</p>}
+    {!matches.length&&!hits.length&&!other.length&&(!keyword||loaded)&&<p role="status">{keyword?'没有匹配的记录，请换个关键词。':'暂时没有工作区聊天。'}</p>}
+    {keyword&&<a className="chip" href={'#records/search?'+new URLSearchParams({q:keyword})} onClick={close}>在工作与记录中搜正文</a>}
+  </div>;
 }

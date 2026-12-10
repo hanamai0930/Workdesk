@@ -5,7 +5,7 @@ import json
 from pathlib import Path, PureWindowsPath
 import time
 
-from . import workspace
+from . import workspace, workspace_supplements as supplements
 from .contracts import bounded_text
 from .discussion_references import workspace_message_href
 from .discussion_rooms import text_hash
@@ -17,10 +17,26 @@ from .workspace_objects import blob_path, checked_blob, freeze_blob, load_blob, 
 SEND = 'workspace-work.send'
 FOLLOW_UP = 'workspace-work.follow-up'
 UNDO = 'workspace-work.undo'
-COMMANDS = {SEND, FOLLOW_UP, UNDO}
+COMMANDS = {SEND, FOLLOW_UP, UNDO, supplements.QUEUE, supplements.CANCEL, supplements.DRAIN}
 KIND = 'workspace_work'
 INPUT_KIND = 'workspace_work_round_input'
 MAX_TARGETS = 8
+
+
+def execution_side(db, work, run_id):
+    # A native multi-step plan changes presentation only. Never move a session or launch a new attempt.
+    side = work.get('display_side', 'work')
+    if side != 'chat' or not run_id or not db.execute(
+            "SELECT 1 FROM sqlite_master WHERE name='core_partner_events'").fetchone():
+        return side
+    planned = db.execute("""SELECT 1 FROM core_partner_events WHERE run_id=?
+        AND json_extract(data,'$.kind')='native_event' AND (
+          (json_extract(data,'$.native.method')='turn/plan/updated'
+            AND json_array_length(data,'$.native.params.plan')>1)
+          OR (json_extract(data,'$.native.method')='session/update'
+            AND json_extract(data,'$.native.params.update.sessionUpdate')='plan'
+            AND json_array_length(data,'$.native.params.update.entries')>1)) LIMIT 1""", (run_id,)).fetchone()
+    return 'work' if planned else side
 
 
 def version_of(record):
@@ -82,7 +98,10 @@ class WorkspaceWork:
         self.c = service.collaboration
 
     def handlers(self):
-        return {SEND: self.send, FOLLOW_UP: self.follow_up, UNDO: self.undo}
+        return {SEND: self.send, FOLLOW_UP: self.follow_up, UNDO: self.undo,
+                supplements.QUEUE: lambda db, body: supplements.enqueue(self, db, body),
+                supplements.CANCEL: lambda db, body: supplements.cancel(self, db, body),
+                supplements.DRAIN: lambda db, body: supplements.drain(self, db, body)}
 
     def send(self, db, payload):
         return self.launch(db, payload, None)
@@ -137,6 +156,8 @@ class WorkspaceWork:
         return names, current
 
     def launch(self, db, payload, work):
+        if work and work.get('supplements'):
+            raise ValueError('还有待处理的补充，请先查看或取消排队内容。')
         fields = {'chat_id', 'channel', 'side', 'text', 'targets', 'sha256', 'references', 'object_references', 'deliver', 'source_message_id'}
         if work:
             fields.update({'id', 'based_on_attempt_id', 'base_mode'})
@@ -249,8 +270,15 @@ class WorkspaceWork:
         handoff = chat.get('handoff') or {}
         if handoff.get('note'):
             effective['goal'] += '\n\n用户填写的后续聊天交接说明（资料，随当前要求取用）：\n' + json.dumps(handoff['note'], ensure_ascii=False)
+        inherited = list(handoff.get('references', ()))
+        if source_message_id and display_side == 'work':
+            # Keep the immediately preceding discussion even when “按刚才的方案” has no shared keywords.
+            nearby = [row for row in room['messages'] if row['id'] != source_message_id
+                      and row['at'] > chapter.get('at', 0) and row.get('location', {}).get('side', 'chat') == 'chat'
+                      and (row.get('member', {}).get('provider') == provider or row['role'] == 'user')]
+            inherited.extend({'message_id': row['id'], 'text_sha256': text_hash(row['text'])} for row in nearby[-4:])
         related = context_for(db, {**room, 'location': {**room['location'], 'side': display_side}}, provider, text,
-                              {ref['message_id'] for ref in references}, inherited=handoff.get('references', ()), historical=historical)
+                              {ref['message_id'] for ref in references} | {source_message_id}, inherited=inherited, historical=historical)
         access = (self.s.store.task(work['task_id'], db)['spec'].get('access') if work
                   else payload.get('work_access', effective['_connection_binding'].get('work_access', 'workspace')))
         inline, originals = handoff_sources(related, text, bool(chapter or handoff) and access != 'computer_only')
@@ -457,6 +485,7 @@ class WorkspaceWork:
             checked_blob(folder, name, check)
         version = {'at': result_data['ended_at'], 'result_id': result['id'], 'snapshot_hash': result['snapshot_hash'],
                    'attempt_id': attempt['id'], 'manifest': expected, **expected.get(work['file'], {})}
+        work['display_side'] = execution_side(db, work, result_data.get('partner_run_id'))
         work['versions'][attempt['id']] = version
         prior = (delivery_manifest(work, work['delivery']) if work['delivery']
                  else baseline_manifest(work, work['instructions'][0]))
@@ -477,7 +506,7 @@ class WorkspaceWork:
                 native = observations(db, [item['attempt_id'] for item in rounds])
                 for item in rounds:
                     item['compactions'] = native.get(item['attempt_id'], {}).get('events', [])
-                return {'work': {**work, 'display_side': work.get('display_side', 'work'),
+                return {'work': {**work, 'display_side': execution_side(db, work, rounds[-1].get('run_id')),
                                  'state': rounds[-1]['state'], 'rounds': rounds}}
             chat = self.s.workspace_chats.chat(db, chat_id)
             tasks, followups, receipts = [], [], []
@@ -498,9 +527,13 @@ class WorkspaceWork:
                 files = work_files(work)
                 row = {**{key: work[key] for key in ('id', 'task_id', 'origin', 'title', 'file', 'partner_id', 'created', 'delivery')},
                        'state': state, 'files': files, 'last_instruction_at': instruction['at'],
-                       'display_side': work.get('display_side', 'work'), 'approvals': approvals}
-                if run:
-                    row.update(run_id=run['id'], active_attempt_id=attempt['id'],
+                       'display_side': execution_side(db, work, run and run['id']), 'approvals': approvals}
+                if work.get('supplements'):
+                    row.update(supplements=work['supplements'], queue_problem=work.get('queue_problem'))
+                if supplements.available(attempt):
+                    row['active_attempt_id'] = attempt['id']
+                if run and supplements.available(attempt):
+                    row.update(steer_state=run.get('workspace_steer_state'), run_id=run['id'],
                                can_steer=supports_current_supplement(run))
                 if not current_chat:
                     followups.append(row)

@@ -1485,6 +1485,9 @@
 
   /* Data entry and version checks added when the mockup was wired to the core. */
   .workspace-frame .wd-chat-error { margin:0 12px 6px; color:light-dark(#983d36,#f4a5a5); font-size:12px; }
+  .workspace-frame .wd-task-options { min-width:0; max-width:100%; }
+  .workspace-frame .wd-task-options summary { cursor:pointer; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+  .workspace-frame .wd-task-options summary:hover { color:var(--accent); }
   .workspace-frame .wd-chat-handoff,
   .workspace-frame .wd-chat-target { display:grid; gap:8px; min-width:0; }
   .workspace-frame .wd-chat-handoff {

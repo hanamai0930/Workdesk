@@ -83,6 +83,8 @@ class CollaborationScheduler:
         self.s.cooperation_conversation.tick()
         self.s.discussion_rooms.tick()
         self.s.workspace_chats.replies.tick()
+        from .workspace_supplements import tick as tick_supplements
+        tick_supplements(self.s.workspace_work)
         self.s.fixed_preparation.tick()
         self.s.leader_preparation.tick()
         self.s.host_preparation.tick()
