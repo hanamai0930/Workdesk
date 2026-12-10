@@ -527,6 +527,13 @@ def build_launch(config: dict) -> LaunchSpec:
             protocol = "zcode"
     if partner == "deepseek" and mode == "run":
         native = permission["native"]
+        if permission["value"] == "workspace":
+            env["WORKDESK_SDK_FILES_RUN"] = uuid.uuid4().hex
+            guard = home / ".dsh/.workdesk/workspace-files.patch.yml"
+            _write(guard, json.dumps([{"insert": [{"id": "workdesk-workspace-files",
+                "name": _module_uri("deepseek_workspace_files.mjs")}]}]))
+            argv += ["--patch", str(guard)]
+            limitations.append("DEEPSEEK_WORKSPACE_FILE_TOOLS_GUARDED; SHELL_AND_MCP_HAVE_SEPARATE_NATIVE_PERMISSIONS")
         overlay = home / ".dsh/.workdesk/permissions.patch.yml"
         _write(overlay, json.dumps([{"id": "sandbox-policy", "config": {"mode": native["sandbox"]}},
                                    {"id": "approval", "config": {"policy": native["approval"]}},

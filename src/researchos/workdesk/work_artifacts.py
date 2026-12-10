@@ -293,7 +293,7 @@ class WorkArtifacts:
         if move and (any(move['manifest'].get(name) != version for name, version in manifest.items())
                      or not set(missing) <= set(move.get('missing_files', []))):
             raise ValueError('待登记产物与迁移时核对的版本不符。')
-        if run['input'].get('workspace_collaboration') and manifest == run['input']['write_before_baseline']['manifest']:
+        if not missing and run['input'].get('workspace_collaboration') and manifest == run['input']['write_before_baseline']['manifest']:
             raise ValueError('声明的交付文件尚未生成新版本。')
         snapshot = {'run_id': run['id'], 'result_version': evidence['version'],
                     'identity': {k: evidence[k] for k in ('task_id', 'attempt_id', 'owner', 'session_id', 'turn_id', 'connection_fingerprint')},

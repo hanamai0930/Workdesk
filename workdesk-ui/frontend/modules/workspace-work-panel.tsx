@@ -416,6 +416,10 @@ export function WorkInspector({id,view,onClose,onFollowup,onRefresh,refreshKey,o
           <h4>{index===0?'原委托':'后续指令'} · {roomName(instruction.origin.channel)} {instruction.origin.side==='chat'?'Chat':'Work'}</h4>
           <small><time>{stamp.format(instruction.at*1000)}</time></small>
           {instruction.configuration&&<p className="sub" aria-label="派工时的配置">{[instruction.configuration.source_label,modelName(instruction.configuration.model),effortLabel(instruction.configuration.effort),instruction.configuration.work_access_label||permissionSummary[instruction.configuration.work_access||'']].filter(Boolean).join(' · ')}</p>}
+          {instruction.source_collaboration&&<p><a className="chip" href={instruction.source_collaboration.href}>
+            原协作 · {instruction.source_collaboration.title}</a> 已带入 {instruction.source_collaboration.attempt_ids.length} 轮记录
+            {instruction.source_collaboration.candidate&&<> · 候选路径 {instruction.source_collaboration.candidate}</>}
+            {instruction.source_collaboration.output&&<> · 原交付路径 {instruction.source_collaboration.output}</>}</p>}
           <p className="wd-chat-message-text">{instruction.text}</p>
           {instruction.source_message_id&&<a className="chip" href={workspaceHref(instruction.origin.chat_id,instruction.origin.channel,'chat',
             {kind:'message',id:instruction.source_message_id})}>回到原指令</a>}

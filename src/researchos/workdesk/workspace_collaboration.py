@@ -75,17 +75,18 @@ def stage_definitions(strategy):
 
 def output_reserved(db, project_id, name, *, exclude=None):
     rows = db.execute("""SELECT json_extract(c.data,'$.output') AS output,
+        json_extract(c.data,'$.candidate') AS candidate,
         json_extract(f.data,'$.state') AS flow_state, json_extract(c.data,'$.item_id') AS item_id
         FROM collaboration c LEFT JOIN collaboration f ON f.kind='work_flow' AND f.id='work-flow:'||json_extract(c.data,'$.item_id')
         WHERE c.kind=? AND json_extract(c.data,'$.project_id')=? AND json_extract(c.data,'$.output') IS NOT NULL""",
         (KIND, project_id))
     for row in rows:
-        if row['item_id'] == exclude or row['output'].casefold() != name.casefold():
+        if row['item_id'] == exclude or name.casefold() not in (row['output'].casefold(), (row['candidate'] or '').casefold()):
             continue
         if row['flow_state'] in ('RUNNING', 'SCHEDULED'):
             return True
         runs = db.execute("""SELECT t.state FROM collaboration c JOIN tasks t ON t.id=json_extract(c.data,'$.task_id')
-            WHERE c.kind='work_unit_run' AND json_extract(c.data,'$.item_id')=? AND json_extract(c.data,'$.unit_key')='deliver'""",
+            WHERE c.kind='work_unit_run' AND json_extract(c.data,'$.item_id')=? AND json_extract(c.data,'$.unit_key') IN ('draft','deliver')""",
             (row['item_id'],))
         if any(run['state'] in ACTIVE | UNKNOWN for run in runs):
             return True
@@ -93,7 +94,7 @@ def output_reserved(db, project_id, name, *, exclude=None):
 
 
 def start(service, db, payload):
-    allowed = {'chat_id', 'channel', 'side', 'strategy', 'text', 'bindings', 'scope', 'output', 'quotes', 'confirmed', 'extension_revision'}
+    allowed = {'chat_id', 'channel', 'side', 'strategy', 'text', 'bindings', 'scope', 'output', 'quotes', 'confirmed', 'extension_revision', 'review_file', 'repair_missing', 'new_file'}
     if set(payload) - allowed or payload.get('confirmed') is not True:
         raise ValueError('请确认伙伴、职责、交付及资料范围后再开始。')
     control = setting(service, db)
@@ -129,6 +130,25 @@ def start(service, db, payload):
         baseline = None
     if output:
         service.workspace_chats.locations.space.guard(db, room['project_id'], project['root'])
+    if type(payload.get('new_file', False)) is not bool:
+        raise ValueError('新建文件选项无效。')
+    if payload.get('new_file') and (not output or baseline['manifest']):
+        raise ValueError('同名文件已存在或路径无效，请更换成果文件名。')
+    repair = payload.get('repair_missing', False)
+    review_file = payload.get('review_file', False)
+    if (type(repair) is not bool or type(review_file) is not bool or
+            ((repair or review_file) and (not output or strategy != 'pair'))):
+        raise ValueError('文件复核和补交仅用于已确认成果路径的双人协作。')
+    candidate = candidate_baseline = None
+    if review_file:
+        from .store import uid
+        target = Path(output)
+        candidate, = write_paths([target.with_name(target.stem + '.review-' + uid()[:10] + target.suffix).as_posix()],
+                                 Path(project['root']))
+        service.workspace_work.check_target_available(db, room['project_id'], candidate)
+        candidate_baseline = service.work_file_rework_applications.observe(baseline['root'], [candidate])
+        if candidate_baseline['manifest']:
+            raise ValueError('待审路径已存在，请重新准备分工。')
     rows = payload.get('bindings')
     if not isinstance(rows, list) or len(rows) != len(MODES[strategy][1]):
         raise ValueError('请为每个角色确认一位伙伴。')
@@ -162,8 +182,17 @@ def start(service, db, payload):
         bind = bindings[index]
         final = key == 'deliver'
         files = [output] if final and output else []
+        if candidate:
+            if key == 'draft':
+                role, files = 'execute', [candidate]
+                instructions = f'先实际生成完整待审文件 {candidate}，检查能否使用。代码应编译并运行代表算例，报告实测结果及未验证项。'
+            elif key == 'review':
+                instructions = f'逐项审查所附待审文件 {candidate} 的实际内容、逻辑、边界和验证依据，指出可复现的问题。不得修改文件。'
+            elif final:
+                instructions = f'以已复核的 {candidate} 为基础，落实复核意见并将完整成品写到 {output}。核验成品，说明相对待审版的改动、实测结果和限制。'
         units.append({'key': key, 'title': bind['role'] + (' · 交付' if final and bind['role'] != '交付' else ''),
                       'goal': bind['duty'] + '\n' + instructions, 'acceptance': criteria,
+                      **({'checks': [{'kind': 'nonempty', 'file': files[0]}]} if files and (candidate or repair) else {}),
                       'role': role, 'member': bind['member'], 'depends': depends, 'write_paths': files, 'outputs': files})
     record = service.work_items.create(db, {'project_id': room['project_id'], 'title': goal.splitlines()[0][:100], 'goal': goal,
                                            'acceptance': '每个角色完成已确认分工。最后交付' + (output if output else '文字成果。')})['work_item']
@@ -175,13 +204,15 @@ def start(service, db, payload):
     contract = {'id': 'workspace-collaboration:' + record['id'], 'item_id': record['id'], 'project_id': room['project_id'],
                 'origin': {**room['location'], 'side': side}, 'title': record['title'], 'strategy': strategy,
                 'parallel_experts': parallel_experts,
+                'candidate': candidate, 'candidate_baseline': candidate_baseline, 'repair_missing': repair,
                 'bindings': bindings, 'scope': scope, 'output': output, 'output_baseline': baseline, 'quotes': quotes, 'plan': plan_ref,
                 'steps': [{key: unit[key] for key in ('key','title','depends','write_paths')} for unit in units],
                 'created': time.time(), 'extension_revision': control['revision']}
     service.collaboration.put(db, KIND, contract)
     driver = service.work_drivers.change(db, {**ref, 'current_driver': None, 'plan': plan_ref, 'action': 'acquire'})['driver']
     ready = {**ref, 'current_driver': driver['reference'], 'plan': plan_ref}
-    auth = service.work_units.authorize(db, {**ready, 'authorization': None, 'max_attempts_total': len(units),
+    auth = service.work_units.authorize(db, {**ready, 'authorization': None, 'max_attempts_total': len(units) + int(repair),
+                                             'auto_rework_checks': repair,
                                              'dispatch_before': time.time() + 86400})['authorization']
     flow = service.work_flows.change(db, {**ready, 'authorization': service.work_units.auth_ref(auth),
         'frontier': service.work_units.frontier(db, record['id']), 'flow': None, 'action': 'start'})['flow']
@@ -205,6 +236,8 @@ def role_contract(db, item, plan, unit):
     if unit['key'] in expert_units(record, plan):
         result.update(parallel_expert=True, access_boundary='PRIVATE_WORKING_DIRECTORY_NO_APPROVAL_EXPANSION')
     result['sha256'] = digest(result)
+    if unit['key'] == 'draft' and record.get('candidate'):
+        return result, record['candidate_baseline']
     return result, record['output_baseline'] if unit['write_paths'] else None
 
 
@@ -410,6 +443,30 @@ def collaboration_approvals(service, db, item, flow):
     return result
 
 
+def pause_detail(db, item, flow):
+    reason = flow.get('reason')
+    if item.get('repair_missing') and reason and '已使用一次自动检查返工' in reason:
+        return '补交后文件仍缺失或为空。请查看本轮回复，或换伙伴接续。'
+    if not reason or '远端结果未知' not in reason or not db.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='core_partner_events'").fetchone():
+        return reason
+    # A native cancellation explains the interruption. The remote-result
+    # blocker still applies, so never turn this display hint into a retry.
+    cancelled = db.execute("""SELECT 1 FROM collaboration u
+        JOIN tasks t ON t.id=json_extract(u.data,'$.task_id')
+        JOIN core_partner_objects r ON r.kind='run' AND json_extract(r.data,'$.parent_task_id')=t.id
+          AND json_extract(r.data,'$.parent_spec_hash')=t.spec_hash
+          AND json_extract(r.data,'$.parent_attempt_id')=json_extract(u.data,'$.attempt_id')
+        JOIN core_partner_events e ON e.run_id=r.id
+        WHERE u.kind='work_unit_run' AND json_extract(u.data,'$.item_id')=?
+          AND json_extract(u.data,'$.flow.generation')=?
+          AND json_extract(e.data,'$.type')='stopped'
+          AND json_extract(e.data,'$.native.stopReason')='cancelled'
+          AND json_extract(e.data,'$.native._meta.cancellationCategory')='PermissionRejected'
+        LIMIT 1""", (item['item_id'], flow.get('generation'))).fetchone()
+    return '操作未获批准，工作端取消了本轮。' + reason + '，请先核对执行记录。' if cancelled else reason
+
+
 def catalog_records(service, db, chat_id, channel=None):
     rows = db.execute("""SELECT c.data, w.goal, w.state, json_extract(v.snapshot, '$.goal') AS original_goal
         FROM collaboration c JOIN work_items w ON w.id=json_extract(c.data,'$.item_id')
@@ -426,10 +483,19 @@ def catalog_records(service, db, chat_id, channel=None):
         flow = service.work_flows.current(db, identity) or {}
         state = row['state'] if row['state'] in ('ACCEPTED', 'CANCELLED') else flow.get('state') or row['state']
         approvals = collaboration_approvals(service, db, item, flow) if state == 'RUNNING' else []
+        reason = pause_detail(db, item, flow) if state == 'PAUSED' else flow.get('reason')
+        handoff = None
+        if state == 'PAUSED' and row['state'] == 'OPEN':
+            current = service.work_items.item(db, identity)
+            if (flow['plan'] == item['plan'] and flow['item_revision'] == current['revision']
+                    and service.work_runtime.view(db, current)['state'] == 'IDLE'):
+                handoff = flow['revision']
         result.append({'id': identity, 'title': item['title'], 'strategy': item['strategy'],
                        'origin': item['origin'], 'created': item['created'], 'state': 'WAITING_APPROVAL' if approvals else state,
-                       'approvals': approvals, 'reason': None if approvals else flow.get('reason'),
+                       'approvals': approvals, 'reason': None if approvals else reason,
                        'requirement': row['original_goal'] or row['goal'],
+                       'output': item.get('output'), 'candidate': item.get('candidate'),
+                       'handoff_revision': handoff,
                        'participants': [binding['provider'] for binding in item['bindings']],
                        'href': record_href(identity)})
     return result

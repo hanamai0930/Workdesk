@@ -19,10 +19,12 @@ from researchos.workdesk.partners.launch import build_launch
 
 
 FAKE = r'''
-import sys,json
+import sys,json,os
 partner=sys.argv[1]
 def send(v):print(json.dumps(v),flush=True)
 if partner=='deepseek':
+ assert any(v.endswith('workspace-files.patch.yml') for v in sys.argv)
+ send({'jsonrpc':'2.0','method':'workdesk.workspaceFilesReady','params':{'version':1,'cwd':os.getcwd(),'run':os.environ['WORKDESK_SDK_FILES_RUN']}})
  send({'jsonrpc':'2.0','method':'workdesk.accountSelection','params':{'authenticated':True,'state':'ACCOUNT_CATALOG_AVAILABLE',
        'selection':{'provider':'deepseek-account','model':'deepseek-flash'},'source':'OFFICIAL_WEB_PROFILE_SAVED_ACCOUNT_DEFAULT',
        'models':[{'id':'deepseek-flash','name':'DeepSeek Flash','provider':'deepseek-account'}]}})
@@ -155,7 +157,7 @@ class Transports(unittest.TestCase):
             self.assertEqual(config['threadId'],'same-session')
             self.assertEqual(config['config'],{'mcp_servers.fixture_server':{'url':'https://example.com/mcp'}})
 
-            dsh=worker('deepseek');dsh.rpc.request.side_effect=[{}, {}, {'messageId':'current-message'}, {}]
+            dsh=worker('deepseek');dsh.deepseek_files_ready.set();dsh.rpc.request.side_effect=[{}, {}, {'messageId':'current-message'}, {}]
             with self.assertRaises(ReceiptUnknown):
                 dsh._deepseek()
             self.assertEqual([c.args[0] for c in dsh.rpc.request.call_args_list],['initialize','session/resume','session/query','session/wait'])

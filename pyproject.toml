@@ -23,4 +23,4 @@ where = ["src"]
 include = ["researchos", "researchos.workdesk*"]
 
 [tool.setuptools.package-data]
-"researchos.workdesk" = ["workers/*.mjs", "workers/*.py", "_compat/*.py"]
+"researchos.workdesk" = ["workers/*.mjs", "workers/*.py", "partners/*.mjs", "partners/*.json", "_compat/*.py"]

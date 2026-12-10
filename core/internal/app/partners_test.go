@@ -301,6 +301,43 @@ func TestPartnerRecoveryRetainsUnknownIdentityAndDoesNotReplay(t *testing.T) {
 	}
 }
 
+func TestPartnerApprovalHistoryAndWaitingState(t *testing.T) {
+	a := partnerFixture(t)
+	rid := ID()
+	putPartnerFixture(t, a, "run", map[string]any{"id": rid, "mode": "run", "state": "RUNNING"})
+	input := &loginInputBuffer{}
+	a.partnerProcesses[rid] = &partnerProcess{input: input}
+	defer delete(a.partnerProcesses, rid)
+	for _, ref := range []string{"first", "second"} {
+		if err := a.partnerEvent(rid, map[string]any{"type": "approval", "request_id": ref}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i, decision := range []string{"deny", "allow"} {
+		id, ref := ID(), []string{"second", "first"}[i]
+		payload := map[string]any{"run_id": rid, "request_id": ref, "decision": decision}
+		partnerCommandReceipt(t, a, id, "partner.approve", payload)
+		n := input.Len()
+		if r := partnerCommandReceipt(t, a, id, "partner.approve", payload); r["replayed"] != true || input.Len() != n || n == 0 {
+			t.Fatal("replayed approval sent another native frame")
+		}
+		run := readPartnerObject(t, a, "run", rid)
+		if i == 0 && (run["state"] != "WAITING_APPROVAL" || run["request_id"] != "first") ||
+			i == 1 && (run["state"] != "RUNNING" || run["request_id"] != nil) {
+			t.Fatalf("stale request after decision: %v", run)
+		}
+		page, err := a.partnerRunEvents(rid, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		events := page.(map[string]any)["events"].([]any)
+		last := events[len(events)-1].(map[string]any)["event"].(map[string]any)
+		if len(events) != i+3 || last["kind"] != "workspace_approval_recorded" || last["decision"] != decision || last["request_id"] != ref || last["command_id"] != id {
+			t.Fatalf("wrong decision history: %v", events)
+		}
+	}
+}
+
 func TestPartnerApprovalRejectsStoppedOrTerminalRun(t *testing.T) {
 	a := partnerFixture(t)
 	for _, test := range []struct {

@@ -61,12 +61,59 @@ function stage(event:TaskEvent,index:Map<string,number>,actor:string):Entry|unde
   }
 }
 
+function nativeEntries(events:NativeEvent[],round:number,actor:string) {
+  // Request IDs are local to a single run and may be reused after a reply.
+  const open=new Map<string,Entry>(),byTool=new Map<string,Entry>();
+  const inputs=new Map<string,unknown>();
+  return events.flatMap(row=>{
+    const p=object(row.event),request=string(p.request_id);
+    if(p.kind==='workspace_approval_recorded'&&request&&(p.decision==='allow'||p.decision==='deny')){
+      const decision=p.decision==='allow'?'本次允许':'本次拒绝';
+      const prior=open.get(request);
+      const reply='你的决定 · '+decision+' · '+dateTime.format(row.at*1000);
+      if(prior){
+        prior.title=prior.title.replace('未记录决定',decision);
+        prior.body=reply+'\n'+prior.body;
+        open.delete(request);
+        return [];
+      }
+      return [{id:'reply/'+row.seq,at:row.at,round,actor:'你',type:'审批' as const,title:decision,body:reply+'\n请求编号 '+request}];
+    }
+    const entries=observedNative(row,round,actor);
+    const approval=entries.find(entry=>entry.type==='审批');
+    const native=object(p.native),params=object(native.params),item=object(params.item),update=object(params.update);
+    if(approval&&request){
+      open.set(request,approval);
+      const toolId=string(native.itemId||object(native.toolCall).toolCallId);
+      if(toolId&&!p.sensitive){
+        byTool.set(toolId,approval);
+        if(inputs.has(toolId))approval.body+='\n工具输入\n'+body(inputs.get(toolId));
+      }
+    }
+    const id=string(item.id||update.toolCallId);
+    if(id&&entries.some(e=>e.type==='工具调用')){
+      const input=item.changes??update.rawInput;
+      if(input!=null)inputs.set(id,input);
+      const related=byTool.get(id),status=string(item.status||update.status);
+      if(related&&['failed','completed','cancelled','declined'].includes(status)){
+        const outcome=states[status]||'已拒绝';
+        related.title+=' · 工具'+outcome;
+        related.body+='\n工具'+outcome+' · '+dateTime.format(row.at*1000);
+        if(item.changes&&native.method==='item/completed')related.body+='\n文件变更\n'+body(item.changes);
+        byTool.delete(id);
+        inputs.delete(id);
+      }
+    }
+    return entries;
+  });
+}
+
 function observedNative(row:NativeEvent,round:number,actor:string):Entry[] {
   const payload=object(row.event);
   const native=object(payload.native), params=object(native.params), item=object(params.item);
   const result:Entry[]=[];
   const add=(type:Category,title:string,detail?:unknown)=>result.push({
-    id:'native/'+row.seq+'/'+result.length,at:row.at,round,actor,type,title,body:body(detail),
+    id:'native/'+round+'/'+row.seq+'/'+result.length,at:row.at,round,actor,type,title,body:body(detail),
   });
   const tool=(name:unknown,status:unknown,input?:unknown,output?:unknown)=>{
     const label=string(name)||'工作端工具';
@@ -77,7 +124,20 @@ function observedNative(row:NativeEvent,round:number,actor:string):Entry[] {
   };
   if(payload.kind==='native_process_started')add('工作端事件','工作端已启动');
   if(payload.kind==='native_turn_bound')add('工作端事件','工作端已接收任务');
-  if(payload.type==='approval')add('审批','工作端请求审批',payload.message||payload.request_id);
+  if(payload.type==='approval'){
+    const call=object(native.toolCall);
+    const message=string(payload.message);
+    const label=message==='session/request_permission'?'':message;
+    const name=payload.sensitive?'敏感操作':string(call.title)||(native.command?'执行命令':native.grantRoot?'修改文件':label||'工作端请求');
+    const details:Record<string,unknown>=payload.sensitive?{}:{
+      '请求':label&&label!==name?label:undefined,'命令':native.command,'目录':native.cwd,'原因':native.reason,
+      '文件':native.path??native.grantRoot,'参数':call.rawInput??native.arguments??native.input,
+      '内容':call.content??native.changes,'工具编号':call.toolCallId??native.itemId,
+    };
+    const lines=Object.entries({...details,'请求编号':payload.request_id}).filter(([,value])=>value!=null)
+      .map(([key,value])=>key+' · '+body(value));
+    add('审批','未记录决定 · '+name.slice(0,80),lines.join('\n'));
+  }
   if(payload.type==='error')add('失败与重试','工作端错误',payload.message||payload.error);
   if(payload.type==='stopped')add('工作端事件','工作端已停止',payload.message);
   const method=string(native.method);
@@ -159,7 +219,7 @@ export function WorkspaceFullRecord({work,view,onVersion}:{
     setLoading(true);
     const sources=[
       loadTaskEvents(taskId,ctl.signal).then(events=>events.flatMap(event=>stage(event,index,actor)||[])),
-      ...runs.flatMap((run,i)=>run?[loadNativeEvents(run,ctl.signal).then(events=>events.flatMap(event=>observedNative(event,i+1,actor)))]:[]),
+      ...runs.flatMap((run,i)=>run?[loadNativeEvents(run,ctl.signal).then(events=>nativeEntries(events,i+1,actor))]:[]),
     ];
     void Promise.allSettled(sources).then(results=>{
       if(ctl.signal.aborted)return;
@@ -202,6 +262,21 @@ export function WorkspaceFullRecord({work,view,onVersion}:{
     onRefresh={()=>setRefresh(n=>n+1)} onVersion={onVersion}/>;
 }
 
+type Scope='关键过程'|'本轮回复'|'审批'|'失败与重试'|'文件与交付'|'全部记录';
+function inScope(entry:Entry,scope:Scope){
+  switch(scope){
+    case '全部记录':return true;
+    case '本轮回复':return entry.title.endsWith('本轮回复');
+    case '文件与交付':return entry.type==='文件版本'||entry.type==='交付与验收';
+    case '审批':return entry.type===scope;
+    case '失败与重试':return entry.type===scope||entry.type==='工具调用'&&entry.title.endsWith(' · 失败');
+    case '关键过程':
+      if(entry.type==='工具调用')return entry.title.endsWith(' · 失败');
+      if(entry.type==='工作端事件')return entry.title.endsWith('本轮回复')||entry.title==='工作端已停止';
+      return entry.type!=='分工'||entry.actor!=='Workdesk';
+  }
+}
+
 function RecordTimeline({entries,rounds,loading,unavailable,onRefresh,onVersion}:{
   entries:Entry[];rounds:number;loading:boolean;unavailable:number;onRefresh:()=>void;
   onVersion?:(attempt:string,tab:VersionTab)=>void;
@@ -209,13 +284,22 @@ function RecordTimeline({entries,rounds,loading,unavailable,onRefresh,onVersion}
   const [query,setQuery]=useState(''),[kind,setKind]=useState(''),[filterRound,setFilterRound]=useState(''),[filterActor,setFilterActor]=useState('');
   const [page,setPage]=useState(1);
   const search=query.trim().toLocaleLowerCase();
-  const result=entries.filter(entry=>(!kind||entry.type===kind)&&(!filterRound||String(entry.round)===filterRound)&&
-    (!filterActor||entry.actor===filterActor)&&(!search||[entry.title,entry.actor,entry.body].join(' ').toLocaleLowerCase().includes(search)));
+  const [scope,setScope]=useState<Scope>('关键过程');
+  const scopes:Scope[]=['关键过程','本轮回复','审批','失败与重试','文件与交付','全部记录'];
+  const visible=search||kind?'全部记录':scope;
+  const result=entries.filter(entry=>inScope(entry,visible)&&(!kind||entry.type===kind)&&(!filterRound||String(entry.round)===filterRound)&&
+    (!filterActor||entry.actor===filterActor)&&(!search||[entry.title,entry.type,entry.actor,entry.body].join(' ').toLocaleLowerCase().includes(search)));
   const limit=12, pages=Math.max(1,Math.ceil(result.length/limit)), current=Math.min(page,pages);
   return <section className="detailbox wd-work-full-record" aria-label="完整记录">
     <div className="row"><h4>完整记录</h4><Button type="button" size="xs" variant="outline" disabled={loading} onClick={onRefresh}>刷新记录</Button></div>
+    <div className="row" role="group" aria-label="快速定位记录">
+      {scopes.map(value=><Button key={value} type="button" size="xs" variant={visible===value?'default':'outline'}
+        aria-pressed={visible===value} onClick={()=>{setScope(value);setQuery('');setKind('');setPage(1);}}>
+        {value} {entries.filter(entry=>inScope(entry,value)).length}
+      </Button>)}
+    </div>
     <div className="wd-full-record-filters">
-      <label>搜索正文或文件名<input type="search" value={query} onChange={e=>{setQuery(e.currentTarget.value);setPage(1);}}/></label>
+      <label>搜索正文或文件名<input type="search" placeholder="搜索全部记录，含工具和消息片段" value={query} onChange={e=>{setQuery(e.currentTarget.value);setPage(1);}}/></label>
       <label>事件类型<select value={kind} onChange={e=>{setKind(e.currentTarget.value);setPage(1);}}><option value="">全部事件</option>{[...new Set(entries.map(e=>e.type))].map(value=><option key={value}>{value}</option>)}</select></label>
       <label>参与者<select value={filterActor} onChange={e=>{setFilterActor(e.currentTarget.value);setPage(1);}}><option value="">全部参与者</option>{[...new Set(entries.map(e=>e.actor))].map(value=><option key={value}>{value}</option>)}</select></label>
       <label>执行轮次<select value={filterRound} onChange={e=>{setFilterRound(e.currentTarget.value);setPage(1);}}><option value="">全部轮次</option>{Array.from({length:rounds},(_,i)=><option key={i} value={i+1}>第 {i+1} 轮</option>)}</select></label>
@@ -254,7 +338,7 @@ export type TeamRecord = {
   id:string; workspace_collaboration:{created:number;origin:{chat_id:string;channel:string;side:'chat'|'work'};
     bindings:{provider:string;role:string;duty:string}[]; quotes:{text:string;href?:string}[]};
   workspace_record_revisions:{revision:number;updated:number;goal:string;constraints_text:string;acceptance:string;state:string}[];
-  cooperation:{runs:TeamRound[];flow:{delivery?:{recorded_at:number;units:{run_id:string;title:string;final:boolean;
+  cooperation:{runs:TeamRound[];flow:{record?:{state:string;reason?:string;updated?:number}|null;delivery?:{recorded_at:number;units:{run_id:string;title:string;final:boolean;
     manifest:Record<string,TeamFile>}[]}|null}};
 };
 
@@ -301,6 +385,11 @@ function teamEntries(item:TeamRecord) {
       add({id:run.id+'/version',at:result.file_artifacts.created,...trace,type:'文件版本',
         title:unit.title+' · 保存文件版本',body:Object.entries(result.file_artifacts.manifest).map(([file,value])=>file+' · SHA-256 '+value.sha256).join('\n'),links});
   }
+  const flow=item.cooperation.flow.record;
+  if(flow&&['PAUSED','BLOCKED'].includes(flow.state)){
+    add({id:'flow/state',at:flow.updated,actor:'Workdesk',type:'失败与重试',title:'协作'+workState(flow.state),
+      body:flow.reason,links:[{label:'查看协作任务',href:taskHref}]});
+  }
   const delivery=item.cooperation.flow.delivery;
   if(delivery)for(const unit of delivery.units.filter(unit=>unit.final)){
     const run=byId.get(unit.run_id);
@@ -331,7 +420,7 @@ export function WorkspaceTeamRecord({item,onRefresh}:{item:TeamRecord;onRefresh:
         return entry?[addIdentity({...entry,round})]:[];
       }));
       const native=run.result.partner_run_id;
-      return [task,...(native?[loadNativeEvents(native,ctl.signal).then(events=>events.flatMap(event=>observedNative(event,round,actor).map(addIdentity)))]:[])];
+      return [task,...(native?[loadNativeEvents(native,ctl.signal).then(events=>nativeEntries(events,round,actor).map(addIdentity))]:[])];
     });
     void Promise.allSettled(requests).then(results=>{
       if(ctl.signal.aborted)return;

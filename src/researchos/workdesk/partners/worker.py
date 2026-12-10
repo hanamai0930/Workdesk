@@ -157,6 +157,7 @@ class PartnerWorker:
         self.acp_history_updates = 0
         self.deepseek_account_selection = None
         self.deepseek_account_ready = threading.Event()
+        self.deepseek_files_ready = threading.Event()
         self.deepseek_reply = None
         self.deepseek_steer_port = None
         self.deepseek_supplements = {}
@@ -794,6 +795,10 @@ class PartnerWorker:
             self.completed = True
             self.done.set()
             return
+        if (self.permission or checked_permission(self.config))["value"] == "workspace":
+            if not self.deepseek_files_ready.wait(5):
+                raise NativeRejected("DeepSeek 未确认工作区文件工具范围，未发送模型请求。请检查本机工作端组件。")
+            self.emit(type="event", kind="native_workspace_files_guarded", scope="DEEPSEEK_FILE_TOOLS")
         self.emit(type='event',kind='native_turn_configuration',provider=provider,
                   requested_model=params.get('model'),requested_effort=params.get('reasoningEffort'),
                   confirmed_model=result.get('model'),confirmed_effort=result.get('reasoningEffort'))
@@ -906,6 +911,13 @@ class PartnerWorker:
                   completion_scope="OFFICIAL_NATIVE_TURN", **extra)
 
     def _deepseek_supplement_event(self, method, params, message):
+        if method == "workdesk.workspaceFilesReady":
+            run = self.spec.env.get("WORKDESK_SDK_FILES_RUN")
+            cwd = params.get("cwd")
+            if (run and params.get("run") == run and params.get("version") == 1
+                    and isinstance(cwd, str) and Path(cwd.removeprefix("\\\\?\\")) == Path(self.spec.cwd.removeprefix("\\\\?\\"))):
+                self.deepseek_files_ready.set()
+            return True
         if method=='workdesk.workspaceSteerReady':
             port=params.get('port')
             if type(port) is int and 1024<=port<=65535 and self.spec.env.get('WORKDESK_SDK_STEER_TOKEN'):

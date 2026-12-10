@@ -164,7 +164,7 @@ class WorkspaceWork:
         else:
             fields.update({'file', 'partner_id', 'connection_id', 'connection_revision',
                            'model', 'effort', 'work_access', 'confirm_full_access', 'method',
-                           'title', 'computer_window', 'display_side'})
+                           'title', 'computer_window', 'display_side', 'source_collaboration'})
         side = payload.get('side')
         deliver = payload.get('deliver', True)
         if set(payload) - fields or side not in ('chat', 'work') or type(deliver) is not bool:
@@ -202,6 +202,11 @@ class WorkspaceWork:
                       (message.get('source') or {}).get('in_reply_to') in reply_to]
         excerpts = [{'member': (ref.get('member') or {}).get('name'), 'text': ref['text']} for ref in references]
         goal = text
+        collaboration_source = None
+        if 'source_collaboration' in payload:
+            from .workspace_team_handoff import prepare
+            context, collaboration_source = prepare(self.s, db, payload['source_collaboration'], origin, project_id)
+            goal += context
         if base_attempt:
             goal += '\n\n本轮以已核对的上一版本为基础。'
         elif payload.get('base_mode') == 'current':
@@ -316,6 +321,8 @@ class WorkspaceWork:
         instruction = {'id': self.s.command_identity, 'origin': origin, 'text': text, 'references': references,
                        'at': time.time(), 'attempt_id': result['launch_attempt'], 'baseline': baselines.get(name),
                        'baselines': baselines, 'deliver': deliver}
+        if collaboration_source:
+            instruction['source_collaboration'] = collaboration_source
         if source_message_id:
             instruction['source_message_id'] = source_message_id
         if base_attempt:
@@ -528,6 +535,9 @@ class WorkspaceWork:
                 row = {**{key: work[key] for key in ('id', 'task_id', 'origin', 'title', 'file', 'partner_id', 'created', 'delivery')},
                        'state': state, 'files': files, 'last_instruction_at': instruction['at'],
                        'display_side': execution_side(db, work, run and run['id']), 'approvals': approvals}
+                source = work['instructions'][0].get('source_collaboration')
+                if source:
+                    row['source_collaboration'] = source
                 if work.get('supplements'):
                     row.update(supplements=work['supplements'], queue_problem=work.get('queue_problem'))
                 if supplements.available(attempt):

@@ -1233,6 +1233,32 @@ func (a *App) partnerCommandWithParent(command map[string]any, parent map[string
 					return errors.New("此专家回合沿用已确认资料范围，请由主持人安排需要额外权限的工作")
 				}
 				run["pending_requests"] = remaining
+				if kind == "partner.approve" {
+					// The command and this audit event commit together. The worker
+					// receives the reply afterwards, so this is not a tool result.
+					record, err := json.Marshal(map[string]any{
+						"type": "event", "kind": "workspace_approval_recorded",
+						"request_id": requestID, "decision": p["decision"], "command_id": id,
+					})
+					if err != nil {
+						return err
+					}
+					if _, err = s.Execute(`INSERT INTO core_partner_events(run_id,at,data) VALUES(?,?,?)`, []any{rid, now(), string(record)}); err != nil {
+						return err
+					}
+				}
+				if run["mode"] == "run" && (run["state"] == "WAITING_APPROVAL" || run["state"] == "WAITING_INPUT") {
+					delete(run, "request_id")
+					run["state"] = "RUNNING"
+					if len(remaining) > 0 {
+						next, _ := remaining[len(remaining)-1].(map[string]any)
+						run["state"] = "WAITING_INPUT"
+						if next["kind"] == "approval" {
+							run["state"] = "WAITING_APPROVAL"
+							run["request_id"] = next["id"]
+						}
+					}
+				}
 			}
 			action := map[string]any{"action": "input", "text": p["text"], "request_id": p["request_id"]}
 			if kind == "account.login-input" {

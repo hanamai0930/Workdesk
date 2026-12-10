@@ -35,6 +35,19 @@ function pairRequest(text:string) {
 }
 
 export function isPairRequest(text:string) {return !!pairRequest(text);}
+// Only suggest a new file for an explicit creation request. The partner
+// assignment card shows the exact scope and lets the user opt out.
+function suggestedProgram(text:string) {
+  if(!isPairRequest(text)||/不(?:要|用|需)|只(?:看|读|讨论|输出文字|提供|给)|讲解|伪代码|方案|思路|解释|示意|先别|暂不|禁止|无需|修改现有/.test(text))return '';
+  if(!/编写|开发|新建|写(?:一|个|出)|从零实现|生成/.test(text))return '';
+  const file=text.match(/(?:^|[\s《“"'，、])([A-Za-z0-9_-]+\.(?:cpp|cc|cxx|py|js|ts|rs|go|java|c))(?=$|[\s》”"'，。！？、])/i);
+  if(file)return file[1];
+  if(/[\\/]|\.\w{1,6}\b/.test(text))return '';
+  const lang=/C\+\+/i.test(text)?'cpp':/Python/i.test(text)?'py':/JavaScript/i.test(text)?'js':/TypeScript/i.test(text)?'ts':'';
+  if(!lang)return '';
+  const subject=text.match(/(?:编写|开发|实现|生成)\s*([A-Z][A-Z0-9_]{2,20})(?=[\s\u4e00-\u9fff])/u)?.[1];
+  return (subject?.toLowerCase()||'main')+'.'+lang;
+}
 export type CollaborationHandle={open:()=>void};
 
 function preferredId(provider:string|undefined,options:Choice[],preferred:Catalog['preferred_routes']) {
@@ -79,6 +92,8 @@ export function WorkspaceCollaboration({ref,currentProvider,view,catalog,quotes=
   const [busy,setBusy]=useState(false),[refresh,update]=useState(0),[strategy,setStrategy]=useState<Strategy>('fixed');
   const [text,setText]=useState(''),[roles,setRoles]=useState<Record<number,Assignment>>({});
   const [scope,setScope]=useState('references'),[write,setWrite]=useState(false),[output,setOutput]=useState('');
+  const [repair,setRepair]=useState(true);
+  const [newFile,setNewFile]=useState(false);
   const [command,setCommand]=useState('');
   const owner=`workspace-collaboration:${view.chatId}:${view.channel}`;
   const pending=command || coreClient.uncertainCommands(owner).find(item=>item.kind==='workspace-collaboration.start')?.id;
@@ -99,7 +114,8 @@ export function WorkspaceCollaboration({ref,currentProvider,view,catalog,quotes=
   const duplicate=new Set(providers).size<providers.length;
   const tooLong=text.trim().length>8000||selections.some(selection=>selection.duty.trim().length>2000);
   const valid=!tooLong&&!!text.trim()&&selections.every(selection=>selection.duty.trim()&&selection.member)&&!duplicate&&(!write||!!output.trim());
-  const summary=strategy==='pair'&&!editing&&valid&&scope==='references'&&!write;
+  const summary=strategy==='pair'&&!editing&&valid;
+  const fileReview=strategy==='pair'&&write&&scope==='workspace';
   const parallel=strategy==='host_experts'&&scope==='references'&&selections.slice(1).every(selection=>{
     const selected=options.find(option=>option.connection.id===selection.member?.connection_id);
     return selected&&!(selected.connection as MCPConnection).capabilities?.mcp_project_trust;
@@ -124,7 +140,9 @@ export function WorkspaceCollaboration({ref,currentProvider,view,catalog,quotes=
     if(!pending&&instruction!==draftSource.current){
       draftSource.current=instruction;
       setText(instruction.trim());setRoles({});setEditing(false);setError('');
-      setWrite(false);setOutput('');setScope('references');
+      const program=suggestedProgram(instruction);
+      setWrite(!!program);setOutput(program);setScope(program?'workspace':'references');
+      setNewFile(!!program);setRepair(true);
       setStrategy(isPairRequest(instruction)?'pair':'fixed');
     }
     dialog.current?.showModal();setOpen(true);
@@ -133,6 +151,7 @@ export function WorkspaceCollaboration({ref,currentProvider,view,catalog,quotes=
   function started(){
     const source=draftSource.current;
     draftSource.current='';
+    dialog.current?.close();
     if(source)onStarted?.(source);
     setText('');setRoles({});setEditing(false);setScope('references');setOutput('');setWrite(false);setError('');update(value=>value+1);
   }
@@ -146,6 +165,8 @@ export function WorkspaceCollaboration({ref,currentProvider,view,catalog,quotes=
     try {
       await coreClient.command('workspace-collaboration.start',{
         chat_id:view.chatId,channel:view.channel,side:view.side,strategy,text,bindings:selections,scope,output:write?output.trim():undefined,
+        ...(fileReview?{review_file:true,repair_missing:repair}:{}),
+        ...(write&&newFile?{new_file:true}:{}),
         quotes:quoteWire(quotes),confirmed:true,extension_revision:data.extension.revision,
       },identity,owner);
       started();
@@ -181,15 +202,15 @@ export function WorkspaceCollaboration({ref,currentProvider,view,catalog,quotes=
               <p>{options.find(choice=>choice.connection.id===assignments[index].id)?.label}</p>
               <p>{assignments[index].duty}</p>
             </div>)}
-            <p>{rule.rule}</p>
-            <p>{quotes.length?'已引用 '+quotes.length+' 个片段。':'未附引用。'}仅传入引用和上游交接，交付文字结果。</p>
+            {!fileReview&&<p>{rule.rule}</p>}
+            <p>{quotes.length?'已引用 '+quotes.length+' 个片段。':''}{fileReview?'使用当前工作区，主办写入待审稿和成品。':'仅传入引用和上游交接，交付文字结果。'}</p>
             <button type="button" className="secondary" onClick={()=>setEditing(true)}>调整分工和资料</button>
           </section>:<>
           <label>合作方式<select value={strategy} onChange={event=>{setStrategy(event.currentTarget.value as Strategy);setEditing(true);setRoles({});}}>
             {Object.entries(strategies).map(([id,item])=><option key={id} value={id}>{item.name}</option>)}
           </select></label>
           <p>{rule.rule}</p>
-          <label>口头分工<textarea required maxLength={8000} value={text} onChange={event=>{setEditing(true);setText(event.currentTarget.value);}}/></label>
+          <label>口头分工<textarea required maxLength={8000} value={text} onChange={event=>{setEditing(true);setText(event.currentTarget.value);if(newFile&&output===suggestedProgram(text)){const name=suggestedProgram(event.currentTarget.value);setWrite(!!name);setOutput(name);setScope(name?'workspace':'references');}}}/></label>
           {rule.roles.map((name,index)=><div key={name}>
             <label>{name}<select required value={assignments[index].id||''} onChange={event=>{setEditing(true);editRole(index,{id:event.currentTarget.value});}}>
               <option value="">选择伙伴和连接</option>{options.map(item=><option key={item.connection.id} value={item.connection.id}>{item.label}</option>)}
@@ -203,9 +224,15 @@ export function WorkspaceCollaboration({ref,currentProvider,view,catalog,quotes=
           </select></label>
           {!!quotes.length&&<p>本次已引用 {quotes.length} 个原文片段。</p>}
           <label><input type="checkbox" checked={write} disabled={scope!=='workspace'} onChange={event=>setWrite(event.currentTarget.checked)}/>允许交付角色写入成果文件</label>
-          {write&&<label>成果相对路径<input required maxLength={500} placeholder="成果/摘要.md" value={output} onChange={event=>setOutput(event.currentTarget.value)}/></label>}
+
           {strategy==='host_experts'&&<p>{parallel?'两位专家并发接话。各自使用空白工作目录，读取已确认引用和主持议题，额外审批请求将被拒绝。':'两位专家按顺序接话，各自读取同一主持议题。'}</p>}
           {tooLong&&<p role="status">请精简过长的内容。口头分工最多 8000 字，每位伙伴的职责最多 2000 字。</p>}
+          </>}
+          {write&&<label>成果相对路径<input required maxLength={500} placeholder="成果/摘要.md" value={output} onChange={event=>{setOutput(event.currentTarget.value);}}/></label>}
+          {write&&newFile&&<p>仅新建文件，遇到同名文件会停止。</p>}
+          {fileReview&&<>
+            <p>先审文件再定稿。同目录保留带 .review- 编号的待审稿。</p>
+            <label><input type="checkbox" checked={repair} onChange={event=>setRepair(event.currentTarget.checked)}/>文件缺失或为空时，允许原伙伴自动补交一次</label>
           </>}
           <button type="button" className="primary" disabled={!valid} onClick={()=>void confirm()}>确认分工并开始</button>
         </fieldset>

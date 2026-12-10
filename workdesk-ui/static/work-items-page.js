@@ -877,6 +877,12 @@
     </section>`;
   }
   function continuation(item,compact=false){
+    const origin=item.workspace_collaboration?.origin;
+    if(origin&&(item.runtime?.driver_protected||item.driver?.held)){
+      const reason=item.runtime?.runs?.some(r=>r.blocked)?'请先在运行记录核对关联执行和退出状态。':'协作持有推进责任，不能在这里直接派发独立任务。';
+      return `<section><p class="sp-note">${reason}协作暂停并确认退出后，到原任务卡选择“换伙伴接续”，带入原委托、已有回复和文件记录。</p>
+        <a href="#workspace/${encodeURIComponent(origin.chat_id)}/${encodeURIComponent(origin.channel)}/work">回到原会话的 Work</a></section>`;
+    }
     return `<section ${compact?'':'class="sp-card"'}>${compact?'':'<h2>继续工作</h2>'}
       ${S.select('执行成员','execution_member',[['','发送时自行选择模型'],...dispatchMembers().map(m=>[m.id,memberLabel(m)])],'')}
       <p><a href="#control/profiles">管理成员与连接</a></p>
