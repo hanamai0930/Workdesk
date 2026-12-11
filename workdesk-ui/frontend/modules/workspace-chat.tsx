@@ -1252,7 +1252,7 @@ export function WorkspaceChatPage({view}:{view:View}) {
              onDecisionSource={blocked?undefined:(...source)=>void openWorkDecision(...source)}
              onFollowup={(task,basedOn,currentBase)=>{selectFollowup(task,view.side,basedOn,currentBase);location.hash=workspaceHref(chat.id,view.channel,view.side);}}/>}
           {!pure&&!view.taskId&&showFiles&&<WorkspaceFileSidebar key={chat.project_id} project={chat.project_id} onReference={addObject} onTarget={selectTarget} onClose={()=>setShowFiles(false)}/>}
-          {!pure&&!view.taskId&&!showFiles&&<DeliveryReader key={chat.id+':'+view.channel+':'+receiptStyle}/>}
+          <DeliveryReader key={JSON.stringify([chat.id,view.channel,view.side,view.taskId,showFiles,receiptStyle])}/>
         </div>
       </div>
     </>}

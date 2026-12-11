@@ -10,16 +10,9 @@
 .workspace-frame .wd-delivery-message > :is(time,a) { flex: none; }
 .workspace-frame .wd-receipt-reply .body { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .workspace-frame .wd-receipt-reply .meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
-.workspace-frame .wd-receipt-reply .meta small,
-.workspace-frame .wd-receipt-reply footer small { color: var(--muted); font-size: 12px; }
-.workspace-frame .wd-receipt-reply .wd-receipt-requirement {
-  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical;
-  overflow: hidden; margin: 7px 0; padding-inline-start: 9px;
-  border-inline-start: 2px solid var(--line); color: var(--muted); font-size: 13px;
+.workspace-frame .wd-receipt-reply .meta small { color: var(--muted); font-size: 12px; }
+.workspace-frame .wd-receipt-outcome p { margin: 6px 0; line-height: 1.55; }
+.workspace-frame .wd-receipt-links {
+  display: flex; flex-wrap: wrap; gap: 4px 12px;
 }
-.workspace-frame .wd-receipt-reply .wd-safe-markdown p { white-space: normal; }
-.workspace-frame .wd-receipt-steps { margin: 8px 0; padding: 0; list-style: none; color: var(--muted); font-size: 12px; }
-.workspace-frame .wd-receipt-steps li { margin: 3px 0; }
-.workspace-frame .wd-receipt-steps time { margin-inline-end: 8px; font-variant-numeric: tabular-nums; }
-.workspace-frame .wd-receipt-reply footer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 8px; font-size: 12px; }
-.workspace-frame .wd-receipt-files > summary { font-size: 12px; color: var(--muted); cursor: pointer; }
+.workspace-frame .wd-receipt-reply footer { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; margin-top: 6px; font-size: 12px; }

@@ -1,11 +1,11 @@
 import {useEffect,useRef,useState} from 'react';
-import {Download,PanelRight,X} from 'lucide-react';
+import {Download,FileText,PanelRight,X} from 'lucide-react';
 import {coreClient} from '../core/client';
 import {downloadWorkspaceFile,FileObjectContents,type WorkspaceFilePreview} from './workspace-file-sidebar';
 import './workspace-delivery-preview.css';
 
 type Source={file:string;sha256?:string} & ({team:string;run:string}|{work:string;attempt:string});
-type OpenFile={source:Source;preview:WorkspaceFilePreview;trigger:HTMLElement};
+type OpenFile={source:Source;preview?:WorkspaceFilePreview;trigger:HTMLElement};
 const readers=new WeakMap<Element,(file:OpenFile)=>void>();
 
 function load(source:Source,signal:AbortSignal,sheet?:string){
@@ -40,6 +40,32 @@ function Expanded({source,preview}:{source:Source;preview:WorkspaceFilePreview})
   </div>;
 }
 
+function ReadOnOpen({source}:{source:Source}){
+  const [preview,setPreview]=useState<WorkspaceFilePreview>();
+  const [error,setError]=useState('');
+  const [attempt,retry]=useState(0);
+  useEffect(()=>{
+    const controller=new AbortController();
+    load(source,controller.signal)
+      .then(data=>{if(!controller.signal.aborted)setPreview(data);})
+      .catch(reason=>{if(!controller.signal.aborted)setError(reason instanceof Error?reason.message:'无法读取交付文件。');});
+    return ()=>controller.abort();
+  },[source,attempt]);
+  if(preview)return <Expanded source={source} preview={preview}/>;
+  if(error)return <p role="alert">{error} <button type="button" className="trace" onClick={()=>{setError('');retry(n=>n+1);}}>重新读取</button></p>;
+  return <p role="status">正在读取此版本…</p>;
+}
+
+export function DeliveryFileLink(source:Source){
+  function open(trigger:HTMLButtonElement){
+    const panes=trigger.closest('.panes');
+    if(panes)readers.get(panes)?.({source,trigger});
+  }
+  return <button type="button" className="wd-delivery-file-link" title={source.file} onClick={event=>open(event.currentTarget)}>
+    <FileText aria-hidden="true" size={14}/><span>{source.file}</span>
+  </button>;
+}
+
 export function DeliveryReader(){
   const marker=useRef<HTMLSpanElement>(null);
   const close=useRef<HTMLButtonElement>(null);
@@ -54,9 +80,9 @@ export function DeliveryReader(){
   function dismiss(){setFile(undefined);file?.trigger.focus({preventScroll:true});}
   return <><span hidden ref={marker}/>{file&&<aside className="sidepanel wd-chat-inspector wd-reader" aria-label="成果阅读"
     onKeyDown={e=>{if(e.key==='Escape'){e.stopPropagation();dismiss();}}}>
-    <header className="panelhead"><PanelRight aria-hidden="true" size={16}/><span>{file.preview.file}</span>
+    <header className="panelhead"><PanelRight aria-hidden="true" size={16}/><span>{file.source.file}</span>
       <button type="button" className="ico" ref={close} aria-label="关闭成果阅读" onClick={dismiss}><X/></button></header>
-    <div key={JSON.stringify(file.source)} className="panelbody"><Expanded source={file.source} preview={file.preview}/></div>
+    <div key={JSON.stringify(file.source)} className="panelbody">{file.preview?<Expanded source={file.source} preview={file.preview}/>:<ReadOnOpen source={file.source}/>}</div>
   </aside>}</>;
 }
 
@@ -84,7 +110,7 @@ function LazyFile({source:initial}:{source:Source}){
   },[source,retry]);
   function open(trigger:HTMLElement){
     const panes=trigger.closest('.panes');
-    const read=panes&&readers.get(panes);
+    const read=panes&&!panes.classList.contains('with-inspector')&&readers.get(panes);
     if(read&&data)read({source,preview:data,trigger});
     else setExpanded(!expanded);
   }

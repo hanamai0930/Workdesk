@@ -2,6 +2,7 @@
 import json
 
 from .result_records import delivered_answer
+from .workspace_receipt_outcome import outcome
 from .workspace_collaboration import for_item, RECEIPT
 from .workspace_work import baseline_manifest, delivery_attempts, delivery_manifest, KIND
 
@@ -11,6 +12,7 @@ def summary(requirement, provider, answer, steps, files):
         return None
     answer = answer.strip()
     return {'requirement': requirement, 'provider': provider, 'answer': answer[:3200],
+            'outcome': outcome(answer, has_files=bool(files)),
             'truncated': len(answer) > 3200, 'steps': steps, 'files': files}
 
 

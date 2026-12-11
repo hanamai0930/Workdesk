@@ -13,3 +13,12 @@
 .workspace-frame .wd-open-file pre {white-space:pre-wrap;overflow-wrap:anywhere}
 .workspace-frame .panes.split:has(.wd-reader) .wd-reader {width:36%}
 @media(max-width:900px){.workspace-frame .panes:has(.wd-reader) .wd-reader {position:absolute;inset:0;z-index:8;width:auto}}
+
+.workspace-frame .wd-delivery-file-link {
+  display:inline-flex;align-items:baseline;gap:4px;padding:0;border:0;background:transparent;
+  color:var(--accent);font:inherit;text-align:start;cursor:pointer;max-width:100%;
+}
+.workspace-frame .wd-delivery-file-link svg {flex:none;align-self:center;}
+.workspace-frame .wd-delivery-file-link span {overflow-wrap:anywhere;}
+.workspace-frame .wd-delivery-file-link:hover span {text-decoration:underline;}
+.workspace-frame .panes:has(> .wd-reader) > .sidepanel:not(.wd-reader) {display:none;}

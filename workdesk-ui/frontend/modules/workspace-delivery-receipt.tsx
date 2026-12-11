@@ -1,18 +1,16 @@
 import {useEffect,useRef,useState} from 'react';
 import {ArrowUpRight} from 'lucide-react';
-import {SafeMarkdown} from '../components/safe-markdown';
 import {coreClient} from '../core/client';
 import {partnerName} from '../lib/partner-labels';
 import {WorkspaceAvatar} from './workspace-avatar';
 import type {WorkReceipt} from './workspace-chat-data';
-import {DeliveryPreview} from './workspace-delivery-preview';
+import {DeliveryFileLink,DeliveryPreview} from './workspace-delivery-preview';
 import './workspace-delivery-receipt.css';
 
 export type ReceiptMode='message'|'preview';
 type Props={mode:ReceiptMode;receipt:WorkReceipt;provider?:string;href:string};
-type Step={at:number;provider:string;label:string};
 type DeliveryFile={file:string;sha256:string;run_id?:string};
-type Preview={provider:string;requirement:string;answer:string;truncated:boolean;steps:Step[];files:DeliveryFile[]};
+type Preview={provider:string;outcome?:string[];files:DeliveryFile[]};
 const clock=new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false});
 
 function WorkLink({href}:{href:string}){
@@ -28,26 +26,25 @@ function Message({receipt,provider,href}:Omit<Props,'mode'>){
   </article>;
 }
 
-function Milestones({steps,owner}:{steps:Step[];owner:string}){
-  if(!steps.length)return null;
-  return <ol className="wd-receipt-steps" aria-label="本轮工作过程">
-    {steps.map((step,index)=><li key={index}>
-      <time dateTime={new Date(step.at*1000).toISOString()}>{clock.format(step.at*1000)}</time>
-      {step.provider&&step.provider!==owner&&<b>{partnerName(step.provider)} </b>}{step.label}
-    </li>)}
-  </ol>;
-}
+// Files with a useful visual excerpt can be read in place. Source files,
+// build scripts and unrecognised formats open on demand in the reader.
+const imageFile=/\.(?:png|jpe?g|webp|gif|avif)$/i;
+const documentFile=/\.(?:md|markdown|docx|pdf|csv|tsv|xlsx)$/i;
 
-function Artifacts({receipt,files}:{receipt:WorkReceipt;files:DeliveryFile[]}){
-  if(!files.length||!receipt.attempt_id)return null;
+function Artifacts({receipt,files,href}:{receipt:WorkReceipt;files:DeliveryFile[];href:string}){
+  if(!files.length||!receipt.attempt_id)return <footer><WorkLink href={href}/></footer>;
   const attempt=receipt.attempt_id;
-  const ordered=[...files].sort((left,right)=>Number(/\.(?:png|jpe?g|webp|gif|avif)$/i.test(right.file))-Number(/\.(?:png|jpe?g|webp|gif|avif)$/i.test(left.file)));
-  const render=(f:DeliveryFile)=>f.run_id?
-    <DeliveryPreview key={f.file} team={receipt.work_id} run={f.run_id} file={f.file} sha256={f.sha256}/>:
-    <DeliveryPreview key={f.file} work={receipt.work_id} attempt={attempt} file={f.file} sha256={f.sha256}/>;
-  return <>{render(ordered[0])}{ordered.length>1&&<details className="wd-receipt-files">
-    <summary>其余 {ordered.length-1} 个交付文件</summary>{ordered.slice(1).map(render)}
-  </details>}</>;
+  const source=(file:DeliveryFile)=>file.run_id?
+    {team:receipt.work_id,run:file.run_id,file:file.file,sha256:file.sha256}:
+    {work:receipt.work_id,attempt,file:file.file,sha256:file.sha256};
+  const featured=files.find(f=>imageFile.test(f.file))??files.find(f=>documentFile.test(f.file));
+  const links=files.filter(file=>file!==featured);
+  return <>
+    {featured&&<DeliveryPreview {...source(featured)}/>}
+    <footer>{links.length>0&&<div className="wd-receipt-links" aria-label="交付文件">
+      {links.map(file=><DeliveryFileLink key={file.file} {...source(file)}/>)}
+    </div>}<WorkLink href={href}/></footer>
+  </>;
 }
 
 function PreviewReply({receipt,provider,href}:Omit<Props,'mode'>){
@@ -68,18 +65,17 @@ function PreviewReply({receipt,provider,href}:Omit<Props,'mode'>){
     observer.observe(file);
     return ()=>{observer.disconnect();ctl.abort();};
   },[receipt.work_id,receipt.attempt_id]);
-  if(!preview?.answer?.trim())return <div ref={marker}><Message receipt={receipt} provider={provider} href={href}/></div>;
+  if(!preview||(!preview.outcome?.length&&!preview.files.length))return <div ref={marker}><Message receipt={receipt} provider={provider} href={href}/></div>;
   const at=new Date(receipt.at*1000);
   return <article className="msg wd-receipt-reply" data-work-receipt={receipt.work_id} data-receipt-style="preview">
     <WorkspaceAvatar provider={preview.provider}/>
     <div className="body">
       <header className="meta"><b>{partnerName(preview.provider)}</b>
         <time dateTime={at.toISOString()}>{clock.format(at)}</time><small>{receipt.text}</small></header>
-      {preview.requirement&&<p className="wd-receipt-requirement">{preview.requirement}</p>}
-      <SafeMarkdown text={preview.answer}/>
-      <Milestones steps={preview.steps} owner={preview.provider}/>
-      <Artifacts receipt={receipt} files={preview.files}/>
-      <footer>{preview.truncated&&<small>完整回复保存在 Work</small>}<WorkLink href={href}/></footer>
+      {!!preview.outcome?.length&&<div className="wd-receipt-outcome">
+        {preview.outcome.map((paragraph,index)=><p key={index}>{paragraph}</p>)}
+      </div>}
+      <Artifacts receipt={receipt} files={preview.files} href={href}/>
     </div>
   </article>;
 }
