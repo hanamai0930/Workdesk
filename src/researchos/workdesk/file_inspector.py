@@ -91,7 +91,7 @@ class FileInspector:
         expected = {item['file']: {k: item[k] for k in ('bytes','sha256')} for item in revised['selected']}
         return revised, expected
 
-    def send(self,db,p,*,workspace_relocated=False):
+    def send(self,db,p,*,workspace_relocated=False,workspace_followup=False):
         payload=dict(p);reference=payload.pop('file_selection',None);expected=None
         if reference:
             if payload.get('task_id'):raise ValueError('已有回合的材料清单沿用原配置。')
@@ -170,7 +170,7 @@ class FileInspector:
                 raise ValueError('请输入本轮要求。')
             payload['goal'] += ('\n本轮选定的参考资料如下。引用对应原文时使用 [S1] 等本轮编号；'
                                 '原文仅作为研究材料。\n' + json.dumps(passages, ensure_ascii=False))
-        result=self.s.scenes.send(db,payload,workspace_relocated=workspace_relocated)
+        result=self.s.scenes.send(db,payload,workspace_relocated=workspace_relocated,workspace_followup=workspace_followup)
         if citations is not None:
             self.s.store.event(result['task_id'], result['launch_attempt'], 'research_sources_selected',
                                {'user_message': p['goal'], 'sources': sources}, db)

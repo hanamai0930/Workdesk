@@ -86,6 +86,7 @@ export function WorkspaceCollaboration({ref,currentProvider,view,catalog,quotes=
 }) {
   const dialog=useRef<HTMLDivElement>(null);
   const draftSource=useRef('');
+  const [quotaConsent,setQuotaConsent]=useState('');
   const [fullFor,setFullFor]=useState('');
   const [resolveFor,setResolveFor]=useState('');
   const [routes,setRoutes]=useState<Record<number,string>>({});
@@ -155,7 +156,7 @@ export function WorkspaceCollaboration({ref,currentProvider,view,catalog,quotes=
     (!people?.[i]||people[i]===option.member.provider)));
   const accessKey=JSON.stringify([instruction,view.side,matches.map(m=>[m?.connection.id,m?.connection.revision])]);
   const full=fullFor===accessKey;
-  useEffect(()=>{setFullFor('');setResolveFor('');setRoutes({});},[instruction,view.side]);
+  useEffect(()=>{setFullFor('');setQuotaConsent('');setResolveFor('');setRoutes({});},[instruction,view.side]);
   useImperativeHandle(ref,()=>({async send(){
     if(!pair||pending||busy||disabled)throw Error('请先核对原协作回执。');
     if(instruction.trim().length>8000)throw Error('协作委托最多 8000 字，请精简后发送。');
@@ -173,10 +174,10 @@ export function WorkspaceCollaboration({ref,currentProvider,view,catalog,quotes=
       chat_id:view.chatId,channel:view.channel,side:view.side,strategy:'pair',direct:true,
       text:instruction.trim(),bindings,scope:output?'workspace':'references',
       ...(full?{access:'full',confirm_full_access:true}:{}),
-      ...(output?{output,new_file:true,review_file:true,repair_missing:true}:{}),
+      ...(output?{output,new_file:true,review_file:true,repair_missing:true,...(quotaConsent===accessKey?{quota_handoff:true}:{})}:{}),
       quotes:quoteWire(quotes),extension_revision:status.extension.revision,
     },crypto.randomUUID(),owner);
-    setFullFor('');setResolveFor('');setRoutes({});
+    setQuotaConsent('');setFullFor('');setResolveFor('');setRoutes({});
   }}));
 
   function started(){
@@ -224,6 +225,7 @@ export function WorkspaceCollaboration({ref,currentProvider,view,catalog,quotes=
         {options.filter(o=>(!people?.[i]||people[i]===o.member.provider)&&matches[1-i]?.member.provider!==o.member.provider)
           .map(o=><option key={o.connection.id} value={o.connection.id}>{partnerName(o.member.provider)} · {o.label}</option>)}
       </select>)}
+      {suggestedProgram(instruction)&&<label className="trace" title="仅限本任务已选的订阅连接。接手后由一人完成，记录保留。"><input type="checkbox" checked={quotaConsent===accessKey} onChange={e=>setQuotaConsent(e.target.checked?accessKey:'')}/>额度用尽时允许另一人独立完成</label>}
       <select aria-label="本次双人协作权限" className="trace" value={full?'full':'workspace'}
         onChange={e=>setFullFor(e.currentTarget.value==='full'?accessKey:'')}>
         <option value="workspace">工作区权限</option>

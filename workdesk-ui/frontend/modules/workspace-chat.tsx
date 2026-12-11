@@ -6,6 +6,7 @@ import {Button} from '../components/ui/button';
 import {OutputImages} from '../components/output-images';
 import {coreClient} from '../core/client';
 import {isOpenChatRequest,type HandoffReceipt} from './workspace-chat-data';
+import {useWorkspaceQuota,PartnerQuota,QuotaHint} from './workspace-quota';
 import {modelName,partnerIds, partnerName} from '../lib/partner-labels';
 import {TurnActivity} from './turn-activity';
 import {availablePermissions, choices, effectiveTurn, effortLabel, messageAuthor, quoteFromSelection, quoteKey, quoteRange, quoteWire, readSessionTurn, roomName, selectionFor, selectionStamp, workspaceHref, workState, type CapturedQuote, type ChatRead, type DecisionProof, type DecisionRead, type DecisionScope, type DecisionSource, type Message, type Project, type Side, type TurnSelections, type View, type Work, type WorkDetail, type TeamWork, type WorkRead, type WorkspaceDecision} from './workspace-chat-data';
@@ -219,6 +220,7 @@ export function WorkspaceChatPage({view}:{view:View}) {
     const candidates=members(provider).filter(choice=>!route||choice.connection.route===route);
     return candidates.length===1?candidates[0]:undefined;
   }
+  const quota=useWorkspaceQuota(partnerIds.flatMap(provider=>{const c=defaultConnection(provider);return c?[c.connection]:[]}));
   const uncertain=pending.filter(item=>[key,workOwner(view),decisionOwner(view),'workspace-collaboration:'+view.chatId+':'+view.channel,'workspace-chat:new'].includes(item.owner||''));
   const blocked=busy||!!uncertain.length;
   const messages=(room?.messages||[]).filter(message=>message.location?.side!=='work');
@@ -977,6 +979,7 @@ export function WorkspaceChatPage({view}:{view:View}) {
         <div className="composebar">
           <IconButton label="更多操作" aria-expanded={toolsOpen} onClick={()=>setToolsFor(toolsOpen?undefined:destination)}>{toolsOpen?<X/>:<Plus/>}</IconButton>
           {inlinePartner&&partnerField}
+          {isWork&&connection&&!pair&&<QuotaHint name={partnerName(connection.member.provider)} quota={quota[connection.connection.id]}/> }
           {!pair&&!onWork&&!isWork&&<IconButton label="点名伙伴" onClick={event=>openConfiguration(side,'chat','turn',event.currentTarget)} aria-haspopup="dialog"><AtSign/></IconButton>}
           {!pair&&!onWork&&!isWork&&mentions.map(member=><span className="trace" key={member.connection_id} title={allChoices.find(choice=>choice.connection.id===member.connection_id)?.label}>@{partnerName(member.provider)}</span>)}
           {!pair&&!onWork&&!isWork&&mentions.length>1&&<>
@@ -1231,10 +1234,10 @@ export function WorkspaceChatPage({view}:{view:View}) {
               const current=view.channel===provider;
               const name=roomName(provider);
               return <Fragment key={provider}>{provider===partnerIds[0]&&<div className="label">私聊</div>}
-                <a className={'peer'+(current?' on':'')} href={workspaceHref(chat.id,provider,view.side)} aria-current={current?'page':undefined}
+                <PartnerQuota name={name} quota={quota[defaultConnection(provider)?.connection.id||'']}><a className={'peer'+(current?' on':'')} href={workspaceHref(chat.id,provider,view.side)} aria-current={current?'page':undefined}
                   title={provider==='group'?name:'与 '+name+' 私聊 · '+(members(provider).length?'连接可用':'当前无可用连接')}>
                   <WorkspaceAvatar provider={provider}/><span className="nm">{name}</span>{provider==='group'&&<small>8 人</small>}
-                </a></Fragment>;
+                </a></PartnerQuota></Fragment>;
             })}
           </div>
           <div className="partnerfoot"><details className="wd-chat-official"><summary><Globe2/><span>官方网页聊天</span></summary>

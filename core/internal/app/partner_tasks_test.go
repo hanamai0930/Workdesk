@@ -92,6 +92,33 @@ func TestPartnerTaskResumeRequiresExactCompletedOriginal(t *testing.T) {
 	baseline, _ = json.Marshal(map[string]any{"partner_handoff": handoff})
 	parent["baseline"] = string(baseline)
 	binding["id"], binding["revision"] = p["connection_id"], "7"
+	// Same-model fallback must retain the permission, account, route and completed session.
+	handoff["reason"] = "workspace_context"
+	baseline, _ = json.Marshal(map[string]any{"partner_handoff": handoff})
+	parent["baseline"] = string(baseline)
+	prior["resolved_permission"] = map[string]any{"value": "full"}
+	putPartnerFixture(t, a, "run", prior)
+	if _, e := a.partnerTaskResume(p, parent, binding, connection, account, "full"); e == nil {
+		t.Fatal("bypassed verified native resume")
+	}
+	limited := "codex-0.174.0-windows-amd64-347f30bf0aec023d"
+	prior["release_id"], connection["release_id"], binding["release_id"], binding["version"] = limited, limited, limited, "0.174.0"
+	putPartnerFixture(t, a, "run", prior)
+	if r, e := a.partnerTaskResume(p, parent, binding, connection, account, "full"); e != nil || len(r) != 0 {
+		t.Fatalf("same-model context handoff: %v", e)
+	}
+	if _, e := a.partnerTaskResume(p, parent, binding, connection, account, "workspace"); e == nil {
+		t.Fatal("changed access on context handoff")
+	}
+	connection["model"] = "new-model"
+	if _, e := a.partnerTaskResume(p, parent, binding, connection, account, "full"); e == nil {
+		t.Fatal("changed model on context handoff")
+	}
+	prior["release_id"], connection["release_id"], binding["release_id"], binding["version"] = exactRelease, exactRelease, exactRelease, "0.172.0"
+	putPartnerFixture(t, a, "run", prior)
+	delete(handoff, "reason")
+	baseline, _ = json.Marshal(map[string]any{"partner_handoff": handoff})
+	parent["baseline"] = string(baseline)
 	connection["model"] = "new-model"
 	if r, e := a.partnerTaskResume(p, parent, binding, connection, account, "workspace"); e != nil || len(r) != 0 {
 		t.Fatalf("fresh session handoff: %v", e)

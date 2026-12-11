@@ -34,7 +34,7 @@ export function TeamReply({team,turn}:{team:TeamWork;turn:TeamTurn}){
 
 export function TeamActions({team,tasks,disabled,onContinue,onRefresh}:{team:TeamWork;tasks:Work[];disabled:boolean;onContinue:()=>void;onRefresh:()=>void}){
   return <div className="wd-team-actions" data-team-actions={team.id}>
-    {team.reason&&team.state!=='RUNNING'&&team.state!=='RESULTS_AVAILABLE'&&<p>{team.reason}</p>}
+    {team.reason&&(team.state!=='RUNNING'||team.quota_wait)&&team.state!=='RESULTS_AVAILABLE'&&<p>{team.reason}</p>}
     <div className="row">
       <span className="sub">{workState(team.state)}</span>
       <a className="trace" href={team.href}>任务详情</a>

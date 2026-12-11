@@ -215,7 +215,7 @@ class Scenes:
         snapshot['snapshot_hash']=digest(snapshot)
         return snapshot
 
-    def send(self,db,p,*,cooperative=None,selected_preset=None,fixed=False,workspace_relocated=False):
+    def send(self,db,p,*,cooperative=None,selected_preset=None,fixed=False,workspace_relocated=False,workspace_followup=False):
         from .official_work import send
         self.s.monitor.guard(db,p)
         payload=dict(p);expected=payload.pop('scene_preset',UNSET)
@@ -224,7 +224,7 @@ class Scenes:
         snapshot=(self.freeze_selection(db,selected_preset,composer=composer) if selected_preset is not None
                   else self.freeze(db,payload.get('work_scene'),expected,composer)) if not payload.get('task_id') else None
         if fixed and snapshot:self.check_fixed_snapshot(snapshot)
-        result=send(self.s,db,payload,cooperative=cooperative,workspace_relocated=workspace_relocated);task=self.s.store.task(result['task_id'],db)
+        result=send(self.s,db,payload,cooperative=cooperative,workspace_relocated=workspace_relocated,workspace_followup=workspace_followup);task=self.s.store.task(result['task_id'],db)
         if not payload.get('task_id') and snapshot:
             task['spec']['scene_snapshot']=snapshot
             version=digest(task['spec']);result['spec_hash']=version

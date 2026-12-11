@@ -428,6 +428,7 @@ export function WorkInspector({id,view,onClose,onFollowup,onRefresh,refreshKey,o
           <p className="wd-chat-message-text">{instruction.text}</p>
           {instruction.source_message_id&&<a className="chip" href={workspaceHref(instruction.origin.chat_id,instruction.origin.channel,'chat',
             {kind:'message',id:instruction.source_message_id})}>回到原指令</a>}
+          {instruction.continuation==='handoff'&&<p className="sub">原工作端无法准确续跑，此轮已在同一连接的新会话中接续，沿用原配置和交付文件。</p>}
           {onDecisionSource&&instruction.text.trim()&&<button type="button" className="chip" onClick={()=>
             onDecisionSource(work,instruction.origin,instruction.id,instruction.text,'instruction')}>设为约定</button>}
           <QuoteList quotes={instruction.references||[]} view={{...view,chatId:instruction.origin.chat_id,channel:instruction.origin.channel}}/>

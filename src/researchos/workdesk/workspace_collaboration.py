@@ -94,10 +94,13 @@ def output_reserved(db, project_id, name, *, exclude=None):
 
 
 def start(service, db, payload):
-    allowed = {'chat_id', 'channel', 'side', 'strategy', 'text', 'bindings', 'scope', 'output', 'quotes', 'confirmed', 'extension_revision', 'review_file', 'repair_missing', 'new_file', 'direct', 'access', 'confirm_full_access'}
+    allowed = {'chat_id', 'channel', 'side', 'strategy', 'text', 'bindings', 'scope', 'output', 'quotes', 'confirmed', 'extension_revision', 'review_file', 'repair_missing', 'new_file', 'direct', 'access', 'confirm_full_access', 'quota_handoff'}
     direct = payload.get('direct', False)
     if type(direct) is not bool or direct and (payload.get('strategy') != 'pair' or 'confirmed' in payload):
         raise ValueError('直接发送仅用于双人协作。')
+    handoff = payload.get('quota_handoff', False)
+    if type(handoff) is not bool or handoff and (not direct or payload.get('scope') != 'workspace' or not payload.get('output')):
+        raise ValueError('仅限直接发送的双人工作区文件任务授权额度接手。')
     access = payload.get('access', 'workspace')
     if access not in ('workspace', 'full') or (access == 'full' and
             (not direct or payload.get('confirm_full_access') is not True)):
@@ -213,8 +216,8 @@ def start(service, db, payload):
     plan_ref = {key: plan[key] for key in ('id', 'version')}
     contract = {'id': 'workspace-collaboration:' + record['id'], 'item_id': record['id'], 'project_id': room['project_id'],
                 'origin': {**room['location'], 'side': side}, 'title': record['title'], 'strategy': strategy,
-                'parallel_experts': parallel_experts, 'access': access, 'direct': direct,
-                'candidate': candidate, 'candidate_baseline': candidate_baseline, 'repair_missing': repair,
+                'parallel_experts': parallel_experts, 'access': access, 'direct': direct, 'quota_handoff': handoff,
+                'new_file': bool(payload.get('new_file')), 'candidate': candidate, 'candidate_baseline': candidate_baseline, 'repair_missing': repair,
                 'bindings': bindings, 'scope': scope, 'output': output, 'output_baseline': baseline, 'quotes': quotes, 'plan': plan_ref,
                 'steps': [{key: unit[key] for key in ('key','title','depends','write_paths')} for unit in units],
                 'created': time.time(), 'extension_revision': control['revision']}
@@ -528,9 +531,24 @@ def catalog_records(service, db, chat_id, channel=None):
             if (flow['plan'] == item['plan'] and flow['item_revision'] == current['revision']
                     and service.work_runtime.view(db, current)['state'] == 'IDLE'):
                 handoff = flow['revision']
+        transfer = db.execute("SELECT data FROM collaboration WHERE kind='workspace_quota_handoff' AND id=?", ('quota-handoff:'+str(flow.get('revision')),)).fetchone() if item.get('quota_handoff') else None
+        if transfer:
+            transfer = json.loads(transfer[0])
+            if transfer['state']=='blocked':
+                reason='额度接续未派发。'+transfer['reason']
+            elif transfer['state']=='sent':
+                reason='额度接续已派发，原协作记录已保留。'
+                handoff=None
+            else:
+                reason='伙伴额度已用尽，正在核对接手条件。'
+                handoff=None
+        if state == 'PAUSED' and not handoff and '停止' in (reason or ''):
+            reason += '。原执行的退出状态或接续条件尚未核实，请查看任务详情。'
+        if state == 'RUNNING' and flow.get('quota_wait'):
+            reason = flow['quota_wait']['message']
         result.append({'id': identity, 'title': item['title'], 'strategy': item['strategy'],
                        'origin': item['origin'], 'created': item['created'], 'state': 'WAITING_APPROVAL' if approvals else state,
-                       'approvals': approvals, 'reason': None if approvals else reason,
+                       'quota_wait': bool(flow.get('quota_wait')), 'approvals': approvals, 'reason': None if approvals else reason,
                        'requirement': row['original_goal'] or row['goal'], 'turns': partner_turns(service, db, item),
                        'output': item.get('output'), 'candidate': item.get('candidate'),
                        'handoff_revision': handoff,

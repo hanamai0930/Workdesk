@@ -89,6 +89,8 @@ class CollaborationScheduler:
         self.s.leader_preparation.tick()
         self.s.host_preparation.tick()
         if hasattr(self.s,'work_flows'):self.s.work_flows.tick()
+        from .workspace_quota_recovery import dispatch as quota_dispatch
+        quota_dispatch(self.s)
         if hasattr(self.s,'planning'):self.s.planning.tick()
         if hasattr(self.s,'ui_features'):self.s.ui_features.tick()
         with self.s.lock:

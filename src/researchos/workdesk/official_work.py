@@ -47,7 +47,7 @@ def work_access(value, binding, spec):
     return value
 
 
-def send(service, db, payload, *, cooperative=None, workspace_relocated=False):
+def send(service, db, payload, *, cooperative=None, workspace_relocated=False,workspace_followup=False):
     if not implementation_matches(service.locations, service.implementation):
         raise ValueError('后端程序已更新，请先重载空闲控制服务。')
     # Scheduled/goal operations call this boundary inside their own command.
@@ -113,20 +113,30 @@ def send(service, db, payload, *, cooperative=None, workspace_relocated=False):
             elif not recovery:
                 from .partner_connections import check_frozen
                 check_frozen(db, previous,service.locations)
-                partner_resume=partner_task.resume_reference(task,prior,access=payload.get('access'))
+                access = task['spec'].get('access', 'workspace')
+                if workspace_followup and not partner_task.native_continuation(previous, access=access):
+                    # A separate native session is valid only for an explicit workspace continuation.
+                    # Do not catch failures to resume, or retry a possibly dispatched turn.
+                    reference = partner_task.completed_reference(task, prior)
+                    handoff = {'prior_attempt_id': prior['id'], 'prior_run_id': reference['resume_run_id'],
+                               'prior_session_id': reference['resume_session'], 'connection_id': binding['id'],
+                               'connection_revision': binding['revision'], 'reason': 'workspace_context'}
+                else:
+                    partner_resume=partner_task.resume_reference(task,prior,access=payload.get('access'))
         if prior and not partner and not workspace_relocated and not service.independent.describe(task['spec']['provider'])['native_resume']:
             raise ValueError('此工作端的原生会话恢复尚未接通，请新建独立Work；不会悄悄丢弃历史。')
         spec=task['spec'];before=digest(spec)
         if 'plan_only' in payload:
             if payload['plan_only']:spec['plan_only']=True
             else:spec.pop('plan_only',None)
-        if handoff:
+        model_change = bool(handoff and handoff.get('reason') != 'workspace_context')
+        if model_change:
             access=work_access(payload.get('access',spec.get('access')),binding,spec)
             if not any(m['id']==access and m['supported'] for m in binding.get('permission_modes',[])):
                 raise ValueError('所选模型不支持当前会话的权限设置。')
             spec.update(provider=binding['provider'],partner_connection=dict(binding),independent_service=partner_task.descriptor(binding))
             spec.pop('execution_resource',None)
-        changed_partner = partner and (handoff or any(spec.get(k) != binding.get(k) for k in ('model','effort')))
+        changed_partner = partner and (model_change or any(spec.get(k) != binding.get(k) for k in ('model','effort')))
         if changed_partner:
             spec['partner_connection'] = dict(binding)
         if not partner or changed_partner:

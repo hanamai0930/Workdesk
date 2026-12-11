@@ -122,8 +122,24 @@ func (a *App) partnerTaskResume(p, parent, binding, connection, account map[stri
 			return nil, errors.New("原窗口权限模式已变化，请另开工作")
 		}
 		snapshot, _ := old["connection_snapshot"].(map[string]any)
-		if snapshot == nil || snapshot["route"] != connection["route"] || connectionAPIProvider(snapshot) != connectionAPIProvider(connection) || str(snapshot["model"]) == str(connection["model"]) {
-			return nil, errors.New("原工作端路线或所选型号与切换记录不符")
+		if snapshot == nil || snapshot["route"] != connection["route"] || connectionAPIProvider(snapshot) != connectionAPIProvider(connection) {
+			return nil, errors.New("原工作端路线与交接记录不符")
+		}
+		sameModel := str(snapshot["model"]) == str(connection["model"])
+		if handoff["reason"] == "workspace_context" {
+			permission, _ := old["resolved_permission"].(map[string]any)
+			if !sameModel || permission["value"] != access || old["stop_requested"] == true {
+				return nil, errors.New("工作接续须沿用已完成回合的型号和权限")
+			}
+			release, err := a.partnerNativeRelease(binding)
+			if err != nil {
+				return nil, err
+			}
+			if release.Resume.Method != "" && release.Resume.supports(binding, access) {
+				return nil, errors.New("工作端支持准确原生续跑，未切换会话")
+			}
+		} else if sameModel || handoff["reason"] != nil {
+			return nil, errors.New("原工作端型号与切换记录不符")
 		}
 		_, err = receivedPartnerTurnResult(old)
 		return nil, err

@@ -505,6 +505,20 @@ class WorkFlows:
                                 continue
                             row = self.save(db, {**row, 'state': 'RUNNING', 'started_at': time.time(),
                                                  'reason': '预约已启动，按原授权继续'}, 'schedule_started')
+                        from .workspace_quota_recovery import gate as quota_gate, queue as quota_queue
+                        quota = quota_gate(self.s,db,item,row,state,unit)
+                        if quota:
+                            action,message,alternate=quota
+                            if action=='wait':
+                                if (row.get('quota_wait') or {}).get('message')!=message:
+                                    self.save(db,{**row,'quota_wait':{'message':message},'reason':message},'quota_wait')
+                            else:
+                                stopped=self.save(db,{**row,'state':'PAUSED','quota_wait':None,'reason':message},'quota_paused')
+                                if action=='handoff':
+                                    quota_queue(self.s,db,stopped,alternate)
+                            continue
+                        if row.get('quota_wait'):
+                            row=self.save(db,{**row,'quota_wait':None,'reason':'已重新核对额度和派发条件'},'quota_rechecked')
                         if state in {'BLOCKED', 'RESULTS_AVAILABLE'}:
                             settled = {**row, 'state': 'PAUSED' if state == 'BLOCKED' else state, 'reason': reason}
                             if state == 'RESULTS_AVAILABLE':

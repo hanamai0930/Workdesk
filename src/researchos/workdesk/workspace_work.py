@@ -266,7 +266,10 @@ class WorkspaceWork:
         from .workspace_context import (chapter_pending_prompt, context_for, decision_prompt, decision_references,
                                         follow_on_pending_prompt, handoff_sources, source_receipts, turn_decisions)
 
-        provider = effective['_connection_binding']['provider']
+        from .workspace_quota_guard import require_available
+        binding = effective['_connection_binding']
+        require_available(self.s, db, binding['id'], binding['revision'])
+        provider = binding['provider']
         decisions, historical = turn_decisions(db, self.s, project_id,
             work['origin']['chat_id'] if work else chat['id'], work['id'] if work else None)
         chapter = (room.get('chapters') or [{}])[-1]
@@ -311,6 +314,8 @@ class WorkspaceWork:
             result = self.s.scenes.send(db, effective, selected_preset=selected_preset)
         elif migration:
             result = self.s.file_inspector.send(db, effective, workspace_relocated=True)
+        elif work:
+            result = self.s.file_inspector.send(db, effective, workspace_followup=True)
         else:
             result = self.s.file_inspector.send(db, effective)
         result = self.s.resources.complete(db, result, resource)
@@ -321,6 +326,8 @@ class WorkspaceWork:
         instruction = {'id': self.s.command_identity, 'origin': origin, 'text': text, 'references': references,
                        'at': time.time(), 'attempt_id': result['launch_attempt'], 'baseline': baselines.get(name),
                        'baselines': baselines, 'deliver': deliver}
+        if result.get('resume_mode') == 'handoff':
+            instruction['continuation'] = 'handoff'
         if collaboration_source:
             instruction['source_collaboration'] = collaboration_source
         if source_message_id:
@@ -535,6 +542,8 @@ class WorkspaceWork:
                 row = {**{key: work[key] for key in ('id', 'task_id', 'origin', 'title', 'file', 'partner_id', 'created', 'delivery')},
                        'state': state, 'files': files, 'last_instruction_at': instruction['at'],
                        'display_side': execution_side(db, work, run and run['id']), 'approvals': approvals}
+                if instruction.get('continuation'):
+                    row['continuation'] = instruction['continuation']
                 source = work['instructions'][0].get('source_collaboration')
                 if source:
                     row['source_collaboration'] = source

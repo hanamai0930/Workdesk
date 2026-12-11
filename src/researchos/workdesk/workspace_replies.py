@@ -75,6 +75,10 @@ class WorkspaceReplies:
                 db.execute('SAVEPOINT workspace_reply')
                 try:
                     with task_snapshot_transaction(self.s.locations.data/'tasks'):
+                        from .workspace_quota_guard import require_available
+                        member=request['member'].get('reference') or request['member']
+                        if member.get('connection_id'):
+                            require_available(self.s,db,member['connection_id'],member.get('connection_revision'))
                         pending,result = self.rooms.reserve(db,row,request)
                 except (ValueError,OSError) as error:
                     db.execute('ROLLBACK TO workspace_reply')
