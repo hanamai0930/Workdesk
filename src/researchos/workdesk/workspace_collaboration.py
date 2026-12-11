@@ -368,6 +368,7 @@ def record_delivery(service, db, flow):
     row = {'id': identity, 'work_id': flow['item_id'], 'origin': origin,
            'channel': origin['channel'], 'at': (attempt.get('result') or {}).get('ended_at') or flow['updated'],
            'href': record_href(flow['item_id']), 'attempt_id': attempt['id'],
+           'provider':service.store.task(run['task_id'], db)['spec']['provider'],
            'text': '已交付《' + Path(collaboration['output']).name + '》' if collaboration['output'] else '协作已交付：' + collaboration['title']}
     service.collaboration.put(db, RECEIPT, row)
 
@@ -376,7 +377,7 @@ def delivery_receipts(service, db, chat_id):
     rows = (json.loads(row[0]) for row in db.execute("SELECT data FROM collaboration WHERE kind=? AND json_extract(data,'$.origin.chat_id')=?",
                                                     (RECEIPT, chat_id)))
     return [{**{key: row[key] for key in ('id','work_id','channel','at','text')},
-             'attempt_id': row.get('attempt_id'), 'href': record_href(row['work_id'])} for row in rows
+             'provider':row.get('provider'), 'attempt_id': row.get('attempt_id'), 'href': record_href(row['work_id'])} for row in rows
             if not service.work_records.display(db, 'item', row['work_id']).get('deleted')]
 
 

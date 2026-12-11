@@ -1,5 +1,7 @@
 import {TeamActions,TeamReply,TeamRequest} from './workspace-partner-stream';
-import {DeliveryReader,DeliveryPreview} from './workspace-delivery-preview';
+import {useReceiptStyle} from './workspace-receipt-preference';
+import {DeliveryReceipt} from './workspace-delivery-receipt';
+import {DeliveryReader} from './workspace-delivery-preview';
 import {Fragment, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type FormEvent, type ReactNode} from 'react';
 import {ArrowUp, ArrowUpRight, AtSign, CheckSquare, ChevronDown, ChevronRight, ClipboardList, Columns2, Copy, Download, Ellipsis, FolderClock, FolderClosed, Globe2, LibraryBig, ListPlus, MessagesSquare, MessageSquare, PanelLeftClose, PanelRight, Plus, Quote as QuoteIcon, ScrollText, Settings2, Shield, Users, Wrench, X} from 'lucide-react';
 import {Button} from '../components/ui/button';
@@ -188,6 +190,7 @@ export function WorkspaceChatPage({view}:{view:View}) {
   const scrollPositions=useRef<Record<string,{top:number;bottom:boolean}>>({});
   const key=roomOwner(view);
   const identity=coreClient.identity();
+  const [receiptStyle,setReceiptStyle]=useReceiptStyle(JSON.stringify([identity?.instance_id,view.chatId]));
   const scopeKey=(side:Side)=>identity&&view.chatId?'workdesk.workspace.turn-config:'+JSON.stringify([identity.instance_id,identity.data_root,key,side]):'';
   function sessionFor(side:Side) {
     const id=scopeKey(side);
@@ -842,7 +845,10 @@ export function WorkspaceChatPage({view}:{view:View}) {
       <header className="panehead">
         {onWork?<span className="av work-avatar" aria-hidden="true"><ClipboardList/></span>:<WorkspaceAvatar provider={view.channel}/>}
         <div><h3>{onWork?'工作记录':roomName(view.channel)}</h3><div className="sub">{onWork?'任务执行与修改记录':view.channel==='group'?'8 位伙伴':'伙伴私聊'}</div></div>
-        <div className="tail"><button type="button" className="trace" aria-haspopup="dialog" disabled={blocked} onClick={event=>openConfiguration(side,side,'session',event.currentTarget)}><Settings2/>会话设置</button>{onWork?<button type="button" className="chip" onClick={()=>newTask('work')}><Plus/>新任务</button>:
+        <div className="tail">{!onWork&&receipts.length>0&&<select className="trace wd-receipt-style" aria-label="交付回执样式" value={receiptStyle}
+          onChange={event=>setReceiptStyle(event.currentTarget.value==='message'?'message':'preview')}>
+          <option value="message">消息型回执</option><option value="preview">预览型回执</option>
+        </select>}<button type="button" className="trace" aria-haspopup="dialog" disabled={blocked} onClick={event=>openConfiguration(side,side,'session',event.currentTarget)}><Settings2/>会话设置</button>{onWork?<button type="button" className="chip" onClick={()=>newTask('work')}><Plus/>新任务</button>:
           messages.filter(message=>message.role==='assistant').length>=2&&<button type="button" className="chip" disabled={selected.length<2}
             onClick={()=>setComparison({key,ids:selected,open:!comparisonOpen})}>并排比较{selected.length>0?' '+selected.length:''}</button>}</div>
       </header>
@@ -878,11 +884,8 @@ export function WorkspaceChatPage({view}:{view:View}) {
                 const delivered=item.receipt&&channelTasks.find(task=>task.id===item.receipt?.work_id);
                 const teamReceipt=item.receipt&&channelTeams.find(team=>team.id===item.receipt?.work_id);
                 const finalTurn=teamReceipt?.turns?.find(turn=>turn.step==='deliver'&&turn.attempt_id===item.receipt?.attempt_id);
-                const previewFile=delivered?.files?.[0]||delivered?.file;
-                const olderReceipt=!!item.receipt?.attempt_id&&receipts.filter(row=>row.work_id===item.receipt?.work_id).length>1;
-                const taskSide=delivered?.display_side||'work';
-                const taskHref=item.receipt&&workspaceHref(chat.id,view.channel,taskSide,{kind:'task',id:item.receipt.work_id});
-                const exactHref=olderReceipt&&(delivered?.files?.length||delivered?.file?'/file/':'/activity/')+encodeURIComponent(item.receipt?.attempt_id||'');
+                const receiptHref=item.receipt&&(item.receipt.href||workspaceHref(chat.id,view.channel,'work',{kind:'task',id:item.receipt.work_id})+
+                  (item.receipt.attempt_id?((delivered?.files?.length||delivered?.file)?'/file/':'/activity/')+encodeURIComponent(item.receipt.attempt_id):''));
                 return <Fragment key={item.id}>
                   {room?.chapters?.filter(value=>value.at<item.at&&(!index||value.at>=visibleTimeline[index-1].at)).map(value=><div className="date" key={value.id}>第 {value.number} 篇 · {value.title}</div>)}
                   {(index===0||date!==day.format(visibleTimeline[index-1].at*1000))&&<div className="date">{date}</div>}
@@ -896,14 +899,8 @@ export function WorkspaceChatPage({view}:{view:View}) {
                     <article className="task-receipt">{timeElement(item.at)}
                       <span>{partnerName(item.compaction.provider)} 完成第 {item.compaction.number} 次压缩</span>
                     </article>:
-                    <div data-work-receipt={item.receipt!.work_id}>
-                    {teamReceipt&&finalTurn&&<TeamReply team={teamReceipt} turn={finalTurn}/>}
-                    <article className="task-receipt">
-                      {timeElement(item.at)}<span>{delivered?partnerName(delivered.partner_id)+' ':''}{item.receipt!.text}</span>
-                      <a className="receipt-link" href={item.receipt!.href||(taskHref||'')+(exactHref||'')}>{taskSide==='chat'?'查看改动':'去 Work 查看'}<ArrowUpRight/></a>
-                    </article>
-                    {previewFile&&delivered&&item.receipt?.attempt_id&&<DeliveryPreview work={delivered.id} attempt={item.receipt.attempt_id} file={previewFile}/>}
-                    </div>}
+                    <DeliveryReceipt mode={receiptStyle} receipt={item.receipt!} provider={item.receipt?.provider||delivered?.partner_id||finalTurn?.provider}
+                      href={receiptHref!}/>}
                   {linked&&item.message?.id===latestWorkMessage.get(linked.id)&&<section className="task-receipt" aria-label="已关联工作">
                     <span>{linked.display_side==='chat'?'在 Chat 处理':'已交给 Work'} · {workState(linked.state)}</span>
                     <a className="receipt-link" href={workspaceHref(chat.id,view.channel,linked.display_side||'work',{kind:'task',id:linked.id})}>查看任务<ArrowUpRight/></a>
@@ -1255,7 +1252,7 @@ export function WorkspaceChatPage({view}:{view:View}) {
              onDecisionSource={blocked?undefined:(...source)=>void openWorkDecision(...source)}
              onFollowup={(task,basedOn,currentBase)=>{selectFollowup(task,view.side,basedOn,currentBase);location.hash=workspaceHref(chat.id,view.channel,view.side);}}/>}
           {!pure&&!view.taskId&&showFiles&&<WorkspaceFileSidebar key={chat.project_id} project={chat.project_id} onReference={addObject} onTarget={selectTarget} onClose={()=>setShowFiles(false)}/>}
-          {!pure&&!view.taskId&&!showFiles&&<DeliveryReader key={chat.id+':'+view.channel}/>}
+          {!pure&&!view.taskId&&!showFiles&&<DeliveryReader key={chat.id+':'+view.channel+':'+receiptStyle}/>}
         </div>
       </div>
     </>}

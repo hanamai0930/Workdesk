@@ -574,7 +574,7 @@ class WorkspaceWork:
                         identity += ':' + attempt_id
                         text += f'（第 {index + 1} 版）'
                     receipts.append({'id': identity, 'work_id': work['id'], 'channel': work['origin']['channel'],
-                                     'at': delivery['at'], 'text': text, 'attempt_id': attempt_id, 'version': index + 1})
+                                     'provider':work['partner_id'], 'at': delivery['at'], 'text': text, 'attempt_id': attempt_id, 'version': index + 1})
             from .workspace_collaboration import catalog_records, delivery_receipts
             receipts.extend(delivery_receipts(self.s, db, chat_id))
             return {'tasks': tasks, 'followups': followups, 'receipts': sorted(receipts, key=lambda item: (item['at'], item['id'])),
