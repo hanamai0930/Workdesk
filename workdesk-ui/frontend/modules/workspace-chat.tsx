@@ -528,8 +528,8 @@ export function WorkspaceChatPage({view}:{view:View}) {
     const hashes=baselines[destination];
     const targets=followup&&entry.currentBase?[entry.currentBase]:!files.length||(files.length===1&&!files[0].trim())?[]:
       hashes?.length===files.length&&hashes.every((target,index)=>target.file===files[index])?hashes:undefined;
-    const selection=entry.configurations[workSlot]||sessionFor('work')[workSlot];
-    const connection=effectiveTurn(allChoices,'work',selection,view.channel==='group'?undefined:defaultConnection(view.channel));
+    const selection=entry.configurations[workSlot]||(!entry.team?sessionFor('work')[workSlot]:undefined);
+    const connection=effectiveTurn(allChoices,'work',selection,entry.team||view.channel==='group'?undefined:defaultConnection(view.channel));
     const windowAvailable=!followup&&targets?.length===0&&!entry.objects.length&&connection?.connection.permission_modes?.some(mode=>mode.id==='computer_only'&&mode.supported&&mode.requires_computer_window);
     const windowOnly=!followup&&!!entry.windowOnly;
     const confirmed=windowOnly?!!(windowAvailable&&entry.computerWindow):connection?.value.access!=='full'||entry.fullConfirmation===selectionStamp(connection.value);
@@ -737,8 +737,11 @@ export function WorkspaceChatPage({view}:{view:View}) {
     setActionError('');
     setTaskSetup(destination);
     setBaselines(previous=>({...previous,[destination]:[]}));
+    const preferred=team.alternate_connection;
+    const recipient=preferred&&allChoices.find(option=>option.connection.id===preferred.id&&
+      String(option.connection.revision)===String(preferred.revision)&&quota[preferred.id]?.state!=='exhausted');
     changeDraft({...emptyDraft,fullConfirmation:undefined,computerWindow:undefined,currentBase:undefined,basedOn:undefined,
-      configurations:current.configurations,team,title:teamTitle(team),
+      configurations:{...current.configurations,[workSlot]:recipient?selectionFor(recipient,'work'):undefined},team,title:teamTitle(team),
       files:team.output?[team.output]:[],text:teamInstruction},'work');
     inputs.current.work?.focus();
   }

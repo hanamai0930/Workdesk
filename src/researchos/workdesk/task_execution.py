@@ -311,7 +311,8 @@ class TaskExecutionCommands:
             required={c['id'] for c in task['spec']['checks']}
             result['validation']={'status':'CHECKS_FAILED' if any(r['exit_code']!=0 or r.get('cancelled') for r in latest_checks.values()) else
                                   'CHECKS_PASSED_PENDING_REVIEW' if required and required<=latest_checks.keys() else 'NOT_FULLY_CHECKED',
-                                  'latest_checks':{k:{'exit_code':v['exit_code'],'cancelled':v.get('cancelled')} for k,v in latest_checks.items()},
+                                  'latest_checks':{k:{field:v[field] for field in ('exit_code','cancelled','delivery_evidence') if field in v}
+                                                   for k,v in latest_checks.items()},
                                   'acceptance':'NOT_PERFORMED','not_protocol_status':True}
             if result.get('controller_checks_error'):result['validation'].update(status='CHECKS_FAILED',controller_error=result['controller_checks_error'])
             if task['spec'].get('controller_checks'):result['validation']['check_source']='EXACT_APPROVED_ARGV_AFTER_NATIVE_TURN'

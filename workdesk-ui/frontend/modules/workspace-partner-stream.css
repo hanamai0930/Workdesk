@@ -1,3 +1,4 @@
+@scope ([data-ui-module="workspace-chat"]) {
 .workspace-frame .wd-team-turn .body,
 .workspace-frame .wd-chat-work-card .body { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .workspace-frame .wd-team-turn .meta,
@@ -15,3 +16,4 @@
 .workspace-frame .wd-chat-work-card .row { display: flex; flex-wrap: wrap; gap: 10px; }
 .workspace-frame .wd-chat-work-card .meta { flex-wrap: wrap; }
 .workspace-frame .wd-team-turn .wd-safe-markdown, .workspace-frame .wd-chat-work-card .wd-safe-markdown { margin: 5px 0; max-width: 100%; }
+}

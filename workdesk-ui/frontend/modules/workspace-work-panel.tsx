@@ -1,3 +1,5 @@
+import {verificationLabels} from './workspace-delivery-receipt';
+import {ProgressLine} from './workspace-progress';
 import {useEffect, useRef, useState} from 'react';
 import {ArrowLeft, ClipboardList, Download, FileText, GitPullRequest, PanelRight, Quote, X} from 'lucide-react';
 import {Button} from '../components/ui/button';
@@ -256,6 +258,7 @@ export function WorkCard({work,chatId,disabled,onRefresh}: {work:Work;chatId:str
         <span className="sub" role="status">{workState(work.state)}</span></div>
       <div>
         <p className={work.answer?'wd-work-subject':''}>{work.title}</p>
+        {work.progress&&<ProgressLine progress={work.progress}/>}
         {work.answer&&<SafeMarkdown text={work.answer}/>}
         <div className="row">
           {files.length>0&&<a className="trace filechip" href={workspaceHref(chatId,work.origin.channel,'work',{kind:'task',id:work.id,file:true})}><FileText aria-hidden="true"/>
@@ -270,6 +273,15 @@ export function WorkCard({work,chatId,disabled,onRefresh}: {work:Work;chatId:str
       <WorkspaceApprovals approvals={work.approvals} disabled={disabled} onRefresh={onRefresh}/>
     </div>
   </article>;
+}
+
+function Verification({delivery}:{delivery:NonNullable<Work['delivery']>}) {
+  const report=delivery.verification;
+  if(!report)return null;
+  return <details><summary>交付自检 · {verificationLabels[report.state]}</summary>
+    {report.issues.map(issue=><p key={issue}>{issue}</p>)}
+    {!!report.checks.length&&<p>正常退出的项目检查 · {report.checks.join('、')}</p>}
+  </details>;
 }
 
 function DeliveryReview({taskId,delivery}:{taskId:string;delivery:NonNullable<Work['delivery']>}) {
@@ -305,6 +317,7 @@ function DeliveryReview({taskId,delivery}:{taskId:string;delivery:NonNullable<Wo
 
   return <section className="detailbox" aria-label="交付验收">
     <h4>交付验收</h4>
+    <Verification delivery={delivery}/>
     <p role="status">{result?.decision?.value==='accept'?'已验收':result?.decision?.value==='return'?'已退回':result?'待验收':'正在核对交付版本…'}</p>
     {error&&<p role="alert">{error} <button type="button" className="chip" onClick={()=>{setResult(undefined);setRetry(n=>n+1);}}>重新读取验收记录</button></p>}
     {pending.map(item=><button key={item.id} type="button" className="chip" disabled={busy} onClick={()=>void run(async()=>{
@@ -407,6 +420,7 @@ export function WorkInspector({id,view,onClose,onFollowup,onRefresh,refreshKey,o
           <p>{partnerName(work.partner_id)} 执行</p>
           <p><span className="worktag">{workState(work.state)}</span>　委托 <time>{stamp.format(work.created*1000)}</time>
             {work.delivery&&<>　交付 <time>{stamp.format(work.delivery.at*1000)}</time></>}</p>
+          {work.progress&&<ProgressLine progress={work.progress}/>}
           <div className="tabline">
             <a className="chip" href={workspaceHref(work.origin.chat_id,work.origin.channel,'chat')}>回到{roomName(work.origin.channel)} Chat</a>
             <button type="button" className="chip" onClick={()=>onFollowup(work)}>{work.delivery?'继续修改':'补充修改'}</button>
@@ -454,6 +468,7 @@ export function WorkInspector({id,view,onClose,onFollowup,onRefresh,refreshKey,o
         </details>}</>}
         {(tab==='activity'||tab==='versions')&&work.rounds.map((round,index)=><section className="detailbox wd-chat-round" id={'workspace-round-'+round.attempt_id} key={round.attempt_id}>
           <h4>第 {index+1} 轮 · {round.delivery?'已交付':workState(round.state)}</h4>
+          {round.delivery&&<Verification delivery={round.delivery}/>}
           {tab==='activity'&&<>{round.compactions?.map(item=><div className="task-receipt" key={item.id}>
             <time dateTime={new Date(item.at*1000).toISOString()}>{stamp.format(item.at*1000)}</time>
             <span>{partnerName(item.provider)} 完成第 {item.number} 次压缩</span>

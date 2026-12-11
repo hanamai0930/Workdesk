@@ -53,7 +53,10 @@ def independent(service, db, work, attempt_id):
     if not files:
         steps.append({'provider': provider, 'label': '交付文字结果', 'at': version['at']})
     steps.sort(key=lambda step: step['at'])
-    return summary(instruction['text'], provider, delivered_answer(db, attempt), steps, files)
+    preview = summary(instruction['text'], provider, delivered_answer(db, attempt), steps, files)
+    if preview and version.get('verification'):
+        preview['verification'] = version['verification']['state']
+    return preview
 
 
 def cooperative(service, db, work_id, attempt_id):

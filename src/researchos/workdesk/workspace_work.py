@@ -6,6 +6,7 @@ from pathlib import Path, PureWindowsPath
 import time
 
 from . import workspace, workspace_supplements as supplements
+from . import workspace_delivery_validation as delivery_validation
 from .contracts import bounded_text
 from .discussion_references import workspace_message_href
 from .discussion_rooms import text_hash
@@ -186,6 +187,12 @@ class WorkspaceWork:
         project = self.s.file_inspector.project(db, project_id)
         if work and work['project_id'] != project_id:
             raise ValueError('请在任务所属工作区补充指令。')
+        origin = {'chat_id': chat['id'], 'channel': payload['channel'], 'side': side}
+        context = ''
+        collaboration_source = None
+        if 'source_collaboration' in payload:
+            from .workspace_team_handoff import prepare
+            context, collaboration_source = prepare(self.s, db, payload['source_collaboration'], origin, project_id)
         names, targets = self.targets(db, payload, work, project['root'], project_id)
         if names or payload.get('work_access') != 'computer_only':
             self.s.workspace_chats.locations.space.guard(db, project_id, project['root'],
@@ -194,19 +201,13 @@ class WorkspaceWork:
         baselines = {name: version_of(value) if value else None for name, value in targets.items()}
         base_attempt = self.continuation_base(work, payload, baselines) if work else None
 
-        origin = {'chat_id': chat['id'], 'channel': payload['channel'], 'side': side}
         references = self.s.workspace_chats.quotes(db, room, payload.get('references', []))
         objects = self.object_references(db, project_id, payload.get('object_references', []))
         reply_to = {ref['source'].get('in_reply_to') for ref in references if isinstance(ref.get('source'), dict)} - {None}
         candidates = [message for message in room['messages'] if message.get('role') == 'assistant' and
                       (message.get('source') or {}).get('in_reply_to') in reply_to]
         excerpts = [{'member': (ref.get('member') or {}).get('name'), 'text': ref['text']} for ref in references]
-        goal = text
-        collaboration_source = None
-        if 'source_collaboration' in payload:
-            from .workspace_team_handoff import prepare
-            context, collaboration_source = prepare(self.s, db, payload['source_collaboration'], origin, project_id)
-            goal += context
+        goal = text + context
         if base_attempt:
             goal += '\n\n本轮以已核对的上一版本为基础。'
         elif payload.get('base_mode') == 'current':
@@ -216,6 +217,8 @@ class WorkspaceWork:
         if excerpts:
             goal += '\n\n用户选定的素材：\n' + json.dumps(excerpts, ensure_ascii=False)
         goal += self.object_context(objects)
+        if deliver and delivery_validation.evidence_files({'writable':names}):
+            goal += '\n最终源码定稿后，请复核构建和代表用例，复跑先前失败的用例，说明实测结果和待验证项。'
         if names:
             goal += ('\n在工作区中保存全部指定文件。完成后说明改动和交付文件。' if deliver else
                      '\n根据本轮指令处理上述文件并说明进展，整项工作在后续回合交付。')
@@ -500,6 +503,10 @@ class WorkspaceWork:
         version = {'at': result_data['ended_at'], 'result_id': result['id'], 'snapshot_hash': result['snapshot_hash'],
                    'attempt_id': attempt['id'], 'manifest': expected, **expected.get(work['file'], {})}
         work['display_side'] = execution_side(db, work, result_data.get('partner_run_id'))
+        if instruction['deliver']:
+            verification = delivery_validation.review(db, task, attempt, expected)
+            if verification:
+                version['verification'] = verification
         work['versions'][attempt['id']] = version
         prior = (delivery_manifest(work, work['delivery']) if work['delivery']
                  else baseline_manifest(work, work['instructions'][0]))
@@ -520,7 +527,7 @@ class WorkspaceWork:
                 native = observations(db, [item['attempt_id'] for item in rounds])
                 for item in rounds:
                     item['compactions'] = native.get(item['attempt_id'], {}).get('events', [])
-                return {'work': {**work, 'display_side': execution_side(db, work, rounds[-1].get('run_id')),
+                return {'work': {**work, 'progress': rounds[-1].get('progress'), 'display_side': execution_side(db, work, rounds[-1].get('run_id')),
                                  'state': rounds[-1]['state'], 'rounds': rounds}}
             chat = self.s.workspace_chats.chat(db, chat_id)
             tasks, followups, receipts = [], [], []
@@ -542,6 +549,8 @@ class WorkspaceWork:
                 row = {**{key: work[key] for key in ('id', 'task_id', 'origin', 'title', 'file', 'partner_id', 'created', 'delivery')},
                        'state': state, 'files': files, 'last_instruction_at': instruction['at'],
                        'display_side': execution_side(db, work, run and run['id']), 'approvals': approvals}
+                if state == 'RUNNING':
+                    row['progress'] = self.progress(run, attempt, instruction['at'])
                 if instruction.get('continuation'):
                     row['continuation'] = instruction['continuation']
                 source = work['instructions'][0].get('source_collaboration')
@@ -592,11 +601,18 @@ class WorkspaceWork:
         return 'DELIVERED' if attempt['id'] in delivery_attempts(work) else 'NO_FILE_CHANGE'
 
     @staticmethod
+    def progress(run, attempt, fallback_at):
+        observed = (run or {}).get('workspace_progress') or {}
+        if isinstance(observed.get('label'), str) and isinstance(observed.get('at'), (float, int)):
+            return {'label': observed['label'], 'at': observed['at']}
+        return {'label': '已派发，等待工作端进展', 'at': attempt.get('started') or fallback_at}
+
+    @staticmethod
     def active_run(db, work, attempt):
         if attempt['state'] not in ACTIVE or attempt.get('stop_requested') or not db.execute(
                 "SELECT 1 FROM sqlite_master WHERE name='core_partner_objects'").fetchone():
             return None, []
-        rows = db.execute("""SELECT r.id,r.data,t.spec_hash FROM core_partner_objects r JOIN tasks t ON t.id=?
+        rows = db.execute("""SELECT r.id,json_remove(r.data,'$.last_event','$.prompt','$.result') AS data,t.spec_hash FROM core_partner_objects r JOIN tasks t ON t.id=?
             WHERE r.kind='run' AND json_extract(r.data,'$.parent_task_id')=t.id
               AND json_extract(r.data,'$.parent_attempt_id')=?""",
                           (work['task_id'], attempt['id'])).fetchall()
@@ -623,6 +639,7 @@ class WorkspaceWork:
         from .workspace_replies import supports_current_supplement
         return {'attempt_id': attempt['id'], 'state': 'WAITING_APPROVAL' if approvals else self.round_state(work, instruction, attempt),
                 'answer': delivered_answer(db, attempt), 'run_id': run['id'] if run else result.get('partner_run_id'),
+                'progress': self.progress(run, attempt, instruction['at']) if attempt['state'] == 'RUNNING' and not approvals else None,
                 'version': version, 'can_steer': bool(run and supports_current_supplement(run)),
                 'delivery': delivery, 'problem': problem, 'approvals': approvals}
 

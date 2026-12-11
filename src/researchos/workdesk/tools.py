@@ -10,6 +10,7 @@ import time
 from .paths import clean_env, legacy, process_identity
 from .store import canonical, digest, uid
 from . import workspace
+from . import workspace_delivery_validation as delivery_validation
 
 
 DEFINITIONS = [
@@ -130,6 +131,11 @@ class ToolRunner:
         self.check_cancel()
         argv=[str(self.locations.python) if value=='{python}' else value for value in check['argv']]
         env=clean_env();env['PYTHONDONTWRITEBYTECODE']='1'
+        evidence_names=delivery_validation.evidence_files(self.spec)
+        evidence=None
+        if evidence_names:
+            evidence=delivery_validation.identify(argv,evidence_names,self.root) or {'kind':'project_check'}
+            evidence['before']=delivery_validation.fingerprints(self.root,evidence_names)
         # Only exact approved argv, shell=False. This is not network/OS isolation.
         proc=subprocess.Popen(argv,cwd=self.root,env=env,stdin=subprocess.DEVNULL,stdout=subprocess.PIPE,stderr=subprocess.PIPE,
                               creationflags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0)
@@ -163,6 +169,9 @@ class ToolRunner:
             result={'check_id':identity,'exit_code':proc.returncode,'cancelled':cancelled,
                     **{k:v.decode('utf-8','replace') for k,v in captured.items()},'owned_job':scope,
                     'arbitrary_external_processes':'UNKNOWN'}
+            if evidence:
+                evidence['after']=delivery_validation.fingerprints(self.root,evidence_names)
+                result['delivery_evidence']=evidence
             self.event('check_process_exited',result)
             return result
         finally:

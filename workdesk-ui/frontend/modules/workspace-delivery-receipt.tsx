@@ -3,14 +3,15 @@ import {ArrowUpRight} from 'lucide-react';
 import {coreClient} from '../core/client';
 import {partnerName} from '../lib/partner-labels';
 import {WorkspaceAvatar} from './workspace-avatar';
-import type {WorkReceipt} from './workspace-chat-data';
+import type {DeliveryVerification,WorkReceipt} from './workspace-chat-data';
 import {DeliveryFileLink,DeliveryPreview} from './workspace-delivery-preview';
 import './workspace-delivery-receipt.css';
 
 export type ReceiptMode='message'|'preview';
 type Props={mode:ReceiptMode;receipt:WorkReceipt;provider?:string;href:string};
 type DeliveryFile={file:string;sha256:string;run_id?:string};
-type Preview={provider:string;outcome?:string[];files:DeliveryFile[]};
+type Preview={provider:string;outcome?:string[];files:DeliveryFile[];verification?:DeliveryVerification['state']};
+export const verificationLabels={passed:'已通过',failed:'有失败项',incomplete:'证据待补'};
 const clock=new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false});
 
 function WorkLink({href}:{href:string}){
@@ -75,6 +76,7 @@ function PreviewReply({receipt,provider,href}:Omit<Props,'mode'>){
       {!!preview.outcome?.length&&<div className="wd-receipt-outcome">
         {preview.outcome.map((paragraph,index)=><p key={index}>{paragraph}</p>)}
       </div>}
+      {preview.verification&&<p className="sub">交付自检 · {verificationLabels[preview.verification]}</p>}
       <Artifacts receipt={receipt} files={preview.files} href={href}/>
     </div>
   </article>;

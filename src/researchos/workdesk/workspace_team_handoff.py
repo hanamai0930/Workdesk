@@ -6,6 +6,12 @@ from .execution_constraints import blockers
 from .workspace_collaboration import for_item, record_href
 
 
+def successor(db, identity):
+    return db.execute("""SELECT id FROM collaboration WHERE kind='workspace_work'
+        AND json_extract(data,'$.instructions[0].source_collaboration.item_id')=?
+        ORDER BY updated DESC LIMIT 1""", (identity,)).fetchone()
+
+
 def prepare(service, db, reference, origin, project_id):
     if (not isinstance(reference, dict) or set(reference) != {'item_id', 'revision'}
             or not all(isinstance(value, str) and value for value in reference.values())):
@@ -18,10 +24,13 @@ def prepare(service, db, reference, origin, project_id):
     service.work_records.guard(db, 'item', identity)
     item = db.execute('SELECT * FROM work_items WHERE id=?', (identity,)).fetchone()
     flow = service.work_flows.current(db, identity)
-    if (not flow or flow['state'] != 'PAUSED' or flow['revision'] != reference['revision']
+    waiting = bool(flow and flow['state'] == 'RUNNING' and flow.get('quota_wait'))
+    if (not flow or not (flow['state'] == 'PAUSED' or waiting) or flow['revision'] != reference['revision']
             or flow['plan'] != contract['plan'] or item['state'] != 'OPEN'
             or flow['item_revision'] != item['revision']):
         raise ValueError('协作状态或要求已变化，请刷新后重新选择。')
+    if successor(db, identity):
+        raise ValueError('已有接续任务，请从原协作查看接手伙伴和最新结果。')
     runtime = service.work_runtime.view(db, item)
     if runtime['state'] != 'IDLE':
         raise ValueError('原任务仍在执行、处于人工接管或退出情况待确认，请先在任务详情核对。')
@@ -51,4 +60,9 @@ def prepare(service, db, reference, origin, project_id):
     proof = {**reference, 'href': record_href(identity), 'title': contract['title'],
              'output': context['output'], 'candidate': context['candidate'],
              'attempt_ids': [row['attempt_id'] for row in rows]}
+    if waiting:
+        # Same command transaction as target checks and the successor reservation.
+        # A rejected send rolls back this change, retaining the original quota wait.
+        service.work_flows.save(db, {**flow, 'state':'PAUSED', 'quota_wait':None,
+                                     'reason':'已按本次选择结束额度等待，改由新任务继续。'}, 'quota_handoff_selected')
     return prompt, proof

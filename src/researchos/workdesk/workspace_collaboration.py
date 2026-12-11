@@ -498,6 +498,11 @@ def partner_turns(service, db, item):
         turn = {'id': run['id'], 'attempt_id': attempt['id'], 'step': run['unit_key'],
                 'provider': task['spec']['provider'], 'at': result.get('ended_at') or run['created'],
                 'state': attempt['state'], 'answer': answer[:3200], 'truncated': len(answer) > 3200}
+        if attempt['state'] == 'RUNNING':
+            identity = {'task_id': task['id'], 'partner_id': task['spec']['provider']}
+            native, approvals = service.workspace_work.active_run(db, identity, attempt)
+            if not approvals:
+                turn['progress'] = service.workspace_work.progress(native, attempt, run['created'])
         if run['unit_key'] in ('draft', 'deliver'):
             file = item.get('candidate' if run['unit_key'] == 'draft' else 'output')
             artifact = service.work_artifacts.current(db, run['id']) if file else None
@@ -527,11 +532,18 @@ def catalog_records(service, db, chat_id, channel=None):
         approvals = collaboration_approvals(service, db, item, flow) if state == 'RUNNING' else []
         reason = pause_detail(db, item, flow) if state == 'PAUSED' else flow.get('reason')
         handoff = None
-        if state == 'PAUSED' and row['state'] == 'OPEN':
+        waiting = state == 'RUNNING' and bool(flow.get('quota_wait'))
+        if waiting:
+            reason = flow['quota_wait']['message']
+        if (state == 'PAUSED' or waiting) and row['state'] == 'OPEN':
             current = service.work_items.item(db, identity)
+            from .workspace_team_handoff import successor
+            runtime_state = service.work_runtime.view(db, current)['state']
             if (flow['plan'] == item['plan'] and flow['item_revision'] == current['revision']
-                    and service.work_runtime.view(db, current)['state'] == 'IDLE'):
+                    and runtime_state == 'IDLE' and not successor(db, identity)):
                 handoff = flow['revision']
+            elif runtime_state == 'NEEDS_RECONCILIATION':
+                reason = (reason or '协作暂停') + '。远端是否结束仍待核对，请在任务详情查看执行记录。'
         transfer = db.execute("SELECT data FROM collaboration WHERE kind='workspace_quota_handoff' AND id=?", ('quota-handoff:'+str(flow.get('revision')),)).fetchone() if item.get('quota_handoff') else None
         if transfer:
             transfer = json.loads(transfer[0])
@@ -543,14 +555,22 @@ def catalog_records(service, db, chat_id, channel=None):
             else:
                 reason='伙伴额度已用尽，正在核对接手条件。'
                 handoff=None
-        if state == 'PAUSED' and not handoff and '停止' in (reason or ''):
-            reason += '。原执行的退出状态或接续条件尚未核实，请查看任务详情。'
-        if state == 'RUNNING' and flow.get('quota_wait'):
-            reason = flow['quota_wait']['message']
+        turns = partner_turns(service, db, item)
+        alternate = None
+        if handoff and item['strategy']=='pair':
+            last_provider=turns[-1]['provider'] if turns else item['bindings'][0]['provider']
+            if waiting and turns:
+                # The waiting unit may belong to a different person than the
+                # last completed turn. Never infer the blocked connection then.
+                last_provider=None
+            other=next((r for r in item['bindings'] if r['provider']!=last_provider),None)
+            if other and last_provider:
+                ref=other['member']
+                alternate={'id':ref['connection_id'],'revision':ref['connection_revision']}
         result.append({'id': identity, 'title': item['title'], 'strategy': item['strategy'],
                        'origin': item['origin'], 'created': item['created'], 'state': 'WAITING_APPROVAL' if approvals else state,
                        'quota_wait': bool(flow.get('quota_wait')), 'approvals': approvals, 'reason': None if approvals else reason,
-                       'requirement': row['original_goal'] or row['goal'], 'turns': partner_turns(service, db, item),
+                       'requirement': row['original_goal'] or row['goal'], 'turns': turns, 'alternate_connection': alternate,
                        'output': item.get('output'), 'candidate': item.get('candidate'),
                        'handoff_revision': handoff,
                        'participants': [binding['provider'] for binding in item['bindings']],

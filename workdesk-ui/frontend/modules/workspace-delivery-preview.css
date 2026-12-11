@@ -1,3 +1,4 @@
+@scope ([data-ui-module="workspace-chat"]) {
 .workspace-frame .wd-delivery-preview {margin:8px 0;min-height:1px;max-width:100%;width:min(420px,100%);font-size:12px;color:var(--muted)}
 .workspace-frame .wd-delivery-preview figcaption {display:flex;flex-wrap:wrap;align-items:center;gap:6px;overflow-wrap:anywhere}
 .workspace-frame .wd-delivery-preview figcaption span {min-width:0;flex:1}
@@ -22,3 +23,4 @@
 .workspace-frame .wd-delivery-file-link span {overflow-wrap:anywhere;}
 .workspace-frame .wd-delivery-file-link:hover span {text-decoration:underline;}
 .workspace-frame .panes:has(> .wd-reader) > .sidepanel:not(.wd-reader) {display:none;}
+}

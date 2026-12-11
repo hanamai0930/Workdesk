@@ -1858,7 +1858,13 @@ func (a *App) partnerEvent(id string, event map[string]any) error {
 		if e != nil {
 			return e
 		}
-		if _, e = s.Execute(`INSERT INTO core_partner_events(run_id,at,data) VALUES(?,?,?)`, []any{id, now(), string(raw)}); e != nil {
+		eventAt := now()
+		if str(m["mode"]) == "run" && str(m["parent_attempt_id"]) != "" {
+			if label := workspaceAction(event); label != "" {
+				m["workspace_progress"] = map[string]any{"label": label, "at": eventAt}
+			}
+		}
+		if _, e = s.Execute(`INSERT INTO core_partner_events(run_id,at,data) VALUES(?,?,?)`, []any{id, eventAt, string(raw)}); e != nil {
 			return e
 		}
 		m["last_event"] = event

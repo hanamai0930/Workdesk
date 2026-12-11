@@ -1,3 +1,4 @@
+@scope ([data-ui-module="workspace-chat"]) {
 .workspace-frame .wd-peer-quota {
   display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:center;
 }
@@ -23,4 +24,5 @@
 @media(max-width:680px){
   .workspace-frame .partners:has(.wd-quota-detail){min-width:116px;}
   .workspace-frame .wd-quota-summary {margin:-4px auto 2px;}
+}
 }

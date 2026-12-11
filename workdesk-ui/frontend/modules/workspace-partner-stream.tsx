@@ -1,3 +1,4 @@
+import {ProgressLine} from './workspace-progress';
 import {SafeMarkdown} from '../components/safe-markdown';
 import {partnerName} from '../lib/partner-labels';
 import {WorkspaceAvatar} from './workspace-avatar';
@@ -25,6 +26,7 @@ export function TeamReply({team,turn}:{team:TeamWork;turn:TeamTurn}){
         <small>{steps[turn.step]||turn.step}</small>
         {turn.state!=='COMPLETED'&&<span className="sub" role="status">{workState(turn.state)}</span>}
       </div>
+      {turn.progress&&<ProgressLine progress={turn.progress}/>}
       {turn.answer&&<SafeMarkdown text={turn.answer}/>}
       {turn.truncated&&<a className="trace" href={team.href}>查看完整回复</a>}
       {turn.file&&turn.sha256&&<DeliveryPreview team={team.id} run={turn.id} file={turn.file} sha256={turn.sha256}/>}
@@ -40,7 +42,7 @@ export function TeamActions({team,tasks,disabled,onContinue,onRefresh}:{team:Tea
       <a className="trace" href={team.href}>任务详情</a>
       {team.handoff_revision&&<button type="button" className="chip" disabled={disabled} onClick={onContinue}>换伙伴接续</button>}
       {tasks.filter(task=>task.source_collaboration?.item_id===team.id).map(task=>
-        <a key={task.id} className="trace" href={workspaceHref(team.origin.chat_id,team.origin.channel,'work',{kind:'task',id:task.id})}>后续 · {task.title}</a>)}
+        <a key={task.id} className="trace" href={workspaceHref(team.origin.chat_id,team.origin.channel,'work',{kind:'task',id:task.id})}>后续 · {partnerName(task.partner_id)} 接手 · {workState(task.state)}</a>)}
     </div>
     <WorkspaceApprovals approvals={team.approvals} disabled={disabled} onRefresh={onRefresh}/>
   </div>;

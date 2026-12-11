@@ -1,3 +1,4 @@
+@scope ([data-ui-module="workspace-chat"]) {
 .workspace-frame .wd-delivery-message {
   flex-wrap: nowrap;
 }
@@ -16,3 +17,4 @@
   display: flex; flex-wrap: wrap; gap: 4px 12px;
 }
 .workspace-frame .wd-receipt-reply footer { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; margin-top: 6px; font-size: 12px; }
+}
