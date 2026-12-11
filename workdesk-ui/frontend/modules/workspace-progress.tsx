@@ -1,9 +1,10 @@
 import type {WorkProgress} from './workspace-chat-data';
 const clock=new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false});
-export function ProgressLine({progress}:{progress:WorkProgress}){
+export function ProgressLine({progress,recordHref}:{progress:WorkProgress;recordHref?:string}){
   const at=new Date(progress.at*1000);
   const minutes=Math.max(0,Math.floor((Date.now()-at.getTime())/60000));
-  const line=<><time dateTime={at.toISOString()}>{clock.format(at)}</time>　{progress.label}{minutes>=2?' · '+minutes+' 分钟前':''}</>;
+  const dated=minutes>=1440;
+  const line=<><time dateTime={at.toISOString()}>{dated?at.toLocaleDateString('zh-CN')+' ':''}{clock.format(at)}</time>　{progress.label}{minutes>=2&&minutes<60?' · '+minutes+' 分钟前':''}</>;
   return <div className="sub wd-live-progress" aria-label="最近工作进展">
     {progress.steps&&progress.steps.length>1?<details>
       <summary title="展开最近工作步骤">{line}</summary>
@@ -11,6 +12,7 @@ export function ProgressLine({progress}:{progress:WorkProgress}){
         <time dateTime={new Date(step.at*1000).toISOString()}>{clock.format(step.at*1000)}</time>　{step.label}
       </li>)}</ol>
     </details>:line}
+    {progress.attempt_id&&!progress.run_id&&recordHref&&<>　<a href={recordHref}>查看本轮派发记录</a></>}
     {progress.run_id&&<>　<a href={'#work/partners/run/'+encodeURIComponent(progress.run_id)}>核对原运行</a></>}
   </div>;
 }

@@ -22,7 +22,7 @@ MEDIA = {'.mp4': 'video/mp4', '.webm': 'video/webm', '.mp3': 'audio/mpeg',
 IMAGES = {'.png', '.jpg', '.jpeg', '.gif', '.webp'}
 SNAPSHOT = 'workspace_object_blob'
 NATIVE_INPUT = 'workspace_object_native_input'
-NATIVE_LOCATORS = {'page', 'region', 'time'}
+NATIVE_LOCATORS = {'page', 'region', 'time', 'delivery'}
 NATIVE_OBJECT_LIMIT = 8
 
 

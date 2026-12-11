@@ -20,14 +20,26 @@
         ? '<p>可预约的任务</p>'+v.data.fixed_candidates.map(item=>`<a class="wd-plan-link" href="#work-items/item/${encodeURIComponent(item.id)}/controls">${h(item.title)} · 设置预约</a>`).join(' ')
         : '<details class="wd-plan-create"><summary>查看预约条件</summary><p>先在固定任务中保存方案、取得推进责任并授权，即可选择启动时间。</p><a href="#work-items">查看任务</a></details>','暂无预约');
   }
+  function linkedCooperation(){const id=location.hash.match(/^#planning\/cooperation\/([a-zA-Z0-9_:%.-]+)$/)?.[1];try{return decodeURIComponent(id||'');}catch{return '';}}
+  const weekNames=['日','一','二','三','四','五','六'];
+  function nextWeekday(weekday,timezone,clock){
+    const parts=new Intl.DateTimeFormat('en-GB',{timeZone:timezone,year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).formatToParts(new Date());
+    const at=Object.fromEntries(parts.map(p=>[p.type,p.value]));
+    const date=new Date(Date.UTC(Number(at.year),Number(at.month)-1,Number(at.day)));
+    let offset=(weekday-date.getUTCDay()+7)%7;
+    if(!offset&&clock<=at.hour+':'+at.minute)offset=7;
+    date.setUTCDate(date.getUTCDate()+offset);
+    return date.toISOString().slice(0,10)+'T'+clock;
+  }
   function cooperativePlans(){
-    const jobs=v.data.cooperative_jobs||[],candidates=v.data.cooperative_candidates||[];
-    const chosenId=v.forms['planning-cooperation']?.item_id??(candidates.length===1?candidates[0].id:'');
+    const target=linkedCooperation(),jobs=(v.data.cooperative_jobs||[]).filter(j=>!target||j.item_id===target),candidates=v.data.cooperative_candidates||[];
+    const chosenId=target||(v.forms['planning-cooperation']?.item_id??(candidates.length===1?candidates[0].id:''));
     const chosen=candidates.find(c=>c.id===chosenId);
-    const cards=jobs.map(r=>`<article class="sp-card" data-cooperative-job="${h(r.state)}"><div class="sp-row"><h3>${h(r.title)}</h3><span class="sp-badge">${h(r.state==='RUNNING'?'已启用':state(r))}</span></div><p>${h(r.reason)}</p><p>${h({daily:'每天',weekly:'每周'}[r.frequency])} · ${h(r.timezone)} · 下次 ${h(S.when(r.due))} · 已交付 ${r.cycles.length}/${r.max_cycles} 个周期</p><p class="sp-note">全部周期累计最多 ${r.limits.max_attempts_total} 次尝试，原授权截止 ${h(S.when(r.limits.dispatch_before))}。</p><a href="#work-items/item/${h(r.item_id)}">打开原合作任务</a>${r.cycles.length?`<details><summary>各周期成果与版本</summary>${r.cycles.map(c=>`<p>第 ${c.index} 周期 · ${h(S.when(c.finished))} · ${c.delivery.length} 项结果</p>${S.raw({plan:c.plan,driver_generation:c.driver_generation,delivery:c.delivery})}`).join('')}</details>`:''}<div class="sp-actions">${!['COMPLETE','CANCELLED'].includes(r.state)?S.button(r.state==='RUNNING'?'暂停合作后续派发':'继续合作重复计划',`data-plan="cooperative-state" data-id="${h(r.id)}" data-state="${r.state==='RUNNING'?'PAUSED':'RUNNING'}"`)+S.button('取消合作重复计划',`data-plan="cooperative-state" data-id="${h(r.id)}" data-state="CANCELLED"`):''}</div></article>`).join('');
-    const form=`<details class="wd-plan-create"><summary>新建合作重复计划</summary><form id="planning-cooperation">${S.select('合作任务','item_id',[['','选择已授权且就绪的固定任务'],...candidates.map(c=>[c.id,c.title])],chosenId)}<p class="sp-note" data-cooperative-limits>${h(chosen?`原授权累计最多 ${chosen.max_attempts_total} 次尝试，截止 ${S.when(chosen.dispatch_before)}`:'选择任务后显示原授权累计上限与截止。')}</p>${S.select('重复方式','frequency',[['daily','每天'],['weekly','每周']],'daily')}${S.field('首次执行时间','local_time','','type="datetime-local" required')}${S.field('最多交付周期','max_cycles','30','type="number" min="1" max="1000"')}<details class="wd-plan-options"><summary>时区与长期派发授权 · ${h(v.forms['planning-cooperation']?.timezone||Intl.DateTimeFormat().resolvedOptions().timeZone||'Asia/Shanghai')}</summary>${S.field('时区','timezone',Intl.DateTimeFormat().resolvedOptions().timeZone||'Asia/Shanghai','required')}<label><input type="checkbox" name="long_term" value="true"> 为本计划明确登记长期派发授权（最长365天）</label>${S.field('长期授权的最初截止（可选，按上方时区）','dispatch_before_local','','type="datetime-local"')}<p class="sp-note">勾选长期授权并填写截止后生效。累计次数沿用原值，到期暂停。</p></details><p class="sp-note">保存即按所选任务的授权启动重复计划，每周期单独保留结果。</p><button type="submit">保存并启用合作重复计划</button></form></details>`;
+    const cards=jobs.map(r=>`<article class="sp-card" data-cooperative-job="${h(r.state)}"><div class="sp-row"><h3>${h(r.title)}</h3><span class="sp-badge">${h(r.state==='RUNNING'?'已启用':state(r))}</span></div><p>${h(r.reason)}</p><p>${h(r.frequency==='weekly'?new Intl.DateTimeFormat('zh-CN',{timeZone:r.timezone,weekday:'long'}).format(new Date(r.due*1000)).replace('星期','每周'):'每天')} · ${h(r.timezone)} · 下次 ${h(new Intl.DateTimeFormat('zh-CN',{timeZone:r.timezone,dateStyle:'short',timeStyle:'short'}).format(new Date(r.due*1000)))} · 已交付 ${r.cycles.length}/${r.max_cycles} 个周期</p><p class="sp-note">全部周期累计最多 ${r.limits.max_attempts_total} 次尝试，原授权截止 ${h(S.when(r.limits.dispatch_before))}。</p><a href="#work-items/item/${h(r.item_id)}">打开原合作任务</a>${r.cycles.length?`<details><summary>各周期成果与版本</summary>${r.cycles.map(c=>`<p>第 ${c.index} 周期 · ${h(S.when(c.finished))} · ${c.delivery.length} 项结果</p>${S.raw({plan:c.plan,driver_generation:c.driver_generation,delivery:c.delivery})}`).join('')}</details>`:''}<div class="sp-actions">${!['COMPLETE','CANCELLED'].includes(r.state)?S.button(r.state==='RUNNING'?'暂停合作后续派发':'继续合作重复计划',`data-plan="cooperative-state" data-id="${h(r.id)}" data-state="${r.state==='RUNNING'?'PAUSED':'RUNNING'}"`)+S.button('取消合作重复计划',`data-plan="cooperative-state" data-id="${h(r.id)}" data-state="CANCELLED"`):''}</div></article>`).join('');
+    const cycles=S.field('最多交付周期','max_cycles','30','type="number" min="1" max="1000"');
+    const form=`<details class="wd-plan-create" ${target?'open':''}><summary>${target?h(chosen?.title||'当前合作任务'):'新建合作重复计划'}</summary><form id="planning-cooperation" data-item="${h(target)}">${target?`<input type="hidden" name="item_id" value="${h(target)}">`:S.select('合作任务','item_id',[['','选择已授权且就绪的固定任务'],...candidates.map(c=>[c.id,c.title])],chosenId)}<p class="sp-note" data-cooperative-limits>${h(chosen?`原授权累计最多 ${chosen.max_attempts_total} 次尝试，截止 ${S.when(chosen.dispatch_before)}`:'选择任务后显示原授权累计上限与截止。')}</p>${S.select('重复方式','frequency',[['daily','每天'],['weekly','每周（自选首日）'],...[1,2,3,4,5,6,0].map(day=>['weekday-'+day,'每周'+weekNames[day]])],'daily')}${S.field('首次执行时间','local_time','','type="datetime-local" required')}${target?'':cycles}<details class="wd-plan-options"><summary>${target?'周期上限、时区与授权':'时区与长期派发授权'} · ${h(v.forms['planning-cooperation']?.timezone||Intl.DateTimeFormat().resolvedOptions().timeZone||'Asia/Shanghai')}</summary>${target?cycles:''}${S.field('时区','timezone',Intl.DateTimeFormat().resolvedOptions().timeZone||'Asia/Shanghai','required')}<label><input type="checkbox" name="long_term" value="true"> 为本计划明确登记长期派发授权（最长365天）</label>${S.field('长期授权的最初截止（可选，按上方时区）','dispatch_before_local','','type="datetime-local"')}<p class="sp-note">勾选长期授权并填写截止后生效。累计次数沿用原值，到期暂停。</p></details><p class="sp-note">保存即按所选任务的授权启动重复计划，每周期单独保留结果。</p><button type="submit">保存并启用合作重复计划</button></form></details>`;
     return planSection('cooperation','合作重复计划','每天或每周重跑同一套已授权的固定合作方案，每次分别保存成果。',
-      cards,form,'暂无重复计划');
+      cards,target&&!chosen?(jobs.some(j=>['RUNNING','PAUSED'].includes(j.state))?'':`<p>当前任务还没有可用于重复执行的固定方案和有限派发授权。</p><a href="#work-items/item/${encodeURIComponent(target)}/controls">查看任务方案与授权</a>`):form,'暂无重复计划');
   }
   function goalControls(r){
     if(['MODEL_COMPLETE_REVIEW','COMPLETE'].includes(r.state))return `<div class="sp-actions">${S.button('确认验收',`data-plan="goal-review" data-id="${h(r.id)}" data-accepted="true"`)}${S.button('退回继续处理',`data-plan="goal-review" data-id="${h(r.id)}" data-accepted="false"`)}</div>`;
@@ -93,28 +105,30 @@
   }
   function draw(completedForm=''){
     if(!active())return;
+    const target=linkedCooperation();
+    if(v.coopScope!==target){delete v.forms['planning-cooperation'];delete v.open['planning-cooperation'];delete v.open['planning-cooperation-options'];v.coopScope=target;}
     const root=$('#main'), focused=root.contains(document.activeElement)?document.activeElement:null;
     const field=focused?.form?.id!==completedForm && focused?.name && focused.form
       ? {form:focused.form.id,name:focused.name,start:focused.selectionStart,end:focused.selectionEnd} : null;
     const summary=focused?.closest('summary')?.parentElement.querySelector('form')?.id;
     for(const form of root.querySelectorAll('.wd-plan-create form')){
-      if(form.id===completedForm)continue;
+      if(form.id===completedForm||(form.id==='planning-cooperation'&&form.dataset.item!==target))continue;
       v.open[form.id]=form.closest('details').open;
       v.open[form.id+'-options']=!!form.querySelector('.wd-plan-options[open]');
       if(v.open[form.id])v.forms[form.id]=Object.fromEntries(new FormData(form));
     }
     $('#main').innerHTML=`<section class="sp-page wd-planning-page">${S.nav('planning')}${S.subnav('planning')}
-      <header class="sp-heading wd-plan-heading"><div><h1>计划与目标任务</h1>
-        <p>预约启动工作、定时发后续指令，或按完成条件推进目标。</p></div>
+      <header class="sp-heading wd-plan-heading"><div><h1>${target?'任务重复计划':'计划与目标任务'}</h1>
+        ${target?`<a href="#work-items/item/${encodeURIComponent(target)}">返回原任务</a>`:'<p>预约启动工作、定时发后续指令，或按完成条件推进目标。</p>'}</div>
         ${S.button(v.error?'重试读取':'刷新进度','data-plan="refresh"')}
       </header>
       <p class="wd-plan-service">定时派发需要 Workdesk 服务保持运行。重启后需继续计划，错过的时间不会补发。</p>
       ${v.error?`<p class="sp-error" role="alert">${h(v.error)}</p>`:''}
       ${!v.data&&!v.error?'<p class="wd-plan-loading" role="status">正在读取已有计划与可用任务…</p>':''}
       <div class="wd-plan-grid" aria-busy="${!v.data&&!v.error}">
-        ${v.data?fixedSchedules(v.data.fixed_schedules||[])+cooperativePlans()+automaticGoals()+scheduledMessages():initialSections()}
+        ${v.data?(target?cooperativePlans():fixedSchedules(v.data.fixed_schedules||[])+cooperativePlans()+automaticGoals()+scheduledMessages()):initialSections()}
       </div>
-      ${document.documentElement.dataset.workdeskChannel&&v.data?.projects?.length?
+      ${!target&&document.documentElement.dataset.workdeskChannel&&v.data?.projects?.length?
         `<section class="wd-plan-section"><h2>项目工具预约</h2>
         ${S.select('预约项目','tool_project',v.data.projects.map(p=>[p.id,p.name]),v.toolProject||v.data.projects[0].id)}
         ${S.button('打开工具预约','data-tool-schedule-open')}</section>`:''}
@@ -151,8 +165,16 @@
   function poll(){if(!active())return;if(v.busy||$('#main details[open]')||$('#main').contains(document.activeElement)&&document.activeElement.matches('input,textarea,select'))v.timer=setTimeout(poll,5000);else load();}
   document.addEventListener('input',e=>{const f=e.target.closest('form');if(active()&&f&&['planning-goal','planning-schedule','planning-cooperation'].includes(f.id)){v.forms[f.id]=Object.fromEntries(new FormData(f));v.open[f.id]=true;}});
   document.addEventListener('change',e=>{const f=e.target.closest('form');if(active()&&f&&['planning-goal','planning-schedule','planning-cooperation'].includes(f.id)){if(f.id==='planning-goal'||f.id==='planning-schedule')syncPlanCapabilities();v.forms[f.id]=Object.fromEntries(new FormData(f));v.open[f.id]=true;}});
-  document.addEventListener('change',e=>{const f=e.target.closest('#planning-cooperation');if(!active()||!f)return;const c=v.data?.cooperative_candidates.find(c=>c.id===f.elements.namedItem('item_id').value),el=f.querySelector('[data-cooperative-limits]');if(el)el.textContent=c?`原授权累计最多 ${c.max_attempts_total} 次尝试，截止 ${S.when(c.dispatch_before)}`:'选择任务后显示原授权累计上限与截止。';});
-  document.addEventListener('submit',async e=>{const f=e.target;if(!active()||!['planning-goal','planning-schedule','planning-cooperation'].includes(f.id))return;e.preventDefault();if(v.busy)return;v.busy=true;try{const p=Object.fromEntries(new FormData(f));v.forms[f.id]={...p};v.open[f.id]=true;if(f.id==='planning-cooperation'){const candidate=v.data.cooperative_candidates.find(c=>c.id===p.item_id);if(!candidate)throw Error('请选择当前已授权且就绪的固定任务。');await S.command('planning.cooperation-save',{...candidate.request,frequency:p.frequency,timezone:p.timezone,local_time:p.local_time,max_cycles:Number(p.max_cycles),confirm:true,...(p.long_term?{long_term:true,confirm_long_term:true,dispatch_before_local:p.dispatch_before_local}:p.dispatch_before_local?{dispatch_before_local:p.dispatch_before_local}:{})});}else if(f.id==='planning-goal'){p.checks=p.file?[{file:p.file,contains:p.contains}]:[];delete p.file;delete p.contains;p.max_rounds=Number(p.max_rounds);if(p.dispatch_before_local)p.dispatch_before=new Date(p.dispatch_before_local).getTime()/1000;delete p.dispatch_before_local;if(!p.source_handoff_id)delete p.source_handoff_id;const connection=(v.data.partner_connections||[]).find(row=>connectionKey(row)===p.work_connection&&row.available&&row.auto_goal_supported);if(!connection)throw Error('请选择支持自动接续的连接。');delete p.work_connection;p.provider=connection.partner_id;p.connection_id=connection.id;p.connection_revision=connection.revision;p.confirm=true;await S.command('planning.goal-save',p);}else{const task=v.data.tasks.find(row=>row.id===p.task_id);if(!task?.can_schedule)throw Error(task?.reason||'此工作的原会话自动接续尚未接通。');p.local_time=p.due;delete p.due;p.max_runs=Number(p.max_runs);p.confirm=true;await S.command('planning.schedule-save',p);}delete v.forms[f.id];delete v.open[f.id];v.error='';await load(f.id);}catch(e){v.error=e.message;draw();}finally{v.busy=false;}});
+  document.addEventListener('change',e=>{const f=e.target.closest('#planning-cooperation');if(!active()||!f)return;const mode=f.elements.frequency,local=f.elements.local_time;
+    if(mode.value.startsWith('weekday-')){
+      const day=Number(mode.value.slice(-1));
+      if(['frequency','timezone'].includes(e.target.name)){
+        try{local.value=nextWeekday(day,f.elements.timezone.value,local.value.slice(11)||'09:00');}catch{ /* The server validates the selected timezone. */ }
+      }else if(e.target===local&&local.value&&new Date(local.value.slice(0,10)+'T12:00:00Z').getUTCDay()!==day){mode.value='weekly';}
+      v.forms[f.id]=Object.fromEntries(new FormData(f));
+    }
+    const c=v.data?.cooperative_candidates.find(c=>c.id===f.elements.namedItem('item_id').value),el=f.querySelector('[data-cooperative-limits]');if(el)el.textContent=c?`原授权累计最多 ${c.max_attempts_total} 次尝试，截止 ${S.when(c.dispatch_before)}`:'选择任务后显示原授权累计上限与截止。';});
+  document.addEventListener('submit',async e=>{const f=e.target;if(!active()||!['planning-goal','planning-schedule','planning-cooperation'].includes(f.id))return;e.preventDefault();if(v.busy)return;v.busy=true;try{const p=Object.fromEntries(new FormData(f));v.forms[f.id]={...p};v.open[f.id]=true;if(f.id==='planning-cooperation'){const candidate=v.data.cooperative_candidates.find(c=>c.id===p.item_id);if(!candidate)throw Error('请选择当前已授权且就绪的固定任务。');await S.command('planning.cooperation-save',{...candidate.request,frequency:p.frequency.startsWith('weekday-')?'weekly':p.frequency,timezone:p.timezone,local_time:p.local_time,max_cycles:Number(p.max_cycles),confirm:true,...(p.long_term?{long_term:true,confirm_long_term:true,dispatch_before_local:p.dispatch_before_local}:p.dispatch_before_local?{dispatch_before_local:p.dispatch_before_local}:{})});}else if(f.id==='planning-goal'){p.checks=p.file?[{file:p.file,contains:p.contains}]:[];delete p.file;delete p.contains;p.max_rounds=Number(p.max_rounds);if(p.dispatch_before_local)p.dispatch_before=new Date(p.dispatch_before_local).getTime()/1000;delete p.dispatch_before_local;if(!p.source_handoff_id)delete p.source_handoff_id;const connection=(v.data.partner_connections||[]).find(row=>connectionKey(row)===p.work_connection&&row.available&&row.auto_goal_supported);if(!connection)throw Error('请选择支持自动接续的连接。');delete p.work_connection;p.provider=connection.partner_id;p.connection_id=connection.id;p.connection_revision=connection.revision;p.confirm=true;await S.command('planning.goal-save',p);}else{const task=v.data.tasks.find(row=>row.id===p.task_id);if(!task?.can_schedule)throw Error(task?.reason||'此工作的原会话自动接续尚未接通。');p.local_time=p.due;delete p.due;p.max_runs=Number(p.max_runs);p.confirm=true;await S.command('planning.schedule-save',p);}delete v.forms[f.id];delete v.open[f.id];v.error='';await load(f.id);}catch(e){v.error=e.message;draw();}finally{v.busy=false;}});
   document.addEventListener('click',async e=>{const el=e.target.closest('[data-plan]');if(!active()||!el||v.busy)return;v.busy=true;try{if(el.dataset.plan==='refresh'){el.textContent='正在刷新…';el.setAttribute('aria-busy','true');return await load();}if(el.dataset.plan==='goal-blocker'||el.dataset.plan==='goal-review'){
       const row=v.data.goals.find(r=>r.id===el.dataset.id);if(!row)return;
       const payload={id:row.id,revision:row.revision};

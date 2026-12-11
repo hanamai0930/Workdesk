@@ -94,6 +94,9 @@ class Handler(BaseHTTPRequestHandler):
                 service = self.server.service
                 with service.store.read() as db:
                     value = service.workspace_chats.locations.space.files(db, args.get('project_id', [''])[0])
+            elif parsed.path=='/api/v1/workspace-work-prior-files':
+                from .workspace_prior_deliveries import catalog as prior_files
+                value=prior_files(self.server.service,args.get('chat_id',[''])[0],args.get('q',[''])[0])
             elif parsed.path=='/api/v1/workspace-search':
                 from .workspace_search import search
                 value=search(self.server.service,args.get('q',[''])[0])
@@ -149,6 +152,9 @@ class Handler(BaseHTTPRequestHandler):
             elif parsed.path=='/api/v1/workspace-delivery-receipt':
                 from .workspace_delivery_receipt import view
                 value=view(self.server.service,args.get('work_id',[''])[0],args.get('attempt_id',[''])[0])
+            elif parsed.path=='/api/v1/workspace-delivery-current':
+                from .workspace_delivery_receipt import current_file
+                value=current_file(self.server.service,*(args.get(k,[''])[0] for k in ('work_id','attempt_id','file')))
             elif parsed.path=='/api/v1/workspace-work-artifact':
                 value=self.server.service.work_artifacts.workspace_preview(*(args.get(k,[''])[0] for k in ('item','run','file','sha256')),sheet=args.get('sheet',[None])[0])
             elif parsed.path=='/api/v1/workspace-work-version':

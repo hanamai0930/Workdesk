@@ -93,7 +93,47 @@ def batches(units,limit):
 class Teamwork:
     def __init__(self,service):self.s=service
 
-    def handlers(self):return {'work-item.teamwork-save':self.save}
+    def handlers(self):
+        return {'work-item.teamwork-save': self.save, 'work-item.step-partner': self.step_partner}
+
+    def can_change_partner(self, db, item, plan):
+        return (item['state'] == 'OPEN' and plan['mode'] == 'fixed'
+                and plan['item_revision'] == item['revision'] and plan['project_id'] == item['project_id']
+                and not any(plan.get(k) for k in ('pdca', 'file_handoffs', 'result_lineage'))
+                and not self.s.work_drivers.held(db, item['id'])
+                and not self.s.work_units.rows(db, item['id']))
+
+    def step_partner(self, db, p):
+        from .planning_cooperation import CooperativePlanning
+        if set(p) != {'id', 'revision', 'current_plan', 'unit_key', 'member'}:
+            raise ValueError('请选择一个步骤和伙伴。')
+        item = self.s.work_items.checked(db, p)
+        plan = self.current(db, item['id'])
+        if not plan or not self.can_change_partner(db, item, plan):
+            raise ValueError('当前方案已变化或已进入执行，请刷新后核对。')
+        recipe = CooperativePlanning.recipe(plan)
+        unit = next((u for u in recipe['units'] if u['key'] == p['unit_key']), None)
+        if not unit:
+            raise ValueError('该步骤已变化，请刷新。')
+        member = self.member(db, p['member'])
+        old_id, new_id = unit['member']['member_id'], member['reference']['member_id']
+        if old_id == new_id:
+            raise ValueError('请选择不同的伙伴。')
+        assigned = {m['reference']['member_id'] for m in
+                    (plan['coordinator'], plan['integrator'], *(u['member'] for u in plan['units']))}
+        overrides = recipe.get('member_access', {})
+        default = plan.get('access', 'workspace')
+        previous = overrides.get(old_id, default)
+        if new_id in assigned and overrides.get(new_id, default) != previous:
+            raise ValueError('所选伙伴在方案中有不同权限，请在方案设置中调整。')
+        unit['member'] = member['reference']
+        if old_id in overrides:
+            overrides[new_id] = previous
+            remaining = [u['member']['member_id'] for u in recipe['units']]
+            if old_id not in remaining + [recipe[k]['member_id'] for k in ('coordinator', 'integrator')]:
+                del overrides[old_id]
+        return self.save(db, {**recipe, **{k: p[k] for k in ('id', 'revision', 'current_plan')}})
+
 
     def current(self,db,item_id):
         rows=db.execute("SELECT data FROM collaboration WHERE kind='teamwork_current' AND id=?",('teamwork-current:'+item_id,)).fetchone()
@@ -241,7 +281,7 @@ class Teamwork:
         if plan['hard_cash_limit_cny'] is not None:blockers.append('HARD_CASH_LIMIT_UNSUPPORTED')
         sources=sorted({u['member']['reference']['quota_id'] for u in plan['units']}|
             {plan[k]['reference']['quota_id'] for k in ('coordinator','integrator')})
-        return {'plan':plan,'stale':stale,'resource_changes':changed,'blockers':blockers,
+        return {'plan':plan,'can_change_partner':self.can_change_partner(db,item,plan),'stale':stale,'resource_changes':changed,'blockers':blockers,
             'structure_batches':batches(plan['units'],plan['max_parallel']),
             'quota_sources':sources,'quota_enforcement':'INFORMATION_ONLY','write_scope_enforcement':'DECLARED_NOT_ENFORCED',
             'dispatch_supported':supported,'single_step_supported':supported,

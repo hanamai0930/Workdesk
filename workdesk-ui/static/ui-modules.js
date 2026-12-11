@@ -50,7 +50,7 @@
     chatModule.sources.push('../frontend/modules/workspace-' + name + '.tsx');
     chatModule.styles.push('../frontend/modules/workspace-' + name + '.css');
   }
-  chatModule.sources.push('../frontend/modules/workspace-progress.tsx', '../frontend/modules/workspace-receipt-preference.ts');
+  chatModule.sources.push('../frontend/modules/workspace-prior-deliveries.tsx', '../frontend/modules/workspace-progress.tsx', '../frontend/modules/workspace-receipt-preference.ts');
   const hosts=new Map(),leaveHooks=new Map();let owner=null,epoch=0;
   const main=()=>document.getElementById('main');
   function host(id){

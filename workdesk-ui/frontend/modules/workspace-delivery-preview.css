@@ -23,4 +23,9 @@
 .workspace-frame .wd-delivery-file-link span {overflow-wrap:anywhere;}
 .workspace-frame .wd-delivery-file-link:hover span {text-decoration:underline;}
 .workspace-frame .panes:has(> .wd-reader) > .sidepanel:not(.wd-reader) {display:none;}
+
+.workspace-frame .wd-delivery-packages {display:flex;align-items:baseline;flex-wrap:wrap;gap:6px 12px;}
+.workspace-frame .wd-delivery-packages summary,.workspace-frame .wd-unarchived-files>small {font-size:12px;color:var(--muted);}
+.workspace-frame .wd-delivery-packages summary {cursor:pointer;}
+.workspace-frame .wd-unarchived-files {display:grid;gap:4px;}
 }

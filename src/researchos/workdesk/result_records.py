@@ -53,6 +53,26 @@ def delivered_answer(db, attempt):
                       and b.get('type') == 'text' and isinstance(b.get('text'), str))
 
 
+def declared_name(root, path):
+    if not isinstance(path, str) or not path or len(path) > 1024 or path.startswith(('\\\\', '//')):
+        raise ValueError('非本地成果路径。')
+    target = Path(path)
+    if target.drive and not target.is_absolute() or '://' in path:
+        raise ValueError('非本地成果路径。')
+    name = workspace.relative((target.relative_to(root) if target.is_absolute() else target).as_posix())
+    if any(part.startswith('.') or part in workspace.SKIP_DIRS for part in name.casefold().split('/')):
+        raise ValueError('私有成果路径。')
+    return name
+
+
+def answer_names(root, answer):
+    for path in _answer_file_links(answer):
+        try:
+            yield declared_name(root, path)
+        except ValueError:
+            continue
+
+
 def delivered_files(db, task, attempt, answer):
     # Prefer the native presentation receipt. Where the endpoint has none,
     # accept only explicit filename links in its final answer, never a directory listing.
@@ -64,17 +84,10 @@ def delivered_files(db, task, attempt, answer):
     names = []
     matched = set()
     for path in paths:
-        if not isinstance(path, str) or not path or len(path) > 1024 or path.startswith(('\\\\', '//')):
-            continue
         try:
-            target = Path(path)
-            if target.drive and not target.is_absolute():
-                continue
-            name = workspace.relative((target.relative_to(root) if target.is_absolute() else target).as_posix())
+            name = declared_name(root, path)
             parts = [part.casefold() for part in Path(name).parts]
             material = task['spec'].get('materials', {}).get(name)
-            if any(part.startswith('.') or part in workspace.SKIP_DIRS for part in parts):
-                continue
             # A changed selected script may itself be the explicitly delivered file.
             if material or 'workdesk-inputs' in parts:
                 if not material or Path(name).suffix.lower() not in code_evidence.CODE_SUFFIXES:
@@ -107,7 +120,14 @@ def _answer_file_links(answer):
             continue
         for match in re.finditer(pattern, line):
             path = unquote(match[2] or match[3])
-            if Path(path).name == match[1] and Path(path).suffix:
+            # Native desktop replies wrap their absolute Windows paths in a sandbox: link.
+            # Preserve the local path for the attempt-root and file guards above.
+            local_link = path.startswith('sandbox:/') and not path.startswith('sandbox://')
+            if local_link:
+                path = path[len('sandbox:'):]
+                if re.match(r'^/[a-zA-Z]:/', path):
+                    path = path[1:]
+            if (local_link or Path(path).name == match[1]) and Path(path).suffix:
                 yield path
 
 
@@ -174,7 +194,7 @@ class Results:
                                        {'files':names,'reason':'工作端已报告交付，但部分文件未能在本回合的工作目录中核实。'},db)
                 if not names and not answer.strip():return
             captured=self.capture(db,{'task_id':task['id'],'attempt_id':attempt['id'],'owner':attempt['owner'],'files':names},finishing=True)
-            self.s.workspace_work.capture(db,task,attempt,captured['result'],missing=missing)
+            self.s.workspace_work.capture(db,task,attempt,captured['result'],missing=missing,file_order=names)
         except (ValueError,OSError) as exc:
             self.s.store.event(task['id'],attempt['id'],'work_result_capture_pending',{'files':names,'reason':str(exc)},db)
 

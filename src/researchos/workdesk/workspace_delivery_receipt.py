@@ -1,7 +1,10 @@
 """Read a public delivery summary on demand, bound to its saved attempt and file versions."""
 import json
+from pathlib import Path
 
-from .result_records import delivered_answer
+from . import workspace
+from .result_records import answer_names, delivered_answer, delivered_files
+from .workspace_objects import present_blob
 from .workspace_receipt_outcome import outcome
 from .workspace_collaboration import for_item, RECEIPT
 from .workspace_work import baseline_manifest, delivery_attempts, delivery_manifest, KIND
@@ -44,19 +47,49 @@ def independent(service, db, work, attempt_id):
         steps.append({'provider': provider, 'label': f'执行本机命令，{passed}/{len(commands)} 条正常退出', 'at': version['at']})
     before = baseline_manifest(work, instruction)
     files = []
-    for name, entry in delivery_manifest(work, version).items():
+    manifest = delivery_manifest(work, version)
+    for name in version.get('file_order') or manifest:
+        entry = manifest[name]
         files.append({'file': name, 'sha256': entry['sha256']})
         original = before.get(name)
         if not original or original['sha256'] != entry['sha256']:
             steps.append({'provider': provider, 'label': ('更新' if original else '新建') + ' ' + name,
                           'at': version['at']})
+    answer = delivered_answer(db, attempt)
+    unarchived = not files and any(answer_names(Path(attempt['workspace']), answer))
     if not files:
-        steps.append({'provider': provider, 'label': '交付文字结果', 'at': version['at']})
+        steps.append({'provider': provider, 'label': '原回复列有文件，本轮未保存文件版本' if unarchived else '交付文字结果', 'at': version['at']})
     steps.sort(key=lambda step: step['at'])
-    preview = summary(instruction['text'], provider, delivered_answer(db, attempt), steps, files)
+    preview = summary(instruction['text'], provider, answer, steps, files)
+    if preview and unarchived:
+        preview['unarchived'] = True
+        preview['current_files'] = current_names(service, db, work, attempt, answer)
     if preview and version.get('verification'):
         preview['verification'] = version['verification']['state']
     return preview
+
+
+def current_names(service, db, work, attempt, answer):
+    if (work['instructions'][-1]['attempt_id'] != attempt['id']
+            or (work.get('delivery') or {}).get('attempt_id') != attempt['id']):
+        return []
+    project = service.file_inspector.project(db, work['project_id'])
+    if Path(project['root']) != Path(attempt['workspace']):
+        return []
+    task = service.store.task(work['task_id'], db)
+    names, _ = delivered_files(db, task, attempt, answer)
+    return names
+
+
+def current_file(service, work_id, attempt_id, name):
+    with service.store.read() as db:
+        work = service.collaboration.get(db, KIND, work_id)
+        preview = independent(service, db, work, attempt_id)
+        if not preview or name not in preview.get('current_files', []):
+            raise ValueError('此回合未核实该工作区文件。')
+        project = service.file_inspector.project(db, work['project_id'])
+        workspace.select_files(project['root'], [name], service.locations.data, directories=False)
+        return present_blob(workspace.read_blob(project['root'], name), objects=True)
 
 
 def cooperative(service, db, work_id, attempt_id):

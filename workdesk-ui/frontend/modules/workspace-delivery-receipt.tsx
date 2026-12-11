@@ -4,13 +4,13 @@ import {coreClient} from '../core/client';
 import {partnerName} from '../lib/partner-labels';
 import {WorkspaceAvatar} from './workspace-avatar';
 import type {DeliveryVerification,WorkReceipt} from './workspace-chat-data';
-import {DeliveryFiles} from './workspace-delivery-preview';
+import {DeliveryFiles,UnarchivedFiles} from './workspace-delivery-preview';
 import './workspace-delivery-receipt.css';
 
 export type ReceiptMode='message'|'preview';
 type Props={mode:ReceiptMode;receipt:WorkReceipt;provider?:string;href:string};
 type DeliveryFile={file:string;sha256:string;run_id?:string};
-type Preview={provider:string;outcome?:string[];files:DeliveryFile[];verification?:DeliveryVerification['state']};
+type Preview={provider:string;outcome?:string[];files:DeliveryFile[];unarchived?:boolean;current_files?:string[];verification?:DeliveryVerification['state']};
 export const verificationLabels={passed:'已通过',failed:'有失败项',incomplete:'证据待补'};
 const clock=new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false});
 
@@ -54,7 +54,7 @@ function PreviewReply({receipt,provider,href}:Omit<Props,'mode'>){
     observer.observe(file);
     return ()=>{observer.disconnect();ctl.abort();};
   },[receipt.work_id,receipt.attempt_id]);
-  if(!preview||(!preview.outcome?.length&&!preview.files.length))return <div ref={marker}><Message receipt={receipt} provider={provider} href={href}/></div>;
+  if(!preview||(!preview.outcome?.length&&!preview.files.length&&!preview.unarchived))return <div ref={marker}><Message receipt={receipt} provider={provider} href={href}/></div>;
   const at=new Date(receipt.at*1000);
   return <article className="msg wd-receipt-reply" data-work-receipt={receipt.work_id} data-receipt-style="preview">
     <WorkspaceAvatar provider={preview.provider}/>
@@ -65,6 +65,7 @@ function PreviewReply({receipt,provider,href}:Omit<Props,'mode'>){
         {preview.outcome.map((paragraph,index)=><p key={index}>{paragraph}</p>)}
       </div>}
       {preview.verification&&<p className="sub">交付自检 · {verificationLabels[preview.verification]}</p>}
+      {preview.unarchived&&receipt.attempt_id&&<UnarchivedFiles work={receipt.work_id} attempt={receipt.attempt_id} files={preview.current_files??[]}/>}
       <Artifacts receipt={receipt} files={preview.files} href={href}/>
     </div>
   </article>;

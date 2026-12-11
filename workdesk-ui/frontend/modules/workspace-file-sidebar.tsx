@@ -9,7 +9,7 @@ type Entry={name:string;file:string;directory:boolean};
 export type WorkspaceFilePreview={file:string;kind:string;sha256:string;content?:string;image?:string;mime?:string;data?:string;
   paragraphs?:string[];sheets?:string[];sheet?:string;columns?:number;rows?:string[][]};
 type Region={x:number;y:number;width:number;height:number};
-type Locator={kind:'text';start:number;end:number}|{kind:'page';page:number}|{kind:'paragraph';paragraph:number}|
+type Locator={kind:'delivery'}|{kind:'text';start:number;end:number}|{kind:'page';page:number}|{kind:'paragraph';paragraph:number}|
   {kind:'column';sheet:string;column:number}|({kind:'region'}&Region)|{kind:'time';seconds:number};
 export type WorkspaceObjectReference=Locator & {file:string;sha256:string;version?:{id:string;attempt_id:string;tab:'before'|'after'}};
 export type FrozenWorkspaceObject=WorkspaceObjectReference & {text:string;snapshot_id?:string};
@@ -18,6 +18,7 @@ const PdfPreview=lazy(async()=>({default:(await import('./document-preview')).Pd
 const columnName=(index:number)=>index<26?String.fromCharCode(65+index):'A'+String.fromCharCode(65+index-26);
 export function objectReferenceLabel(value:WorkspaceObjectReference) {
   switch(value.kind){
+    case 'delivery':return value.file+' · 已选交付版本';
     case 'text':return `${value.file} · 字符 ${value.start+1}–${value.end}`;
     case 'page':return `${value.file} · 第 ${value.page} 页`;
     case 'paragraph':return `${value.file} · 第 ${value.paragraph} 段`;

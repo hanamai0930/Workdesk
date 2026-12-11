@@ -11,7 +11,7 @@ import {WorkspaceRunSupplement,SupplementQueue} from './workspace-run-supplement
 import {WorkspaceApprovals} from './workspace-collaboration';
 import {WorkspaceAvatar} from './workspace-avatar';
 import {WorkspaceFullRecord} from './workspace-full-record';
-import {DeliveryFiles} from './workspace-delivery-preview';
+import {DeliveryFiles,UnarchivedFiles} from './workspace-delivery-preview';
 import {downloadWorkspaceFile,FileObjectContents,WorkspaceObjectSource,type WorkspaceFilePreview,type WorkspaceObjectReference} from './workspace-file-sidebar';
 import {effortLabel, messageAuthor, quoteHref, quoteKey, roomName, stamp, workspaceHref, workState, type CapturedQuote, type Version, type VersionRead, type View, type Work, type WorkDetail} from './workspace-chat-data';
 
@@ -254,7 +254,7 @@ export function QuoteList({quotes,view,onRemove}:{quotes:CapturedQuote[];view:Vi
 export function WorkCard({work,chatId,disabled,onRefresh}: {work:Work;chatId:string;disabled?:boolean;onRefresh?:()=>void}) {
   const files=workFiles(work);
   const delivery=work.delivery;
-  const delivered=delivery?(delivery.manifest?Object.keys(delivery.manifest):files):[];
+  const delivered=delivery?(delivery.file_order??(delivery.manifest?Object.keys(delivery.manifest):files)):[];
   return <article className="msg wd-chat-work-card">
     <WorkspaceAvatar provider={work.partner_id}/>
     <div className="body">
@@ -262,7 +262,7 @@ export function WorkCard({work,chatId,disabled,onRefresh}: {work:Work;chatId:str
         <span className="sub" role="status">{workState(work.state)}</span></div>
       <div>
         <p className={work.answer?'wd-work-subject':''}>{work.title}</p>
-        {work.progress&&<ProgressLine progress={work.progress}/>}
+        {work.progress&&<ProgressLine progress={work.progress} recordHref={workspaceHref(work.origin.chat_id,work.origin.channel,'work',{kind:'task',id:work.id})+'/activity/'+encodeURIComponent(work.progress.attempt_id||'')}/>}
         {work.outcome?work.outcome.map((line,i)=><p key={i}>{line}</p>):work.answer&&<SafeMarkdown text={work.answer}/>}
         <div className="row">
           {files.length>0&&!delivered.length&&<a className="trace filechip" href={workspaceHref(chatId,work.origin.channel,'work',{kind:'task',id:work.id,file:true})}><FileText aria-hidden="true"/>
@@ -274,6 +274,7 @@ export function WorkCard({work,chatId,disabled,onRefresh}: {work:Work;chatId:str
       {delivery&&delivered.length>0&&<DeliveryFiles versionHref={delivered.length===1?workspaceHref(chatId,work.origin.channel,'work',{kind:'task',id:work.id,file:true}):undefined}
         files={delivered.map(file=>({work:work.id,attempt:delivery.attempt_id,
         file,sha256:delivery.manifest?.[file]?.sha256||(delivered.length===1?delivery.sha256:undefined)}))}/>}
+      {delivery&&work.unarchived_files&&<UnarchivedFiles work={work.id} attempt={delivery.attempt_id} files={work.unarchived_files}/>}
       <SupplementQueue work={work} disabled={disabled} onRefresh={onRefresh}/>
       <WorkspaceApprovals approvals={work.approvals} disabled={disabled} onRefresh={onRefresh}/>
     </div>
@@ -426,7 +427,7 @@ export function WorkInspector({id,view,onClose,onFollowup,onRefresh,refreshKey,o
           <p>{partnerName(work.partner_id)} 执行</p>
           <p><span className="worktag">{workState(work.state)}</span>　委托 <time>{stamp.format(work.created*1000)}</time>
             {work.delivery&&<>　交付 <time>{stamp.format(work.delivery.at*1000)}</time></>}</p>
-          {work.progress&&<ProgressLine progress={work.progress}/>}
+          {work.progress&&<ProgressLine progress={work.progress} recordHref={workspaceHref(work.origin.chat_id,work.origin.channel,'work',{kind:'task',id:work.id})+'/activity/'+encodeURIComponent(work.progress.attempt_id||'')}/>}
           <div className="tabline">
             <a className="chip" href={workspaceHref(work.origin.chat_id,work.origin.channel,'chat')}>回到{roomName(work.origin.channel)} Chat</a>
             <button type="button" className="chip" onClick={()=>onFollowup(work)}>{work.delivery?'继续修改':'补充修改'}</button>

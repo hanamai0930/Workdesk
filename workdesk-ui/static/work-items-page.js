@@ -2065,6 +2065,12 @@
     return '';
   }
 
+  function quickTeamActions(item){
+    const notice=v.changedStep?.plan===item.teamwork.plan.id?v.changedStep.text:'';
+    return `<div class="sp-actions">${item.teamwork.can_change_partner?S.button('调整步骤伙伴','type="button" data-open-step-partners'):''}
+      ${item.project_id&&item.state==='OPEN'&&item.teamwork.plan.mode==='fixed'&&!item.teamwork.plan.file_handoffs?.length?`<a class="wi-work-return" href="#planning/cooperation/${encodeURIComponent(item.id)}">设置重复计划</a>`:''}</div><div data-step-partners><span role="status">${h(notice)}</span></div>`;
+  }
+
   function traceOverview(item){
     const units=item.cooperation?.units||[];
     const active=units.find(unit=>runningStepStates.has(unit.result?.state));
@@ -2081,10 +2087,53 @@
             &&(!teamHistoryFilter.plan||teamHistoryFilter.plan===item.teamwork.plan.id);
           return `<button type="button" data-team-step="${h(step.key)}" aria-pressed="${checked}">
             <span class="wi-stage-marker" data-state="${needsAttention(unit?.result)?'attention':active?.key===step.key?'running':unit?.result?.state==='COMPLETED'?'done':'waiting'}"></span>
-            <strong>${h(step.title)}</strong><span>${h(stepState(unit))}</span></button>`;
+            <strong>${h(step.title)}</strong><span>${h(step.member?.name||'')} · ${h(stepState(unit))}</span></button>`;
         }).join('')}
-      </div></section>`;
+      </div>
+      ${quickTeamActions(item)}</section>`;
   }
+
+  document.addEventListener('click',async e=>{
+    const button=e.target.closest('[data-open-step-partners]');
+    if(!button||!current().active)return;
+    const panel=button.parentElement.nextElementSibling;
+    if(panel.querySelector('form')){panel.replaceChildren();return;}
+    const item=v.data.work_items[0],plan=item.teamwork.plan;
+    button.disabled=true;
+    try{
+      const resources=await S.request('execution-resources?'+new URLSearchParams({item:item.id}));
+      if(!panel.isConnected)return;
+      const options=resources.members.filter(m=>m.available&&resources.connections.some(c=>c.id===m.connection_id&&c.available&&c.kind==='partner_connection'));
+      const steps=plan.units.map((u,i)=>[u.key,`第 ${i+1} 步 · ${u.title} · ${u.member.name}`]);
+      panel.innerHTML=`<form class="wi-task-editor">${S.select('工作步骤','unit_key',steps,steps[0][0])}
+        ${S.select('改由谁承担','member_id',[['','选择伙伴'],...options.map(m=>[m.id,memberLabel(m)])],'')}
+        <button type="submit" disabled>保存分工</button><span role="status"></span></form>`;
+      const form=panel.querySelector('form'),fields=form.elements;
+      function sync(){
+        const unit=plan.units.find(u=>u.key===fields.unit_key.value);
+        for(const option of fields.member_id.options)option.disabled=option.value===unit.member.reference.member_id;
+        if(fields.member_id.selectedOptions[0]?.disabled)fields.member_id.value='';
+        form.querySelector('button').disabled=!fields.member_id.value;
+      }
+      sync();form.onchange=sync;
+      form.onsubmit=async event=>{
+        event.preventDefault();
+        const member=options.find(m=>m.id===fields.member_id.value),connection=resources.connections.find(c=>c.id===member?.connection_id);
+        const quota=resources.quota_sources.find(q=>q.id===connection?.quota_id);
+        if(!member||!quota)return;
+        const key=fields.unit_key.value;
+        form.querySelector('button').disabled=true;
+        try{
+          const saved=await S.command('work-item.step-partner',{id:item.id,revision:item.revision,current_plan:{id:plan.id,version:plan.version},unit_key:key,
+            member:{member_id:member.id,member_revision:member.revision,connection_id:connection.id,connection_revision:connection.revision,quota_id:quota.id,quota_revision:quota.revision}});
+          if(panel.isConnected){
+            v.changedStep={plan:saved.teamwork.plan.id,text:`已将「${plan.units.find(u=>u.key===key).title}」交给 ${member.name}`};
+            v.teamDraft=null;await load();
+          }
+        }catch(error){form.querySelector('[role=status]').textContent=error.message;sync();}
+      };
+    }catch(error){panel.textContent=error.message;}finally{button.disabled=false;}
+  });
 
   function executionTrace(item){
     const filter=teamHistoryFilter,{plans,plan,selected,runs}=traceSelection(item);
@@ -2358,6 +2407,7 @@
         <div class="wi-section-heading"><h2>方案与授权</h2><span class="wi-control-status">${h(planStatus)}</span></div>
         <p class="wi-control-summary">${h(teamworkModes[plan.mode]||'合作任务')} · ${plan.units.length} 步
           ${authorization?.run_until_complete?' · 运行至完成':authorization?` · 派发上限 ${h(authorization.max_attempts_total)} 次`:''}</p>
+        ${quickTeamActions(item)}
         ${operations}
         ${preparation?controlDisclosure('preparation','方案准备与修订',preparation):''}
       </section>

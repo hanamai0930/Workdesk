@@ -1662,4 +1662,10 @@
     }
     .workspace-frame .composer { max-height:54%; }
   }
+  .workspace-frame .wd-prior-picker > summary { cursor:pointer; width:fit-content; }
+  .workspace-frame .wd-prior-files { max-height:14rem; overflow:auto; padding:.4rem; }
+  .workspace-frame .wd-prior-files label { display:flex; align-items:center; gap:.5rem; margin:.3rem 0; }
+  .workspace-frame .wd-prior-files label span { min-width:0; overflow-wrap:anywhere; }
+  .workspace-frame .wd-prior-files small { display:block; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
+  .workspace-frame .wd-prior-files input[type="search"] { width:min(100%,25rem); border:1px solid var(--line); border-radius:6px; padding:.35rem .5rem; color:inherit; background:transparent; }
 }

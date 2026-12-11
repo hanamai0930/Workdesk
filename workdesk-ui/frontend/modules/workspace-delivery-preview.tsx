@@ -4,7 +4,7 @@ import {coreClient} from '../core/client';
 import {downloadWorkspaceFile,FileObjectContents,type WorkspaceFilePreview} from './workspace-file-sidebar';
 import './workspace-delivery-preview.css';
 
-type Source={file:string;sha256?:string} & ({team:string;run:string}|{work:string;attempt:string});
+type Source={file:string;sha256?:string} & ({team:string;run:string}|{work:string;attempt:string;current?:boolean});
 type OpenFile={source:Source;preview?:WorkspaceFilePreview;trigger:HTMLElement};
 const readers=new WeakMap<Element,(file:OpenFile)=>void>();
 
@@ -12,6 +12,8 @@ function load(source:Source,signal:AbortSignal,sheet?:string){
   const extra:Record<string,string>=sheet===undefined?{}:{sheet};
   const query='team' in source?'workspace-work-artifact?'+new URLSearchParams({
     item:source.team,run:source.run,file:source.file,sha256:source.sha256||'',...extra
+  }):source.current?'workspace-delivery-current?'+new URLSearchParams({
+    work_id:source.work,attempt_id:source.attempt,file:source.file
   }):'workspace-work-version?'+new URLSearchParams({
     id:source.work,attempt_id:source.attempt,file:source.file,tab:'after',...extra
   });
@@ -90,8 +92,31 @@ export function DeliveryReader(){
 // build scripts and unrecognised formats open on demand in the reader.
 const imageFile=/\.(?:png|jpe?g|webp|gif|avif)$/i;
 const documentFile=/\.(?:md|markdown|docx|pdf|csv|tsv|xlsx)$/i;
+const archiveFile=/\.(?:zip|7z|tar(?:\.gz)?|tgz|gz|rar|msi|exe)$/i;
+
+function DownloadLink({source}:{source:Source}){
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState('');
+  async function download(){
+    setBusy(true);setError('');
+    try { downloadWorkspaceFile(await load(source,new AbortController().signal)); }
+    catch(e){setError(e instanceof Error?e.message:'读取失败，请重试。');}
+    finally {setBusy(false);}
+  }
+  return <><button className="wd-delivery-file-link" type="button" disabled={busy} onClick={download}>
+    <Download aria-hidden="true" size={14}/><span>{busy?'正在读取':'下载'} {source.file}</span>
+  </button>{error&&<small role="alert">{error}</small>}</>;
+}
 
 export function DeliveryFiles({files,children,versionHref}:{files:Source[];children?:React.ReactNode;versionHref?:string}){
+  const primary=files.find(f=>archiveFile.test(f.file));
+  if(primary){
+    const more=files.filter(f=>f!==primary);
+    return <footer className="wd-delivery-packages"><DownloadLink source={primary}/>
+      {more.length>0&&<details><summary>其他 {more.length} 个文件</summary><div className="wd-receipt-links">
+        {more.map(f=>archiveFile.test(f.file)||('current' in f&&f.current)?<DownloadLink key={f.file} source={f}/>:<DeliveryFileLink key={f.file} {...f}/>)}
+      </div></details>}{children}</footer>;
+  }
   const featured=files.find(f=>imageFile.test(f.file))??files.find(f=>documentFile.test(f.file));
   const links=files.filter(f=>f!==featured);
   return <>
@@ -100,6 +125,14 @@ export function DeliveryFiles({files,children,versionHref}:{files:Source[];child
       {links.map(source=><DeliveryFileLink key={source.file} {...source}/>)}
     </div>}{children}</footer>}
   </>;
+}
+
+export function UnarchivedFiles({work,attempt,files}:{work:string;attempt:string;files:string[]}){
+  return <div className="wd-unarchived-files"><small>{files.length?'本轮未保存文件版本，可下载工作区当前文件。':'本轮未保存文件版本。'}</small>
+    {files.length>0&&(files.some(name=>archiveFile.test(name))?
+      <DeliveryFiles files={files.map(file=>({work,attempt,file,current:true}))}/>:
+      files.map(file=><DownloadLink key={file} source={{work,attempt,file,current:true}}/>))}
+  </div>;
 }
 
 export function DeliveryPreview(props:Source){

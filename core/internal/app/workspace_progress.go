@@ -1,7 +1,11 @@
 package app
 
 import (
+	"encoding/json"
 	"fmt"
+	"math"
+	"path"
+	"regexp"
 	"strings"
 )
 
@@ -27,13 +31,31 @@ func workspaceAction(event map[string]any) string {
 			return ""
 		}
 		state := "started"
+		exit, reported := workspaceExitCode(item["exitCode"])
 		if native["method"] == "item/completed" {
 			state = "completed"
-			if item["status"] == "failed" || item["error"] != nil || number(item["exitCode"]) != 0 {
+			if item["status"] == "failed" || item["error"] != nil || (reported && exit != 0) {
 				state = "failed"
 			}
 		}
-		return workspaceToolAction(str(item["type"]), state)
+		switch item["status"] {
+		case "declined", "cancelled", "interrupted":
+			return "操作已中断"
+		}
+		action := workspaceItemAction(item)
+		if action == "" {
+			action = activityToolNames[str(item["type"])]
+		}
+		if state == "completed" && item["type"] == "commandExecution" {
+			if !reported {
+				return "命令已结束 · " + action
+			}
+			switch action {
+			case "运行构建脚本", "运行验证脚本", "运行构建命令", "运行测试命令", "运行打包命令":
+				return strings.TrimPrefix(action, "运行") + "正常退出"
+			}
+		}
+		return workspaceActionState(action, state)
 	case "session/update":
 		u := activityObject(params["update"])
 		switch u["sessionUpdate"] {
@@ -100,6 +122,21 @@ func workspaceAction(event map[string]any) string {
 	return ""
 }
 
+func workspaceExitCode(value any) (int64, bool) {
+	switch code := value.(type) {
+	case int:
+		return int64(code), true
+	case int64:
+		return code, true
+	case float64:
+		return int64(code), code == math.Trunc(code)
+	case json.Number:
+		n, err := code.Int64()
+		return n, err == nil
+	}
+	return 0, false
+}
+
 func workspaceToolAction(tool, state string) string {
 	label := activityToolNames[tool]
 	if label == "" {
@@ -118,6 +155,10 @@ func workspaceToolAction(tool, state string) string {
 			label = "调用工具"
 		}
 	}
+	return workspaceActionState(label, state)
+}
+
+func workspaceActionState(label, state string) string {
 	switch state {
 	case "pending", "scheduled", "received":
 		return "已收到工具调用 · " + label
@@ -127,6 +168,100 @@ func workspaceToolAction(tool, state string) string {
 		return "已完成 · " + label
 	case "failed":
 		return "执行失败 · " + label
+	}
+	return ""
+}
+
+// Match direct invocations only. An argument, log line or embedded example
+// containing a script name is not evidence that the script ran.
+var workspaceShell = regexp.MustCompile(`(?i)^(?:"(?:[^"\r\n]*[\\/])?(?:pwsh|powershell)(?:\.exe)?"|(?:pwsh|powershell)(?:\.exe)?)\s+-command\s+(.+)$`)
+var workspaceScript = regexp.MustCompile(`(?i)^(?:(?:pwsh|powershell)(?:\.exe)?\s+(?:-noprofile\s+)?(?:-executionpolicy\s+\w+\s+)?-file\s+|&\s+)?(?:\.[\\/])?(build|verify|test|tests)\.ps1$`)
+
+// Only accept simple literal arguments; shell substitutions and compound or
+// quoted commands fall back to the native tool description.
+var workspaceLiteralInvocation = regexp.MustCompile(`(?i)^(cmake --build|go build|cargo build|npm run build|pnpm build|go test|cargo test|npm test|pnpm test|pytest|ctest|compress-archive|get-content|get-childitem|get-filehash)(?: [a-z0-9_./:\\=,*-]+)*$`)
+
+func workspaceItemAction(item map[string]any) string {
+	if item["type"] == "fileChange" {
+		changes, _ := item["changes"].([]any)
+		kind := ""
+		for _, raw := range changes {
+			name := strings.ToLower(path.Base(strings.ReplaceAll(str(activityObject(raw)["path"]), "\\", "/")))
+			category := ""
+			switch name {
+			case "build.ps1", "cmakelists.txt", "makefile":
+				category = "构建配置"
+			case "verify.ps1", "test.ps1", "tests.ps1":
+				category = "验证脚本"
+			default:
+				switch path.Ext(name) {
+				case ".h", ".hpp":
+					category = "接口头文件"
+				case ".cpp", ".cc", ".cxx", ".c":
+					category = " C/C++ 源码"
+				case ".cs":
+					category = " C# 源码"
+				case ".py":
+					category = " Python 源码"
+				case ".md", ".rst":
+					category = "说明文档"
+				case ".docx", ".odt", ".tex":
+					category = "文档"
+				case ".csv", ".tsv", ".xlsx":
+					category = "表格"
+				}
+			}
+			if category == "" || (kind != "" && kind != category) {
+				return ""
+			}
+			kind = category
+		}
+		if kind != "" {
+			return "修改" + kind
+		}
+	}
+	if item["type"] != "commandExecution" {
+		return ""
+	}
+	actions, _ := item["commandActions"].([]any)
+	if len(actions) == 1 {
+		switch activityObject(actions[0])["type"] {
+		case "read":
+			return "读取项目文件"
+		case "listFiles":
+			return "查看文件列表"
+		case "search":
+			return "检索项目内容"
+		}
+	}
+	cmd := strings.TrimSpace(str(item["command"]))
+	if outer := workspaceShell.FindStringSubmatch(cmd); outer != nil {
+		cmd = strings.TrimSpace(outer[1])
+		if len(cmd) > 1 && (cmd[0] == '\'' || cmd[0] == '"') && cmd[len(cmd)-1] == cmd[0] {
+			cmd = cmd[1 : len(cmd)-1]
+		}
+	}
+	if m := workspaceScript.FindStringSubmatch(cmd); m != nil {
+		if strings.EqualFold(m[1], "build") {
+			return "运行构建脚本"
+		}
+		return "运行验证脚本"
+	}
+	if m := workspaceLiteralInvocation.FindStringSubmatch(cmd); m != nil {
+		switch strings.ToLower(m[1]) {
+		case "cmake --build", "go build", "cargo build", "npm run build", "pnpm build":
+			return "运行构建命令"
+		case "go test", "cargo test", "npm test", "pnpm test", "pytest", "ctest":
+			return "运行测试命令"
+		case "compress-archive":
+			return "运行打包命令"
+		case "get-content":
+			return "读取项目文件"
+		case "get-childitem":
+			return "查看文件列表"
+		case "get-filehash":
+			return "核对文件指纹"
+		}
 	}
 	return ""
 }
@@ -153,6 +288,12 @@ func workspacePlan(raw any) string {
 func recordWorkspaceAction(run map[string]any, label string, at float64) {
 	current := map[string]any{"at": at, "label": label}
 	history, _ := run["workspace_steps"].([]any)
+	// A completion supersedes its matching action label in the compact view.
+	// Individual tool invocations remain in the original event record.
+	if action, ok := strings.CutPrefix(label, "已完成 · "); ok && len(history) > 0 &&
+		str(activityObject(history[len(history)-1])["label"]) == "开始"+action {
+		history = history[:len(history)-1]
+	}
 	if len(history) > 0 && str(activityObject(history[len(history)-1])["label"]) == label {
 		history = history[:len(history)-1]
 	}
@@ -161,5 +302,12 @@ func recordWorkspaceAction(run map[string]any, label string, at float64) {
 		history = history[len(history)-6:]
 	}
 	run["workspace_steps"] = history
+	switch label {
+	case "构建脚本正常退出", "验证脚本正常退出", "构建命令正常退出", "测试命令正常退出", "打包命令正常退出":
+		run["workspace_checkpoint"] = label
+	}
+	if checkpoint := str(run["workspace_checkpoint"]); checkpoint != "" && checkpoint != label {
+		current = map[string]any{"at": at, "label": "此前" + checkpoint + " · " + label}
+	}
 	run["workspace_progress"] = current
 }

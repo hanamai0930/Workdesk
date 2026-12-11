@@ -686,7 +686,7 @@ class WorkItems:
                                else 'WAITING_INPUT' if states & {'WAITING_APPROVAL', 'WAITING_INPUT'}
                                else 'RUNNING' if states & ACTIVE else 'IDLE',
                                'pending_task_id': pending_task}
-            item['teamwork'] = {'plan': plan}
+            item['teamwork'] = {'plan': plan, 'can_change_partner': self.s.teamwork.can_change_partner(db, item, plan)}
             item['cooperation'] = {'runs': runs, 'units': units,
                                    'flow': {'record': flow, 'running': bool(flow and flow['state'] == 'RUNNING'),
                                             'delivery': delivery}}

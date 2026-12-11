@@ -10,7 +10,7 @@ from . import workspace_delivery_validation as delivery_validation
 from .contracts import bounded_text
 from .discussion_references import workspace_message_href
 from .discussion_rooms import text_hash
-from .result_records import delivered_answer
+from .result_records import answer_names, delivered_answer
 from .workspace_receipt_outcome import outcome
 from .store import ACTIVE, UNKNOWN, digest
 from .workspace_objects import blob_path, checked_blob, freeze_blob, load_blob, locator, present_blob
@@ -203,7 +203,7 @@ class WorkspaceWork:
         base_attempt = self.continuation_base(work, payload, baselines) if work else None
 
         references = self.s.workspace_chats.quotes(db, room, payload.get('references', []))
-        objects = self.object_references(db, project_id, payload.get('object_references', []))
+        objects = self.object_references(db, project_id, payload.get('object_references', []), allow_deliveries=True)
         reply_to = {ref['source'].get('in_reply_to') for ref in references if isinstance(ref.get('source'), dict)} - {None}
         candidates = [message for message in room['messages'] if message.get('role') == 'assistant' and
                       (message.get('source') or {}).get('in_reply_to') in reply_to]
@@ -406,7 +406,7 @@ class WorkspaceWork:
             if output_reserved(db, project_id, name):
                 raise ValueError('此文件已交给伙伴协作，请等交付或暂停。')
 
-    def object_references(self, db, project_id, references):
+    def object_references(self, db, project_id, references, *, allow_deliveries=False):
         if not isinstance(references, list) or len(references) > 8:
             raise ValueError('每条消息最多引用 8 个文件对象。')
         if not references:
@@ -420,6 +420,9 @@ class WorkspaceWork:
             file = workspace.relative(fields.pop('file', None))
             expected = fields.pop('sha256', None)
             archived = fields.pop('version', None)
+            prior = fields == {'kind': 'delivery'}
+            if prior and (not allow_deliveries or not isinstance(archived, dict) or archived.get('tab') != 'after'):
+                raise ValueError('请选择 Work 的历史交付版本。')
             if archived is None:
                 workspace.select_files(project['root'], [file], self.s.locations.data, directories=False)
                 source = workspace.read_blob(project['root'], file)
@@ -429,7 +432,15 @@ class WorkspaceWork:
                         or archived['tab'] not in ('before', 'after')):
                     raise ValueError('请选择已固定的任务文件版本。')
                 work = self.c.get(db, KIND, archived['id'])
-                if work['project_id'] != project_id:
+                if prior:
+                    from .workspace_prior_deliveries import supported
+                    self.s.work_records.guard_project(db, work['project_id'])
+                    chat = self.s.workspace_chats.chat(db, work['origin']['chat_id'])
+                    version = work['versions'].get(archived['attempt_id'])
+                    if (chat['project_id'] != work['project_id'] or archived['attempt_id'] not in delivery_attempts(work)
+                            or not version or not supported(file, delivery_manifest(work, version).get(file, {}).get('bytes', -1))):
+                        raise ValueError('该文件不在所选交付内。')
+                elif work['project_id'] != project_id:
                     raise ValueError('所选文件版本不属于这个工作区。')
                 self.s.work_records.guard(db, 'task', work['task_id'])
                 before, after = self.version_pair(db, work, archived['attempt_id'], file)
@@ -439,12 +450,14 @@ class WorkspaceWork:
                 raw = source['raw']
             if source['sha256'] != expected:
                 raise ValueError('所选文件版本已变化，请从右栏重新选择。')
-            pending.append(({**reference, 'text': locator(raw, file, fields)}, source))
+            pending.append(({**reference, 'text': '完整交付文件' if prior else locator(raw, file, fields)}, source))
         sizes = {source['sha256']: source['bytes'] for _, source in pending
                  if not workspace.io_path(self.s.locations.data / blob_path(source['sha256'])).exists()}
         # A native turn may materialize a separate copy in the authorized workspace.
-        native = {source['sha256']:source['bytes'] for reference, source in pending
-                  if reference['kind'] in ('page', 'region', 'time')}
+        native = {(source['sha256'], Path(source['file']).suffix.lower()):source['bytes'] for reference, source in pending
+                  if reference['kind'] in ('page', 'region', 'time', 'delivery')}
+        if sum(native.values()) > workspace.MAX_ATTACHMENT_TOTAL:
+            raise ValueError('本回合引用的文件快照合计超过 32 MiB。')
         self.s.workspace_chats.locations.space.guard(db, project_id, project['root'],
             record_growth=sum(sizes.values()), workspace_growth=sum(native.values()))
         result = []
@@ -487,7 +500,7 @@ class WorkspaceWork:
             return [name for name in work_files(work) if self.current_target(attempt['workspace'], name)], True
         return names, False
 
-    def capture(self, db, task, attempt, result, *, missing=False):
+    def capture(self, db, task, attempt, result, *, missing=False, file_order=()):
         work, instruction = self.linked(db, task, attempt)
         if instruction is None or attempt['id'] in work['versions']:
             return
@@ -503,6 +516,8 @@ class WorkspaceWork:
             checked_blob(folder, name, check)
         version = {'at': result_data['ended_at'], 'result_id': result['id'], 'snapshot_hash': result['snapshot_hash'],
                    'attempt_id': attempt['id'], 'manifest': expected, **expected.get(work['file'], {})}
+        if expected:
+            version['file_order'] = list(dict.fromkeys([*(name for name in file_order if name in expected), *expected]))
         work['display_side'] = execution_side(db, work, result_data.get('partner_run_id'))
         if instruction['deliver']:
             verification = delivery_validation.review(db, task, attempt, expected)
@@ -596,8 +611,13 @@ class WorkspaceWork:
                 if attempt['state'] == 'COMPLETED':
                     answer = delivered_answer(db, attempt)
                     latest_delivery = work.get('delivery')
-                    if latest_delivery and latest_delivery['attempt_id'] == attempt['id'] and delivery_manifest(work, latest_delivery):
-                        row['outcome'] = outcome(answer, has_files=True)
+                    if latest_delivery and latest_delivery['attempt_id'] == attempt['id']:
+                        if delivery_manifest(work, latest_delivery):
+                            row['outcome'] = outcome(answer, has_files=True)
+                        elif any(answer_names(Path(attempt['workspace']), answer)):
+                            from .workspace_delivery_receipt import current_names
+                            row['unarchived_files'] = current_names(self.s, db, work, attempt, answer)
+                            row['outcome'] = outcome(answer, has_files=True)
                     row.update(answer=answer[:3200], truncated=len(answer) > 3200, answered_at=(attempt.get('result') or {}).get('ended_at'))
                 tasks.append({**row, 'requirement': work['instructions'][0]['text']})
                 for index, attempt_id in enumerate(delivery_attempts(work)):
@@ -643,11 +663,13 @@ class WorkspaceWork:
         if run.get('workspace_steps'):
             info['steps'] = run['workspace_steps']
         if parent in UNKNOWN:
-            native_label = {'QUEUED': '核心已排队', 'RUNNING': '核心记录为执行中',
-                            'CANCELLED': '核心记录为已取消',
-                            'COMPLETED': '核心记录为已完成', 'STOPPED_RUNTIME': '工作端已停止',
-                            'FAILED': '核心记录为失败', 'FAILED_NO_SEND': '核心记录为未发出'}.get(native)
-            info['label'] = (native_label + '，原尝试回执待核对') if native_label else '原尝试回执待核对，可查看任务记录'
+            native_label = {'QUEUED': '本机仍在排队', 'RUNNING': '本机显示运行中',
+                            'CANCELLED': '本机运行已取消',
+                            'COMPLETED': '本机运行已完成', 'STOPPED_RUNTIME': '工作端已停止',
+                            'FAILED': '本机运行已失败', 'FAILED_NO_SEND': '本机记录显示未发出'}.get(native)
+            info['label'] = (native_label or '派发结果待核对') + '，尚无已确认的交付回执'
+            if not run and attempt.get('id'):
+                info['attempt_id'] = attempt['id']
             if run:
                 info.update(at=run.get('updated') or run.get('created') or at, run_id=run['id'])
             return info
