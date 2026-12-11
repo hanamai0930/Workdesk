@@ -22,3 +22,22 @@ func TestWorkspaceProgressKeepsLastVerifiableAction(t *testing.T) {
 		t.Fatalf("wrong persisted projection: %v", observed)
 	}
 }
+
+func TestWorkspaceStepsAreBoundedAndPlansCountOnlyReportedStates(t *testing.T) {
+	run := map[string]any{}
+	for i := 0; i < 8; i++ {
+		recordWorkspaceAction(run, string(rune('A'+i)), float64(i))
+	}
+	recordWorkspaceAction(run, "H", 10)
+	steps := run["workspace_steps"].([]any)
+	if len(steps) != 6 || activityObject(steps[0])["label"] != "C" || activityObject(steps[5])["at"] != float64(10) {
+		t.Fatal(steps)
+	}
+	plan := []any{map[string]any{"status": "completed", "step": "private"}, map[string]any{"status": "in_progress"}, map[string]any{"status": "pending"}}
+	if got := workspacePlan(plan); got != "计划已完成 1/3 步" {
+		t.Fatal(got)
+	}
+	if got := workspacePlan([]any{map[string]any{"status": "unknown"}}); got != "" {
+		t.Fatal(got)
+	}
+}

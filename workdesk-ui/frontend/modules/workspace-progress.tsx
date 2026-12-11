@@ -3,7 +3,14 @@ const clock=new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit',hou
 export function ProgressLine({progress}:{progress:WorkProgress}){
   const at=new Date(progress.at*1000);
   const minutes=Math.max(0,Math.floor((Date.now()-at.getTime())/60000));
-  return <p className="sub wd-live-progress" aria-label="最近工作进展">
-    <time dateTime={at.toISOString()}>{clock.format(at)}</time>　{progress.label}{minutes>=2?' · '+minutes+' 分钟前':''}
-  </p>;
+  const line=<><time dateTime={at.toISOString()}>{clock.format(at)}</time>　{progress.label}{minutes>=2?' · '+minutes+' 分钟前':''}</>;
+  return <div className="sub wd-live-progress" aria-label="最近工作进展">
+    {progress.steps&&progress.steps.length>1?<details>
+      <summary title="展开最近工作步骤">{line}</summary>
+      <ol aria-label="最近工作步骤">{progress.steps.map((step,i)=><li key={i}>
+        <time dateTime={new Date(step.at*1000).toISOString()}>{clock.format(step.at*1000)}</time>　{step.label}
+      </li>)}</ol>
+    </details>:line}
+    {progress.run_id&&<>　<a href={'#work/partners/run/'+encodeURIComponent(progress.run_id)}>核对原运行</a></>}
+  </div>;
 }

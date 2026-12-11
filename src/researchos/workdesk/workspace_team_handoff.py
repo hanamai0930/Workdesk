@@ -60,6 +60,9 @@ def prepare(service, db, reference, origin, project_id):
     proof = {**reference, 'href': record_href(identity), 'title': contract['title'],
              'output': context['output'], 'candidate': context['candidate'],
              'attempt_ids': [row['attempt_id'] for row in rows]}
+    reason = (flow.get('quota_wait') or {}).get('message') if waiting else flow.get('reason')
+    if reason:
+        proof['reason'] = reason
     if waiting:
         # Same command transaction as target checks and the successor reservation.
         # A rejected send rolls back this change, retaining the original quota wait.

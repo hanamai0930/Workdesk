@@ -775,16 +775,44 @@ export function WorkspaceChatPage({view}:{view:View}) {
     setSplit(false);setFocusedSide(next);
     location.hash=workspaceHref(view.chatId,view.channel,next);
   }
-  function exportChat() {
+  async function exportChat() {
     const onWork=focusedSide==='work';
     const label=onWork?'Work':'Chat';
-    const text=onWork?workTimeline.map(task=>[
-      '## '+task.title, `执行伙伴 ${('participants' in task?task.participants:[task.partner_id]).map(partnerName).join('、')}  \n状态 ${workState(task.state)}`,
-      task.requirement&&'### 任务要求\n\n'+task.requirement,
-      'file' in task&&(task.files?.length||task.file)&&'### 指定文件\n\n'+(task.files||[task.file]).join('、'),
-    ].filter(Boolean).join('\n\n')).join('\n\n'):
-      timeline.map(item=>'## '+stampMessage(item.at,item.message?messageAuthor(item.message):'Workdesk')+'\n\n'+
+    let text:string;
+    if(onWork){
+      type Round={attempt_id:string;text:string;at:number;state:string;answer:string;problem?:string;files:string[];continuation?:string;
+        source?:{item_id:string;title:string;reason?:string;revision:string}};
+      type Task={id:string;title:string;created:number;partner_id:string;files:string[];rounds:Round[]};
+      const saved=await coreClient.request<{tasks:Task[];collaborations:TeamWork[]}>(
+        'v1/workspace-work-export?'+new URLSearchParams({chat_id:view.chatId,channel:view.channel}));
+      const files=(names:string[],title:string)=>names.filter(Boolean).length?title+' · '+names.filter(Boolean).join('、'):'';
+      const records=[...saved.tasks,...saved.collaborations,...workMessages.map(message=>({created:message.at,message}))]
+        .sort((a,b)=>a.created-b.created);
+      text=records.map(task=>{
+        if('message' in task)return '## '+stampMessage(task.created,messageAuthor(task.message))+'\n\n'+task.message.text;
+        if('participants' in task){
+          return ['## '+task.title,'执行伙伴 · '+task.participants.map(partnerName).join('、')+'  \n状态 · '+workState(task.state),
+            '### 任务要求\n\n'+task.requirement,task.reason&&'状态说明 · '+task.reason,task.output&&'指定文件 · '+task.output,
+            ...(task.turns||[]).flatMap((turn,i)=>['### 第 '+(i+1)+' 回合 · '+stampMessage(turn.at,partnerName(turn.provider)),
+              workState(turn.state),turn.answer,turn.file&&'交付文件 · '+turn.file,'回合记录 · '+turn.attempt_id]),
+            '协作记录 · '+task.id].filter(Boolean).join('\n\n');
+        }
+        return ['## '+task.title,'执行伙伴 · '+partnerName(task.partner_id)+'  \n状态 · '+workState(task.rounds.at(-1)?.state||''),
+          files(task.files,'指定文件'),...task.rounds.flatMap((round,i)=>{
+            const source=round.source;
+            const origin=source&&saved.collaborations.find(team=>team.id===source.item_id);
+            return ['### 第 '+(i+1)+' 回合 · '+stampMessage(round.at,partnerName(task.partner_id)),
+              round.text,source&&'接手来源 · '+source.title+'（'+source.item_id+'）',
+              source?.reason?'接手原因 · '+source.reason:origin?.reason&&'来源协作状态说明 · '+origin.reason,
+              round.continuation==='handoff'&&'在新会话接续原任务',workState(round.state),
+              round.answer&&'#### 本轮回复\n\n'+round.answer,round.problem&&'执行说明 · '+round.problem,
+              files(round.files,'交付文件'),'回合记录 · '+round.attempt_id];
+          }),'任务记录 · '+task.id].filter(Boolean).join('\n\n');
+      }).join('\n\n');
+    }else{
+      text=timeline.map(item=>'## '+stampMessage(item.at,item.message?messageAuthor(item.message):'Workdesk')+'\n\n'+
         ('team' in item?item.team.requirement:item.message?item.message.text:item.compaction?'完成会话压缩':item.receipt.text)).join('\n\n');
+    }
     const filename=(chat?.title||'聊天')+' · '+label;
     const url=URL.createObjectURL(new Blob(['# '+filename+'\n\n'+text],{type:'text/markdown;charset=utf-8'}));
     const link=document.createElement('a');link.href=url;link.download=filename+'.md';link.click();
@@ -993,7 +1021,7 @@ export function WorkspaceChatPage({view}:{view:View}) {
           </>}
           <div className="wd-compose-tools" hidden={!toolsOpen&&!pair}>
             {data&&!pure&&!entry.team&&(onWork||pair)&&<WorkspaceCollaboration ref={node=>{collaborations.current[side]=node;}}
-              currentProvider={onWork?connection?.member.provider:mentions.length===1?mentions[0].provider:undefined} key={destination} view={{...view,side}} catalog={data.connections} quotes={entry.quotes} instruction={entry.text}
+              selectedFiles={files} currentConnection={onWork?connection?.value:undefined} currentProvider={onWork?connection?.member.provider:mentions.length===1?mentions[0].provider:undefined} key={destination} view={{...view,side}} catalog={data.connections} quotes={entry.quotes} instruction={entry.text}
               onStarted={source=>changeDraft(current=>current.text===source?{text:''}:{},side)} disabled={blocked}/>}
             {toolsOpen&&<>
               {!pair&&!onWork&&!pure&&<button type="button" className="trace" onClick={()=>{
@@ -1061,10 +1089,15 @@ export function WorkspaceChatPage({view}:{view:View}) {
           {pure&&project?<IconButton label="转为正式工作区" onClick={()=>openLocation({kind:'migrate',project})}><FolderClosed/></IconButton>:
             <IconButton label="整理需求并发送任务" onClick={()=>newTask(split?focusedSide:view.side,true)}><ListPlus/></IconButton>}
           <IconButton label="会话摘要" className="extra" onClick={()=>summary.current?.showModal()}><ScrollText/></IconButton>
-           <IconButton label="导出当前对话" className="extra" disabled={focusedSide==='work'?!workTimeline.length:!timeline.length} onClick={exportChat}><Download/></IconButton>
+           <IconButton label="导出当前对话" className="extra" disabled={busy||(focusedSide==='work'?!workTimeline.length&&!workMessages.length:!timeline.length)} onClick={()=>void act(exportChat)}><Download/></IconButton>
           {!pure&&<><IconButton label="Chat 与 Work 左右分栏" className={split?'on':''} aria-pressed={split} onClick={()=>setSplit(value=>!value)}><Columns2/></IconButton>
             <IconButton label="展开或收起工作侧栏" className={view.taskId||showFiles?'on':''} aria-expanded={!!view.taskId||showFiles} onClick={openSide}><PanelRight/></IconButton></>}
-          <details className="workspace-inline-menu">
+          <details className="workspace-inline-menu" onKeyDown={event=>{
+            if(event.key==='Escape'&&event.currentTarget.open){
+              event.stopPropagation();event.preventDefault();event.currentTarget.open=false;
+              event.currentTarget.querySelector('summary')?.focus();
+            }
+          }}>
             <summary className="ico" aria-label="当前聊天更多操作" title="当前聊天更多操作"><Ellipsis aria-hidden="true"/></summary>
             <div className="workspace-menu-items" onClick={event=>{event.currentTarget.closest('details')!.open=false;}}>
               <button type="button" className="chip" onClick={()=>{setOriginalsOpen(true);originals.current?.showModal();}}>查找聊天与工作原文</button>

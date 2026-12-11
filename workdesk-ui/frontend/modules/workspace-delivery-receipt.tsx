@@ -4,7 +4,7 @@ import {coreClient} from '../core/client';
 import {partnerName} from '../lib/partner-labels';
 import {WorkspaceAvatar} from './workspace-avatar';
 import type {DeliveryVerification,WorkReceipt} from './workspace-chat-data';
-import {DeliveryFileLink,DeliveryPreview} from './workspace-delivery-preview';
+import {DeliveryFiles} from './workspace-delivery-preview';
 import './workspace-delivery-receipt.css';
 
 export type ReceiptMode='message'|'preview';
@@ -27,25 +27,13 @@ function Message({receipt,provider,href}:Omit<Props,'mode'>){
   </article>;
 }
 
-// Files with a useful visual excerpt can be read in place. Source files,
-// build scripts and unrecognised formats open on demand in the reader.
-const imageFile=/\.(?:png|jpe?g|webp|gif|avif)$/i;
-const documentFile=/\.(?:md|markdown|docx|pdf|csv|tsv|xlsx)$/i;
-
 function Artifacts({receipt,files,href}:{receipt:WorkReceipt;files:DeliveryFile[];href:string}){
   if(!files.length||!receipt.attempt_id)return <footer><WorkLink href={href}/></footer>;
   const attempt=receipt.attempt_id;
   const source=(file:DeliveryFile)=>file.run_id?
     {team:receipt.work_id,run:file.run_id,file:file.file,sha256:file.sha256}:
     {work:receipt.work_id,attempt,file:file.file,sha256:file.sha256};
-  const featured=files.find(f=>imageFile.test(f.file))??files.find(f=>documentFile.test(f.file));
-  const links=files.filter(file=>file!==featured);
-  return <>
-    {featured&&<DeliveryPreview {...source(featured)}/>}
-    <footer>{links.length>0&&<div className="wd-receipt-links" aria-label="交付文件">
-      {links.map(file=><DeliveryFileLink key={file.file} {...source(file)}/>)}
-    </div>}<WorkLink href={href}/></footer>
-  </>;
+  return <DeliveryFiles files={files.map(source)}><WorkLink href={href}/></DeliveryFiles>;
 }
 
 function PreviewReply({receipt,provider,href}:Omit<Props,'mode'>){

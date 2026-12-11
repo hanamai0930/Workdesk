@@ -25,55 +25,51 @@ export function ManagementForm({ data, draft, busy, pending, error, onField, com
   const parserModels=data?.parser_models||[];
   const parser=parserModels.find((row:any)=>row.provider===draft.parser_provider&&parserKey(row)===draft.parser_id);
   const providerName=(id:string)=>data?.partners?.find((row:any)=>row.id===id)?.name||providers[id]||id;
-  const parserFamilies=[...new Set<string>(parserModels.map((row:any)=>row.provider))].map(id=>[id,providerName(id)]);
-  const parserChoices=parserModels.filter((row:any)=>row.provider===draft.parser_provider);
-  const memberTargets=members.filter((row:any)=>row.provider===draft.target_provider);
-  const targetFamilies=[...new Set<string>(members.map((row:any)=>row.provider))].map(id=>[id,providerName(id)]);
-  const targets=draft.kind==='member'?memberTargets:data?.scenes;
+  const targets=draft.kind==='member'?members:data?.scenes;
   const needsTarget = ['scene','skills','member'].includes(draft.kind);
   const target = targets?.find((row:any)=>row.id===draft.target_id);
   const missing = !data ? '正在读取模型和作用范围…' : !parserModels.some((row:any)=>row.available)
-    ? '需要一个可用的官方工作端和解析型号。' : !parser?.available ? '请选择可用的解析大模型和型号。'
+    ? '需要一个可用的官方工作端和解析型号。' : !parser?.available ? '请选择处理这条请求的伙伴。'
+    : !draft.kind ? '请选择本次请求要调整的内容。'
     : needsTarget && target?.revision==null ? '请选择本次请求的生效目标。'
     : draft.kind==='member'&&target?.management_editable===false ? target.management_reason||'请在账号与模型中调整此伙伴连接。'
     : draft.kind==='settings' && !Number.isInteger(data.settings?.appearance?.revision) ? '请刷新外观设置版本。' : '';
   const Select = compact ? NativeSelect : 'select';
   return <form id="management-request-form">
-    <div className={compact ? undefined : 'wd-management-grid'}>
+    <label className={compact?'block px-4 py-3':undefined}>你的请求
+      <Textarea name="text" value={draft.text} onChange={e=>onField('text',e.target.value)} rows={3} maxLength={12000}
+        placeholder="例如：把科研探索场景的交付要求改为先给结论，再列来源。"/>
+    </label>
+    <details className={compact?'px-4 py-2':undefined}>
+      <summary>{[names[draft.kind]||'管理范围',(target&&draft.kind==='member'?modelLabel(target)+' · '+configurationLabel(target):target?.name)||(needsTarget?'选择对象':''),parser?.available?(parser.label||parser.name||parser.model):'选择解析伙伴',draft.kind==='skills'?(draft.intent==='install'?'安装到场景':'只查找'):''].filter(Boolean).join(' · ')} · 调整</summary>
+      <div className={compact ? undefined : 'wd-management-grid'}>
       <ManagementField label="管理内容" compact={compact}><Select name="kind" value={draft.kind} onChange={e=>onField('kind',e.target.value)}>
-        {Object.entries(names).map(([key,label]:any)=><option key={key} value={key}>{label}</option>)}
+        <option value="">根据请求判断，或选择内容</option>{Object.entries(names).map(([key,label]:any)=><option key={key} value={key}>{label}</option>)}
       </Select></ManagementField>
-      <ManagementField label="解析大模型" compact={compact}><Select name="parser_provider" value={draft.parser_provider} onChange={e=>onField('parser_provider',e.target.value)}>
-        <option value="">选择大模型</option>{parserFamilies.map(([provider,label])=><option key={provider} value={provider} disabled={!parserModels.some((row:any)=>row.provider===provider&&row.available)}>{label}</option>)}
-      </Select></ManagementField>
-      <ManagementField label="解析连接与型号" compact={compact}><Select name="parser_id" value={draft.parser_id||''} disabled={!draft.parser_provider} onChange={e=>onField('parser_id',e.target.value)}>
-        <option value="">选择连接与型号</option>{parserChoices.map((choice:any)=>{const connection=data?.connections?.find((row:any)=>row.id===choice.selection?.connection_id);return <option key={parserKey(choice)} value={parserKey(choice)} disabled={!choice.available}>{choice.label||choice.name||[choice.model,connection?.name||choice.source_label,choice.account_label].filter(Boolean).join(' · ')}</option>;})}
-      </Select></ManagementField>
-      {draft.kind==='member'?<>
-        <ManagementField label="目标大模型" compact={compact}><Select name="target_provider" value={draft.target_provider} onChange={e=>onField('target_provider',e.target.value)}>
-          <option value="">选择大模型</option>{targetFamilies.map(([provider,label])=><option key={provider} value={provider}>{label}</option>)}
-        </Select></ManagementField>
-        <ManagementField label="生效配置" compact={compact}><Select name="target_id" value={draft.target_id} disabled={!draft.target_provider} onChange={e=>onField('target_id',e.target.value)}>
-          <option value="">选择准确配置</option>{memberTargets.map((row:any)=><option key={row.id} value={row.id} disabled={row.management_editable===false} title={row.management_reason||''}>{row.model} · {configurationLabel(row)}{row.management_editable===false?' · 在账号与模型中调整':''}</option>)}
-        </Select></ManagementField>
-        {memberTargets.some((row:any)=>row.management_editable===false)&&<p className={compact?'wd-settings-empty':'wd-management-note'}>伙伴连接的模型与账号请在 <a href="#settings/accounts">账号与模型</a> 中调整。</p>}
-      </>:['scene','skills'].includes(draft.kind)&&<ManagementField label="生效目标" compact={compact}>
-        <Select name="target_id" value={draft.target_id} onChange={e=>onField('target_id',e.target.value)}><option value="">选择目标</option>
-          {(targets||[]).map((t:any)=><option key={t.id} value={t.id}>{t.name}</option>)}
+      {needsTarget&&<ManagementField label={draft.kind==='member'?'生效配置':'生效目标'} compact={compact}>
+        <Select name="target_id" value={draft.target_id} onChange={e=>onField('target_id',e.target.value)}><option value="">选择要调整的对象</option>
+          {(targets||[]).map((t:any)=><option key={t.id} value={t.id} disabled={draft.kind==='member'&&t.management_editable===false}>
+            {draft.kind==='member'?modelLabel(t)+' · '+configurationLabel(t)+(t.management_editable===false?' · 在伙伴连接中调整':''):t.name}
+          </option>)}
         </Select>
       </ManagementField>}
+      {draft.kind==='member'&&members.some((m:any)=>m.management_editable===false)&&<a href="#settings/partners">调整伙伴连接</a>}
       {draft.kind==='skills'&&<ManagementField label="本次操作" compact={compact}>
         <Select name="intent" value={draft.intent} onChange={e=>onField('intent',e.target.value)}><option value="inspect">只查找与查看版本</option><option value="install">查找并安装到所选场景</option></Select>
       </ManagementField>}
     </div>
-    <label className={compact?'block px-4 py-3':undefined}>你的请求
-      <Textarea name="text" value={draft.text} onChange={e=>onField('text',e.target.value)} rows={4} maxLength={12000}
-        placeholder={draft.kind==='development'?'例如：给文件列表增加按修改时间排序。':'例如：把这个场景的交付要求改为先给结论，再列出来源。'}/>
-    </label>
-    {!compact&&<p className="wd-management-note">本次请求即授权范围。明确要求安装后会直接安装准确版本；缺少认证或信息时显示具体等待条件。程序功能修改会登记为开发工作。</p>}
-    {compact&&draft.kind==='skills'&&draft.intent==='install'&&<p className="wd-settings-empty">提交后会将符合请求的 Skill 安装到所选场景。</p>}
-    {missing&&<p className={compact?'wd-settings-empty':'wd-management-note'} role="status">{missing}
-      {data&&!parser?.available&&<> <a href="#settings/accounts">账号与模型</a></>}</p>}
+    <ManagementField label="解析伙伴" compact={compact}>
+      <Select name="parser_id" value={draft.parser_id||''} onChange={e=>onField('parser_id',e.target.value)}>
+        <option value="">选择伙伴和连接</option>
+        {parserModels.map((row:any)=><option key={parserKey(row)} value={parserKey(row)} disabled={!row.available}>
+          {providerName(row.provider)} · {row.label||row.name||row.model}
+        </option>)}
+      </Select>
+    </ManagementField>
+    </details>
+    {draft.kind==='skills'&&draft.intent==='install'&&<p className={compact?'wd-settings-empty':'wd-management-note'}>提交后会将符合请求的 Skill 安装到所选场景。</p>}
+    {missing&&(!!draft.text.trim()||!data||!parserModels.some((row:any)=>row.available))&&<p className={compact?'wd-settings-empty':'wd-management-note'} role="status">{missing}
+      {data&&!parserModels.some((row:any)=>row.available)&&<> <a href="#settings/accounts">账号与模型</a></>}</p>}
     {draft.kind==='member'&&target&&<p className={compact?'wd-settings-empty':'wd-management-note'}>调整 {modelLabel(target)} 的所选配置；{configurationLabel(target)}。不更改其他同型号配置或当前工作。</p>}
     {error&&<p role="alert" className={compact?'wd-settings-error':'wd-management-error'}>{error}</p>}
     {pending&&<div className={compact?'wd-settings-row':undefined} role="status">操作回执待核对

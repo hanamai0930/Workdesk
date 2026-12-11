@@ -1,6 +1,9 @@
 package app
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+)
 
 // Project protocol metadata at ingestion. A chat poll only reads the saved label and timestamp.
 func workspaceAction(event map[string]any) string {
@@ -16,6 +19,8 @@ func workspaceAction(event map[string]any) string {
 	native := activityObject(event["native"])
 	params := activityObject(native["params"])
 	switch str(native["method"]) {
+	case "turn/plan/updated":
+		return workspacePlan(params["plan"])
 	case "item/started", "item/completed":
 		item := activityObject(params["item"])
 		if _, ok := activityToolNames[str(item["type"])]; !ok {
@@ -32,6 +37,8 @@ func workspaceAction(event map[string]any) string {
 	case "session/update":
 		u := activityObject(params["update"])
 		switch u["sessionUpdate"] {
+		case "plan":
+			return workspacePlan(u["entries"])
 		case "tool_call":
 			state := str(u["status"])
 			if state == "" {
@@ -122,4 +129,37 @@ func workspaceToolAction(tool, state string) string {
 		return "执行失败 · " + label
 	}
 	return ""
+}
+
+func workspacePlan(raw any) string {
+	steps, ok := raw.([]any)
+	if !ok || len(steps) == 0 {
+		return ""
+	}
+	done := 0
+	for _, step := range steps {
+		switch str(activityObject(step)["status"]) {
+		case "completed":
+			done++
+		case "pending", "inProgress", "in_progress":
+		default:
+			return ""
+		}
+	}
+	return fmt.Sprintf("计划已完成 %d/%d 步", done, len(steps))
+}
+
+// A bounded sequence of distinct actions, without command contents or private messages.
+func recordWorkspaceAction(run map[string]any, label string, at float64) {
+	current := map[string]any{"at": at, "label": label}
+	history, _ := run["workspace_steps"].([]any)
+	if len(history) > 0 && str(activityObject(history[len(history)-1])["label"]) == label {
+		history = history[:len(history)-1]
+	}
+	history = append(history, current)
+	if len(history) > 6 {
+		history = history[len(history)-6:]
+	}
+	run["workspace_steps"] = history
+	run["workspace_progress"] = current
 }

@@ -11,7 +11,7 @@ import {WorkspaceRunSupplement,SupplementQueue} from './workspace-run-supplement
 import {WorkspaceApprovals} from './workspace-collaboration';
 import {WorkspaceAvatar} from './workspace-avatar';
 import {WorkspaceFullRecord} from './workspace-full-record';
-import {DeliveryPreview} from './workspace-delivery-preview';
+import {DeliveryFiles} from './workspace-delivery-preview';
 import {downloadWorkspaceFile,FileObjectContents,WorkspaceObjectSource,type WorkspaceFilePreview,type WorkspaceObjectReference} from './workspace-file-sidebar';
 import {effortLabel, messageAuthor, quoteHref, quoteKey, roomName, stamp, workspaceHref, workState, type CapturedQuote, type Version, type VersionRead, type View, type Work, type WorkDetail} from './workspace-chat-data';
 
@@ -34,6 +34,7 @@ export function WorkspaceWorkTargets({projectId,targets,fixed,onTargets,onVersio
   const [retry,setRetry]=useState(0);
   const [browse,setBrowse]=useState(false);
   const [slot,setSlot]=useState(0);
+  const [manualPath,setManualPath]=useState(false);
   const picker=useRef<HTMLDetailsElement>(null);
   const versionCallback=useRef(onVersions);
   versionCallback.current=onVersions;
@@ -71,7 +72,7 @@ export function WorkspaceWorkTargets({projectId,targets,fixed,onTargets,onVersio
     setVersions([]);versionCallback.current([]);onTargets(next);
   }
   return <div className="wd-chat-target">
-    {files.map((file,index)=><div className="tabline" key={index}>
+    {(manualPath||targets.length>0)&&files.map((file,index)=><div className="tabline" key={index}>
       <label>{files.length===1?'交付文件路径':`交付文件 ${index+1}`}
         <input value={file} readOnly={fixed} onFocus={()=>setSlot(index)}
           onChange={event=>change(files.map((value,i)=>i===index?event.target.value:value))}
@@ -81,7 +82,8 @@ export function WorkspaceWorkTargets({projectId,targets,fixed,onTargets,onVersio
         onClick={()=>{change(files.filter((_,i)=>i!==index));setSlot(0);}}>移除</button>}
     </div>)}
     {fixed&&!files.length&&<p className="trace">沿用无指定文件的委托</p>}
-    {!fixed&&files.length<8&&<button type="button" className="chip" onClick={()=>{change([...files,'']);setSlot(files.length);}}>添加交付文件</button>}
+    {!fixed&&!manualPath&&!targets.length&&<button type="button" className="chip" onClick={()=>setManualPath(true)}>手动输入交付路径</button>}
+    {!fixed&&targets.some(Boolean)&&files.length<8&&<button type="button" className="chip" onClick={()=>{change([...files,'']);setSlot(files.length);}}>添加交付文件</button>}
     {!fixed&&<details ref={picker} onToggle={event=>setBrowse(event.currentTarget.open)}>
       <summary>浏览工作区文件</summary>
       {folder&&<Button type="button" size="xs" variant="outline" onClick={()=>setFolder(folder.split('/').slice(0,-1).join('/'))}><ArrowLeft size={14}/>上一级</Button>}
@@ -251,6 +253,8 @@ export function QuoteList({quotes,view,onRemove}:{quotes:CapturedQuote[];view:Vi
 
 export function WorkCard({work,chatId,disabled,onRefresh}: {work:Work;chatId:string;disabled?:boolean;onRefresh?:()=>void}) {
   const files=workFiles(work);
+  const delivery=work.delivery;
+  const delivered=delivery?(delivery.manifest?Object.keys(delivery.manifest):files):[];
   return <article className="msg wd-chat-work-card">
     <WorkspaceAvatar provider={work.partner_id}/>
     <div className="body">
@@ -259,16 +263,17 @@ export function WorkCard({work,chatId,disabled,onRefresh}: {work:Work;chatId:str
       <div>
         <p className={work.answer?'wd-work-subject':''}>{work.title}</p>
         {work.progress&&<ProgressLine progress={work.progress}/>}
-        {work.answer&&<SafeMarkdown text={work.answer}/>}
+        {work.outcome?work.outcome.map((line,i)=><p key={i}>{line}</p>):work.answer&&<SafeMarkdown text={work.answer}/>}
         <div className="row">
-          {files.length>0&&<a className="trace filechip" href={workspaceHref(chatId,work.origin.channel,'work',{kind:'task',id:work.id,file:true})}><FileText aria-hidden="true"/>
+          {files.length>0&&!delivered.length&&<a className="trace filechip" href={workspaceHref(chatId,work.origin.channel,'work',{kind:'task',id:work.id,file:true})}><FileText aria-hidden="true"/>
             {files.length>1?`${files.length} 个交付文件`:files[0]}</a>}
           <a className="trace" href={workspaceHref(chatId,work.origin.channel,'work',{kind:'task',id:work.id})}><ClipboardList aria-hidden="true"/>任务详情</a>
           {work.truncated&&<span className="sub">详情中可查看完整回复</span>}
         </div>
       </div>
-      {work.delivery&&files[0]&&<DeliveryPreview work={work.id} attempt={work.delivery.attempt_id} file={files[0]}
-        sha256={work.delivery.manifest?.[files[0]]?.sha256||(files.length===1?work.delivery.sha256:undefined)}/>}
+      {delivery&&delivered.length>0&&<DeliveryFiles versionHref={delivered.length===1?workspaceHref(chatId,work.origin.channel,'work',{kind:'task',id:work.id,file:true}):undefined}
+        files={delivered.map(file=>({work:work.id,attempt:delivery.attempt_id,
+        file,sha256:delivery.manifest?.[file]?.sha256||(delivered.length===1?delivery.sha256:undefined)}))}/>}
       <SupplementQueue work={work} disabled={disabled} onRefresh={onRefresh}/>
       <WorkspaceApprovals approvals={work.approvals} disabled={disabled} onRefresh={onRefresh}/>
     </div>
@@ -382,6 +387,7 @@ export function WorkInspector({id,view,onClose,onFollowup,onRefresh,refreshKey,o
   },[id,view.chatId,refreshKey]);
   const files=work?workFiles(work):[];
   const fixed=!!(work?.files?.length||work?.file);
+  const hasDeliveredFiles=work?.delivery?.manifest?Object.keys(work.delivery.manifest).length>0:fixed;
   const resultAnswer=work?.rounds.find(round=>round.attempt_id===work?.delivery?.attempt_id)?.answer;
   const version=selectedVersion||(view.taskFile&&work&&files.length?
     view.workVersion?{attempt:view.workVersion,tab:'after' as const}:taskFileVersion(work):undefined);
@@ -455,9 +461,11 @@ export function WorkInspector({id,view,onClose,onFollowup,onRefresh,refreshKey,o
             {instruction.context_sources?.map(source=><li key={source.message_id}><a href={source.href}>{roomName(source.location.channel)} · {source.location.side==='work'?'Work':'Chat'} · {stamp.format(source.at*1000)}</a>{source.on_demand&&' · 按需回读'}</li>)}
           </ul></details>}
            {fixed&&instruction.attempt_id&&<button type="button" className="chip" onClick={()=>setVersion({attempt:instruction.attempt_id,tab:'before'})}>查看本轮原稿</button>}
-           {Object.entries(instruction.baselines||(work.file?{[work.file]:instruction.baseline}:{})).map(([file,baseline])=><p key={file} className="wd-chat-hash">
-            {file} · {baseline?<>改前 SHA-256 <code>{baseline.sha256}</code></>:'本轮开始时尚不存在'}
-          </p>)}
+           {Boolean(Object.keys(instruction.baselines||{}).length||work.file)&&<details><summary>改前文件指纹</summary>
+             {Object.entries(instruction.baselines||(work.file?{[work.file]:instruction.baseline}:{})).map(([file,baseline])=><p key={file} className="wd-chat-hash">
+               {file} · {baseline?<>改前 SHA-256 <code>{baseline.sha256}</code></>:'本轮开始时尚不存在'}
+             </p>)}
+           </details>}
         </section>)}
         {!!work.source_messages?.length&&<details className="detailbox">
           <summary>查看来源消息</summary>
@@ -489,7 +497,8 @@ export function WorkInspector({id,view,onClose,onFollowup,onRefresh,refreshKey,o
              {fixed&&<button type="button" className="chip" onClick={()=>setVersion({attempt:round.attempt_id,tab:'diff'})}><GitPullRequest aria-hidden="true"/>修改差异</button>}
           </div>}
         </section>)}
-         {tab==='review'&&(work.delivery?<>{resultAnswer&&<section className="detailbox"><h4>交付结果</h4><SafeMarkdown text={resultAnswer}/></section>}
+         {tab==='review'&&(work.delivery?<>{resultAnswer&&(hasDeliveredFiles?<details className="detailbox"><summary>交付回复原文</summary><SafeMarkdown text={resultAnswer}/></details>:
+           <section className="detailbox"><h4>交付结果</h4><SafeMarkdown text={resultAnswer}/></section>)}
            <DeliveryReview key={work.delivery.result_id} taskId={work.task_id} delivery={work.delivery}/></>:
           <section className="detailbox"><p>等待交付后验收。</p></section>)}
       </>)}

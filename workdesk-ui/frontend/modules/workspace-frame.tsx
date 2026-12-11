@@ -11,7 +11,7 @@ import {WorkspacePaneBoundary, WorkspacePaneSizing, useWorkspacePaneSizing} from
 export {WorkspacePaneBoundary};
 
 type Mode = 'chat' | 'work' | 'split';
-type MenuName = 'view' | 'file' | 'edit' | 'layout' | 'help' | 'compact' | 'more' | 'account';
+type MenuName = 'file' | 'edit' | 'layout' | 'help' | 'compact' | 'more' | 'account';
 type Icon = ComponentType<LucideProps>;
 type FrameProps = {
   view: View;
@@ -91,7 +91,6 @@ export function WorkspaceFrame({view,navigation,children,folder,chats=[],project
     {!chatOnly&&onModeChange&&<button type="button" onClick={()=>selectAction(()=>selectMode('split'))}>Chat 与 Work 左右分栏</button>}
   </>;
   const menuContent:Record<MenuName,ReactNode>={
-    view:layout,
     file:<>
       <button type="button" onClick={()=>selectAction(onNewChat)}>新建工作区聊天</button>
       {onRegisterWorkspace&&<button type="button" onClick={()=>selectAction(onRegisterWorkspace)}>新建工作区</button>}
@@ -129,7 +128,7 @@ export function WorkspaceFrame({view,navigation,children,folder,chats=[],project
       <IconButton icon={ArrowLeft} label="后退" className="hist" onClick={()=>history.back()}/>
       <IconButton icon={ArrowRight} label="前进" className="hist" onClick={()=>history.forward()}/>
       <IconButton icon={PanelLeft} label="展开或收起工作区" onClick={toggleNav}/>
-      {([['view','工作台视图'],['file','文件'],['edit','编辑'],['layout','视图'],['help','帮助']] as const).map(([name,label])=><div className="workspace-menu workspace-menu-bar" key={name} data-frame-menu>
+      {([['file','文件'],['edit','编辑'],['layout','视图'],['help','帮助']] as const).map(([name,label])=><div className="workspace-menu workspace-menu-bar" key={name} data-frame-menu>
         <button type="button" className="mitem" aria-expanded={menu===name} onClick={()=>toggleMenu(name)}>{label}</button>{dropdown(name)}
       </div>)}
       <div className="center" aria-label="Chat 与 Work">

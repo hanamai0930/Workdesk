@@ -86,11 +86,27 @@ export function DeliveryReader(){
   </aside>}</>;
 }
 
+// Files with a useful visual excerpt can be read in place. Source files,
+// build scripts and unrecognised formats open on demand in the reader.
+const imageFile=/\.(?:png|jpe?g|webp|gif|avif)$/i;
+const documentFile=/\.(?:md|markdown|docx|pdf|csv|tsv|xlsx)$/i;
+
+export function DeliveryFiles({files,children,versionHref}:{files:Source[];children?:React.ReactNode;versionHref?:string}){
+  const featured=files.find(f=>imageFile.test(f.file))??files.find(f=>documentFile.test(f.file));
+  const links=files.filter(f=>f!==featured);
+  return <>
+    {featured&&<LazyFile key={JSON.stringify(featured)} source={featured} versionHref={versionHref}/>}
+    {(links.length>0||children)&&<footer>{links.length>0&&<div className="wd-receipt-links" aria-label="交付文件">
+      {links.map(source=><DeliveryFileLink key={source.file} {...source}/>)}
+    </div>}{children}</footer>}
+  </>;
+}
+
 export function DeliveryPreview(props:Source){
   return <LazyFile key={JSON.stringify(props)} source={props}/>;
 }
 
-function LazyFile({source:initial}:{source:Source}){
+function LazyFile({source:initial,versionHref}:{source:Source;versionHref?:string}){
   const [source]=useState(initial);
   const host=useRef<HTMLElement>(null);
   const [data,setData]=useState<WorkspaceFilePreview>();
@@ -123,7 +139,7 @@ function LazyFile({source:initial}:{source:Source}){
         <tr key={i}>{row.slice(0,5).map((cell,j)=><td key={j}>{cell}</td>)}</tr>)}</tbody></table></div>:
       data.kind==='image'?<button className="wd-image-button" type="button" aria-label={'放大 '+source.file} onClick={e=>open(e.currentTarget)}>
         <img src={data.image} alt={source.file}/></button>:fragment?<pre>{fragment.slice(0,480).trim().split(/\r?\n/).slice(0,6).join('\n')}</pre>:null}
-      <figcaption><span>{source.file}</span>
+      <figcaption>{versionHref?<a href={versionHref}>{source.file}</a>:<span>{source.file}</span>}
         <button className="trace" type="button" onClick={e=>open(e.currentTarget)}><PanelRight aria-hidden="true"/>{expanded?'收起':'展开查看'}</button>
       </figcaption>
     </>}

@@ -117,7 +117,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('X-Content-Type-Options', 'nosniff')
         self.send_header('Referrer-Policy', 'no-referrer')
         ancestor="'self'" if allow_embed else "'none'"
-        self.send_header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; frame-src 'self' https://chatgpt.com https://chat.deepseek.com https://chat.qwen.ai; frame-ancestors "+ancestor+"; base-uri 'none'; form-action 'none'")
+        self.send_header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; frame-src 'self' https://chatgpt.com https://chat.deepseek.com https://chat.qwen.ai; frame-ancestors "+ancestor+"; base-uri 'none'; form-action 'none'")
         self.end_headers(); self.wfile.write(body)
 
     def valid_host(self):

@@ -57,6 +57,15 @@
 .wd-plan-create label input[type=checkbox]{flex:none}
 .wd-plan-footer{display:flex;flex-wrap:wrap;gap:8px 17px;margin-top:16px;font-size:13px}
 .wd-plan-footer a{text-decoration:underline;text-underline-offset:3px}
+.wd-plan-grid{grid-template-columns:1fr;gap:0;border-block:1px solid var(--line)}
+.wd-plan-grid .wd-plan-section{padding:14px 2px;border:0;border-radius:0;grid-template-columns:minmax(0,1fr) auto;gap:4px 12px;align-items:center}
+.wd-plan-grid .wd-plan-section+.wd-plan-section{border-top:1px solid var(--line)}
+.wd-plan-section header p{min-height:0}
+.wd-plan-section .wd-plan-action,.wd-plan-records{grid-column:1/-1;min-width:0}
+.wd-plan-section.wd-plan-idle .wd-plan-action:not(:has(details[open])){grid-column:2;grid-row:1}
+.wd-plan-idle .wd-plan-create{margin:0}
+.wd-plan-options{padding:6px 0}
+@media(max-width:650px){.wd-plan-section.wd-plan-idle .wd-plan-action:not(:has(details[open])){grid-column:1/-1;grid-row:auto}}
 @media(max-width:500px){
   .wd-plan-section{padding:13px}
   .wd-plan-section header p{min-height:0}

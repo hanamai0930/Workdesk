@@ -17,9 +17,14 @@ PARTNER_CONTINUATION_REASON='此伙伴连接的原会话自动接续尚未接通
 def zone(locations,name):
     # Use the shipped IANA data on Windows; no user-site dependency.
     if not isinstance(name,str) or len(name)>100 or any(x in name for x in ('..','\\',':')) or name.startswith('/'):raise ValueError('时区无效。')
-    path=locations.runtime/'python-site/tzdata/zoneinfo'/name
-    if not path.is_file():raise ValueError('此时区未打包。')
-    with path.open('rb') as f:return ZoneInfo.from_file(f,key=name)
+    roots = (locations.runtime/'python-site/tzdata/zoneinfo',
+             locations.base/'.venv/Lib/site-packages/tzdata/zoneinfo')
+    for root in roots:
+        path = root/name
+        if path.is_file():
+            with path.open('rb') as f:
+                return ZoneInfo.from_file(f, key=name)
+    raise ValueError('此时区未打包。')
 
 
 def next_due(locations,row,after):

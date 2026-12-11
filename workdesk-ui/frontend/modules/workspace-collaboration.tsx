@@ -2,7 +2,7 @@ import {useEffect,useImperativeHandle,useRef,useState,type Ref} from 'react';
 import {Users,X} from 'lucide-react';
 import {coreClient} from '../core/client';
 import {partnerIds,partnerName} from '../lib/partner-labels';
-import {choices,effectiveTurn,quoteWire,type CapturedQuote,type Catalog,type Choice,type Connection,type View} from './workspace-chat-data';
+import {choices,effectiveTurn,quoteWire,type CapturedQuote,type Catalog,type Choice,type Connection,type TurnSelection,type View} from './workspace-chat-data';
 import './workspace-methods.css';
 
 const strategies={
@@ -12,6 +12,12 @@ const strategies={
   host_experts:{name:'主持人—专家',rule:'主持人给出同一议题，专家独立提交，主持人收齐意见后汇总。',roles:['主持人','内容专家','表达专家']},
 } as const;
 type Strategy=keyof typeof strategies;
+const defaultDuties:Record<Strategy,string[]>={
+  pair:['按要求完成初稿并交付','核对要求、准确性和遗漏'],
+  fixed:['根据委托和引用资料完成初稿','核对初稿并给出具体修改意见','结合复核意见完成定稿并交付'],
+  leader:['拆分工作并核对最终交付','完成分配的任务并提交结果','核对执行结果和原始要求'],
+  host_experts:['确定议题并汇总专家结论','独立检查事实、方法和依据','独立检查结构、表达和可读性'],
+};
 type MCPConnection = Connection & {capabilities?:{mcp_transports?:string[];mcp_project_trust?:boolean}};
 type CollaborationRead={extension:{revision:string; enabled:boolean}; records:{id:string; title:string; strategy:Strategy; state?:string; reason?:string; href:string; approvals?:WorkspaceApproval[]}[]};
 const flowState:Record<string,string>={RUNNING:'执行中',WAITING_APPROVAL:'等待审批',PAUSED:'已暂停',BLOCKED:'待处理',RESULTS_AVAILABLE:'成果已齐备',ACTION_REQUIRED:'待确认'};
@@ -20,8 +26,14 @@ type Assignment={id?:string;duty?:string};
 const namedPartners:Record<string,string>=Object.fromEntries(
   partnerIds.flatMap(id=>[[id,id],[partnerName(id).toLowerCase(),id]]));
 const fixedActions=['起草|草拟|拟稿','复核|审阅|审核','交付|定稿|统稿|整合'];
-const namedAssignment=new RegExp('^(?:(?:请|先|再|最后|然后|由|让)\\s*){0,4}@?('+Object.keys(namedPartners).join('|')+
-  ')\\s*(?:[:：]\\s*)?(?:负责\\s*)?('+fixedActions.join('|')+')(.*)$','i');
+const teamActions:Record<Strategy,string[]>={
+  pair:['主办|起草','复核|审阅'],
+  fixed:fixedActions,
+  leader:['带队|牵头|统筹|分派','执行|实施','复核|审阅|审核'],
+  host_experts:['主持|汇总','内容评审|内容审查|内容','表达评审|表达审查|表达'],
+};
+function assignmentPattern(actions:string[]) { return new RegExp('^(?:(?:请|先|再|最后|然后|由|让)\\s*){0,4}@?('+Object.keys(namedPartners).join('|')+
+  ')\\s*(?:[:：]\\s*)?(?:负责\\s*)?('+actions.join('|')+')(.*)$','i'); }
 
 const person='(你|@?(?:'+Object.keys(namedPartners).join('|')+'))';
 const pairPattern=new RegExp('^(?:(?:请|让|麻烦)\\s*)?'+person+'\\s*(?:和|与|跟|、)\\s*'+person+
@@ -65,27 +77,29 @@ function pairAssignments(text:string,options:Choice[],preferred:Catalog['preferr
   return duties.map((duty,index)=>({id:preferredId(pair?.[index],options,preferred),duty}));
 }
 
-function fixedAssignments(text:string,options:Choice[],preferred:Catalog['preferred_routes']) {
+function namedAssignments(strategy:Strategy,text:string,options:Choice[],preferred:Catalog['preferred_routes']) {
   const assignments:Record<number,Assignment>={};
   const seen=new Set<number>();
+  const actions=teamActions[strategy];
+  const namedAssignment=assignmentPattern(actions);
   for(const clause of text.split(/[，,、。；;！？!?\n]/)){
     const match=namedAssignment.exec(clause.trim());
     if(!match||/或(?:者|是)|还是/.test(clause))continue;
     const [,label,action,detail]=match;
-    const index=fixedActions.findIndex(actions=>actions.split('|').includes(action));
+    const index=actions.findIndex(group=>group.split('|').includes(action));
     if(seen.has(index)){delete assignments[index];continue;}
     seen.add(index);
     const provider=namedPartners[label.toLowerCase()];
-    assignments[index]={id:preferredId(provider,options,preferred),duty:(action+detail).trim()};
+    assignments[index]={id:preferredId(provider,options,preferred),duty:detail.trim()?(action+detail).trim():defaultDuties[strategy][index]};
   }
   return assignments;
 }
 
-export function WorkspaceCollaboration({ref,currentProvider,view,catalog,quotes=[],disabled=false,instruction='',onStarted}:{
-  ref?:Ref<CollaborationHandle>; currentProvider?:string; view:View; catalog:Catalog; quotes?:CapturedQuote[]; disabled?:boolean; instruction?:string; onStarted?:(source:string)=>void;
+export function WorkspaceCollaboration({ref,currentProvider,currentConnection,selectedFiles=[],view,catalog,quotes=[],disabled=false,instruction='',onStarted}:{
+  ref?:Ref<CollaborationHandle>; currentProvider?:string; currentConnection?:TurnSelection; selectedFiles?:string[]; view:View; catalog:Catalog; quotes?:CapturedQuote[]; disabled?:boolean; instruction?:string; onStarted?:(source:string)=>void;
 }) {
   const dialog=useRef<HTMLDivElement>(null);
-  const draftSource=useRef('');
+  const draftSource=useRef<string|undefined>(undefined);
   const [quotaConsent,setQuotaConsent]=useState('');
   const [fullFor,setFullFor]=useState('');
   const [resolveFor,setResolveFor]=useState('');
@@ -103,13 +117,26 @@ export function WorkspaceCollaboration({ref,currentProvider,view,catalog,quotes=
     (connection as MCPConnection).capabilities?.mcp_transports?.includes('http'));
   const rule=strategies[strategy];
   const current=view.channel==='group'?currentProvider:view.channel;
-  const suggested:Record<number,Assignment>=strategy==='pair'?pairAssignments(text,options,catalog.preferred_routes,current):
-    strategy==='fixed'?fixedAssignments(text,options,catalog.preferred_routes):{};
+  const suggested:Record<number,Assignment>=strategy==='pair'&&pairRequest(text)?pairAssignments(text,options,catalog.preferred_routes,current):
+    namedAssignments(strategy,text,options,catalog.preferred_routes);
   const available=new Set(options.map(({member})=>member.provider)).size;
-  const assignments=rule.roles.map((_,index)=>({...suggested[index],...roles[index]}));
+  const assignments=rule.roles.map((_,index)=>({
+    duty:suggested[index]?.duty||defaultDuties[strategy][index],id:suggested[index]?.id||'',...roles[index]
+  }));
+  const named=Object.keys(namedPartners).some(name=>text.toLowerCase().includes(name))||!!pairRequest(text);
+  const currentOption=options.find(option=>option.connection.id===currentConnection?.id&&String(option.connection.revision)===currentConnection?.revision&&option.member.provider===current);
+  if(!named&&roles[0]?.id===undefined&&!assignments[0].id){
+    assignments[0].id=currentOption?.connection.id||preferredId(current,options,catalog.preferred_routes);
+  }
+  const missing=assignments.flatMap((role,i)=>role.id?[]:[i]);
+  if(!named&&missing.length===1&&roles[missing[0]]?.id===undefined){
+    const used=new Set(assignments.map(role=>options.find(o=>o.connection.id===role.id)?.member.provider));
+    const remaining=[...new Set(options.map(o=>o.member.provider))].filter(id=>!used.has(id));
+    if(remaining.length===1)assignments[missing[0]].id=preferredId(remaining[0],options,catalog.preferred_routes);
+  }
   const selections=assignments.map(role=>{
     const choice=options.find(item=>item.connection.id===role?.id);
-    const selection=effectiveTurn(options,'work',undefined,choice);
+    const selection=effectiveTurn(options,'work',choice&&choice.connection.id===currentConnection?.id?currentConnection:undefined,choice);
     return {duty:role?.duty||'',member:selection?.member};
   });
   const providers=selections.flatMap(selection=>selection.member?[selection.member.provider]:[]);
@@ -144,7 +171,11 @@ export function WorkspaceCollaboration({ref,currentProvider,view,catalog,quotes=
       const program=suggestedProgram(instruction);
       setWrite(!!program);setOutput(program);setScope(program?'workspace':'references');
       setNewFile(!!program);setRepair(true);
-      setStrategy(isPairRequest(instruction)?'pair':'fixed');
+      const fallback=available===2?'pair':'fixed';
+      const ranked=(Object.keys(strategies) as Strategy[]).map(id=>({
+        id,count:Object.keys(namedAssignments(id,instruction,options,catalog.preferred_routes)).length,
+      })).sort((a,b)=>b.count-a.count);
+      setStrategy(isPairRequest(instruction)?'pair':ranked[0].count>ranked[1].count?ranked[0].id:fallback);
     }
     dialog.current?.showPopover();setOpen(true);
   }
@@ -164,7 +195,7 @@ export function WorkspaceCollaboration({ref,currentProvider,view,catalog,quotes=
       setResolveFor(instruction);
       throw Error(matches[0]&&matches[1]?'请点名两位不同的伙伴。':'请为未匹配的伙伴选择可用连接。');
     }
-    const bindings=matches.map((choice,i)=>({member:effectiveTurn(options,'work',undefined,choice)?.member,duty:pairRoles[i].duty}));
+    const bindings=matches.map((choice,i)=>({member:effectiveTurn(options,'work',choice&&choice.connection.id===currentConnection?.id?currentConnection:undefined,choice)?.member,duty:pairRoles[i].duty}));
     const output=suggestedProgram(instruction);
     if(output&&/^(con|prn|aux|nul|com[1-9]|lpt[1-9])\./i.test(output))throw Error('请换一个可用的文件名。');
     const status=await coreClient.request<CollaborationRead>('v1/workspace-collaboration?'+new URLSearchParams({id:view.chatId,channel:view.channel}));
@@ -182,7 +213,7 @@ export function WorkspaceCollaboration({ref,currentProvider,view,catalog,quotes=
 
   function started(){
     const source=draftSource.current;
-    draftSource.current='';
+    draftSource.current=undefined;
     dialog.current?.hidePopover();
     if(source)onStarted?.(source);
     setText('');setRoles({});setScope('references');setOutput('');setWrite(false);setError('');update(value=>value+1);
@@ -217,6 +248,7 @@ export function WorkspaceCollaboration({ref,currentProvider,view,catalog,quotes=
     } catch {setError('无法读取原协作回执。');}
     finally {setBusy(false);}
   }
+  const goalEditor=<label>任务内容<textarea required maxLength={8000} value={text} onChange={event=>{setText(event.currentTarget.value);if(newFile&&output===suggestedProgram(text)){const name=suggestedProgram(event.currentTarget.value);setWrite(!!name);setOutput(name);setScope(name?'workspace':'references');}}}/></label>;
   return <>
     {pair&&<>
       {resolveFor===instruction&&matches.map((choice,i)=>!pairRoles[i].id&&<select className="trace" key={i} aria-label={'选择'+(people?.[i]||'当前伙伴')+'连接'}
@@ -235,7 +267,6 @@ export function WorkspaceCollaboration({ref,currentProvider,view,catalog,quotes=
     {!full&&<button type="button" className="trace" disabled={disabled} onClick={show}><Users aria-hidden="true"/>协作分工</button>}
     <div ref={dialog} popover="auto" role="region" className="wd-chat-new wd-method-dialog wd-team-settings" aria-label="协作设置" onToggle={event=>setOpen(event.currentTarget.matches(':popover-open'))} onKeyDown={event=>{if(event.key==='Enter'){event.stopPropagation();if(event.target instanceof HTMLInputElement)event.preventDefault();}}}>
       <header><h2>协作设置</h2><button type="button" className="ico" aria-label="关闭协作分工" onClick={()=>dialog.current?.hidePopover()}><X/></button></header>
-      <a href="#settings/extensions/mcp">管理伙伴协作 MCP</a>
       {!data&&<p role="status">正在读取协作状态…</p>}
       {data&&!data.extension.enabled&&<p role="status">伙伴协作 MCP 已停用。已确认的工作仍可在完整记录中追踪。</p>}
       {available<rule.roles.length&&<p>当前分工需要 {rule.roles.length} 位支持任务 MCP 的伙伴。<a href="#settings/partners">打开伙伴连接</a></p>}
@@ -244,40 +275,48 @@ export function WorkspaceCollaboration({ref,currentProvider,view,catalog,quotes=
           <label>合作方式<select value={strategy} onChange={event=>{setStrategy(event.currentTarget.value as Strategy);setRoles({});}}>
             {Object.entries(strategies).map(([id,item])=><option key={id} value={id}>{item.name}</option>)}
           </select></label>
-          <p>{rule.rule}</p>
-          <label>口头分工<textarea required maxLength={8000} value={text} onChange={event=>{setText(event.currentTarget.value);if(newFile&&output===suggestedProgram(text)){const name=suggestedProgram(event.currentTarget.value);setWrite(!!name);setOutput(name);setScope(name?'workspace':'references');}}}/></label>
-          {rule.roles.map((name,index)=><div key={name}>
-            <label>{name}<select required value={assignments[index].id||''} onChange={event=>{editRole(index,{id:event.currentTarget.value});}}>
-              <option value="">选择伙伴和连接</option>{options.map(item=><option key={item.connection.id} value={item.connection.id}>{item.label}</option>)}
-            </select></label>
-            <label>{name}的实际职责<input required maxLength={2000} value={assignments[index].duty||''} onChange={event=>editRole(index,{duty:event.currentTarget.value})}/></label>
-          </div>)}
+          <p>{strategy==='host_experts'?`主持人给出议题，专家${parallel?'并行':'依次'}提交意见，主持人汇总交付。`:rule.rule}</p>
+          {instruction.trim()?<details><summary className="wd-assignment-goal" title={text}>任务 · {text.trim()||'填写任务'}</summary>{goalEditor}</details>:goalEditor}
+          <div className="wd-assignment-roles">
+            {rule.roles.map((name,index)=><label key={name}>{name}
+              <select required value={assignments[index].id} onChange={event=>editRole(index,{id:event.currentTarget.value})}>
+                <option value="">选择伙伴和连接</option>{options.map(item=><option key={item.connection.id} value={item.connection.id}>{item.label}</option>)}
+              </select>
+            </label>)}
+          </div>
+          <details key={strategy}><summary>调整角色职责</summary>
+            {rule.roles.map((name,index)=><label key={name}>{name}的实际职责<input required maxLength={2000}
+              value={assignments[index].duty} onChange={event=>editRole(index,{duty:event.currentTarget.value})}/></label>)}
+          </details>
           {duplicate&&<p role="status">主办和复核等角色需要不同伙伴，请调整重复人选。</p>}
           {strategy==='pair'&&providers.length<2&&<p role="status">还不能确定两位伙伴的连接，请补选空缺项。</p>}
+          <details><summary>资料与交付 · {write?output||'选择成果文件':scope==='workspace'?'可参考工作区':'引用与交接'}</summary>
           <label>本次资料<select value={scope} onChange={event=>{const next=event.currentTarget.value;setScope(next);if(next==='references')setWrite(false);}}>
             <option value="references">仅传入引用和上游交接</option><option value="workspace">可参考当前工作区</option>
           </select></label>
           {!!quotes.length&&<p>本次已引用 {quotes.length} 个原文片段。</p>}
           <label><input type="checkbox" checked={write} disabled={scope!=='workspace'} onChange={event=>setWrite(event.currentTarget.checked)}/>允许交付角色写入成果文件</label>
-
-          {strategy==='host_experts'&&<p>{parallel?'两位专家并发接话。各自使用空白工作目录，读取已确认引用和主持议题，额外审批请求将被拒绝。':'两位专家按顺序接话，各自读取同一主持议题。'}</p>}
-          {tooLong&&<p role="status">请精简过长的内容。口头分工最多 8000 字，每位伙伴的职责最多 2000 字。</p>}
+          {parallel&&<p>并行专家各用空白工作目录，只读取引用和主持议题，额外审批请求将被拒绝。</p>}
+          {write&&selectedFiles.some(Boolean)&&<div className="tabline">{selectedFiles.filter(Boolean).map(file=><button key={file} type="button" className="chip" onClick={()=>setOutput(file)}>{file}</button>)}</div>}
           {write&&<label>成果相对路径<input required maxLength={500} placeholder="成果/摘要.md" value={output} onChange={event=>{setOutput(event.currentTarget.value);}}/></label>}
           {write&&newFile&&<p>仅新建文件，遇到同名文件会停止。</p>}
           {fileReview&&<>
             <p>先审文件再定稿。同目录保留带 .review- 编号的待审稿。</p>
             <label><input type="checkbox" checked={repair} onChange={event=>setRepair(event.currentTarget.checked)}/>文件缺失或为空时，允许原伙伴自动补交一次</label>
           </>}
+          </details>
+          {tooLong&&<p role="status">任务最多 8000 字，每位伙伴的职责最多 2000 字。</p>}
           <button type="button" className="primary" disabled={!valid} onClick={()=>void confirm()}>按此分工发送</button>
         </fieldset>
       </section>
       {error&&<p role="alert">{error}</p>}
       {pending&&<button type="button" className="secondary" disabled={busy} onClick={()=>void checkReceipt()}>核对原协作回执</button>}
-      {!!data?.records.length&&<section aria-label="最近的伙伴协作"><h3>最近的伙伴协作</h3><ul>{data.records.map(record=><li key={record.id}>
+      {!!data?.records.length&&<details open={data.records.some(record=>record.approvals?.length)?true:undefined}><summary>最近的伙伴协作 · {data.records.length}</summary><ul>{data.records.map(record=><li key={record.id}>
         <a href={record.href}>{record.title}</a> · {strategies[record.strategy]?.name} · {flowState[record.state||'']||record.state}
         {record.reason&&record.state!=='RUNNING'&&<p>{record.reason}</p>}
         <WorkspaceApprovals approvals={record.approvals} disabled={disabled} onRefresh={()=>update(value=>value+1)}/>
-      </li>)}</ul></section>}
+      </li>)}</ul></details>}
+      <a href="#settings/extensions/mcp">管理伙伴协作 MCP</a>
     </div>
   </>;
 }

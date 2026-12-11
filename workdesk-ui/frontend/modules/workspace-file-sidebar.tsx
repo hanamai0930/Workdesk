@@ -267,6 +267,7 @@ export function WorkspaceFileSidebar({project,onClose,onReference,onTarget}:{pro
         file?(preview?<section className="detailbox wd-chat-file-preview">
           <h3>{preview.file}</h3>
           <div className="tabline">
+            {preview.kind==='binary'&&preview.data!==undefined&&<button type="button" className="chip" onClick={()=>downloadWorkspaceFile(preview)}>下载文件</button>}
             {preview.kind==='pdf'&&<button type="button" className="chip" onClick={()=>documentTool({merge_pdf:preview.file})}>合并 PDF</button>}
             {canConvertFile(preview.file)&&<button type="button" className="chip" onClick={()=>documentTool({convert_file:{file:preview.file,sha256:preview.sha256}})}>转换文件格式</button>}
             {onTarget&&<button type="button" className="chip" onClick={()=>onTarget(preview.file)}>作为 Work 编辑目标</button>}

@@ -2,6 +2,7 @@
 
 import json
 from pathlib import Path
+from .workspace_receipt_outcome import outcome
 import time
 
 from .contracts import bounded_text
@@ -481,7 +482,7 @@ def pause_detail(db, item, flow):
     return '操作未获批准，工作端取消了本轮。' + reason + '，请先核对执行记录。' if cancelled else reason
 
 
-def partner_turns(service, db, item):
+def partner_turns(service, db, item, *, full_answers=False):
     """Project only this plan's exact, visible partner turns, in reply order."""
     from .result_records import delivered_answer
 
@@ -497,10 +498,10 @@ def partner_turns(service, db, item):
         answer = delivered_answer(db, attempt) if attempt['state'] == 'COMPLETED' else ''
         turn = {'id': run['id'], 'attempt_id': attempt['id'], 'step': run['unit_key'],
                 'provider': task['spec']['provider'], 'at': result.get('ended_at') or run['created'],
-                'state': attempt['state'], 'answer': answer[:3200], 'truncated': len(answer) > 3200}
-        if attempt['state'] == 'RUNNING':
+                'state': attempt['state'], 'answer': answer if full_answers else answer[:3200], 'truncated': not full_answers and len(answer) > 3200}
+        if attempt['state'] in ACTIVE | UNKNOWN:
             identity = {'task_id': task['id'], 'partner_id': task['spec']['provider']}
-            native, approvals = service.workspace_work.active_run(db, identity, attempt)
+            native, approvals = service.workspace_work.observed_run(db, identity, attempt)
             if not approvals:
                 turn['progress'] = service.workspace_work.progress(native, attempt, run['created'])
         if run['unit_key'] in ('draft', 'deliver'):
@@ -509,12 +510,12 @@ def partner_turns(service, db, item):
             if artifact and artifact['snapshot']['check_status'] != 'FAIL':
                 entry = artifact['snapshot']['manifest'].get(file)
                 if entry:
-                    turn.update(file=file, sha256=entry['sha256'])
+                    turn.update(file=file, sha256=entry['sha256'], outcome=outcome(answer, has_files=True))
         turns.append(turn)
     return sorted(turns, key=lambda turn: turn['at'])
 
 
-def catalog_records(service, db, chat_id, channel=None):
+def catalog_records(service, db, chat_id, channel=None, *, full_answers=False):
     rows = db.execute("""SELECT c.data, w.goal, w.state, json_extract(v.snapshot, '$.goal') AS original_goal
         FROM collaboration c JOIN work_items w ON w.id=json_extract(c.data,'$.item_id')
         LEFT JOIN work_item_versions v ON v.item_id=w.id AND v.revision=1
@@ -555,7 +556,7 @@ def catalog_records(service, db, chat_id, channel=None):
             else:
                 reason='伙伴额度已用尽，正在核对接手条件。'
                 handoff=None
-        turns = partner_turns(service, db, item)
+        turns = partner_turns(service, db, item, full_answers=full_answers)
         alternate = None
         if handoff and item['strategy']=='pair':
             last_provider=turns[-1]['provider'] if turns else item['bindings'][0]['provider']

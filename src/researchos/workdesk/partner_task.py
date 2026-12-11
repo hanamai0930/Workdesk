@@ -485,6 +485,7 @@ def run(service, task, attempt, stop, resume=None, note='', *, rpc=None, poll_in
         record_mcp_configuration(service, task, attempt, current, response)
         cursor = response.get('cursor', 0)
         stop_sent = False
+        retry_read = True
         while True:
             stop_wanted = stop.is_set() or service.store.attempt(attempt['id']).get('stop_requested')
             if stop_wanted and not stop_sent:
@@ -500,7 +501,15 @@ def run(service, task, attempt, stop, resume=None, note='', *, rpc=None, poll_in
             # Event.wait returns immediately after stop; use time.sleep then
             # continue polling the same owner until its exit/unknown receipt.
             time.sleep(poll_interval)
-            response = rpc('partner.task.poll', {**identity, 'run_id': run_id, 'after_seq': cursor})
+            try:
+                response = rpc('partner.task.poll', {**identity, 'run_id': run_id, 'after_seq': cursor})
+            except (TimeoutError, RuntimeError) as error:
+                # The original run and cursor are known. Repeat only this read.
+                if not retry_read or not (isinstance(error, TimeoutError) or str(error) == 'context deadline exceeded'):
+                    raise
+                retry_read = False
+                continue
+            retry_read = True
             current = _validate_run(response['run'], task, attempt, binding, run_id)
             cursor = response.get('cursor', cursor)
             _observe(service, task, attempt, current)

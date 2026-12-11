@@ -11,6 +11,7 @@ from .contracts import bounded_text
 from .discussion_references import workspace_message_href
 from .discussion_rooms import text_hash
 from .result_records import delivered_answer
+from .workspace_receipt_outcome import outcome
 from .store import ACTIVE, UNKNOWN, digest
 from .workspace_objects import blob_path, checked_blob, freeze_blob, load_blob, locator, present_blob
 
@@ -517,6 +518,32 @@ class WorkspaceWork:
                                {'work_id': work['id'], 'origin': work['origin'], 'delivery': version}, db)
         self.c.put(db, KIND, work)
 
+    def export(self, chat_id, channel):
+        from .workspace_collaboration import catalog_records
+        with self.s.store.read() as db:
+            self.s.workspace_chats.room(db, chat_id, channel)
+            teams = catalog_records(self.s, db, chat_id, channel, full_answers=True)
+            tasks = []
+            rows = db.execute("""SELECT data FROM collaboration WHERE kind=?
+                AND json_extract(data,'$.origin.chat_id')=? AND json_extract(data,'$.origin.channel')=?""",
+                              (KIND, chat_id, channel))
+            for row in rows:
+                work = json.loads(row[0])
+                if self.s.work_records.display(db, 'task', work['task_id']).get('deleted'):
+                    continue
+                rounds = []
+                for instruction in work['instructions']:
+                    entry = self.round(db, work, instruction)
+                    version = entry['delivery']
+                    files = list(delivery_manifest(work, version)) if version else []
+                    rounds.append({'attempt_id': entry['attempt_id'], 'text': instruction['text'], 'at': instruction['at'],
+                                   'state': entry['state'], 'answer': entry['answer'], 'problem': entry['problem'],
+                                   'files': files, 'continuation': instruction.get('continuation'),
+                                   'source': instruction.get('source_collaboration')})
+                tasks.append({**{k: work[k] for k in ('id', 'title', 'created', 'partner_id')},
+                              'files': work_files(work), 'rounds': rounds})
+            return {'tasks': tasks, 'collaborations': teams}
+
     def catalog(self, chat_id=None, identity=None):
         with self.s.store.read() as db:
             if identity:
@@ -543,13 +570,13 @@ class WorkspaceWork:
                     continue
                 instruction = work['instructions'][-1]
                 attempt = self.s.store.attempt(instruction['attempt_id'], db)
-                run, approvals = self.active_run(db, work, attempt)
+                run, approvals = self.observed_run(db, work, attempt)
                 state = 'WAITING_APPROVAL' if approvals else self.round_state(work, instruction, attempt)
                 files = work_files(work)
                 row = {**{key: work[key] for key in ('id', 'task_id', 'origin', 'title', 'file', 'partner_id', 'created', 'delivery')},
                        'state': state, 'files': files, 'last_instruction_at': instruction['at'],
                        'display_side': execution_side(db, work, run and run['id']), 'approvals': approvals}
-                if state == 'RUNNING':
+                if not approvals:
                     row['progress'] = self.progress(run, attempt, instruction['at'])
                 if instruction.get('continuation'):
                     row['continuation'] = instruction['continuation']
@@ -568,6 +595,9 @@ class WorkspaceWork:
                     continue
                 if attempt['state'] == 'COMPLETED':
                     answer = delivered_answer(db, attempt)
+                    latest_delivery = work.get('delivery')
+                    if latest_delivery and latest_delivery['attempt_id'] == attempt['id'] and delivery_manifest(work, latest_delivery):
+                        row['outcome'] = outcome(answer, has_files=True)
                     row.update(answer=answer[:3200], truncated=len(answer) > 3200, answered_at=(attempt.get('result') or {}).get('ended_at'))
                 tasks.append({**row, 'requirement': work['instructions'][0]['text']})
                 for index, attempt_id in enumerate(delivery_attempts(work)):
@@ -602,14 +632,46 @@ class WorkspaceWork:
 
     @staticmethod
     def progress(run, attempt, fallback_at):
-        observed = (run or {}).get('workspace_progress') or {}
+        parent = attempt['state']
+        if parent not in ACTIVE | UNKNOWN:
+            return None
+        run = run or {}
+        native = run.get('state')
+        observed = run.get('workspace_progress') or {}
+        at = attempt.get('started') or fallback_at
+        info = {'at': at}
+        if run.get('workspace_steps'):
+            info['steps'] = run['workspace_steps']
+        if parent in UNKNOWN:
+            native_label = {'QUEUED': '核心已排队', 'RUNNING': '核心记录为执行中',
+                            'CANCELLED': '核心记录为已取消',
+                            'COMPLETED': '核心记录为已完成', 'STOPPED_RUNTIME': '工作端已停止',
+                            'FAILED': '核心记录为失败', 'FAILED_NO_SEND': '核心记录为未发出'}.get(native)
+            info['label'] = (native_label + '，原尝试回执待核对') if native_label else '原尝试回执待核对，可查看任务记录'
+            if run:
+                info.update(at=run.get('updated') or run.get('created') or at, run_id=run['id'])
+            return info
+        if parent == 'STOP_REQUESTED':
+            return {**info, 'label': '停止请求已登记，等待退出回执'}
+        if native == 'QUEUED':
+            return {**info, 'label': '核心已排队，等待工作端启动', 'at': run.get('created') or at}
+        if parent == 'WAITING_INPUT':
+            return {**info, 'label': '工作端等待补充输入'}
         if isinstance(observed.get('label'), str) and isinstance(observed.get('at'), (float, int)):
-            return {'label': observed['label'], 'at': observed['at']}
-        return {'label': '已派发，等待工作端进展', 'at': attempt.get('started') or fallback_at}
+            return {**info, 'label': observed['label'], 'at': observed['at']}
+        label = {'RESERVED':'委托已登记，等待派发', 'SEND_INTENT':'派发意图已登记，等待工作端回执',
+                 'WAITING_APPROVAL':'等待审批'}.get(parent, '已派发，等待工作端进展')
+        return {**info, 'label': label}
 
     @staticmethod
     def active_run(db, work, attempt):
-        if attempt['state'] not in ACTIVE or attempt.get('stop_requested') or not db.execute(
+        if attempt['state'] not in ACTIVE or attempt.get('stop_requested'):
+            return None, []
+        return WorkspaceWork.observed_run(db, work, attempt)
+
+    @staticmethod
+    def observed_run(db, work, attempt):
+        if attempt['state'] not in ACTIVE | UNKNOWN or not db.execute(
                 "SELECT 1 FROM sqlite_master WHERE name='core_partner_objects'").fetchone():
             return None, []
         rows = db.execute("""SELECT r.id,json_remove(r.data,'$.last_event','$.prompt','$.result') AS data,t.spec_hash FROM core_partner_objects r JOIN tasks t ON t.id=?
@@ -620,10 +682,12 @@ class WorkspaceWork:
             return None, []
         run = json.loads(rows[0]['data'])
         run['id'] = rows[0]['id']
-        if run.get('partner_id') != work['partner_id'] or run.get('parent_spec_hash') != rows[0]['spec_hash']:
+        recorded_id = (attempt.get('result') or {}).get('partner_run_id')
+        if ((recorded_id and run['id'] != recorded_id) or run.get('partner_id') != work['partner_id']
+                or run.get('parent_spec_hash') != rows[0]['spec_hash']):
             return None, []
         from .workspace_collaboration import approvals_for_run
-        return run, approvals_for_run(run)
+        return run, approvals_for_run(run) if attempt['state'] in ACTIVE and not attempt.get('stop_requested') else []
 
     def round(self, db, work, instruction):
         attempt = self.s.store.attempt(instruction['attempt_id'], db)
@@ -635,12 +699,12 @@ class WorkspaceWork:
             (str(error['message']) for error in errors if isinstance(error, dict) and 'message' in error), None)
         version = work['versions'].get(attempt['id'])
         delivery = version if attempt['id'] in delivery_attempts(work) else None
-        run, approvals = self.active_run(db, work, attempt)
+        run, approvals = self.observed_run(db, work, attempt)
         from .workspace_replies import supports_current_supplement
         return {'attempt_id': attempt['id'], 'state': 'WAITING_APPROVAL' if approvals else self.round_state(work, instruction, attempt),
                 'answer': delivered_answer(db, attempt), 'run_id': run['id'] if run else result.get('partner_run_id'),
-                'progress': self.progress(run, attempt, instruction['at']) if attempt['state'] == 'RUNNING' and not approvals else None,
-                'version': version, 'can_steer': bool(run and supports_current_supplement(run)),
+                'progress': self.progress(run, attempt, instruction['at']) if not approvals else None,
+                'version': version, 'can_steer': bool(supplements.available(attempt) and run and supports_current_supplement(run)),
                 'delivery': delivery, 'problem': problem, 'approvals': approvals}
 
     def version_pair(self, db, work, attempt_id, name):

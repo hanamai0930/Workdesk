@@ -3,7 +3,7 @@ import {SafeMarkdown} from '../components/safe-markdown';
 import {partnerName} from '../lib/partner-labels';
 import {WorkspaceAvatar} from './workspace-avatar';
 import {WorkspaceApprovals} from './workspace-collaboration';
-import {DeliveryPreview} from './workspace-delivery-preview';
+import {DeliveryFiles} from './workspace-delivery-preview';
 import {workspaceHref,workState,type TeamWork,type TeamTurn,type Work} from './workspace-chat-data';
 import './workspace-partner-stream.css';
 
@@ -27,9 +27,9 @@ export function TeamReply({team,turn}:{team:TeamWork;turn:TeamTurn}){
         {turn.state!=='COMPLETED'&&<span className="sub" role="status">{workState(turn.state)}</span>}
       </div>
       {turn.progress&&<ProgressLine progress={turn.progress}/>}
-      {turn.answer&&<SafeMarkdown text={turn.answer}/>}
-      {turn.truncated&&<a className="trace" href={team.href}>查看完整回复</a>}
-      {turn.file&&turn.sha256&&<DeliveryPreview team={team.id} run={turn.id} file={turn.file} sha256={turn.sha256}/>}
+      {turn.outcome?turn.outcome.map((line,i)=><p key={i}>{line}</p>):turn.answer&&<SafeMarkdown text={turn.answer}/>}
+      {(turn.truncated||turn.outcome)&&<a className="trace" href={team.href}>查看完整回复</a>}
+      {turn.file&&turn.sha256&&<DeliveryFiles files={[{team:team.id,run:turn.id,file:turn.file,sha256:turn.sha256}]}/>}
     </div>
   </article>;
 }
