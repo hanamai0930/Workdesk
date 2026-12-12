@@ -44,8 +44,8 @@
     overflow-wrap:anywhere;
   }
   .workspace-frame .wd-team-settings:popover-open {
-    display:grid; gap:12px; position:fixed; inset:12px 12px 12px auto;
-    margin:0; width:min(410px,calc(100vw - 24px)); max-height:calc(100dvh - 24px);
+    display:grid; gap:12px; position:fixed; inset:auto 16px 64px auto;
+    margin:0; box-sizing:border-box; width:min(380px,calc(100vw - 32px)); max-height:calc(100dvh - 80px);
     background:var(--background,Canvas); color:var(--foreground,CanvasText);
     border:1px solid var(--border); border-radius:14px; box-shadow:0 6px 28px #16254d20;
     align-content:start; grid-template-columns:minmax(0,1fr);
@@ -57,9 +57,9 @@
   .workspace-frame .wd-team-settings details > summary {
     cursor:pointer; overflow-wrap:anywhere;
   }
-  .workspace-frame .wd-team-settings .wd-assignment-goal {
-    overflow:hidden; white-space:nowrap; text-overflow:ellipsis;
-  }
+  .workspace-frame .wd-team-settings fieldset > label:first-child { display:grid; grid-template-columns:5em minmax(0,1fr); align-items:center; gap:6px; }
+  .workspace-frame .wd-team-settings .wd-team-advanced { padding-block:6px; border-top:1px solid var(--border); }
+  .workspace-frame .wd-team-settings .wd-team-advanced[open] > * + * { margin-top:8px; }
   .workspace-frame .wd-team-settings .wd-assignment-roles label {
     display:grid; grid-template-columns:5em minmax(0,1fr); align-items:center; gap:6px;
   }

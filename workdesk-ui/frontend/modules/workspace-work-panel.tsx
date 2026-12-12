@@ -527,7 +527,9 @@ export function WorkOptions({works,chats,chatId,channel,value,onChange}:{
         const originChat=chats.find(chat=>chat.id===work.origin.chat_id);
         const location=work.origin.chat_id!==chatId?[originChat?.title||'工作区其他聊天',roomName(work.origin.channel)].join(' · '):
           work.origin.channel===channel?'当前位置':roomName(work.origin.channel);
-        return <option key={work.id} value={work.id}>{work.title} · {location}</option>;
+        const label=work.title.length>18?work.title.slice(0,12)+'…'+work.id.slice(-5):work.title;
+        const place=location.length>10?location.slice(0,9)+'…':location;
+        return <option key={work.id} value={work.id} title={work.title+' · '+location}>{label} · {place}</option>;
       })}
     </select>
   </label>;
