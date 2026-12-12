@@ -8,8 +8,9 @@ export type WorkspaceSpaceRead = {configuration:SpaceConfiguration;used_bytes:nu
   projects:{id:string;name:string;kind:'temporary'|'pure';root:string;removed:boolean;bytes:number|null;folder_bytes:number|null;asset_bytes:number|null}[];
   volumes:{path:string;label:string;free_bytes:number|null;state:SpaceState}[];
   records_bytes:number|null; resources_bytes:number; trash_bytes:number; backups_bytes:number|null};
-export type Project = {pinned?:boolean; revision?:string; id:string; name:string; root:string; kind?:'formal'|'temporary'|'pure'; parent_id?:string|null; local_bytes?:number|null; migration_problem?:string};
-export type WorkspaceChat = {organize_revision?:number; pinned?:boolean; unread?:boolean; archived?:boolean; last_channel?:string; last_side?:Side; id:string; project_id:string; title:string; created:number; updated:number;
+export type ProjectDirectoryEntry = {id:string;path:string;primary:boolean};
+export type Project = {directory_execution_only?:boolean;directories?:ProjectDirectoryEntry[];pinned?:boolean; revision?:string; id:string; name:string; root:string; kind?:'formal'|'temporary'|'pure'; parent_id?:string|null; local_bytes?:number|null; migration_problem?:string};
+export type WorkspaceChat = {workspace_owner_id?:string;section?:string;organize_revision?:number; pinned?:boolean; unread?:boolean; archived?:boolean; last_channel?:string; last_side?:Side; id:string; project_id:string; title:string; created:number; updated:number;
   initial_turn?:Member&{side:Side};
   handoff?:{chat_id:string;title:string;note:string;href:string;references:Original[];decision_refs?:DecisionProof[];pending_work?:ChapterTask[]}};
 export type Member = {provider:string; model:string; effort:string; tier:string; connection_id:string; connection_revision:string};
@@ -39,7 +40,7 @@ export type Room = {id:string; revision:number; messages:Message[]; can_continue
   decision_refs?:DecisionProof[];pending_work?:ChapterTask[]}[];
   handoff_receipts?:HandoffReceipt[]; compactions?:Compaction[];
   replies?:{id:string;member:Member;message_id:string;status:string;at:number;started_at?:number;state?:string;problem?:string;can_steer?:boolean;round?:number;mode?:string;source?:{run_id?:string;attempt_id:string}}[]};
-export type ChatRead = {projects:Project[]; chats:WorkspaceChat[]; connections:Catalog; records_bytes?:number|null;space?:WorkspaceSpaceRead; chat?:WorkspaceChat; room?:Room};
+export type ChatRead = {sections?:string[];projects:Project[]; chats:WorkspaceChat[]; connections:Catalog; records_bytes?:number|null;space?:WorkspaceSpaceRead; chat?:WorkspaceChat; room?:Room};
 type Origin = {chat_id:string; channel:string; side:Side};
 type FileFingerprint = {sha256:string; bytes:number};
 export type DeliveryVerification = {state:'passed'|'failed'|'incomplete'; issues:string[]; checks:string[]};

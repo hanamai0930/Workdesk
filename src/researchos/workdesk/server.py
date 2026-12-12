@@ -90,6 +90,9 @@ class Handler(BaseHTTPRequestHandler):
                 value=overview(self.server.service, refresh=args.get('refresh')==['1'], connection_ids=list(dict.fromkeys(args.get('id',[])))[:32])
             elif parsed.path=='/api/v1/workspace-chats':
                 value=self.server.service.workspace_chats.catalog(args.get('id',[None])[0],args.get('channel',[None])[0])
+            elif parsed.path=='/api/v1/workspace-chats-transcript':
+                from .workspace_transcript import transcript
+                value=transcript(self.server.service,args.get('id',[None])[0])
             elif parsed.path=='/api/v1/workspace-space-files':
                 service = self.server.service
                 with service.store.read() as db:

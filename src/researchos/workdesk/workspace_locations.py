@@ -91,6 +91,7 @@ class WorkspaceLocations:
 
     def handlers(self):
         return {CREATE: self.create, MIGRATE: self.migrate, RELEASE: self.check_release,
+                'workspace-location.directory': self.directory,
                 'workspace-location.space-configure': self.space.configure,
                 'workspace-location.reclaim-cache': self.space.reclaim,
                 'workspace-location.relocate-unused': self.space.move_unused}
@@ -166,6 +167,8 @@ class WorkspaceLocations:
             meta = self.s.work_records.project_meta(db, row['id'])
             kind = meta.get('workspace_kind', 'formal')
             project.update(kind=kind, parent_id=meta.get('workspace_parent_id'))
+            project['directory_execution_only']=bool(meta.get('directory_execution_only'))
+            project['directories']=self.directories(project,meta)
             migration = db.execute("""SELECT json_extract(data,'$.problem')
                 FROM collaboration WHERE id=? AND kind=?""", ('workspace-migration:' + row['id'], MIGRATION)).fetchone()
             if migration and migration[0]:
@@ -178,6 +181,61 @@ class WorkspaceLocations:
                     project['local_bytes'] = None
             rows.append(project)
         return sorted(rows, key=lambda project: not project['pinned'])
+
+    @staticmethod
+    def directories(project, meta):
+        return [{'id':'primary','path':project['root'],'primary':True}, *meta.get('additional_directories',[])]
+
+    def directory(self, db, payload):
+        action=payload.get('action')
+        fields={'project_id','revision','action','path' if action=='add' else 'directory_id'}
+        if action not in ('add','remove','work') or set(payload)!=fields:
+            raise ValueError('请选择项目和目录操作。')
+        project=next((row for row in self.s.work_records.projects(db) if row['id']==payload['project_id']),None)
+        if not project or project['revision']!=payload['revision']:
+            raise ValueError('项目目录已变化，请重新打开工作区。')
+        identity=project['id']
+        meta=self.s.work_records.project_meta(db,identity)
+        entries=self.directories(project,meta)
+        if action=='add':
+            if meta.get('workspace_kind') in MANAGED:
+                raise ValueError('请先转为正式工作区再添加目录。')
+            root=self.formal_path(payload['path'])
+            if not root.is_dir():
+                raise ValueError('请选择已有的工作目录。')
+            if any(Path(entry['path'])==root for entry in entries):
+                raise ValueError('该目录已在工作区中。')
+            chosen={'id':self.s.command_identity,'path':str(root),'primary':False}
+            entries.append(chosen)
+        else:
+            chosen=next((entry for entry in entries if entry['id']==payload['directory_id']),None)
+            if not chosen:raise ValueError('该目录已从项目移除。')
+            if action=='work':
+                self.require_work(db,identity)
+                root=Path(chosen['path'])
+                if not root.is_dir():raise ValueError('目录不存在或不可访问。')
+                workspace.plain(root, Path(root.anchor))
+                execution=identity
+                if not chosen['primary']:
+                    self.formal_path(str(root))
+                    existing=next((p for p in db.execute('SELECT id,root FROM projects') if Path(p['root'])==root),None)
+                    if existing:
+                        execution=existing['id']
+                        self.s.work_records.guard_project(db,execution)
+                    else:
+                        execution=self.s._project(db,{'name':root.name[:100] or str(root),'root':str(root)})['project_id']
+                        self.s.work_records.save_project_meta(db,execution,{'workspace_kind':'formal','workspace_parent_id':identity,'directory_execution_only':True})
+                chat=self.s.workspace_chats.create(db,{'project_id':execution,'channel':'group'})
+                record=chat['chat']
+                record['last_side']='work'
+                if execution!=identity:
+                    record['workspace_owner_id']=identity
+                self.s.collaboration.put(db,'workspace_chat',record)
+                return {'id':chat['id'],'project_id':execution,'channel':'group','no_dispatch':True}
+            if chosen['primary']:raise ValueError('主目录保留用于原有聊天和任务。')
+            entries.remove(chosen)
+        self.s.work_records.save_project_meta(db,identity,{'additional_directories':entries[1:]})
+        return {'project_id':identity,'directory_id':chosen['id'],'no_dispatch':True}
 
     def guard_idle(self, db, project_id):
         states = sorted(ACTIVE | UNKNOWN)

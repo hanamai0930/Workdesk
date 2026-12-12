@@ -26,6 +26,8 @@ def originals(db, room, *, include_index=False):
     rows = db.execute(f"""SELECT c.data FROM collaboration c JOIN tasks t ON t.id=json_extract(c.data,'$.task_id')
         LEFT JOIN record_scopes s ON s.kind='task' AND s.record_id=t.id
         WHERE c.kind='workspace_work' AND json_extract(c.data,'$.project_id')=?
+        AND EXISTS(SELECT 1 FROM collaboration origin WHERE origin.kind='workspace_chat'
+                   AND origin.id=c.data->>'$.origin.chat_id')
         AND COALESCE(s.project_id,t.project_id)=? AND {visible} ORDER BY c.updated DESC""", (room['project_id'],)*2)
     for raw, in rows:
         work = json.loads(raw)
@@ -50,7 +52,9 @@ def originals(db, room, *, include_index=False):
     visible=WorkRecords.visible('item',"json_extract(c.data,'$.item_id')")
     rows=db.execute(f"""SELECT c.data, json_extract(v.snapshot,'$.goal') AS goal
         FROM collaboration c JOIN work_item_versions v ON v.item_id=json_extract(c.data,'$.item_id') AND v.revision=1
-        WHERE c.kind='workspace_collaboration' AND json_extract(c.data,'$.project_id')=? AND {visible}""", (room['project_id'],))
+        WHERE c.kind='workspace_collaboration' AND json_extract(c.data,'$.project_id')=?
+        AND EXISTS (SELECT 1 FROM collaboration origin WHERE origin.kind='workspace_chat'
+                    AND origin.id=c.data->>'$.origin.chat_id') AND {visible}""", (room['project_id'],))
     for stored, goal in rows:
         if isinstance(goal, str) and goal.strip():
             work = json.loads(stored)
@@ -59,7 +63,9 @@ def originals(db, room, *, include_index=False):
                  'text':goal,'at':work['created']}, href
     rows=db.execute(f"""SELECT c.data, u.data FROM collaboration c JOIN collaboration u
         ON u.kind='work_unit_run' AND json_extract(u.data,'$.item_id')=json_extract(c.data,'$.item_id')
-        WHERE c.kind='workspace_collaboration' AND json_extract(c.data,'$.project_id')=? AND {visible}
+        WHERE c.kind='workspace_collaboration' AND json_extract(c.data,'$.project_id')=?
+        AND EXISTS (SELECT 1 FROM collaboration origin WHERE origin.kind='workspace_chat'
+                    AND origin.id=c.data->>'$.origin.chat_id') AND {visible}
         ORDER BY u.updated DESC""", (room['project_id'],))
     for stored, run in rows:
         work, unit = json.loads(stored),json.loads(run)

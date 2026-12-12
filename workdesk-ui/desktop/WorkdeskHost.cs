@@ -145,7 +145,7 @@ internal sealed partial class WorkdeskHost : Form {
         if(IsDisposed || allowClose)return;
         if(!Visible)Show();
         if(WindowState==FormWindowState.Minimized)WindowState=FormWindowState.Normal;
-        foreach(Form child in hiddenOwnedForms)if(!child.IsDisposed)child.Show();
+        foreach(Form child in hiddenOwnedForms)if(!child.IsDisposed)child.Show(this);
         hiddenOwnedForms.Clear();
         Activate();
     }
@@ -278,7 +278,14 @@ internal sealed partial class WorkdeskHost : Form {
             shell.CoreWebView2.NewWindowRequested+=(sender,e)=> {
                 e.Handled=true;
                 Uri target;
-                if(Uri.TryCreate(e.Uri,UriKind.Absolute,out target) && target.Scheme=="https")OpenExternal(target);
+                if(!Uri.TryCreate(e.Uri,UriKind.Absolute,out target))return;
+                if(e.IsUserInitiated && target.GetLeftPart(UriPartial.Authority)==shellUrl.GetLeftPart(UriPartial.Authority)
+                   && target.AbsolutePath==shellUrl.AbsolutePath && target.UserInfo=="" && target.Query==""
+                   && Regex.IsMatch(target.Fragment,@"\A#workspace/[0-9a-fA-F-]{36}/(?:group|codex|deepseek|claude|qwen|kimi|gemini|glm|grok)/(?:chat|work)\z")) {
+                    var child=new WorkdeskHost(target,userRoot,null,null,Text,null,null,null);
+                    child.Icon=Icon;
+                    child.Show(this);
+                } else if(target.Scheme=="https")OpenExternal(target);
             };
             shell.CoreWebView2.NavigationCompleted+=(sender,e)=>{if(probeBase!=null && e.IsSuccess)StartProbe();};
             shell.CoreWebView2.WebMessageReceived+=async (sender,e)=> {

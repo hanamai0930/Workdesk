@@ -11,6 +11,7 @@ from .discussion_references import selected_text
 from .discussion_rooms import KIND as ROOM, MESSAGE as DISCUSSION_MESSAGE, text_hash
 from .store import ACTIVE, UNKNOWN, canonical, uid
 from .workspace_locations import WorkspaceLocations
+from . import workspace_chat_management as management
 from .workspace_replies import SETTLE, STOP, WorkspaceReplies
 
 
@@ -73,6 +74,9 @@ class WorkspaceChats:
 
         return {CREATE: self.create, MESSAGE: self.message, CONTINUE: self.continue_chat,
                 'workspace-chat.organize': self.organize,
+                'workspace-chat.branch': lambda db, payload: management.branch(self, db, payload),
+                'workspace-chat.delete': lambda db, payload: management.delete(self, db, payload),
+                'workspace-chat.section-create': lambda db, payload: management.create_section(self, db, payload),
                 OPEN: lambda db, payload: execute(self.s, db, payload),
                 'workspace-decision.save': lambda db, payload: save(db, self.s, payload),
                 'workspace-decision.archive': lambda db, payload: archive(db, self.s, payload),
@@ -93,13 +97,17 @@ class WorkspaceChats:
         chat.setdefault('archived', False)
         return chat
 
-    def organize(self, db, payload):
-        fields = set(payload) - {'chat_id', 'revision'}
-        if len(fields) != 1 or not fields <= {'title', 'pinned', 'unread', 'archived'}:
-            raise ValueError('请选择一项聊天操作。')
+    def organizing(self, db, payload):
         chat = self.chat(db, payload.get('chat_id'))
         if type(payload.get('revision')) is not int or payload['revision'] != chat['organize_revision']:
             raise ValueError('聊天信息已更新，请重新打开菜单。')
+        return chat
+
+    def organize(self, db, payload):
+        fields = set(payload) - {'chat_id', 'revision'}
+        if len(fields) != 1 or not fields <= {'title', 'pinned', 'unread', 'archived', 'section', 'sidebar_project_id'}:
+            raise ValueError('请选择一项聊天操作。')
+        chat = self.organizing(db,payload)
         field = fields.pop()
         if field == 'title':
             title = bounded_text(payload[field], '聊天名称', 160)
@@ -109,6 +117,13 @@ class WorkspaceChats:
                 db.execute('UPDATE projects SET name=? WHERE id=?', (title[:100], chat['project_id']))
             db.execute("""UPDATE collaboration SET data=json_set(data,'$.title',?)
                           WHERE kind=? AND data->>'$.location.chat_id'=?""", (title, ROOM, chat['id']))
+        elif field == 'sidebar_project_id':
+            management.move(self, db, chat, payload[field])
+        elif field == 'section':
+            if payload[field] == '':
+                chat.pop('section',None)
+            else:
+                chat['section'] = management.create_section(self,db,{'name':payload[field]})['name']
         else:
             if type(payload[field]) is not bool:
                 raise ValueError('请选择有效的聊天状态。')
@@ -479,6 +494,7 @@ class WorkspaceChats:
             projects = self.locations.catalog(db)
             visible = {project['id'] for project in projects}
             value = {'projects': projects, 'channels': CHANNELS,
+                     'sections': sorted(x['name'] for x in self.s.collaboration.all(db,management.SECTION)),
                      'chats': self.catalog_chats(db, visible),
                      'space': self.locations.space.status(db, records_bytes),
                      'connections': self.s.resources.public_catalog(db), 'records_bytes': records_bytes, 'no_dispatch': True}

@@ -1,6 +1,7 @@
 import {useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode} from 'react';
 import {ArrowLeft, ArrowRight, Bell, ClipboardList, Clock3, Ellipsis, FolderPlus, HardDrive, House, LibraryBig, Menu, MessagesSquare, PanelLeft, Plug, Plus, Search, Settings, SquarePen, Shield, X, CircleHelp, type LucideProps} from 'lucide-react';
 import {workspaceHref, roomName, stamp, type Side, type Project, type View, type WorkspaceChat, type WorkspaceSpaceRead} from './workspace-chat-data';
+import {isWorkspaceReference,resolveWorkspaceReference} from './workspace-chat-link';
 import {coreClient} from '../core/client';
 import {partnerName} from '../lib/partner-labels';
 import './workspace-search.css';
@@ -114,6 +115,10 @@ export function WorkspaceFrame({view,navigation,children,folder,chats=[],project
   const localUse=localRecordsBytes==null&&!localFiles.length?null:(localRecordsBytes||0)+localFiles.reduce(
     (total,project)=>total+(project.local_bytes||0),0);
 
+  const reference=isWorkspaceReference(query.trim());
+  const target=reference?resolveWorkspaceReference(query.trim()):undefined;
+  const referencedChat=target&&chats.find(chat=>chat.id===target.id);
+
   function dropdown(name:MenuName) {
     return menu===name&&<div className="workspace-menu-items" onClick={event=>{
       if(event.target instanceof Element&&event.target.closest('a'))setMenu(null);
@@ -196,7 +201,8 @@ export function WorkspaceFrame({view,navigation,children,folder,chats=[],project
       <div className="dlgbody">
         <input autoFocus type="search" aria-label="搜索聊天、正文、任务和交付文件名" placeholder="聊天、正文、任务或交付文件名" maxLength={200}
           value={query} onChange={event=>setQuery(event.target.value)}/>
-        <SearchResults key={query.trim()} keyword={query.trim()} chats={chats} projects={projects} close={()=>search.current?.close()}/>
+        {reference?<div className="workspace-search-results">{referencedChat&&target?<a className="entry" href={target.href} onClick={()=>search.current?.close()}>
+          <MessagesSquare aria-hidden="true"/><span>{referencedChat.title}</span></a>:<p role="status">当前实例找不到此聊天引用。</p>}</div>:<SearchResults key={query.trim()} keyword={query.trim()} chats={chats} projects={projects} close={()=>search.current?.close()}/>}
       </div>
     </dialog>
   </div></WorkspacePaneSizing.Provider>;

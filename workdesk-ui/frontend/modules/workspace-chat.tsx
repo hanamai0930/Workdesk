@@ -797,6 +797,20 @@ export function WorkspaceChatPage({view}:{view:View}) {
 
   const projectRows=data?.projects||[];
   const navigation=data&&<WorkspaceNavigation data={data} view={view} busy={blocked} onNew={openNew}
+    onOrganized={row=>setData(current=>{
+      if(!current)return current;
+      const chats=current.chats.map(item=>item.id===row.id&&(item.organize_revision??0)<=(row.organize_revision??0)
+        ?{...item,...row,section:row.section,workspace_owner_id:row.workspace_owner_id}:item);
+      const sections=row.section?[...new Set([...(current.sections||[]),row.section])]:current.sections;
+      return {...current,chats,sections};
+    })}
+    onDeleted={id=>{
+      setData(current=>current&&({...current,chats:current.chats.filter(item=>item.id!==id)}));
+      if(location.hash.split('/')[1]===encodeURIComponent(id)){
+        const next=data.chats.find(item=>item.id!==id&&!item.archived);
+        location.hash=next?workspaceHref(next.id,next.last_channel,next.last_side):'#workspace';
+      }
+    }}
     onLocation={openLocation} refresh={reload} onRelease={project=>void act(async()=>{
       await coreClient.command('workspace-location.release',{project_id:project.id},undefined,'workspace-chat:new');
     })}/>;
@@ -1261,7 +1275,7 @@ export function WorkspaceChatPage({view}:{view:View}) {
       {data&&<button className="primary" disabled={blocked} onClick={()=>openNew()}>新聊天</button>}
     </section>:<>
       <header className="mainhead">
-        <div className="crumb">{pure?<LibraryBig/>:<FolderClosed/>}<span className="cut">{pure?'资料空间':project?.name}</span><ChevronRight/><h1 className="cut">{chat.title}</h1></div>
+        <div className="crumb">{pure?<LibraryBig/>:<FolderClosed/>}<span className="cut">{pure?'资料空间':data?.projects.find(item=>item.id===chat.workspace_owner_id)?.name||project?.name}</span><ChevronRight/><h1 className="cut">{chat.title}</h1></div>
         <div className="tools" role="group" aria-label="工作台功能栏" ref={peerToggle}>
           <IconButton label="伙伴与群聊" className={showPeers?'on':''} aria-expanded={showPeers} onClick={()=>setShowPeers(value=>!value)}><Users/></IconButton>
           {pure&&project?<IconButton label="转为正式工作区" onClick={()=>openLocation({kind:'migrate',project})}><FolderClosed/></IconButton>:
@@ -1401,7 +1415,9 @@ export function WorkspaceChatPage({view}:{view:View}) {
            <p className="workspace-reading-meta">{[roomName(view.channel),messages.length?`${messages.length} 条 Chat 消息`:'',workTimeline.length?`${workTimeline.length} 条 Work 记录`:''].filter(Boolean).join(' · ')}</p>
           {!messages.length&&!workTimeline.length&&!chat.handoff&&!room?.chapters?.length&&<p>此频道还没有聊天或工作记录。</p>}
           {chat.handoff&&<section className="detailbox"><h3>交接来源</h3>
-            <a href={chat.handoff.href} onClick={()=>summary.current?.close()}>{chat.handoff.title}</a>
+            {data?.chats.some(item=>item.id===chat.handoff?.chat_id)?
+              <a href={chat.handoff.href} onClick={()=>summary.current?.close()}>{chat.handoff.title}</a>:
+              <span>{chat.handoff.title} · 原聊天已不可用</span>}
             <p className="wd-chat-message-text">{chat.handoff.note}</p>
             {chat.handoff.references.map(source=><p key={source.message_id}><a href={source.href} onClick={()=>summary.current?.close()}>
               {roomName(source.location.channel)} · {source.location.side==='work'?'Work':'Chat'} · {clock.format(source.at*1000)}

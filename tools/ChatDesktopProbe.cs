@@ -168,6 +168,13 @@ internal sealed partial class WorkdeskHost {
             await ShellProbe("location.hash='#settings'");await WaitProbe(()=>!wantsChat);
             foreach(var c in chats.Values)if(c.View.Visible)throw new Exception("Remote view covers settings");
             checks.Add("settings navigation hides every native chat view");
+            string route="#workspace/00000000-0000-4000-8000-000000000001/group/chat";
+            await ClickExternalFixture(new Uri(shellUrl,route).AbsoluteUri,false);
+            await WaitProbe(()=>OwnedForms.OfType<WorkdeskHost>().Any(f=>f.shell.Source!=null && f.shell.Source.Fragment==route));
+            var chatWindow=OwnedForms.OfType<WorkdeskHost>().Single(f=>f.shellUrl.Fragment==route);
+            chatWindow.Close();
+            if(shell.Source.Fragment==route || IsDisposed)throw new Exception("Child navigation affected the original chat");
+            checks.Add("independent local chat window");
             await ProbeWorkLogin(checks);
             await ProbeChatLoginFailure(checks);
             checks.Add("remote pages have neither host objects nor web-message access");

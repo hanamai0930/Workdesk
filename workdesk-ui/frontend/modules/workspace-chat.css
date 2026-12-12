@@ -343,6 +343,33 @@
   .workspace-frame .wd-row-menu svg {width:15px;height:15px;color:var(--muted);flex:none;}
   .workspace-frame .wd-row-menu hr {margin:3px 5px;border:0;border-top:1px solid var(--border);}
   .workspace-frame .wd-row-error {color:var(--ink);overflow-wrap:anywhere;}
+  .workspace-frame .wd-directory-body {display:grid;gap:10px;min-width:0;padding:15px 20px 18px;}
+  .workspace-frame .wd-directory-body ul {list-style:none;margin:0;padding:0;max-height:53vh;overflow:auto;}
+  .workspace-frame .wd-directory-body li {display:flex;gap:8px;align-items:flex-start;padding:9px 0;border-bottom:1px solid var(--border);}
+  .workspace-frame .wd-directory-body li > svg {flex:none;width:18px;height:18px;margin-top:3px;color:var(--muted);}
+  .workspace-frame .wd-directory-body li > div {flex:1;min-width:0;}
+  .workspace-frame .wd-directory-body :is(strong,.wd-directory-name,p) {overflow-wrap:anywhere;}
+  .workspace-frame .wd-directory-body small {margin-inline-start:8px;color:var(--muted);font-size:12px;}
+  .workspace-frame .wd-directory-body p {margin:2px 0 0;color:var(--muted);user-select:text;font-size:13px;}
+  .workspace-frame .wd-directory-body .ico {flex:none;}
+  .workspace-frame .wd-directory-body > button {justify-self:start;}
+  .workspace-frame .wd-add-directory {display:inline-flex;align-items:center;gap:6px;}
+  .workspace-frame .wd-directory-work {margin-top:3px;padding:2px 0;color:var(--accent);font-size:12px;}
+  .workspace-frame .wd-chat-action-body {display:grid;gap:12px;padding:16px 20px;min-width:0;overflow-wrap:anywhere;}
+  .workspace-frame .wd-chat-action-body > :is(strong,p,small) {margin:0;}
+  .workspace-frame .wd-chat-action-body > button {justify-self:start;}
+  .workspace-frame .wd-chat-action-body button svg {width:15px;height:15px;flex:none;}
+  .workspace-frame .wd-chat-action-body :is(.primary,.wd-danger) {display:inline-flex;align-items:center;gap:6px;}
+  .workspace-frame .wd-chat-choices {display:grid;max-height:55vh;overflow:auto;gap:2px;}
+  .workspace-frame .wd-chat-choice {display:flex;align-items:center;gap:8px;min-width:0;text-align:start;
+    padding:7px 8px;border-radius:5px;font-size:13px;}
+  .workspace-frame .wd-chat-choice:hover {background:var(--workspace-hover);}
+  .workspace-frame .wd-chat-choice > span {flex:1;min-width:0;white-space:normal;overflow-wrap:anywhere;}
+  .workspace-frame .wd-chat-choice small {display:block;color:var(--muted);}
+  .workspace-frame .wd-chat-choices form {display:grid;gap:8px;padding:4px;}
+  .workspace-frame .wd-chat-confirm {display:flex;justify-content:flex-end;gap:8px;flex-wrap:wrap;}
+  .workspace-frame .wd-chat-confirm .wd-danger {padding:6px 10px;border-radius:6px;background:#ac2630;color:white;}
+  .workspace-frame .wd-share-preview {min-width:0;max-height:min(38vh,320px);margin:0;padding:10px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;font:inherit;border:1px solid var(--line);border-radius:6px;}
   .workspace-frame .wsrow .ico {
     width: 23px;
     height: 23px;

@@ -213,7 +213,7 @@ class Handler(BaseHTTPRequestHandler):
         if new_route not in SETUP_POST | {'api/stop','api/v1/command','api/v1/profile-check','api/v1/resource-quota-check',
                 'api/v1/settings-qwen-quota','api/v1/settings-qwen-quota-login','api/v1/settings-qwen-quota-cancel','api/v1/coordinator-text-rework-recovery',
                 'api/v1/fixed-public-skills','api/v1/fixed-capability-preview','api/open-chat','api/pick-directory','api/pick-partner-bundle',
-                'api/preferences','api/preferences/recover','api/open-project-file','api/dev-exit','api/program-update','api/docx-layout-preview'}:
+                'api/preferences','api/preferences/recover','api/open-project-file','api/open-project-directory','api/dev-exit','api/program-update','api/docx-layout-preview'}:
             self.reply(404, {'error': '此界面没有任务派发入口。'}); return
         try:
             length = int(self.headers.get('Content-Length', '0'))
@@ -284,6 +284,9 @@ class Handler(BaseHTTPRequestHandler):
             if new_route=='api/open-project-file':
                 self.open_project_file(data)
                 self.reply(200,{'opened':True});return
+            if new_route=='api/open-project-directory':
+                self.open_project_directory(data)
+                self.reply(200,{'opened':True});return
             if new_route=='api/open-chat':
                 targets={'codex':'https://chatgpt.com/','deepseek':'https://chat.deepseek.com/','qwen':'https://chat.qwen.ai/'}
                 if set(data)-{'provider','url'} or data.get('provider') not in targets:raise ValueError('聊天入口不支持。')
@@ -317,6 +320,22 @@ class Handler(BaseHTTPRequestHandler):
         if bundle and path and (not Path(path).is_absolute() or Path(path).suffix.lower() not in {'.wdpa', '.wdpartner'}):
             raise ValueError('请选择 .wdpa 或 .wdpartner 伙伴补充包。')
         return path
+
+    def open_project_directory(self, data):
+        if (set(data)-{'project','directory'} or not isinstance(data.get('project'),str) or not data['project'].strip()
+                or not isinstance(data.get('directory','primary'),str)):
+            raise ValueError('请选择已登记的项目。')
+        if os.name!='nt':raise ValueError('当前系统没有 Windows 资源管理器。')
+        projects=self.server.backend.request('workspace-chats')['projects']
+        project=next((p for p in projects if p['id']==data['project'] and not p.get('removed')),None)
+        if not project:raise ValueError('项目登记已变化，请刷新后重试。')
+        directory=next((d for d in project['directories'] if d['id']==data.get('directory','primary')),None)
+        if not directory:raise ValueError('目录登记已变化，请刷新后重试。')
+        root=Path(directory['path'])
+        if not root.is_absolute() or not root.is_dir():
+            raise ValueError('项目目录不存在或不可访问。')
+        work_files.plain(root,Path(root.anchor))
+        os.startfile(str(root),'explore')
 
     def open_project_file(self, data):
         from urllib.parse import urlencode

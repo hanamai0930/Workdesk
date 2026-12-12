@@ -1,14 +1,16 @@
 import {useEffect,useLayoutEffect,useRef,useState,type KeyboardEvent,type MouseEvent,type ReactNode} from 'react';
-import {Archive,ArchiveRestore,Check,ChevronDown,ChevronRight,Ellipsis,Eye,FolderClock,FolderClosed,FolderOpen,LibraryBig,MessageSquare,Pencil,Pin,PinOff,Plus,X} from 'lucide-react';
+import {ExternalLink,Copy,Share2,GitBranch,FolderInput,ListTree,Trash2,Archive,ArchiveRestore,Check,ChevronDown,ChevronRight,Ellipsis,Eye,FolderClock,FolderClosed,FolderOpen,LibraryBig,MessageSquare,Pencil,Pin,PinOff,Plus,X} from 'lucide-react';
 import {coreClient} from '../core/client';
 import {workspaceHref,type ChatRead,type Project,type View,type WorkspaceChat} from './workspace-chat-data';
+import {WorkspaceChatActions,type SidebarChatAction} from './workspace-chat-actions';
+import {ProjectDirectory} from './workspace-directory';
 import {localSpace,type LocationDialog} from './workspace-location-dialogs';
 
 type Target={project:Project;chat?:WorkspaceChat};
 type Menu=Target&{x:number;y:number;trigger:HTMLElement};
 type Edit={title:string}|{pinned:boolean}|{unread:boolean}|{archived:boolean};
 type Props={data:ChatRead;view:View;busy:boolean;onNew:(id:string)=>void;onLocation:(action:LocationDialog)=>void;
-  onRelease:(project:Project)=>void;refresh:()=>void};
+  onRelease:(project:Project)=>void;onOrganized:(chat:WorkspaceChat)=>void;onDeleted:(id:string)=>void;refresh:()=>void};
 
 function RowMenu({menu,close,children}:{menu:Menu;close:()=>void;children:ReactNode}){
   const ref=useRef<HTMLDivElement>(null);
@@ -40,9 +42,12 @@ function RowMenu({menu,close,children}:{menu:Menu;close:()=>void;children:ReactN
     onKeyDown={handleKey} onToggle={e=>{if(e.newState==='closed')close();}}>{children}</div>;
 }
 
-export function WorkspaceNavigation({data,view,busy,onNew,onLocation,onRelease,refresh}:Props){
+export function WorkspaceNavigation({data,view,busy,onNew,onLocation,onRelease,onOrganized,onDeleted,refresh}:Props){
   const [collapsed,setCollapsed]=useState<string[]>([]);
   const [menu,setMenu]=useState<Menu>();
+  const [chatAction,setChatAction]=useState<{action:SidebarChatAction;chat:WorkspaceChat;channel:string;side:View['side']}>();
+  const [directoryId,setDirectoryId]=useState('');
+  const directory=data.projects.find(project=>project.id===directoryId);
   const [rename,setRename]=useState<Target>();
   const [title,setTitle]=useState('');
   const [error,setError]=useState('');
@@ -54,7 +59,7 @@ export function WorkspaceNavigation({data,view,busy,onNew,onLocation,onRelease,r
   const owner='workspace-sidebar';
   useEffect(()=>{setUnknown(coreClient.uncertainCommands(owner)[0]?.id||'');},[saving]);
   useEffect(()=>{
-    setMenu(undefined);setRename(undefined);setError('');
+    setMenu(undefined);setChatAction(undefined);setDirectoryId('');setRename(undefined);setError('');
   },[view.chatId,view.channel,view.side]);
   useLayoutEffect(()=>{if(rename){dialog.current?.showModal();input.current?.select();}},[rename]);
   const disabled=busy||saving||!!unknown;
@@ -63,8 +68,10 @@ export function WorkspaceNavigation({data,view,busy,onNew,onLocation,onRelease,r
     operation.current=true;setSaving(true);setError('');
     try{
       const chat=target.chat;
-      if(chat)await coreClient.command('workspace-chat.organize',{chat_id:chat.id,revision:chat.organize_revision??0,...edit},undefined,owner);
-      else await coreClient.command('work.project-record',{project_id:target.project.id,revision:target.project.revision,...edit},undefined,owner);
+      if(chat){
+        const result=await coreClient.command<{chat:WorkspaceChat}>('workspace-chat.organize',{chat_id:chat.id,revision:chat.organize_revision??0,...edit},undefined,owner);
+        onOrganized(result.receipt.chat);
+      }else await coreClient.command('work.project-record',{project_id:target.project.id,revision:target.project.revision,...edit},undefined,owner);
       setRename(undefined);
     }catch(e){setError(e instanceof Error?e.message:String(e));}
     finally{operation.current=false;setSaving(false);refresh();}
@@ -106,18 +113,26 @@ export function WorkspaceNavigation({data,view,busy,onNew,onLocation,onRelease,r
     });
     const active=chats.filter(c=>!c.archived).sort((a,b)=>Number(!!b.pinned)-Number(!!a.pinned));
     const archived=chats.filter(c=>c.archived);
-    return <>{rows(active)}{!!archived.length&&<details className="wd-archived"><summary>已归档（{archived.length}）</summary>{rows(archived)}</details>}</>;
+    const sections=[...new Set(active.flatMap(c=>c.section?[c.section]:[]))];
+    return <>{rows(active.filter(c=>!c.section))}{sections.map(section=><details className="wd-archived" open key={section}>
+      <summary>{section}</summary>{rows(active.filter(c=>c.section===section))}
+    </details>)}{!!archived.length&&<details className="wd-archived"><summary>已归档（{archived.length}）</summary>{rows(archived)}</details>}</>;
   }
   function projectRow(project:Project):ReactNode{
     const temporary=project.kind==='temporary',open=!collapsed.includes(project.id);
-    const children=data.projects.filter(p=>p.parent_id===project.id);
+    const children=visibleProjects.filter(p=>p.parent_id===project.id);
     return <section key={project.id}><div className="wsrow" {...events({project})}><button type="button" aria-expanded={open} title={project.root}
       onClick={()=>setCollapsed(prev=>open?[...prev,project.id]:prev.filter(id=>id!==project.id))}>
       {open?<ChevronDown/>:<ChevronRight/>}{temporary?<FolderClock/>:<FolderClosed/>}<span className="cut">{project.name}</span>
       {project.pinned&&<Pin className="wd-row-pin" aria-label="已置顶"/>}{temporary&&<small title="临时工作区文件占用">{localSpace(project.local_bytes)}</small>}
     </button>{more({project})}</div>
-    {open&&chatList(data.chats.filter(c=>c.project_id===project.id))}
+    {open&&chatList(data.chats.filter(c=>(c.workspace_owner_id||c.project_id)===project.id))}
     {open&&children.length>0&&<div className="workspace-nested-projects">{children.map(projectRow)}</div>}</section>;
+  }
+  const visibleProjects=data.projects.filter(p=>!p.directory_execution_only||data.chats.some(c=>c.project_id===p.id&&!c.workspace_owner_id));
+  function chatActionEntry(label:string,icon:ReactNode,kind:SidebarChatAction){
+    return action(label,icon,()=>{if(menu?.chat)setChatAction({action:kind,chat:menu.chat,channel:menu.chat.id===view.chatId?view.channel:menu.chat.last_channel||'group',
+      side:menu.project.kind==='pure'?'chat':menu.chat.id===view.chatId?view.side:menu.chat.last_side||'chat'});},disabled);
   }
   const pureIds=new Set(data.projects.filter(p=>p.kind==='pure').map(p=>p.id));
   function action(label:string,icon:ReactNode,run:()=>void,unavailable=false){
@@ -128,26 +143,34 @@ export function WorkspaceNavigation({data,view,busy,onNew,onLocation,onRelease,r
     catch(e){setError(e instanceof Error?e.message:String(e));}
   }}>核对原操作</button>}</>;
   return <>
-    {data.projects.filter(p=>p.kind!=='pure'&&!data.projects.some(parent=>parent.id===p.parent_id)).map(projectRow)}
+    {visibleProjects.filter(p=>p.kind!=='pure'&&!visibleProjects.some(parent=>parent.id===p.parent_id)).map(projectRow)}
     <a className="workspace-resource-row" href="#resources"><LibraryBig aria-hidden="true"/>资料空间</a>
     {chatList(data.chats.filter(c=>pureIds.has(c.project_id)))}
     {!rename&&issue}
     {menu&&<RowMenu menu={menu} close={()=>setMenu(undefined)}>
       {menu.chat? <>
-        {action('打开聊天',<MessageSquare/>,()=>{location.hash=chatHref(menu.chat!,menu.project);if(menu.chat!.unread)void save(menu,{unread:false});})}
+        {action('在新窗口中打开',<ExternalLink/>,()=>{
+          const chat=menu.chat!,href=chat.id===view.chatId?workspaceHref(chat.id,view.channel,view.side):chatHref(chat,menu.project);
+          window.open(href,'_blank','noopener');
+        })}
       </>:<>
         {action('在这里新建聊天',<Plus/>,()=>onNew(menu.project.id),disabled)}
-        {action('查看工作区',<FolderOpen/>,()=>{location.hash='#work-items/project/'+encodeURIComponent(menu.project.id);})}
+        {action('查看工作区',<FolderOpen/>,()=>setDirectoryId(menu.project.id))}
         {action('文件与版本',<LibraryBig/>,()=>{location.hash='#files/'+encodeURIComponent(menu.project.id);})}
       </>}
       <hr/>
       {action('重命名',<Pencil/>,()=>{setTitle(menu.chat?.title||menu.project.name);setRename(menu);},disabled)}
       {(menu.chat||menu.project).pinned? action('取消置顶',<PinOff/>,()=>void save(menu,{pinned:false}),disabled):action('置顶',<Pin/>,()=>void save(menu,{pinned:true}),disabled)}
       {menu.chat&&action(menu.chat.unread?'标记为已读':'标记为未读',menu.chat.unread?<Check/>:<Eye/>,()=>void save(menu,{unread:!menu.chat!.unread}),disabled)}
+      {menu.chat&&<><hr/>{chatActionEntry('移动到项目',<FolderInput/>,'move')}{chatActionEntry('分区',<ListTree/>,'section')}
+        {chatActionEntry('创建聊天分支',<GitBranch/>,'branch')}<hr/>{chatActionEntry('分享',<Share2/>,'share')}{chatActionEntry('复制',<Copy/>,'copy')}</>}
       {(menu.project.kind==='temporary'||menu.project.kind==='pure')&&action('转为正式工作区',<FolderOpen/>,()=>onLocation({kind:'migrate',project:menu.project,chat:menu.chat}),disabled)}
       {!menu.chat&&menu.project.migration_problem&&action('核对并释放原临时文件',<FolderOpen/>,()=>onRelease(menu.project),disabled)}
-      {menu.chat&&<><hr/>{action(menu.chat.archived?'恢复聊天':'归档',menu.chat.archived?<ArchiveRestore/>:<Archive/>,()=>void save(menu,{archived:!menu.chat!.archived}),disabled)}</>}
+      {menu.chat&&<><hr/>{action(menu.chat.archived?'恢复聊天':'归档',menu.chat.archived?<ArchiveRestore/>:<Archive/>,()=>void save(menu,{archived:!menu.chat!.archived}),disabled)}{chatActionEntry('永久删除',<Trash2/>,'delete')}</>}
     </RowMenu>}
+    {chatAction&&<WorkspaceChatActions key={chatAction.chat.id+chatAction.action} {...chatAction} data={data} onDeleted={onDeleted} onOrganized={onOrganized}
+      refresh={refresh} onClose={()=>setChatAction(undefined)}/>}
+    {directory&&<ProjectDirectory key={directory.id} project={directory} refresh={refresh} onClose={()=>setDirectoryId('')}/>}
     {rename&&<dialog className="wd-chat-new" ref={dialog} aria-label={rename.chat?'重命名聊天':'重命名项目'} onClose={()=>setRename(undefined)}>
       <form onSubmit={e=>{e.preventDefault();if(title.trim())void save(rename,{title:title.trim()});}}>
         <header><h2>{rename.chat?'重命名聊天':'重命名项目'}</h2><button type="button" className="ico" aria-label="取消重命名" onClick={()=>setRename(undefined)}><X/></button></header>
