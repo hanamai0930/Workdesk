@@ -45,11 +45,28 @@ def snapshot(db, target):
     return None
 
 
-def chat_model_ids(db, provider, binding, baseline, secret):
+def conversation_models(models, provider, explicit=()):
+    """Project the mixed DashScope API index onto the conversational model picker."""
+    if provider != 'qwen':
+        return models
+    result = []
+    for row in models:
+        model = row['id']
+        family = model.lower().removeprefix('qwen/')
+        if model not in explicit:
+            if not re.match(r'^(?:qwen|qwq|qvq)(?:[0-9._-]|$)', family):
+                continue
+            if re.search(r'(?:^|[-_/])(?:image|audio|asr|ocr|tts|embedding|reranker|mt|live|realtime)(?:[-_/]|$)', family):
+                continue
+        result.append(row)
+    return result
+
+
+def chat_model_ids(db, provider, binding, baseline, secret, *, retained=None):
     saved = snapshot(db, chat_target(provider, binding, secret)) if binding else None
     if not saved:
         return list(baseline)
-    ids = [model['id'] for model in saved['models']]
+    ids = [model['id'] for model in conversation_models(saved['models'], provider, {*baseline, retained})]
     return [m for m in baseline if m in ids] + [m for m in ids if m not in baseline]
 
 

@@ -89,7 +89,10 @@ class ChatService:
                 secret, binding=resolve(self.s,provider,db)
             except (ValueError,OSError):
                 secret=binding=None
-            row['config']['model']=chat_model_ids(db,provider,binding,API_MODELS[provider],secret)[0]
+            models=chat_model_ids(db,provider,binding,API_MODELS[provider],secret)
+            if not models:
+                raise ValueError('当前连接的目录没有可用于对话的型号。')
+            row['config']['model']=models[0]
         self.c.put(db,'ui_chat',row)
         return {'chat':row,'no_dispatch':True,'api_billing':False}
 

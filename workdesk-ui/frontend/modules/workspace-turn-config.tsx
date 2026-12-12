@@ -1,6 +1,7 @@
 import {useLayoutEffect,useRef,useState} from 'react';
-import {Settings2,Shield,X} from 'lucide-react';
-import {modelName,partnerName} from '../lib/partner-labels';
+import {Settings2,X} from 'lucide-react';
+import {partnerName} from '../lib/partner-labels';
+import {PartnerModelSelect} from '../components/partner-model-select';
 import {WorkspaceAvatar} from './workspace-avatar';
 import {availablePermissions,effortLabel,effortLevels,effectiveTurn,selectionFor,selectionStamp,type Choice,type Side,type TurnSelection,type TurnSelections} from './workspace-chat-data';
 import './workspace-turn-config.css';
@@ -9,7 +10,7 @@ export type TurnScope='turn'|'session';
 export const workSlot='work';
 type Changes=Record<string,TurnSelection|null>;
 type Props={
-  side:Side; grouped:boolean; partners:string[]; initialScope:TurnScope; focusPermission?:boolean; current?:string; recipients:string[];
+  side:Side; pureChat:boolean; grouped:boolean; partners:string[]; initialScope:TurnScope; focusPermission?:boolean; current?:string; recipients:string[];
   choices:Choice[]; turn:TurnSelections; session:TurnSelections; confirmation?:string;
   defaultChoice:(id:string)=>Choice|undefined;
   onCancel:()=>void;
@@ -17,9 +18,15 @@ type Props={
 };
 const purpose={turn:'仅本轮',session:'本会话'};
 const strings={chat:'Chat 配置',work:'Work 配置'};
-const connectionLabel=(choice:Choice)=>[choice.connection.source_label||(choice.connection.route==='account'?'官方账号':choice.connection.route==='api'?'API':choice.connection.name),choice.connection.account_label].filter(Boolean).join(' · ');
+function connectionLabel(choice:Choice) {
+  const c=choice.connection;
+  const source=c.source_label||(c.route==='account'?'官方账号':c.route==='api'?'API':c.name);
+  const account=c.account_label?.trim();
+  const label=!account||source===account?source:source+' · '+account;
+  return label.length>40?label.slice(0,24)+'…'+label.slice(-11):label;
+}
 
-export function WorkspaceTurnConfig({side,grouped,partners,initialScope,focusPermission,current,recipients,choices,turn,session,confirmation,defaultChoice,onCancel,onSave}:Props) {
+export function WorkspaceTurnConfig({side,pureChat,grouped,partners,initialScope,focusPermission,current,recipients,choices,turn,session,confirmation,defaultChoice,onCancel,onSave}:Props) {
   const dialog=useRef<HTMLDialogElement>(null);
   const permissionField=useRef<HTMLSelectElement>(null);
   const [scope,setScope]=useState(initialScope);
@@ -55,7 +62,7 @@ export function WorkspaceTurnConfig({side,grouped,partners,initialScope,focusPer
   const fullValue=side==='work'?effectiveTurn(choices,side,
     changes[scope][workSlot]===null?(scope==='turn'?session[workSlot]:undefined):
     changes[scope][workSlot]||(scope==='turn'?turn[workSlot]||session[workSlot]:session[workSlot]),
-    !grouped?defaultChoice(partners[0]):undefined):undefined;
+    !grouped?defaultChoice(partners[0]):undefined):pureChat?undefined:value;
   const requireAck=fullValue?.value.access==='full';
   const isConfirmed=requireAck&&accepted===selectionStamp(fullValue.value);
   const editsValid=Object.values(changes[scope]).every(value=>!value||!!effectiveTurn(choices,side,value));
@@ -69,7 +76,7 @@ export function WorkspaceTurnConfig({side,grouped,partners,initialScope,focusPer
   }
   function choose(choice:Choice,update?:Partial<TurnSelection>) {
     change(selectionFor(choice,side,update));
-    if(side==='work')setAccepted(undefined);
+    setAccepted(undefined);
   }
 
   return <dialog className="wd-turn-dialog" aria-label={strings[side]} ref={dialog} onCancel={event=>{event.preventDefault();onCancel();}}>
@@ -103,29 +110,30 @@ export function WorkspaceTurnConfig({side,grouped,partners,initialScope,focusPer
             if(next)choose(next);
           }}>
             <option value="" disabled>选择可用连接</option>
-            {own.map(item=><option value={item.connection.id} key={item.connection.id}>{connectionLabel(item)}</option>)}
+            {own.map(item=>{
+              const label=connectionLabel(item);
+              return <option value={item.connection.id} key={item.connection.id} title={item.label}>{label}
+                {own.some(other=>other!==item&&connectionLabel(other)===label)?' · '+item.connection.id.slice(-8):''}</option>;
+            })}
           </select></label>
           <div className="wd-turn-model-row">
-            <label>模型型号<select aria-label="模型型号" value={value?.member.model||''} disabled={!value} onChange={event=>value&&choose(value,{model:event.target.value,access:value.value.access})}>
-              {!value&&<option value="">请选择连接</option>}
-              {options.map(model=><option key={model.id} value={model.id}>{modelName(model.id,model.name)}</option>)}
-            </select></label>
+            <label>模型型号<PartnerModelSelect key={value?.connection.id} label="模型型号" models={options} value={value?.member.model||''} disabled={!value}
+              onChange={model=>value&&choose(value,{model,access:value.value.access})}/></label>
             <label>思考强度<select aria-label="思考强度" value={value?.member.effort||'default'} disabled={!value||!effort.length}
               onChange={event=>value&&choose(value,{...value.value,effort:event.target.value})}>
               <option value="default">工作端默认</option>{effort.map(level=><option key={level} value={level}>{effortLabel(level)}</option>)}
             </select></label>
           </div>
           <div className="wd-turn-permission">
-            {side==='work'?<>
+            {!pureChat?<>
               <label>操作权限<select ref={permissionField} aria-label="操作权限" value={value?.value.access||''} disabled={!value||!modes.length}
                 onChange={event=>value&&choose(value,{...value.value,access:event.target.value})}>
                 {!value&&<option value="">请选择连接</option>}
                 {!modes.length&&value&&<option value="workspace">工作端默认审批</option>}
                 {modes.map(mode=><option key={mode.id} value={mode.id}>{mode.name}</option>)}
               </select></label>
-              <small>{modes.find(mode=>mode.id===value?.value.access)?.description}</small>
-            </>:<><p><Shield aria-hidden="true"/><strong>操作权限</strong><span>工作区内按工作端审批</span></p>
-              <small>明确要求修改选中的 Markdown 时，可直接在 Chat 处理。</small></>}
+              <small>{side==='chat'&&'用于这位伙伴从 Chat 发起的新委托。普通回复沿用讨论配置。'}{modes.find(mode=>mode.id===value?.value.access)?.description}</small>
+            </>:<p>纯聊天保存对话。转为正式工作区后可设置委托权限。</p>}
           </div>
         </div>:<div className="wd-turn-unavailable"><p>请先连接 {partnerName(active)}。</p><a href={'#settings/partners/'+encodeURIComponent(active)} onClick={onCancel}>查看伙伴连接</a></div>}
         {requireAck&&<label className="wd-turn-confirm">

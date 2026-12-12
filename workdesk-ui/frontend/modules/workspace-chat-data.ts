@@ -117,7 +117,7 @@ export function selectionFor(choice:Choice,side:Side,change?:Partial<TurnSelecti
     (model.id===choice.member.model?choice.member.effort:model.default_effort)||'default';
   return {id:choice.connection.id,revision:choice.member.connection_revision,model:model.id,
     effort:effortLevels(model.efforts).includes(effort)?effort:'default',
-    ...(side==='work'?{access:change?.access||choice.connection.work_access||'workspace'}:{})};
+    access:change?.access||(side==='work'?choice.connection.work_access:undefined)||'workspace'};
 }
 
 export function effectiveTurn(options:Choice[],side:Side,selection?:TurnSelection,fallback?:Choice) {
@@ -125,7 +125,7 @@ export function effectiveTurn(options:Choice[],side:Side,selection?:TurnSelectio
   if(!choice)return undefined;
   const value=selectionFor(choice,side,selection);
   if(selection?.model&&selection.model!==value.model||selection?.effort&&selection.effort!==value.effort)return undefined;
-  if(side==='work'&&value.access!=='workspace'&&!availablePermissions(choice).some(mode=>mode.id===value.access))return undefined;
+  if(value.access!=='workspace'&&!availablePermissions(choice).some(mode=>mode.id===value.access))return undefined;
   const model=choice.models.find(item=>item.id===value.model)!;
   const member={...choice.member,model:model.id,effort:value.effort!,tier:model.tiers?.includes('standard')||!model.tiers?.length?'standard':model.tiers[0]};
   return {...choice,value,member};

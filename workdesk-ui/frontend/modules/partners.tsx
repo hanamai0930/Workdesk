@@ -4,6 +4,7 @@ import { Button } from '../components/ui/button';
 import { Card } from '../components/ui/card';
 import { Input } from '../components/ui/input';
 import { NativeSelect } from '../components/ui/native-select';
+import {PartnerModelSelect} from '../components/partner-model-select';
 import { coreClient } from '../core/client';
 import { partnerRunning, type PartnerRun } from '../core/partner-runtime';
 import {effortNames,modelEffort,reasoningLevels} from './work-model-picker';
@@ -153,9 +154,8 @@ function ModelDefaults({connection,scope='work',disabled,save}:{connection?:Turn
  const ready=!!connection?.available;
  useEffect(()=>{setModel(initialModel);setEffort(initialEffort);setAccess(initialAccess);setConfirmed(false);},[connection?.id,connection?.revision,scope,initialModel,initialEffort,initialAccess]);
  return <div className="wd-partners-model-defaults"><div className="wd-partners-fields">
-  <label>默认模型<NativeSelect aria-label="默认模型" value={model} disabled={disabled||!ready||!options.length} onChange={e=>{
-    const id=e.currentTarget.value;setModel(id);setEffort(modelEffort(options.find(item=>item.id===id)));
-  }}>{model&&options.length>0&&!current&&<option value={model} disabled>{model}（当前目录不可用）</option>}{!options.length&&<option value="">连接后读取型号</option>}{options.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</NativeSelect></label>
+  <label>默认模型<PartnerModelSelect key={connection?.id} variant="settings" label="默认模型" models={options} value={model} empty="连接后读取型号"
+    disabled={disabled||!ready||!options.length} onChange={id=>{setModel(id);setEffort(modelEffort(options.find(item=>item.id===id)));}}/></label>
   <label>默认思考强度<NativeSelect aria-label="默认思考强度" value={effort} disabled={disabled||!ready||!current||(!levels.length&&effort==='default')} onChange={e=>setEffort(e.currentTarget.value)}>
    <option value="default">{ready&&!levels.length?'由工作端管理':'工作端默认'}</option>{effort&&effort!=='default'&&!levels.includes(effort)&&<option value={effort} disabled>{effortNames[effort]||effort}（当前目录不可用）</option>}{levels.map(level=><option key={level} value={level}>{effortNames[level]||level}</option>)}</NativeSelect></label>
   {scope==='work'&&modes.length>0&&<label>默认操作权限<NativeSelect aria-label="默认操作权限" value={access} disabled={disabled||!ready} onChange={e=>{setAccess(e.currentTarget.value);setConfirmed(false);}}>

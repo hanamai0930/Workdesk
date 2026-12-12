@@ -11,6 +11,7 @@ import {WorkspaceRunSupplement,SupplementQueue} from './workspace-run-supplement
 import {WorkspaceApprovals} from './workspace-collaboration';
 import {WorkspaceAvatar} from './workspace-avatar';
 import {WorkspaceFullRecord} from './workspace-full-record';
+import {WorkGoalButton} from './work-goal';
 import {DeliveryFiles,UnarchivedFiles} from './workspace-delivery-preview';
 import {downloadWorkspaceFile,FileObjectContents,WorkspaceObjectSource,type WorkspaceFilePreview,type WorkspaceObjectReference} from './workspace-file-sidebar';
 import {effortLabel, messageAuthor, quoteHref, quoteKey, roomName, stamp, workspaceHref, workState, type CapturedQuote, type Version, type VersionRead, type View, type Work, type WorkDetail} from './workspace-chat-data';
@@ -434,6 +435,10 @@ export function WorkInspector({id,view,onClose,onFollowup,onRefresh,refreshKey,o
             <button type="button" className="chip" onClick={()=>onFollowup(work)}>{work.delivery?'继续修改':'补充修改'}</button>
              {work.delivery&&<button type="button" className="chip" onClick={()=>files.length?setVersion({attempt:work.delivery!.attempt_id,tab:'after'}):setTab('review')}>{files.length?'查看交付版本':'查看交付结果'}</button>}
           </div>
+          {work.delivery&&<details><summary className="sub">后续安排</summary><div className="tabline">
+            <a className="chip" href={'#planning/schedule/'+encodeURIComponent(work.task_id)}>安排下一次执行</a>
+            <WorkGoalButton taskId={work.task_id} inline defaults={{title:work.title,goal:work.instructions[0]?.text}}/>
+          </div></details>}
           {onTool&&<details><summary className="sub">手动工具</summary>
             <div className="tabline">
               <button type="button" className="chip" onClick={()=>onTool('document',work.task_id)}>文档工具</button>

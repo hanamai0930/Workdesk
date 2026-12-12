@@ -51,6 +51,13 @@ class Planning:
 
     def handlers(self):return {'planning.schedule-save':self.schedule_save,'planning.goal-save':self.goal_save,'planning.goal-blocker':self.goal_blocker,'planning.goal-review':self.goal_review,'planning.state':self.state,'planning.advance':self.advance,**self.cooperative.handlers()}
 
+    @staticmethod
+    def task_title(db, task):
+        # Workspace assignments keep their user-facing title beside the original instruction.
+        row=db.execute("SELECT json_extract(data,'$.title') FROM collaboration WHERE kind='workspace_work' AND id=?",
+                       ('workspace-work:'+task['id'],)).fetchone()
+        return row[0] if row and row[0] else task['title']
+
     def catalog(self):
         with self.s.store.read() as db:
             from .partner_connections import projection
@@ -63,7 +70,8 @@ class Planning:
                 reason=''
                 try:self.eligible(db,task['id'])
                 except (ValueError,LookupError,OSError) as exc:reason=str(exc)
-                tasks.append({**{k:record[k] for k in ('id','title','state')},'can_schedule':not reason,'reason':reason})
+                tasks.append({'id':record['id'],'title':self.task_title(db,task),'state':record['state'],
+                              'can_schedule':not reason,'reason':reason})
             return {**self.cooperative.catalog(db),'schedules':self.c.all(db,'scheduled_job'),'goals':self.c.all(db,'goal_job'),'legacy':self.c.all(db,'ui_schedule'),
                     'fixed_schedules':self.s.work_flows.schedule_catalog(db),
                     'projects':self.s.work_records.projects(db),'tasks':tasks,
@@ -124,7 +132,7 @@ class Planning:
             aware=local.replace(tzinfo=zone(self.s.locations,timezone));due=aware.timestamp()
             if datetime.fromtimestamp(due,aware.tzinfo).replace(tzinfo=None)!=local:raise ValueError('该时间落在夏令时跳过区间，请选择其它时间。')
         if type(due) not in (int,float) or not now+2<=due<=now+366*86400:raise ValueError('首次执行须在未来一年内。')
-        row={'id':uid(),'revision':uid(),'task_id':t['id'],'title':t['title'],'binding':t['spec_hash'],'attempt_id':a['id'],
+        row={'id':uid(),'revision':uid(),'task_id':t['id'],'title':self.task_title(db,t),'binding':t['spec_hash'],'attempt_id':a['id'],
              'frequency':frequency,'timezone':timezone,'wall_time':datetime.fromtimestamp(due,zone(self.s.locations,timezone)).strftime('%H:%M:%S'),'due':due,'max_runs':integer(p.get('max_runs',30),1,1000,'最多执行次数'),
              'content':bounded_text(p.get('content'),'计划消息',4000),'state':'RUNNING','reason':'','runs':[],'created':now}
         if partner_task.selected(t):row['partner_connection']=t['spec']['partner_connection']

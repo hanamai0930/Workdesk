@@ -100,7 +100,9 @@ class ChatAPI:
         except (OSError,ValueError):ready=False;error='请先配置 '+API_NAMES[provider]+' API 凭据。'
         with self.s.store.read() as db:
             models=chat_model_ids(db,provider,binding,API_MODELS[provider],secret)
-        return {'provider':provider,'name':API_NAMES[provider],'models':list(models),'default_model':models[0],
+        if not models:
+            ready=False;error='当前连接的目录没有可用于对话的型号。'
+        return {'provider':provider,'name':API_NAMES[provider],'models':list(models),'default_model':next(iter(models),''),
                 'ready':ready,'key_source':source,'error':error,'agent_dispatch':False,'api_billing':True,'streaming':True,
                 'context_window':CONTEXT_WINDOWS[provider],'max_output_tokens':MAX_OUTPUT if provider=='deepseek' else 131072,
                 'context_warnings':[80,95],'search':provider=='deepseek',
@@ -123,7 +125,7 @@ class ChatAPI:
         if not isinstance(content,str) or len(content)>6000000:raise ValueError('消息过大，请分段发送。')
         content=content.strip()
         model=p.get('model',row['config']['model']);thinking=p.get('thinking',False)
-        if model not in chat_model_ids(db,provider,key_binding,API_MODELS[provider],key):
+        if model not in chat_model_ids(db,provider,key_binding,API_MODELS[provider],key,retained=row['config']['model']):
             raise ValueError('当前凭据的可用目录中没有所选型号，请选择可用型号或新建聊天。')
         if type(thinking) is not bool:raise ValueError('所选 API 思考模式无效。')
         if row['messages'] and model!=row['config']['model']:

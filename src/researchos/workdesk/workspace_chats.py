@@ -158,7 +158,7 @@ class WorkspaceChats:
 
     def message(self, db, payload):
         required = {'chat_id', 'channel', 'revision', 'text', 'mentions'}
-        if not required <= set(payload) <= required | {'references','quotes','mode','discussion_rounds','object_references','method','side','choice'}:
+        if not required <= set(payload) <= required | {'references','quotes','mode','discussion_rounds','object_references','method','side','choice','work_access','confirm_full_access'}:
             raise ValueError('聊天消息字段无效。')
         room = self.room(db, payload['chat_id'], payload['channel'])
         if type(payload['revision']) is not int or payload['revision'] != room['revision']:
@@ -167,6 +167,13 @@ class WorkspaceChats:
         side = payload.get('side', 'chat')
         if side not in ('chat', 'work') or side == 'work' and self.locations.kind(db, room['project_id']) == 'pure':
             raise ValueError('请选择可用的会话位置。')
+        if 'work_access' in payload or 'confirm_full_access' in payload:
+            if (side != 'chat' or not isinstance(raw, list) or len(raw) != 1
+                    or self.locations.kind(db, room['project_id']) == 'pure'
+                    or payload.get('work_access') not in ('workspace','auto','full')
+                    or 'confirm_full_access' in payload and
+                    (payload['work_access'] != 'full' or payload['confirm_full_access'] is not True)):
+                raise ValueError('请为工作区内的一位伙伴选择本次委托的权限。')
         choice_reply = None
         if 'choice' in payload:
             from .workspace_turn_choices import resolve as resolve_choice
@@ -270,10 +277,13 @@ class WorkspaceChats:
                     'based_on_attempt_id': work['delivery']['attempt_id'],
                     'targets': [{'file': file, 'sha256': manifest[file]['sha256']} for file in work_files(work)]})
             else:
+                if payload.get('work_access') == 'full' and payload.get('confirm_full_access') is not True:
+                    raise ValueError('请在 Chat 配置的“仅本轮”中确认完全访问权限，再发送这项新委托。')
                 receipt = self.s.workspace_work.send(db, {**request, 'display_side': display_side,
                     'partner_id': member['provider'], **{key: member[key] for key in
                         ('connection_id', 'connection_revision', 'model', 'effort')},
-                    'work_access': 'workspace',
+                    'work_access': payload.get('work_access', 'workspace'),
+                    **({'confirm_full_access': True} if payload.get('confirm_full_access') is True else {}),
                     'targets': [{key: item[key] for key in ('file', 'sha256')} for item in picked],
                     **({'method': payload['method']} if 'method' in payload else {})})
             msg['work_id'] = receipt['id']

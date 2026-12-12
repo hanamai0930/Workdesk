@@ -198,10 +198,17 @@ def projection(db, locations=None, *, historical_connection=None):
         model = row.get('model') if route == 'api' else row.get('model') or 'official-default'
         source = (apis.get(api, {}).get('name', api or '') + ' API') if route == 'api' else '官方账号'
         configured_model=model
-        from .official_model_catalog import snapshot, work_target
+        from .official_model_catalog import conversation_models, snapshot, work_target
         saved=snapshot(db,work_target(row,account))
         observed=account_models(db,row,locations) if route=='account' and not saved else []
         selectable_models=turn_models(db,row,apis.get(api,{}),model,locations,saved,observed)
+        if route=='api' and api=='qwen':
+            pinned = {configured_model}
+            for scope in ('work','chat'):
+                pref = defaults.get((scope,row['id']),{})
+                if str(pref.get('revision')) == str(row.get('revision')):
+                    pinned.add(pref.get('model'))
+            selectable_models=conversation_models(selectable_models,api,pinned)
         if model=='official-default' and selectable_models and selectable_models[0]['id']!='official-default':
             model=selectable_models[0]['id']
         native_model = model

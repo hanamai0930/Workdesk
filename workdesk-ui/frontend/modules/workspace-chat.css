@@ -1,4 +1,8 @@
 @scope ([data-ui-module="workspace-chat"]) {
+  .wd-inline-goal[open], .wd-goal-status { position:static; width:100%; min-width:0; margin:6px 0; padding:10px; border:1px solid var(--line); border-radius:8px; color:var(--text); background:var(--panel); }
+  .wd-inline-goal :is(form,details[open]) { display:grid; gap:8px; }
+  .wd-inline-goal :is(h2,p) { margin:0 0 6px; font-size:13px; overflow-wrap:anywhere; }
+  .wd-inline-goal :is(label,input,textarea,select) { display:block; max-width:100%; }
   /* Layout and proportions from the confirmed collaboration mockup. */
   :scope { height:100dvh; min-width:0; }
   :scope[hidden] { display:none; }
