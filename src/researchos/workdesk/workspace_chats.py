@@ -9,7 +9,7 @@ from .contracts import bounded_text
 from .cooperation_followup_members import ALIASES
 from .discussion_references import selected_text
 from .discussion_rooms import KIND as ROOM, MESSAGE as DISCUSSION_MESSAGE, text_hash
-from .store import ACTIVE, UNKNOWN, uid
+from .store import ACTIVE, UNKNOWN, canonical, uid
 from .workspace_locations import WorkspaceLocations
 from .workspace_replies import SETTLE, STOP, WorkspaceReplies
 
@@ -72,6 +72,7 @@ class WorkspaceChats:
         from .workspace_handoff import OPEN, execute
 
         return {CREATE: self.create, MESSAGE: self.message, CONTINUE: self.continue_chat,
+                'workspace-chat.organize': self.organize,
                 OPEN: lambda db, payload: execute(self.s, db, payload),
                 'workspace-decision.save': lambda db, payload: save(db, self.s, payload),
                 'workspace-decision.archive': lambda db, payload: archive(db, self.s, payload),
@@ -82,7 +83,40 @@ class WorkspaceChats:
             raise ValueError('请选择工作区聊天。')
         chat = self.s.collaboration.get(db, KIND, identity)
         self.s.work_items.project(db, chat['project_id'])
+        return self.sidebar_defaults(chat)
+
+    @staticmethod
+    def sidebar_defaults(chat):
+        chat.setdefault('organize_revision', 0)
+        chat.setdefault('pinned', False)
+        chat.setdefault('unread', False)
+        chat.setdefault('archived', False)
         return chat
+
+    def organize(self, db, payload):
+        fields = set(payload) - {'chat_id', 'revision'}
+        if len(fields) != 1 or not fields <= {'title', 'pinned', 'unread', 'archived'}:
+            raise ValueError('请选择一项聊天操作。')
+        chat = self.chat(db, payload.get('chat_id'))
+        if type(payload.get('revision')) is not int or payload['revision'] != chat['organize_revision']:
+            raise ValueError('聊天信息已更新，请重新打开菜单。')
+        field = fields.pop()
+        if field == 'title':
+            title = bounded_text(payload[field], '聊天名称', 160)
+            chat['title'] = title
+            chat.pop('title_from_first_message', None)
+            if self.locations.kind(db, chat['project_id']) == 'pure':
+                db.execute('UPDATE projects SET name=? WHERE id=?', (title[:100], chat['project_id']))
+            db.execute("""UPDATE collaboration SET data=json_set(data,'$.title',?)
+                          WHERE kind=? AND data->>'$.location.chat_id'=?""", (title, ROOM, chat['id']))
+        else:
+            if type(payload[field]) is not bool:
+                raise ValueError('请选择有效的聊天状态。')
+            chat[field] = payload[field]
+        chat['organize_revision'] += 1
+        # Organizing a row does not count as new conversation activity.
+        db.execute('UPDATE collaboration SET data=? WHERE kind=? AND id=?', (canonical(chat), KIND, chat['id']))
+        return {'id': chat['id'], 'chat': chat, 'no_dispatch': True}
 
     def room(self, db, chat_id, channel):
         chat = self.chat(db, chat_id)
@@ -115,13 +149,14 @@ class WorkspaceChats:
             chat['title_from_first_message'] = True
         if 'handoff' in payload:
             chat['handoff'] = self.follow_on_source(db, chat['project_id'], payload['handoff'])
-        self.s.collaboration.put(db, KIND, chat)
+        self.s.collaboration.put(db, KIND, self.sidebar_defaults(chat))
         return {'id': chat['id'], 'chat': chat, 'channel': payload.get('channel', 'group'), 'no_dispatch': True}
 
     def note_activity(self, db, chat, text, channel, side):
         if chat.pop('title_from_first_message', False):
             line = next(line.strip() for line in text.splitlines() if line.strip())
             chat['title'] = line if len(line) <= 36 else line[:35].rstrip() + '…'
+            chat['organize_revision'] = chat.get('organize_revision', 0) + 1
             if self.locations.kind(db, chat['project_id']) == 'pure':
                 db.execute('UPDATE projects SET name=? WHERE id=?', (chat['title'], chat['project_id']))
         chat.update(last_channel=channel, last_side=side)
@@ -395,7 +430,7 @@ class WorkspaceChats:
             return {'records':search(db,room,str(query or '')[:180]),'no_dispatch':True}
 
     def catalog_chats(self, db, visible):
-        chats = [row for row in self.s.collaboration.all(db, KIND) if row['project_id'] in visible]
+        chats = [self.sidebar_defaults(row) for row in self.s.collaboration.all(db, KIND) if row['project_id'] in visible]
         legacy = {row['id']: row for row in chats if not row.get('last_channel') or not row.get('last_side')}
         if not legacy:
             return chats

@@ -162,7 +162,7 @@ class WorkspaceLocations:
     def catalog(self, db):
         rows = []
         for row in self.s.work_records.projects(db):
-            project = {key: row[key] for key in ('id', 'name', 'root')}
+            project = {key: row[key] for key in ('id', 'name', 'root', 'pinned', 'revision')}
             meta = self.s.work_records.project_meta(db, row['id'])
             kind = meta.get('workspace_kind', 'formal')
             project.update(kind=kind, parent_id=meta.get('workspace_parent_id'))
@@ -177,7 +177,7 @@ class WorkspaceLocations:
                 except (OSError, ValueError):
                     project['local_bytes'] = None
             rows.append(project)
-        return rows
+        return sorted(rows, key=lambda project: not project['pinned'])
 
     def guard_idle(self, db, project_id):
         states = sorted(ACTIVE | UNKNOWN)

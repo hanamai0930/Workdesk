@@ -8,8 +8,8 @@ export type WorkspaceSpaceRead = {configuration:SpaceConfiguration;used_bytes:nu
   projects:{id:string;name:string;kind:'temporary'|'pure';root:string;removed:boolean;bytes:number|null;folder_bytes:number|null;asset_bytes:number|null}[];
   volumes:{path:string;label:string;free_bytes:number|null;state:SpaceState}[];
   records_bytes:number|null; resources_bytes:number; trash_bytes:number; backups_bytes:number|null};
-export type Project = {id:string; name:string; root:string; kind?:'formal'|'temporary'|'pure'; parent_id?:string|null; local_bytes?:number|null; migration_problem?:string};
-export type WorkspaceChat = {last_channel?:string; last_side?:Side; id:string; project_id:string; title:string; created:number; updated:number;
+export type Project = {pinned?:boolean; revision?:string; id:string; name:string; root:string; kind?:'formal'|'temporary'|'pure'; parent_id?:string|null; local_bytes?:number|null; migration_problem?:string};
+export type WorkspaceChat = {organize_revision?:number; pinned?:boolean; unread?:boolean; archived?:boolean; last_channel?:string; last_side?:Side; id:string; project_id:string; title:string; created:number; updated:number;
   initial_turn?:Member&{side:Side};
   handoff?:{chat_id:string;title:string;note:string;href:string;references:Original[];decision_refs?:DecisionProof[];pending_work?:ChapterTask[]}};
 export type Member = {provider:string; model:string; effort:string; tier:string; connection_id:string; connection_revision:string};

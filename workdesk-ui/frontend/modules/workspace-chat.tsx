@@ -3,7 +3,7 @@ import {useReceiptStyle} from './workspace-receipt-preference';
 import {DeliveryReceipt} from './workspace-delivery-receipt';
 import {DeliveryReader} from './workspace-delivery-preview';
 import {Fragment, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type FormEvent, type ReactNode} from 'react';
-import {ArrowUp, ArrowUpRight, AtSign, CheckSquare, ChevronDown, ChevronRight, ClipboardList, Columns2, Copy, Download, Ellipsis, FolderClock, FolderClosed, Globe2, LibraryBig, ListPlus, MessagesSquare, MessageSquare, PanelLeftClose, PanelRight, Plus, Quote as QuoteIcon, ScrollText, Settings2, Shield, Users, X} from 'lucide-react';
+import {ArrowUp, ArrowUpRight, AtSign, CheckSquare, ChevronDown, ChevronRight, ClipboardList, Columns2, Copy, Download, Ellipsis, FolderClosed, Globe2, LibraryBig, ListPlus, MessagesSquare, MessageSquare, PanelLeftClose, PanelRight, Plus, Quote as QuoteIcon, ScrollText, Settings2, Shield, Users, X} from 'lucide-react';
 import {Button} from '../components/ui/button';
 import {OutputImages} from '../components/output-images';
 import {coreClient} from '../core/client';
@@ -14,8 +14,9 @@ import {TurnActivity} from './turn-activity';
 import {availablePermissions, choices, effectiveTurn, effortLabel, messageAuthor, quoteFromSelection, quoteKey, quoteRange, quoteWire, readSessionTurn, roomName, selectionFor, selectionStamp, workspaceHref, workState, type CapturedQuote, type ChatRead, type DecisionProof, type DecisionRead, type DecisionScope, type DecisionSource, type Message, type Project, type Side, type TurnSelections, type View, type Work, type WorkDetail, type TeamWork, type WorkRead, type WorkspaceDecision} from './workspace-chat-data';
 import {WorkspaceWorkTargets, QuoteList, WorkCard, WorkInspector, WorkOptions,type FileTarget} from './workspace-work-panel';
 import {WorkspaceAvatar} from './workspace-avatar';
+import {WorkspaceNavigation} from './workspace-navigation';
 import {WorkspaceFrame,WorkspacePaneBoundary} from './workspace-frame';
-import {WorkspaceLocationDialog,localSpace,type ChatCreation,type LocationDialog,type LocationInput,type MigrationInput} from './workspace-location-dialogs';
+import {WorkspaceLocationDialog,type ChatCreation,type LocationDialog,type LocationInput,type MigrationInput} from './workspace-location-dialogs';
 import {WorkspaceFileSidebar,WorkspaceObjectSource,type WorkspaceObjectReference} from './workspace-file-sidebar';
 import {PriorDeliveries} from './workspace-prior-deliveries';
 import {OptionalMethods,type WorkspaceMethod} from './workspace-methods';
@@ -197,7 +198,6 @@ export function WorkspaceChatPage({view}:{view:View}) {
   const [focusedSide,setFocusedSide]=useState<Side>(view.side);
   const [showPeers,setShowPeers]=useState(true);
   const [showFiles,setShowFiles]=useState(false);
-  const [collapsed,setCollapsed]=useState<string[]>([]);
   const [taskSetup,setTaskSetup]=useState<string>();
   const [toolsFor,setToolsFor]=useState<string>();
   const taskOptions=useRef<Partial<Record<Side,HTMLDetailsElement|null>>>({});
@@ -343,7 +343,7 @@ export function WorkspaceChatPage({view}:{view:View}) {
   },[view.chatId,revision]);
   useEffect(()=>{
     if(!view.chatId&&data?.chats.length&&/^#workspace(?:\/\/group\/work)?$/.test(location.hash)){
-      const recent=[...data.chats].sort((a,b)=>b.updated-a.updated);
+      const recent=data.chats.filter(item=>!item.archived).sort((a,b)=>b.updated-a.updated);
       const target=view.side==='work'?recent.find(item=>data.projects.find(project=>project.id===item.project_id)?.kind!=='pure'):recent[0];
       if(target)location.replace(workspaceHref(target.id,'group',view.side));
     }
@@ -796,43 +796,10 @@ export function WorkspaceChatPage({view}:{view:View}) {
   }
 
   const projectRows=data?.projects||[];
-  function workspaceRow(project:Project):ReactNode {
-    const temporary=project.kind==='temporary';
-    return <section key={project.id}>
-    <div className="wsrow"><button type="button" aria-expanded={!collapsed.includes(project.id)} title={project.root}
-      onClick={()=>setCollapsed(previous=>previous.includes(project.id)?previous.filter(id=>id!==project.id):[...previous,project.id])}>
-      {collapsed.includes(project.id)?<ChevronRight/>:<ChevronDown/>}{temporary?<FolderClock/>:<FolderClosed/>}<span className="cut">{project.name}</span>
-      {temporary&&<small title="临时工作区文件占用">{localSpace(project.local_bytes)}</small>}
-    </button><details className="workspace-inline-menu">
-      <summary className="ico" aria-label={project.name+'选项'} title={project.name+'选项'}><Ellipsis aria-hidden="true"/></summary>
-      <div className="workspace-menu-items" onClick={event=>{event.currentTarget.closest('details')!.open=false;}}>
-        <button type="button" onClick={()=>openNew(project.id)}>在这里新建聊天</button>
-        <a href={'#work-items/project/'+encodeURIComponent(project.id)}>查看工作区</a>
-        <a href={'#files/'+encodeURIComponent(project.id)}>文件与版本</a>
-        {temporary&&<button type="button" onClick={()=>openLocation({kind:'migrate',project})}>转为正式工作区</button>}
-        {project.migration_problem&&<button type="button" title={project.migration_problem} disabled={blocked} onClick={()=>void act(async()=>{
-          await coreClient.command('workspace-location.release',{project_id:project.id},undefined,'workspace-chat:new');
-        })}>核对并释放原临时文件</button>}
-      </div>
-    </details></div>
-    {!collapsed.includes(project.id)&&data?.chats.filter(item=>item.project_id===project.id).map(item=><a className={'chatrow'+(item.id===view.chatId?' active':'')}
-      key={item.id} href={workspaceHref(item.id,item.last_channel,item.last_side||view.side)} aria-current={item.id===view.chatId?'page':undefined}><MessageSquare/><span className="cut">{item.title}</span></a>)}
-    {!collapsed.includes(project.id)&&projectRows.some(child=>child.parent_id===project.id)&&
-      <div className="workspace-nested-projects">{projectRows.filter(child=>child.parent_id===project.id).map(workspaceRow)}</div>}
-  </section>;
-  }
-  const navigation=data&&<>
-    {projectRows.filter(item=>item.kind!=='pure'&&!projectRows.some(parent=>parent.id===item.parent_id)).map(workspaceRow)}
-    <a className="workspace-resource-row" href="#resources"><LibraryBig aria-hidden="true"/>资料空间</a>
-    {projectRows.filter(item=>item.kind==='pure').map(pureProject=>{
-      const item=data.chats.find(candidate=>candidate.project_id===pureProject.id);
-      return item&&<div className="workspace-pure-row" key={item.id}>
-        <a className={'chatrow'+(item.id===view.chatId?' active':'')} href={workspaceHref(item.id,item.last_channel)}
-          aria-current={item.id===view.chatId?'page':undefined}><MessageSquare/><span className="cut">{item.title}</span></a>
-        <IconButton label={'转为正式工作区 · '+item.title} onClick={()=>openLocation({kind:'migrate',project:pureProject})}><FolderClosed/></IconButton>
-      </div>;
-    })}
-  </>;
+  const navigation=data&&<WorkspaceNavigation data={data} view={view} busy={blocked} onNew={openNew}
+    onLocation={openLocation} refresh={reload} onRelease={project=>void act(async()=>{
+      await coreClient.command('workspace-location.release',{project_id:project.id},undefined,'workspace-chat:new');
+    })}/>;
   const activity=room?.pending?.run_id||room?.pending?.source?.run_id;
   const channelTasks=work.tasks.filter(item=>item.origin.channel===view.channel);
 
