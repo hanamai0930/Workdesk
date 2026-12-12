@@ -1463,7 +1463,10 @@ export function WorkspaceChatPage({view}:{view:View}) {
               <span className="workspace-reading-excerpt">{message.text}</span><ArrowUpRight aria-hidden="true"/>
             </a></article>)}
           {workTimeline.slice().reverse().map(task=><article className="workspace-summary-row" key={task.id}>
-            <small>{workState(task.state)} · {clock.format(task.created*1000)}</small>
+            <small>{workState(task.state)} · {'participants' in task
+              ?stampMessage(task.turns?.at(-1)?.at||task.created,task.turns?.length?'最近回复':'创建')
+              :task.delivery?.at&&task.state==='DELIVERED'?clock.format(task.delivery.at*1000)
+              :task.answered_at?stampMessage(task.answered_at,'回复'):stampMessage(task.created,'创建')}</small>
             <a href={'href' in task?task.href:workspaceHref(chat.id,view.channel,'work',{kind:'task',id:task.id})} onClick={()=>summary.current?.close()}>
               <span className="workspace-reading-excerpt">{task.requirement||task.title}</span><ArrowUpRight aria-hidden="true"/>
             </a>{'outcome' in task&&task.outcome?.[0]&&<p className="workspace-reading-excerpt">{task.outcome[0]}</p>}
