@@ -2,7 +2,7 @@ import {useEffect,useRef,useState} from 'react';
 import {coreClient as core, CoreRequestError} from './client';
 import './document-tools.css';
 
-type Context={project_id:string; project_root?:string; task_id?:string};
+type Context={project_id:string; project_root?:string; task_id?:string; compose?:(text:string)=>void; subject?:string;projectOnly?:boolean};
 type Binding={task_id:string;attempt_id:string;spec_hash:string;title:string};
 type Job={id:string;state:string;summary?:string;error?:string;authorization_id?:string;task_id?:string;
   action?:string;tool_version:string;artifacts?:{path:string;mime:string;sha256:string;bytes:number}[]};
@@ -45,6 +45,11 @@ const labels:Record<string,string>={QUEUED:'排队中',RUNNING:'运行中',STOP_
 const reason=(e:unknown)=>e instanceof Error?e.message:String(e);
 const pendingId=()=>core.uncertainCommands().find(x=>x.kind.startsWith('tool.'))?.id||'';
 
+const suggestions=[
+  ['检查环境','检查当前工作目录和运行所需环境，说明缺少的依赖，不安装或修改文件。'],
+  ['复查改动','复查本轮改动和相关文件差异，列出发现的问题，先不修改文件。'],
+  ['运行测试','运行与本轮改动相关的本地测试，汇总结果并列出未通过的项目。']
+];
 export default function ComputerTools({context,onClose}:{context:Context;onClose:()=>void}){
   const [available,setAvailable]=useState<string[]>([]),[bindings,setBindings]=useState<Binding[]>([]);
   const [attempt,setAttempt]=useState(''),[action,setAction]=useState(''),[values,setValues]=useState<Record<string,string>>({});
@@ -116,12 +121,22 @@ export default function ComputerTools({context,onClose}:{context:Context;onClose
     if (entries) entries.push(operation); else categories.set(category,[operation]);
   }
   const blocked=busy||!!pending;
+  const [projectOnly,setProjectOnly]=useState(false);
+  if(projectOnly)return <ComputerTools context={{project_id:context.project_id,project_root:context.project_root,projectOnly:true}} onClose={onClose}/>;
   return <section className="dt-panel"><header><h2>电脑与开发工具</h2><button onClick={onClose}>关闭</button></header>
-    <p className="dt-root">{context.project_root||context.project_id}</p>
+    <p className="dt-root" title={context.project_root}>{context.subject||context.project_root||'资料空间'}</p>
+    {context.compose&&<div className="dt-suggestions">
+      <strong>带回原对话，发送前可改</strong>
+      <div className="dt-actions">{suggestions.map(([label,text])=><button key={label} type="button"
+        onClick={()=>{onClose();context.compose?.(text);}}>{label}</button>)}</div>
+    </div>}
+    {available.length>0&&context.task_id&&!bindings.length?
+        <p className="dt-unbound">此任务无法关联手动作业。<button type="button" disabled={blocked} onClick={()=>setProjectOnly(true)}>以项目单独操作</button></p>:
+    <details className="dt-manual" open={context.projectOnly}><summary>手动指定电脑操作</summary>
     <form onSubmit={e=>{e.preventDefault();void perform(run);}}><fieldset disabled={blocked||!available.length}>
       <label>关联任务<select value={attempt} onChange={e=>setAttempt(e.target.value)}>
         {!context.task_id&&<option value="">当前项目</option>}{context.task_id&&!bindings.length&&<option value="">没有可绑定的尝试</option>}
-        {bindings.map(b=><option key={b.attempt_id} value={b.attempt_id}>{b.title||b.task_id} · {b.attempt_id.slice(0,8)}</option>)}</select></label>
+        {bindings.map(b=><option key={b.attempt_id} value={b.attempt_id}>{Array.from(b.title||b.task_id).slice(0,18).join('')} · {b.attempt_id.slice(0,8)}</option>)}</select></label>
       <label>操作<select value={action} onChange={e=>{setAction(e.target.value);setValues({});}}>{Array.from(categories,([category,entries])=><optgroup key={category} label={category}>{entries.map(k=><option key={k} value={k}>{actions[k].name}</option>)}</optgroup>)}</select></label>
       {definition?.fields.map(f=><label key={f.key}>{f.name}{f.optional?'（可选）':''}
         {f.multi?<textarea required={!f.optional} placeholder={f.placeholder} value={values[f.key]||''} onChange={e=>setValues({...values,[f.key]:e.target.value})}/>:
@@ -131,6 +146,7 @@ export default function ComputerTools({context,onClose}:{context:Context;onClose
       {windowInfo?.controls.filter(c=>c.actions.includes(action)).map(c=><option key={c.control_hwnd} value={c.control_hwnd}>{c.class_name} · {c.control_id}</option>)}</select></label>}</>}
       <button type="submit" disabled={!definition||!!context.task_id&&!selected}>授权并执行本次操作</button>
     </fieldset></form>
+    </details>}
     {error&&<p role="alert">{error}</p>}
     {pending&&<p>待核对命令 {pending} <button onClick={()=>perform(async()=>{const r=await core.receipt(pending);if(r.state==='RECORDED')setPending(pendingId());else throw Error('尚未找到原命令回执。');})}>查原回执</button></p>}
     <header><h3>作业与输出</h3><button onClick={()=>setSerial(x=>x+1)}>刷新</button></header>
@@ -141,7 +157,7 @@ export default function ComputerTools({context,onClose}:{context:Context;onClose
         <button disabled={blocked} onClick={()=>perform(async()=>{await core.command('tool.input',{invocation_id:j.id,text:(input[j.id]||'')+'\n'});setInput({...input,[j.id]:''});})}>发送一行</button></label>}
       {(j.artifacts||[]).map(f=><div key={f.path}><a download href={artifactUrl(j.id,f.path)}>{f.path.split(/[\\/]/).pop()} · {f.bytes} 字节</a>
         {/\.(json|txt|log|diff|patch)$/i.test(f.path)&&f.bytes<=1048576&&<button onClick={()=>perform(async()=>{const res=await fetch(artifactUrl(j.id,f.path));if(!res.ok)throw Error('无法读取该输出版本。');setPreview({path:f.path,text:(await res.text()).slice(0,60000)});})}>查看输出</button>}
-        {j.action==='desktop.inspect'&&f.path.endsWith('surface-receipt.json')&&<button onClick={()=>perform(async()=>{const res=await fetch(artifactUrl(j.id,f.path));if(!res.ok)throw Error('窗口回执读取失败。');const win=await res.json();if(!win.target||!Array.isArray(win.controls))throw Error('窗口回执不完整。');setWindowInfo(win);setControl('');setAction('desktop.screenshot');setValues({});})}>使用此窗口</button>}
+        {j.action==='desktop.inspect'&&f.path.endsWith('surface-receipt.json')&&<button onClick={()=>perform(async()=>{const res=await fetch(artifactUrl(j.id,f.path));if(!res.ok)throw Error('窗口回执读取失败。');const win=await res.json();if(!win.target||!Array.isArray(win.controls))throw Error('窗口回执不完整。');document.querySelector<HTMLDetailsElement>('#computer-tools-dialog .dt-manual')?.setAttribute('open','');setWindowInfo(win);setControl('');setAction('desktop.screenshot');setValues({});})}>使用此窗口</button>}
         {preview?.path===f.path&&<pre>{preview.text}</pre>}</div>)}
       <details><summary>执行记录</summary><p>作业 {j.id}</p><p>授权 {j.authorization_id}</p>{j.task_id&&<p>任务 {j.task_id}</p>}</details></article>)}
     {!jobs.length&&<p>没有已登记的电脑作业。</p>}{more&&limit<100&&<button onClick={()=>setLimit(x=>Math.min(100,x+20))}>查看更多</button>}

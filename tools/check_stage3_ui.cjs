@@ -20,6 +20,7 @@ const {chromium} = require(require.resolve('playwright',{paths:[
     if(batch==='B'){
       const card=page.locator('[data-project-card="'+config.default_project_id+'"]');
       await card.getByRole('button',{name:'电脑与开发工具',exact:true}).click();
+      await page.getByText('手动指定电脑操作',{exact:true}).click();
       const dialog=page.getByRole('dialog',{name:'电脑与开发工具'});
       await dialog.getByLabel('操作',{exact:true}).selectOption('file.read');
       await dialog.getByLabel('项目内文件路径').fill('notes.txt');

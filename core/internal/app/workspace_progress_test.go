@@ -25,6 +25,9 @@ func TestWorkspaceProgressShowsWhatTheCommandActuallyRan(t *testing.T) {
 		{"item/completed", "cmake --build output --parallel", "failed", 2, "执行失败 · 运行构建命令"},
 		{"item/completed", "Write-Output 'verify.ps1'", "completed", 0, "已完成 · 运行命令"},
 		{"item/completed", "./build.ps1; echo private", "completed", 0, "已完成 · 运行命令"},
+		{"item/started", "Get-Content repo.txt | Select-Object -Last 5; ./build.ps1", "inProgress", nil, "开始读取文件等操作"},
+		{"item/completed", "rg --files; echo verify.ps1", "completed", 1, "执行失败 · 列出文件等操作"},
+		{"item/completed", "Get-ChildItem\n./verify.ps1", "completed", 0, "已完成 · 列出文件等操作"},
 		{"item/completed", "./verify.ps1", "completed", 0, "验证脚本正常退出"},
 	}
 	for i, c := range cases {
@@ -32,6 +35,10 @@ func TestWorkspaceProgressShowsWhatTheCommandActuallyRan(t *testing.T) {
 		if got != c.want {
 			t.Fatalf("case %d: got %q, want %q", i, got, c.want)
 		}
+	}
+	retry := map[string]any{"method": "error", "params": map[string]any{"willRetry": true, "error": "private"}}
+	if got := workspaceAction(map[string]any{"kind": "native_event", "native": retry}); got != "工作端遇到错误，正在重试" {
+		t.Fatal(got)
 	}
 	recordWorkspaceAction(run, "构建脚本正常退出", 1)
 	recordWorkspaceAction(run, "开始运行验证脚本", 2)

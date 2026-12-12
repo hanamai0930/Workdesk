@@ -1,4 +1,15 @@
 @scope ([data-ui-module="workspace-chat"]) {
+  .wd-model-field {display:grid;align-content:start;min-width:0;gap:4px;font-weight:550;font-size:13px;}
+  .wd-model-field:has(.wd-model-search,select[data-long]) {grid-column:1/-1;}
+  .wd-model-search {display:grid;min-width:0;gap:4px;text-align:left;font-weight:400;font-size:13px;}
+  .wd-model-search>div {display:flex;align-items:center;gap:4px;}
+  .wd-model-search input {flex:1;min-width:0;border:1px solid var(--border);border-radius:6px;padding:7px 8px;}
+  .wd-model-search button[type=button] {padding:5px 8px;border-radius:5px;cursor:pointer;}
+  .wd-model-search section {max-height:min(30dvh,230px);overflow:auto;overscroll-behavior:contain;}
+  .wd-model-search section button {display:block;width:100%;text-align:left;overflow-wrap:anywhere;}
+  .wd-model-search section button[type=button]:hover,.wd-model-search section button[type=button][aria-pressed=true] {background:var(--pale);color:var(--accent);}
+  .wd-model-search small {display:block;padding:4px 8px;font-size:11px;color:var(--muted);}
+
   .wd-turn-dialog {
     width:min(635px,calc(100vw - 24px));max-height:min(86dvh,730px);margin:auto;padding:0;
     color:var(--ink);background:var(--workspace-white);border:1px solid var(--border);border-radius:12px;

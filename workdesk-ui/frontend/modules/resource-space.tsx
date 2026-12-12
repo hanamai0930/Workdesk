@@ -121,6 +121,13 @@ function Markdown({ text }: { text: string }) {
     : <p className="wd-resource-muted">无正文。</p>;
 }
 
+function PageContent({ item }: { item: Item }) {
+  const body = item.body || '';
+  const heading = /^\s*#{1,6}[ \t]+([^\r\n]+)\r?\n/.exec(body);
+  const rest = heading && heading[1].trim() === item.title ? body.slice(heading[0].length) : '';
+  return <Markdown text={rest.trim() ? rest : body}/>;
+}
+
 function Empty({ icon, title, children }: { icon: ReactNode; title: string; children?: ReactNode }) {
   return <section className="wd-resource-empty"><div className="wd-resource-empty-icon">{icon}</div><h2>{title}</h2>{children}</section>;
 }
@@ -159,10 +166,19 @@ function ResourceDialog({ state, collectionId, collections, onClose, onSave }: {
     tags !== (item?.tags?.join('、') || '') || url !== (item?.url || '') || selected !== (item?.collection_id || collectionId);
   const heading = item ? '编辑资料' : { page: '新建页面', file: '收录文件', link: '收录链接', collection: '新建知识库' }[kind];
   const submitLabel = item || kind === 'collection' ? '保存' : '收录';
+  const quick = !item && kind !== 'collection';
+  const Metadata = quick ? 'details' : 'div';
+  const inferred = kind === 'page'
+    ? body.trimStart().split(/\r?\n/, 1)[0].replace(/^#{1,6}\s+/, '').trim()
+    : kind === 'link' ? localLink(url)?.hostname : file?.name;
+  const suggestedTitle = Array.from(inferred || '').slice(0, kind === 'page' ? 52 : 160).join('');
+  const finalTitle = title.trim() || (quick ? suggestedTitle : '');
+  const destination = selected ? collections.find(row => row.id === selected)?.title || '知识库已变更' : '资料库';
 
   useEffect(() => {
     const dialog = ref.current;
     dialog?.showModal();
+    dialog?.querySelector<HTMLElement>('form textarea, form input')?.focus();
     return () => { if (dialog?.open) dialog.close(); };
   }, []);
   useEffect(() => {
@@ -207,7 +223,7 @@ function ResourceDialog({ state, collectionId, collections, onClose, onSave }: {
         return;
       }
       const values = {
-        title: title.trim() || file?.name || '', note: note.trim(), collection_id: selected || null,
+        title: finalTitle, note: note.trim(), collection_id: selected || null,
         tags: [...new Set(tags.split(/[、,，\n]/).map(tag => tag.trim()).filter(Boolean))],
         ...(kind === 'page' ? { body } : {}),
         ...(kind === 'link' ? { url: localLink(url)?.href || '' } : {}),
@@ -237,21 +253,25 @@ function ResourceDialog({ state, collectionId, collections, onClose, onSave }: {
   }}>
     <header><div><h2 id="wd-resource-dialog-title">{heading}</h2><p className="wd-resource-draft-status" role="status">{draftSaved ? '文字已在本窗口暂存' : dirty ? '文字尚未暂存' : draftKey ? '输入文字后自动暂存' : '关闭前会确认未保存输入'}{kind === 'file' && !item ? ' · 文件需重新选择' : ''}</p></div><Button type="button" variant="ghost" size="icon-sm" aria-label="关闭" disabled={busy} onClick={() => void close()}><X/></Button></header>
     <form onSubmit={save} className="wd-resource-form" aria-busy={busy}>
-      <label>{kind === 'collection' ? '名称' : '标题'}<Input required={kind !== 'file' || !!item} maxLength={160} value={title} onChange={event => setTitle(event.target.value)} placeholder={kind === 'file' && !item ? '默认使用文件名' : undefined}/></label>
+      {!quick && <label>{kind === 'collection' ? '名称' : '标题'}<Input required maxLength={160} value={title} onChange={event => setTitle(event.target.value)}/></label>}
       {kind === 'file' && !item && <label>文件<Input type="file" required onChange={event => setFile(event.currentTarget.files?.[0] || null)}/><small>单个文件最多 8 MB。</small></label>}
       {kind === 'link' && <label>网址<Input type="url" placeholder="https://" required maxLength={4000} value={url} onChange={event => setUrl(event.target.value)}/></label>}
       {kind === 'page' && <section className="wd-resource-writing" aria-label="页面正文">
         <div className="wd-resource-filter" aria-label="编辑与预览"><button type="button" aria-pressed={!preview} onClick={() => setPreview(false)}>Markdown</button><button type="button" aria-pressed={preview} onClick={() => setPreview(true)}>预览</button></div>
         {preview ? <Markdown text={body}/> : <Textarea aria-label="Markdown 正文" rows={9} maxLength={262144} value={body} onChange={event => setBody(event.target.value)} placeholder="用 Markdown 写下内容…"/>}
       </section>}
-      <label>{kind === 'collection' ? '描述' : '备注'}<Textarea aria-label={kind === 'collection' ? '描述' : '备注'} rows={2} maxLength={kind === 'collection' ? 1000 : 4000} value={note} onChange={event => setNote(event.target.value)}/></label>
-      {kind !== 'collection' && <div className="wd-resource-form-row">
-        <label>知识库<select value={selected} onChange={event => setSelected(event.target.value)}><option value="">放在资料库</option>{collections.map(collection => <option key={collection.id} value={collection.id}>{collection.title}</option>)}</select></label>
-        <label>标签<Input maxLength={1560} value={tags} placeholder="用逗号分隔" onChange={event => setTags(event.target.value)}/></label>
-      </div>}
+      <Metadata className="wd-resource-metadata">
+        {quick && <summary title={finalTitle + ' · ' + destination}>标题与分类 · {finalTitle || (kind === 'page' ? '取正文首行' : kind === 'link' ? '取网站域名' : '取文件名')} · {destination}</summary>}
+        {quick && <label>标题<Input maxLength={160} value={title} onChange={event => setTitle(event.target.value)} placeholder={suggestedTitle || '自动命名'}/></label>}
+        {kind !== 'collection' && <div className="wd-resource-form-row">
+          <label>知识库<select value={selected} onChange={event => setSelected(event.target.value)}><option value="">放在资料库</option>{collections.map(collection => <option key={collection.id} value={collection.id}>{collection.title}</option>)}</select></label>
+          <label>标签<Input maxLength={1560} value={tags} placeholder="用逗号分隔" onChange={event => setTags(event.target.value)}/></label>
+        </div>}
+        <label>{kind === 'collection' ? '描述' : '备注'}<Textarea aria-label={kind === 'collection' ? '描述' : '备注'} rows={2} maxLength={kind === 'collection' ? 1000 : 4000} value={note} onChange={event => setNote(event.target.value)}/></label>
+      </Metadata>
       {error && <p className="wd-resource-error" role="alert">{error}</p>}
       {initial.restored && item && initial.text.revision !== item.revision && <p className="wd-resource-error" role="alert">当前资料已更新。先复制要保留的草稿，再舍弃暂存并编辑最新版本。</p>}
-      <footer>{dirty && <Button type="button" variant="ghost" className="wd-resource-discard" disabled={busy} onClick={() => void discard()}>舍弃暂存</Button>}<Button type="button" variant="outline" disabled={busy} onClick={() => void close()}>{dirty && draftSaved ? '关闭并保留暂存' : '关闭编辑'}</Button><Button type="submit" disabled={busy}>{busy ? '正在保存…' : submitLabel}</Button></footer>
+      <footer>{dirty && <Button type="button" variant="ghost" className="wd-resource-discard" disabled={busy} onClick={() => void discard()}>舍弃暂存</Button>}<Button type="button" variant="outline" disabled={busy} onClick={() => void close()}>{dirty && draftSaved ? '关闭并保留暂存' : '关闭编辑'}</Button><Button type="submit" disabled={busy || (quick && !finalTitle)}>{busy ? '正在保存…' : submitLabel}</Button></footer>
     </form>
   </dialog>;
 }
@@ -544,7 +564,7 @@ function ResourceCatalog({ routeKey, onNewPresentation }: { routeKey?: string; o
         {item.source_workspace && <p className="wd-resource-item-note">来源工作区 · {item.source_workspace.project_name} / {item.source_workspace.file}</p>}
         {item.note && <p className="wd-resource-item-note">{item.note}</p>}
         {item.tags?.length ? <div className="wd-resource-tags">{item.tags.map(tag => <span key={tag}>{tag}</span>)}</div> : null}
-        {item.kind === 'page' && <section className="wd-resource-detail-card"><Markdown text={item.body || ''}/></section>}
+        {item.kind === 'page' && <section className="wd-resource-detail-card"><PageContent item={item}/></section>}
         {item.kind === 'file' && <FilePreview key={item.id} item={item}/>}
         {item.kind === 'link' && <section className="wd-resource-detail-card wd-resource-link"><Visual category="link"/>{link ? <a href={link.href} target="_blank" rel="noopener noreferrer">{link.href}<ArrowUpRight size={15}/></a> : <p>网址不可用。</p>}</section>}
       </div>}

@@ -212,7 +212,7 @@ class Handler(BaseHTTPRequestHandler):
         new_route=urlsplit(self.path).path[len(self.server.prefix):]
         if new_route not in SETUP_POST | {'api/stop','api/v1/command','api/v1/profile-check','api/v1/resource-quota-check',
                 'api/v1/settings-qwen-quota','api/v1/settings-qwen-quota-login','api/v1/settings-qwen-quota-cancel','api/v1/coordinator-text-rework-recovery',
-                'api/v1/fixed-public-skills','api/v1/fixed-capability-preview','api/open-chat','api/pick-directory','api/pick-partner-bundle',
+                'api/v1/fixed-public-skills','api/v1/fixed-capability-preview','api/open-chat','api/pick-backup','api/pick-mcp-program','api/pick-directory','api/pick-partner-bundle',
                 'api/preferences','api/preferences/recover','api/open-project-file','api/open-project-directory','api/dev-exit','api/program-update','api/docx-layout-preview'}:
             self.reply(404, {'error': '此界面没有任务派发入口。'}); return
         try:
@@ -294,28 +294,54 @@ class Handler(BaseHTTPRequestHandler):
                 parsed=urlsplit(target);expected=urlsplit(targets[data['provider']])
                 if parsed.scheme!='https' or parsed.netloc!=expected.netloc:raise ValueError('仅打开所选工作端的官方 HTTPS 页面。')
                 open_window(target);self.reply(200,{'opened':True});return
-            if new_route in {'api/pick-directory', 'api/pick-partner-bundle'}:
+            if new_route in {'api/pick-directory', 'api/pick-partner-bundle', 'api/pick-backup', 'api/pick-mcp-program'}:
                 if data:raise ValueError('文件选择器不接受外部参数。')
                 bundle = new_route == 'api/pick-partner-bundle'
-                self.reply(200, {'path': self.pick_path(bundle)});return
+                path = self.pick_path(bundle, program=new_route=='api/pick-mcp-program')
+                result = {'path': path}
+                if path and new_route=='api/pick-backup':
+                    result.update(self.inspect_backup(path))
+                self.reply(200, result);return
             if new_route.startswith('api/v1/'):
                 self.reply(200,self.server.backend.request(new_route[len('api/v1/'):],data));return
             with self.server.workspace_lock: result = self.server.workspace.stop(data)
             self.reply(200, result)
         except (*READ_ERRORS, json.JSONDecodeError) as exc: self.reply(409, {'error': str(exc), 'state': '未知'})
 
-    def pick_path(self, bundle):
+    @staticmethod
+    def inspect_backup(path):
+        from researchos.workdesk.store import digest
+        root = Path(path)
+        if not root.is_absolute() or str(root).startswith('\\\\'):
+            raise ValueError('请选择本机备份目录。')
+        try:
+            manifest = work_files.io_path(work_files.plain(root/'manifest.json', Path(root.anchor)))
+        except ValueError:
+            raise ValueError('请选择包含原始 manifest.json 的本机备份目录。') from None
+        if not manifest.is_file() or manifest.stat().st_size > 32*1024*1024:
+            raise ValueError('请选择包含 manifest.json 的备份目录。')
+        data = json.loads(manifest.read_text(encoding='utf-8'))
+        if not isinstance(data, dict) or data.get('schema') != 1:
+            raise ValueError('快照格式不支持。')
+        fingerprint = data.pop('manifest_hash', None)
+        if not isinstance(data.get('id'), str) or digest(data) != fingerprint:
+            raise ValueError('快照清单已变化，请换用完整副本。')
+        return {'backup_id': data['id'], 'manifest_hash': fingerprint}
+
+    def pick_path(self, bundle, *, program=False):
         command = [sys.executable, str(HERE/'pick_directory.py')]
         if bundle:
             command.append('--partner-bundle')
-        label = '伙伴补充包' if bundle else '文件夹'
+        if program:
+            command.append('--mcp-program')
+        label = '伙伴补充包' if bundle else '本地程序' if program else '文件夹'
         try:
             result = subprocess.run(command, capture_output=True, text=True, encoding='utf-8', timeout=180,
                                     creationflags=subprocess.CREATE_NO_WINDOW if os.name=='nt' else 0)
         except subprocess.TimeoutExpired:
             raise ValueError('选择已超时，请重新选择' + label + '。') from None
         if result.returncode:
-            raise ValueError('未能打开选择窗口，请重新选择' + label + '。')
+            raise ValueError('未能打开选择窗口，请重试选择' + label + '。')
         path = json.loads(result.stdout).get('path')
         if bundle and path and (not Path(path).is_absolute() or Path(path).suffix.lower() not in {'.wdpa', '.wdpartner'}):
             raise ValueError('请选择 .wdpa 或 .wdpartner 伙伴补充包。')

@@ -47,40 +47,136 @@
     if(['ACCEPTED','CANCELLED'].includes(r.state))return '';
     return `<details><summary>目标阻碍</summary>${S.text('当前阻碍','blocker',r.blocker||'','maxlength="1000"')}${S.button('保存阻碍并暂停',`data-plan="goal-blocker" data-id="${h(r.id)}"`)}${r.blocker?S.button('清除阻碍',`data-plan="goal-blocker" data-clear="true" data-id="${h(r.id)}"`):''}</details>`;
   }
-  function card(r,kind){return `<article class="sp-card" data-plan-record="${h(r.id)}" tabindex="-1"><div class="sp-row"><h3>${h(r.title)}</h3><span class="sp-badge">${kind==='scheduled_job'?({COMPLETE:'计划已派发完',RUNNING:'已启用'})[r.state]||state(r):state(r)}</span></div><p>${h(r.reason||'')}</p>${kind==='goal_job'?`<p class="sp-note">${h(r.provider)} · ${h(r.config.model)} · ${r.access==='full'?'完全访问权限':'请求批准'}</p>`:''}<p class="sp-note">${kind==='goal_job'?`已派发 ${r.rounds.length} 回合 · 上限 ${r.max_rounds||'持续到完成'}`:`${h({once:'一次',daily:'每天',weekly:'每周'}[r.frequency])} · ${h(r.timezone)} · 下次 ${h(S.when(r.due))} · 已派发 ${r.runs.length}/${r.max_runs} 次`}</p>${kind==='goal_job'?`<details><summary>目标与完成依据</summary><p>${h(r.goal)}</p><p>${h(r.criteria)}</p>${S.raw(r.last_check||r.checks)}${r.dispatch_before?'<p>派发截止 '+h(S.when(r.dispatch_before))+'</p>':''}${r.origin_command_id?'<p>创建命令 '+h(r.origin_command_id)+'</p>':''}${r.source_handoff_id?'<p>接续材料 '+h(r.source_handoff_id)+'</p>':''}${r.result_id?'<p>待核成果版本 '+h(r.result_id)+'</p>':''}${r.task_usage?'<p>原任务累计已记录模型请求 '+h(r.task_usage.model_requests)+' 次 · 已知输入 / 输出 Token '+h(r.task_usage.api_known_input_tokens)+' / '+h(r.task_usage.api_known_output_tokens)+' · 缺少 Token 回执 '+h(r.task_usage.api_requests_without_token_receipt)+' 次 · 未知回执 '+h(r.task_usage.unknown_requests)+' 次</p>':''}${r.rounds.length?S.raw(r.rounds):''}</details>${goalControls(r)}`:''}<div class="sp-actions">${r.task_id?`<a href="#work/task/${h(r.task_id)}">查看工作</a><a href="#results/${h(r.task_id)}">成果与验收</a>`:''}${!['COMPLETE','MODEL_COMPLETE_REVIEW','CANCELLED','ACCEPTED'].includes(r.state)?S.button(r.state==='RUNNING'?'暂停后续派发':'启动 / 继续',`data-plan="state" data-kind="${kind}" data-id="${h(r.id)}" data-state="${r.state==='RUNNING'?'PAUSED':'RUNNING'}"`)+S.button('取消计划',`data-plan="state" data-kind="${kind}" data-id="${h(r.id)}" data-state="CANCELLED"`):''}</div></article>`;}
+  function scheduledTime(r){
+    try{return new Intl.DateTimeFormat('zh-CN',{timeZone:r.timezone,dateStyle:'short',timeStyle:'short',hourCycle:'h23'}).format(new Date(r.due*1000));}
+    catch{return S.when(r.due)+'（本机时间）';}
+  }
+  function card(r,kind){return `<article class="sp-card" data-plan-record="${h(r.id)}" tabindex="-1"><div class="sp-row"><h3>${h(r.title)}</h3><span class="sp-badge">${kind==='scheduled_job'?({COMPLETE:'计划已派发完',RUNNING:'已启用'})[r.state]||state(r):state(r)}</span></div><p>${h(r.reason||'')}</p>${kind==='goal_job'?`<p class="sp-note">${h(r.provider)} · ${h(r.config.model)} · ${r.access==='full'?'完全访问权限':'请求批准'}</p>`:''}<p class="sp-note">${kind==='goal_job'?`已派发 ${r.rounds.length} 回合 · 上限 ${r.max_rounds||'持续到完成'}`:`${h({once:'一次',daily:'每天',weekly:'每周'}[r.frequency])} · ${h(r.timezone)} · 下次 ${h(scheduledTime(r))} · 已派发 ${r.runs.length}/${r.max_runs} 次`}</p>${kind==='goal_job'?`<details><summary>目标与完成依据</summary><p>${h(r.goal)}</p><p>${h(r.criteria)}</p>${S.raw(r.last_check||r.checks)}${r.dispatch_before?'<p>派发截止 '+h(S.when(r.dispatch_before))+'</p>':''}${r.origin_command_id?'<p>创建命令 '+h(r.origin_command_id)+'</p>':''}${r.source_handoff_id?'<p>已关联项目接续材料</p>':''}${r.result_id?'<p>待核成果版本 '+h(r.result_id)+'</p>':''}${r.task_usage?'<p>原任务累计已记录模型请求 '+h(r.task_usage.model_requests)+' 次 · 已知输入 / 输出 Token '+h(r.task_usage.api_known_input_tokens)+' / '+h(r.task_usage.api_known_output_tokens)+' · 缺少 Token 回执 '+h(r.task_usage.api_requests_without_token_receipt)+' 次 · 未知回执 '+h(r.task_usage.unknown_requests)+' 次</p>':''}${r.rounds.length?S.raw(r.rounds):''}</details>${goalControls(r)}`:''}<div class="sp-actions">${r.task_id?`<a href="#work/task/${h(r.task_id)}">查看工作</a><a href="#results/${h(r.task_id)}">成果与验收</a>`:''}${!['COMPLETE','MODEL_COMPLETE_REVIEW','CANCELLED','ACCEPTED'].includes(r.state)?S.button(r.state==='RUNNING'?'暂停后续派发':'启动 / 继续',`data-plan="state" data-kind="${kind}" data-id="${h(r.id)}" data-state="${r.state==='RUNNING'?'PAUSED':'RUNNING'}"`)+S.button('取消计划',`data-plan="state" data-kind="${kind}" data-id="${h(r.id)}" data-state="CANCELLED"`):''}</div></article>`;}
   const connectionKey=row=>JSON.stringify([row.id,String(row.revision)]);
+  function brief(text, max=42){
+    const normalized=String(text||'').replace(/\s+/g,' ').trim();
+    return Array.from(normalized).length>max?Array.from(normalized).slice(0,max-1).join('')+'…':normalized;
+  }
+  function choiceList(rows,label){
+    const seen=new Map();
+    return rows.map((row,i)=>{
+      const short=brief(label(row),34);
+      const count=seen.get(short)||0;seen.set(short,count+1);
+      return [row.id,count?short+' · '+(i+1):short];
+    });
+  }
   function automaticGoals(){
     const rows=(v.data.partner_connections||[]).filter(row=>row.available&&row.auto_goal_supported);
     const chosen=v.forms['planning-goal']?.work_connection??(rows.length===1?connectionKey(rows[0]):'');
     const defaultCriteria='逐项核对工作目标中的要求，交付结果并说明可复查的依据。';
     const projects=v.data.projects;
-    const options=`${S.field('目标名称（可选）','title','','maxlength="160" placeholder="沿用工作目标"')}${S.text('完成标准','criteria',defaultCriteria,'required')}${S.select('访问权限','access',[['workspace','请求批准'],['full','完全访问权限']],'workspace')}${S.field('完成文件（可选，项目相对路径）','file')}${S.field('文件应包含的文字（可选）','contains')}${S.field('最晚派发时间（可选）','dispatch_before_local','','type="datetime-local"')}${S.field('项目接续材料标识（可选）','source_handoff_id')}${S.field('最多自动回合（0 表示持续到完成）','max_rounds','3','type="number" min="0" max="1000" required')}`;
+    const options=`
+      <div class="wd-plan-pair">${S.field('目标名称','title','','maxlength="160" placeholder="沿用工作目标"')}${S.select('访问权限','access',[['workspace','请求批准'],['full','完全访问权限']],'workspace')}</div>
+      ${S.text('完成标准','criteria',defaultCriteria,'required maxlength="8000"')}
+      <details data-part="materials"><summary>核对交付文件与关联材料</summary>
+        <div class="sp-actions"><button type="button" data-plan-files="">选择工作区文件</button><button type="button" data-plan-handoffs>关联项目接续材料</button></div>
+        <div data-plan-picker aria-live="polite"></div>
+        <div data-plan-suggestions></div>
+        <input type="hidden" name="source_handoff_id">
+        <div data-plan-linked></div>
+        <div data-plan-check></div>
+        <details data-part="check"><summary>自定文件名或核对内容</summary>
+          <div class="wd-plan-pair">${S.field('核对文件','file','','placeholder="例如 周报.md"')}${S.field('文件应包含','contains','','maxlength="4000" placeholder="留空仅核对文件"')}</div>
+        </details>
+      </details>
+      <details data-part="limits"><summary>自动回合与截止时间</summary><div class="wd-plan-pair">${S.field('最多回合（0 表示持续到完成）','max_rounds','3','type="number" min="0" max="1000" required')}${S.field('最晚派发时间','dispatch_before_local','','type="datetime-local"')}</div></details>`;
+    const choices=choiceList(rows,row=>[row.choice_label.split(' · ')[0],row.route==='api'?'API':'官方账号',row.account_label].filter(Boolean).join(' · ')).map(([,label],i)=>[connectionKey(rows[i]),label]);
     const form=rows.length?`<details class="wd-plan-create"><summary>新建自动目标</summary><form id="planning-goal">
       ${S.text('工作目标','goal','','required maxlength="12000" placeholder="希望伙伴完成什么？"')}
-      ${S.select('项目','project_id',[['','选择工作区'],...projects.map(p=>[p.id,p.name])],projects.length===1?projects[0].id:'')}
-      ${S.select('工作连接','work_connection',[['','选择执行伙伴'],...rows.map(row=>[connectionKey(row),row.choice_label])],chosen)}
+      <div class="wd-plan-pair">
+        ${S.select('工作区','project_id',[['','选择工作区'],...choiceList(projects,p=>p.name)],projects.length===1?projects[0].id:'')}
+        ${S.select('执行伙伴','work_connection',[['','选择执行伙伴'],...choices],chosen)}
+      </div>
       <p class="sp-note" data-goal-terms></p><details class="wd-plan-options"><summary>调整验收与执行条件</summary>${options}</details>
       <button type="submit" disabled>保存自动目标</button></form></details>`:'<a class="wd-plan-link" href="#settings/accounts">配置支持自动接续的连接</a>';
-    return planSection('goal','自动目标','给出目标和完成标准，启动后由一个工作端分轮推进，等你验收结果。',
+    return planSection('goal','自动目标','说出目标，伙伴分轮完成并提交验收。',
       v.data.goals.map(row=>card(row,'goal_job')).join(''),form,'暂无自动目标');
   }
+  function updateGoalSources(form){
+    const fields=form.elements,project=fields.project_id.value;
+    const file=fields.file.value.trim(),linked=fields.source_handoff_id.value;
+    form.querySelectorAll('[data-plan-files],[data-plan-handoffs]').forEach(button=>button.disabled=!project);
+    fields.contains.disabled=!file;
+    form.querySelector('[data-plan-check]').innerHTML=file?`<div class="sp-actions">核对 ${h(file)} ${S.button('取消核对','data-plan-file=""')}</div>`:'';
+    const suggestions=[...new Set(fields.goal.value.match(/[\w\u4e00-\u9fff-]+(?:\/[\w\u4e00-\u9fff-]+)*\.(?:md|txt|html|csv|xlsx?|docx?|pptx?|pdf|png|jpe?g|json|zip|py|cpp|js|ts)\b/gi)||[])];
+    const slot=form.querySelector('[data-plan-suggestions]');
+    const names=suggestions.filter(name=>name!==file).slice(0,4);
+    slot.innerHTML=names.length?`<div class="sp-actions">按目标核对 ${names.map(name=>S.button(brief(name),'data-plan-file="'+h(name)+'" title="'+h(name)+'"')).join('')}</div>`:'';
+    form.querySelector('[data-plan-linked]').innerHTML=linked?`<div class="sp-actions">${h(v.linked?.id===linked?v.linked.label:'已关联项目接续材料')} ${S.button('取消关联','data-plan-unlink')}</div>`:'';
+  }
+  async function chooseSource(form,folder){
+    const project=form.elements.project_id.value,slot=form.querySelector('[data-plan-picker]');
+    if(!project)return;
+    const request=String(++v.sourceSeq);slot.dataset.request=request;
+    slot.textContent='正在读取…';
+    const current=()=>active()&&form.isConnected&&form.elements.project_id.value===project&&slot.dataset.request===request;
+    try{
+      if(folder===undefined){
+        // Use only the filtered project projection. A saved association does not send the material.
+        const {handoffs}=await api('v2/project-handoffs?scope=project&project_id='+encodeURIComponent(project));
+        if(!current())return;
+        const rows=handoffs.filter(row=>row.project_id===project&&row.sources?.length);
+        slot.innerHTML=`<p class="sp-note">${rows.length?'仅记录来源，不自动发送材料。':'此工作区暂无可关联的接续材料。'}</p>`+rows.map(row=>{
+          const sample=row.sources.find(ref=>ref.title)?.title||Object.values(row.sections||{}).flat()[0]?.text;
+          const label=S.when(row.updated)+' · '+brief(sample||'接续材料',32);
+          return S.button(label,'data-plan-link="'+h(row.id)+'"');
+        }).join('');
+      }else{
+        const {files,limited}=await S.request('work-files?project='+encodeURIComponent(project)+'&folder='+encodeURIComponent(folder));
+        if(!current())return;
+        const parent=folder.split('/').slice(0,-1).join('/');
+        slot.innerHTML=`<p class="sp-note">${h(folder||'工作区根目录')}${limited?' · 仅列前 500 项':''}</p>`+
+          (folder?S.button('上一级','data-plan-files="'+h(parent)+'"'):'')+
+          (files.length?files.map(f=>S.button(f.name+(f.directory?' /':''),(f.directory?'data-plan-files':'data-plan-file')+'="'+h(f.file)+'"')).join(''):'<p>目录为空。</p>');
+      }
+      slot.innerHTML+=S.button('收起列表','data-plan-dismiss');
+    }catch(error){if(current())slot.textContent=error.message;}
+  }
+  v.sourceSeq=0;
+  document.addEventListener('click',e=>{
+    const button=e.target.closest('#planning-goal button[type=button]');
+    if(!active()||!button)return;
+    const form=button.form,fields=form.elements,slot=form.querySelector('[data-plan-picker]'),data=button.dataset;
+    if('planFiles' in data||'planHandoffs' in data)return void chooseSource(form,data.planFiles);
+    if('planFile' in data){
+      if(fields.file.value!==data.planFile)fields.contains.value='';
+      fields.file.value=data.planFile;
+    }else if('planLink' in data||'planUnlink' in data){
+      fields.source_handoff_id.value=data.planLink||'';
+      v.linked={id:data.planLink,label:button.textContent};
+    }
+    delete slot.dataset.request;slot.replaceChildren();
+    fields.file.dispatchEvent(new Event('change',{bubbles:true}));
+    const focus='planFile' in data?form.querySelector('[data-part=check] summary'):form.querySelector('[data-plan-handoffs]');
+    focus?.focus({preventScroll:true});
+  });
   function scheduledMessages(){
     const timezone=Intl.DateTimeFormat().resolvedOptions().timeZone||'Asia/Shanghai';
     const tomorrow=(new Date().getDay()+1)%7;
     const firstDue=nextWeekday(tomorrow,timezone,'09:00');
+    const zones=Array.from(new Set([timezone,'UTC','Asia/Shanghai','Asia/Tokyo','Europe/London','America/New_York','America/Los_Angeles',...(Intl.supportedValuesOf?.('timeZone')||[])]));
     const instruction='沿用原任务的要求完成本轮工作，并说明本次结果。';
     const target=linkedSchedule();
     const jobs=v.data.schedules.filter(row=>!target||target===row.task_id);
     const eligible=v.data.tasks.filter(task=>task.can_schedule&&(!target||task.id===target));
     const chosen=target||(v.forms['planning-schedule']?.task_id??(eligible.length===1?eligible[0].id:''));
-    const tasks=S.select('接续工作','task_id',[['','选择已完成的工作'],...eligible.map(task=>[task.id,task.title])],chosen);
-    const form=eligible.length?`<details class="wd-plan-create" ${target&&!jobs.length?'open':''}><summary>${target?h(eligible[0].title):'新建定时计划'}</summary><form id="planning-schedule" data-item="${h(target)}">
+    const tasks=S.select('接续工作','task_id',[['','选择已完成的工作'],...choiceList(eligible,task=>task.title)],chosen);
+    const form=eligible.length?`<details class="wd-plan-create" ${target&&!jobs.length?'open':''}><summary>${target?h(brief(eligible[0].title)):'新建定时计划'}</summary><form id="planning-schedule" data-item="${h(target)}">
       ${target?`<input type="hidden" name="task_id" value="${h(target)}">`:tasks}${S.select('执行安排','preset',[['tomorrow','明天 09:00，执行一次'],['friday','每周五 09:00，执行四次'],['custom','自定安排']],'tomorrow')}
       <p class="sp-note" data-schedule-terms></p>
       <details class="wd-plan-options"><summary>调整时间与指令</summary>
-      ${S.select('重复方式','frequency',[['once','一次'],['daily','每天'],['weekly','每周']],'once')}
-      ${S.field('首次执行时间','due',firstDue,'type="datetime-local" required')}${S.field('时区','timezone',timezone,'required')}
-      ${S.field('最多执行次数','max_runs','1','type="number" min="1" max="1000" required')}${S.text('计划发送的消息','content',instruction,'required')}</details>
+      <div class="wd-plan-when">
+        ${S.select('重复方式','frequency',[['once','一次'],['daily','每天'],['weekly','每周']],'once')}
+        ${S.field('首次执行时间','due',firstDue,'type="datetime-local" required')}
+        ${S.field('执行次数','max_runs','1','type="number" min="1" max="1000" required')}
+      </div>
+      ${S.text('计划发送的消息','content',instruction,'required maxlength="4000"')}
+      <details data-part="zone"><summary>更改时区</summary>${S.select('时区','timezone',zones.map(zone=>[zone,zone]),timezone)}</details></details>
       <button type="submit">保存并启用计划</button></form></details>`:
       `<p class="sp-note">${h(v.data.tasks.find(t=>t.id===target)?.reason||'完成一项支持自动接续的独立工作后，可在这里安排下一次执行。')}</p>`;
     return planSection('schedule','定时计划','给已完成的独立工作定时发一条后续指令，沿用原对话。',
@@ -90,7 +186,7 @@
     return [
       ['fixed','固定流程预约','给已授权的固定合作任务约一个时间，到点启动一次。'],
       ['cooperation','合作重复计划','每天或每周重跑同一套已授权的固定合作方案，每次分别保存成果。'],
-      ['goal','自动目标','给出目标和完成标准，启动后由一个工作端分轮推进，等你验收结果。'],
+      ['goal','自动目标','说出目标，伙伴分轮完成并提交验收。'],
       ['schedule','定时计划','给已完成的独立工作定时发一条后续指令，沿用原对话。']
     ].map(([key,title,description])=>planSection(key,title,description,
       v.error?'<p class="wd-plan-empty">读取后可查看已有计划和创建入口。</p>':'<div class="wd-plan-skeleton" aria-hidden="true"></div>','','')).join('');
@@ -110,15 +206,27 @@
       form.querySelector('[type=submit]').disabled=!(connection?.available&&connection.auto_goal_supported&&form.elements.project_id.value);
       const fields=form.elements;
       const rounds=fields.max_rounds.value==='0'?'直到完成':'最多 '+fields.max_rounds.value+' 回合';
-      form.querySelector('[data-goal-terms]').textContent=fields.criteria.value+' · '+rounds+' · '+(fields.access.value==='full'?'完全访问权限':'请求批准')+'。保存后暂停，启用才开始执行。';
+      updateGoalSources(form);
+      const project=v.data.projects.find(p=>p.id===fields.project_id.value);
+      const hiddenLabels=[project?.name!==brief(project?.name,34)?project?.name:'',
+        connection?.account_label?.length>16?connection.account_label:'',
+        connection?.model==='official-default'?'默认型号':connection?.model];
+      form.querySelector('[data-goal-terms]').textContent=[
+        ...hiddenLabels,brief(fields.criteria.value,60),rounds,fields.access.value==='full'?'完全访问权限':'请求批准',
+        fields.file.value?'核对 '+fields.file.value:'',fields.source_handoff_id.value?'已关联接续材料':'',
+        fields.dispatch_before_local.value?'截止 '+fields.dispatch_before_local.value.replace('T',' '):'','保存后暂停，启用才执行。'
+      ].filter(Boolean).join(' · ');
     }
     const schedule=$('#planning-schedule');
     if(schedule){
       const selected=v.data.tasks.find(row=>row.id===schedule.elements.task_id.value);
       schedule.querySelector('[type=submit]').disabled=!selected?.can_schedule;
       const fields=schedule.elements;
-      schedule.querySelector('[data-schedule-terms]').textContent='首次 '+fields.due.value.replace('T',' ')+'（'+fields.timezone.value+'） · '+
-        ({once:'一次',daily:'每天',weekly:'每周'}[fields.frequency.value])+' · 共 '+(fields.frequency.value==='once'?'1':fields.max_runs.value)+' 次。计划将自动发送：“'+fields.content.value+'”';
+      const once=fields.frequency.value==='once';
+      fields.max_runs.disabled=once;
+      fields.max_runs.closest('label').hidden=once;
+      schedule.querySelector('[data-schedule-terms]').textContent=(selected&&brief(selected.title,34)!==selected.title?selected.title+' · ':'')+'首次 '+fields.due.value.replace('T',' ')+'（'+fields.timezone.value+'） · '+
+        (once?'执行一次':({daily:'每天',weekly:'每周'}[fields.frequency.value])+'，共 '+fields.max_runs.value+' 次')+'。计划将自动发送：“'+brief(fields.content.value,90)+'”';
     }
   }
   let openedRound='';
@@ -145,6 +253,7 @@
         (form.id==='planning-schedule'&&form.dataset.item!==scheduledTask))continue;
       v.open[form.id]=form.closest('details').open;
       v.open[form.id+'-options']=!!form.querySelector('.wd-plan-options[open]');
+      v.open[form.id+'-parts']=Array.from(form.querySelectorAll('details[data-part][open]'),el=>el.dataset.part);
       if(v.open[form.id])v.forms[form.id]=Object.fromEntries(new FormData(form));
     }
     $('#main').innerHTML=`<section class="sp-page wd-planning-page">${S.nav('planning')}${S.subnav('planning')}
@@ -179,6 +288,7 @@
       }
       if(v.open[id])form.closest('details').open=true;
       const options=form.querySelector('.wd-plan-options');if(options)options.open=!!v.open[id+'-options'];
+      for(const part of form.querySelectorAll('details[data-part]'))part.open=!!v.open[id+'-parts']?.includes(part.dataset.part);
     }
     if(v.data)syncPlanCapabilities(true);
     openLinkedRound();
@@ -200,17 +310,35 @@
     if(e.target===f.preset){
       const custom=f.preset.value==='custom';
       form.querySelector('.wd-plan-options').open=custom;
+      if(custom)requestAnimationFrame(()=>{
+        if(form.isConnected&&form.offsetHeight<window.innerHeight-130)
+          form.scrollIntoView({block:'nearest'});
+      });
       if(!custom){
         f.timezone.value=Intl.DateTimeFormat().resolvedOptions().timeZone||'Asia/Shanghai';
         const weekly=f.preset.value==='friday';
         f.frequency.value=weekly?'weekly':'once';
         f.due.value=nextWeekday(weekly?5:(new Date().getDay()+1)%7,f.timezone.value,'09:00');
         f.max_runs.value=weekly?'4':'1';
+        form.querySelector('[data-part=zone]').open=false;
       }
     }else if(['frequency','due','timezone','max_runs'].includes(e.target.name))f.preset.value='custom';
   });
-  document.addEventListener('input',e=>{const f=e.target.closest('form');if(active()&&f&&['planning-goal','planning-schedule','planning-cooperation'].includes(f.id)){v.forms[f.id]=Object.fromEntries(new FormData(f));v.open[f.id]=true;}});
-  document.addEventListener('change',e=>{const f=e.target.closest('form');if(active()&&f&&['planning-goal','planning-schedule','planning-cooperation'].includes(f.id)){if(f.id==='planning-goal'||f.id==='planning-schedule')syncPlanCapabilities();v.forms[f.id]=Object.fromEntries(new FormData(f));v.open[f.id]=true;}});
+  document.addEventListener('input',e=>{
+    const form=e.target.form;
+    if(!active()||!['planning-goal','planning-schedule','planning-cooperation'].includes(form?.id))return;
+    if(form.id==='planning-goal'&&e.target===form.elements.file){
+      const fields=form.elements;
+      fields.contains.disabled=!fields.file.value.trim();
+      if(fields.contains.disabled)fields.contains.value='';
+    }
+    v.forms[form.id]=Object.fromEntries(new FormData(form));v.open[form.id]=true;
+  });
+  document.addEventListener('change',e=>{const f=e.target.closest('form');if(active()&&f&&['planning-goal','planning-schedule','planning-cooperation'].includes(f.id)){if(f.id==='planning-goal'&&e.target===f.elements.project_id){
+      f.elements.file.value='';f.elements.contains.value='';f.elements.source_handoff_id.value='';
+      const slot=f.querySelector('[data-plan-picker]');delete slot.dataset.request;slot.replaceChildren();
+    }
+    if(f.id==='planning-goal'||f.id==='planning-schedule')syncPlanCapabilities();v.forms[f.id]=Object.fromEntries(new FormData(f));v.open[f.id]=true;}});
   document.addEventListener('change',e=>{const f=e.target.closest('#planning-cooperation');if(!active()||!f)return;const mode=f.elements.frequency,local=f.elements.local_time;
     if(mode.value.startsWith('weekday-')){
       const day=Number(mode.value.slice(-1));
@@ -220,7 +348,7 @@
       v.forms[f.id]=Object.fromEntries(new FormData(f));
     }
     const c=v.data?.cooperative_candidates.find(c=>c.id===f.elements.namedItem('item_id').value),el=f.querySelector('[data-cooperative-limits]');if(el)el.textContent=c?`原授权累计最多 ${c.max_attempts_total} 次尝试，截止 ${S.when(c.dispatch_before)}`:'选择任务后显示原授权累计上限与截止。';});
-  document.addEventListener('submit',async e=>{const f=e.target;if(!active()||!['planning-goal','planning-schedule','planning-cooperation'].includes(f.id))return;e.preventDefault();if(v.busy)return;v.busy=true;try{const p=Object.fromEntries(new FormData(f));v.forms[f.id]={...p};v.open[f.id]=true;if(f.id==='planning-cooperation'){const candidate=v.data.cooperative_candidates.find(c=>c.id===p.item_id);if(!candidate)throw Error('请选择当前已授权且就绪的固定任务。');await S.command('planning.cooperation-save',{...candidate.request,frequency:p.frequency.startsWith('weekday-')?'weekly':p.frequency,timezone:p.timezone,local_time:p.local_time,max_cycles:Number(p.max_cycles),confirm:true,...(p.long_term?{long_term:true,confirm_long_term:true,dispatch_before_local:p.dispatch_before_local}:p.dispatch_before_local?{dispatch_before_local:p.dispatch_before_local}:{})});}else if(f.id==='planning-goal'){p.title=p.title.trim()||p.goal.trim().slice(0,160);p.checks=p.file?[{file:p.file,contains:p.contains}]:[];delete p.file;delete p.contains;p.max_rounds=Number(p.max_rounds);if(p.dispatch_before_local)p.dispatch_before=new Date(p.dispatch_before_local).getTime()/1000;delete p.dispatch_before_local;if(!p.source_handoff_id)delete p.source_handoff_id;const connection=(v.data.partner_connections||[]).find(row=>connectionKey(row)===p.work_connection&&row.available&&row.auto_goal_supported);if(!connection)throw Error('请选择支持自动接续的连接。');delete p.work_connection;p.provider=connection.partner_id;p.connection_id=connection.id;p.connection_revision=connection.revision;p.confirm=true;await S.command('planning.goal-save',p);}else{const task=v.data.tasks.find(row=>row.id===p.task_id);if(!task?.can_schedule)throw Error(task?.reason||'此工作的原会话自动接续尚未接通。');delete p.preset;p.local_time=p.due;delete p.due;p.max_runs=Number(p.max_runs);p.confirm=true;await S.command('planning.schedule-save',p);}delete v.forms[f.id];delete v.open[f.id];v.error='';await load(f.id);}catch(e){v.error=e.message;draw();}finally{v.busy=false;}});
+  document.addEventListener('submit',async e=>{const f=e.target;if(!active()||!['planning-goal','planning-schedule','planning-cooperation'].includes(f.id))return;e.preventDefault();if(v.busy)return;v.busy=true;try{const p=Object.fromEntries(new FormData(f));v.forms[f.id]={...p};v.open[f.id]=true;if(f.id==='planning-cooperation'){const candidate=v.data.cooperative_candidates.find(c=>c.id===p.item_id);if(!candidate)throw Error('请选择当前已授权且就绪的固定任务。');await S.command('planning.cooperation-save',{...candidate.request,frequency:p.frequency.startsWith('weekday-')?'weekly':p.frequency,timezone:p.timezone,local_time:p.local_time,max_cycles:Number(p.max_cycles),confirm:true,...(p.long_term?{long_term:true,confirm_long_term:true,dispatch_before_local:p.dispatch_before_local}:p.dispatch_before_local?{dispatch_before_local:p.dispatch_before_local}:{})});}else if(f.id==='planning-goal'){p.title=p.title.trim()||brief(p.goal,64);p.file=p.file.trim();p.checks=p.file?[{file:p.file,contains:p.contains}]:[];delete p.file;delete p.contains;p.max_rounds=Number(p.max_rounds);if(p.dispatch_before_local)p.dispatch_before=new Date(p.dispatch_before_local).getTime()/1000;delete p.dispatch_before_local;if(!p.source_handoff_id)delete p.source_handoff_id;const connection=(v.data.partner_connections||[]).find(row=>connectionKey(row)===p.work_connection&&row.available&&row.auto_goal_supported);if(!connection)throw Error('请选择支持自动接续的连接。');delete p.work_connection;p.provider=connection.partner_id;p.connection_id=connection.id;p.connection_revision=connection.revision;p.confirm=true;await S.command('planning.goal-save',p);}else{const task=v.data.tasks.find(row=>row.id===p.task_id);if(!task?.can_schedule)throw Error(task?.reason||'此工作的原会话自动接续尚未接通。');delete p.preset;p.local_time=p.due;delete p.due;p.max_runs=p.frequency==='once'?1:Number(p.max_runs);p.confirm=true;await S.command('planning.schedule-save',p);}delete v.forms[f.id];delete v.open[f.id];delete v.open[f.id+'-parts'];v.error='';await load(f.id);}catch(e){v.error=e.message;draw();}finally{v.busy=false;}});
   document.addEventListener('click',async e=>{const el=e.target.closest('[data-plan]');if(!active()||!el||v.busy)return;v.busy=true;try{if(el.dataset.plan==='refresh'){el.textContent='正在刷新…';el.setAttribute('aria-busy','true');return await load();}if(el.dataset.plan==='goal-blocker'||el.dataset.plan==='goal-review'){
       const row=v.data.goals.find(r=>r.id===el.dataset.id);if(!row)return;
       const payload={id:row.id,revision:row.revision};

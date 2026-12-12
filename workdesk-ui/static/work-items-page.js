@@ -851,7 +851,7 @@
   function runtime(item,compact=false){
     const r=item.runtime;
     if(!r)return '';
-    const labels={IDLE:compact?'暂无在途回合':'已知执行已结束',RUNNING:'运行中',WAITING_INPUT:'等待审批或补充',
+    const labels={IDLE:compact?'暂无在途回合':r.runs.length?'已知执行已结束':'尚未运行',RUNNING:'运行中',WAITING_INPUT:'等待审批或补充',
       NEEDS_RECONCILIATION:'需要核对',EXIT_UNPROVED:'退出证据不足',MANUAL:'人工接管中'};
     const held=r.manual_control?.state==='MANUAL';
     const runControl=r.runs.map((run,index)=>!compact||needsRuntimeAction(run)
@@ -884,13 +884,14 @@
       return `<section><p class="sp-note">${reason}协作暂停并确认退出后，到原任务卡选择“换伙伴接续”，带入原委托、已有回复和文件记录。</p>
         <a href="#workspace/${encodeURIComponent(origin.chat_id)}/${encodeURIComponent(origin.channel)}/work">回到原会话的 Work</a></section>`;
     }
+    const members=dispatchMembers();
     return `<section ${compact?'':'class="sp-card"'}>${compact?'':'<h2>继续工作</h2>'}
-      ${S.select('执行成员','execution_member',[['','发送时自行选择模型'],...dispatchMembers().map(m=>[m.id,memberLabel(m)])],'')}
-      <p><a href="#control/profiles">管理成员与连接</a></p>
+      ${members.length?`${S.select('执行成员','execution_member',[['','沿用默认连接，可在发送前调整'],...members.map(m=>[m.id,memberLabel(m)])],'')}
+      <p><a href="#control/profiles">管理成员与连接</a></p>`:''}
       ${S.button('准备独立 Work',`data-item-action="prepare" ${item.runtime?.driver_protected||item.driver?.held||item.state!=='OPEN'||item.runtime?.state==='MANUAL'||item.runtime?.runs.some(r=>r.blocked)?'disabled':''}`)}
-      <p class="sp-note">把本任务的目标、要求、进度及来源带入工作草稿，选择工作端后发送。</p>
-      ${compact?'':(item.dispatches||[]).map(d=>`<p><a href="#${d.cooperative?'control':'work'}/task/${h(d.task_id)}">${h(d.execution_resource?.member?.name||d.provider)} 执行</a>
-        · ${h(d.state)} · ${d.known_tools_exited===true?'已知工具已退出':'退出情况见运行记录'}</p>`).join('')}
+      <p class="sp-note">带入任务要求和已有进展，打开草稿后可直接修改。</p>
+      ${compact?'':(item.dispatches||[]).map(d=>`<p><a href="#${d.cooperative?'control':'work'}/task/${h(d.task_id)}">${h(d.execution_resource?.member?.name||window.WorkdeskReact?.partnerName?.(d.provider)||d.provider)} 执行</a>
+        · ${h(S.state(d.state)||d.state)} · ${d.known_tools_exited===true?'已知工具已退出':'退出情况见运行记录'}</p>`).join('')}
     </section>`;
   }
   function busy(on){for(const button of $('#main').querySelectorAll('button')){if(on&&!button.hasAttribute('data-item-busy')){button.dataset.itemBusy=button.disabled?'1':'0';button.disabled=true;}else if(!on&&button.hasAttribute('data-item-busy')){button.disabled=button.dataset.itemBusy==='1';delete button.dataset.itemBusy;}}}
@@ -2313,25 +2314,36 @@
       </section></div></section></section>`;
   }
   function workItemControls(item,project,sourceTask,origin){
+    const preparation=fixedPreparation(item);
+    const idle=item.runtime?.state==='IDLE'&&item.runtime.runs.every(run=>run.state==='COMPLETED'&&!needsRuntimeAction(run))&&!item.runtime.driver_protected&&item.runtime.manual_control?.state!=='MANUAL';
+    const status=idle?`<details class="sp-card wi-task-more"><summary>${item.runtime.runs.length?'执行已结束':'尚未运行'} · 运行与控制</summary>${runtime(item)}</details>`:runtime(item);
+    const manualOpen=$('#main [data-manual-team][open]')?.dataset.manualTeam===item.id;
+    const team=item.teamwork?teamwork(item):
+      `<details class="sp-card wi-task-more" data-manual-team="${h(item.id)}" ${manualOpen?'open':''}><summary>手动编排合作方案</summary>${teamwork(item)}</details>`;
+    const setup=preparation&&!activePreparation(item)?.record?
+      `<details class="sp-card wi-task-more"><summary>安排伙伴合作</summary>${preparation}</details>`:preparation;
     return `${chatLink(item)}<p class="sp-note">${h(projectName(item.project_id))} · ${h(states.find(s=>s[0]===item.state)?.[1])} · ${item.version_count} 个版本</p>
-      ${taskEditor(item)}${fixedPreparation(item)}${runtime(item)}${continuation(item)}${teamwork(item)}
+      ${taskEditor(item)}${idle?'':status}${continuation(item)}${idle?status:''}${setup}${team}
       <section class="sp-card"><h2>关联对话与执行</h2>${recordEditor(item)}</section>
       ${origin?'':`<a href="${project?projectHref(project,sourceTask?.id):'#work-items'}">返回任务列表</a>`}`;
   }
   function taskEditor(item,controls=false,{formId='work-item-edit',projects=v.projects}={}){
     const draft=controls?controlState(item).draft:null, fields={...item,...draft?.values};
     const stale=!!draft&&draft.revision!==item.revision;
+    const ordinary=!controls&&formId==='work-item-edit';
     const extra=(title,fields)=>controls?controlDisclosure('task-context',title,fields):fields;
     return `<form id="${formId}" class="${controls?'wi-task-editor':'sp-card'}"
       ${controls?`data-task-editor-revision="${h(draft?.revision??item.revision)}"`:''}>
-      ${S.field('任务名称','title',fields.title,'required maxlength="160"')}
       ${S.text('任务目标','goal',fields.goal,'required maxlength="16000"')}
+      ${ordinary?'<details class="wi-task-more"><summary>名称、完成要求与进度</summary>':''}
+      ${S.field('任务名称','title',fields.title,'required maxlength="160"')}
       ${S.text('完成要求','acceptance',fields.acceptance,'maxlength="16000"')}
       ${extra('约束、进展与任务归属',`${S.text('约束与已确认要求','constraints_text',fields.constraints_text,'maxlength="16000"')}
       ${S.text('已有进展','progress',fields.progress,'maxlength="16000"')}
       ${S.text('下一步','next_step',fields.next_step,'maxlength="16000"')}
       <div class="wi-task-fields">${S.select('项目归属','project_id',[['','普通任务'],...projects.map(p=>[p.id,p.name])],fields.project_id||'')}
         ${S.select('任务状态','state',states,fields.state)}</div>`)}
+      ${ordinary?'</details>':''}
       ${stale?`<p role="status">任务已在别处更新，本次编辑已保留。请先核对修改。</p>
         ${S.button('放弃本次修改并读取最新设置','data-task-draft-reset')}`:''}
       <button type="submit" ${stale?'disabled':''}>保存任务</button>
@@ -2361,7 +2373,9 @@
       v.available=rows;
       const selector=form().elements.record;
       selector.replaceChildren(...rows.map(r=>new Option(r.title+' · '+(r.kind==='task'?'执行记录':r.kind==='chat'?'Chat':'合作讨论'),r.kind+':'+r.id)));
-      form().querySelector('[type=submit]').disabled=!rows.length;
+      const submit=form().querySelector('[type=submit]');
+      if(submit.hasAttribute('data-item-busy'))submit.dataset.itemBusy=rows.length?'0':'1';
+      else submit.disabled=!rows.length;
       form().querySelector('[data-record-options-status]').textContent=rows.length?'':'暂无可关联的记录。';
     }catch(error){
       if(!form())return;
@@ -2441,6 +2455,31 @@
         </article>`;
       }).join('')}</div>`:'<p class="sp-empty">没有匹配的任务。</p>'}`;
   }
+  function taskRequestFields(focus){
+    return `${S.text('任务目标','goal','','required maxlength="16000" placeholder="说说要完成什么…"'+(focus?' autofocus':''))}
+      <details class="wi-task-more"><summary>调整名称和完成要求</summary>
+        ${S.field('任务名称','title','','maxlength="160" placeholder="根据目标自动命名"')}
+        ${S.text('完成要求','acceptance','','maxlength="16000" placeholder="按任务目标核对"')}
+      </details>`;
+  }
+  function prepareTask(form){
+    const goal=form.elements.namedItem('goal').value.trim();
+    const title=Array.from(goal.split(/[\n。！？]/).find(line=>line.trim())||goal);
+    const defaults={title:title.length>50?title.slice(0,49).join('').trimEnd()+'…':title.join('').trim(),
+      acceptance:goal?'按任务目标逐项核对结果，说明已完成和未完成的部分。':''};
+    for(const [name,value] of Object.entries(defaults)){
+      const field=form.elements.namedItem(name);
+      if(!field.value.trim()||field.dataset.suggested===field.value){
+        field.value=value;field.dataset.suggested=value;
+      }
+    }
+  }
+  document.addEventListener('input',event=>{
+    const field=event.target;
+    if(field.form?.id!=='work-item-create')return;
+    if(field.name==='goal')prepareTask(field.form);
+    else delete field.dataset.suggested;
+  });
   function taskDirectory(){
     const activeProjects=new Set(v.projects.map(p=>p.id));
     if(!['all','unfiled'].includes(taskFilters.project)&&!activeProjects.has(taskFilters.project))taskFilters.project='all';
@@ -2453,8 +2492,7 @@
       </div>
       <div data-task-directory-results>${taskDirectoryRows()}</div>
       <details class="sp-card wi-directory-create" ${v.data.work_items.length?'':'open'}><summary>新建任务</summary>
-        <form id="work-item-create">${S.field('任务名称','title','','required maxlength="160"')}
-          ${S.text('任务目标','goal','','required maxlength="16000"')}${S.text('完成要求','acceptance','','maxlength="16000"')}
+        <form id="work-item-create">${taskRequestFields(false)}
           <button type="submit">保存新任务</button>
         </form>
       </details>
@@ -2495,10 +2533,7 @@
       </div>
       <dialog class="wi-project-dialog" data-project-create-dialog aria-labelledby="wi-project-dialog-title">
         <h2 id="wi-project-dialog-title">新建任务</h2>
-        <form id="work-item-create">
-          ${S.field('任务名称','title','','required maxlength="160" autofocus')}
-          ${S.text('任务目标','goal','','required maxlength="16000"')}
-          ${S.text('完成要求','acceptance','','maxlength="16000"')}
+        <form id="work-item-create">${taskRequestFields(true)}
           <p role="alert" class="sp-error" data-project-create-error hidden></p>
           <div class="wi-project-form-actions">
             ${S.button('取消','data-project-create-close')}<button type="submit">保存新任务</button>
@@ -3164,6 +3199,7 @@
     }
   }
   document.addEventListener('submit',e=>{const f=e.target,c=current();if(!c.active||!['work-item-create','work-item-edit','work-item-link'].includes(f.id))return;e.preventDefault();
+    if(f.id==='work-item-create')prepareTask(f);
     if(c.project&&f.closest('[data-project-create-dialog]')){
       createProjectTask(f,c.project);
       return;
@@ -3179,7 +3215,7 @@
     if(f.id==='work-item-link'){const r=v.available.find(r=>r.kind+':'+r.id===data.record);if(!r||r.kind==='partner_run'||r.readonly)throw Error('请先选择可关联的记录。');await S.command('work-item.link',{id:item.id,revision:item.revision,kind:r.kind,record_id:r.id,record_revision:r.revision});}
     await load();await S.refreshChrome();
   });});
-  document.addEventListener('click',e=>{const el=e.target.closest('[data-item-action]');if(!el||!current().active)return;act(async()=>{const c=current(),item=c.id?v.data.work_items[0]:null;if(el.dataset.itemAction==='refresh'){await load();return;}if(['takeover','release'].includes(el.dataset.itemAction)){const action=el.dataset.itemAction,payload={id:item.id,revision:item.revision,action,...(action==='release'?{control_revision:item.runtime.manual_control.revision}:{note:'从业务任务页转人工处理'})};if(!await S.confirm(action==='takeover'?'人工接管本任务':'结束人工接管','作用于本任务及关联执行；结束接管后由你明确安排下一步。',item.title))return;await S.command('work-item.control',payload);await load();return;}if(el.dataset.itemAction==='prepare'){const r=await S.command('work-item.prepare',{id:item.id,revision:item.revision,member_id:$('#main [name=execution_member]').value||undefined});location.hash='#work/draft/'+r.draft.id;return;}const r=await S.command('work-item.chat-create',{project_id:item?.project_id||c.project,...(item?{work_item_id:item.id,revision:item.revision}:{})});await S.refreshChrome();location.hash='#chat/'+r.chat.id;});});
+  document.addEventListener('click',e=>{const el=e.target.closest('[data-item-action]');if(!el||!current().active)return;act(async()=>{const c=current(),item=c.id?v.data.work_items[0]:null;if(el.dataset.itemAction==='refresh'){await load();return;}if(['takeover','release'].includes(el.dataset.itemAction)){const action=el.dataset.itemAction,payload={id:item.id,revision:item.revision,action,...(action==='release'?{control_revision:item.runtime.manual_control.revision}:{note:'从业务任务页转人工处理'})};if(!await S.confirm(action==='takeover'?'人工接管本任务':'结束人工接管','作用于本任务及关联执行；结束接管后由你明确安排下一步。',item.title))return;await S.command('work-item.control',payload);await load();return;}if(el.dataset.itemAction==='prepare'){const r=await S.command('work-item.prepare',{id:item.id,revision:item.revision,member_id:$('#main [name=execution_member]')?.value||undefined});location.hash='#work/draft/'+r.draft.id;return;}const r=await S.command('work-item.chat-create',{project_id:item?.project_id||c.project,...(item?{work_item_id:item.id,revision:item.revision}:{})});await S.refreshChrome();location.hash='#chat/'+r.chat.id;});});
   document.addEventListener('submit',event=>{
     if(!current().active||event.target.id!=='work-item-host-human-response')return;
     event.preventDefault();const data=new FormData(event.target),item=v.data.work_items[0],c=item.cooperation;

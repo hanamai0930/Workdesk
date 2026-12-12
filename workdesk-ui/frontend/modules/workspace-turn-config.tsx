@@ -1,6 +1,6 @@
 import {useLayoutEffect,useRef,useState} from 'react';
 import {Settings2,X} from 'lucide-react';
-import {partnerName} from '../lib/partner-labels';
+import {connectionName,partnerName} from '../lib/partner-labels';
 import {PartnerModelSelect} from '../components/partner-model-select';
 import {WorkspaceAvatar} from './workspace-avatar';
 import {availablePermissions,effortLabel,effortLevels,effectiveTurn,selectionFor,selectionStamp,type Choice,type Side,type TurnSelection,type TurnSelections} from './workspace-chat-data';
@@ -19,11 +19,7 @@ type Props={
 const purpose={turn:'仅本轮',session:'本会话'};
 const strings={chat:'Chat 配置',work:'Work 配置'};
 function connectionLabel(choice:Choice) {
-  const c=choice.connection;
-  const source=c.source_label||(c.route==='account'?'官方账号':c.route==='api'?'API':c.name);
-  const account=c.account_label?.trim();
-  const label=!account||source===account?source:source+' · '+account;
-  return label.length>40?label.slice(0,24)+'…'+label.slice(-11):label;
+  return connectionName(choice.connection);
 }
 
 export function WorkspaceTurnConfig({side,pureChat,grouped,partners,initialScope,focusPermission,current,recipients,choices,turn,session,confirmation,defaultChoice,onCancel,onSave}:Props) {
@@ -117,8 +113,8 @@ export function WorkspaceTurnConfig({side,pureChat,grouped,partners,initialScope
             })}
           </select></label>
           <div className="wd-turn-model-row">
-            <label>模型型号<PartnerModelSelect key={value?.connection.id} label="模型型号" models={options} value={value?.member.model||''} disabled={!value}
-              onChange={model=>value&&choose(value,{model,access:value.value.access})}/></label>
+            <div className="wd-model-field">模型型号<PartnerModelSelect key={value?.connection.id} label="模型型号" models={options} value={value?.member.model||''} disabled={!value}
+              onChange={model=>value&&choose(value,{model,access:value.value.access})}/></div>
             <label>思考强度<select aria-label="思考强度" value={value?.member.effort||'default'} disabled={!value||!effort.length}
               onChange={event=>value&&choose(value,{...value.value,effort:event.target.value})}>
               <option value="default">工作端默认</option>{effort.map(level=><option key={level} value={level}>{effortLabel(level)}</option>)}
@@ -144,7 +140,7 @@ export function WorkspaceTurnConfig({side,pureChat,grouped,partners,initialScope
     </div>
     <footer className="wd-turn-footer">
       {!editsValid&&<small role="status">连接有变化，请重新选择。</small>}
-      <a href={'#settings/partners/'+encodeURIComponent(active)} onClick={onCancel}>伙伴默认</a>
+      <a href={'#settings/models/'+encodeURIComponent(active)+'/'+side+(selectedChoice?'~'+encodeURIComponent(selectedChoice.connection.id):'')} onClick={onCancel}>伙伴默认</a>
       {(existing[slot]||edited)&&<button type="button" className="trace" onClick={()=>{change(null);setAccepted(undefined);}}>恢复继承</button>}
       <span className="spacer"/>
       <button type="button" className="secondary" onClick={onCancel}>取消</button>

@@ -1,4 +1,15 @@
 @scope ([data-ui-module="settings"]) {
+  .wd-model-field {display:grid;align-content:start;min-width:0;gap:4px;font-weight:550;font-size:13px;}
+  .wd-model-field:has(.wd-model-search,select[data-long]) {grid-column:1/-1;}
+  .wd-model-search {display:grid;min-width:0;gap:4px;text-align:left;font-weight:400;font-size:13px;}
+  .wd-model-search>div {display:flex;align-items:center;gap:4px;}
+  .wd-model-search input {flex:1;min-width:0;border:1px solid var(--wk-line);border-radius:6px;padding:7px 8px;}
+  .wd-model-search button[type=button] {padding:5px 8px;border-radius:5px;cursor:pointer;}
+  .wd-model-search section {max-height:min(30dvh,230px);overflow:auto;overscroll-behavior:contain;}
+  .wd-model-search section button {display:block;width:100%;text-align:left;overflow-wrap:anywhere;}
+  .wd-model-search section button[type=button]:hover,.wd-model-search section button[type=button][aria-pressed=true] {background:var(--wk-soft);color:var(--wk-action);}
+  .wd-model-search small {display:block;padding:4px 8px;font-size:11px;color:var(--wk-muted);}
+
   .wd-partners { display:grid; gap:16px; min-width:0; }
   .wd-partners-detail { width:min(100%,752px); margin-inline:auto; gap:14px; }
   .wd-partners-directory { gap:17px; }
@@ -6,7 +17,8 @@
   .wd-partners .wd-partners-heading h1 { margin:0; color:var(--wk-text); font-size:28px; font-weight:700; line-height:1.2; }
   .wd-partners-heading p,.wd-partners-method-heading p { margin:4px 0 0; color:var(--wk-muted); font-size:13px; line-height:1.5; }
   .wd-partners .wd-partners-detail-heading h1 { font-size:25px; }
-  .wd-partners-detail-heading .wd-partners-back { margin-left:auto; }
+  .wd-partners-detail-heading .wd-partners-back { margin-left:auto;flex:none;white-space:nowrap; }
+  .wd-partners-detail-heading>div {min-width:0;overflow-wrap:anywhere;}
   .wd-partners-title,.wd-partners-person,.wd-partners-row-next,.wd-partners-back { display:inline-flex; align-items:center; gap:8px; min-width:0; }
   .wd-partners-title { flex-wrap:wrap; }
   .wd-partners-avatar { display:inline-flex; flex:none; }

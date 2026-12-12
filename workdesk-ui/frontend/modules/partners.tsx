@@ -4,6 +4,7 @@ import { Button } from '../components/ui/button';
 import { Card } from '../components/ui/card';
 import { Input } from '../components/ui/input';
 import { NativeSelect } from '../components/ui/native-select';
+import {connectionName} from '../lib/partner-labels';
 import {PartnerModelSelect} from '../components/partner-model-select';
 import { coreClient } from '../core/client';
 import { partnerRunning, type PartnerRun } from '../core/partner-runtime';
@@ -154,8 +155,8 @@ function ModelDefaults({connection,scope='work',disabled,save}:{connection?:Turn
  const ready=!!connection?.available;
  useEffect(()=>{setModel(initialModel);setEffort(initialEffort);setAccess(initialAccess);setConfirmed(false);},[connection?.id,connection?.revision,scope,initialModel,initialEffort,initialAccess]);
  return <div className="wd-partners-model-defaults"><div className="wd-partners-fields">
-  <label>默认模型<PartnerModelSelect key={connection?.id} variant="settings" label="默认模型" models={options} value={model} empty="连接后读取型号"
-    disabled={disabled||!ready||!options.length} onChange={id=>{setModel(id);setEffort(modelEffort(options.find(item=>item.id===id)));}}/></label>
+  <div className="wd-model-field">默认模型<PartnerModelSelect key={connection?.id} variant="settings" label="默认模型" models={options} value={model} empty="连接后读取型号"
+    disabled={disabled||!ready||!options.length} onChange={id=>{setModel(id);setEffort(modelEffort(options.find(item=>item.id===id)));}}/></div>
   <label>默认思考强度<NativeSelect aria-label="默认思考强度" value={effort} disabled={disabled||!ready||!current||(!levels.length&&effort==='default')} onChange={e=>setEffort(e.currentTarget.value)}>
    <option value="default">{ready&&!levels.length?'由工作端管理':'工作端默认'}</option>{effort&&effort!=='default'&&!levels.includes(effort)&&<option value={effort} disabled>{effortNames[effort]||effort}（当前目录不可用）</option>}{levels.map(level=><option key={level} value={level}>{effortNames[level]||level}</option>)}</NativeSelect></label>
   {scope==='work'&&modes.length>0&&<label>默认操作权限<NativeSelect aria-label="默认操作权限" value={access} disabled={disabled||!ready} onChange={e=>{setAccess(e.currentTarget.value);setConfirmed(false);}}>
@@ -192,11 +193,11 @@ function OfficialLoginLink({provider,identity,url}:{provider:string;identity:str
  </div>;
 }
 
-export function SettingsPartners({initialPartner,initialMethod,mode='all',onReady,refreshRevision=0,chatApiConnections,onApiChange}:{initialPartner?:string;initialMethod?:ConnectionMethod;mode?:'all'|'work'|'api'|'defaults';onReady?:(ready:boolean)=>void;refreshRevision?:number;chatApiConnections?:Partial<Record<string,boolean>>;onApiChange?:()=>void}){
+export function SettingsPartners({initialPartner,initialDefaults,initialMethod,mode='all',onReady,refreshRevision=0,chatApiConnections,onApiChange}:{initialPartner?:string;initialDefaults?:string;initialMethod?:ConnectionMethod;mode?:'all'|'work'|'api'|'defaults';onReady?:(ready:boolean)=>void;refreshRevision?:number;chatApiConnections?:Partial<Record<string,boolean>>;onApiChange?:()=>void}){
  const [data,setData]=useState<PartnersSnapshot>(empty),[partnerId,setPartnerId]=useState(initialPartner||'codex'),[accountId,setAccountId]=useState(''),[releaseId,setReleaseId]=useState('');
  const [modelConnections,setModelConnections]=useState<TurnConnection[]>([]);
- const [defaultsConnectionId,setDefaultsConnectionId]=useState('');
- const [modelScope,setModelScope]=useState<ModelScope>('chat');
+ const [defaultsConnectionId,setDefaultsConnectionId]=useState(initialDefaults?.split('~')[1]||'');
+ const [modelScope,setModelScope]=useState<ModelScope>(mode==='defaults'&&initialDefaults?.split('~')[0]!=='chat'?'work':'chat');
  const [catalogUnavailable,setCatalogUnavailable]=useState(false);
  const settingsPage=mode==='all'||mode==='defaults';
  const [apiProviderId,setApiProviderId]=useState(''),[apiModel,setApiModel]=useState(''),[apiLabel,setApiLabel]=useState('');
@@ -259,6 +260,7 @@ export function SettingsPartners({initialPartner,initialMethod,mode='all',onRead
  const familyConnections=connections.filter(c=>!release||c.release_id===release.id||
   releases.some(r=>r.id===c.release_id&&r.work_endpoint===release.work_endpoint));
  const apiConnection=familyConnections.find(c=>c.route==='api'&&c.account_id===api?.id);
+ const apiModels=modelConnections.find(c=>c.id===apiConnection?.id&&c.available)?.turn_models||[];
  const loginRun=data.runs.find(run=>run.id===account?.login_run_id)||[...data.runs].filter(run=>run.account_id===account?.id&&run.mode==='login').sort((a,b)=>(b.created||0)-(a.created||0))[0];
  const loginState=account?.login_state||loginRun?.state,active=!!loginState&&!terminal(loginState)&&!unknown(loginState),auth=account?.auth_state||(account?.state==='AUTHENTICATED'?'AUTHENTICATED':'UNKNOWN');
  const blocked=busy||pickingBundle||!loaded||uncertain.length>0,authOptions=id==='glm'?{provider:site||account?.auth_options?.provider||'bigmodel'}:id==='kimi'?{region:site||account?.auth_options?.region||'global'}:{};
@@ -387,8 +389,9 @@ export function SettingsPartners({initialPartner,initialMethod,mode='all',onRead
     {apiSupported&&readyChatKey&&api?.key_ready!==true&&<div><Button type="button" variant="outline" disabled={blocked||savingApi} onClick={()=>void saveKey(true)}>{dedicated?'使用已有 Key':'使用 Chat 的 Key'}</Button>
     {dedicated&&<p className="wd-partners-note">共用此服务已保存的 Chat API Key。</p>}</div>}
     {dedicated&&apiSupported&&<details className="wd-partners-secondary wd-partners-connection-options"><summary>连接选项</summary><div className="wd-partners-fields">
-      <label>模型<Input aria-label="连接模型" value={apiModel} maxLength={200} placeholder={apiConnection?.model||apiProvider?.default_model} disabled={blocked||savingApi||!release} onChange={event=>setApiModel(event.currentTarget.value)}/></label>
-      <label>连接名称{api?<span>{api.label}</span>:<Input aria-label="连接名称" value={apiLabel} maxLength={100} placeholder={`${partner?.name} · ${apiProvider?.name}`} disabled={blocked||savingApi} onChange={event=>setApiLabel(event.currentTarget.value)}/>}</label>
+      {apiModels.length>0&&<div className="wd-model-field">模型<PartnerModelSelect key={apiConnection?.id} variant="settings" label="可用连接模型" models={apiModels} value={apiModel||apiConnection?.model||''} disabled={blocked||savingApi||!release} onChange={setApiModel}/></div>}
+      <details><summary>{apiModels.length?'自定义型号':'指定型号（可选）'}</summary><label>模型<Input aria-label="连接模型" value={apiModel} maxLength={200} placeholder={apiConnection?.model||apiProvider?.default_model} disabled={blocked||savingApi||!release} onChange={event=>setApiModel(event.currentTarget.value)}/></label></details>
+      <label>连接名称{api?<span>{apiConnection?connectionName({source_label:apiProvider?.name,account_label:api.label}):api.label}</span>:<Input aria-label="连接名称" value={apiLabel} maxLength={100} placeholder={`${partner?.name} · ${apiProvider?.name}`} disabled={blocked||savingApi} onChange={event=>setApiLabel(event.currentTarget.value)}/>}</label>
     </div></details>}
     <div className="wd-partners-api-footer"><Status state={apiConnection?.state==='VERIFIED'&&apiAvailable?'VERIFIED':api?.key_ready?'SAVED_UNVERIFIED':'UNKNOWN'} text={apiConnection?.state==='VERIFIED'&&apiAvailable?'已连接':api?.key_ready?'Key 已保存':'未设置 Key'}/>
      <div className="wd-partners-actions">{dedicated&&<Button type="button" variant="outline" disabled={blocked} onClick={()=>void refresh()}><RefreshCw size={14}/>刷新状态</Button>}
@@ -412,14 +415,16 @@ export function SettingsPartners({initialPartner,initialMethod,mode='all',onRead
     <a className="wd-partners-back" href={partnerRoute()}><ArrowLeft size={15}/>切换伙伴</a>
    </header>:<div className="wd-settings-section-header wd-partners-toolbar"><label className="wd-partners-endpoint">{settingsPage?'官方工作端':'工作端'}<NativeSelect aria-label={settingsPage?'官方工作端':'工作端'} value={id} disabled={busy||savingApi||pickingBundle||!loaded} onChange={event=>{setPartnerId(event.currentTarget.value);setDefaultsConnectionId('');}}>{data.partners.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</NativeSelect></label>{settingsPage&&<Button variant="outline" className="wd-settings-button" disabled={busy} onClick={()=>void refresh()}><RefreshCw size={14}/>刷新状态</Button>}</div>}
    {feedback}
-  {partner&&mode==='defaults'&&<Panel title={partner.name+' 新工作默认值'}>
+  {partner&&mode==='defaults'&&<Panel title={partner.name+' 默认设置'}>
     {catalogUnavailable?<p role="alert">模型目录读取失败，请刷新状态。</p>:<>
+      <div className="wd-partners-filter" role="group" aria-label="默认配置范围">{(['chat','work'] as const).map(scope=><button key={scope} type="button" aria-pressed={modelScope===scope} onClick={()=>setModelScope(scope)}>{scope==='chat'?'Chat 默认':'Work 默认'}</button>)}</div>
       <label>工作连接<NativeSelect aria-label="工作连接" value={defaultsConnection?.id||''} disabled={blocked||!rowsForPartner.length} onChange={event=>{setDefaultsConnectionId(event.currentTarget.value);setNotice('');}}>
         {!rowsForPartner.length&&<option value="">尚未配置工作连接</option>}
-        {rowsForPartner.map(c=><option key={c.id} value={c.id}>{c.source_label} · {c.account_label}{!c.available?' · 暂不可用':''}</option>)}
+        {rowsForPartner.map(c=><option key={c.id} value={c.id}>{connectionName(c)}{rowsForPartner.some(other=>other!==c&&connectionName(other)===connectionName(c))?' · '+c.id.slice(-8):''}{!c.available?' · 暂不可用':''}</option>)}
       </NativeSelect></label>
-      {modelDefaults(defaultsConnection)}
-      {!defaultsConnection?.available&&<p className="wd-partners-note">{defaultsConnection?.reason||'连接后可读取此工作端支持的型号与思考强度。'} <a href={'#settings/accounts/'+encodeURIComponent(id)}>管理工作连接</a></p>}
+      {modelDefaults(defaultsConnection,modelScope)}
+      {defaultsConnection?.available&&<a className="wd-partners-back" href={partnerRoute(id)}>管理工作连接</a>}
+      {!defaultsConnection?.available&&<p className="wd-partners-note">{defaultsConnection?.reason||'连接后可读取此工作端支持的型号与思考强度。'} <a href={partnerRoute(id)}>管理工作连接</a></p>}
     </>}
   </Panel>}
   {partner&&mode!=='defaults'&&<>
@@ -442,7 +447,7 @@ export function SettingsPartners({initialPartner,initialMethod,mode='all',onRead
     {dedicated&&defaultsConnection?.available&&<details className="wd-partners-management wd-partners-sheet"><summary>此伙伴的默认设置</summary>
      <div className="wd-partners-filter" role="group" aria-label="默认配置范围">{(['chat','work'] as const).map(scope=><button key={scope} type="button" aria-pressed={modelScope===scope} onClick={()=>setModelScope(scope)}>{scope==='chat'?'Chat 默认':'Work 默认'}</button>)}</div>
      {rowsForPartner.length>1&&<label>连接<NativeSelect aria-label="默认配置的连接" value={defaultsConnection.id} disabled={blocked} onChange={event=>setDefaultsConnectionId(event.currentTarget.value)}>
-      {rowsForPartner.filter(row=>row.available).map(row=><option key={row.id} value={row.id}>{row.source_label} · {row.account_label}</option>)}
+      {rowsForPartner.filter(row=>row.available).map(row=><option key={row.id} value={row.id}>{connectionName(row)}{rowsForPartner.some(other=>other!==row&&connectionName(other)===connectionName(row))?' · '+row.id.slice(-8):''}</option>)}
      </NativeSelect></label>}
      {modelDefaults(defaultsConnection,modelScope)}
      <a className="wd-partners-back" href="#settings/access"><Shield size={14}/>执行与权限</a>

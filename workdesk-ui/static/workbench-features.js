@@ -111,6 +111,14 @@ window.WorkdeskFeatures = function(B) {
     }else{
       Object.assign(v,{connectionId:'',connectionRevision:'',model:''});
       for(const k of draftFields)if(d.value[k]!==undefined)v[k]=structuredClone(d.value[k]);
+      // Only a newly prepared, unbound task may inherit a unique default connection.
+      const task=d.value.formDraft;
+      if(id.startsWith('work-item-draft:')&&task?.workItem&&!task.resourceSelection&&
+        d.value.type==='independent'&&!('connectionId' in d.value)&&!d.value.model&&!d.value.workAccess){
+        const catalog=v.data?.partner_connections,route=catalog?.preferred_routes?.[v.provider];
+        const rows=catalog?.connections.filter(row=>row.available&&row.partner_id===v.provider&&(!route||row.route===route));
+        if(rows?.length===1)B.useWorkDefault(v.provider,rows[0]);
+      }
     }
     currentKey='composer:'+d.value.mode+':home';await queueSave(captured());
   }

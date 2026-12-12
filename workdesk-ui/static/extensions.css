@@ -1,5 +1,5 @@
 @scope ([data-ui-module="extensions"]) {
-  .ex-page {max-width:1160px;margin:0 auto;padding:28px 32px 64px;color:var(--wk-text);font-size:13px;line-height:1.6;}
+  .ex-page {width:100%;min-width:0;max-width:1160px;box-sizing:border-box;margin:0 auto;padding:28px 32px 64px;color:var(--wk-text);font-size:13px;line-height:1.6;}
   .ex-tabs {display:flex;gap:6px;flex-wrap:wrap;padding-bottom:20px;margin-bottom:24px;border-bottom:1px solid var(--wk-line);}
   .ex-tabs a {padding:7px 13px;text-decoration:none;color:var(--wk-muted);border-radius:10px;}
   .ex-tabs a[aria-current="page"] {background:var(--wk-soft);color:var(--wk-text);font-weight:600;}
@@ -36,7 +36,9 @@
   h3 {font-size:14px;font-weight:600;margin:0;}
   p {margin:8px 0;}.ex-intro p,.ex-note,.ex-footnote {color:var(--wk-muted);}
   .ex-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px;}
-  .ex-card,.ex-editor {background:var(--wk-bg);border:1px solid var(--wk-line);border-radius:16px;padding:20px;margin-bottom:14px;min-width:0;}
+  .ex-card,.ex-editor textarea {field-sizing:fixed;min-width:0;max-width:100%;resize:vertical;}
+  .ex-editor {background:var(--wk-bg);border:1px solid var(--wk-line);border-radius:16px;padding:20px;margin-bottom:14px;min-width:0;}
+  .ex-editor textarea {field-sizing:fixed;min-width:0;max-width:100%;resize:vertical;}
   .ex-editor {background:var(--wk-soft);margin-bottom:26px;}
   .ex-card-title {display:flex;align-items:center;justify-content:space-between;gap:12px;}.ex-card-title h2 {margin:0;}
   .ex-status {color:var(--wk-muted);font-size:11px;white-space:nowrap;}.ex-status.is-on {color:#228573;}

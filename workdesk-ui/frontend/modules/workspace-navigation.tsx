@@ -103,7 +103,7 @@ export function WorkspaceNavigation({data,view,busy,onNew,onLocation,onRelease,o
     return <div className={'wd-chat-row'+(chat.id===view.chatId?' selected':'')} key={chat.id} {...events(target)}>
       <a className={'chatrow'+(chat.id===view.chatId?' active':'')} href={chatHref(chat,project)} title={chat.title}
         onClick={e=>{if(chat.unread&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&!e.altKey)void save(target,{unread:false});}}
-        aria-current={chat.id===view.chatId?'page':undefined}><MessageSquare aria-hidden="true"/><span className="cut">{chat.title}</span>
+        aria-current={chat.id===view.chatId?'page':undefined}><MessageSquare aria-hidden="true"/><span className="cut">{chat.title===project.name&&chat.last_side?<>{chat.last_side==='work'?'Work':'Chat'} · </>:null}{chat.title}</span>
         {chat.pinned&&<Pin className="wd-row-pin" aria-label="已置顶"/>}{chat.unread&&<i className="wd-unread" aria-label="未读"/>}</a>{more(target)}
     </div>;
   }

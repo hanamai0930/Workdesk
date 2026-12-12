@@ -84,8 +84,69 @@
     return `${catalogBack(category)}<div class="ex-detail">${[detail].map(c=>`<article class="ex-card" data-ext-record="${h(c.id)}"><div class="ex-card-title"><h2>${h(c.name)}</h2>${status(c.enabled)}</div><p class="ex-description">${h(c.skills[0]?.description||c.source)}</p><div class="ex-tags"><span>${c.skills.length} Skills</span><span>${Object.keys(c.servers).length} MCP</span><span>${short(c.content_hash)}</span></div>${note('来源：'+c.source)}${c.warnings.map(w=>`<p class="ex-warning">${h(w)}</p>`).join('')}<details><summary>内容和版本</summary>${c.skills.map(s=>`<h3>${h(s.name)}</h3><p>${h(s.description)}</p><pre class="ex-skill-body">${h(s.body)}</pre>`).join('')}${Object.entries(c.servers).map(([name,config])=>`<h3>${h(name)}</h3>${raw(config)}${btn('添加到 MCP 管理','register-server',c.id,'data-server="'+h(name)+'"')}`).join('')}${note('版本：'+c.revision)}${note('原文件夹：'+c.source_path)}${note('保存位置：'+c.path)}</details>${versionHistory(c,'bundle')}<div class="ex-actions">${btn(c.enabled?'停用':'启用','toggle-bundle',c.id)}${btn('更新版本','edit-bundle',c.id)}${btn('移除','remove-bundle',c.id)}</div></article>`).join('')||empty('暂无已导入的项目。')}</div>${note('启用后可在场景预设中选用。官方工作端的全局插件需在该工作端单独管理。')}`;
   }
   function mcpEditor(){
-    if(!v.edit)return '';const e=v.edit.row,c=e?.config||{},http=c.transport==='http';
-    return `<section class="ex-editor"><h2>${e?'编辑 MCP':'添加 MCP 服务'}</h2><form id="ex-mcp-form"><div class="ex-two">${input('唯一名称','name',e?.name||'','required pattern="[A-Za-z][A-Za-z0-9_-]{0,63}"')}${input('来源','source',e?.source||'','required')}</div><label class="ex-field"><span>连接方式</span><select name="transport" id="ex-transport">${options([['stdio','本地程序（stdio）'],['http','远程服务（HTTP）']],http?'http':'stdio')}</select></label><div data-ex-transport="stdio" ${http?'hidden':''}>${input('程序绝对路径','command',c.command||'')}${input('工作目录','cwd',c.cwd||'')}${text('程序参数（每行一个）','args',(c.args||[]).join('\n'),3)}</div><div data-ex-transport="http" ${http?'':'hidden'}>${input('服务地址','url',c.url||'','placeholder="https://example.com/mcp"')}${note('支持 Streamable HTTP。需认证的服务请先在官方工作端配置和登录，由工作端自身加载；此入口不保存令牌或导入登录状态。')}</div><div class="ex-actions"><button type="submit" class="primary">保存配置</button>${btn('取消','cancel')}</div>${note('保存后默认停用。检查只读取目录；调用工具需另行确认准确名称和参数。')}</form></section>`;
+    if(!v.edit)return '';
+    const e=v.edit.row,c=e?.config||{},http=c.transport==='http';
+    const initial=http?c.url:e?JSON.stringify(c,null,2):'';
+    return `<section class="ex-editor"><h2>${e?'编辑 MCP':'添加 MCP 服务'}</h2>
+      <form id="ex-mcp-form">
+        ${text('粘贴服务地址或单个 MCP 配置','entry',initial,3)}
+        <div class="ex-actions">${btn('选择本地程序','pick-program')}<span data-mcp-folder ${c.command?'':'hidden'}>${btn('选择工作目录','pick-mcp-folder')}</span></div>
+        <p class="ex-description" role="status"></p>
+        <details><summary>调整名称、来源与参数</summary>
+         <div class="ex-two">${input('唯一名称','name',e?.name||'')}${input('来源','source',e?.source||'')}</div>
+         <div data-mcp-local ${c.command?'':'hidden'}>${input('工作目录','cwd',c.cwd||'')}${text('程序参数（每行一个）','args',(c.args||[]).join('\n'),3)}</div>
+        </details>
+        <div class="ex-actions"><button type="submit" class="primary" ${e?'':'disabled'}>保存配置</button>${btn('取消','cancel')}</div>
+        ${note('仅保存，默认停用。需要登录的服务请在官方工作端配置，勿粘贴密钥。')}
+      </form></section>`;
+  }
+  function parseService(raw){
+    let value=raw.trim(),key='';
+    if(!value)return null;
+    if(value.startsWith('{')){
+      value=JSON.parse(value);
+      if(value.mcpServers){
+        if(Object.keys(value).length!==1||Object.keys(value.mcpServers).length!==1)throw Error('请一次粘贴一个服务。');
+        key=Object.keys(value.mcpServers)[0];value=value.mcpServers[key];
+      }
+    }else if(/^https?:\/\//i.test(value))value={url:value};
+    else value={command:value.replace(/^"(.+)"$/,'$1')};
+    if(value?.url&&Object.keys(value).every(k=>['url','transport'].includes(k))&&[undefined,'http','streamable-http'].includes(value.transport)){
+      const url=new URL(value.url);
+      if(url.username||url.password||url.search||url.hash||!(url.protocol==='https:'||url.protocol==='http:'&&['localhost','127.0.0.1','[::1]'].includes(url.hostname)))throw Error('请使用无认证信息和查询参数的 HTTPS 地址或本机回环地址。');
+      return {label:key||url.hostname,source:url.origin,config:{transport:'http',url:value.url}};
+    }
+    if(!value?.command||typeof value.command!=='string'||Object.keys(value).some(k=>!['command','transport','args','cwd'].includes(k))||
+      ![undefined,'stdio'].includes(value.transport)||value.cwd!==undefined&&typeof value.cwd!=='string'||value.args!==undefined&&(!Array.isArray(value.args)||value.args.some(a=>typeof a!=='string'||/[\r\n]/.test(a))))
+      throw Error('仅支持服务地址，或含 command、args、cwd 的本地配置。');
+    if(!/^(?:[a-z]:[\\/]|\/)/i.test(value.command))throw Error('请使用本地程序的绝对路径。');
+    const file=value.command.split(/[\\/]/).pop();
+    return {label:key||file.replace(/\.[^.]*$/,''),source:file,config:{transport:'stdio',command:value.command,args:value.args||[],cwd:value.cwd||''}};
+  }
+  function updateService(form,reset=false){
+    const el=form.elements,save=form.querySelector('[type=submit]'),status=form.querySelector('[role=status]');
+    save.disabled=true;status.textContent='';form.querySelectorAll('[data-mcp-folder],[data-mcp-local]').forEach(e=>e.hidden=true);
+    try{
+      const entry=parseService(el.entry.value);if(!entry)return;
+      const {config,label,source}=entry,local=config.transport==='stdio';
+      form.querySelectorAll('[data-mcp-folder],[data-mcp-local]').forEach(e=>e.hidden=!local);
+      if(reset){
+        const base=label.replace(/[^A-Za-z0-9_-]+/g,'-').replace(/^[^A-Za-z]+/,'').slice(0,55)||'mcp';
+        let name=base,n=1;while(v.data.extensions.some(e=>e.name===name&&e.id!==v.edit.row?.id))name=base+'-'+(++n);
+        if(!v.edit.row){el.namedItem('name').value=name;el.source.value=source;}
+        el.cwd.value=config.cwd||'';el.args.value=(config.args||[]).join('\n');
+      }
+      const name=el.namedItem('name').value.trim(),origin=el.source.value.trim();
+      if(!/^[A-Za-z][A-Za-z0-9_-]{0,63}$/.test(name)||!origin)throw Error('请检查名称与来源。名称以字母开头，可含数字、下划线或连字符。');
+      if(local){
+        if(!el.cwd.value.trim())throw Error('请选择此服务使用的项目目录。');
+        config.cwd=el.cwd.value.trim();
+        config.args=el.args.value===(entry.config.args||[]).join('\n')?entry.config.args:el.args.value.split('\n').filter(Boolean);
+      }
+      status.textContent=local?name+' · '+config.command+' · '+config.args.length+' 个参数\n工作目录 · '+config.cwd:name+' · '+config.url;
+      save.disabled=false;
+      return {name,source:origin,config};
+    }catch(error){status.textContent=error instanceof SyntaxError?'请检查服务地址或 JSON 格式。':error.message;}
   }
   function mcp(){
     const detail=catalogDetail('mcp');
@@ -195,6 +256,18 @@
     if(action==='clear-filter'){v.taskFilter='';return render();}
     if(action==='refresh')return render();if(action==='cancel'){v.edit=null;v.path='';v.error='';return draw();}
     if(action.startsWith('new-')){v.edit={type:action.slice(4),row:null};v.path='';v.error='';return draw();}
+    if(action==='pick-program'||action==='pick-mcp-folder'){
+      const form=el.closest('form'),program=action==='pick-program';
+      v.busy=true;el.disabled=true;
+      try{
+        const r=await api(program?'pick-mcp-program':'pick-directory',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+        if(form.isConnected&&r.path){
+          form.elements[program?'entry':'cwd'].value=r.path;
+          updateService(form,program);
+        }
+      }catch(e){toast(e.message);}finally{v.busy=false;if(el.isConnected)el.disabled=false;}
+      return;
+    }
     if(action==='pick-folder'){const origin=location.hash;v.busy=true;el.disabled=true;try{const r=await api('pick-directory',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});if(origin===location.hash&&v.edit&&r.path){v.path=r.path;$('[name=path]').value=r.path;}}catch(e){toast(e.message);}finally{v.busy=false;if(el.isConnected)el.disabled=false;}return;}
     if(action==='stop')return command('extension.stop',{run_id:id});
     const row=v.data.scenes.presets.find(p=>p.id===id)||caps().find(c=>c.id===id)||v.data.extensions.find(c=>c.id===id)||(v.data.builtin_extensions||[]).find(c=>c.id===id);if(!row)return;const version={id,revision:row.revision};
@@ -207,14 +280,20 @@
     if(action==='register-server')return command('extension.save',{name:(row.name+'-'+el.dataset.server).slice(0,64),source:row.source,config:row.servers[el.dataset.server],bundle:{id:row.id,revision:row.revision,server:el.dataset.server}});
     if(action==='check-mcp'){if(await command('extension.run',{...version,operation:'check'},'连接此服务并读取工具目录；不调用工具、不发送模型请求。'))location.hash='#extensions/records';}
   });
-  document.addEventListener('change',e=>{if(e.target.id==='ex-transport')for(const box of $('#main').querySelectorAll('[data-ex-transport]'))box.hidden=box.dataset.exTransport!==e.target.value;});
+  document.addEventListener('input',e=>{
+    const form=e.target.form;
+    if(form?.id==='ex-mcp-form')updateService(form,e.target.name==='entry');
+  });
   document.addEventListener('submit',async event=>{
     const form=event.target;if(!form.id?.startsWith('ex-')&&!form.dataset?.exCall)return;event.preventDefault();if(v.busy)return;
     try{const f=new FormData(form),old=v.edit?.row,version=old?{id:old.id,revision:old.revision}:{};
       if(form.id==='ex-filter'){v.taskFilter=String(f.get('task')||'').trim();return render();}
       if(form.id==='ex-scene-form')return command('scene.save',{...version,name:f.get('name'),scene:f.get('scene'),prompt:f.get('prompt'),output:f.get('output'),capabilities:f.getAll('capabilities'),extensions:f.getAll('extensions')});
       if(form.id==='ex-bundle-form')return command('capability.import',{...version,kind:form.dataset.kind,path:f.get('path'),source:f.get('source')});
-      if(form.id==='ex-mcp-form')return command('extension.save',{...version,name:f.get('name'),source:f.get('source'),config:f.get('transport')==='http'?{transport:'http',url:f.get('url')}:{transport:'stdio',command:f.get('command'),cwd:f.get('cwd'),args:String(f.get('args')).split('\n').filter(a=>a.length)}});
+      if(form.id==='ex-mcp-form'){
+        const data=updateService(form);if(!data)return;
+        return command('extension.save',{...version,...data});
+      }
       const e=v.data.extensions.find(e=>e.id===form.dataset.exCall);
       const payload={id:e.id,revision:e.revision,operation:'call',tool:f.get('tool'),arguments:JSON.parse(f.get('arguments'))};
       const context=v.data.contexts.find(c=>c.attempt_id===f.get('context'));

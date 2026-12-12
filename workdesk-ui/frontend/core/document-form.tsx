@@ -46,6 +46,8 @@ export function DocumentForm({disabled,submit,capabilities,checked,template,clea
   const [slide,setSlide]=useState('1'),[series,setSeries]=useState('1'),[point,setPoint]=useState('1'),[chartValue,setChartValue]=useState('0');
   const officeEdit=action==='edit'&&(format==='docx'||format==='pptx');
   const [from,setFrom]=useState(''),[to,setTo]=useState(''),[error,setError]=useState('');
+  const [matrix,setMatrix]=useState('');
+  const [cellMode,setCellMode]=useState(!!template);
   const [cells,setCells]=useState<CellRow[]>([emptyCell(1)]),[checks,setChecks]=useState<CellRow[]>([emptyCell(1)]);
   const [report,setReport]=useState(false),[header,setHeader]=useState(''),[footer,setFooter]=useState(''),[toc,setToc]=useState(false),[pageNumber,setPageNumber]=useState(false);
   const [chartKind,setChartKind]=useState(''),[chartRange,setChartRange]=useState('A1:B4'),[chartTitle,setChartTitle]=useState('');
@@ -55,21 +57,38 @@ export function DocumentForm({disabled,submit,capabilities,checked,template,clea
   const [ocr,setOcr]=useState(false),[lang,setLang]=useState(''),[extract,setExtract]=useState(false),[previewPages,setPreviewPages]=useState('1');
   const replace=action==='edit'&&!spreadsheet&&!pdfEdit;
   const capability=capabilities[format];
+  const pasteMode=spreadsheet&&!cellMode&&action==='create';
+  const table=pasteMode&&matrix.trim()?matrix.replace(/\r?\n$/,'').split(/\r?\n/).map(line=>line.split('\t')):[];
+  function matrixValues(){
+    if(table.length>1000||table.some(row=>row.length>26))throw Error('一次最多粘贴 1000 行、26 列。');
+    const parsed:Record<string,string|number>={};
+    table.forEach((row,r)=>row.forEach((value,c)=>{
+      if(!value)return;
+      if(/^\s*[=+@]/.test(value)||/^\s*-(?!\d)/.test(value))throw Error('粘贴模式只接收文本和数值。公式请用逐格设置。');
+      const numeric=/^-?(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value)&&value.length<=15;
+      parsed[String.fromCharCode(65+c)+(r+1)]=numeric?Number(value):value;
+    }));
+    if(!Object.keys(parsed).length)throw Error('请粘贴表格内容。');
+    return parsed;
+  }
   function start(){
     if(disabled||capability?.ready===false)return;
     setError('');
     try{
       const parameters:Record<string,unknown>={format,action};
-      if(name.trim()){
+      if(!pasteMode&&name.trim()){
         if(/[\\/:*?"<>|]/.test(name)||!name.toLowerCase().endsWith('.'+format))throw Error('请输入带 .'+format+' 扩展名的文件名。');
         parameters.name=name.trim();
       }
       if(spreadsheet){
+        if(pasteMode)parameters.cells=matrixValues();
+        else {
         if(format==='xlsx'&&sheet.trim())parameters.sheet=sheet.trim();
         parameters.cells=cellValues(cells);
         if(format==='xlsx'&&action==='create'&&chartKind)parameters.chart={kind:chartKind,range:chartRange,title:chartTitle};
         if(format==='xlsx')parameters.expected=cellValues(checks);
         if(!Object.keys(parameters.cells as object).length)throw Error('请填写至少一个要写入的单元格。');
+        }
       }else if(officeEdit&&objectMode!=='text'){
         if(format==='pptx')parameters.slide=Number(slide);
         parameters.office_object={kind:objectMode,index:Number(objectIndex),...(objectMode==='chart'?{series:Number(series),point:Number(point),value:Number(chartValue)}:{})};
@@ -99,7 +118,7 @@ export function DocumentForm({disabled,submit,capabilities,checked,template,clea
     <label>操作<select disabled={!!template} value={action} onChange={e=>setAction(e.target.value as typeof action)}><option value="create">新建文件</option><option value="edit">基于已有文件修改</option></select></label></div>
     {template&&<div className="dt-file"><strong>模板版本 · {template.name}</strong><small>SHA-256 {template.ref.sha256}</small><button type="button" onClick={clearTemplate}>更换模板</button></div>}
     {action==='edit'&&!template&&<label>{pdfEdit&&pdfMode==='merge'?'项目内 PDF 路径（每行一个，按合并顺序）':'项目内的模板路径'}{pdfEdit&&pdfMode==='merge'?<textarea required value={path} onChange={e=>setPath(e.target.value)}/>:<input required placeholder={'例如：模板/原件.'+format} value={path} onChange={e=>setPath(e.target.value)}/>}</label>}
-    <label>成果文件名（可选）<input placeholder={'例如：成果.'+format} value={name} onChange={e=>setName(e.target.value)}/></label>
+    {!pasteMode&&<label>成果文件名（可选）<input placeholder={'例如：成果.'+format} value={name} onChange={e=>setName(e.target.value)}/></label>}
     {pdfEdit&&<label>PDF 操作<select value={pdfMode} onChange={e=>{setPdfMode(e.target.value);setPath('');}}><option value="append">追加文字页</option><option value="read">提取或识别文字</option><option value="pages">提取指定页面</option><option value="fields">填写表单字段</option>{!template&&<option value="merge">合并多个 PDF</option>}</select></label>}
     {format==='pdf'&&<><label>预览页码<input value={previewPages} onChange={e=>setPreviewPages(e.target.value)} placeholder="1, 2"/></label>
       <label className="dt-check"><input type="checkbox" checked={ocr} onChange={e=>setOcr(e.target.checked)}/>识别预览页中的图像文字（OCR）</label>
@@ -109,6 +128,11 @@ export function DocumentForm({disabled,submit,capabilities,checked,template,clea
       <label>页眉<input maxLength={1000} value={header} onChange={e=>setHeader(e.target.value)}/></label><label>页脚<input maxLength={1000} value={footer} onChange={e=>setFooter(e.target.value)}/></label>
       <label><input type="checkbox" checked={toc} onChange={e=>setToc(e.target.checked)}/>插入可更新目录</label><label><input type="checkbox" checked={pageNumber} onChange={e=>setPageNumber(e.target.checked)}/>页脚显示页码</label>
       <small># 开头为标题，连续的 | 单元格 | 行生成表格，$$x² + y²$$ 生成可编辑的线性公式。</small></>}</>}
+    {spreadsheet&&action==='create'&&<div className="dt-actions"><button type="button" onClick={()=>setCellMode(!cellMode)}>{pasteMode?'逐格设置与图表':'粘贴表格'}</button></div>}
+    {pasteMode?<><label>粘贴表格<textarea required placeholder="从表格复制数据，首行可带列名" value={matrix} onChange={e=>{setMatrix(e.target.value);setError('');}}/></label>
+      {!!table.length&&<div className="dt-matrix"><small>从 A1 写入 {table.length} 行，预览前 {Math.min(4,table.length)} 行</small>
+        <table><tbody>{table.slice(0,4).map((row,i)=><tr key={i}>{row.slice(0,26).map((v,j)=><td key={j}>{v}</td>)}</tr>)}</tbody></table></div>}</>:
+      <>
     {officeEdit&&<label>修改对象<select value={objectMode} onChange={e=>setObjectMode(e.target.value)}><option value="text">文字</option><option value="picture">替换插图</option><option value="chart">编辑图表数据点</option></select></label>}
     {officeEdit&&objectMode!=='text'?<>
       {format==='pptx'&&<label>幻灯片页码<input type="number" min="1" required value={slide} onChange={e=>setSlide(e.target.value)}/></label>}
@@ -125,6 +149,7 @@ export function DocumentForm({disabled,submit,capabilities,checked,template,clea
       :pdfEdit&&pdfMode==='pages'?<label>要保留的页码<input required value={pages} placeholder="1, 3, 4" onChange={e=>setPages(e.target.value)}/></label>
       :pdfEdit&&pdfMode==='fields'?<div className="dt-cols"><label>字段名称<input required value={field} onChange={e=>setField(e.target.value)}/></label><label>填写内容<input required value={value} onChange={e=>setValue(e.target.value)}/></label></div>
       :pdfEdit&&['merge','read'].includes(pdfMode)?null:<label>内容<textarea required value={content} onChange={e=>setContent(e.target.value)}/></label>}
+    </>}
     {error&&<p role="alert">{error}</p>}
     {capability?.ready===false?<p role="alert">缺少此格式的执行依赖：{capability.missing?.join('、')||'请检查文档组件'}。</p>
       :(!checked||!capability)&&<p>此格式的组件状态待核对。</p>}

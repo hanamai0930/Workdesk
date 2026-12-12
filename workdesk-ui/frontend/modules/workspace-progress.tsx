@@ -12,6 +12,8 @@ export function ProgressLine({progress,recordHref}:{progress:WorkProgress;record
         <time dateTime={new Date(step.at*1000).toISOString()}>{clock.format(step.at*1000)}</time>　{step.label}
       </li>)}</ol>
     </details>:line}
+    {(progress.run_id||progress.attempt_id)&&<div>{progress.label.startsWith('本机运行已取消')?
+      '先核对已写入的文件。如需继续，请在对话中说明剩余工作。':'请先核对原记录和文件，确认任务已停止后再派发，避免重复执行。'}</div>}
     {progress.attempt_id&&!progress.run_id&&recordHref&&<>　<a href={recordHref}>查看本轮派发记录</a></>}
     {progress.run_id&&<>　<a href={'#work/partners/run/'+encodeURIComponent(progress.run_id)}>核对原运行</a></>}
   </div>;

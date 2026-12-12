@@ -6,7 +6,7 @@ import './document-tools.css';
 type ConversionSource = {file:string;sha256:string;ref?:ResourceVersionRef};
 type ResourcePDF = {file:string;title?:string;ref:ResourceVersionRef};
 type ResourceMerge = {source:ResourcePDF;choices:ResourcePDF[]};
-type Target = {project_id:string; project_root?:string; task_id?:string; merge_pdf?:string; convert_file?:ConversionSource; resource_merge?:ResourceMerge; focus_job?:string};
+type Target = {project_id:string; project_root?:string; task_id?:string; compose?:(text:string)=>void; subject?:string;projectOnly?:boolean; merge_pdf?:string; convert_file?:ConversionSource; resource_merge?:ResourceMerge; focus_job?:string};
 type Binding = {task_id:string; attempt_id:string; spec_hash:string; title:string};
 type Artifact = {path:string; relative_path?:string; sha256:string; bytes:number; mime:string};
 type Decision = {path:string; sha256:string; decision:string; note?:string};
@@ -96,6 +96,11 @@ export function ArtifactPreview({job,file,onClose}:{job:string;file:Artifact;onC
       :<pre>{body||'正在读取预览…'}</pre>}</div>;
 }
 
+const suggestions=[
+  ['整理成表格','把本轮结果整理成 Excel，保留单位和来源，核对关键数值并交付新文件。'],
+  ['统一格式','统一本轮文档的标题、编号和图注格式，保留正文与数据，另存新版本并说明改动。'],
+  ['核对文档','核对本轮交付文档的数据、单位和引用，列出问题及其位置，先不修改原文件。']
+];
 export default function DocumentTools({context,onClose}:{context:Target;onClose:()=>void}){
   const [contexts,setContexts]=useState<Binding[]>([]),[attempt,setAttempt]=useState('');
   const [ready,setReady]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
@@ -177,18 +182,32 @@ export default function DocumentTools({context,onClose}:{context:Target;onClose:
   }
   const blocked=busy||!!unknown||!ready;
   const list=focusJob?[focusJob,...jobs.filter(j=>j.id!==focusJob.id)]:jobs;
-  return <section className="dt-panel">
-    <header><h2>{context.convert_file?'转换文件格式':context.resource_merge?'合并 PDF':context.focus_job?'文档作业详情':'文档工具'}</h2><button onClick={onClose}>关闭</button></header>
-    <p className="dt-root">{context.project_root||(context.project_id?'项目 '+context.project_id:'资料空间')}</p>
-    {(!context.focus_job||template)&&<>{context.project_id&&<label>关联任务<select disabled={blocked} value={attempt} onChange={e=>{setAttempt(e.target.value);setFocusId(context.focus_job||'');setFocusJob(null);setJobs([]);setDecision(null);setPreview(null);setTemplate(null);}}>
+  const [projectOnly,setProjectOnly]=useState(false);
+  if(projectOnly)return <DocumentTools context={{project_id:context.project_id,project_root:context.project_root,projectOnly:true}} onClose={onClose}/>;
+  const manual=(
+    <>{context.project_id&&<label>关联任务<select disabled={blocked} value={attempt} onChange={e=>{setAttempt(e.target.value);setFocusId(context.focus_job||'');setFocusJob(null);setJobs([]);setDecision(null);setPreview(null);setTemplate(null);}}>
       {!context.task_id&&<option value="">仅关联当前项目</option>}
       {context.task_id&&!contexts.length&&<option value="">当前任务暂无可绑定的尝试</option>}
-      {contexts.map(c=><option key={c.attempt_id} value={c.attempt_id}>{c.title||c.task_id} · {c.attempt_id.slice(0,8)}</option>)}</select></label>}
+      {contexts.map(c=><option key={c.attempt_id} value={c.attempt_id}>{Array.from(c.title||c.task_id).slice(0,18).join('')} · {c.attempt_id.slice(0,8)}</option>)}</select></label>}
     <div ref={formArea}>{context.convert_file&&!template?
       <ConversionForm source={context.convert_file} disabled={blocked||!!context.task_id&&!binding} submit={submit} capabilities={catalog.capabilities||{}}/>:
       context.resource_merge?<><ResourceMergeForm merge={context.resource_merge} disabled={blocked||catalog.capabilities?.pdf?.ready===false} submit={submit}/>
         {catalog.capabilities?.pdf?.ready===false&&<p role="status">当前实例缺少 PDF 文档组件。</p>}</>:
-      <DocumentForm key={template?template.ref.source+':'+template.ref.entry+':'+template.ref.sha256:'manual'} template={template} clearTemplate={()=>setTemplate(null)} disabled={blocked||!!context.task_id&&!binding} submit={submit} capabilities={catalog.capabilities||{}} checked={catalog.probe_state==='CHECKED'} mergePdf={context.merge_pdf}/>}</div></>}
+      <DocumentForm key={template?template.ref.source+':'+template.ref.entry+':'+template.ref.sha256:'manual'} template={template} clearTemplate={()=>setTemplate(null)} disabled={blocked||!!context.task_id&&!binding} submit={submit} capabilities={catalog.capabilities||{}} checked={catalog.probe_state==='CHECKED'} mergePdf={context.merge_pdf}/>}</div></>
+  );
+  return <section className="dt-panel">
+    <header><h2>{context.convert_file?'转换文件格式':context.resource_merge?'合并 PDF':context.focus_job?'文档作业详情':'文档工具'}</h2><button onClick={onClose}>关闭</button></header>
+    <p className="dt-root" title={context.project_root}>{context.subject||context.project_root||'资料空间'}</p>
+    {(!context.focus_job||template)&&(context.convert_file||context.merge_pdf||context.resource_merge||template?
+      manual:<>
+    {context.compose&&<div className="dt-suggestions">
+      <strong>带回原对话，发送前可改</strong>
+      <div className="dt-actions">{suggestions.map(([label,text])=><button key={label} type="button"
+        onClick={()=>{onClose();context.compose?.(text);}}>{label}</button>)}</div>
+    </div>}
+      {ready&&context.task_id&&!contexts.length?
+        <p className="dt-unbound">此任务无法关联手动作业。<button type="button" disabled={blocked} onClick={()=>setProjectOnly(true)}>以项目单独操作</button></p>:
+    <details className="dt-manual" open={context.projectOnly}><summary>手动指定文档操作</summary>{manual}</details>}</>)}
     {error&&<p role="alert">{error}</p>}{notice&&<p role="status">{notice}</p>}
     {unknown&&<p>待核对操作 <code>{unknown}</code> <button disabled={busy} onClick={()=>perform(async()=>{
       const r=await core.receipt(unknown);if(r.state!=='RECORDED')return '原操作仍待核对。';

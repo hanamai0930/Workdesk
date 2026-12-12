@@ -23,6 +23,11 @@ func workspaceAction(event map[string]any) string {
 	native := activityObject(event["native"])
 	params := activityObject(native["params"])
 	switch str(native["method"]) {
+	case "error":
+		if params["willRetry"] == true {
+			return "工作端遇到错误，正在重试"
+		}
+		return "工作端报告错误，等待运行结果"
 	case "turn/plan/updated":
 		return workspacePlan(params["plan"])
 	case "item/started", "item/completed":
@@ -174,12 +179,45 @@ func workspaceActionState(label, state string) string {
 
 // Match direct invocations only. An argument, log line or embedded example
 // containing a script name is not evidence that the script ran.
-var workspaceShell = regexp.MustCompile(`(?i)^(?:"(?:[^"\r\n]*[\\/])?(?:pwsh|powershell)(?:\.exe)?"|(?:pwsh|powershell)(?:\.exe)?)\s+-command\s+(.+)$`)
+var workspaceShell = regexp.MustCompile(`(?is)^(?:"(?:[^"\r\n]*[\\/])?(?:pwsh|powershell)(?:\.exe)?"|(?:pwsh|powershell)(?:\.exe)?)\s+-command\s+(.+)$`)
 var workspaceScript = regexp.MustCompile(`(?i)^(?:(?:pwsh|powershell)(?:\.exe)?\s+(?:-noprofile\s+)?(?:-executionpolicy\s+\w+\s+)?-file\s+|&\s+)?(?:\.[\\/])?(build|verify|test|tests)\.ps1$`)
 
 // Only accept simple literal arguments; shell substitutions and compound or
 // quoted commands fall back to the native tool description.
 var workspaceLiteralInvocation = regexp.MustCompile(`(?i)^(cmake --build|go build|cargo build|npm run build|pnpm build|go test|cargo test|npm test|pnpm test|pytest|ctest|compress-archive|get-content|get-childitem|get-filehash)(?: [a-z0-9_./:\\=,*-]+)*$`)
+
+// Identify the leading command of a batch only. Its exit code cannot prove
+// that every operation completed. Never project paths, arguments or stdout.
+var workspaceLeading = regexp.MustCompile(`(?i)^(get-content|get-childitem|get-filehash|rg --files|rg|expand-archive|copy-item|add-type|& "\$env:windir[/\\]microsoft\.net[/\\]framework64[/\\]v[0-9.]+[/\\]csc\.exe")(?:[ \t;\r\n]|$)`)
+var stopPreference = regexp.MustCompile(`(?i)^\$ErrorActionPreference=(?:'Stop'|'"'Stop'"')\r?\n`)
+
+func workspaceBatch(cmd string) string {
+	cmd = stopPreference.ReplaceAllString(cmd, "")
+	if m := workspaceLeading.FindStringSubmatch(cmd); m != nil {
+		switch strings.ToLower(m[1]) {
+		case "get-content":
+			return "读取文件等操作"
+		case "get-childitem", "rg --files":
+			return "列出文件等操作"
+		case "get-filehash":
+			return "核对文件指纹等操作"
+		case "rg":
+			return "搜索项目等操作"
+		case "expand-archive":
+			return "解压文件等操作"
+		case "copy-item":
+			return "复制文件等操作"
+		case "add-type":
+			return "加载类型等操作"
+		default:
+			return "调用 C# 编译器等操作"
+		}
+	}
+	if strings.ContainsAny(cmd, "\r\n") {
+		return "运行多行命令"
+	}
+	return ""
+}
 
 func workspaceItemAction(item map[string]any) string {
 	if item["type"] == "fileChange" {
@@ -263,7 +301,7 @@ func workspaceItemAction(item map[string]any) string {
 			return "核对文件指纹"
 		}
 	}
-	return ""
+	return workspaceBatch(cmd)
 }
 
 func workspacePlan(raw any) string {
@@ -290,8 +328,11 @@ func recordWorkspaceAction(run map[string]any, label string, at float64) {
 	history, _ := run["workspace_steps"].([]any)
 	// A completion supersedes its matching action label in the compact view.
 	// Individual tool invocations remain in the original event record.
-	if action, ok := strings.CutPrefix(label, "已完成 · "); ok && len(history) > 0 &&
-		str(activityObject(history[len(history)-1])["label"]) == "开始"+action {
+	action := strings.TrimPrefix(strings.TrimPrefix(label, "已完成 · "), "执行失败 · ")
+	if name, normal := strings.CutSuffix(label, "正常退出"); normal {
+		action = "运行" + name
+	}
+	if action != label && len(history) > 0 && str(activityObject(history[len(history)-1])["label"]) == "开始"+action {
 		history = history[:len(history)-1]
 	}
 	if len(history) > 0 && str(activityObject(history[len(history)-1])["label"]) == label {

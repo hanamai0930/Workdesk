@@ -209,7 +209,7 @@ export function WorkspaceFrame({view,navigation,children,folder,chats=[],project
 }
 
 type SearchHit={href:string;chat_id:string;channel:string;side:Side;at:number;author?:string;version?:number;
-  kind:'file'|'message'|'instruction'|'answer'|'task';before:string;match:string;after:string};
+  kind:'file'|'attachment'|'message'|'instruction'|'answer'|'task';before:string;match:string;after:string};
 type RecordHit={href:string;title:string;project_name?:string;updated:number};
 type SearchData={hits:SearchHit[];more:boolean};
 function SearchResults({keyword,chats,projects,close}:{keyword:string;chats:readonly WorkspaceChat[];projects:readonly Project[];close:()=>void}) {
@@ -238,7 +238,7 @@ function SearchResults({keyword,chats,projects,close}:{keyword:string;chats:read
   const hits=data?.hits||[];
   const other=records?.filter(row=>!hits.some(hit=>hit.href===row.href||hit.href.startsWith(row.href+'/')))||[];
   const loaded=!!data&&!!records;
-  const label={file:'交付文件',message:'消息',instruction:'委托',answer:'任务答复',task:'任务'};
+  const label={file:'交付文件',attachment:'回复中的文件链接',message:'消息',instruction:'委托',answer:'任务答复',task:'任务'};
   return <div className="workspace-search-results">
     {(keyword&&!expanded?matches.slice(0,3):matches).map(chat=><a className="entry" key={chat.id} href={workspaceHref(chat.id,chat.last_channel,chat.last_side)} onClick={close}>
       <MessagesSquare aria-hidden="true"/><span>{chat.title}<small>{projectNames.get(chat.project_id)}</small></span>
@@ -249,7 +249,7 @@ function SearchResults({keyword,chats,projects,close}:{keyword:string;chats:read
         {hit.version?' · 第 '+hit.version+' 版':''}{hit.author&&hit.channel!==hit.author?' · '+partnerName(hit.author):''} · {stamp.format(hit.at*1000)}</small>
         {hit.before}<mark>{hit.match}</mark>{hit.after}</span>
     </a>)}
-    {data?.more&&<p>仅显示最近的 40 条命中，请补充关键词缩小范围。</p>}
+    {data?.more&&<p>优先显示文件，最多列出 40 条命中，请补充关键词缩小范围。</p>}
     {other.map(row=><a key={row.href} href={row.href} onClick={close} className="hit">
       <span><small>{row.project_name||'工作与记录'} · {stamp.format(row.updated*1000)}</small>{row.title}</span>
     </a>)}

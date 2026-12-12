@@ -4,12 +4,14 @@ import {coreClient} from '../core/client';
 import {partnerName} from '../lib/partner-labels';
 import {messageAuthor,quoteHref,roomName,workspaceHref,workState,type View,type WorkDetail} from './workspace-chat-data';
 import {objectReferenceLabel} from './workspace-file-sidebar';
+import {UnarchivedFiles} from './workspace-delivery-preview';
 import './workspace-full-record.css';
 
 type VersionTab='before'|'after'|'diff';
 type Category='委托'|'分工'|'工作端事件'|'工具调用'|'审批'|'失败与重试'|'文件版本'|'交付与验收';
 type Entry={
   id:string;at?:number;round?:number;actor:string;type:Category;title:string;body?:string;
+  legacy?:{work:string;attempt:string};delivered?:boolean;
   links?:{label:string;href:string}[];version?:{attempt:string;tab:VersionTab};
 };
 type Payload=Record<string,unknown>;
@@ -20,7 +22,7 @@ const object=(value:unknown):Payload=>value&&typeof value==='object'&&!Array.isA
 const string=(value:unknown)=>typeof value==='string'?value:'';
 const rows=(value:unknown):Payload[]=>Array.isArray(value)?value.map(object):[];
 const dateTime=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',dateStyle:'short',timeStyle:'medium',hourCycle:'h23'});
-const states:Record<string,string>={running:'执行中',in_progress:'执行中',pending:'待执行',completed:'已完成',failed:'失败',cancelled:'已取消'};
+const states:Record<string,string>={inProgress:'执行中',running:'执行中',in_progress:'执行中',pending:'待执行',completed:'已完成',failed:'失败',cancelled:'已取消'};
 const sensitiveKeys=/^(?:api[-_]?key|environment|env|authorization|access[-_]?token|refresh[-_]?token|secret|password|credentials?|private[-_]?key|reasoning|thinking|signature)$/i;
 function body(value:unknown) {
   if(value==null)return '';
@@ -51,8 +53,12 @@ function stage(event:TaskEvent,index:Map<string,number>,actor:string):Entry|unde
     case 'model_request_http_error':
     case 'model_request_unknown':
       return {...base,type:'失败与重试',title:'运行需要核对',body:label||body(p.status||p.class)};
-    case 'work_result_captured':return {...base,type:'文件版本',title:'成果快照已保存',body:body(p.files||p.snapshot_hash),
-      version:event.attempt_id?{attempt:event.attempt_id,tab:'after'}:undefined};
+    case 'work_result_captured':{
+      const files=Object.keys(object(p.files));
+      return {...base,type:files.length?'文件版本':'交付与验收',title:files.length?'成果快照已保存':'已保存回复 · 无文件快照',
+        body:body(files.length?p.files:p.snapshot_hash),
+        version:event.attempt_id&&files.length?{attempt:event.attempt_id,tab:'after'}:undefined};
+    }
     case 'workspace_work_undone':return {...base,actor:'你',type:'文件版本',title:'撤销本轮文件修改',
       body:body({'文件':p.file,'撤销前':p.before_undo,'恢复为':p.after_undo}),
       version:event.attempt_id?{attempt:event.attempt_id,tab:'before'}:undefined};
@@ -202,6 +208,21 @@ async function loadNativeEvents(run:string,signal:AbortSignal) {
   }
 }
 
+export function ReplyAttachments({work,attempt}:{work:string;attempt:string}) {
+  const [files,setFiles]=useState<string[]>();
+  const [failed,setFailed]=useState(false);
+  useEffect(()=>{
+    const ctl=new AbortController();
+    const query=new URLSearchParams({work_id:work,attempt_id:attempt});
+    void coreClient.request<{preview:{current_files?:string[];unarchived?:boolean}|null}>('v1/workspace-delivery-receipt?'+query,{signal:ctl.signal})
+      .then(({preview})=>{if(!ctl.signal.aborted&&preview?.unarchived)setFiles(preview.current_files||[]);})
+      .catch(()=>{if(!ctl.signal.aborted)setFailed(true);});
+    return ()=>ctl.abort();
+  },[work,attempt]);
+  if(failed)return <small>本轮附件暂时无法核对。</small>;
+  return files?<UnarchivedFiles work={work} attempt={attempt} files={files}/>:null;
+}
+
 export function WorkspaceFullRecord({work,view,onVersion}:{
   work:WorkDetail;view:View;
   onVersion:(attempt:string,tab:VersionTab)=>void;
@@ -237,18 +258,20 @@ export function WorkspaceFullRecord({work,view,onVersion}:{
       links:[{label:'打开'+roomName(item.origin.channel)+' '+(item.origin.side==='chat'?'Chat':'Work'),href:workspaceHref(item.origin.chat_id,item.origin.channel,item.origin.side)},
         ...(item.references||[]).map(quote=>({label:'打开引用原文',href:quoteHref({...view,chatId:item.origin.chat_id,channel:item.origin.channel},quote)})),
         ...(item.context_sources||[]).map(source=>({label:'查看本轮参考原文',href:source.href}))],
-      version:{attempt:item.attempt_id,tab:'before'},
+      version:work.file||work.files?.length?{attempt:item.attempt_id,tab:'before'}:undefined,
     }));
     for(const [i,round] of work.rounds.entries()){
       const actor=partnerName(work.partner_id);
       const links=round.run_id?[{label:'打开原生运行',href:'#work/partners/run/'+encodeURIComponent(round.run_id)}]:undefined;
-      if(round.answer)timeline.push({id:round.attempt_id+'/answer',round:i+1,at:round.version?.at,actor,type:'工作端事件',title:'本轮回复',body:round.answer,links});
+      if(round.answer)timeline.push({id:round.attempt_id+'/answer',round:i+1,at:round.version?.at,actor,type:'工作端事件',title:'本轮回复',body:round.answer,links,delivered:!!round.delivery,
+        legacy:round.delivery&&!Object.keys(round.delivery.manifest||{}).length&&!round.delivery.sha256&&/\]\(/.test(round.answer)?
+          {work:work.id,attempt:round.attempt_id}:undefined});
       if(round.problem)timeline.push({id:round.attempt_id+'/problem',round:i+1,actor,type:'失败与重试',title:workState(round.state),body:round.problem,links});
       if(round.version){
-        const files=round.version.manifest?Object.entries(round.version.manifest):[[work.file,{sha256:round.version.sha256}]] as const;
+        const files=round.version.manifest?Object.entries(round.version.manifest):work.file&&round.version.sha256?[[work.file,{sha256:round.version.sha256}]] as const:[];
         if(files.length)timeline.push({
           id:round.attempt_id+'/version',round:i+1,at:round.version.at,actor,type:round.delivery?'交付与验收':'文件版本',
-          title:round.delivery?`交付 ${files.length} 个文件`:'保存本轮文件版本',
+          title:(round.delivery?'交付 · ':'文件版本 · ')+files[0][0]+(files.length>1?` 等 ${files.length} 个文件`:''),
           body:files.map(([file,version])=>file+' · SHA-256 '+version.sha256).join('\n'),links,version:{attempt:round.attempt_id,tab:'after'},
         });
       }
@@ -258,7 +281,9 @@ export function WorkspaceFullRecord({work,view,onVersion}:{
     return [...timeline,...logs].sort((a,b)=>(a.at??Infinity)-(b.at??Infinity));
   },[work,logs,view]);
 
-  return <RecordTimeline entries={entries} rounds={work.rounds.length} loading={loading} unavailable={unavailable}
+  const attempt=view.workAttempt||work.instructions.find(row=>row.id===view.workInstruction)?.attempt_id;
+  const selected=work.rounds.findIndex(row=>row.attempt_id===attempt)+1||work.rounds.length;
+  return <RecordTimeline entries={entries} focus={selected} rounds={work.rounds.length} loading={loading} unavailable={unavailable}
     onRefresh={()=>setRefresh(n=>n+1)} onVersion={onVersion}/>;
 }
 
@@ -267,7 +292,7 @@ function inScope(entry:Entry,scope:Scope){
   switch(scope){
     case '全部记录':return true;
     case '本轮回复':return entry.title.endsWith('本轮回复');
-    case '文件与交付':return entry.type==='文件版本'||entry.type==='交付与验收';
+    case '文件与交付':return !!entry.legacy||entry.type==='文件版本'||entry.type==='交付与验收';
     case '审批':return entry.type===scope;
     case '失败与重试':return entry.type===scope||entry.type==='工具调用'&&entry.title.endsWith(' · 失败');
     case '关键过程':
@@ -277,41 +302,102 @@ function inScope(entry:Entry,scope:Scope){
   }
 }
 
-function RecordTimeline({entries,rounds,loading,unavailable,onRefresh,onVersion}:{
+// Summarise retry notices only in the overview. Keep the original entries for
+// search and the problem log, including the individual error text and time.
+function keyEvents(entries:Entry[]){
+  const groups=new Map<number,Entry[]>();
+  const delivered=new Set(entries.filter(e=>e.delivered).map(e=>e.round));
+  for(const e of entries)if(e.round&&e.title==='工作端正在重试'){
+    const rows=groups.get(e.round)||[];
+    rows.push(e);
+    groups.set(e.round,rows);
+  }
+  return entries.flatMap(e=>{
+    if(e.round&&delivered.has(e.round)&&e.type==='工具调用'&&e.title.endsWith(' · 失败'))
+      return [{...e,title:eventTitle(e)+' · 后续已交付'}];
+    if(!e.round||e.title!=='工作端正在重试')return [e];
+    const rows=groups.get(e.round)!;
+    if(e!==rows[rows.length-1])return [];
+    return [{...e,id:e.id+'/group',title:`工作端重试 ${rows.length} 次`+(delivered.has(e.round)?' · 本轮已交付':''),
+      body:rows.map(row=>[row.at&&dateTime.format(row.at*1000),row.body].filter(Boolean).join(' · ')).join('\n')}];
+  });
+}
+
+function searchRank(entry:Entry){
+  return (entry.type==='交付与验收'||entry.type==='文件版本'&&entry.version)?0:
+    entry.title.endsWith('本轮回复')?1:entry.type==='工具调用'?3:2;
+}
+
+function eventTitle(entry:Entry){
+  if(entry.type==='工具调用')return entry.title.replace(/^commandExecution(?= · |$)/,'命令')
+    .replace(/^fileChange(?= · |$)/,'文件修改').replace(/^webSearch(?= · |$)/,'网页检索');
+  return entry.title;
+}
+
+function RecordTimeline({entries,rounds,focus,loading,unavailable,onRefresh,onVersion}:{
+  focus?:number;
   entries:Entry[];rounds:number;loading:boolean;unavailable:number;onRefresh:()=>void;
   onVersion?:(attempt:string,tab:VersionTab)=>void;
 }) {
   const [query,setQuery]=useState(''),[kind,setKind]=useState(''),[filterRound,setFilterRound]=useState(''),[filterActor,setFilterActor]=useState('');
   const [page,setPage]=useState(1);
+  const [showFilters,setShowFilters]=useState(false);
+  const [expanded,setExpanded]=useState(new Set<string>());
   const search=query.trim().toLocaleLowerCase();
   const [scope,setScope]=useState<Scope>('关键过程');
   const scopes:Scope[]=['关键过程','本轮回复','审批','失败与重试','文件与交付','全部记录'];
   const visible=search||kind?'全部记录':scope;
-  const result=entries.filter(entry=>inScope(entry,visible)&&(!kind||entry.type===kind)&&(!filterRound||String(entry.round)===filterRound)&&
-    (!filterActor||entry.actor===filterActor)&&(!search||[entry.title,entry.type,entry.actor,entry.body].join(' ').toLocaleLowerCase().includes(search)));
+  const filtered=useMemo(()=>entries.filter(entry=>(!filterRound||String(entry.round)===filterRound)&&
+    (!filterActor||entry.actor===filterActor)),[entries,filterRound,filterActor]);
+  const key=useMemo(()=>keyEvents(filtered.filter(e=>inScope(e,'关键过程'))),[filtered]);
+  const result=(visible==='关键过程'?key:filtered).filter(entry=>(visible==='关键过程'||inScope(entry,visible))&&(!kind||entry.type===kind)&&
+    (!search||[entry.title,eventTitle(entry),entry.type,entry.actor,entry.body].join(' ').toLocaleLowerCase().includes(search)));
+  // All rounds remain available. Start at the selected round, preserving the
+  // chronological order inside each one. Searches put actual results first.
+  result.sort((a,b)=>(search?searchRank(a)-searchRank(b):0)||
+    (focus?Number(b.round===focus)-Number(a.round===focus)||(b.round||0)-(a.round||0):0));
   const limit=12, pages=Math.max(1,Math.ceil(result.length/limit)), current=Math.min(page,pages);
   return <section className="detailbox wd-work-full-record" aria-label="完整记录">
-    <div className="row"><h4>完整记录</h4><Button type="button" size="xs" variant="outline" disabled={loading} onClick={onRefresh}>刷新记录</Button></div>
+    <div className="row"><h4>完整记录{focus&&rounds>1&&!filterRound?' · 第 '+focus+' 轮优先':''}</h4><Button type="button" size="xs" variant="outline" disabled={loading} onClick={onRefresh}>刷新记录</Button></div>
     <div className="row" role="group" aria-label="快速定位记录">
       {scopes.map(value=><Button key={value} type="button" size="xs" variant={visible===value?'default':'outline'}
         aria-pressed={visible===value} onClick={()=>{setScope(value);setQuery('');setKind('');setPage(1);}}>
-        {value} {entries.filter(entry=>inScope(entry,value)).length}
+        {value} {value==='关键过程'?key.length:filtered.filter(entry=>inScope(entry,value)).length}
       </Button>)}
     </div>
-    <div className="wd-full-record-filters">
-      <label>搜索正文或文件名<input type="search" placeholder="搜索全部记录，含工具和消息片段" value={query} onChange={e=>{setQuery(e.currentTarget.value);setPage(1);}}/></label>
-      <label>事件类型<select value={kind} onChange={e=>{setKind(e.currentTarget.value);setPage(1);}}><option value="">全部事件</option>{[...new Set(entries.map(e=>e.type))].map(value=><option key={value}>{value}</option>)}</select></label>
-      <label>参与者<select value={filterActor} onChange={e=>{setFilterActor(e.currentTarget.value);setPage(1);}}><option value="">全部参与者</option>{[...new Set(entries.map(e=>e.actor))].map(value=><option key={value}>{value}</option>)}</select></label>
-      <label>执行轮次<select value={filterRound} onChange={e=>{setFilterRound(e.currentTarget.value);setPage(1);}}><option value="">全部轮次</option>{Array.from({length:rounds},(_,i)=><option key={i} value={i+1}>第 {i+1} 轮</option>)}</select></label>
+    <div className="wd-record-search">
+      <input type="search" aria-label="搜索正文或文件名" placeholder="搜索正文或文件名" value={query} onChange={e=>{setQuery(e.currentTarget.value);setPage(1);}}/>
+      <Button type="button" size="xs" variant="outline" aria-expanded={showFilters} onClick={()=>setShowFilters(open=>!open)}>
+        {showFilters?'收起筛选':'筛选'}
+      </Button>
     </div>
+    {showFilters&&<div className="wd-full-record-filters">
+      <label>执行轮次<select value={filterRound} onChange={e=>{setFilterRound(e.currentTarget.value);setPage(1);}}><option value="">全部轮次{focus&&rounds>1?' · 第 '+focus+' 轮优先':''}</option>{Array.from({length:rounds},(_,i)=><option key={i} value={i+1}>第 {i+1} 轮</option>)}</select></label>
+      <label>参与者<select value={filterActor} onChange={e=>{setFilterActor(e.currentTarget.value);setPage(1);}}><option value="">全部参与者</option>{[...new Set(entries.map(e=>e.actor))].map(value=><option key={value}>{value}</option>)}</select></label>
+      <label>事件类型<select value={kind} onChange={e=>{setKind(e.currentTarget.value);setPage(1);}}><option value="">全部事件</option>{[...new Set(entries.map(e=>e.type))].map(value=><option key={value}>{value}</option>)}</select></label>
+    </div>}
+    {(filterRound||filterActor||kind)&&<button type="button" className="chip" onClick={()=>{setKind('');setFilterActor('');setFilterRound('');setPage(1);}}>
+      清除筛选 · {[filterRound&&'第 '+filterRound+' 轮',filterActor,kind].filter(Boolean).join(' · ')}
+    </button>}
     {loading&&<p role="status">正在读取执行记录…</p>}
     {unavailable>0&&<p role="alert">{unavailable} 个记录来源暂时无法读取。</p>}
     {!result.length&&!loading&&<p role="status">{entries.length?'未找到匹配记录。':'暂无工作记录。'}</p>}
-    <div className="wd-record-events">{result.slice((current-1)*limit,current*limit).map(entry=><details key={entry.id}>
+    <div className="wd-record-events">{result.slice((current-1)*limit,current*limit).map(entry=><details key={entry.id} onToggle={event=>{
+      if(!entry.legacy)return;
+      const open=event.currentTarget.open;
+      setExpanded(previous=>{
+        const next=new Set(previous);
+        if(open)next.add(entry.id);else next.delete(entry.id);
+        return next;
+      });
+    }}>
       <summary>
-        <span className="wd-record-event-title"><strong>{entry.title}</strong><small>{entry.type} · {entry.actor}{entry.round&&' · 第 '+entry.round+' 轮'}</small></span>
-        {entry.at!=null&&<time dateTime={new Date(entry.at*1000).toISOString()}>{dateTime.format(entry.at*1000)}</time>}
+        <span className="wd-record-event-title"><strong>{eventTitle(entry)}</strong>
+          <small>{entry.round&&'第 '+entry.round+' 轮 · '}{entry.actor}{entry.delivered&&' · 已交付'}
+            {entry.at!=null&&<time dateTime={new Date(entry.at*1000).toISOString()}> · {dateTime.format(entry.at*1000)}</time>}</small>
+        </span>
       </summary>
+      {entry.legacy&&expanded.has(entry.id)&&<ReplyAttachments {...entry.legacy}/>}
       {entry.body&&<pre>{entry.body}</pre>}
       {(entry.links||entry.version)&&<div className="tabline">
         {entry.links?.map((link,i)=><a className="chip" key={link.href+i} href={link.href}>{link.label}</a>)}

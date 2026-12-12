@@ -23,6 +23,15 @@ def _matches(db, projects, chats, pattern):
                 else:
                     kind = 'answer' if kind == 'assistant' else 'instruction'
             start, end = match.span()
+            # A linked filename in an older reply is a locator, not a saved version.
+            if kind == 'answer' and '/activity/' in href:
+                link = next((m for m in re.finditer(r'\[([^\]\n]{1,240}\.[^\]\n]{1,12})\]\(', text)
+                             if pattern.search(m[1])), None)
+                if link:
+                    kind = 'attachment'
+                    text = link[1]
+                    match = pattern.search(text)
+                    start, end = match.span()
             yield {'href':href, 'kind':kind, 'chat_id':place['chat_id'], 'channel':place['channel'],
                    'side':place.get('side','chat'), 'at':record['at'],
                    'author':(record.get('member') or {}).get('provider'), 'version':record.get('version'),
@@ -45,5 +54,5 @@ def search(service, query):
             key = hit['href']
             if key not in latest or hit['at'] > latest[key]['at']:
                 latest[key] = hit
-        rows = nlargest(40,latest.values(),key=lambda hit:(hit['at'],hit['href']))
+        rows = nlargest(40,latest.values(),key=lambda hit:(hit['kind']=='file',hit['kind']=='attachment',hit['at'],hit['href']))
     return {'hits':rows, 'more':len(latest)>40, 'no_dispatch':True}

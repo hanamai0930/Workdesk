@@ -1777,4 +1777,22 @@
   .workspace-frame .wd-prior-files label span { min-width:0; overflow-wrap:anywhere; }
   .workspace-frame .wd-prior-files small { display:block; color:var(--muted); white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .workspace-frame .wd-prior-files input[type="search"] { width:min(100%,25rem); border:1px solid var(--line); border-radius:6px; padding:.35rem .5rem; color:inherit; background:transparent; }
+  .workspace-frame .wd-task-options[data-browsing=true] > fieldset > :not(.wd-chat-target) { display:none; }
+.workspace-frame .wd-task-options[data-browsing=true] .wd-chat-file-picker { max-height: min(24vh,180px); overflow:auto; }
+.workspace-frame .wd-task-options[data-browsing=true] .chip { max-width:100%;height:auto;white-space:normal;overflow-wrap:anywhere; }
+.workspace-frame .wd-chat-row .chatrow.active .cut { white-space:normal;overflow-wrap:anywhere;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical; }
+.workspace-frame .wd-chat-row .chatrow.active { height:auto;min-height:31px; }
+
+  .workspace-frame .wd-task-options:not([data-browsing=true]) > fieldset:has(.wd-task-settings[open]) > :not(.wd-task-settings) { display:none; }
+  .workspace-frame .wd-task-options[open] > fieldset:has(.wd-task-settings[open]) { max-block-size:min(30dvh,225px); }
+  .workspace-frame .wd-task-options[open] .wd-task-settings summary { color:var(--accent); }
+  .workspace-frame .wd-task-options:not([open]) .wd-options-caption { min-width:0; }
+  .workspace-frame .wd-task-options .wd-chat-target > button { max-width:100%;white-space:normal; }
+  .workspace-frame .composer [aria-label="选择要继续的任务"] {max-height:25vh;overflow:auto;}
+  .workspace-frame .composer [aria-label="选择要继续的任务"] .chip {max-width:100%;overflow-wrap:anywhere;white-space:normal;height:auto;}
+
+  .workspace-frame .wd-chat-handoff .wd-task-picker { grid-template-columns:auto minmax(0,1fr);align-items:center;gap:7px; }
+  .workspace-frame .wd-chat-handoff .wd-task-candidates { grid-column:1/-1; }
+  .workspace-frame .wd-chat-handoff .wd-chat-target:empty { display:none; }
+  .workspace-frame .wd-chat-handoff:has(.wd-task-candidates) > :not(.wd-task-picker) { display:none; }
 }

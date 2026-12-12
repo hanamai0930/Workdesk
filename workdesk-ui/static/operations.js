@@ -47,7 +47,7 @@
     const backups=v.persistence.backups.map(b=>detail('阶段快照'+(stamp(b.created)?' · '+stamp(b.created):''),`<p>${h(b.root)}</p>${button('核对并暂存恢复','restore',b.id)}${raw(b)}`,'backup-'+b.id)).join('');
     const restores=v.persistence.restores.map(r=>detail((r.state==='STAGED'?'待切换的恢复':'恢复记录')+(stamp(r.created)?' · '+stamp(r.created):''),`<p>${h(r.target)}</p>${r.state==='STAGED'?button('确认切换资料库','activate',r.id):''}${raw(r)}`,'restore-'+r.id)).join('');
     const relocations=v.persistence.relocations.filter(r=>r.state==='PREPARED').map(r=>`<form id="op-relocate-commit-${h(r.id)}" data-relocation="${h(r.id)}" class="op-form"><h3>更新已核对项目的位置</h3>${field('新项目目录','new_root')}<button class="button secondary" type="submit">核对并更新项目路径</button>${raw(r)}</form>`).join('');
-    return detail('阶段快照与项目位置',`${button('创建阶段快照','backup')}${backups}${restores}<form id="op-import" class="op-form"><h3>导入同一台账的备份副本</h3>${field('备份目录','source')}${field('备份清单校验值','manifest_hash')}<button class="button secondary" type="submit">验证并暂存</button></form><form id="op-relocation" class="op-form"><h3>同一台电脑上的项目重新定位</h3><label class="ctl-field"><span>项目</span><select name="project" required><option value="">选择项目</option>${v.workspace.projects.map(p=>`<option value="${h(p.id)}">${h(p.name)}</option>`).join('')}</select></label><button class="button secondary" type="submit">保存移动前核对点</button></form>${relocations}`,'recovery-tools');
+    return detail('阶段快照与项目位置',`${button('创建阶段快照','backup')}${backups}${restores}<form id="op-import" class="op-form"><h3>导入同一台账的备份副本</h3>${button('选择备份目录','pick-backup')}<p role="status">读取清单并与本机登记核对。暂存后需另行切换。</p><button class="button secondary" type="submit" disabled>验证文件并暂存</button></form><form id="op-relocation" class="op-form"><h3>同一台电脑上的项目重新定位</h3><label class="ctl-field"><span>项目</span><select name="project" required><option value="">选择项目</option>${v.workspace.projects.map(p=>`<option value="${h(p.id)}">${h(p.name)}</option>`).join('')}</select></label><button class="button secondary" type="submit">保存移动前核对点</button></form>${relocations}`,'recovery-tools');
   }
   function diagnosticTools(){
     const audits=(v.verification?.audits||[]).map(a=>detail('独立审查 · '+a.verdict,`${raw(a)}${button('核对并封闭本轮实施验证','seal',a.id)}`,'audit-'+a.id)).join('');
@@ -92,6 +92,19 @@
       if(!await confirm('按完整预览转移归属；仅原批准路线，沿用剩余预算；旧任务成为历史。此动作不发模型消息。'))return;
       const r=await cmd('task.handoff',{task_id:v.handoff.task_id,preview_hash:v.handoff.preview_hash,alternative:choice,unresolved:note});location.hash='#control/task/'+r.task_id;return;}
     if(a==='parallel-start'||a==='parallel-pause'){const g=v.operations.parallel_groups.find(g=>g.id===e.dataset.id);if(a==='parallel-start'&&!await confirm('开始以下已保存名额的有限回合：\n'+JSON.stringify(g.scope,null,2)))return;await cmd(a==='parallel-start'?'parallel.start':'parallel.pause',{group_id:g.id,version:g.version});return render();}
+    if(a==='pick-backup'){
+      const form=e.closest('form'),status=form.querySelector('[role=status]'),save=form.querySelector('[type=submit]');
+      delete form.dataset.source;delete form.dataset.backup;save.disabled=true;status.textContent='请选择含 manifest.json 的备份目录。';
+      try{
+        const chosen=await api('pick-backup',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+        if(!form.isConnected||!chosen.path)return;
+        const backup=v.persistence.backups.find(b=>b.id===chosen.backup_id&&b.manifest_hash===chosen.manifest_hash);
+        if(!backup)throw Error('本机台账没有匹配的快照，请选择已登记的备份副本。');
+        form.dataset.source=chosen.path;form.dataset.backup=backup.id;save.disabled=false;
+        status.textContent='清单已匹配 · '+stamp(backup.created)+' · '+chosen.path;
+      }catch(error){status.textContent='无法匹配清单。'+error.message;}
+      return;
+    }
     if(a==='backup'){await cmd('backup.create',{});return render();}
     if(a==='restore'){if(!await confirm('验证此快照并在新目录暂存；不切换当前状态，不派发任务。'))return;await cmd('backup.restore',{backup_id:e.dataset.id});return render();}
     if(a==='activate'){const r=v.persistence.restores.find(r=>r.id===e.dataset.id);if(!await confirm('将数据切换到 '+r.target+'。原数据保留；授权撤销、队列暂停、累计预算保留。控制器在回复后空闲退出，下一次读取连接新实例。'))return;await cmd('backup.activate',{restore_id:r.id});toast('恢复切换已登记；刷新核对新实例，不重发旧动作。');return render();}
@@ -103,7 +116,15 @@
     else if(f.id==='op-audit'){await cmd('audit.record',{task_id:d.get('task_id'),review_kind:d.get('review_kind')||'full',...(d.get('scope_files')?{scope_files:JSON.parse(d.get('scope_files'))}:{})});v.verification=null;await render();}
     else if(f.id==='op-audit-seal'){if(!await confirm('核对整组审查、完整代码覆盖、跨模块审查及检查版本，满足后封闭本轮。'))return;await cmd('rollout.close',{audit_ids:JSON.parse(d.get('audit_ids'))});v.verification=null;await render();}
     else if(f.id==='op-parallel'){await cmd('parallel.create',{tasks:[d.get('a'),d.get('b'),...(d.get('c')?[d.get('c')]:[])]});await render();}
-    else if(f.id==='op-import'){await cmd('backup.restore',{source:d.get('source'),manifest_hash:d.get('manifest_hash')});await render();}
+    else if(f.id==='op-import'){
+      const backup=v.persistence.backups.find(row=>row.id===f.dataset.backup);
+      if(!backup||!f.dataset.source)throw Error('请先选择匹配的备份目录。');
+      f.querySelector('[data-op=pick-backup]').disabled=true;
+      try{
+        await cmd('backup.restore',{source:f.dataset.source,manifest_hash:backup.manifest_hash});
+        await render();toast('备份已验证并暂存，当前资料库未切换。');
+      }finally{if(f.isConnected)f.querySelector('[data-op=pick-backup]').disabled=false;}
+    }
     else if(f.id==='op-relocation'){await cmd('project.relocate.prepare',{project_id:d.get('project')});await render();}
     else if(f.dataset.relocation){const r=v.persistence.relocations.find(r=>r.id===f.dataset.relocation);if(!await confirm('只更新同一项目的当前操作路径，核对准确文件及缺失状态，历史不改写；旧授权撤销。'))return;await cmd('project.relocate.commit',{relocation_id:r.id,preview_hash:r.preview_hash,new_root:d.get('new_root')});await render();}
   }catch(error){toast(error.message);}finally{if(b.isConnected)b.disabled=false;}});

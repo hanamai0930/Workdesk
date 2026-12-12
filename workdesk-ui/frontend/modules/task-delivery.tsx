@@ -16,7 +16,7 @@ export type Delivery={state:string;completion?:{criteria:string;command_id:strin
 type Task={id:string;state?:string;project_id:string;spec_hash:string;title:string;spec:{goal:string;model?:string;effort?:string;partner_connection?:{id?:string;provider?:string;revision?:string|number;permission_modes?:{id:string;name:string;description:string;supported?:boolean}[]};materials?:Record<string,unknown>;acceptance?:string;access?:string;runtime_mode?:string;plan_only?:boolean;work_mode?:string;work_scene?:string;computer_window?:ComputerWindow;scene_snapshot?:{name?:string}}};
 export type Attempt={id:string;state:string;maintenance_request_id?:string;model_recovery?:boolean;stop_requested?:boolean;owner:string;session_id?:string;baseline?:{computer_window?:ComputerWindow|null};model_configuration?:{provider?:string;model?:string;effort?:string};result?:{partner_run_id?:string;partner_id?:string;answer?:string;native_result?:{text?:string}}};
 type TaskEvent={kind:string;attempt_id:string;payload:{sources?:Source[];turn_files?:{file:string;sha256:string}[];user_message?:string;feedback_command_id?:string;human_note?:string;reason?:string;result_id?:string;chat_source?:{chat_id:string;command_id:string}}};
-export type TaskDetail={task:Task;attempts:Attempt[];events?:TaskEvent[]};
+export type TaskDetail={task:Task;work_items?:{id:string;title:string}[];attempts:Attempt[];events?:TaskEvent[]};
 const enc=encodeURIComponent;
 const basename=(name:string)=>name.split(/[\\/]/).pop();
 const versionRef=(job:Job,f:Version,index:number)=>({kind:'job',source:job.id,entry:String(index),sha256:f.sha256});
@@ -79,9 +79,13 @@ export function TaskDelivery({detail,run,speaker,projectName,onRunChange}:{detai
      refreshKey={refresh} error={error||loadError} onRunChange={onRunChange} onRefresh={()=>setRefresh(x=>x+1)} onDetails={()=>setShowDetails(true)}/>
     {showDetails&&<dialog ref={dialog} className="wd-task-dialog" aria-label="任务详情" onClose={()=>setShowDetails(false)}>
     <button className="wd-close-detail" onClick={()=>dialog.current?.close()}>返回对话</button>
+    {detail.work_items?.map(item=><a key={item.id} href={'#work-items/item/'+enc(item.id)+'/from-work/'+enc(task.id)}>
+      返回任务 · {item.title}
+    </a>)}
     <PartnerRunList runs={[run]} busy={busy} blocked={blocked} perform={controls}/>
     <section className="wd-partner-work-history wd-task-delivery" aria-label="单任务交付">
-    <h2>任务交付</h2><p>{task.spec.goal}</p>
+    <h2>任务交付</h2>
+    {detail.work_items?.length?<details><summary>查看原委托</summary><p style={{whiteSpace:'pre-wrap'}}>{task.spec.goal}</p></details>:<p>{task.spec.goal}</p>}
     <p>本回合 · {turnEnded?'回合已结束':partnerStateLabel(attempt?.state||run.state)}　任务 · {stateName}</p>
     {info?.completion&&<p>完成依据 · {info.completion.criteria}</p>}
     {info?.completion?.files&&<ul>{info.completion.files.map(f=><li key={f.path}>{basename(f.path)} · {f.sha256.slice(0,12)}</li>)}</ul>}
@@ -102,7 +106,7 @@ export function TaskDelivery({detail,run,speaker,projectName,onRunChange}:{detai
       <p>原运行 {r.run_id} · 尝试 {r.attempt_id}</p><pre>{JSON.stringify({输入:r.input_files,操作:r.parameters},null,2)}</pre><p>请求 {r.id} · 授权 {r.authorization_id} · 执行命令 {r.command_id} · 作业 {r.invocation_id||'尚未派发'}</p>{r.error&&<p>{r.error}</p>}
       {r.attempt_id===attempt?.id&&r.run_id===run.id&&['PENDING','AUTHORIZED'].includes(r.state)&&<><button disabled={blocked} onClick={()=>void act(()=>approve(r))}>{r.state==='PENDING'?'确认本次参数并执行':'执行已授权请求'}</button>
       {r.state==='PENDING'&&<button disabled={blocked} onClick={()=>void act(async()=>{await command('document.reject',{request_id:r.id});})}>拒绝本次请求</button>}</>}</details>)}
-    <h3>成果版本</h3>{detail.events?.filter(e=>e.kind==='work_result_captured'||e.kind==='work_result_capture_pending').map((e,i)=><p key={i}>{e.kind==='work_result_captured'?'已保存原生回复／文件快照':'原生交付物待补取'} · {e.payload.result_id||e.payload.reason} <a href={'#results/'+enc(task.id)}>查看成果与验收</a></p>)}{!jobs.length&&<p>尚无文档作业成果。</p>}
+    <h3>成果版本</h3>{detail.events?.filter(e=>e.kind==='work_result_captured'||e.kind==='work_result_capture_pending').map((e,i)=><p key={i}>{e.kind==='work_result_captured'?<span title={e.payload.result_id}>已保存回复记录</span>:'原生交付物待补取 · '+(e.payload.reason||'等待工作端返回')} <a href={'#results/'+enc(task.id)}>查看成果与验收</a></p>)}{!jobs.length&&<p>尚无文档作业成果。</p>}
     {jobs.map(j=><article key={j.id}><details><summary>作业 {j.id} · {partnerStateLabel(j.state)}</summary><p>尝试 {j.attempt_id} · 授权 {j.authorization_id} · 执行命令 {j.command_id}</p>
       <a target="_blank" rel="noreferrer" href={'api/v2/jobs/'+enc(j.id)+'/log'}>查看作业日志</a>{j.error&&<p>{j.error}</p>}{j.checks?.map((c,i)=><p key={i}>{c.kind} · {c.state} · {c.detail}</p>)}</details>
       {['RUNNING','QUEUED'].includes(j.state)&&<button disabled={blocked} onClick={()=>void act(async()=>{await command('tool.cancel',{invocation_id:j.id});})}>停止此作业</button>}
@@ -129,9 +133,9 @@ export function TaskDelivery({detail,run,speaker,projectName,onRunChange}:{detai
       return <label key={j.id+'/'+f.path}><input type="checkbox" checked={checked} disabled={!checked&&additional.length>=31} onChange={()=>setAdditional(prev=>checked?prev.filter(x=>x.path!==f.path||x.invocation_id!==j.id):[...prev,ref])}/>{basename(f.path)} · {f.sha256.slice(0,12)}</label>;
     }))}</fieldset>}{decision.kind==='complete'?<label>完成依据<input required value={criteria} onChange={e=>setCriteria(e.target.value)}/></label>:<label>版本意见<input required={decision.kind==='revise'} value={opinion} onChange={e=>setOpinion(e.target.value)}/></label>}
     <button disabled={blocked}>{{complete:'确认任务已完成',accept:'确认验收此版本',revise:'确认退回此版本'}[decision.kind]}</button><button type="button" onClick={()=>setDecision(null)}>取消</button></form>}
-    <h3>补充要求</h3>{guidance?.note&&<p>已排队，待下一回合发送 · {guidance.note} <button disabled={blocked} onClick={()=>void act(async()=>{await command('work.guidance',{...scope,previous:guidance.command_id,note:''});})}>撤回</button></p>}
+    <details open={Boolean(guidance?.note||note)}><summary>补充要求</summary>{guidance?.note&&<p>已排队，待下一回合发送 · {guidance.note} <button disabled={blocked} onClick={()=>void act(async()=>{await command('work.guidance',{...scope,previous:guidance.command_id,note:''});})}>撤回</button></p>}
     <textarea aria-label="下一回合补充要求" value={note} onChange={e=>setNote(e.target.value)}/>
     {turnEnded&&<button disabled={blocked||!(note.trim()||guidance?.note)} onClick={()=>continueTurn(note.trim()||'请继续处理补充要求。',guidance?.note?{guidance_command_id:guidance.command_id}:{})}>在原会话发送</button>}
-    <button disabled={blocked||!note.trim()} onClick={()=>void act(async()=>{await command('work.guidance',{...scope,previous:guidance?.command_id||'',note});if(alive.current)setNote('');})}>保存为下一回合要求</button>
+    <button disabled={blocked||!note.trim()} onClick={()=>void act(async()=>{await command('work.guidance',{...scope,previous:guidance?.command_id||'',note});if(alive.current)setNote('');})}>保存为下一回合要求</button></details>
   </section></dialog>}</>;
 }

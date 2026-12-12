@@ -9,6 +9,13 @@ export function partnerName(provider: string) {
   return names[provider.toLowerCase()] || provider;
 }
 
+export function connectionName(c:{source_label?:string;route?:string;account_label?:string;name?:string}) {
+  const source=c.source_label||(c.route==='account'?'官方账号':c.route==='api'?'API':c.name||'');
+  const pieces=[source,...(c.account_label||'').split(' · ').map(s=>s.trim()).filter(part=>part&&!source.includes(part))];
+  const label=[...new Set(pieces)].join(' · ');
+  return label.length>38?label.slice(0,19)+'…'+label.slice(-15):label;
+}
+
 export function modelName(model: string, officialName?: string) {
   const value = officialName || model;
   const displayNames: Record<string, string> = {

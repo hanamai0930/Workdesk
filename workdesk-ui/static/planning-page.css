@@ -65,6 +65,19 @@
 .wd-plan-section.wd-plan-idle .wd-plan-action:not(:has(details[open])){grid-column:2;grid-row:1}
 .wd-plan-idle .wd-plan-create{margin:0}
 .wd-plan-options{padding:6px 0}
+.wd-plan-create .sp-field[hidden]{display:none}
+.wd-plan-create summary,.wd-plan-create [data-plan-linked],.wd-plan-create [data-plan-check],.wd-plan-create [data-plan-picker]{overflow-wrap:anywhere}
+.wd-plan-create :is(.wd-plan-pair,.wd-plan-when){display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,235px),1fr));gap:0 12px}
+.wd-plan-create :is(.wd-plan-pair,.wd-plan-when) .sp-field{margin:6px 0}
+.wd-plan-create .wd-plan-options{padding:0;margin:6px 0}
+.wd-plan-create .wd-plan-options .sp-field{margin:5px 0;gap:4px}
+.wd-plan-create .wd-plan-options textarea{min-height:54px;height:58px}
+.wd-plan-create .wd-plan-options summary{padding:5px 0;line-height:1.6;color:var(--text)}
+.wd-plan-create details[data-part]{border-top:1px solid var(--line);margin:4px 0;padding:4px 0}
+.wd-plan-create [data-plan-picker]:not(:empty){max-height:180px;overflow:auto;margin-top:8px;padding:6px 10px;border:1px solid var(--line);border-radius:9px}
+.wd-plan-create :is([data-plan-picker],[data-plan-suggestions]) button{width:auto;max-width:100%;min-height:30px;height:auto;white-space:normal;overflow-wrap:anywhere;text-align:start;line-height:1.55}
+.wd-plan-create [data-plan-picker] button{display:block;border:none;padding:3px 6px}
+.wd-plan-create [data-plan-picker] button:hover{background:var(--soft)}
 @media(max-width:650px){.wd-plan-section.wd-plan-idle .wd-plan-action:not(:has(details[open])){grid-column:1/-1;grid-row:auto}}
 @media(max-width:500px){
   .wd-plan-section{padding:13px}

@@ -108,7 +108,7 @@ const searchable = [
   { name: '用户昵称', href: '#settings/general/user-nickname', Icon: MessageSquare, group: '常规', aliases: '对话称呼 User 显示名称' },
   { name: 'AI 称呼', href: '#settings/general/assistant-nickname', Icon: MessageSquare, group: '常规', aliases: '助手昵称 模型称呼 显示名称 AI昵称' },
   { name: 'Chat 接入', href: '#settings/chat', Icon: MessageSquare, group: '伙伴连接', aliases: '渠道 DeepSeek API 官网 聊天 历史' },
-  { name: '新工作默认模型', href: '#settings/models', Icon: Users, group: '伙伴连接', aliases: '思考强度 推理 官方工作端 默认型号' },
+  { name: '伙伴默认模型', href: '#settings/models', Icon: Users, group: '伙伴连接', aliases: '思考强度 推理 官方工作端 默认型号' },
   { name: '默认审批方式', href: '#settings/access/default', Icon: ShieldCheck, group: 'Work 权限', aliases: '默认权限 自动审核 请求批准' },
   { name: '查看与恢复归档', href: '#settings/records/archives', Icon: Archive, group: '数据与记录', aliases: '历史 归档 恢复' },
   { name: '查看与导出记录', href: '#settings/records/export', Icon: Archive, group: '数据与记录', aliases: '导出 Markdown JSON 下载' },
@@ -452,7 +452,7 @@ export function SettingsPage(props: SettingsProps) {
   const { page = '', theme, appearance, focus } = props;
   const navPage = ['accounts','models','chat'].includes(page) ? 'partners' : page;
   const active = destinations.find(item => item.href === '#settings/' + navPage);
-  const title = page === 'models' ? '新工作默认模型' : page === 'chat' ? 'Chat 接入' : active?.name;
+  const title = page === 'models' ? '伙伴默认模型' : page === 'chat' ? 'Chat 接入' : active?.name;
   const standalonePartner = page === 'partners' || (page === 'accounts' && focus !== 'legacy');
   const partnerMethod = props.detail === 'api' || props.detail === 'account' ? props.detail : undefined;
   const [search, setSearch] = useState('');
@@ -700,7 +700,7 @@ export function SettingsPage(props: SettingsProps) {
       </>;
       break;
     case 'accounts': content = focus === 'legacy' ? <SettingsAccounts key={'legacy'+(preferences?.recovery?.revision||'ready')} preferenceBlocked={blocked}/> : <SettingsPartners key={focus || 'partners'} initialPartner={focus} initialMethod={partnerMethod}/>; break;
-    case 'models': content = <SettingsPartners key={'models-'+(focus||'')} initialPartner={focus} mode="defaults"/>; break;
+    case 'models': content = <SettingsPartners key={'models-'+(focus||'')+'-'+props.detail} initialPartner={focus} initialDefaults={props.detail} mode="defaults"/>; break;
     case 'partners': content = <SettingsPartners key={focus || 'partners'} initialPartner={focus} initialMethod={partnerMethod}/>; break;
     case 'usage': content = <><UsageNavigation focus={focus}/>
       {focus === 'activity' || focus === 'calls' || focus === 'models'

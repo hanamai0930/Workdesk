@@ -10,7 +10,7 @@ import {TurnActivity} from './turn-activity';
 import {WorkspaceRunSupplement,SupplementQueue} from './workspace-run-supplement';
 import {WorkspaceApprovals} from './workspace-collaboration';
 import {WorkspaceAvatar} from './workspace-avatar';
-import {WorkspaceFullRecord} from './workspace-full-record';
+import {ReplyAttachments,WorkspaceFullRecord} from './workspace-full-record';
 import {WorkGoalButton} from './work-goal';
 import {DeliveryFiles,UnarchivedFiles} from './workspace-delivery-preview';
 import {downloadWorkspaceFile,FileObjectContents,WorkspaceObjectSource,type WorkspaceFilePreview,type WorkspaceObjectReference} from './workspace-file-sidebar';
@@ -24,8 +24,8 @@ const permissionSummary:Record<string,string>={workspace:'请求批准',auto:'�
 export type FileTarget = {file:string;sha256:string};
 type TargetVersion = FileTarget & {bytes:number};
 
-export function WorkspaceWorkTargets({projectId,targets,fixed,quiet,onTargets,onVersions}:{
-  projectId:string;targets:string[];fixed:boolean;quiet?:boolean;onTargets:(files:string[])=>void;onVersions:(versions:FileTarget[])=>void;
+export function WorkspaceWorkTargets({projectId,targets,fixed,quiet,picking,onPicked,onTargets,onVersions}:{
+  projectId:string;targets:string[];fixed:boolean;quiet?:boolean;picking?:boolean;onPicked?:()=>void;onTargets:(files:string[])=>void;onVersions:(versions:FileTarget[])=>void;
 }) {
   const [folder,setFolder]=useState('');
   const [entries,setEntries]=useState<FileEntry[]>([]);
@@ -33,23 +33,24 @@ export function WorkspaceWorkTargets({projectId,targets,fixed,quiet,onTargets,on
   const [versions,setVersions]=useState<TargetVersion[]>([]);
   const [versionError,setVersionError]=useState('');
   const [retry,setRetry]=useState(0);
+  const [reading,setReading]=useState(false);
   const [browse,setBrowse]=useState(false);
   const [slot,setSlot]=useState(0);
-  const [manualPath,setManualPath]=useState(false);
   const picker=useRef<HTMLDetailsElement>(null);
   const versionCallback=useRef(onVersions);
   versionCallback.current=onVersions;
   const files=targets.length||fixed?targets:[''];
   const signature=JSON.stringify(targets);
   useEffect(()=>{
-    if(!browse)return;
+    if(!browse&&!picking)return;
+    setReading(true);
     const ctl=new AbortController();
     setEntries([]);setFileError('');
     coreClient.request<{files:FileEntry[]}>('v1/work-files?'+new URLSearchParams({project:projectId,folder}),{signal:ctl.signal})
       .then(result=>{if(!ctl.signal.aborted)setEntries(result.files);})
-      .catch(error=>{if(!ctl.signal.aborted)setFileError(error.message);});
+      .catch(error=>{if(!ctl.signal.aborted)setFileError(error.message);}).finally(()=>{if(!ctl.signal.aborted)setReading(false);});
     return ()=>ctl.abort();
-  },[projectId,folder,browse]);
+  },[projectId,folder,browse,picking]);
   useEffect(()=>{
     const names=JSON.parse(signature) as string[];
     setVersions([]);setVersionError('');versionCallback.current([]);
@@ -72,21 +73,34 @@ export function WorkspaceWorkTargets({projectId,targets,fixed,quiet,onTargets,on
   function change(next:string[]) {
     setVersions([]);versionCallback.current([]);onTargets(next);
   }
+  if(picking)return <div className="wd-chat-target">
+    <strong>选择要修改的文件</strong>
+    {folder&&<button type="button" className="chip" onClick={()=>setFolder(folder.split('/').slice(0,-1).join('/'))}>上一级 · {folder}</button>}
+    <div className="wd-chat-file-picker" aria-label="工作区文件">
+      {reading?'正在读取…':fileError?<p role="alert">{fileError}</p>:!entries.length?'此目录没有文件':entries.map(entry=>
+        <button type="button" className="chip" key={entry.file} disabled={!entry.directory&&!files.includes(entry.file)&&files.length>=8&&files.every(Boolean)}
+          onClick={()=>{
+            if(entry.directory){setFolder(entry.file);return;}
+            const selected=files.filter(Boolean);
+            if(!selected.includes(entry.file))change([...selected,entry.file]);
+            onPicked?.();
+          }}>{entry.name}{entry.directory?' /':''}</button>)}
+    </div>
+  </div>;
   if(fixed&&quiet)return versionError?<p role="alert">{versionError} <button type="button" className="chip" onClick={()=>setRetry(value=>value+1)}>重新核对目标版本</button></p>:null;
   return <div className="wd-chat-target">
-    {(manualPath||targets.length>0)&&files.map((file,index)=><div className="tabline" key={index}>
+    {targets.length>0&&files.map((file,index)=><div className="tabline" key={index}>
       <label>{files.length===1?'交付文件路径':`交付文件 ${index+1}`}
         <input value={file} readOnly={fixed} onFocus={()=>setSlot(index)}
           onChange={event=>change(files.map((value,i)=>i===index?event.target.value:value))}
            placeholder={files.length===1?'可留空。文件使用工作区相对路径':'工作区内的相对路径'}/>
       </label>
-      {!fixed&&files.length>1&&<button type="button" className="chip" aria-label={`移除交付文件 ${index+1}`}
+      {!fixed&&targets.length>0&&<button type="button" className="chip" aria-label={`移除交付文件 ${index+1}`}
         onClick={()=>{change(files.filter((_,i)=>i!==index));setSlot(0);}}>移除</button>}
     </div>)}
-    {fixed&&!files.length&&<p className="trace">沿用无指定文件的委托</p>}
-    {!fixed&&!manualPath&&!targets.length&&<button type="button" className="chip" onClick={()=>setManualPath(true)}>手动输入交付路径</button>}
+
     {!fixed&&targets.some(Boolean)&&files.length<8&&<button type="button" className="chip" onClick={()=>{change([...files,'']);setSlot(files.length);}}>添加交付文件</button>}
-    {!fixed&&<details ref={picker} onToggle={event=>setBrowse(event.currentTarget.open)}>
+    {!fixed&&targets.length>0&&<details ref={picker} onToggle={event=>setBrowse(event.currentTarget.open)}>
       <summary>浏览工作区文件</summary>
       {folder&&<Button type="button" size="xs" variant="outline" onClick={()=>setFolder(folder.split('/').slice(0,-1).join('/'))}><ArrowLeft size={14}/>上一级</Button>}
       <div className="wd-chat-file-picker" aria-label="工作区文件">
@@ -253,6 +267,17 @@ export function QuoteList({quotes,view,onRemove}:{quotes:CapturedQuote[];view:Vi
   </div>;
 }
 
+export function workSubject(work:Work){
+  const text=work.requirement?.trim();
+  if(!text||text===work.title||!text.startsWith(work.title))return work.title;
+  const sentences=text.split(/(?<=[。！？])|\n/).map(line=>line.trim()).filter(Boolean);
+  const first=sentences[0];
+  const subject=sentences.length>1&&first.length<40&&/^(接续上轮|接着上次|基于上轮)/.test(first)?sentences[1]:first;
+  if(subject.length<=110)return subject;
+  const excerpt=subject.slice(0,96);
+  return (excerpt.replace(/[a-zA-Z0-9_-]+$/,'').trimEnd()||excerpt)+'…';
+}
+
 export function WorkCard({work,chatId,disabled,onRefresh}: {work:Work;chatId:string;disabled?:boolean;onRefresh?:()=>void}) {
   const files=workFiles(work);
   const delivery=work.delivery;
@@ -263,7 +288,7 @@ export function WorkCard({work,chatId,disabled,onRefresh}: {work:Work;chatId:str
       <div className="meta"><b>{partnerName(work.partner_id)}</b><time>{clock.format((work.answered_at||work.created)*1000)}</time>
         <span className="sub" role="status">{workState(work.state)}</span></div>
       <div>
-        <p className={work.answer?'wd-work-subject':''}>{work.title}</p>
+        <p className={work.answer?'wd-work-subject':''} title={work.requirement}>{workSubject(work)}</p>
         {work.progress&&<ProgressLine progress={work.progress} recordHref={workspaceHref(work.origin.chat_id,work.origin.channel,'work',{kind:'task',id:work.id})+'/activity/'+encodeURIComponent(work.progress.attempt_id||'')}/>}
         {work.outcome?work.outcome.map((line,i)=><p key={i}>{line}</p>):work.answer&&<SafeMarkdown text={work.answer}/>}
         <div className="row">
@@ -363,7 +388,8 @@ function taskFileVersion(work:WorkDetail):VersionSelection {
     {attempt:work.instructions.at(-1)!.attempt_id,tab:'before'};
 }
 
-export function WorkInspector({id,view,onClose,onFollowup,onRefresh,refreshKey,onReference,onTool,onDecisionSource}:{
+export function WorkInspector({id,view,onDelivered,onClose,onFollowup,onRefresh,refreshKey,onReference,onTool,onDecisionSource}:{
+  onDelivered?:(work:WorkDetail)=>void;
   id:string;view:View;onClose:()=>void;onFollowup:(work:Work,basedOn?:string,currentBase?:FileTarget)=>void;onRefresh:()=>void;refreshKey:string;
   onReference?:(reference:WorkspaceObjectReference)=>void;
   onTool?:(kind:'document'|'computer',taskId:string)=>void;
@@ -384,7 +410,8 @@ export function WorkInspector({id,view,onClose,onFollowup,onRefresh,refreshKey,o
   useEffect(()=>{
     const ctl=new AbortController();
     coreClient.request<{work:WorkDetail}>('v1/workspace-work?'+new URLSearchParams({id}),{signal:ctl.signal})
-      .then(value=>{if(!ctl.signal.aborted){if(value.work.origin.chat_id!==view.chatId)throw Error('此任务归属另一条聊天。');setWork(value.work);setError('');}})
+      .then(value=>{if(!ctl.signal.aborted){if(value.work.origin.chat_id!==view.chatId)throw Error('此任务归属另一条聊天。');setWork(value.work);setError('');
+        if(value.work.state==='DELIVERED'&&value.work.delivery)onDelivered?.(value.work);}})
       .catch(error=>{if(!ctl.signal.aborted)setError(error.message);});
     return ()=>ctl.abort();
   },[id,view.chatId,refreshKey]);
@@ -420,7 +447,7 @@ export function WorkInspector({id,view,onClose,onFollowup,onRefresh,refreshKey,o
         {tab==='record'&&<WorkspaceFullRecord key={id} work={work} view={view} onVersion={(attempt,tab)=>setVersion({attempt,tab})}/>}
         {tab==='overview'&&<><section className="detailbox">
           <h4>任务要求</h4>
-          <p><strong>{work.title}</strong></p>
+          <p><strong>{workSubject({...work,requirement:work.instructions[0]?.text})}</strong></p>
            <div className="tabline">{files.map(file=><button key={file} type="button" className="chip filechip" onClick={()=>setVersion({...taskFileVersion(work),file})}>
             <FileText aria-hidden="true"/>{file}</button>)}</div>
         </section>
@@ -486,7 +513,9 @@ export function WorkInspector({id,view,onClose,onFollowup,onRefresh,refreshKey,o
         {(tab==='activity'||tab==='versions')&&work.rounds.map((round,index)=><section className="detailbox wd-chat-round" id={'workspace-round-'+round.attempt_id} key={round.attempt_id}>
           <h4>第 {index+1} 轮 · {round.delivery?'已交付':workState(round.state)}</h4>
           {round.delivery&&<Verification delivery={round.delivery}/>}
-          {tab==='activity'&&<>{round.compactions?.map(item=><div className="task-receipt" key={item.id}>
+          {tab==='activity'&&<>{round.delivery&&!Object.keys(round.delivery.manifest||{}).length&&!round.delivery.sha256&&round.answer&&/\]\(/.test(round.answer)&&
+            <ReplyAttachments work={work.id} attempt={round.attempt_id}/>}
+          {round.compactions?.map(item=><div className="task-receipt" key={item.id}>
             <time dateTime={new Date(item.at*1000).toISOString()}>{stamp.format(item.at*1000)}</time>
             <span>{partnerName(item.provider)} 完成第 {item.number} 次压缩</span>
           </div>)}{round.answer&&<SafeMarkdown text={round.answer}/>}
@@ -513,24 +542,4 @@ export function WorkInspector({id,view,onClose,onFollowup,onRefresh,refreshKey,o
       </>)}
     </div>
   </aside>;
-}
-
-export function WorkOptions({works,chats,chatId,channel,value,onChange}:{
-  works:Work[];chats:{id:string;title:string}[];chatId:string;channel:string;value:string;onChange:(id:string)=>void;
-}) {
-  const unavailable=!!value&&!works.some(work=>work.id===value);
-  return (works.length>0||unavailable)&&<label>补充已有任务
-    <select value={value} onChange={event=>onChange(event.target.value)}>
-      <option value="">发起新任务</option>
-      {unavailable&&<option value={value} disabled>原任务暂不可选</option>}
-      {works.map(work=>{
-        const originChat=chats.find(chat=>chat.id===work.origin.chat_id);
-        const location=work.origin.chat_id!==chatId?[originChat?.title||'工作区其他聊天',roomName(work.origin.channel)].join(' · '):
-          work.origin.channel===channel?'当前位置':roomName(work.origin.channel);
-        const label=work.title.length>18?work.title.slice(0,12)+'…'+work.id.slice(-5):work.title;
-        const place=location.length>10?location.slice(0,9)+'…':location;
-        return <option key={work.id} value={work.id} title={work.title+' · '+location}>{label} · {place}</option>;
-      })}
-    </select>
-  </label>;
 }

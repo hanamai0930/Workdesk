@@ -91,7 +91,7 @@
   }
   const independent=window.WorkdeskIndependent({v,call,command,modal,b,h,profile,project,lines,scenes,names,
     startExisting:()=>features.act('existing-start'),rerender:id=>render(['task',id]),changed:()=>{draw();features.autosave();}});
-  const features=window.WorkdeskFeatures({v,call,command,modal,b,h,draw,go,renderSidebar,load,names,urls,answer,records,closeMenu,saveRecord,config,error,rerender:()=>render(location.hash.slice(1).split('/').slice(1))});
+  const features=window.WorkdeskFeatures({v,useWorkDefault,call,command,modal,b,h,draw,go,renderSidebar,load,names,urls,answer,records,closeMenu,saveRecord,config,error,rerender:()=>render(location.hash.slice(1).split('/').slice(1))});
   const chatRecords=window.WorkdeskChatRecords({v,h,b,command,modal,closeMenu,renderSidebar,go,refresh:()=>features.refresh(),suspendDrafts:ids=>features.suspendChatDrafts(ids)});
   const workRecords=window.WorkdeskWorkRecords({v,h,b,command,modal,closeMenu,renderSidebar,go,load,scenes,records,suspendDrafts:ids=>features.suspendWorkDrafts(ids)});
   async function load({refresh=true,generation}={}){
