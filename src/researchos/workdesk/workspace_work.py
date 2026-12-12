@@ -12,7 +12,7 @@ from .discussion_references import workspace_message_href
 from .discussion_rooms import text_hash
 from .result_records import answer_names, delivered_answer
 from .workspace_receipt_outcome import outcome
-from .store import ACTIVE, UNKNOWN, digest
+from .store import ACTIVE, UNKNOWN, digest, uid
 from .workspace_objects import blob_path, checked_blob, freeze_blob, load_blob, locator, present_blob
 
 
@@ -109,7 +109,30 @@ class WorkspaceWork:
         return self.launch(db, payload, None)
 
     def follow_up(self, db, payload):
-        return self.launch(db, payload, self.c.get(db, KIND, payload.get('id')))
+        work = self.c.get(db, KIND, payload.get('id'))
+        if 'chat_revision' not in payload:
+            return self.launch(db, payload, work)
+        from .workspace_chats import KIND as CHAT
+        room = self.s.workspace_chats.room(db, payload.get('chat_id'), payload.get('channel'))
+        revision = payload['chat_revision']
+        if payload.get('side') != 'chat' or type(revision) is not int or revision != room['revision']:
+            raise ValueError('聊天已更新，请查看最新消息后再发送。')
+        if 'source_message_id' in payload:
+            raise ValueError('续改消息已有来源，请核对后再发送。')
+        text = bounded_text(payload.get('text'), '委托指令')
+        message = {'id': uid(), 'revision': 1, 'role': 'user', 'text': text, 'at': time.time(),
+                   'command_id': self.s.command_identity, 'location': {**room['location'], 'side': 'chat'},
+                   'mentions': [], 'mode': 'parallel', 'work_id': work['id'], 'references': [],
+                   'quotes': self.s.workspace_chats.quotes(db, room, payload.get('references', []))}
+        if payload.get('object_references'):
+            message['object_references'] = self.object_references(db, room['project_id'], payload['object_references'], allow_deliveries=True)
+        room['messages'].append(message)
+        self.s.discussion_rooms.save(db, room)
+        chat = self.s.workspace_chats.chat(db, payload['chat_id'])
+        chat['updated'] = room['updated']
+        self.c.put(db, CHAT, chat)
+        request = {key: value for key, value in payload.items() if key != 'chat_revision'}
+        return self.launch(db, {**request, 'text': text, 'source_message_id': message['id']}, work)
 
     def current_target(self, root, name):
         root = Path(root).absolute()
@@ -178,6 +201,7 @@ class WorkspaceWork:
         title = bounded_text(payload['title'], '任务名称', 120) if 'title' in payload else text[:100]
         chat = self.s.workspace_chats.chat(db, payload.get('chat_id'))
         room = self.s.workspace_chats.room(db, chat['id'], payload.get('channel'))
+        self.s.workspace_chats.note_activity(db, chat, text, room['location']['channel'], display_side)
         source_message_id = payload.get('source_message_id')
         if source_message_id and (side != 'chat' or not any(
                 item['id'] == source_message_id and item['role'] == 'user' and item['text'] == text and

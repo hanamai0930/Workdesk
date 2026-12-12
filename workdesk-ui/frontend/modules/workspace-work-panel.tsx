@@ -23,8 +23,8 @@ const permissionSummary:Record<string,string>={workspace:'请求批准',auto:'�
 export type FileTarget = {file:string;sha256:string};
 type TargetVersion = FileTarget & {bytes:number};
 
-export function WorkspaceWorkTargets({projectId,targets,fixed,onTargets,onVersions}:{
-  projectId:string;targets:string[];fixed:boolean;onTargets:(files:string[])=>void;onVersions:(versions:FileTarget[])=>void;
+export function WorkspaceWorkTargets({projectId,targets,fixed,quiet,onTargets,onVersions}:{
+  projectId:string;targets:string[];fixed:boolean;quiet?:boolean;onTargets:(files:string[])=>void;onVersions:(versions:FileTarget[])=>void;
 }) {
   const [folder,setFolder]=useState('');
   const [entries,setEntries]=useState<FileEntry[]>([]);
@@ -71,6 +71,7 @@ export function WorkspaceWorkTargets({projectId,targets,fixed,onTargets,onVersio
   function change(next:string[]) {
     setVersions([]);versionCallback.current([]);onTargets(next);
   }
+  if(fixed&&quiet)return versionError?<p role="alert">{versionError} <button type="button" className="chip" onClick={()=>setRetry(value=>value+1)}>重新核对目标版本</button></p>:null;
   return <div className="wd-chat-target">
     {(manualPath||targets.length>0)&&files.map((file,index)=><div className="tabline" key={index}>
       <label>{files.length===1?'交付文件路径':`交付文件 ${index+1}`}
@@ -432,11 +433,13 @@ export function WorkInspector({id,view,onClose,onFollowup,onRefresh,refreshKey,o
             <a className="chip" href={workspaceHref(work.origin.chat_id,work.origin.channel,'chat')}>回到{roomName(work.origin.channel)} Chat</a>
             <button type="button" className="chip" onClick={()=>onFollowup(work)}>{work.delivery?'继续修改':'补充修改'}</button>
              {work.delivery&&<button type="button" className="chip" onClick={()=>files.length?setVersion({attempt:work.delivery!.attempt_id,tab:'after'}):setTab('review')}>{files.length?'查看交付版本':'查看交付结果'}</button>}
-             {onTool&&<>
-               <button type="button" className="chip" onClick={()=>onTool('document',work.task_id)}>文档工具</button>
-               <button type="button" className="chip" onClick={()=>onTool('computer',work.task_id)}>电脑与开发工具</button>
-             </>}
           </div>
+          {onTool&&<details><summary className="sub">手动工具</summary>
+            <div className="tabline">
+              <button type="button" className="chip" onClick={()=>onTool('document',work.task_id)}>文档工具</button>
+              <button type="button" className="chip" onClick={()=>onTool('computer',work.task_id)}>电脑与开发工具</button>
+            </div>
+          </details>}
         </section>
         {work.instructions.map((instruction,index)=><section key={instruction.id} id={'workspace-instruction-'+instruction.id} className="detailbox wd-chat-round">
           <h4>{index===0?'原委托':'后续指令'} · {roomName(instruction.origin.channel)} {instruction.origin.side==='chat'?'Chat':'Work'}</h4>

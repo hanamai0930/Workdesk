@@ -99,18 +99,33 @@ class WorkspaceChats:
                 'queue': [], 'history': [], 'problem': None, 'created': chat['created'], 'updated': chat['updated']}
 
     def create(self, db, payload):
-        required = {'project_id', 'title'}
-        if not required <= set(payload) <= required | {'location', 'handoff'}:
-            raise ValueError('请选择工作区并填写聊天名称。')
-        if 'handoff' in payload and 'location' in payload:
-            raise ValueError('后续聊天须在原工作区内创建。')
+        if 'project_id' not in payload or set(payload) - {'project_id', 'title', 'location', 'handoff', 'channel'}:
+            raise ValueError('请选择聊天位置。')
+        if payload.get('channel', 'group') not in CHANNELS:
+            raise ValueError('请选择有效的聊天频道。')
+        if 'handoff' in payload and ('location' in payload or 'title' not in payload):
+            raise ValueError('后续聊天须在原工作区内创建并命名。')
         now = time.time()
-        chat = {'id': uid(), 'project_id': self.locations.chat_project(db,payload),
-                'title': bounded_text(payload['title'], '聊天名称', 160), 'created': now, 'updated': now}
+        title = bounded_text(payload['title'], '聊天名称', 160) if 'title' in payload else '新聊天'
+        chat = {'id': uid(), 'project_id': self.locations.chat_project(db, {**payload, 'title': title}),
+                'title': title, 'created': now, 'updated': now}
+        if 'channel' in payload:
+            chat.update(last_channel=payload['channel'], last_side='chat')
+        if 'title' not in payload:
+            chat['title_from_first_message'] = True
         if 'handoff' in payload:
             chat['handoff'] = self.follow_on_source(db, chat['project_id'], payload['handoff'])
         self.s.collaboration.put(db, KIND, chat)
-        return {'id': chat['id'], 'chat': chat, 'no_dispatch': True}
+        return {'id': chat['id'], 'chat': chat, 'channel': payload.get('channel', 'group'), 'no_dispatch': True}
+
+    def note_activity(self, db, chat, text, channel, side):
+        if chat.pop('title_from_first_message', False):
+            line = next(line.strip() for line in text.splitlines() if line.strip())
+            chat['title'] = line if len(line) <= 36 else line[:35].rstrip() + '…'
+            if self.locations.kind(db, chat['project_id']) == 'pure':
+                db.execute('UPDATE projects SET name=? WHERE id=?', (chat['title'], chat['project_id']))
+        chat.update(last_channel=channel, last_side=side)
+        self.s.collaboration.put(db, KIND, chat)
 
     def follow_on_source(self, db, project_id, value):
         required = {'chat_id', 'channel', 'side', 'revision', 'note'}
@@ -165,6 +180,9 @@ class WorkspaceChats:
             text = '关于「' + choice_reply['choice']['question'] + '」，我的选择是：' + answer
         else:
             text = bounded_text(payload['text'], '聊天消息', 16000)
+        chat = self.chat(db, payload['chat_id'])
+        self.note_activity(db, chat, text, payload['channel'], side)
+        room['title'] = chat['title']
         previous = next((item for item in reversed(room['messages']) if item.get('location', {}).get('side', 'chat') == side), None)
         if previous and previous['at'] <= (room.get('chapters') or [{}])[-1].get('at', 0):
             previous = None
@@ -366,6 +384,47 @@ class WorkspaceChats:
             room = self.room(db,identity,channel or 'group')
             return {'records':search(db,room,str(query or '')[:180]),'no_dispatch':True}
 
+    def catalog_chats(self, db, visible):
+        chats = [row for row in self.s.collaboration.all(db, KIND) if row['project_id'] in visible]
+        legacy = {row['id']: row for row in chats if not row.get('last_channel') or not row.get('last_side')}
+        if not legacy:
+            return chats
+        # Pull only locations and event times. Old private rooms and standalone Work
+        # deliveries can exist without a single message in the group conversation.
+        rows = db.execute("""
+            WITH events(chat, channel, side, at, priority) AS (
+                SELECT data->>'$.location.chat_id', data->>'$.location.channel',
+                       coalesce(data->>'$.messages[#-1].location.side', 'chat'),
+                       data->>'$.messages[#-1].at', 1
+                FROM collaboration WHERE kind='discussion_room'
+                UNION ALL
+                SELECT data->>'$.origin.chat_id', data->>'$.origin.channel',
+                       coalesce(data->>'$.display_side', 'work'),
+                       max(coalesce(data->>'$.instructions[#-1].at',0),
+                           coalesce(data->>'$.delivery.at',0),coalesce(data->>'$.created',0)), 2
+                FROM collaboration WHERE kind='workspace_work'
+                UNION ALL
+                SELECT data->>'$.origin.chat_id', data->>'$.origin.channel',
+                       coalesce(data->>'$.origin.side','work'),
+                       coalesce(data->>'$.at',data->>'$.created'), 2
+                FROM collaboration WHERE kind IN ('workspace_collaboration','workspace_collaboration_receipt')
+            )
+            SELECT chat, channel, side FROM events WHERE at>0 AND chat IN (SELECT value FROM json_each(?))
+            ORDER BY at DESC, priority DESC, channel, side
+        """, (json.dumps(list(legacy)),))
+        for chat_id, channel, side in rows:
+            chat = legacy.get(chat_id)
+            if chat is None or channel not in CHANNELS or side not in ('chat', 'work'):
+                continue
+            if chat.get('last_channel', channel) != channel or chat.get('last_side', side) != side:
+                continue
+            chat.update(last_channel=channel, last_side=side)
+            del legacy[chat_id]
+        for chat in legacy.values():
+            chat.setdefault('last_channel','group')
+            chat.setdefault('last_side','chat')
+        return chats
+
     def catalog(self, identity=None, channel=None):
         try:
             records_bytes = self.s.store.path.stat().st_size
@@ -375,7 +434,7 @@ class WorkspaceChats:
             projects = self.locations.catalog(db)
             visible = {project['id'] for project in projects}
             value = {'projects': projects, 'channels': CHANNELS,
-                     'chats': [chat for chat in self.s.collaboration.all(db, KIND) if chat['project_id'] in visible],
+                     'chats': self.catalog_chats(db, visible),
                      'space': self.locations.space.status(db, records_bytes),
                      'connections': self.s.resources.public_catalog(db), 'records_bytes': records_bytes, 'no_dispatch': True}
             if identity is None:

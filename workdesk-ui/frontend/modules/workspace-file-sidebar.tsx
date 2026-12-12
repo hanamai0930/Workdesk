@@ -207,7 +207,7 @@ function ImportWorkspaceFile({project,file}:{project:string;file:WorkspaceFilePr
 }
 
 export function WorkspaceFileSidebar({project,onClose,onReference,onTarget}:{project:string;onClose:()=>void;
-  onReference?:(reference:WorkspaceObjectReference)=>void;onTarget?:(file:string)=>void}) {
+  onReference?:(reference:WorkspaceObjectReference)=>void;onTarget?:(file:string,sha256:string)=>void}) {
   const [folder,setFolder]=useState('');
   const [file,setFile]=useState('');
   const [entries,setEntries]=useState<Entry[]>();
@@ -271,7 +271,7 @@ export function WorkspaceFileSidebar({project,onClose,onReference,onTarget}:{pro
             {preview.kind==='binary'&&preview.data!==undefined&&<button type="button" className="chip" onClick={()=>downloadWorkspaceFile(preview)}>下载文件</button>}
             {preview.kind==='pdf'&&<button type="button" className="chip" onClick={()=>documentTool({merge_pdf:preview.file})}>合并 PDF</button>}
             {canConvertFile(preview.file)&&<button type="button" className="chip" onClick={()=>documentTool({convert_file:{file:preview.file,sha256:preview.sha256}})}>转换文件格式</button>}
-            {onTarget&&<button type="button" className="chip" onClick={()=>onTarget(preview.file)}>作为 Work 编辑目标</button>}
+            {onTarget&&<button type="button" className="chip" onClick={()=>onTarget(preview.file,preview.sha256)}>作为 Work 编辑目标</button>}
             {preview.file===file&&<ImportWorkspaceFile key={JSON.stringify([project,preview.file,preview.sha256])} project={project} file={preview}/>}
           </div>
           <FileObjectContents key={preview.sha256} preview={preview} onSheet={setSheet}

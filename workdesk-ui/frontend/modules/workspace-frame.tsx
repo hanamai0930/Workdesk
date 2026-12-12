@@ -26,6 +26,7 @@ type FrameProps = {
   onSpaceMigrate?: (id:string) => void;
   chatOnly?: boolean;
   onNewChat: () => void;
+  onPureChat: () => void;
   onRegisterWorkspace?: () => void;
   mode?: Mode;
   onModeChange?: (mode: Mode) => void;
@@ -43,7 +44,7 @@ function RailLink({icon:Glyph,label,href,active=false}: {icon:Icon;label:string;
 }
 
 export function WorkspaceFrame({view,navigation,children,folder,chats=[],projects=[],localRecordsBytes,space,
-  onSpaceRefresh,onSpaceMigrate,chatOnly,onNewChat,onRegisterWorkspace,mode,onModeChange}:FrameProps) {
+  onSpaceRefresh,onSpaceMigrate,chatOnly,onNewChat,onPureChat,onRegisterWorkspace,mode,onModeChange}:FrameProps) {
   const [navOpen,setNavOpen]=useState(true);
   const [drawer,setDrawer]=useState(false);
   const [menu,setMenu]=useState<MenuName|null>(null);
@@ -93,6 +94,7 @@ export function WorkspaceFrame({view,navigation,children,folder,chats=[],project
   const menuContent:Record<MenuName,ReactNode>={
     file:<>
       <button type="button" onClick={()=>selectAction(onNewChat)}>新建工作区聊天</button>
+      <button type="button" onClick={()=>selectAction(onPureChat)}>新建纯聊天</button>
       {onRegisterWorkspace&&<button type="button" onClick={()=>selectAction(onRegisterWorkspace)}>新建工作区</button>}
     </>,
     edit:<button type="button" onClick={()=>selectAction(showSearch)}>搜索工作区</button>,
@@ -100,6 +102,7 @@ export function WorkspaceFrame({view,navigation,children,folder,chats=[],project
     help:<a href="#settings/diagnostics">帮助与诊断</a>,
     compact:<>
       <button type="button" onClick={()=>selectAction(onNewChat)}>新建工作区聊天</button>
+      <button type="button" onClick={()=>selectAction(onPureChat)}>新建纯聊天</button>
       {onRegisterWorkspace&&<button type="button" onClick={()=>selectAction(onRegisterWorkspace)}>新建工作区</button>}
       <button type="button" onClick={()=>selectAction(showSearch)}>搜索工作区</button>
       <a href="#settings/diagnostics">帮助与诊断</a>
@@ -231,7 +234,7 @@ function SearchResults({keyword,chats,projects,close}:{keyword:string;chats:read
   const loaded=!!data&&!!records;
   const label={file:'交付文件',message:'消息',instruction:'委托',answer:'任务答复',task:'任务'};
   return <div className="workspace-search-results">
-    {(keyword&&!expanded?matches.slice(0,3):matches).map(chat=><a className="entry" key={chat.id} href={workspaceHref(chat.id)} onClick={close}>
+    {(keyword&&!expanded?matches.slice(0,3):matches).map(chat=><a className="entry" key={chat.id} href={workspaceHref(chat.id,chat.last_channel,chat.last_side)} onClick={close}>
       <MessagesSquare aria-hidden="true"/><span>{chat.title}<small>{projectNames.get(chat.project_id)}</small></span>
     </a>)}
     {keyword&&!expanded&&matches.length>3&&<button type="button" className="chip" onClick={()=>setExpanded(true)}>展开全部 {matches.length} 条聊天</button>}

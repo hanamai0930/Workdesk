@@ -127,6 +127,8 @@ def start(service, db, payload):
     service.workspace_chats.locations.require_work(db, room['project_id'])
     project = service.file_inspector.project(db, room['project_id'])
     goal = bounded_text(payload.get('text'), '口头分工', 8000)
+    chat = service.workspace_chats.chat(db, payload['chat_id'])
+    service.workspace_chats.note_activity(db, chat, goal, room['location']['channel'], side)
     quotes = service.workspace_chats.quotes(db, room, payload.get('quotes', []))
     if sum(len(ref['text']) for ref in quotes) > 24000:
         raise ValueError('协作引用超过 24,000 字，请精简材料。')

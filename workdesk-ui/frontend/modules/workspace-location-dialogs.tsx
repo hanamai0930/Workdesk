@@ -1,12 +1,11 @@
 import {useEffect, useRef, useState, type FormEvent} from 'react';
 import {FolderOpen, X} from 'lucide-react';
 import {Button} from '../components/ui/button';
-import type {ChatRead, Project, Side, SpaceConfiguration, WorkspaceSpaceRead} from './workspace-chat-data';
+import type {Project, Side, SpaceConfiguration, WorkspaceSpaceRead} from './workspace-chat-data';
 import {coreClient} from '../core/client';
 
-type CreationKind = 'existing' | 'formal' | 'temporary' | 'pure';
 export type LocationInput = {kind:'formal'|'temporary'|'pure'; name?:string; root?:string};
-export type ChatCreation = {project_id:string|null; title:string; location?:LocationInput;
+export type ChatCreation = {project_id:string|null; title?:string; channel?:string; location?:LocationInput;
   handoff?:{chat_id:string;channel:string;side:Side;revision:number;note:string;work_id?:string}};
 export type LocationDialog = {kind:'create'} | {kind:'migrate'; project:Project; chat?:{id:string;title:string}};
 export type MigrationInput = {project_id:string;name:string;root:string;chat_id?:string};
@@ -185,59 +184,6 @@ function Receipt({pending,check,error,busy}:CommandState) {
       核对原操作 · {id.slice(0,8)}
     </Button>)}
   </>;
-}
-
-export function InitialChat({data,onCreate,...state}:{data?:ChatRead;onCreate:(request:ChatCreation)=>void}&CommandState) {
-  const dialog=useRef<HTMLDialogElement>(null);
-  const projects=data?.projects.filter(item=>item.kind!=='pure')||[];
-  const [project,setProject]=useState('');
-  const [kind,setKind]=useState<CreationKind>('existing');
-  const [title,setTitle]=useState('');
-  const [name,setName]=useState('');
-  const [root,setRoot]=useState('');
-  const selected=projects.some(value=>value.id===project)?project:projects.some(value=>value.id===data?.chat?.project_id)
-    ?data!.chat!.project_id:projects[0]?.id||'';
-  const location=kind==='existing'&&!selected?'temporary':kind;
-  useEffect(()=>{
-    function open(event?:Event) {
-      const projectId=(event as CustomEvent<string>|undefined)?.detail;
-      if(projectId){setProject(projectId);setKind('existing');}
-      delete document.body.dataset.workspaceCreateRequested;
-      if(!dialog.current?.open)dialog.current?.showModal();
-    }
-    window.addEventListener('workdesk-new-workspace-chat',open);
-    if(document.body.dataset.workspaceCreateRequested)open();
-    return ()=>window.removeEventListener('workdesk-new-workspace-chat',open);
-  },[]);
-  const valid=!!title.trim()&&(location!=='formal'||!!root.trim());
-  function submit(event:FormEvent) {
-    event.preventDefault();
-    if(!valid||state.busy||state.pending.length)return;
-    const chatTitle=title.trim();
-    if(location==='existing')onCreate({project_id:selected,title:chatTitle});
-    else if(location==='pure')onCreate({project_id:null,title:chatTitle,location:{kind:location}});
-    else onCreate({project_id:null,title:chatTitle,location:{kind:location,name:name.trim()||chatTitle,
-      ...(location==='formal'?{root:root.trim()}:{})}});
-  }
-  return <dialog className="wd-chat-new" ref={dialog} aria-label="新建聊天">
-    <form onSubmit={submit}>
-      <header><h2>新建聊天</h2><Button type="button" size="icon-sm" variant="ghost" aria-label="关闭新建聊天" onClick={()=>dialog.current?.close()}><X/></Button></header>
-      <label>聊天标题<input autoFocus value={title} onChange={event=>setTitle(event.target.value)} maxLength={100} required/></label>
-      <label>工作位置<select value={location} onChange={event=>setKind(event.target.value as CreationKind)}>
-        {!!projects.length&&<option value="existing">使用已有工作区</option>}
-        <option value="formal">选择或新建正式工作目录</option>
-        <option value="temporary">应用内临时工作区</option>
-        <option value="pure">仅保存到资料空间</option>
-      </select></label>
-      {location==='existing'&&<label>工作区<select value={selected} onChange={event=>setProject(event.target.value)} required>
-        {projects.map(value=><option key={value.id} value={value.id}>{value.name}</option>)}
-      </select></label>}
-      {(location==='formal'||location==='temporary')&&<label>工作区名称<input value={name} onChange={event=>setName(event.target.value)} maxLength={100} placeholder={title||'沿用聊天标题'}/></label>}
-      {location==='formal'&&<Directory value={root} onChange={setRoot} disabled={state.busy}/>}
-      <Receipt {...state}/>
-      <Button type="submit" disabled={state.busy||!!state.pending.length||!valid}>建立聊天</Button>
-    </form>
-  </dialog>;
 }
 
 export function WorkspaceLocationDialog({action,projects,onClose,onSubmit,...state}:{

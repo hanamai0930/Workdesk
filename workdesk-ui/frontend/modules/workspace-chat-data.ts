@@ -9,7 +9,7 @@ export type WorkspaceSpaceRead = {configuration:SpaceConfiguration;used_bytes:nu
   volumes:{path:string;label:string;free_bytes:number|null;state:SpaceState}[];
   records_bytes:number|null; resources_bytes:number; trash_bytes:number; backups_bytes:number|null};
 export type Project = {id:string; name:string; root:string; kind?:'formal'|'temporary'|'pure'; parent_id?:string|null; local_bytes?:number|null; migration_problem?:string};
-export type WorkspaceChat = {id:string; project_id:string; title:string; created:number; updated:number;
+export type WorkspaceChat = {last_channel?:string; last_side?:Side; id:string; project_id:string; title:string; created:number; updated:number;
   initial_turn?:Member&{side:Side};
   handoff?:{chat_id:string;title:string;note:string;href:string;references:Original[];decision_refs?:DecisionProof[];pending_work?:ChapterTask[]}};
 export type Member = {provider:string; model:string; effort:string; tier:string; connection_id:string; connection_revision:string};
@@ -33,7 +33,7 @@ export type DecisionRead = {decisions:WorkspaceDecision[];no_dispatch:true};
 export type ChapterTask = {id:string;title:string;state:string;href:string;requirement?:string};
 export type HandoffReceipt = {id:string;href:string;title:string;side:Side;at:number;status:'created'|'started'|'linked';command_text:string;member?:Member;original_work_href?:string};
 export const isOpenChatRequest = (text:string)=>/^(?:(?:下面|接下来|现在|请|先|帮我|给我)\s*){0,5}(?:另开|转个|切到|开个|开一条|新开|新建|开|转)\s*(?:一个|一条|个)?\s*(?:新聊天|新聊|另一条聊天|一条聊|条聊|聊天)(?![记史])/.test(text.trim());
-export type Message = {id:string; revision:number; text_sha256:string; role:string; text:string; at:number; href?:string; command_id?:string; work_id?:string; member?:Member; mentions?:Member[]; location?:Origin; choice?:{question:string;options:{label:string;detail:string}[];answer_id?:string}; choice_reply?:string; quotes?:CapturedQuote[]; object_references?:import('./workspace-file-sidebar').FrozenWorkspaceObject[]; source?:{run_id?:string;context_sources?:Original[];decision_refs?:DecisionProof[];discussion_round?:number}; output_images?:import('../components/output-images').OutputImage[]};
+export type Message = {id:string; revision:number; text_sha256:string; role:string; text:string; at:number; href?:string; command_id?:string; work_id?:string; member?:Member; mentions?:Member[]; location?:Origin; choice?:{question:string;options:{label:string;detail:string}[];answer_id?:string}; choice_reply?:string; quotes?:CapturedQuote[]; object_references?:import('./workspace-file-sidebar').FrozenWorkspaceObject[]; source?:{run_id?:string;in_reply_to?:string;context_sources?:Original[];decision_refs?:DecisionProof[];discussion_round?:number}; output_images?:import('../components/output-images').OutputImage[]};
 export type Compaction = {id:string;provider:string;at:number;number:number};
 export type Room = {id:string; revision:number; messages:Message[]; can_continue?:boolean; problem?:string; pending?:{member:Member; run_id?:string; source?:{run_id?:string}}; chapters?:{id:string;title:string;at:number;previous_message_id:string;number:number;handoff?:Original[];handoff_note?:string;work_id?:string;
   decision_refs?:DecisionProof[];pending_work?:ChapterTask[]}[];
