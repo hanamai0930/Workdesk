@@ -10,7 +10,7 @@ def _matches(db, projects, chats, pattern):
     for project_id in projects:
         room = {'id':'', 'project_id':project_id, 'messages':[]}
         for place, record, href in originals(db, room, include_index=True):
-            if chats.get(place['chat_id']) != project_id or record['role'] not in ('user','assistant','file','task'):
+            if place['chat_id'] not in chats or chats[place['chat_id']] != project_id or record['role'] not in ('user','assistant','file','task'):
                 continue
             text = record['text']
             match = pattern.search(text)
@@ -46,7 +46,7 @@ def search(service, query):
     with service.store.read() as db:
         visible = {p['id'] for p in service.work_records.projects(db)}
         chats = {c['id']:c['project_id'] for c in service.collaboration.all(db,'workspace_chat')
-                 if c['project_id'] in visible}
+                 if c['project_id'] is None or c['project_id'] in visible}
         hits = _matches(db, set(chats.values()), chats, pattern)
         # Collaboration stages can share one record link. Keep just its most recent match.
         latest = {}

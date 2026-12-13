@@ -71,6 +71,8 @@ def send(service, db, payload, *, cooperative=None, workspace_relocated=False,wo
     if cooperative is not None and payload.get('task_id'):
         raise ValueError('合作单元使用独立的准确执行记录。')
     prior=None;partner_resume={};handoff={};recovery=None
+    projectless = (payload.get('project_id') is None and (cooperative or {}).get('discussion') == 'room'
+                   and bool(cooperative.get('room_id')))
     if payload.get('task_id'):
         task=service.store.task(payload['task_id'],db)
         if task['spec'].get('work_mode')=='cooperative':raise ValueError('合作单元须通过合作派发明确安排；不能从独立发送接续绕过累计授权。')
@@ -159,12 +161,19 @@ def send(service, db, payload, *, cooperative=None, workspace_relocated=False,wo
             task=service.store.task(task['id'],db)
     else:
         project_id=payload.get('project_id')
-        if not project_id:
+        if projectless:
+            # The legacy task column is NOT NULL. An empty ID has no project
+            # row and cannot borrow the default user's project or its files.
+            project_id = ''
+            if payload.get('files') or payload.get('attachments') or payload.get('access') != 'workspace':
+                raise ValueError('无项目聊天无法关联项目文件或更改工作权限。')
+        elif not project_id:
             from .desktop_preferences import scratch_project
             project_id=scratch_project(service,db,payload.get('work_directory_confirmation'))['project_id']
-        project=db.execute('SELECT * FROM projects WHERE id=?',(project_id,)).fetchone()
-        if not project:raise ValueError('请选择有效工作区。')
-        service.work_records.guard_project(db,project_id)
+        if not projectless:
+            project=db.execute('SELECT * FROM projects WHERE id=?',(project_id,)).fetchone()
+            if not project:raise ValueError('请选择有效工作区。')
+            service.work_records.guard_project(db,project_id)
         if not (cooperative or {}).get('room_id'):
             service.workspace_chats.locations.require_work(db,project_id)
         provider=payload.get('provider','codex')
@@ -220,8 +229,17 @@ def send(service, db, payload, *, cooperative=None, workspace_relocated=False,wo
         if any(i['route']!='native' for i in items):raise ValueError('独立Work文件由官方工作端处理。')
         names=payload.get('files',[])
         if not isinstance(names,list):raise ValueError('文件列表格式无效。')
-        manifest,_=workspace.snapshot(project['root'],names+[i['file'] for i in items],service.locations.data/'tasks'/identity/'input',service.locations.data,binary_names={i['file'] for i in items})
-        freeze(items,project['root'],manifest)
+        inputs = service.locations.data/'tasks'/identity/'input'
+        if projectless:
+            # Native processes require a cwd. Keep it separate from the input
+            # snapshot and all project directories, scoped to this reply.
+            workspace.create_input_directory(inputs)
+            root = inputs.parent/'chat-work'
+            root.mkdir()
+            manifest = {}
+        else:
+            manifest,_=workspace.snapshot(project['root'],names+[i['file'] for i in items],inputs,service.locations.data,binary_names={i['file'] for i in items})
+            freeze(items,project['root'],manifest)
         for item in items:
             item['delivery']='NATIVE_IMAGE_INPUT' if item['kind']=='image' and provider!='qwen' and not partner else 'NATIVE_FILE_TOOLS'
         spec.update(materials=manifest,attachments=items)
@@ -229,8 +247,9 @@ def send(service, db, payload, *, cooperative=None, workspace_relocated=False,wo
         db.execute('INSERT INTO tasks VALUES(?,?,?,?,?,?,?,?,?)',(identity,project_id,note[:100],canonical(spec),digest(spec),'DRAFT',None,now,now))
         task=service.store.task(identity,db)
         service.store.event(identity,None,'cooperative_unit_created' if cooperative is not None else 'independent_conversation_created',{'runtime_mode':'official','configuration':'FROZEN_PARTNER_CONNECTION' if partner else 'VENDOR_DEFAULTS','extra_task_limits':False},db)
-    project=db.execute('SELECT * FROM projects WHERE id=?',(task['project_id'],)).fetchone()
-    root=Path(project['root'])
+    if not projectless:
+        project=db.execute('SELECT * FROM projects WHERE id=?',(task['project_id'],)).fetchone()
+        root=Path(project['root'])
     if not root.is_dir():raise ValueError('工作区目录不存在。')
     if prior and not workspace_relocated and (partner or task['spec'].get('qwen_runtime')=='daemon') and root.resolve()!=Path(prior['workspace']).resolve():
         raise ValueError('原会话的项目目录已变化；请在原目录继续或新建工作。')
@@ -362,7 +381,11 @@ def run(service, identity, stop, resume_mode, note):
             from .project_dispatch import capture_member
             capture_member(service,db,task,service.store.attempt(identity,db))
     from .memory_runtime import refresh as refresh_memory
-    refresh_memory(task['project_id'])
+    if task['project_id']:
+        refresh_memory(task['project_id'])
+    elif room_id := (task['spec'].get('cooperative') or {}).get('room_id'):
+        # An empty project and an empty room together request the whole index.
+        refresh_memory(dialogue=room_id)
 
 
 def _legacy_run(service,task,attempt,tools,stop,resume,note):

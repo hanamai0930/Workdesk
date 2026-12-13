@@ -110,7 +110,7 @@ window.WorkdeskFeatures = function(B) {
   function special(){
     const root=location.hash.slice(1).split('/')[0];
     if(location.hash==='#chat/records'){
-      currentKey=null;$('#main').innerHTML=`<section class="wk-content"><h2>聊天记录</h2>${v.chats.filter(c=>!c.archived&&!c.list_project).map(c=>`<a class="wk-list-row" href="#chat/${c.id}"><span>${h(c.title)}<small>${h(B.names[c.provider]||c.provider)} · ${c.route==='api'?'API 直聊':c.route==='web'?'官方网页入口':'工作端文本对话'}</small></span></a>`).join('')||'<p class="wk-note">暂无聊天记录</p>'}</section>`;renderSidebar();return true;
+      currentKey=null;$('#main').innerHTML=`<section class="wk-content"><h2>聊天记录</h2>${v.chats.filter(c=>!c.archived&&!c.list_project).map(c=>`<a class="wk-list-row" href="#chat/${c.id}"><span>${h(c.title)}<small>${h(B.names[c.provider]||c.provider)} · ${c.route==='api'?'API 聊天记录':c.route==='web'?'官方网页入口':'工作端文本对话'}</small></span></a>`).join('')||'<p class="wk-note">暂无聊天记录</p>'}</section>`;renderSidebar();return true;
     }
     if(root==='drafts'){
       currentKey=null;
@@ -524,18 +524,10 @@ window.WorkdeskFeatures = function(B) {
     if(action==='window'){window.open(location.href,'_blank','noopener');B.closeMenu();return true;}
     if(action==='fork'){
       const t=target();if(!t)throw Error('先选择一段对话。');
-      if(t.kind==='chat'){
-        const origin=location.hash,generation=v.generation,current=chat();
-        if(!current)throw Error('聊天已变化，请重新打开记录。');
-        const child=await command('chat.fork',{id:current.id,revision:current.revision});
-        if(location.hash!==origin||v.generation!==generation)return true;
-        v.chatEmbedded=false;
-        await go('#chat/'+encodeURIComponent(child.chat_id));
-        return true;
-      }
+      if(t.kind==='chat'){location.hash='#workspace//group/chat';return true;}
       const row=(await command('work.fork',t)).draft;await refresh();go('#work/draft/'+row.id);return true;
     }
-    if(action==='sidechat'){openSide();B.closeMenu();return true;}
+    if(action==='sidechat'){if(v.mode!=='chat')openSide();B.closeMenu();return true;}
     if(action==='close-side'){
       side?.panel.closest('[data-wb-side-host]')?.dispatchEvent(new CustomEvent('workdesk:sidechat-close',{bubbles:true}));
       closeSide();return true;

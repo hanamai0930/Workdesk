@@ -81,7 +81,7 @@ def work_source(db, work, location, identity):
 def project_records(db, project_id, scopes=None, *, history=True):
     columns = 'data' if history else "json_remove(data,'$.history')"
     params = [KIND, project_id]
-    where = "kind=? AND json_extract(data,'$.project_id')=?"
+    where = "kind=? AND json_extract(data,'$.project_id') IS ?"
     if scopes:
         where += ' AND (' + ' OR '.join(
             "(json_extract(data,'$.scope')=? AND json_extract(data,'$.scope_id')=?)" for _ in scopes) + ')'
@@ -97,7 +97,9 @@ def scoped(scope_ids, decision):
 def selection(db, service, chat_id, work_id):
     chat = service.workspace_chats.chat(db, chat_id)
     project_id = chat['project_id']
-    scopes = {'project': project_id, 'chat': chat['id']}
+    scopes = {'chat': chat['id']}
+    if project_id is not None:
+        scopes['project'] = project_id
     if work_id is not None:
         work = work_record(db, service, project_id, work_id)
         scopes.update(chat=work['origin']['chat_id'], work=work['id'])
@@ -161,10 +163,11 @@ def context(db, service, project_id, chat_id, work_id=None):
     """Active confirmed decisions and original IDs excluded from automatic recall."""
     selected = effective(db, service, project_id, chat_id, work_id)
     hidden = {identity for identity, in db.execute("""WITH decisions(data) AS (
-        SELECT data FROM collaboration WHERE kind=? AND json_extract(data,'$.project_id')=?
+        SELECT data FROM collaboration WHERE kind=? AND json_extract(data,'$.project_id') IS ?
+            AND (? IS NOT NULL OR json_extract(data,'$.scope_id')=?)
     ) SELECT json_extract(data,'$.source.message_id') FROM decisions UNION
       SELECT json_extract(prior.value,'$.source.message_id') FROM decisions, json_each(data,'$.history') AS prior""",
-        (KIND, project_id))}
+        (KIND, project_id, project_id, chat_id))}
     hidden.difference_update(decision['source']['message_id'] for decision in selected)
     return selected, hidden
 
@@ -182,7 +185,7 @@ def prior_active(db, service, scopes, payload):
     if not isinstance(payload.get('id'), str) or type(payload.get('revision')) is not int:
         raise ValueError('请选择要更新的约定及其版本。')
     decision = service.collaboration.get(db, KIND, payload['id'])
-    if decision['project_id'] != scopes['project'] or not scoped(scopes, decision):
+    if decision['project_id'] != scopes.get('project') or not scoped(scopes, decision):
         raise ValueError('请选择当前范围内的约定。')
     if payload['revision'] != decision['revision'] or decision['state'] != 'active':
         raise ValueError('约定版本已变化，请刷新后核对。')
@@ -208,7 +211,7 @@ def save(db, service, payload):
     text = bounded_text(payload['text'], '约定内容', MAX_SCOPE_TEXT)
     active = db.execute("""SELECT json_extract(data,'$.title_key'), json_extract(data,'$.text')
         FROM collaboration WHERE kind=? AND id<>?
-        AND json_extract(data,'$.project_id')=? AND json_extract(data,'$.scope')=?
+        AND json_extract(data,'$.project_id') IS ? AND json_extract(data,'$.scope')=?
         AND json_extract(data,'$.scope_id')=? AND json_extract(data,'$.state')='active'""",
         (KIND, prior['id'] if prior else '', project_id, scope, scopes[scope])).fetchall()
     if any(other_key == key for other_key, _ in active):

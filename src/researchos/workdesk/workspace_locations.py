@@ -97,9 +97,13 @@ class WorkspaceLocations:
                 'workspace-location.relocate-unused': self.space.move_unused}
 
     def kind(self, db, project_id):
+        if project_id is None:
+            return 'pure'
         return self.s.work_records.project_meta(db, project_id).get('workspace_kind', 'formal')
 
     def require_work(self, db, project_id):
+        if project_id is None:
+            raise ValueError('当前聊天没有关联项目。请先选择项目，再委托文件工作。')
         if self.kind(db, project_id) == 'pure':
             raise ValueError('请先将纯聊天移入工作区，再委托文件工作。')
 
@@ -146,6 +150,8 @@ class WorkspaceLocations:
         location = payload.get('location')
         if location is None:
             project_id = payload.get('project_id')
+            if project_id is None:
+                return None
             if not project_id:
                 raise ValueError('请选择工作区。')
             self.require_work(db, project_id)

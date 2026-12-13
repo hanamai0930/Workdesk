@@ -12,6 +12,7 @@ from .discussion_rooms import KIND as ROOM, MESSAGE as DISCUSSION_MESSAGE, text_
 from .store import ACTIVE, UNKNOWN, canonical, uid
 from .workspace_locations import WorkspaceLocations
 from . import workspace_chat_management as management
+from . import workspace_chat_api
 from .workspace_replies import SETTLE, STOP, WorkspaceReplies
 
 
@@ -113,7 +114,7 @@ class WorkspaceChats:
             title = bounded_text(payload[field], '聊天名称', 160)
             chat['title'] = title
             chat.pop('title_from_first_message', None)
-            if self.locations.kind(db, chat['project_id']) == 'pure':
+            if chat['project_id'] and self.locations.kind(db, chat['project_id']) == 'pure':
                 db.execute('UPDATE projects SET name=? WHERE id=?', (title[:100], chat['project_id']))
             db.execute("""UPDATE collaboration SET data=json_set(data,'$.title',?)
                           WHERE kind=? AND data->>'$.location.chat_id'=?""", (title, ROOM, chat['id']))
@@ -172,7 +173,7 @@ class WorkspaceChats:
             line = next(line.strip() for line in text.splitlines() if line.strip())
             chat['title'] = line if len(line) <= 36 else line[:35].rstrip() + '…'
             chat['organize_revision'] = chat.get('organize_revision', 0) + 1
-            if self.locations.kind(db, chat['project_id']) == 'pure':
+            if chat['project_id'] and self.locations.kind(db, chat['project_id']) == 'pure':
                 db.execute('UPDATE projects SET name=? WHERE id=?', (chat['title'], chat['project_id']))
         chat.update(last_channel=channel, last_side=side)
         self.s.collaboration.put(db, KIND, chat)
@@ -183,7 +184,7 @@ class WorkspaceChats:
                 or value['side'] not in ('chat', 'work')):
             raise ValueError('请核对后续聊天的来源。')
         source = self.chat(db, value['chat_id'])
-        if source['project_id'] != project_id:
+        if source['project_id'] != project_id or project_id is None and value['side'] != 'chat':
             raise ValueError('后续聊天须在原工作区内创建。')
         room = self.room(db, source['id'], value['channel'])
         if type(value['revision']) is not int or value['revision'] != room['revision']:
@@ -196,7 +197,7 @@ class WorkspaceChats:
 
     def prepare_context(self, payload):
         self.s.discussion_rooms.memory_contexts = {}
-        if not payload.get('mentions'):
+        if not payload.get('chat_id') or not payload.get('mentions'):
             return
         try:
             with self.s.store.read() as db:
@@ -207,6 +208,12 @@ class WorkspaceChats:
             self.s.discussion_rooms.prepare_context(DISCUSSION_MESSAGE, {**payload, 'id': room['id']})
 
     def message(self, db, payload):
+        # A first send owns both records and one command receipt. Never change the
+        # caller's payload: its original digest identifies retries of this send.
+        if 'chat_id' not in payload and 'project_id' in payload:
+            payload = dict(payload)
+            creation = {'project_id': payload.pop('project_id'), 'channel': payload.get('channel')}
+            payload['chat_id'] = self.create(db, creation)['id']
         required = {'chat_id', 'channel', 'revision', 'text', 'mentions'}
         if not required <= set(payload) <= required | {'references','quotes','mode','discussion_rounds','object_references','method','side','choice','work_access','confirm_full_access'}:
             raise ValueError('聊天消息字段无效。')
@@ -261,7 +268,7 @@ class WorkspaceChats:
             raw = [member.get('reference', member) for member in previous.get('mentions', [])]
         if not isinstance(raw, list):
             raise ValueError('请选择本条消息点名的伙伴。')
-        mentions = self.s.discussion_rooms.members(db, raw) if raw else []
+        mentions = workspace_chat_api.resolve_members(self.s, db, raw, side) if raw else []
         providers = [member['provider'] for member in mentions]
         if len(set(providers)) != len(providers) or any(provider not in room['members'] for provider in providers):
             raise ValueError('请为每位接话伙伴选择一个连接，并核对此聊天入口。')
@@ -285,19 +292,28 @@ class WorkspaceChats:
         msg['references'] = resolve(self.s,db,room,msg,text,payload.get('references'))
         msg['quotes'] = self.quotes(db,room,payload.get('quotes',[]))
         if payload.get('object_references'):
+            if room['project_id'] is None:
+                raise ValueError('请先选择项目，再引用项目文件。')
             msg['object_references'] = self.s.workspace_work.object_references(db,room['project_id'],payload['object_references'])
         if 'method' in payload:
             from .workspace_methods import apply_method
             apply_method(self.s,db,{},payload['method'],tools=False)
             msg['method'] = payload['method']
         room['messages'].append(msg)
-        known = {member['reference']['connection_id'] for member in room['participants']}
-        room['participants'].extend(member for member in mentions if member['reference']['connection_id'] not in known)
         previous_work = previous_work if previous_work and len(mentions) == 1 and any(
             item['provider'] == mentions[0]['provider'] for item in previous.get('mentions', [])) else None
         display_side = (requested_work(text, msg.get('object_references', []), previous_work)
                         if side == 'chat' and not choice_reply and len(mentions) == 1 and
                         self.locations.kind(db, room['project_id']) != 'pure' else None)
+        if side == 'chat':
+            mentions = [workspace_chat_api.route(self.s, db, member, execution=bool(display_side))
+                        for member in mentions]
+            if display_side and mentions[0].get('api_reason'):
+                mentions[0]['api_reason'] += '，本轮只讨论，尚未执行'
+                display_side = None
+            msg['mentions'] = mentions
+        known = {member['reference']['connection_id'] for member in room['participants']}
+        room['participants'].extend(member for member in mentions if member['reference']['connection_id'] not in known)
         if display_side:
             # Keep the exact original message addressable before reserving work under the same command.
             self.replies.queue(room, msg, [], mode, rounds)
@@ -345,7 +361,8 @@ class WorkspaceChats:
         chat = self.chat(db, payload['chat_id'])
         chat['updated'] = room['updated']
         self.s.collaboration.put(db, KIND, chat)
-        return {**receipt,'message_id':msg['id']}
+        return {**receipt,'message_id':msg['id'],'chat_id':chat['id'],'channel':payload['channel'],
+                'project_id':chat['project_id']}
 
     def quotes(self,db,room,references):
         if not isinstance(references,list) or len(references)>12:
@@ -445,7 +462,8 @@ class WorkspaceChats:
             return {'records':search(db,room,str(query or '')[:180]),'no_dispatch':True}
 
     def catalog_chats(self, db, visible):
-        chats = [self.sidebar_defaults(row) for row in self.s.collaboration.all(db, KIND) if row['project_id'] in visible]
+        chats = [self.sidebar_defaults(row) for row in self.s.collaboration.all(db, KIND)
+                 if row['project_id'] is None or row['project_id'] in visible]
         legacy = {row['id']: row for row in chats if not row.get('last_channel') or not row.get('last_side')}
         if not legacy:
             return chats
@@ -498,6 +516,7 @@ class WorkspaceChats:
                      'chats': self.catalog_chats(db, visible),
                      'space': self.locations.space.status(db, records_bytes),
                      'connections': self.s.resources.public_catalog(db), 'records_bytes': records_bytes, 'no_dispatch': True}
+            value['chat_api'] = workspace_chat_api.catalog(self.s, db, value['connections'])
             if identity is None:
                 return value
             chat = self.chat(db, identity)

@@ -1053,9 +1053,13 @@ func (a *App) partnerCommandWithParent(command map[string]any, parent map[string
 					applyPartnerAuthOptions(account, validated)
 				}
 			}
-			project, workspace, e := a.partnerRunLocation(s, mode, str(p["project_id"]), str(account["id"]))
-			if e != nil {
-				return e
+			project, workspace := "", str(parent["workspace"])
+			// Only a verified parent chat may opt out of the default project.
+			if parent["projectless_chat"] != true {
+				project, workspace, e = a.partnerRunLocation(s, mode, str(p["project_id"]), str(account["id"]))
+				if e != nil {
+					return e
+				}
 			}
 			run := map[string]any{"id": ID(), "partner_id": account["partner_id"], "account_id": account["id"], "secret_version": account["secret_version"], "connection_id": connection["id"], "connection_revision": connection["revision"], "connection_snapshot": connection, "release_id": release["id"], "release_snapshot": release, "mode": mode, "state": "QUEUED", "project_id": project, "workspace": workspace, "prompt": p["prompt"], "created": now(), "owner_epoch": a.Epoch, "process_instance": a.Process, "implementation_revision": a.Implementation, "data_root": a.Profile.DataRoot}
 			if mode == "run" {

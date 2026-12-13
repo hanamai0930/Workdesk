@@ -21,10 +21,6 @@
       const r=regions['chat.'+provider];if(!r)continue;
       root.style.setProperty('--wd-chat-'+provider+'-rgb',rgb(r.background).join(','));
       root.style.setProperty('--wd-chat-'+provider+'-opacity',String(r.backgroundOpacity));
-      // WebView2 receives finite channels only, never CSS or executable text.
-      if(provider!=='api'&&window.WorkdeskDesktop?.chatViews&&window.chrome?.webview)
-        window.chrome.webview.postMessage({channel:'workdesk.chat',action:'appearance',provider,
-          background:rgb(r.background),backgroundOpacity:r.backgroundOpacity,border:rgb(r.border),borderOpacity:r.borderOpacity});
     }
     const c=regions.composer;
     root.style.setProperty('--wd-chat-composer-bg',`rgba(${rgb(c.background).join(',')},${c.backgroundOpacity})`);

@@ -6,7 +6,7 @@ import {WorkspaceChatActions,type SidebarChatAction} from './workspace-chat-acti
 import {ProjectDirectory} from './workspace-directory';
 import {localSpace,type LocationDialog} from './workspace-location-dialogs';
 
-type Target={project:Project;chat?:WorkspaceChat};
+type Target={project:Project;chat?:never}|{project?:Project;chat:WorkspaceChat};
 type Menu=Target&{x:number;y:number;trigger:HTMLElement};
 type Edit={title:string}|{pinned:boolean}|{unread:boolean}|{archived:boolean};
 type Props={data:ChatRead;view:View;busy:boolean;onNew:(id:string)=>void;onLocation:(action:LocationDialog)=>void;
@@ -91,25 +91,25 @@ export function WorkspaceNavigation({data,view,busy,onNew,onLocation,onRelease,o
     };
   }
   function more(target:Target){
-    const name=target.chat?.title||target.project.name;
+    const name=target.chat?.title||target.project?.name;
     return <button type="button" className="ico wd-row-more" aria-label={name+'选项'} title={name+'选项'} aria-haspopup="menu"
       onClick={event=>{const b=event.currentTarget.getBoundingClientRect();setMenu({...target,x:b.left,y:b.bottom,trigger:event.currentTarget});setError('');}}><Ellipsis aria-hidden="true"/></button>;
   }
-  function chatHref(chat:WorkspaceChat,project:Project){
-    return workspaceHref(chat.id,chat.last_channel,project.kind==='pure'?'chat':chat.last_side||view.side);
+  function chatHref(chat:WorkspaceChat,project?:Project){
+    return workspaceHref(chat.id,chat.last_channel,!project||project.kind==='pure'?'chat':chat.last_side||view.side);
   }
-  function chatRow(chat:WorkspaceChat,project:Project){
+  function chatRow(chat:WorkspaceChat,project?:Project){
     const target={chat,project};
     return <div className={'wd-chat-row'+(chat.id===view.chatId?' selected':'')} key={chat.id} {...events(target)}>
       <a className={'chatrow'+(chat.id===view.chatId?' active':'')} href={chatHref(chat,project)} title={chat.title}
         onClick={e=>{if(chat.unread&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&!e.altKey)void save(target,{unread:false});}}
-        aria-current={chat.id===view.chatId?'page':undefined}><MessageSquare aria-hidden="true"/><span className="cut">{chat.title===project.name&&chat.last_side?<>{chat.last_side==='work'?'Work':'Chat'} · </>:null}{chat.title}</span>
+        aria-current={chat.id===view.chatId?'page':undefined}><MessageSquare aria-hidden="true"/><span className="cut">{chat.title===project?.name&&chat.last_side?<>{chat.last_side==='work'?'Work':'Chat'} · </>:null}{chat.title}</span>
         {chat.pinned&&<Pin className="wd-row-pin" aria-label="已置顶"/>}{chat.unread&&<i className="wd-unread" aria-label="未读"/>}</a>{more(target)}
     </div>;
   }
   function chatList(chats:WorkspaceChat[]){
     const rows=(items:WorkspaceChat[])=>items.map(chat=>{
-      const project=data.projects.find(p=>p.id===chat.project_id);return project&&chatRow(chat,project);
+      const project=data.projects.find(p=>p.id===chat.project_id);return chatRow(chat,project);
     });
     const active=chats.filter(c=>!c.archived).sort((a,b)=>Number(!!b.pinned)-Number(!!a.pinned));
     const archived=chats.filter(c=>c.archived);
@@ -132,7 +132,7 @@ export function WorkspaceNavigation({data,view,busy,onNew,onLocation,onRelease,o
   const visibleProjects=data.projects.filter(p=>!p.directory_execution_only||data.chats.some(c=>c.project_id===p.id&&!c.workspace_owner_id));
   function chatActionEntry(label:string,icon:ReactNode,kind:SidebarChatAction){
     return action(label,icon,()=>{if(menu?.chat)setChatAction({action:kind,chat:menu.chat,channel:menu.chat.id===view.chatId?view.channel:menu.chat.last_channel||'group',
-      side:menu.project.kind==='pure'?'chat':menu.chat.id===view.chatId?view.side:menu.chat.last_side||'chat'});},disabled);
+      side:!menu.project||menu.project.kind==='pure'?'chat':menu.chat.id===view.chatId?view.side:menu.chat.last_side||'chat'});},disabled);
   }
   const pureIds=new Set(data.projects.filter(p=>p.kind==='pure').map(p=>p.id));
   function action(label:string,icon:ReactNode,run:()=>void,unavailable=false){
@@ -145,7 +145,9 @@ export function WorkspaceNavigation({data,view,busy,onNew,onLocation,onRelease,o
   return <>
     {visibleProjects.filter(p=>p.kind!=='pure'&&!visibleProjects.some(parent=>parent.id===p.parent_id)).map(projectRow)}
     <a className="workspace-resource-row" href="#resources"><LibraryBig aria-hidden="true"/>资料空间</a>
-    {chatList(data.chats.filter(c=>pureIds.has(c.project_id)))}
+    {chatList(data.chats.filter(c=>c.project_id&&pureIds.has(c.project_id)))}
+    {data.chats.some(c=>!c.project_id)&&<><div className="label">独立聊天</div>
+      {chatList(data.chats.filter(c=>!c.project_id))}</>}
     {!rename&&issue}
     {menu&&<RowMenu menu={menu} close={()=>setMenu(undefined)}>
       {menu.chat? <>
@@ -159,12 +161,12 @@ export function WorkspaceNavigation({data,view,busy,onNew,onLocation,onRelease,o
         {action('文件与版本',<LibraryBig/>,()=>{location.hash='#files/'+encodeURIComponent(menu.project.id);})}
       </>}
       <hr/>
-      {action('重命名',<Pencil/>,()=>{setTitle(menu.chat?.title||menu.project.name);setRename(menu);},disabled)}
+      {action('重命名',<Pencil/>,()=>{setTitle(menu.chat?.title||menu.project?.name||'');setRename(menu);},disabled)}
       {(menu.chat||menu.project).pinned? action('取消置顶',<PinOff/>,()=>void save(menu,{pinned:false}),disabled):action('置顶',<Pin/>,()=>void save(menu,{pinned:true}),disabled)}
       {menu.chat&&action(menu.chat.unread?'标记为已读':'标记为未读',menu.chat.unread?<Check/>:<Eye/>,()=>void save(menu,{unread:!menu.chat!.unread}),disabled)}
       {menu.chat&&<><hr/>{chatActionEntry('移动到项目',<FolderInput/>,'move')}{chatActionEntry('分区',<ListTree/>,'section')}
         {chatActionEntry('创建聊天分支',<GitBranch/>,'branch')}<hr/>{chatActionEntry('分享',<Share2/>,'share')}{chatActionEntry('复制',<Copy/>,'copy')}</>}
-      {(menu.project.kind==='temporary'||menu.project.kind==='pure')&&action('转为正式工作区',<FolderOpen/>,()=>onLocation({kind:'migrate',project:menu.project,chat:menu.chat}),disabled)}
+      {(menu.project?.kind==='temporary'||menu.project?.kind==='pure')&&action('转为正式工作区',<FolderOpen/>,()=>onLocation({kind:'migrate',project:menu.project!,chat:menu.chat}),disabled)}
       {!menu.chat&&menu.project.migration_problem&&action('核对并释放原临时文件',<FolderOpen/>,()=>onRelease(menu.project),disabled)}
       {menu.chat&&<><hr/>{action(menu.chat.archived?'恢复聊天':'归档',menu.chat.archived?<ArchiveRestore/>:<Archive/>,()=>void save(menu,{archived:!menu.chat!.archived}),disabled)}{chatActionEntry('永久删除',<Trash2/>,'delete')}</>}
     </RowMenu>}

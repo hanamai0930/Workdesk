@@ -4,6 +4,7 @@ import time
 from uuid import NAMESPACE_URL, uuid5
 
 from .discussion_rooms import KIND
+from . import workspace_chat_api
 from .store import ACTIVE, UNKNOWN, digest, uid
 from .workspace import task_snapshot_transaction
 
@@ -54,6 +55,7 @@ class WorkspaceReplies:
 
     def advance(self,db,row):
         launches = []
+        api_turns = []
         active = row.setdefault('reply_active',[])
         reserved = {provider(request) for request in active}
         if row.get('pending'):
@@ -77,17 +79,25 @@ class WorkspaceReplies:
                     with task_snapshot_transaction(self.s.locations.data/'tasks'):
                         from .workspace_quota_guard import require_available
                         member=request['member'].get('reference') or request['member']
-                        if member.get('connection_id'):
-                            require_available(self.s,db,member['connection_id'],member.get('connection_revision'))
-                        pending,result = self.rooms.reserve(db,row,request)
+                        if request['member'].get('api_reason'):
+                            pending = workspace_chat_api.reserve(self.s,db,row,request)
+                        else:
+                            if member.get('connection_id'):
+                                require_available(self.s,db,member['connection_id'],member.get('connection_revision'))
+                            pending,result = self.rooms.reserve(db,row,request)
                 except (ValueError,OSError) as error:
                     db.execute('ROLLBACK TO workspace_reply')
                     entry.update(status='failed',problem=str(error))
                 else:
                     active.append(pending)
-                    launches.append(result['launch_attempt'])
                     reserved.add(provider(request))
-                    entry.update(status='running',attempt_id=pending['attempt_id'],context_sources=pending.get('context_sources',[]))
+                    entry.update(status='running',context_sources=pending.get('context_sources',[]))
+                    if pending.get('api_turn_id'):
+                        api_turns.append(pending['api_turn_id'])
+                        entry['api_turn_id'] = pending['api_turn_id']
+                    else:
+                        launches.append(result['launch_attempt'])
+                        entry['attempt_id'] = pending['attempt_id']
                     if pending.get('decision_refs'):
                         entry['decision_refs'] = pending['decision_refs']
                 finally:
@@ -95,16 +105,20 @@ class WorkspaceReplies:
             row['reply_queue'].remove(request)
         self.rooms.save(db,row)
         return {'id':row['id'],'room_revision':row['revision'],'discussion_only':True,
-                **({'launch_attempts':launches,'launch_attempt':launches[0]} if launches else {'no_dispatch':True})}
+                **({'launch_attempts':launches,'launch_attempt':launches[0]} if launches else {}),
+                **({'launch_chat_turns':api_turns, 'api_billing':True} if api_turns else {}),
+                **({} if launches or api_turns else {'no_dispatch':True})}
 
     def settle(self,db,payload):
         if set(payload)!={'id','attempt_id'}:
             raise ValueError('回复回执身份无效。')
         row = self.rooms.row(db,payload['id'])
         active = row.get('reply_active',[])
-        request = next((item for item in active if item['attempt_id']==payload['attempt_id']),None)
+        request = next((item for item in active if (item.get('api_turn_id') or item.get('attempt_id'))==payload['attempt_id']),None)
         if request is None:
             return {'no_dispatch':True}
+        if request.get('api_turn_id'):
+            return workspace_chat_api.settle(self,db,row,request)
         task = self.s.store.task(request['task_id'],db)
         attempt = self.s.store.attempt(request['attempt_id'],db)
         if attempt['state'] in ACTIVE or self.rooms.active(attempt['id']):
@@ -117,6 +131,20 @@ class WorkspaceReplies:
         result = attempt.get('result') or {}
         exact = all(result.get(k)==v for k,v in (('task_id',task['id']),('attempt_id',attempt['id']),('owner',attempt['owner'])))
         answer = result.get('answer')
+        if exact and attempt['state']=='FAILED_NO_SEND':
+            try:
+                pending = workspace_chat_api.after_no_send(self.s,db,row,request,attempt,result)
+            except (ValueError,OSError) as error:
+                entry.update(status='failed',problem=str(error),ended_at=time.time())
+                active.remove(request)
+                return self.advance(db,row)
+            if pending:
+                active[active.index(request)] = pending
+                entry.update(member=pending['member'],api_turn_id=pending['api_turn_id'],status='running',
+                             context_sources=pending.get('context_sources',[]),problem=None)
+                self.rooms.save(db,row)
+                return {'id':row['id'],'room_revision':row['revision'],'discussion_only':True,
+                        'launch_chat_turns':[pending['api_turn_id']],'api_billing':True}
         if exact and attempt['state']=='COMPLETED' and not attempt.get('stop_requested') and isinstance(answer,str) and answer.strip():
             from .workspace_turn_choices import split_answer
             answer, choice = split_answer(answer) if request.get('mode') != 'discussion' else (answer, None)
@@ -146,6 +174,8 @@ class WorkspaceReplies:
         row = self.rooms.checked(db,payload,('request_id',),allow_workspace=True)
         request = next((item for item in row.get('reply_active',[]) if item['id']==payload['request_id']),None)
         if request:
+            if request.get('api_turn_id'):
+                return self.s.ui_features.chats.api.stop(db, {'id':row['id'],'turn_id':request['api_turn_id']})
             attempt = self.s.store.attempt(request['attempt_id'],db)
             return self.s._stop(db,{'task_id':request['task_id'],'attempt_id':attempt['id'],'owner':attempt['owner']})
         request = next((item for item in row.get('reply_queue',[]) if item['id']==payload['request_id']),None)
@@ -163,6 +193,14 @@ class WorkspaceReplies:
                 WHERE r.kind=?""",(KIND,)).fetchall()
         for identity,raw in rows:
             request = json.loads(raw)
+            if request.get('api_turn_id'):
+                turn_id = request['api_turn_id']
+                with self.s.store.read() as db:
+                    turn = self.s.collaboration.get(db,'ui_chat_turn',turn_id)
+                if turn['state'] not in ACTIVE:
+                    command = str(uuid5(NAMESPACE_URL,'workspace-api-settle:'+turn_id))
+                    self.s.command(SETTLE,{'id':identity,'attempt_id':turn_id},command)
+                continue
             attempt_id = request['attempt_id']
             if self.rooms.active(attempt_id):
                 continue
@@ -179,6 +217,10 @@ class WorkspaceReplies:
     def enrich(self,db,room):
         entries = {item['id']:item for item in room.get('replies',[])}
         for request in room.get('reply_active',[]):
+            if request.get('api_turn_id'):
+                turn = self.s.collaboration.get(db,'ui_chat_turn',request['api_turn_id'])
+                entries[request['id']].update(state=turn['state'],started_at=turn['created'],partial=turn['text'])
+                continue
             self.rooms.enrich_run(db,request)
             entries[request['id']].update(source=request['source'],state=request['state'],started_at=request['started_at'],
                                           can_steer=request.get('can_steer',False))

@@ -1,8 +1,8 @@
 import { lazy, Suspense, type ComponentProps } from 'react';
 import { Shell } from './modules/shell';
 import { Conversation } from './modules/conversation';
-import { OfficialChat } from './modules/chat';
-import { ApiChat } from './modules/api-chat';
+import { OfficialWebChat } from './modules/official-chat';
+import { ChatHistory } from './modules/api-chat';
 import { ChatRecords } from './modules/chat-records';
 import { WorkRecords } from './modules/work-records';
 import { QuickWorkspace, WorkspaceTool } from './modules/quick-workspace';
@@ -96,7 +96,7 @@ workspaceStage.dataset.uiModule='workspace-chat';
 if(!location.hash&&document.documentElement.dataset.workdeskChannel==='development'){
   history.replaceState(history.state,'','#workspace');
 }
-const workspaceLaunch=/^#workspace(?:\/|$)/.test(location.hash);
+const workspaceLaunch=/^#(?:workspace|official-chat)(?:\/|$)/.test(location.hash);
 workspaceStage.hidden=!workspaceLaunch;
 legacySurface.inert=workspaceLaunch;
 legacySurface.style.display=workspaceLaunch?'none':'';
@@ -111,7 +111,10 @@ window.WorkdeskReact = {
   conversation(host:HTMLElement, props:any) {
     renderInto(host,<Conversation key={`${props.v.mode}:${props.v.activeChat||props.v.detail?.task.id||props.v.dialogue?.id||'home'}`} {...props}/>);
   },
-  chat(host:HTMLElement, props:any) {renderInto(host,props.v.chatRoute==='api'?<ApiChat key={props.v.activeChat||props.v.chatApiProvider||'home'} {...props}/>:<OfficialChat key={props.v.activeChat||'home'} {...props}/>);},
+  chat(host:HTMLElement, props:any) {renderInto(host,<ChatHistory key={props.v.activeChat||'history'} {...props}/>);},
+  officialChat(host:HTMLElement, props:ComponentProps<typeof OfficialWebChat>) {
+    renderInto(host,<OfficialWebChat key={props.provider} {...props}/>);
+  },
   settings(host:HTMLElement, props:any) { renderInto(host,<SettingsPage {...props}/>); },
   partnerWork(host:HTMLElement, props:{runId?:string}) { renderInto(host,<PartnerWork key={props.runId||'new'} {...props}/>); },
   turnActivity(host:HTMLElement, props:ComponentProps<typeof TurnActivity>) {

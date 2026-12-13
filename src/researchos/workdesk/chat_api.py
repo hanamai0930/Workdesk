@@ -91,6 +91,7 @@ class ChatAPI:
         self.s=service;self.c=service.collaboration;self.workers={};self.transport=deepseek_stream
         self.qwen_transport=lambda secret,body,stop,opened:_stream(ENDPOINTS['qwen'],secret,body,stop,opened)
         self.files=ChatFiles(service);self.search_transport=deepseek_search
+        self.slots=threading.BoundedSemaphore(4)
         # A crashed or restarted request is never sent a second time.
         with service.store.write() as db:
             for turn in self.c.all(db,'ui_chat_turn'):
@@ -205,10 +206,12 @@ class ChatAPI:
             return memory_runtime.context(db, scope, turn['memory_topic'], frozen_refs=turn['memory_selection'])
 
     def stop(self,db,p):
-        row=self.c.get(db,'ui_chat',p.get('id'));identity=p.get('turn_id')
-        if row.get('route')!='api' or row.get('pending')!=identity:raise ValueError('该 API 请求已结束或身份已变化。')
+        identity=p.get('turn_id')
         turn=self.c.get(db,'ui_chat_turn',identity)
-        if turn['chat_id']!=row['id'] or turn['state'] not in ACTIVE:raise ValueError('该请求不再处于可停止状态。')
+        if turn['chat_id']!=p.get('id') or turn['state'] not in ACTIVE:raise ValueError('该请求不再处于可停止状态。')
+        if not turn.get('workspace_reply'):
+            row=self.c.get(db,'ui_chat',p['id'])
+            if row.get('route')!='api' or row.get('pending')!=identity:raise ValueError('该 API 请求已结束或身份已变化。')
         turn.update(stop_requested=True,state='STOP_REQUESTED');self._save(db,turn)
         return {'stop_chat_turn':identity,'no_resend':True,'remote_state':'UNKNOWN_UNTIL_REQUEST_ENDS'}
 
@@ -218,7 +221,10 @@ class ChatAPI:
             if thread.ident is not None and not thread.is_alive():
                 self.workers.pop(previous,None)
         stop=threading.Event();worker={'stop':stop,'abort':None}
-        thread=threading.Thread(target=self.run,args=(identity,worker),daemon=True);worker['thread']=thread
+        def execute():
+            with self.slots:
+                self.run(identity,worker)
+        thread=threading.Thread(target=execute,daemon=True);worker['thread']=thread
         self.workers[identity]=worker
         try:thread.start()
         except Exception:
@@ -234,6 +240,9 @@ class ChatAPI:
             if abort:abort()
 
     def _save(self,db,turn):
+        if turn.get('workspace_reply'):
+            self.c.put(db,'ui_chat_turn',turn)
+            return
         row=self.c.get(db,'ui_chat',turn['chat_id'])
         for m in row['messages']:
             if m.get('turn_id')!=turn['id']:continue
@@ -303,10 +312,12 @@ class ChatAPI:
             if provider in ('deepseek','qwen'):
                 body.update(stream=True,stream_options={'include_usage':True})
                 if provider=='deepseek':
-                    body['thinking']={'type':'enabled' if turn['config']['thinking'] else 'disabled'}
+                    if turn['config']['thinking'] is not None:
+                        body['thinking']={'type':'enabled' if turn['config']['thinking'] else 'disabled'}
                     transport=self.transport
                 else:
-                    body['enable_thinking']=turn['config']['thinking']
+                    if turn['config']['thinking'] is not None:
+                        body['enable_thinking']=turn['config']['thinking']
                     transport=self.qwen_transport
             else:
                 from functools import partial
@@ -363,7 +374,7 @@ class ChatAPI:
                         text=text,reasoning=reasoning,usage=usage,error=error)
             if final:turn['ended']=time.time()
             self._save(db,turn)
-        if final and turn['state']=='COMPLETED':
+        if final and turn['state']=='COMPLETED' and not turn.get('workspace_reply'):
             memory_runtime.refresh(dialogue=turn['chat_id'])
 
     def close(self):

@@ -1,6 +1,6 @@
 import {useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode} from 'react';
 import {ArrowLeft, ArrowRight, Bell, ClipboardList, Clock3, Ellipsis, FolderPlus, HardDrive, House, LibraryBig, Menu, MessagesSquare, PanelLeft, Plug, Plus, Search, Settings, SquarePen, Shield, X, CircleHelp, type LucideProps} from 'lucide-react';
-import {workspaceHref, roomName, stamp, type Side, type Project, type View, type WorkspaceChat, type WorkspaceSpaceRead} from './workspace-chat-data';
+import {draftHref,workspaceHref, roomName, stamp, type Side, type Project, type View, type WorkspaceChat, type WorkspaceSpaceRead} from './workspace-chat-data';
 import {isWorkspaceReference,resolveWorkspaceReference} from './workspace-chat-link';
 import {coreClient} from '../core/client';
 import {partnerName} from '../lib/partner-labels';
@@ -27,7 +27,7 @@ type FrameProps = {
   onSpaceMigrate?: (id:string) => void;
   chatOnly?: boolean;
   onNewChat: () => void;
-  onPureChat: () => void;
+  newChatVersion: number;
   onRegisterWorkspace?: () => void;
   mode?: Mode;
   onModeChange?: (mode: Mode) => void;
@@ -45,7 +45,7 @@ function RailLink({icon:Glyph,label,href,active=false}: {icon:Icon;label:string;
 }
 
 export function WorkspaceFrame({view,navigation,children,folder,chats=[],projects=[],localRecordsBytes,space,
-  onSpaceRefresh,onSpaceMigrate,chatOnly,onNewChat,onPureChat,onRegisterWorkspace,mode,onModeChange}:FrameProps) {
+  onSpaceRefresh,onSpaceMigrate,chatOnly,onNewChat,newChatVersion,onRegisterWorkspace,mode,onModeChange}:FrameProps) {
   const [navOpen,setNavOpen]=useState(true);
   const [drawer,setDrawer]=useState(false);
   const [menu,setMenu]=useState<MenuName|null>(null);
@@ -53,9 +53,10 @@ export function WorkspaceFrame({view,navigation,children,folder,chats=[],project
   const [spaceOpen,setSpaceOpen]=useState(false);
   const search=useRef<HTMLDialogElement>(null);
   const paneMode=mode||view.side;
-  const groupHref=workspaceHref(view.chatId,'group',chatOnly?'chat':view.side);
+  const groupHref=view.chatId?workspaceHref(view.chatId,'group',chatOnly?'chat':view.side):draftHref('group');
   const {root, resizing, refresh}=useWorkspacePaneSizing();
 
+  useLayoutEffect(()=>setDrawer(false),[newChatVersion]);
   useLayoutEffect(()=>refresh(),[children,navOpen,drawer,refresh]);
 
   useEffect(()=>{
@@ -94,16 +95,14 @@ export function WorkspaceFrame({view,navigation,children,folder,chats=[],project
   </>;
   const menuContent:Record<MenuName,ReactNode>={
     file:<>
-      <button type="button" onClick={()=>selectAction(onNewChat)}>新建工作区聊天</button>
-      <button type="button" onClick={()=>selectAction(onPureChat)}>新建纯聊天</button>
+      <button type="button" onClick={()=>selectAction(onNewChat)}>新聊天</button>
       {onRegisterWorkspace&&<button type="button" onClick={()=>selectAction(onRegisterWorkspace)}>新建工作区</button>}
     </>,
     edit:<button type="button" onClick={()=>selectAction(showSearch)}>搜索工作区</button>,
     layout:<>{layout}<button type="button" onClick={()=>selectAction(toggleNav)}>展开或收起工作区</button></>,
     help:<a href="#settings/diagnostics">帮助与诊断</a>,
     compact:<>
-      <button type="button" onClick={()=>selectAction(onNewChat)}>新建工作区聊天</button>
-      <button type="button" onClick={()=>selectAction(onPureChat)}>新建纯聊天</button>
+      <button type="button" onClick={()=>selectAction(onNewChat)}>新聊天</button>
       {onRegisterWorkspace&&<button type="button" onClick={()=>selectAction(onRegisterWorkspace)}>新建工作区</button>}
       <button type="button" onClick={()=>selectAction(showSearch)}>搜索工作区</button>
       <a href="#settings/diagnostics">帮助与诊断</a>
@@ -143,7 +142,7 @@ export function WorkspaceFrame({view,navigation,children,folder,chats=[],project
         {(['chat','work'] as const).map((side)=><button key={side} type="button" className={paneMode===side?'on':''} aria-pressed={paneMode===side||paneMode==='split'}
           disabled={chatOnly&&side==='work'} onClick={()=>selectMode(side)}>{side==='chat'?'Chat':'Work'}</button>)}
       </div>
-      <div className="right"><IconButton icon={Plus} label="新建工作区聊天" onClick={onNewChat}/></div>
+      <div className="right"><IconButton icon={Plus} label="开始新聊天" onClick={onNewChat}/></div>
     </header>
 
     <div className="root" ref={root}>
@@ -234,14 +233,14 @@ function SearchResults({keyword,chats,projects,close}:{keyword:string;chats:read
   },[keyword]);
   const projectNames=new Map(projects.map(project=>[project.id,project.name]));
   const chatNames=new Map(chats.map(chat=>[chat.id,chat.title]));
-  const matches=chats.filter(chat=>[chat.title,projectNames.get(chat.project_id)].some(text=>text?.toLocaleLowerCase().includes(keyword.toLocaleLowerCase())));
+  const matches=chats.filter(chat=>[chat.title,chat.project_id?projectNames.get(chat.project_id):'独立聊天'].some(text=>text?.toLocaleLowerCase().includes(keyword.toLocaleLowerCase())));
   const hits=data?.hits||[];
   const other=records?.filter(row=>!hits.some(hit=>hit.href===row.href||hit.href.startsWith(row.href+'/')))||[];
   const loaded=!!data&&!!records;
   const label={file:'交付文件',attachment:'回复中的文件链接',message:'消息',instruction:'委托',answer:'任务答复',task:'任务'};
   return <div className="workspace-search-results">
     {(keyword&&!expanded?matches.slice(0,3):matches).map(chat=><a className="entry" key={chat.id} href={workspaceHref(chat.id,chat.last_channel,chat.last_side)} onClick={close}>
-      <MessagesSquare aria-hidden="true"/><span>{chat.title}<small>{projectNames.get(chat.project_id)}</small></span>
+      <MessagesSquare aria-hidden="true"/><span>{chat.title}<small>{chat.project_id?projectNames.get(chat.project_id):'独立聊天'}</small></span>
     </a>)}
     {keyword&&!expanded&&matches.length>3&&<button type="button" className="chip" onClick={()=>setExpanded(true)}>展开全部 {matches.length} 条聊天</button>}
     {hits.map(hit=><a key={hit.href} href={hit.href} onClick={close} className="hit">

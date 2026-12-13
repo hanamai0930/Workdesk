@@ -83,9 +83,11 @@ def branch(chats, db, payload):
     channel,side = payload.get('channel'),payload['side']
     room = chats.room(db,source['id'],channel)
     target = payload.get('project_id',source['project_id'])
-    if not isinstance(target,str) or not target:
+    if target is None and (source['project_id'] is not None or side != 'chat'):
         raise ValueError('请选择分支项目。')
-    pure = target==source['project_id'] and chats.locations.kind(db,target)=='pure'
+    if target is not None and (not isinstance(target,str) or not target):
+        raise ValueError('请选择分支项目。')
+    pure = target is not None and target==source['project_id'] and chats.locations.kind(db,target)=='pure'
     snapshot = entries(chats.s, db, source['id'], channel).get(channel, [])
     if snapshot and not any(entry.side == side for entry in snapshot):
         side = snapshot[-1].side
@@ -113,7 +115,7 @@ def branch(chats, db, payload):
     row['handoff'] = {'chat_id':source['id'],'title':source['title'],'href':href,
                       'note':note or '源位置暂无可交接的消息。','references':refs,
                       'branch_message_count':len(snapshot)}
-    row['last_side'] = 'chat' if pure else side
+    row['last_side'] = 'chat' if pure or target is None else side
     if source.get('section'):
         row['section'] = source['section']
     chats.s.collaboration.put(db,'workspace_chat',row)

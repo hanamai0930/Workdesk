@@ -5,7 +5,6 @@ import re
 from urllib.error import HTTPError
 
 from . import workspace
-from .chat_accounts import connections as chat_connections
 from .credential_vault import encode
 from .model_catalog import entries
 from .paths import legacy
@@ -48,10 +47,9 @@ def status(service):
         except (OSError, ValueError):
             pass
     codex_available = bool(executable and locations.user)
-    chat = chat_connections(locations)
     chat_api = {item['provider']: item['ready'] for item in service.ui_features.chats.api.describe_all()}
-    return {'ready': any(connected.values()) or any(chat.values()) or any(chat_api.values()), 'account_available': codex_available,
-            'connections': connected, 'work_accounts': work, 'chat_accounts': chat,
+    return {'ready': any(connected.values()) or any(chat_api.values()), 'account_available': codex_available,
+            'connections': connected, 'work_accounts': work,
             'api_connections': api, 'chat_api_connections': chat_api,
             'work_login': work_login_options(locations, codex_available)}
 

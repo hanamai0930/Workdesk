@@ -14,14 +14,23 @@ HANDOFF_ORIGINAL_BYTES = 64 * 1024
 HANDOFF_EXCERPT = 240
 
 
-def originals(db, room, *, include_index=False):
-    rows = db.execute("""SELECT data FROM collaboration WHERE kind=? AND id<>?
-        AND json_extract(data,'$.project_id')=? AND json_extract(data,'$.location.chat_id') IS NOT NULL
-        ORDER BY updated DESC""", (KIND, room['id'], room['project_id']))
+def originals(db, room, *, include_index=False, inherited=()):
+    # Independent chats share no project. Look across channels in this chat
+    # and consult a handoff's source only when verifying its exact references.
+    query = """SELECT data FROM collaboration WHERE kind=? AND id<>?
+        AND json_extract(data,'$.project_id') IS ? AND json_extract(data,'$.location.chat_id') IS NOT NULL"""
+    params = [KIND, room['id'], room['project_id']]
+    if room['project_id'] is None and not include_index:
+        allowed = [room['location']['chat_id'], *(ref['location']['chat_id'] for ref in inherited)]
+        query += " AND data->>'$.location.chat_id' IN (SELECT value FROM json_each(?))"
+        params.append(json.dumps(allowed))
+    rows = db.execute(query + " ORDER BY updated DESC", params)
     for source in (room, *(json.loads(raw) for raw, in rows)):
         for message in reversed(source['messages']):
             place = message.get('location', source['location'])
             yield place, message, workspace_message_href(place, message['id'])
+    if room['project_id'] is None:
+        return
     visible=WorkRecords.visible('task', 't.id')
     rows = db.execute(f"""SELECT c.data FROM collaboration c JOIN tasks t ON t.id=json_extract(c.data,'$.task_id')
         LEFT JOIN record_scopes s ON s.kind='task' AND s.record_id=t.id
@@ -121,7 +130,7 @@ def context_for(db, room, provider, topic, excluded, *, inherited=(), historical
         # Check current visibility and exact originals. A moved/deleted record cannot be
         # pulled back into the prompt just because it was once in a chapter's handoff.
         wanted={value['message_id']:value for value in saved}
-        for place,message,href in originals(db,room):
+        for place,message,href in originals(db,room,inherited=saved):
             prior=wanted.get(message['id'])
             if (prior and message['id'] not in excluded and message['id'] not in historical
                     and prior['text_sha256']==text_hash(message['text'])):

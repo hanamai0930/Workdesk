@@ -221,27 +221,7 @@
           await load({refresh:false,generation});
           if(generation!==v.generation)return;
         }
-        // Direct Chat has its own draft per API provider, separate from Work
-        // and from the website's local opening message.
-        if(!v.activeChat&&(chatEntry?.route==='api'||parts[0]==='api')){
-          const services=features.chatPresentation().apiServices,defaults=chatDefaults();
-          const next=chatEntry?.route==='api'?services.find(row=>row.provider===chatEntry.provider):
-            parts[1]?services.find(row=>(row.partner_id||row.provider)===parts[1]):
-            services.find(row=>row.ready&&row.provider===defaults?.chatApiProvider)||services.find(row=>row.ready)||services[0];
-          if(!next)throw Error('暂时无法读取这位伙伴的 API 直聊配置。');
-          features.restoreApi(next);
-          if(chatEntry?.route==='api'){
-            const route='chat/api/'+encodeURIComponent(next.partner_id||next.provider);
-            window.history.replaceState(null,'','#'+route);state.route=route;
-          }
-        }else{
-          features.restore('chat',v.activeChat);
-          if(v.activeChat&&!v.chatInput)v.chatInput=v.chats.find(c=>c.id===v.activeChat)?.prompt||'';
-          if(!v.activeChat){
-            if(!v.chatInput)Object.assign(v,chatDefaults());
-            if(chatEntry?.route==='web')Object.assign(v,{chatRoute:'web',chatProvider:chatEntry.provider,chatEmbedded:false});
-          }
-        }
+        if(!v.activeChat){location.hash='#workspace';return;}
         draw();features.pollChat();return;
       }
       if(features.special())return;
@@ -389,13 +369,13 @@
     else if(kind==='app')body=`<div class="wk-menu-item">${icon('cpu')}<span>Workdesk<small>本地工作台</small></span></div><div class="wk-menu-divider"></div>${link('伙伴连接','#settings/partners','cpu')}${link('额度与用量','#settings/usage','history')}${link('插件与 Skills','#extensions','plug')}${item('切换明暗主题','theme','sun')}${link('设置','#settings','settings')}<div class="wk-menu-divider"></div>${diagnosticsLink()}${link('运行与恢复','#settings/operations','refresh')}`;
     else if(kind==='more')body=item('新建页面','more-tool','edit','data-tool="page"')+
       item('新建演示文稿','more-tool','panel','data-tool="presentation"')+item('打开文件','more-tool','folder','data-tool="files"')+
-      item('侧边聊天','sidechat','chat');
+      (v.mode==='chat'?'':item('侧边聊天','sidechat','chat'));
     else if(kind==='conversation'){
       const chat=v.chats.find(c=>c.id===v.activeChat),record=chat||records().find(r=>r.id===(v.dialogue?.id||task()?.id));
       body=item('重命名','rename','edit')+item(record?.pinned?'取消置顶':'置顶','pin','pin')+
         item('移动到项目','move-project','folder')+(record?.list_project||record?.project?item('移出项目','remove-project','close'):'')+
-        '<div class="wk-menu-divider"></div>'+(v.mode==='work'&&v.type==='independent'&&v.detail?.task.spec.runtime_mode==='official'?item('工作端控制','native-panel','panel'):'')+item('新建侧边聊天','sidechat','chat')+
-        item(chat?'在新聊天中开启分支':'分叉为新工作草稿','fork','workflow',chat?.pending?'disabled':'')+item('计划任务','schedule','history')+
+        '<div class="wk-menu-divider"></div>'+(v.mode==='work'&&v.type==='independent'&&v.detail?.task.spec.runtime_mode==='official'?item('工作端控制','native-panel','panel'):'')+
+        (chat?'':item('新建侧边聊天','sidechat','chat')+item('分叉为新工作草稿','fork','workflow')+item('计划任务','schedule','history'))+
         '<div class="wk-menu-divider"></div>'+item('分享 / 导出','share','file')+item('复制链接','copy-link','link')+
         item('复制对话文字','copy','copy')+item('在新窗口中打开','window','panel')+
         '<div class="wk-menu-divider"></div>'+item(record?.archived?'取消归档':'归档',record?.archived?'unarchive':'archive','save');
@@ -1071,14 +1051,7 @@
     closeMenu();
     if(await features.act(action,el))return;
     if(action==='close'){fullSend=null;$('#wb-dialog').close();return;}
-    if(action==='new'&&v.mode==='chat'){
-      const parent=v.chats.find(c=>c.id===v.activeChat);
-      if(parent?.list_project){const r=await command('work-item.chat-create',{project_id:parent.list_project,provider:parent.provider,route:parent.route});await features.refresh();await go('#chat/'+r.chat.id);return;}
-      if(v.chatRoute==='api'&&v.chatApiProvider){
-        const service=features.chatPresentation().api;
-        await go('#chat/api/'+encodeURIComponent(service?.partner_id||v.chatApiProvider));return;
-      }
-    }
+    if(action==='new'&&v.mode==='chat'){location.hash='#workspace//group/chat';return;}
     if(action==='clear-resource'){delete v.formDraft.resourceSelection;delete v.formDraft.resourceName;features.autosave();draw();return;}
     if(action==='new'){const selected=v.mode==='chat'?{chatProvider:v.chatProvider,chatRoute:v.chatRoute,chatApiProvider:v.chatApiProvider,chatApiModel:v.chatApiModel,chatThinking:v.chatThinking,chatSearch:v.chatSearch}:null;v.input='';v.chatInput='';v.detail=null;v.dialogue=null;v.activeChat=null;if(v.mode==='chat'){v.chatEmbedded=false;v.chatFiles=[];v.chatSearchQuery='';}await go(v.mode==='work'?'#work':'#chat',v.mode==='work');if(selected){Object.assign(v,selected,chatDefaults());v.chatInput='';draw();}return;}
     if(action==='back'){history.back();return;}if(action==='forward'){history.forward();return;}
@@ -1117,7 +1090,7 @@
     if(action==='copy-input'){await copyText(v.input);return;}
     if(action==='rename'){modal('重命名',`<form id="wb-rename-form"><label class="wk-field">名称<input class="wk-input" name="title" required maxlength="160" value="${h(title())}"></label><button type="submit" class="wk-button primary">保存</button></form>`);return;}
     if(action==='pin'){const flag=v.activeChat?v.chats.find(c=>c.id===v.activeChat)?.pinned:display(v.dialogue?'dialogue':'task',v.dialogue?.id||task()?.id).pinned;await saveRecord({pinned:!flag});closeMenu();return;}
-    if(action==='archive'){await saveRecord({archived:true});closeMenu();go(v.mode==='work'?'#work':'#chat');return;}
+    if(action==='archive'){await saveRecord({archived:true});closeMenu();go(v.mode==='work'?'#work':'#chat/records');return;}
     if(action==='help'){modal('Workdesk',`<p class="wk-note">Chat：默认通过已配置工作端发送文本对话，各段聊天独立保存正文。也可使用官方网页入口；网页会话由官方管理。</p><p class="wk-note">Work：先选择场景、工作方式和项目，再确认开始。独立工作开始后模型固定；工作场景同样固定。</p><p class="wk-note">会话保存对话历史；工作区表示项目文件位置。目录独立不等于执行沙箱。</p><p class="wk-note"><a href="#settings" data-wb-close-link>设置与服务状态</a></p>`);return;}
   }
   function searchResults(query){return features.searchResults(query);}

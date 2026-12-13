@@ -214,11 +214,11 @@ export function QuickWorkspace({ projectId, records = [], currentChat, children,
     };
   }, []);
   useLayoutEffect(() => {
-    if (!requestedTool) return;
+    if (!requestedTool || (currentChat && requestedTool.tool==='chat')) return;
     if (requestedTool.tool === 'files') setFileQuery(requestedTool.file || '');
     open(requestedTool.tool);
     if (requestedTool.tool === 'chat') void window.WorkdeskWorkbench?.perform('sidechat');
-  }, [requestedTool]);
+  }, [requestedTool,currentChat]);
 
   function close(tool: Exclude<Tool, 'start'>) {
     setTabs(previous => previous.filter(tab => tab !== tool));
@@ -288,7 +288,7 @@ export function QuickWorkspace({ projectId, records = [], currentChat, children,
           </>}
         </ul>}
         <div className="wd-quick-grid">
-          {Object.entries(tools).map(([key, { label, Icon }]) => <button key={key} type="button"
+          {Object.entries(tools).filter(([key])=>!currentChat||key!=='chat').map(([key, { label, Icon }]) => <button key={key} type="button"
             data-wb={key === 'chat' ? 'sidechat' : undefined}
             onClick={() => key === 'files' ? browseFiles('') : open(key as Exclude<Tool, 'start'>)}>
             <Icon aria-hidden="true"/><span>{label}</span>

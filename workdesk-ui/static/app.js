@@ -87,10 +87,8 @@ function updateSidebar(){
   if(window.WorkdeskWorkbench){window.WorkdeskWorkbench.renderSidebar();return;}
   if(state.data)legacyUpdateSidebar();
 }
-let routeRequest=0, connectionReturn='', chatEntry=null;
+let routeRequest=0, connectionReturn='';
 const isConnect=target=>/^connect(?:\/|$)/.test(target);
-const chatAccount=status=>Object.keys(status?.chat_accounts||{}).find(id=>status.chat_accounts[id]);
-const chatApi=status=>Object.values(status?.chat_api_connections??status?.api_connections??{}).some(Boolean);
 function showWorkspaceSurface(active){
   const legacy=document.getElementById('root'),stage=document.getElementById('workspace-stage');
   if(!legacy||!stage||stage.hidden===!active)return;
@@ -101,13 +99,15 @@ function showWorkspaceSurface(active){
 }
 async function route(){
   const request=++routeRequest;
-  const originalRequest=location.hash.slice(1)||(document.documentElement.dataset.workdeskChannel==='development'?'workspace':'chat');
-  if(!location.hash&&originalRequest==='workspace')history.replaceState(history.state,'','#workspace');
-  const requested=originalRequest;
-  const localResources=/^(?:resources|workspace|discussion|maintenance)(?:\/|$)/.test(requested);
-  if(requested!=='chat')chatEntry=null;
+  const hash=location.hash.slice(1);
+  const requested=hash==='connect/web'?'official-chat':
+    !hash||/^(?:chat\/?|chat\/api(?:\/.*)?|home)$/.test(hash)?'workspace':hash;
+  if(requested!==hash)history.replaceState(history.state,'','#'+requested);
+  const official=/^official-chat(?:\/|$)/.test(requested);
+  const localResources=official||/^(?:resources|workspace|discussion|maintenance|chat)(?:\/|$)/.test(requested);
   let current=requested,connectionStatus=null,connectionRequired=false;
-  if(window.WorkdeskReact?.connectionSetup){
+  if(official)delete document.body.dataset.connectionRequired;
+  else if(window.WorkdeskReact?.connectionSetup){
     try{connectionStatus=await api('v1/connection-setup');}catch{/* Render the setup retry page. */}
     if(request!==routeRequest)return;
     connectionRequired=!connectionStatus?.ready;
@@ -127,10 +127,6 @@ async function route(){
       if(connectionRequired&&!developmentLocal&&isConnect(requested))document.body.dataset.connectionRequired='true';
       else delete document.body.dataset.connectionRequired;
       if(isConnect(requested)&&state.route&&!isConnect(state.route))connectionReturn=state.route;
-      if(!localResources&&!location.hash&&!chatApi(connectionStatus)&&!chatAccount(connectionStatus)){
-        current=connectionRequired?'connect':'work';
-        history.replaceState(history.state,'','#'+current);
-      }
     }
   }
   const parts=current.split('/');
@@ -139,7 +135,7 @@ async function route(){
     return;
   }
   if(request!==routeRequest)return;
-  showWorkspaceSurface(parts[0]==='workspace');
+  showWorkspaceSurface(official||parts[0]==='workspace');
   document.body.dataset.activePage=parts[0];
   document.body.toggleAttribute('data-v21-chrome',document.documentElement.dataset.workdeskChannel==='development'&&
     ['settings','resources','extensions','records','work-items','results','monitor','files','planning','projects','maintenance','libraries','management'].includes(parts[0]));
@@ -166,10 +162,14 @@ async function route(){
     window.WorkdeskWorkbench?.renderSidebar();
     return;
   }
-  if(parts[0]==='workspace'){
+  if(official||parts[0]==='workspace'){
     state.route=current;state.generation++;
     window.WorkdeskWorkbench?.leave();
     window.WorkdeskControl?.leave();window.WorkdeskCollaboration?.leave();
+    if(official){
+      window.WorkdeskReact.officialChat(document.getElementById('workspace-stage'),{provider:parts[1]||''});
+      return;
+    }
     const decode=value=>{try{return decodeURIComponent(value||'');}catch{return '';}};
     const channel=decode(parts[2]);
     const selection=parts[4]==='message'&&parts.length===9&&parts.slice(6).every(value=>/^\d+$/.test(value))?
@@ -199,16 +199,10 @@ async function route(){
     state.route='connect';state.generation++;
     window.WorkdeskWorkbench?.leave();
     window.WorkdeskControl?.leave();window.WorkdeskCollaboration?.leave();
-    const initialMode=parts[1]==='chat-api'?'chat-api':parts[1]==='work-api'?'api':parts[1]==='web'?'chat':undefined;
-    window.WorkdeskReact.connectionSetup($('#main'),{routeKey:request,initialStatus:connectionStatus,initialMode,initialChatApi:parts[2],onEnter:(status,target)=>{
-      let next=target?'chat':connectionReturn;
-      chatEntry=target||null;
+    const initialMode=parts[1]==='chat-api'?'chat-api':parts[1]==='work-api'?'api':undefined;
+    window.WorkdeskReact.connectionSetup($('#main'),{routeKey:request,initialStatus:connectionStatus,initialMode,initialChatApi:parts[2],onEnter:()=>{
+      const next=initialMode==='chat-api'||!connectionReturn||isConnect(connectionReturn)?'workspace':connectionReturn;
       connectionReturn='';
-      const canChat=chatApi(status)||chatAccount(status);
-      if(!next||isConnect(next)||(!target&&connectionRequired&&!canChat&&['home','chat'].includes(next))||
-          (connectionRequired&&next==='work'&&!Object.values(status.connections).some(Boolean)&&canChat)){
-        next=canChat?'chat':'work';
-      }
       location.hash='#'+next;
     }});
     return;
@@ -216,8 +210,7 @@ async function route(){
   if(['chat','work','home','drafts','archives','schedules'].includes(parts[0])){
     state.route=current;state.generation++;
     window.WorkdeskControl?.leave();window.WorkdeskCollaboration?.leave();
-    const target=parts[0]==='chat'&&!parts[1]?chatEntry:null;chatEntry=null;
-    await window.WorkdeskWorkbench.render(parts[0]==='home'?[]:parts.slice(1),connectionStatus?.connections,target);return;
+    await window.WorkdeskWorkbench.render(parts.slice(1),connectionStatus?.connections);return;
   }
   window.WorkdeskWorkbench?.leave();
   if(parts[0]==='settings')window.WorkdeskWorkbench?.renderSidebar();

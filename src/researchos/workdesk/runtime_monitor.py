@@ -86,10 +86,16 @@ class RuntimeMonitor:
             partner_runs.sort(key=lambda row:(-(row['started'] or 0),row['id']))
             api_chats=[];seen=set()
             for turn in sorted(self.c.all(db,'ui_chat_turn'),key=lambda t:t['created'],reverse=True):
-                if turn['chat_id'] in seen:continue
+                if turn.get('workspace_reply'):
+                    if turn['state'] not in ACTIVE:continue
+                    room=self.c.get(db,'discussion_room',turn['chat_id'])
+                    chat={'id':room['id'],'title':room['title'],'pending':turn['id']}
+                else:
+                    if turn['chat_id'] in seen:continue
+                    chat=self.c.get(db,'ui_chat',turn['chat_id'])
                 seen.add(turn['chat_id'])
                 if scope=='attention' and turn['state'] not in ACTIVE|UNKNOWN:continue
-                chat=self.c.get(db,'ui_chat',turn['chat_id']);worker=self.s.ui_features.chats.api.workers.get(turn['id'])
+                worker=self.s.ui_features.chats.api.workers.get(turn['id'])
                 api_chats.append({'chat_id':chat['id'],'turn_id':turn['id'],'title':chat['title'],'state':turn['state'],'created':turn['created'],
                                   'local_worker_alive':bool(worker and worker['thread'].is_alive()),'stop_requested':turn.get('stop_requested',False),
                                   'error':turn.get('error'),'usage':turn.get('usage'),'model':turn['config']['model'],

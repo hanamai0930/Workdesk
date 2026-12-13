@@ -474,6 +474,9 @@ class Service(TaskDraftCommands, TaskExecutionCommands):
                 worker=self.workers.get(receipt['signal_stop'])
                 if worker:worker['stop'].set()
             if fresh and receipt.get('launch_chat_turn'):self.ui_features.chats.api.launch(receipt['launch_chat_turn'])
+            if fresh:
+                for turn in receipt.get('launch_chat_turns', []):
+                    self.ui_features.chats.api.launch(turn)
             if fresh and receipt.get('stop_chat_turn'):self.ui_features.chats.api.signal(receipt['stop_chat_turn'])
         return {'receipt':receipt,'replayed':not fresh,'command_id':command_id}
 

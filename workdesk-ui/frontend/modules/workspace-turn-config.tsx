@@ -10,6 +10,7 @@ export type TurnScope='turn'|'session';
 export const workSlot='work';
 type Changes=Record<string,TurnSelection|null>;
 type Props={
+  chatApi?:import('./workspace-chat-data').ChatApiOptions;
   side:Side; pureChat:boolean; grouped:boolean; partners:string[]; initialScope:TurnScope; focusPermission?:boolean; current?:string; recipients:string[];
   choices:Choice[]; turn:TurnSelections; session:TurnSelections; confirmation?:string;
   defaultChoice:(id:string)=>Choice|undefined;
@@ -22,7 +23,7 @@ function connectionLabel(choice:Choice) {
   return connectionName(choice.connection);
 }
 
-export function WorkspaceTurnConfig({side,pureChat,grouped,partners,initialScope,focusPermission,current,recipients,choices,turn,session,confirmation,defaultChoice,onCancel,onSave}:Props) {
+export function WorkspaceTurnConfig({side,pureChat,grouped,partners,initialScope,focusPermission,current,recipients,choices,turn,session,confirmation,defaultChoice,onCancel,onSave,chatApi}:Props) {
   const dialog=useRef<HTMLDialogElement>(null);
   const permissionField=useRef<HTMLSelectElement>(null);
   const [scope,setScope]=useState(initialScope);
@@ -38,6 +39,8 @@ export function WorkspaceTurnConfig({side,pureChat,grouped,partners,initialScope
   },[focusPermission]);
 
   const own=choices.filter(item=>item.member.provider===active);
+  const api=chatApi?.[active];
+  const reason=api?.unavailable||api?.preferred;
   const slot=side==='work'?workSlot:active;
   const existing=scope==='turn'?turn:session;
   const inherited=scope==='turn'?session[slot]:undefined;
@@ -85,7 +88,7 @@ export function WorkspaceTurnConfig({side,pureChat,grouped,partners,initialScope
     </div>
     <div className={'wd-turn-layout'+(grouped?' grouped':'')}>
       {grouped&&<aside className="wd-turn-people" aria-label="选择伙伴">{partners.map(id=>{
-        const available=choices.some(item=>item.member.provider===id);
+        const available=choices.some(item=>item.member.provider===id)||chatApi?.[id]?.unavailable;
         return <button type="button" key={id} aria-pressed={id===active} onClick={()=>setActive(id)}>
           <WorkspaceAvatar provider={id}/><span className="cut">{partnerName(id)}</span>
           {(!available||selected.includes(id)||pickedWork===id)&&<small>{!available?'无连接':side==='work'?'执行伙伴':'已点名'}</small>}
@@ -94,12 +97,13 @@ export function WorkspaceTurnConfig({side,pureChat,grouped,partners,initialScope
       <section className="wd-turn-panel" aria-label="伙伴配置">
         <div className="wd-turn-person">
           <WorkspaceAvatar provider={active}/>
-          <div><b>{partnerName(active)}</b><small>{value?(source==='待保存'?source:'当前取自'+source):own.length?'请选择可用连接':'无可用连接'}</small></div>
-          {grouped&&side==='chat'&&own.length>0&&<button className="chip" type="button" aria-pressed={selected.includes(active)}
+          <div><b>{partnerName(active)}</b><small>{reason?'API · '+api?.member.model:value?(source==='待保存'?source:'当前取自'+source):own.length?'请选择可用连接':'无可用连接'}</small></div>
+          {grouped&&side==='chat'&&(own.length>0||!!api?.unavailable)&&<button className="chip" type="button" aria-pressed={selected.includes(active)}
             onClick={()=>setSelected(previous=>previous.includes(active)?previous.filter(id=>id!==active):[...previous,active])}>
             {selected.includes(active)?'移除点名':'加入本轮'}</button>}
           {grouped&&side==='work'&&value&&pickedWork!==active&&<button className="chip" type="button" onClick={()=>choose(value,value.value)}>设为执行伙伴</button>}
         </div>
+        {reason&&<p className="sub">{reason}。API 回复按用量计费。{own.length>0&&'下方配置适用于工作端。'}</p>}
         {own.length>0?<div className="wd-turn-fields">
           <label>连接<select aria-label={side==='chat'?'点名 '+partnerName(active):'执行连接'} value={value?.connection.id||''} onChange={event=>{
             const next=own.find(item=>item.connection.id===event.target.value);
@@ -131,7 +135,7 @@ export function WorkspaceTurnConfig({side,pureChat,grouped,partners,initialScope
               <small>{side==='chat'&&'用于这位伙伴从 Chat 发起的新委托。普通回复沿用讨论配置。'}{modes.find(mode=>mode.id===value?.value.access)?.description}</small>
             </>:<p>纯聊天保存对话。转为正式工作区后可设置委托权限。</p>}
           </div>
-        </div>:<div className="wd-turn-unavailable"><p>请先连接 {partnerName(active)}。</p><a href={'#settings/partners/'+encodeURIComponent(active)} onClick={onCancel}>查看伙伴连接</a></div>}
+        </div>:!reason&&<div className="wd-turn-unavailable"><p>请先连接 {partnerName(active)}。</p><a href={'#settings/partners/'+encodeURIComponent(active)} onClick={onCancel}>查看伙伴连接</a></div>}
         {requireAck&&<label className="wd-turn-confirm">
           <input type="checkbox" checked={!!isConfirmed} onChange={event=>setAccepted(event.target.checked?selectionStamp(fullValue.value):undefined)}/>
           我确认本轮对 {partnerName(fullValue.member.provider)} 使用完全访问权限

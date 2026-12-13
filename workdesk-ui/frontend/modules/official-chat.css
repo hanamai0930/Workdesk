@@ -1,0 +1,45 @@
+@scope ([data-ui-module="workspace-chat"]) {
+  .wd-official {
+    --ink:light-dark(#22293b,#e1e5ef);
+    --muted:light-dark(#626d82,#afb8cb);
+    --line:light-dark(#dfe4ef,#343e52);
+    --surface:light-dark(#fff,#202632);
+    height:100dvh;
+    display:flex;
+    flex-direction:column;
+    overflow:auto;
+    color:var(--ink);
+    background:light-dark(#f7f8fb,#191e29);
+    font:14px/1.55 "Segoe UI Variable","Microsoft YaHei UI",sans-serif;
+  }
+  .wd-official header { display:flex; align-items:center; gap:12px; padding:10px 16px; background:var(--surface); border-bottom:1px solid var(--line); }
+  .wd-official header strong { flex:1; text-align:center; }
+  .wd-official :is(a,button) {
+    display:flex;
+    align-items:center;
+    gap:8px;
+    padding:6px;
+    text-decoration:none;
+    border:none;
+    border-radius:6px;
+    background:transparent;
+    color:inherit;
+    cursor:pointer;
+  }
+  .wd-official svg { width:17px; height:17px; flex:none; }
+  .wd-official section { width:min(790px,90%); margin:auto; padding:36px 0 12vh; }
+  .wd-official h1 { font-size:clamp(22px,3vw,30px); margin:0; font-weight:600; }
+  .wd-official p { color:var(--muted); margin:0; padding:6px 0 22px; }
+  .wd-official nav { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr)); gap:12px; }
+  .wd-official nav a { padding:18px; gap:14px; border:1px solid var(--line); border-radius:12px; background:var(--surface); }
+  .wd-official :is(a,button):hover { background:light-dark(#eaf0fb,#2c354b); }
+  .wd-official nav .av {
+    display:grid; place-items:center; width:40px; height:40px; border-radius:11px; flex:none;
+    background:var(--tint); color:var(--fg); font-size:20px; font-weight:600;
+  }
+  .wd-official .av img { width:24px; height:24px; object-fit:contain; }
+  .wd-official b { font-size:16px; font-weight:600; }
+  .wd-official small { color:var(--muted); display:block; overflow-wrap:anywhere; }
+  .wd-official nav svg { color:var(--muted); margin-left:auto; }
+  .wd-official-slot { flex:1; min-height:0; display:grid; place-items:center; }
+}

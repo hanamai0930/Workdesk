@@ -62,7 +62,7 @@ export function WorkspaceChatActions({action,chat,channel,side,data,onOrganized,
       }
     });
   }
-  const branch=(id:string)=>submit('workspace-chat.branch',{channel,side,project_id:id});
+  const branch=(id:string|null)=>submit('workspace-chat.branch',{channel,side,project_id:id});
   const section=(value:string)=>submit('workspace-chat.organize',{section:value});
   function copy(value?:string){void run(async()=>{
     const text=value??(await coreClient.request<Transcript>(transcriptPath)).markdown;
@@ -88,7 +88,8 @@ export function WorkspaceChatActions({action,chat,channel,side,data,onOrganized,
     <div className="wd-chat-action-body">
       <strong>{chat.title}</strong>
       {(action==='move'||action==='branch')&&(!branchTarget?<div className="wd-chat-choices">
-        {action==='branch'&&projectChoice(chat.project_id,'当前项目 · '+(sourceProject?.name||''))}
+        {action==='branch'&&chat.project_id&&projectChoice(chat.project_id,'当前项目 · '+(sourceProject?.name||''))}
+        {action==='branch'&&!chat.project_id&&<button className="wd-chat-choice" type="button" disabled={blocked} onClick={()=>branch(null)}>不在项目中聊天</button>}
         {targets.map(p=>projectChoice(p.id,p.name))}
         {action==='move'&&!targets.length&&<p>当前没有其他可选项目。</p>}
       </div>:<><p>这条聊天关联了原项目的记录。可在「{data.projects.find(p=>p.id===branchTarget)?.name}」创建分支，原聊天及关联资料保留。</p>

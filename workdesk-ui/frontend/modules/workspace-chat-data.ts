@@ -10,10 +10,11 @@ export type WorkspaceSpaceRead = {configuration:SpaceConfiguration;used_bytes:nu
   records_bytes:number|null; resources_bytes:number; trash_bytes:number; backups_bytes:number|null};
 export type ProjectDirectoryEntry = {id:string;path:string;primary:boolean};
 export type Project = {directory_execution_only?:boolean;directories?:ProjectDirectoryEntry[];pinned?:boolean; revision?:string; id:string; name:string; root:string; kind?:'formal'|'temporary'|'pure'; parent_id?:string|null; local_bytes?:number|null; migration_problem?:string};
-export type WorkspaceChat = {workspace_owner_id?:string;section?:string;organize_revision?:number; pinned?:boolean; unread?:boolean; archived?:boolean; last_channel?:string; last_side?:Side; id:string; project_id:string; title:string; created:number; updated:number;
+export type WorkspaceChat = {workspace_owner_id?:string;section?:string;organize_revision?:number; pinned?:boolean; unread?:boolean; archived?:boolean; last_channel?:string; last_side?:Side; id:string; project_id:string|null; title:string; created:number; updated:number;
   initial_turn?:Member&{side:Side};
   handoff?:{chat_id:string;title:string;note:string;href:string;references:Original[];decision_refs?:DecisionProof[];pending_work?:ChapterTask[]}};
-export type Member = {provider:string; model:string; effort:string; tier:string; connection_id:string; connection_revision:string};
+export type Member = {provider:string; model:string; effort:string; tier:string; connection_id:string; connection_revision:string; api_reason?:string};
+export type ChatApiOptions = Record<string,{member:Member;unavailable?:string|null;preferred?:string|null}>;
 type Model = {id:string; name?:string; default_effort?:string; efforts?:string[]; tiers?:string[]};
 type ConnectionRoute = 'account'|'api';
 export type PermissionMode = {id:string; name:string; description?:string; supported?:boolean; requires_computer_window?:boolean};
@@ -39,8 +40,8 @@ export type Compaction = {id:string;provider:string;at:number;number:number};
 export type Room = {id:string; revision:number; messages:Message[]; can_continue?:boolean; problem?:string; pending?:{member:Member; run_id?:string; source?:{run_id?:string}}; chapters?:{id:string;title:string;at:number;previous_message_id:string;number:number;handoff?:Original[];handoff_note?:string;work_id?:string;
   decision_refs?:DecisionProof[];pending_work?:ChapterTask[]}[];
   handoff_receipts?:HandoffReceipt[]; compactions?:Compaction[];
-  replies?:{id:string;member:Member;message_id:string;status:string;at:number;started_at?:number;state?:string;problem?:string;can_steer?:boolean;round?:number;mode?:string;source?:{run_id?:string;attempt_id:string}}[]};
-export type ChatRead = {sections?:string[];projects:Project[]; chats:WorkspaceChat[]; connections:Catalog; records_bytes?:number|null;space?:WorkspaceSpaceRead; chat?:WorkspaceChat; room?:Room};
+  replies?:{id:string;member:Member;message_id:string;status:string;at:number;started_at?:number;state?:string;problem?:string;partial?:string;can_steer?:boolean;round?:number;mode?:string;source?:{run_id?:string;attempt_id:string}}[]};
+export type ChatRead = {chat_api?:ChatApiOptions;sections?:string[];projects:Project[]; chats:WorkspaceChat[]; connections:Catalog; records_bytes?:number|null;space?:WorkspaceSpaceRead; chat?:WorkspaceChat; room?:Room};
 type Origin = {chat_id:string; channel:string; side:Side};
 type FileFingerprint = {sha256:string; bytes:number};
 export type DeliveryVerification = {state:'passed'|'failed'|'incomplete'; issues:string[]; checks:string[]};
@@ -59,6 +60,7 @@ export type Version = import('./workspace-file-sidebar').WorkspaceFilePreview & 
 export type VersionRead = {file:string; files:string[]; before:Version|null; after:Version|null; diff?:string};
 
 export type View = {chatId:string; channel:string; side:Side; taskId?:string; taskFile?:boolean; workVersion?:string; workAttempt?:string; workInstruction?:string; messageId?:string; selection?:{revision:number;start:number;end:number}};
+export const draftHref=(channel:string)=>'#workspace//'+encodeURIComponent(channel)+'/chat';
 export function workspaceHref(chatId:string, channel='group', side:Side='chat', item?:{kind:'task'|'message'; id:string; file?:boolean}) {
   return chatId?'#workspace/'+[chatId,channel,side,...(item?[item.kind,item.id]:[]),...(item?.kind==='task'&&item.file?['file']:[])].map(encodeURIComponent).join('/'):'#workspace';
 }

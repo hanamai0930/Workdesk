@@ -205,6 +205,16 @@ func sameComputerPermission(old map[string]any, access string) bool {
 	return (previous["value"] == "computer_only") == (access == "computer_only")
 }
 
+func (a *App) projectlessChatTask(spec, link map[string]any, access string) bool {
+	task := str(link["parent_task_id"])
+	room, _ := spec["cooperative"].(map[string]any)
+	materials, frozen := spec["materials"].(map[string]any)
+	return uuidPattern.MatchString(task) && spec["project_id"] == "" && spec["work_mode"] == "cooperative" &&
+		room["discussion"] == "room" && uuidPattern.MatchString(str(room["room_id"])) && frozen && len(materials) == 0 &&
+		access == "workspace" && link["workspace_collaboration"] == nil && link["scene_mcp"] == nil &&
+		link["resume_session"] == nil && samePartnerWorkspace(link["workspace"], filepath.Join(a.Profile.DataRoot, "tasks", task, "chat-work"))
+}
+
 func samePartnerWorkspace(left, right any) bool {
 	return str(left) != "" && str(right) != "" && strings.EqualFold(filepath.Clean(str(left)), filepath.Clean(str(right)))
 }
@@ -443,6 +453,12 @@ func (a *App) partnerTask(method string, p map[string]any) (any, error) {
 				}
 				link["scene_mcp"] = servers
 			}
+		}
+		if parent["project_id"] == "" {
+			if !a.projectlessChatTask(spec, link, value) {
+				return nil, errors.New("无项目聊天的任务来源、权限或运行目录不符")
+			}
+			link["projectless_chat"] = true
 		}
 		command := map[string]any{"id": taskPartnerCommandID("start", str(p["task_id"]), str(p["attempt_id"])), "kind": "partner.run", "payload": map[string]any{"connection_id": binding["id"], "connection_revision": connection["revision"], "project_id": parent["project_id"], "prompt": prompt, "work_access": value, "confirm_full_access": value == "full"}}
 		if _, err = a.partnerCommandWithParent(command, link); err != nil {

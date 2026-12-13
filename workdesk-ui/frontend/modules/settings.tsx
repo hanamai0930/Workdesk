@@ -10,7 +10,6 @@ import { CompatibilityReview } from './settings-compatibility';
 import { BackupPlanPanel, PortablePreferences, DiagnosticExport } from './settings-maintenance';
 import { AppearancePanel } from './settings-appearance';
 import { SettingsAccounts } from './settings-accounts';
-import { chatApiName } from '../lib/partner-labels';
 import { SettingsPartners } from './partners';
 import { SettingsUsage } from './settings-usage';
 import { SettingsInbox } from './settings-inbox';
@@ -603,36 +602,12 @@ export function SettingsPage(props: SettingsProps) {
       </> : <p role="status">暂无可用的任务通知设置。</p>;
       break;
     case 'chat': {
-      const chat=preferences?.chatDefaults??{route:'api',model:'deepseek-flash',provider:'codex'};
-      const apiProvider = chat.apiProvider || 'deepseek';
-      const models = preferences?.chatApiModels || {};
-      const modelsFor = (name: string) => Object.fromEntries((models[name] || []).map(model=>[model,chatApiName(name)+' · '+model]));
+      const apiProvider=preferences?.chatDefaults?.apiProvider||'deepseek';
       content = <>
         <Group title="聊天渠道">
-          {preferences ? <>
-            <SelectRow label="新聊天默认渠道" value={chat.route} values={{api:'API 连接',web:'官网聊天'}}
-              onChange={route=>void save('chatDefaults',{...chat,route})} disabled={blocked}/>
-            {chat.route==='api' && <>
-              <SelectRow label="默认 API 厂商" value={apiProvider} values={Object.fromEntries(Object.keys(models).filter(key=>models[key].length).map(key=>[key,chatApiName(key)]))}
-                onChange={value=>void save('chatDefaults',{...chat,apiProvider:value,model:models[value][0]})} disabled={blocked || !Object.keys(models).length}/>
-              <SelectRow label="API 默认模型" value={chat.model} values={modelsFor(apiProvider)}
-                unavailableLabel={(chat.model || '未选择型号') + ' · 当前 API 厂商不可用，请重新选择'}
-                onChange={model=>void save('chatDefaults',{...chat,apiProvider,model})} disabled={blocked || !models[apiProvider]?.length}/>
-            </>}
-            {chat.route==='web' && <SelectRow label="默认官网" value={chat.provider}
-              values={Object.fromEntries((preferences.chatWebProviders || []).map(item => [item.id,item.name]))}
-              unavailableLabel="原官网当前不可用，请重新选择"
-              onChange={provider=>void save('chatDefaults',{...chat,provider})} disabled={blocked || !preferences.chatWebProviders?.length}/>}
-          </> : <Row label="启动默认渠道"><span>DeepSeek API</span></Row>}
-          {document.documentElement.dataset.workdeskChannel==='development'?<>
-            <Row label="连接与账号"><LinkButton href="#settings/partners">管理伙伴连接</LinkButton></Row>
-            <Row label="API 直聊"><LinkButton href={'#connect/chat-api/'+encodeURIComponent(apiProvider)}>管理 API Key</LinkButton></Row>
-            <Row label="打开聊天"><LinkButton href="#workspace">打开 Chat</LinkButton></Row>
-          </>:<>
-            <Row label="API Chat Key"><LinkButton href={'#connect/chat-api/'+encodeURIComponent(apiProvider)}>管理 API Key</LinkButton></Row>
-            <Row label="官网登录"><LinkButton href="#connect/web">管理官网 Chat</LinkButton></Row>
-            <Row label="打开聊天"><LinkButton href="#chat">打开 Chat</LinkButton></Row>
-          </>}
+          <Row label="连接与账号"><LinkButton href="#settings/partners">管理伙伴连接</LinkButton></Row>
+          <Row label="Chat API"><LinkButton href={'#connect/chat-api/'+encodeURIComponent(apiProvider)}>管理 API Key</LinkButton></Row>
+          <Row label="打开聊天"><LinkButton href="#workspace">打开 Chat</LinkButton></Row>
         </Group>
         <Group title="聊天记录"><Row label="历史与归档"><LinkButton href="#records">查看记录</LinkButton></Row></Group>
       </>;

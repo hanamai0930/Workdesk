@@ -16,6 +16,7 @@ _snapshot_transaction = ContextVar('exact_task_snapshot_transaction', default=No
 def task_snapshot_transaction(task_root):
     """Rollback only input directories actually created in this call context."""
     root = Path(task_root).resolve()
+    parent = _snapshot_transaction.get()
     state = {'root': root, 'created': {}}
     token = _snapshot_transaction.set(state)
     try:
@@ -31,6 +32,11 @@ def task_snapshot_transaction(task_root):
                     raise ValueError('快照回滚目标已被替换。')
                 shutil.rmtree(target)
         raise
+    else:
+        # A reply may release its savepoint before the command commits.
+        # Keep its exact snapshots owned by the outer transaction until then.
+        if parent is not None and parent['root'] == root:
+            parent['created'].update(state['created'])
     finally:
         _snapshot_transaction.reset(token)
 
@@ -138,8 +144,7 @@ def select_files(root, names, forbidden=None, *, directories=True):
     return sorted(files),excluded
 
 
-def snapshot(root, names, destination, forbidden=None, binary_names=()):
-    names,excluded=select_files(root,names,forbidden)
+def create_input_directory(destination):
     destination=Path(destination)
     state = _snapshot_transaction.get(); target = None
     if state is not None:
@@ -155,6 +160,12 @@ def snapshot(root, names, destination, forbidden=None, binary_names=()):
         if target is not None and target.exists():
             plain(target, state['root'])
             value = target.stat(); state['created'][target] = (value.st_dev, value.st_ino)
+    return destination
+
+
+def snapshot(root, names, destination, forbidden=None, binary_names=()):
+    names,excluded=select_files(root,names,forbidden)
+    destination=create_input_directory(destination)
     manifest={};total=0
     for name in names:
         record=read_blob(root,name) if name in binary_names else read_text(root,name);total+=record['bytes']

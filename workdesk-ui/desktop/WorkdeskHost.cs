@@ -22,13 +22,6 @@ internal sealed class ChatView {
     public string Host = "";
 }
 
-internal sealed class ChatAppearance {
-    public string Background;
-    public double BackgroundOpacity;
-    public string Border;
-    public double BorderOpacity;
-}
-
 internal sealed partial class WorkdeskHost : Form {
     readonly Uri shellUrl;
     readonly string userRoot;
@@ -42,7 +35,6 @@ internal sealed partial class WorkdeskHost : Form {
     readonly WebView2 shell = new WebView2();
     readonly JavaScriptSerializer json = new JavaScriptSerializer();
     readonly Dictionary<string, ChatView> chats = new Dictionary<string, ChatView>();
-    readonly Dictionary<string, ChatAppearance> appearances = new Dictionary<string, ChatAppearance>();
     readonly Dictionary<string, string> sites = new Dictionary<string, string> {
         {"codex", "https://chatgpt.com/"}, {"deepseek", "https://chat.deepseek.com/"}, {"qwen", "https://chat.qwen.ai/"},
         {"claude", "https://claude.ai/"}, {"grok", "https://grok.com/"}, {"gemini", "https://gemini.google.com/"},
@@ -324,21 +316,11 @@ internal sealed partial class WorkdeskHost : Form {
                         }
                         return;
                     }
-                    if ((string)m["channel"]=="workdesk.chat.account") {await HandleChatAccount(m);return;}
                     if ((string)m["channel"]!="workdesk.chat") return;
                     string action=Convert.ToString(m["action"]);
                     if (action=="hide") {wantsChat=false;HideChats();WriteReport();return;}
                     string provider=Convert.ToString(m["provider"]);
                     if (!sites.ContainsKey(provider)) return;
-                    if (action=="appearance") {
-                        string background,border;double backgroundOpacity,borderOpacity;
-                        if(m.Count!=7 || !m.ContainsKey("background") || !m.ContainsKey("border") || !m.ContainsKey("backgroundOpacity") || !m.ContainsKey("borderOpacity") ||
-                           !TryChannels(m["background"],out background) || !TryChannels(m["border"],out border) ||
-                           !TryOpacity(m["backgroundOpacity"],out backgroundOpacity) || !TryOpacity(m["borderOpacity"],out borderOpacity))return;
-                        appearances[provider]=new ChatAppearance {Background=background,BackgroundOpacity=backgroundOpacity,Border=border,BorderOpacity=borderOpacity};
-                        if(chats.ContainsKey(provider) && chats[provider].Ready)await ApplyAppearance(chats[provider],provider);
-                        return;
-                    }
                     if (action=="reset") {if(chats.ContainsKey(provider)){var current=chats[provider];current.Ready=false;current.Status="loading";current.View.Visible=false;string start=Target(provider,null);if(current.View.Source!=null && current.View.Source.AbsoluteUri==start)current.View.Reload();else current.View.Source=new Uri(start);}return;}
                     if (action=="bounds") {UpdateBounds(m);LayoutSelected();return;}
                     if (action=="reload") {if(chats.ContainsKey(provider))chats[provider].View.Reload();else await ShowChat(provider,null);return;}
@@ -348,7 +330,7 @@ internal sealed partial class WorkdeskHost : Form {
                     await ShowChat(provider,requested);
                 } catch(Exception exc) {Publish("error",exc.GetType().Name);}
             };
-            await shell.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync("if(location.origin==="+json.Serialize(shellUrl.GetLeftPart(UriPartial.Authority))+"){window.WorkdeskDesktop={engine:'WebView2',chatViews:true,chatAccounts:true,windowPreferences:true,tray:"+(lifecycleChannel!=null?"true":"false")+",workLoginLinks:true,partnerBundlePicker:true};}");
+            await shell.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync("if(location.origin==="+json.Serialize(shellUrl.GetLeftPart(UriPartial.Authority))+"){window.WorkdeskDesktop={engine:'WebView2',chatViews:true,windowPreferences:true,tray:"+(lifecycleChannel!=null?"true":"false")+",workLoginLinks:true,partnerBundlePicker:true};}");
             // Forward only deliberate clicks on the shell's official Work login
             // link. Generic popups and all remote views keep their old rules.
             await shell.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(
@@ -420,7 +402,7 @@ internal sealed partial class WorkdeskHost : Form {
         if(chats.TryGetValue(provider,out c)) {
             if(c.View.CoreWebView2==null) {Publish("loading","");return;}
             if(!String.IsNullOrEmpty(requested) && c.View.Source.AbsoluteUri!=target) {c.Ready=false;c.View.Source=new Uri(target);}
-            if(selected==provider){if(c.Ready)await ApplyAppearance(c,provider);LayoutSelected();Publish(c.Status,"");}
+            if(selected==provider){LayoutSelected();Publish(c.Status,"");}
             return;
         }
         c=new ChatView {View=new WebView2()};chats.Add(provider,c);
@@ -436,42 +418,14 @@ internal sealed partial class WorkdeskHost : Form {
             c.Status="loading";if(selected==provider)Publish("loading","");
         };
         core.SourceChanged+=(sender,e)=> {Uri uri;if(Uri.TryCreate(core.Source,UriKind.Absolute,out uri))c.Host=uri.Host;WriteReport();};
-        core.NavigationCompleted+=async (sender,e)=> {
+        core.NavigationCompleted+= (sender,e)=> {
             c.Ready=true;c.Status=e.IsSuccess?"ready":"error";
-            if(e.IsSuccess)await ApplyAppearance(c,provider);
             if(selected==provider){LayoutSelected();Publish(c.Status,e.IsSuccess?"":e.WebErrorStatus.ToString());}
             WriteReport();
         };
         core.ProcessFailed+=(sender,e)=> {c.Status="error";c.Ready=false;if(selected==provider){LayoutSelected();Publish("error","WebViewProcessFailed");}WriteReport();};
         c.View.Source=new Uri(target);
         if(selected==provider)LayoutSelected();
-    }
-    async Task ApplyAppearance(ChatView c,string provider) {
-        if(probeBase==null && c.Host!=new Uri(sites[provider]).Host)return;
-        string rgb=provider=="codex"?"16,163,127":provider=="deepseek"?"77,107,254":"107,80,232";
-        ChatAppearance color;
-        if(!appearances.TryGetValue(provider,out color))color=new ChatAppearance {Background=rgb,BackgroundOpacity=.05,Border=rgb,BorderOpacity=.05};
-        string opacity=color.BackgroundOpacity.ToString("R",CultureInfo.InvariantCulture),borderOpacity=color.BorderOpacity.ToString("R",CultureInfo.InvariantCulture);
-        string script="(()=>{const id='workdesk-brand-tint',reduce=matchMedia('(prefers-reduced-motion: reduce)').matches;let e=document.getElementById(id);const created=!e;if(!e){e=document.createElement('div');e.id=id;e.setAttribute('aria-hidden','true');document.documentElement.append(e);}e.style.cssText='position:fixed;inset:0;box-sizing:border-box;pointer-events:none;z-index:2147483646;background:rgba("+color.Background+","+opacity+");border:1px solid rgba("+color.Border+","+borderOpacity+");opacity:1;transition:background-color '+(reduce?'0':'220')+'ms ease';if(created&&!reduce)e.animate([{opacity:0},{opacity:1}],{duration:220,easing:'ease-out'});})()";
-        try {await c.View.CoreWebView2.ExecuteScriptAsync(script);}catch(Exception) {}
-    }
-    static bool TryOpacity(object raw,out double value) {
-        value=0;
-        if(!(raw is int || raw is long || raw is double || raw is decimal))return false;
-        value=Convert.ToDouble(raw,CultureInfo.InvariantCulture);
-        return !Double.IsNaN(value) && !Double.IsInfinity(value) && value>=0 && value<=1;
-    }
-    static bool TryChannels(object raw,out string value) {
-        value=null;var channels=raw as System.Collections.IList;
-        if(channels==null || channels.Count!=3)return false;
-        var result=new string[3];
-        for(int i=0;i<3;i++) {
-            var item=channels[i];if(!(item is int || item is long || item is double || item is decimal))return false;
-            double n=Convert.ToDouble(item,CultureInfo.InvariantCulture);
-            if(Double.IsNaN(n) || Double.IsInfinity(n) || n<0 || n>255 || n!=Math.Floor(n))return false;
-            result[i]=((int)n).ToString(CultureInfo.InvariantCulture);
-        }
-        value=String.Join(",",result);return true;
     }
     // Test-only partial implementation is compiled into a separate fixture executable.
     partial void StartProbe();

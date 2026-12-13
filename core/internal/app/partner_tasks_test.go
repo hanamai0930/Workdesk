@@ -10,6 +10,26 @@ import (
 	"workdesk/core/internal/storage"
 )
 
+func TestProjectlessChatTaskUsesOnlyItsOwnRuntimeDirectory(t *testing.T) {
+	a := toolFixture(t)
+	id := ID()
+	spec := map[string]any{"work_mode": "cooperative", "project_id": "", "materials": map[string]any{},
+		"cooperative": map[string]any{"room_id": ID(), "discussion": "room"}}
+	link := map[string]any{"parent_task_id": id, "workspace": filepath.Join(a.Profile.DataRoot, "tasks", id, "chat-work")}
+	if !a.projectlessChatTask(spec, link, "workspace") || a.projectlessChatTask(spec, link, "full") {
+		t.Fatal("projectless discussion must use the frozen workspace permission")
+	}
+	link["scene_mcp"] = []any{"tools"}
+	if a.projectlessChatTask(spec, link, "workspace") {
+		t.Fatal("projectless chat bound a scene tool")
+	}
+	delete(link, "scene_mcp")
+	link["workspace"] = a.Profile.ProgramRoot
+	if a.projectlessChatTask(spec, link, "workspace") {
+		t.Fatal("projectless chat borrowed another directory")
+	}
+}
+
 func installPartnerNativeFeaturesFixture(t *testing.T, a *App) {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join("..", "..", "..", "src", "researchos", "workdesk", "partners", "native_features.json"))
