@@ -8,7 +8,7 @@ import time
 import unicodedata
 from hashlib import sha256
 from pathlib import PurePath
-from urllib.parse import urlsplit
+from urllib.parse import urlencode, urlsplit
 from uuid import UUID
 
 from . import workspace
@@ -165,7 +165,8 @@ class ResourceSpace:
     def handlers(self, command_id, service):
         from .knowledge import save_scope, reindex, search
         from .references import import_bibtex, export_bibtex
-        return {'knowledge.scope-save': lambda db,p: save_scope(db,p,command_id), 'knowledge.reindex': reindex, 'knowledge.search': search,
+        return {'knowledge.capture': lambda db,p: self.capture_knowledge(service,db,p),
+                'knowledge.scope-save': lambda db,p: save_scope(db,p,command_id), 'knowledge.reindex': reindex, 'knowledge.search': search,
                 'knowledge.bibtex-import': import_bibtex, 'knowledge.bibtex-export': export_bibtex,
                 'resource-space.collection-create': self.collection_create, 'resource-space.create': self.create,
                 'resource-space.import-workspace-file': lambda db,p: self.import_workspace_file(service, db, p),
@@ -203,7 +204,13 @@ class ResourceSpace:
                          (valid_id(identity),)).fetchone()
         if not row:
             raise ValueError('资料不存在。')
-        return item_dict(row, detail=True)
+        result = item_dict(row, detail=True)
+        if result['kind'] == 'page':
+            from .knowledge import get_object
+            origin = get_object(db, 'knowledge_origin_v1', identity)
+            if origin:
+                result['knowledge_origin'] = origin
+        return result
 
     def item(self, identity):
         with self.store.read() as db:
@@ -255,6 +262,71 @@ class ResourceSpace:
             raise ValueError('资料类型或字段无效。')
         file = file_fields(payload.get('file')) if kind == 'file' else None
         return self.save_item(db, kind, self.fields(db, payload), file)
+
+    def capture_knowledge(self, service, db, payload):
+        """Publish a user-edited note, never grant a project access as a side effect."""
+        from .knowledge import put_object
+        if set(payload) - {'title', 'body', 'category', 'collection_id', 'direction', 'source'}:
+            raise ValueError('知识条目字段无效。')
+        category = payload.get('category')
+        if category not in ('专业知识', '长期共识'):
+            raise ValueError('请选择知识条目的类型。')
+        title = checked_text(payload.get('title'), '标题', MAX_TITLE, required=True)
+        body = checked_text(payload.get('body'), '正文', MAX_BODY, required=True)
+        origin = self.knowledge_origin(service, db, payload['source']) if 'source' in payload else None
+        if payload.get('collection_id'):
+            if payload.get('direction'):
+                raise ValueError('请选择已有方向或新建一个方向。')
+            collection = self.collection(db, payload['collection_id'])
+        else:
+            direction = checked_text(payload.get('direction'), '方向名称', MAX_TITLE, required=True)
+            match = db.execute('SELECT id FROM resource_space_collections WHERE title=? ORDER BY created,id LIMIT 1',
+                               (direction,)).fetchone()
+            collection = match[0] if match else self.collection_create(db, {'title': direction})['collection']['id']
+        same = db.execute('''SELECT id FROM resource_space_items WHERE kind='page' AND collection_id=?
+            AND title=? AND body=? AND trashed_at IS NULL AND json_extract(tags,'$[0]')=? LIMIT 1''',
+                          (collection, title, body, category)).fetchone()
+        if same:
+            return {'item': self.read_item(db, same[0]), 'existing': True, 'no_dispatch': True}
+        result = self.save_item(db, 'page', {'title':title, 'body':body, 'tags':[category],
+                                             'collection_id':collection}, None)
+        if origin:
+            put_object(db, 'knowledge_origin_v1', result['item']['id'], origin)
+            result['item']['knowledge_origin'] = origin
+        return result
+
+    @staticmethod
+    def knowledge_origin(service, db, ref):
+        # Build links from a verified local record. Never trust a submitted href or store its text twice.
+        if not isinstance(ref, dict) or type(ref.get('revision')) is not int or ref['revision'] < 1:
+            raise ValueError('知识来源版本无效。')
+        if ref.get('kind') == 'memory' and set(ref) == {'kind','project_id','id','revision'}:
+            project = valid_id(ref['project_id'])
+            identity = checked_text(ref['id'], '记忆编号', 160, required=True)
+            row = db.execute("""SELECT data FROM collaboration WHERE kind='project_memory' AND id=?
+                AND NOT EXISTS(SELECT 1 FROM collaboration WHERE kind='project_memory'
+                    AND json_extract(data,'$.supersedes')=? AND json_extract(data,'$.state')='ACTIVE')""",
+                             (identity, identity)).fetchone()
+            info = json.loads(row[0]) if row else {}
+            if (info.get('state') != 'ACTIVE' or info.get('project_id') != project
+                    or info.get('revision') != ref['revision'] or info.get('record_type') == 'conversation'
+                    or len(info.get('body', '')) > 320 or len(info.get('condition', '')) > 200):
+                raise ValueError('项目记忆已变更或失效，请重新选择。')
+            return {'kind':'memory', 'href':'#resources/memory?' + urlencode(
+                {'project_id':project, 'id':identity, 'revision':ref['revision']})}
+        if ref.get('kind') == 'message' and set(ref) == {'kind','chat_id','channel','message_id','revision','text_sha256'}:
+            from .discussion_rooms import text_hash
+            from .discussion_references import workspace_message_href
+            if not all(isinstance(v, str) for k,v in ref.items() if k!='revision'):
+                raise ValueError('聊天来源无效。')
+            room = service.workspace_chats.room(db, ref['chat_id'], ref['channel'])
+            message = next((m for m in room['messages'] if m['id']==ref['message_id']), None)
+            if (not message or message['role'] not in ('user','assistant') or message['revision']!=ref['revision']
+                    or text_hash(message['text'])!=ref['text_sha256']):
+                raise ValueError('聊天原文已变更，请重新选择。')
+            return {'kind':'message', 'revision':ref['revision'], 'text_sha256':ref['text_sha256'],
+                    'href':workspace_message_href(message.get('location') or room['location'], message['id'])}
+        raise ValueError('知识来源无效。')
 
     def import_workspace_file(self, service, db, payload):
         if set(payload) != {'project_id', 'file', 'sha256'} or not re.fullmatch(r'[a-f0-9]{64}', str(payload['sha256'])):

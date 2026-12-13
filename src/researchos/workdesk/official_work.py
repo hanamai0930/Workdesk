@@ -284,8 +284,8 @@ def send(service, db, payload, *, cooperative=None, workspace_relocated=False,wo
         baseline['expert_workspace'] = str(root)
     if not cooperation.get('room_id') and not (collaboration.get('scope') == 'references'
             or collaboration.get('strategy') == 'host_experts'):
-        from .memory_runtime import context as memory_context
-        baseline['memory_context'] = memory_context(db, spec, note)
+        from .memory_runtime import reserve as memory_context
+        baseline['memory_context'] = memory_context(db, spec, note or spec['goal'])
     identity,owner=uid(),uid();now=time.time()
     fork=task['spec'].get('native_fork') if not prior else None
     session=prior['session_id'] if prior and not (handoff or recovery or workspace_relocated) else fork['session_id'] if fork else uid()
@@ -344,6 +344,11 @@ def run(service, identity, stop, resume_mode, note):
         from .memory_runtime import current as current_memory
         with service.store.read() as db:
             task['_memory_context'] = current_memory(db, task['spec'], note or task['spec']['goal'], frozen)
+    cooperation = task['spec'].get('cooperative') or {}
+    if cooperation.get('knowledge_selection'):
+        from .memory_runtime import room_knowledge
+        with service.store.read() as db:
+            task['_memory_context'] = room_knowledge(db, cooperation['room_id'], cooperation['knowledge_selection'])
     tools=RuntimeControl(service,task,attempt,stop)
     prior=[a for a in service.store.attempts(task['id']) if a['id']!=identity]
     resume=prior[-1] if prior and resume_mode=='native' else task['spec'].get('native_fork') if resume_mode=='native_fork' else None

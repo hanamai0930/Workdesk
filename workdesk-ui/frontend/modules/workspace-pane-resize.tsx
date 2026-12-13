@@ -5,6 +5,7 @@ const titles = {
   workspace: '调整工作区栏宽度',
   partners: '调整伙伴栏宽度',
   split: '调整 Chat 与 Work 分栏宽度',
+  inspector: '调整工作侧栏宽度',
 };
 type Pane = keyof typeof titles;
 type Widths = Partial<Record<Pane, number>>;
@@ -63,9 +64,15 @@ export function useWorkspacePaneSizing() {
     const peers = layout.querySelector<HTMLElement>('.content > .partners');
     const panes = layout.querySelector<HTMLElement>('.content > .panes');
     const chat = panes?.querySelector<HTMLElement>(':scope > .pane:first-child') || null;
+    const inspector = panes?.querySelector<HTMLElement>(':scope > #workspace-width-target-inspector') || null;
     const next: Ranges = {};
+    const twoPanes = panes?.classList.contains('split') && panes.querySelectorAll(':scope > .pane').length===2;
+    const narrow = window.matchMedia('(max-width:680px)').matches;
 
-    if (window.matchMedia('(max-width:680px)').matches) {
+    if (narrow) {
+      styleWidth(inspector, 'width');
+      panes?.removeAttribute('data-compact-inspector');
+      panes?.removeAttribute('data-overlay-inspector');
       styleWidth(nav, 'width');
       styleWidth(peers, 'width');
       styleWidth(chat, 'flex');
@@ -88,8 +95,21 @@ export function useWorkspacePaneSizing() {
         styleWidth(peers, 'width', width===natural ? undefined : width);
         next.partners = {min:minPeers,max,width};
       }
-      if (panes?.classList.contains('split') && visible(chat) && panes.querySelectorAll(':scope > .pane').length===2) {
-        const total = panes.clientWidth;
+      const canvas = panes?.clientWidth || 0;
+      // Keep the active draft accessible when the file browser cannot share three columns.
+      const compact = visible(inspector) && twoPanes && canvas < 2*266+240;
+      const overlay = visible(inspector) && canvas < 490;
+      panes?.toggleAttribute('data-compact-inspector',!!compact);
+      panes?.toggleAttribute('data-overlay-inspector',overlay);
+      if (visible(inspector) && !overlay) {
+        const min = 240;
+        const max = canvas - (twoPanes&&!compact ? 532 : 250);
+        const width = clamp(widths.inspector ?? Math.round(canvas*(twoPanes&&!compact ? .33 : .44)),min,max);
+        styleWidth(inspector,'width',width);
+        next.inspector = {min,max,width};
+      } else styleWidth(inspector,'width');
+      if (panes && twoPanes && !compact && visible(chat)) {
+        const total = canvas - (next.inspector?.width || 0);
         const min = Math.min(266, Math.floor(total / 2));
         const max = total - min;
         const width = clamp(Math.round(total * (widths.split ?? .5)), min, max);
@@ -147,6 +167,7 @@ export function WorkspacePaneBoundary({pane}: {pane: Pane}) {
   const [active, setActive] = useState(false);
   const range = sizing?.ranges[pane];
   const title = titles[pane];
+  const direction = pane==='inspector' ? -1 : 1;
   const persist = sizing?.persist;
 
   useEffect(() => () => { if (drag.current) persist?.(); }, [persist]);
@@ -167,7 +188,7 @@ export function WorkspacePaneBoundary({pane}: {pane: Pane}) {
       onKeyDown={event=>{
         if (!range || !sizing) return;
         const step = event.shiftKey ? 32 : 8;
-        const values: Record<string, number> = {ArrowLeft:range.width-step, ArrowRight:range.width+step, Home:range.min, End:range.max};
+        const values: Record<string, number> = {ArrowLeft:range.width-step*direction, ArrowRight:range.width+step*direction, Home:range.min, End:range.max};
         if (event.key==='Enter') {
           event.preventDefault();
           sizing.reset(pane);
@@ -187,7 +208,7 @@ export function WorkspacePaneBoundary({pane}: {pane: Pane}) {
       }}
       onPointerMove={event=>{
         const start = drag.current;
-        if (start?.pointer===event.pointerId) sizing?.change(pane, start.width+event.clientX-start.x);
+        if (start?.pointer===event.pointerId) sizing?.change(pane, start.width+(event.clientX-start.x)*direction);
       }}
       onPointerUp={finish} onPointerCancel={finish} onLostPointerCapture={finish}/>
   </div>;

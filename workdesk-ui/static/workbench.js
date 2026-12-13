@@ -383,7 +383,8 @@
     else if(kind==='file')body=`${item('新建对话','new','edit')}${item('新建项目','new-project','plus')}${item('添加已有工作区','register-project','folder')}${link('草稿箱','#drafts','file')}${window.WorkdeskDesktop?.tray ? '<div class="wk-menu-divider"></div>'+item('收进系统托盘','hide-to-tray','panel') : ''}`;
     else if(kind==='edit')body=`${item('搜索对话','search','search')}${item('重命名当前对话','rename','edit')}${item('复制当前对话','copy','copy')}`;
     else if(kind==='view')body=`${item('显示或收起侧栏','sidebar','panel')}${item('切换明暗主题','theme','sun')}`;
-    else body=`${item('使用说明','help','circle')}${diagnosticsLink()}`;
+    else body=item('使用说明','help','circle')+diagnosticsLink()+
+      (document.documentElement.dataset.workdeskChannel==='development'?item('开发实例详情','instance-details','panel'):'');
     const menuClass=({project:'wd-project-picker','work-tools':'wd-composer-menu',more:'wd-more-features'})[kind]||'';
     const label=({'work-tools':'工作功能',scene:'选择工作场景',project:'选择项目',conversation:'对话操作','chat-record':'聊天记录操作','work-record':'工作记录操作','work-project':'项目操作',...topMenus})[kind]||'更多操作';
     const menuHtml=`<div class="wk-popover wb-floating ${menuClass}" role="${kind==='project'?'dialog':'menu'}" aria-label="${label}">${body}</div>`;
@@ -1054,6 +1055,7 @@
     if(action==='new'&&v.mode==='chat'){location.hash='#workspace//group/chat';return;}
     if(action==='clear-resource'){delete v.formDraft.resourceSelection;delete v.formDraft.resourceName;features.autosave();draw();return;}
     if(action==='new'){const selected=v.mode==='chat'?{chatProvider:v.chatProvider,chatRoute:v.chatRoute,chatApiProvider:v.chatApiProvider,chatApiModel:v.chatApiModel,chatThinking:v.chatThinking,chatSearch:v.chatSearch}:null;v.input='';v.chatInput='';v.detail=null;v.dialogue=null;v.activeChat=null;if(v.mode==='chat'){v.chatEmbedded=false;v.chatFiles=[];v.chatSearchQuery='';}await go(v.mode==='work'?'#work':'#chat',v.mode==='work');if(selected){Object.assign(v,selected,chatDefaults());v.chatInput='';draw();}return;}
+    if(action==='instance-details'){window.dispatchEvent(new Event('workdesk:instance-details'));return;}
     if(action==='back'){history.back();return;}if(action==='forward'){history.forward();return;}
     if(action==='sidebar'){
       const narrow=matchMedia('(max-width:640px)').matches;

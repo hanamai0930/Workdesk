@@ -4,15 +4,16 @@ import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { Textarea } from '../components/ui/textarea';
 import './project-memory.css';
+import './project-memory-brief.css';
 
 type Citation = {project_id:string;collection_id:string;source_id:string;source_revision:number;locator:string;text_sha256:string};
 type Source = {citation?:Citation;kind:string; id?:string; revision?:number; title?:string; href?:string; version?:Record<string,string>;room_id?:string;text_sha256?:string;role?:string;quote?:string;at?:number};
 type MemoryLink={kind:string;id:string};
-type Memory = {id:string;revision:number;project_id?:string;title:string;body:string;state:string;area:string;sources?:Source[];command_id:string;record_type?:string;formation?:string;links?:MemoryLink[];condition?:string;lifecycle?:string;source_quote?:string;updated?:number};
+type Memory = {id:string;supersedes?:string;revision:number;project_id?:string;title:string;body:string;state:string;area:string;sources?:Source[];command_id:string;record_type?:string;formation?:string;links?:MemoryLink[];condition?:string;lifecycle?:string;source_quote?:string;updated?:number};
 type Policy={revision:number;automatic:boolean;recall:boolean};
 type Change={proposal_id:string;proposal_hash:string;operation:string;targets:{id:string;title:string;revision:number;project_id:string}[];effects:string[];parameters?:Record<string,any>;state?:string};
 type Handoff = {id:string; sections:Record<string,{text:string;source:Source}[]>;updated:number};
-type Detail = {memory:Memory;versions:{revision:number;command_id:string}[]};
+type Detail = {memory:Memory;history_only?:boolean;versions:{revision:number;command_id:string}[]};
 const areas:Record<string,string>={note:'笔记',goal:'目标',decision:'决定',blocker:'未决问题',next_step:'下一步'};
 const sections:Record<string,string>={goals:'目标',material_versions:'材料版本',decisions:'决定',open_questions:'未决问题',next_steps:'下一步',notes:'补充资料'};
 const refKey=(r:Source)=>JSON.stringify([r.kind,r.id,r.revision,r.version,r.citation]);
@@ -32,6 +33,9 @@ export function ProjectMemory({route}:{route:string}) {
   const project=params.get('project_id')||'', memoryId=params.get('id'), rev=params.get('revision');
   const partner=params.get('partner_id')||'',roomId=params.get('room_id')||'',dialogue=params.get('dialogue_id')||'',changeId=params.get('change_id');
   const scope=project?'project':'personal', query=new URLSearchParams({scope,project_id:project}).toString();
+  const historical=params.get('history')==='true';
+  const [historyCount,setHistoryCount]=useState(0);
+  const [filter,setFilter]=useState(''),[projectFilter,setProjectFilter]=useState('');
   const [projects,setProjects]=useState<{id:string;name:string}[]>([]);
   const [rows,setRows]=useState<Memory[]>([]),[sources,setSources]=useState<Source[]>([]);
   const [handoffs,setHandoffs]=useState<Handoff[]>([]),[detail,setDetail]=useState<Detail>();
@@ -50,11 +54,15 @@ export function ProjectMemory({route}:{route:string}) {
   const alive=useRef(true),lock=useRef(false);
   useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
   const startUrl='#resources/memory'+(project?'?project_id='+encodeURIComponent(project):'');
-  const currentLink=(id:string,revision:number)=>'#resources/memory?'+new URLSearchParams({project_id:project,id,revision:String(revision)});
+  const historyUrl='#resources/memory?'+new URLSearchParams({project_id:project,history:'true'});
+  const currentLink=(id:string,revision?:number)=>'#resources/memory?'+new URLSearchParams({project_id:project,id,...(revision?{revision:String(revision)}:{}),...(historical?{history:'true'}:{})});
+  const projectName=projects.find(row=>row.id===project)?.name;
+  const visibleRows=rows.filter(row=>!filter||row.area===filter);
+  const visibleProjects=projects.filter(p=>p.name.toLowerCase().includes(projectFilter.trim().toLowerCase()));
   useEffect(()=>{
     let active=true;
     async function load(){
-      const catalog=await coreClient.request<{memories:Memory[]}>('v2/memories?'+query);
+      const catalog=await coreClient.request<{memories:Memory[];history_count?:number}>('v2/memories?'+query+(historical?'&history=true':''));
       const [settings,roomList]=await Promise.all([coreClient.request<Policy>('v2/memory-policy'),coreClient.request<{rooms:{id:string;title:string}[]}>('v1/discussion-rooms')]);
       const projectRows:{id:string;name:string}[]=[]; let more=true,cursor='0';
       while(more){
@@ -78,11 +86,11 @@ export function ProjectMemory({route}:{route:string}) {
       if(memoryId)open=await coreClient.request<Detail>('v2/memories?'+query+'&id='+encodeURIComponent(memoryId)+(rev?'&revision='+encodeURIComponent(rev):''));
       const context=partner||roomId||dialogue?await coreClient.request<{memories:Memory[]}>('v2/memory-context?'+new URLSearchParams({project_id:project,partner_id:partner,room_id:roomId,dialogue_id:dialogue,limit:'12'})):null;
       const change=changeId?await coreClient.request<Change>('v2/memory-change?id='+encodeURIComponent(changeId)):null;
-      if(active){setProjects(projectRows);setRows(catalog.memories);setSources(refs);setHandoffs(history);setDetail(open);setLoaded(true);setPolicy(settings);setRooms(roomList.rooms);if(context){setRelated(context.memories);setSearched(true);}if(change){setProposal(change);setApproved(false);setConfirmId(crypto.randomUUID());}}
+      if(active){setProjects(projectRows);setRows(catalog.memories);setHistoryCount(catalog.history_count||0);setSources(refs);setHandoffs(history);setDetail(open);setLoaded(true);setPolicy(settings);setRooms(roomList.rooms);if(context){setRelated(context.memories);setSearched(true);}if(change){setProposal(change);setApproved(false);setConfirmId(crypto.randomUUID());}}
     }
     load().catch(e=>{if(active)setError(String(e.message||e));});
     return ()=>{active=false;};
-  },[query,updated,memoryId,rev,project,citation,partner,roomId,dialogue,changeId]);
+  },[query,updated,memoryId,rev,project,citation,partner,roomId,dialogue,changeId,historical]);
 
   const memories=rows.filter(r=>r.state==='ACTIVE').map(r=>({kind:'memory',id:r.id,revision:r.revision,title:r.title}));
   const chosen=[...memories,...sources].filter(r=>selected.includes(refKey(r)));
@@ -95,10 +103,10 @@ export function ProjectMemory({route}:{route:string}) {
     lock.current=true;
     setBusy(true);setError('');
     try{
-      await coreClient.command(kind,{scope,project_id:project,...payload},crypto.randomUUID(),'memory');
+      const saved=await coreClient.command<{created?:number;skipped?:number;duplicate?:boolean}>(kind,{scope,project_id:project,...payload},crypto.randomUUID(),'memory');
       if(!alive.current)return;
       setSelected([]);setDraft(blank);setEditing(undefined);
-      setShowEditor(false);setCorrection(undefined);setNotice('记忆已保存。');
+      setShowEditor(false);setCorrection(undefined);setNotice(kind==='memory.refresh'?('已整理，新增 '+(saved.receipt.created||0)+' 条记忆。'+(saved.receipt.skipped?'有 '+saved.receipt.skipped+' 条较长的交代留在原会话，可提炼后手动保存。':'')):saved.receipt.duplicate?'相同记忆已经保存。':'记忆已保存。');
       if(memoryId)location.hash=startUrl;else setUpdated(n=>n+1);
     }catch(e){if(alive.current)setError(e instanceof Error?e.message:'操作未确认，请核对原回执。');}
     finally{lock.current=false;if(alive.current){setBusy(false);setUncertain(coreClient.uncertainCommands('memory'));}}
@@ -126,22 +134,25 @@ export function ProjectMemory({route}:{route:string}) {
     if(merge||editing)void prepare(merge?'memory.merge':'memory.save',payload,editing?.project_id||project);else void mutate('memory.save',payload);
   }
   function relations(row:Memory){return <div className="wd-memory-links">{row.links?.map(link=><a key={link.kind+link.id} href={link.kind==='project'?'#resources/memory?project_id='+encodeURIComponent(link.id):link.kind==='room'?'#discussion/'+encodeURIComponent(link.id):'#resources/memory?'+new URLSearchParams({[link.kind==='partner'?'partner_id':'dialogue_id']:link.id})}>{linkKinds[link.kind]||link.kind} · {link.kind==='partner'?partners[link.id]||link.id:link.kind==='project'?projects.find(p=>p.id===link.id)?.name||link.id:rooms.find(r=>r.id===link.id)?.title||link.id}</a>)}</div>;}
-  function metadata(row:Memory){return <><p className="wd-memory-meta">{types[row.record_type||'user_note']} · {formations[row.formation||'explicit']} · {life[row.lifecycle||'active']}{row.updated?' · '+new Date(row.updated*1000).toLocaleString('zh-CN'):''}</p>{row.condition&&<p><strong>适用条件与原因：</strong>{row.condition}</p>}{relations(row)}{row.source_quote&&<details><summary>用户原话</summary><blockquote>{row.source_quote}</blockquote></details>}{!!row.sources?.length&&<details><summary>来源与修改依据（{row.sources.length}）</summary>{row.sources.map(ref=><div key={refKey(ref)}>{sourceLink(ref)}{ref.role&&<small> · {ref.role==='user'?'用户原话':ref.role==='assistant'?'伙伴发言':ref.role}</small>}{ref.quote&&<blockquote>{ref.quote}</blockquote>}</div>)}</details>}</>;}
+  function metadata(row:Memory){return <><p className="wd-memory-meta">{types[row.record_type||'user_note']} · {formations[row.formation||'explicit']} · {life[row.lifecycle||'active']}{row.updated?' · '+new Date(row.updated*1000).toLocaleString('zh-CN'):''}</p>{row.condition&&<p><strong>适用条件与原因：</strong>{row.condition}</p>}{relations(row)}{row.source_quote&&<details><summary>用户原话</summary><blockquote>{row.source_quote}</blockquote></details>}{!!row.sources?.length&&<details><summary>来源与修改依据（{row.sources.length}）</summary>{row.sources.map(ref=><div key={refKey(ref)}>{sourceLink(ref)}{ref.role&&<small> · {ref.role==='user'?'用户原话':ref.role==='assistant'?'伙伴发言':ref.role}</small>}{ref.quote&&ref.quote!==row.source_quote&&ref.quote!==row.body&&<blockquote>{ref.quote}</blockquote>}</div>)}</details>}</>;}
   return <section className="wd-resource-space wd-memory-space"><aside className="wd-resource-index" aria-label="记忆范围">
     <a href="#resources">返回资料空间</a><nav><a href="#resources/memory" aria-current={!project?'page':undefined}>个人记忆</a>
-    {projects.map(p=><a key={p.id} href={'#resources/memory?project_id='+encodeURIComponent(p.id)} aria-current={p.id===project?'page':undefined}>{p.name}</a>)}
+    <div className="wd-memory-project-label">项目记忆</div>
+    {projects.length>5&&<Input aria-label="筛选记忆项目" placeholder="查找项目" value={projectFilter} onChange={e=>setProjectFilter(e.target.value)}/>}
+    <div className="wd-memory-projects">{visibleProjects.map(p=><a key={p.id} href={'#resources/memory?project_id='+encodeURIComponent(p.id)} aria-current={p.id===project?'page':undefined}>{p.name}</a>)}{!visibleProjects.length&&<p>{projects.length?'未找到匹配的项目':'暂无项目'}</p>}</div>
     <details><summary>伙伴小房间</summary>{Object.entries(partners).map(([id,name])=><a key={id} href={'#resources/memory?partner_id='+id}>{name}</a>)}</details>
     <details><summary>讨论室关联</summary>{rooms.map(r=><a key={r.id} href={'#resources/memory?room_id='+encodeURIComponent(r.id)}>{r.title}</a>)}</details></nav></aside>
-    <main className="wd-resource-content wd-memory-content"><header className="wd-resource-header"><h1>{partner?(partners[partner]||partner)+'的小房间':roomId?'讨论室关联记忆':dialogue?'对话关联记忆':project?'项目记忆与接续':'本机共享记忆'}</h1>
+    <main className="wd-resource-content wd-memory-content"><header className="wd-resource-header"><h1>{partner?(partners[partner]||partner)+'的小房间':roomId?'讨论室关联记忆':dialogue?'对话关联记忆':project?projectName||'项目记忆':'个人记忆'}</h1>
       <Button variant="outline" disabled={busy||uncertain.length>0} onClick={()=>{setEditing(undefined);setDraft({...blank,links:[...(project?[{kind:'project',id:project}]:[]),...(partner?[{kind:'partner',id:partner}]:[]),...(roomId?[{kind:'room',id:roomId}]:[])]});setShowEditor(true);}}>新增用户记忆</Button></header>
+    {!detail&&<p className="wd-memory-subtitle">{project?'记录项目决定、理由、约束和待解决的问题。':'记录跨项目沿用的个人偏好、习惯和约定。'} 完整讨论可从来源回查。</p>}
     {error&&<p role="alert">{error} <Button variant="outline" onClick={()=>setUpdated(n=>n+1)}>刷新</Button></p>}
     {!loaded&&!error&&<p role="status">正在读取记忆…</p>}
     {notice&&<p role="status">{notice}</p>}{uncertain.length>0&&<section role="alert"><p>原操作回执待核对。</p>{uncertain.map(c=><Button key={c.id} variant="outline" disabled={busy} onClick={()=>void receipt(c.id)}>核对原操作 · {c.id.slice(0,8)}</Button>)}</section>}
-    {policy&&<details className="wd-resource-detail-card"><summary>记忆整理与取用设置</summary>
+    {!detail&&policy&&<details className="wd-resource-detail-card"><summary>记忆整理与取用设置</summary>
       <label className="wd-memory-check"><input type="checkbox" checked={policy.automatic} disabled={busy||uncertain.length>0} onChange={e=>void savePolicy({...policy,automatic:e.target.checked})}/>自动整理本机项目与对话记录</label>
       <label className="wd-memory-check"><input type="checkbox" checked={policy.recall} disabled={busy||uncertain.length>0} onChange={e=>void savePolicy({...policy,recall:e.target.checked})}/>按当前话题取用相关记忆</label><p>依据本机已有原文整理并保留来源。伙伴观察和推断分别标记；在你主动问起时再展开往事。</p>
       <Button variant="outline" size="sm" disabled={busy||!policy.automatic||uncertain.length>0} onClick={()=>void mutate('memory.refresh',{project_id:project,room_id:roomId})}>整理本机已有记录</Button></details>}
-    <form className="wd-memory-search" onSubmit={e=>{e.preventDefault();void readContext();}}><Input aria-label="记忆话题" placeholder="按话题查找，例如 Origin 绘图暂缓原因" value={topic} maxLength={300} onChange={e=>setTopic(e.target.value)}/><Button disabled={busy||!topic.trim()}>查找相关记忆</Button></form>
+    {!detail&&!historical&&<form className="wd-memory-search" onSubmit={e=>{e.preventDefault();void readContext();}}><Input aria-label="记忆话题" placeholder="按话题查找，例如 Origin 绘图暂缓原因" value={topic} maxLength={300} onChange={e=>setTopic(e.target.value)}/><Button disabled={busy||!topic.trim()}>查找相关记忆</Button></form>}
     {searched&&<section aria-label="相关记忆"><h2>相关记忆</h2>{!related.length&&<p>{policy?.recall===false?'话题取用已暂停；原有记忆仍可在列表中阅读。':'没有找到当前条件下的相关本机记忆。'}</p>}{related.map(row=><article key={row.id} className="wd-resource-detail-card"><h3><a href={'#resources/memory?'+new URLSearchParams({project_id:row.project_id||'',id:row.id,revision:String(row.revision)})}>{row.title}</a></h3><p className="wd-memory-text">{row.body}</p>{metadata(row)}</article>)}</section>}
     {proposal&&<section className="wd-resource-detail-card wd-memory-change" role="region" aria-label="高权限记忆变更确认"><h2 id="wd-memory-confirm-title" tabIndex={-1}>确认具体记忆变更</h2>
       <p>本次操作：{({'memory.save':'覆盖当前文本','memory.delete':'删除记忆及历史正文','memory.merge':'合并并归档来源','memory.archive':'更改归档状态'} as Record<string,string>)[proposal.operation]||proposal.operation}</p>
@@ -150,20 +161,22 @@ export function ProjectMemory({route}:{route:string}) {
       <label className="wd-memory-check"><input type="checkbox" checked={approved} disabled={busy||uncertain.length>0||proposal.state==='CONFIRMED'} onChange={e=>setApproved(e.target.checked)}/>我已核对这些记忆、修订和影响，确认本次变更。</label>
       <div className="wd-memory-actions"><Button variant="outline" disabled={busy} onClick={()=>{setProposal(undefined);setApproved(false);}}>取消变更</Button><Button disabled={busy||uncertain.length>0||!approved||proposal.state==='CONFIRMED'} onClick={()=>void confirmChange()}>确认执行这项记忆变更</Button></div></section>}
     {correction&&<form className="wd-resource-detail-card" aria-label="追加记忆更正" onSubmit={e=>{e.preventDefault();void mutate('memory.append-correction',{scope:correction.project_id?'project':'personal',project_id:correction.project_id||'',id:correction.id,revision:correction.revision,body:correctionText,reason});}}><h2>追加补充或更正 · {correction.title}</h2><p>新增用户补充并关联原修订，原条仍可阅读。</p>
-      <label>补充或更正内容<Textarea required value={correctionText} maxLength={32768} onChange={e=>setCorrectionText(e.target.value)}/></label><label>依据或原因<Input value={reason} maxLength={2000} onChange={e=>setReason(e.target.value)}/></label><div className="wd-memory-actions"><Button type="button" variant="outline" onClick={()=>setCorrection(undefined)}>取消补充</Button><Button disabled={busy||uncertain.length>0||!correctionText.trim()}>保存追加更正</Button></div></form>}
-    {detail&&<section className="wd-resource-detail-card"><a href={startUrl}>返回列表</a><h2>{detail.memory.title} · r{detail.memory.revision}</h2>
-      <p style={{whiteSpace:'pre-wrap'}}>{detail.memory.body}</p><p>记录命令 {detail.memory.command_id}</p>
+      <label>补充或更正内容<Textarea required value={correctionText} maxLength={320} onChange={e=>setCorrectionText(e.target.value)}/></label><label>依据或原因<Input value={reason} maxLength={200} onChange={e=>setReason(e.target.value)}/></label><div className="wd-memory-actions"><Button type="button" variant="outline" onClick={()=>setCorrection(undefined)}>取消补充</Button><Button disabled={busy||uncertain.length>0||!correctionText.trim()}>保存追加更正</Button></div></form>}
+    {detail&&<section className="wd-resource-detail-card"><a href={historical?historyUrl:startUrl}>返回列表</a><h2>{detail.memory.title} · r{detail.memory.revision}</h2>
+      <p className="wd-memory-text">{detail.memory.body}</p>
+      {detail.history_only&&<p className="wd-memory-meta">仅供回查，伙伴不会自动取用这条记录。</p>}
+      {detail.memory.supersedes&&<p><a href={currentLink(detail.memory.supersedes)}>查看此前结论</a></p>}
+      {project&&detail.memory.state==='ACTIVE'&&!detail.history_only&&!historical&&<a className="wd-memory-promote" href={'#resources/knowledge?'+new URLSearchParams({project_id:project,memory_id:detail.memory.id,memory_revision:String(detail.memory.revision)})}>收录到知识库</a>}
       {metadata(detail.memory)}
       <Button variant="outline" disabled={busy||uncertain.length>0} onClick={()=>{setCorrection(detail.memory);setCorrectionText('');setReason('');}}>追加补充或更正</Button>
-      {(detail.memory.sources||[]).map(source=><p key={refKey(source)}>{sourceLink(source)}</p>)}
       <details><summary>历史修订</summary>{detail.versions.map(v=><p key={v.revision}><a href={currentLink(detail.memory.id,v.revision)}>r{v.revision}</a> · {v.command_id}</p>)}</details></section>}
     {loaded&&!detail&&<fieldset disabled={busy||uncertain.length>0} style={{border:0,padding:0,minWidth:0}}>
       {showEditor&&<form className="wd-resource-detail-card wd-memory-editor" aria-label={editing?'编辑当前记忆':'新增用户记忆'} onSubmit={e=>{e.preventDefault();save(false);}}>
         <h2>{editing?'编辑记忆':'新增记忆'}</h2><label>标题<Input required value={draft.title} maxLength={160} onChange={e=>setDraft({...draft,title:e.target.value})}/></label>
         <label>用途 <select value={draft.area} onChange={e=>setDraft({...draft,area:e.target.value})}>{Object.entries(areas).map(([v,label])=><option key={v} value={v}>{label}</option>)}</select></label>
         <div className="wd-memory-fields"><label>记录性质<select value={draft.record_type} onChange={e=>setDraft({...draft,record_type:e.target.value})}>{Object.entries(types).map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label><label>适用状态<select value={draft.lifecycle} onChange={e=>setDraft({...draft,lifecycle:e.target.value})}>{Object.entries(life).map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label></div>
-        <label>内容<Textarea required value={draft.body} maxLength={32768} onChange={e=>setDraft({...draft,body:e.target.value})}/></label>
-        <label>适用条件与暂缓原因<Textarea value={draft.condition} maxLength={2000} onChange={e=>setDraft({...draft,condition:e.target.value})}/></label>
+        <label>记忆要点（最多 320 字）<Textarea placeholder="写下一条会影响后续协作的结论或偏好。" required value={draft.body} maxLength={320} onChange={e=>setDraft({...draft,body:e.target.value})}/></label>
+        <label>适用条件与暂缓原因<Textarea value={draft.condition} maxLength={200} onChange={e=>setDraft({...draft,condition:e.target.value})}/></label>
         <details><summary>关联项目、伙伴与对话（{draft.links.length}）</summary>{draft.links.map((link,i)=><div className="wd-memory-link-editor" key={i}>
           <select aria-label={'关联类型 '+(i+1)} value={link.kind} onChange={e=>setDraft({...draft,links:draft.links.map((l,n)=>i===n?{kind:e.target.value,id:''}:l)})}>{Object.entries(linkKinds).map(([v,l])=><option key={v} value={v}>{l}</option>)}</select>
           {link.kind==='partner'?<select aria-label={'关联伙伴 '+(i+1)} value={link.id} onChange={e=>setDraft({...draft,links:draft.links.map((l,n)=>i===n?{...l,id:e.target.value}:l)})}><option value="">选择伙伴</option>{Object.entries(partners).map(([v,l])=><option key={v} value={v}>{l}</option>)}</select>:
@@ -175,15 +188,29 @@ export function ProjectMemory({route}:{route:string}) {
         <Button type="submit" disabled={draft.links.some(l=>!l.id)}>{editing?'查看覆盖范围与影响':'保存新增记忆'}</Button>
         {!editing&&selectedMemories.length>1&&<Button type="button" variant="outline" disabled={!draft.body.trim()||!draft.title.trim()||chosen.length!==selectedMemories.length}
           onClick={()=>save(true)}>查看合并范围与影响</Button>}</div></form>}
-      <h2>记忆记录</h2>{!rows.length&&<p>当前范围尚无记忆。</p>}
-      {rows.map(row=>{const ref={kind:'memory',id:row.id,revision:row.revision};return <article className="wd-resource-detail-card" key={row.id}>
-        <h3>{row.state==='ACTIVE'&&<input aria-label={'选择 '+row.title} type="checkbox" checked={selected.includes(refKey(ref))} onChange={()=>select(ref)}/>} <a href={currentLink(row.id,row.revision)}>{row.title}</a></h3>
-        <p>{areas[row.area]} · r{row.revision} · {row.state==='ACTIVE'?'有效':'已归档'}</p><p style={{whiteSpace:'pre-wrap'}}>{row.body}</p>{metadata(row)}
-        <div className="wd-memory-actions"><Button type="button" variant="outline" onClick={()=>{setCorrection(row);setCorrectionText('');setReason('');}}>追加补充或更正</Button>
-        <details><summary>管理这条记忆</summary><div className="wd-memory-actions">{row.state==='ACTIVE'&&<Button type="button" variant="ghost" onClick={()=>edit(row)}>准备覆盖当前文本</Button>}
+      <div className="wd-memory-filter">
+        <h2>{historical?'历史记录':'当前记忆'} · {rows.length}</h2>
+        <select aria-label="筛选记忆用途" value={filter} onChange={e=>setFilter(e.target.value)}>
+          <option value="">全部用途</option>{Object.entries(areas).map(([id,label])=><option key={id} value={id}>{label}</option>)}
+        </select>
+        {historical?<a href={startUrl}>返回当前记忆</a>:historyCount>0&&<a href={historyUrl}>历史记录 · {historyCount}</a>}
+      </div>
+      {historical&&<p className="wd-memory-meta">归档、旧版原文索引和已更新的结论仅供回查。</p>}
+      {!visibleRows.length&&<p>{filter?'没有符合这一用途的记忆。':'当前范围尚无记忆。'}</p>}
+      {visibleRows.map(row=>{const ref={kind:'memory',id:row.id,revision:row.revision};return <article className="wd-resource-detail-card wd-memory-brief" key={row.id}>
+        <h3>{!historical&&row.state==='ACTIVE'&&<input aria-label={'选择 '+row.title} type="checkbox" checked={selected.includes(refKey(ref))} onChange={()=>select(ref)}/>} <a href={currentLink(row.id,row.revision)}>{row.title}</a>
+        <small>{historical?row.state==='ARCHIVED'?'已归档':'历史':row.lifecycle&&row.lifecycle!=='active'?life[row.lifecycle]:areas[row.area]}</small></h3>
+        <p className="wd-memory-preview">{row.body}</p>
+        {!!row.condition&&!historical&&<p className="wd-memory-meta">{row.condition}</p>}
+        <div className="wd-memory-actions">
+        <a href={currentLink(row.id,row.revision)}>详情与来源{row.sources?.length?' · '+row.sources.length:''}</a>
+        <span className="wd-memory-meta">{row.record_type==='observation'?'伙伴观察':row.record_type==='inference'?'伙伴推断':formations[row.formation||'explicit']}{row.updated?' · '+new Date(row.updated*1000).toLocaleDateString('zh-CN'):''}</span>
+        <details><summary>管理这条记忆</summary><div className="wd-memory-actions">
+        <Button type="button" variant="outline" onClick={()=>{setCorrection(row);setCorrectionText('');setReason('');}}>追加补充或更正</Button>
+        {!historical&&row.state==='ACTIVE'&&<Button type="button" variant="ghost" onClick={()=>edit(row)}>准备覆盖当前文本</Button>}
         <Button type="button" variant="ghost" onClick={()=>void prepare('memory.archive',{id:row.id,revision:row.revision,archived:row.state==='ACTIVE'},row.project_id||'')}>{row.state==='ACTIVE'?'准备归档':'准备恢复'}</Button>
         <Button type="button" variant="ghost" onClick={()=>void prepare('memory.delete',{id:row.id,revision:row.revision},row.project_id||'')}>准备删除</Button></div></details></div></article>;})}
-      {project&&<section><h2>项目接续材料</h2><details><summary>选择工作项和材料版本</summary>
+      {project&&!historical&&<section><h2>项目接续材料</h2><details><summary>选择工作项和材料版本</summary>
         {sources.map(ref=><p key={refKey(ref)}><label><input type="checkbox" checked={selected.includes(refKey(ref))} onChange={()=>select(ref)}/> {ref.title} · {ref.version?.sha256?.slice(0,12)||'r'+(ref.citation?.source_revision||ref.revision)}</label></p>)}
         {!sources.length&&<p>项目尚无工作项或已登记材料。</p>}</details>
         <Button type="button" disabled={!chosen.length} onClick={()=>void mutate('project.handoff-create',{sources:chosen})}>按所选来源生成接续材料</Button>

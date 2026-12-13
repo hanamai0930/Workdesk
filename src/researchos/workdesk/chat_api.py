@@ -32,7 +32,7 @@ ENDPOINT='https://api.deepseek.com/chat/completions'
 
 
 def messages_with_memory(messages, selected):
-    if not selected.get('memories'):
+    if not (selected.get('memories') or selected.get('knowledge') or selected.get('previous_replies')):
         return messages
     system = {**messages[0], 'content': memory_runtime.prompt(messages[0]['content'], selected)}
     return [system, *messages[1:]]
@@ -196,6 +196,9 @@ class ChatAPI:
 
     def request_memory(self, turn):
         """Re-read only the reserved references against the current scope and policy."""
+        if turn.get('workspace_reply') and turn.get('knowledge_selection'):
+            with self.s.store.read() as db:
+                return memory_runtime.room_knowledge(db, turn['chat_id'], turn['knowledge_selection'])
         if not turn.get('memory_selection'):
             return {'memories': []}
         with self.s.store.read() as db:
@@ -302,7 +305,7 @@ class ChatAPI:
                     t.update({k:turn[k] for k in ('sources','search_text','search_state','input_estimate','messages')});self._save(db,t)
             selected = self.request_memory(turn)
             messages = messages_with_memory(turn['messages'], selected)
-            if selected['memories'] and (count(messages) >= CONTEXT_WINDOWS[provider]-128 or len(canonical(messages).encode()) > 47*1024*1024):
+            if messages is not turn['messages'] and (count(messages) >= CONTEXT_WINDOWS[provider]-128 or len(canonical(messages).encode()) > 47*1024*1024):
                 selected = {'memories': []}
                 messages = turn['messages']
             remaining=CONTEXT_WINDOWS[provider]-count(messages)

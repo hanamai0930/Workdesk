@@ -151,7 +151,7 @@ window.WorkdeskFeatures = function(B) {
     currentKey='composer:'+d.value.mode+':home';await queueSave(captured());
   }
   function chatMessages(c){
-    const prefs=window.WorkdeskSettingsPreferences?.get(),user=prefs?.userNickname||'User',assistant=prefs?.assistantNickname||c.config?.model||B.names[c.provider];
+    const prefs=window.WorkdeskSettingsPreferences?.get(),user=prefs?.userNickname||'User',assistant=window.WorkdeskSettingsPreferences?.partnerNickname?.(c.provider)||c.config?.model||B.names[c.provider];
     return c.messages.map(m=>m.role==='human'?`<div class="wk-user"><span class="wk-byline">${h(user)}</span><p>${h(m.content)}</p></div>`:
       `${m.content?B.answer(m.content,assistant):`<p class="wk-note">${activeStates.has(m.state)?'正在回复…':h(m.error||'本回合没有回复正文。')}</p>`}${m.content&&m.error?`<p class="wk-note">${h(m.error)}</p>`:''}`).join('');
   }

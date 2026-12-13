@@ -146,8 +146,8 @@ function LegacyConversation({v,scenes,names,isLocked,controls,independent,cooper
   const independentConversation=independentWork&&!!v.detail;
   const workspaceKey=`work:${v.detail?.task.id||'draft'}:project:${v.detail?.task.project_id||''}`;
   const workspace=useQuickWorkspaceView(independentConversation,workspaceKey);
-  const preferences=(window as Window & {WorkdeskSettingsPreferences?:{get:()=>{userNickname?:string;assistantNickname?:string}}}).WorkdeskSettingsPreferences?.get();
-  const workNames=independentConversation?{user:preferences?.userNickname?.trim()||'User',assistant:preferences?.assistantNickname?.trim()||''}:null;
+  const preferences=(window as Window & {WorkdeskSettingsPreferences?:{get:()=>{userNickname?:string};partnerNickname:(id:string)=>string}}).WorkdeskSettingsPreferences;
+  const workNames=independentConversation?{user:preferences?.get().userNickname?.trim()||'User',assistant:preferences?.partnerNickname?.(v.detail.task.spec.provider||v.provider)||''}:null;
   const resumeAttempt=independentConversation&&v.detail.task.spec.runtime_mode==='official'?v.detail.attempts.at(-1):undefined;
   const resumeFiles=resumeAttempt?bridge.resumeFiles(v.detail.task.id,resumeAttempt.id):[];
   const sourceTrigger=useRef<HTMLButtonElement>(null);

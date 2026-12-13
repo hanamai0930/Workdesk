@@ -138,7 +138,7 @@ async function route(){
   showWorkspaceSurface(official||parts[0]==='workspace');
   document.body.dataset.activePage=parts[0];
   document.body.toggleAttribute('data-v21-chrome',document.documentElement.dataset.workdeskChannel==='development'&&
-    ['settings','resources','extensions','records','work-items','results','monitor','files','planning','projects','maintenance','libraries','management'].includes(parts[0]));
+    ['settings','resources','extensions','records','drafts','work-items','results','monitor','files','planning','projects','maintenance','libraries','management'].includes(parts[0]));
   window.WorkdeskSupport?.renderManagementNavigation(location.hash);
   window.WorkdeskSettingsPreferences?.remember(current);
   const token=window.WorkdeskModules.activate(parts[0]);await Promise.resolve();if(!window.WorkdeskModules.isCurrent(token))return;

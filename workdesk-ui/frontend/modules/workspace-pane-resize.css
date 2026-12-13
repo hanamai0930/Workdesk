@@ -23,6 +23,17 @@
     user-select:none;
     cursor:col-resize;
   }
+  .workspace-frame .panes[data-compact-inspector][data-focus="work"] > [data-pane="chat"],
+  .workspace-frame .panes[data-compact-inspector][data-focus="chat"] > [data-pane="work"],
+  .workspace-frame .panes:has(> .wd-reader) > .workspace-pane-boundary:has([aria-controls="workspace-width-target-inspector"]) {
+    display:none;
+  }
+  .workspace-frame .panes > #workspace-width-target-inspector { flex:none;min-width:0; }
+  .workspace-frame .panes[data-overlay-inspector] { position:relative; }
+  .workspace-frame .panes[data-overlay-inspector] > [data-pane] { visibility:hidden; }
+  .workspace-frame .panes[data-overlay-inspector] > #workspace-width-target-inspector {
+    position:absolute;inset:0;width:auto;z-index:3;
+  }
   .workspace-frame .pane + .workspace-pane-boundary + .pane {
     border-left:1px solid var(--border);
   }

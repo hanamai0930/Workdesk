@@ -75,6 +75,7 @@ func putMemoryObject(s *storage.Session, kind, id string, value any) error {
 }
 func memoryKey(id string, revision int64) string { return fmt.Sprintf("%s/r%d", id, revision) }
 func writeMemory(s *storage.Session, row *memoryRecord, command string) error {
+	memoryPointers(row)
 	row.Revision++
 	row.Command = command
 	row.Updated = now()
@@ -293,8 +294,8 @@ func applyMemory(s *storage.Session, command, kind string, p map[string]any) (ma
 		default:
 			return nil, errors.New("记忆用途无效")
 		}
-		if title == "" || body == "" || len([]rune(title)) > 160 || len([]rune(body)) > 32768 {
-			return nil, errors.New("标题须为1–160字，内容须为1–32768字")
+		if title == "" || body == "" || len([]rune(title)) > 160 || len([]rune(body)) > memoryBriefLimit || len([]rune(str(p["condition"]))) > 200 {
+			return nil, errors.New("请填写标题（最多 160 字）、记忆要点（最多 320 字）和可选的适用条件（最多 200 字）。")
 		}
 		if kind == "memory.merge" || p["sources"] != nil {
 			if row.Sources, err = validateMemorySources(s, project, refs); err != nil {
@@ -354,6 +355,15 @@ func applyMemory(s *storage.Session, command, kind string, p map[string]any) (ma
 		row.Condition = ""
 	default:
 		return nil, errors.New("记忆操作无效")
+	}
+	if kind == "memory.save" && id == "" {
+		existing, e := alreadyRemembered(s, row)
+		if e != nil {
+			return nil, e
+		}
+		if existing != nil {
+			return map[string]any{"memory_id": existing.ID, "revision": existing.Revision, "state": existing.State, "project_id": project, "duplicate": true}, nil
+		}
 	}
 	if err = writeMemory(s, &row, command); err != nil {
 		return nil, err
@@ -449,13 +459,20 @@ func (a *App) readProjectMemory(path string, q url.Values) (any, error) {
 		for _, r := range history.Rows {
 			versions = append(versions, map[string]any{"revision": r[0], "command_id": r[1]})
 		}
-		return map[string]any{"memory": row, "versions": versions}, nil
+		current, e := getMemory(s, project, id, 0, false)
+		if e != nil {
+			return nil, e
+		}
+		replacements, e := s.Execute("SELECT id FROM collaboration WHERE kind=? AND json_extract(data,'$.supersedes')=? LIMIT 1", []any{memoryKind, id})
+		if e != nil {
+			return nil, e
+		}
+		historyOnly := memoryHistoryOnly(row) || row.State != "ACTIVE" || current.Revision != row.Revision || len(replacements.Rows) > 0
+		memoryDetailSources(s, &row)
+		return map[string]any{"memory": row, "versions": versions, "history_only": historyOnly}, nil
 	}
 	query := "SELECT data FROM collaboration WHERE kind=? AND json_extract(data,'$.project_id')=?"
 	args := []any{kind, project}
-	if kind == memoryKind {
-		query += " AND json_extract(data,'$.state')!='DELETED'"
-	}
 	if id != "" {
 		query += " AND id=?"
 		args = append(args, id)
@@ -465,13 +482,44 @@ func (a *App) readProjectMemory(path string, q url.Values) (any, error) {
 		return nil, e
 	}
 	values := []json.RawMessage{}
+	superseded := map[string]bool{}
+	if kind == memoryKind {
+		for _, raw := range rows.Rows {
+			var prior struct {
+				Supersedes string `json:"supersedes"`
+			}
+			if json.Unmarshal([]byte(str(raw[0])), &prior) == nil && prior.Supersedes != "" {
+				superseded[prior.Supersedes] = true
+			}
+		}
+	}
+	historyCount := 0
+	seen := map[string]bool{}
 	for _, r := range rows.Rows {
 		if kind == memoryKind {
 			var memory memoryRecord
 			if json.Unmarshal([]byte(str(r[0])), &memory) != nil || !liveMemory(s, memory, 0) {
 				continue
 			}
-			values = append(values, json.RawMessage(str(r[0])))
+			key := memoryIdentity(memory)
+			historical := memory.State != "ACTIVE" || superseded[memory.ID] || memoryHistoryOnly(memory) || seen[key]
+			if historical {
+				historyCount++
+			} else {
+				seen[key] = true
+			}
+			if historical != (q.Get("history") == "true") {
+				continue
+			}
+			memoryPointers(&memory)
+			if historical && len([]rune(memory.Body)) > 140 {
+				memory.Body = string([]rune(memory.Body)[:140]) + "…"
+			}
+			data, e := json.Marshal(memory)
+			if e != nil {
+				return nil, e
+			}
+			values = append(values, data)
 		} else {
 			clean, e := redactMemoryHandoff(s, project, []byte(str(r[0])))
 			if e != nil {
@@ -487,7 +535,7 @@ func (a *App) readProjectMemory(path string, q url.Values) (any, error) {
 		return map[string]any{"handoff": values[0]}, nil
 	}
 	if kind == memoryKind {
-		return map[string]any{"memories": values}, nil
+		return map[string]any{"memories": values, "history_count": historyCount}, nil
 	}
 	return map[string]any{"handoffs": values}, nil
 }

@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom';
 import {WorkspaceViews} from './workspace-views';
 import { ArrowLeft, ArrowRight, PanelLeft, House, LibraryBig, ClipboardList, MessageSquare, Plug, Wrench, MoreHorizontal, Search, SquarePen, Plus, Bell, Settings, CircleHelp, Gauge, RefreshCw, CalendarDays, Check, Folder, Shield } from 'lucide-react';
 import { Button } from '../components/ui/button';
@@ -58,6 +59,14 @@ function DevelopmentIdentity(){
     return ()=>controller.abort();
   },[development,revision]);
   useEffect(()=>{if(development)document.title='Workdesk · 开发';},[development]);
+  useEffect(()=>{
+    if(!development)return;
+    const show=()=>panel.current?.showModal();
+    const close=()=>panel.current?.close();
+    window.addEventListener('workdesk:instance-details',show);
+    window.addEventListener('hashchange',close);
+    return ()=>{window.removeEventListener('workdesk:instance-details',show);window.removeEventListener('hashchange',close);};
+  },[development]);
   if(!development)return null;
   const fields=instance?[
     ['程序位置',instance.program_root],['用户资料',instance.user_root],['活动资料库',instance.data_root],
@@ -69,18 +78,21 @@ function DevelopmentIdentity(){
   return <>
     <section className="wd-instance-bar" data-instance-channel="development" aria-label="开发实例">
       <Button type="button" variant="outline" size="xs" aria-haspopup={instance?'dialog':undefined} aria-controls={instance?'wd-instance-dialog':undefined}
-        disabled={!instance&&!failed} onClick={()=>{if(instance){setOpen(true);panel.current?.showModal();}else reload(value=>value+1);}}>开发<span className="wd-instance-more">{instance?' · 实例详情':failed?' · 重新读取':''}</span></Button>
+        disabled={!instance&&!failed} onClick={()=>{if(instance){panel.current?.showModal();}else reload(value=>value+1);}}>开发<span className="wd-instance-more">{instance?' · 实例详情':failed?' · 重新读取':''}</span></Button>
       {instance?<span className="wd-instance-location" title={instance.program_root}>开发源码目录：{instance.program_root}</span>:
         <span role="status">{failed?'实例信息读取失败。':'正在读取实例信息…'}</span>}
     </section>
-    {instance&&<dialog id="wd-instance-dialog" ref={panel} className="wd-instance-dialog" aria-labelledby="wd-instance-title" onClose={()=>setOpen(false)}>
+    {createPortal(<dialog id="wd-instance-dialog" ref={panel} className="wd-instance-dialog" aria-labelledby="wd-instance-title" onClose={()=>{panel.current?.querySelectorAll('details[open]').forEach(d=>d.removeAttribute('open'));setOpen(false);}}>
       <header><h2 id="wd-instance-title">Workdesk · 开发实例</h2>
         <Button type="button" variant="ghost" size="sm" onClick={()=>panel.current?.close()} aria-label="关闭实例详情">关闭</Button>
       </header>
+      {!instance?(failed?<Button onClick={()=>reload(value=>value+1)}>重新读取实例信息</Button>:<p role="status">正在读取实例信息…</p>):<>
       <dl>{fields.slice(0,3).map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value||'无记录'}</dd></div>)}</dl>
       <details><summary>版本与服务身份</summary><dl>{fields.slice(3).map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value||'无记录'}</dd></div>)}</dl></details>
+      <details onToggle={e=>setOpen(e.currentTarget.open)}><summary>本地工具与记录</summary>
       {open&&<Suspense fallback={<p role="status">正在打开本地工具与记录…</p>}><CoreWorkspace instance={instance}/></Suspense>}
-    </dialog>}
+      </details></>}
+    </dialog>,document.body)}
   </>;
 }
 
@@ -183,22 +195,19 @@ export function Shell() {
   },[]);
   const sideHref=(side:'chat'|'work')=>workspacePath.current==='#workspace'?'#workspace':workspacePath.current+'/'+side;
   const section=hash.slice(1).split('/')[0];
-  const recordsSection=['files','records','work-items','projects','planning','results','monitor','libraries'].includes(section);
-  const nav=recordsSection?[
+  const recordsSection=['files','records','drafts','work-items','projects','planning','results','monitor','libraries'].includes(section);
+  const singleRail=development&&['resources','extensions','maintenance'].includes(section);
+  const nav=[
     ['资料',[['files','文件与版本',Folder]]],
-    ['工作',[['records','工作与记录',ClipboardList],['projects','项目与工作区',Folder],['planning','计划与预约',CalendarDays],
+    ['工作',[['records','对话记录',MessageSquare],['work-items','任务',ClipboardList],['projects','项目与工作区',Folder],['planning','计划与预约',CalendarDays],
       ['results','成果与验收',Check],['monitor','运行监控',Gauge],['settings/notifications','任务通知',Bell]]],
-  ] as const:[
-    ['资料',[['resources','资料空间',LibraryBig]]],
-    ['资料与扩展',[['extensions','插件与 Skills',Plug]]],
-    ['帮助与维护',[['maintenance','维护中心',Shield]]],
   ] as const;
   return <>
     <div className="wk-topbar">
       {development&&<span className="wk-v21-brand"><span aria-hidden="true">W</span><b>Workdesk</b></span>}
       <Button variant="ghost" size="icon" className="wk-icon" data-wb="back" aria-label="后退" title="后退"><ArrowLeft/></Button>
       <Button variant="ghost" size="icon" className="wk-icon" data-wb="forward" aria-label="前进" title="前进"><ArrowRight/></Button>
-      <Button variant="ghost" size="icon" className="wk-icon" data-wb="sidebar" aria-label="显示或收起侧栏" title="展开或收起侧栏" aria-controls="sidebar" aria-expanded="false"><PanelLeft/></Button>
+      {!singleRail&&<Button variant="ghost" size="icon" className="wk-icon" data-wb="sidebar" aria-label="显示或收起侧栏" title="展开或收起侧栏" aria-controls="sidebar" aria-expanded="false"><PanelLeft/></Button>}
       <WorkspaceViews/>
       <nav className="wk-menubar" aria-label="应用菜单">{[['file','文件'],['edit','编辑'],['view','视图'],['help','帮助']].map(([key,label]) => <Button key={key} variant="ghost" className="wk-top-menu" data-wb-menu={key} aria-haspopup="menu" aria-expanded="false">{label}</Button>)}</nav>
       <div className="wk-topbar-workspace"><span id="wb-title" className="wk-header-title"/>
@@ -210,11 +219,11 @@ export function Shell() {
       </nav>}
     </div>
     <DevelopmentIdentity/>
-    <div className="wk-shell">
+    <div className="wk-shell" data-single-rail={singleRail||undefined}>
       <nav className="wk-rail" aria-label="功能分区">
         <div className="wk-rail-group">
           <a className="wk-rail-button" href={document.documentElement.dataset.workdeskChannel==='development'?'#workspace':'#chat'} aria-label="主页" title="主页"><House/></a>
-          <a className="wk-rail-button" href="#resources" data-resource-entry aria-label="资料空间" title="资料空间"><LibraryBig/></a>
+          <a className="wk-rail-button" href="#resources/library" data-resource-entry aria-label="资料空间" title="资料空间"><LibraryBig/></a>
           <a className="wk-rail-button wk-v21-replaced" href="#discussion" aria-label="讨论室" title="讨论室"><MessageSquare/></a>
           <a className="wk-rail-button" href="#records" data-management-entry aria-label="工作与记录" title="工作与记录"><ClipboardList/></a>
         </div><Separator className="wk-rail-divider"/>
@@ -234,10 +243,10 @@ export function Shell() {
         <Button variant="ghost" className="wk-new" data-wb="new"><SquarePen/><span id="wb-new-label">新聊天</span></Button>
         <div id="wb-sidebar"/>
         <div id="wb-settings-sidebar" data-ui-module="settings"/>
-        {development&&section!=='settings'&&<nav className="wk-v21-sidebar" aria-label={recordsSection?'工作与记录':'功能'}>
-          <h2>{recordsSection?'工作与记录':'功能'}</h2>
+        {development&&recordsSection&&<nav className="wk-v21-sidebar" aria-label="工作与记录">
+          <h2>工作与记录</h2>
           {nav.map(([group,items])=><section key={group}><div>{group}</div>
-            {items.map(([path,label,Icon])=><a key={path} href={'#'+path} aria-current={hash==='#'+path||hash.startsWith('#'+path+'/')?'page':undefined}>
+            {items.map(([path,label,Icon])=><a key={path} href={'#'+path} aria-current={hash==='#'+path||hash.startsWith('#'+path+'/')||(path==='records'&&section==='drafts')?'page':undefined}>
               <Icon aria-hidden="true"/>{label}
             </a>)}</section>)}
         </nav>}

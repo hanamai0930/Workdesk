@@ -67,10 +67,28 @@
     return `<section class="ex-editor"><div class="ex-card-title"><h2>${e?'编辑预设':'新建预设'}</h2></div><form id="ex-scene-form"><div class="ex-two">${input('预设名称','name',e?.name||'','required maxlength="100"')}<label class="ex-field"><span>所属场景</span><select name="scene">${options(v.data.scenes.categories.map(c=>[c.id,c.name]),e?.scene||'research')}</select></label></div>${text('提示词','prompt',e?.prompt||'',5)}${text('输出要求','output',e?.output||'',3)}<fieldset><legend>组合能力</legend>${note('选中的能力随预设加载。使用前须安装并启用全部依赖。')}${[...caps().map(c=>({...c,field:'capabilities',description:(c.kind==='skill'?'Skill':'插件')+' · '+c.skills.length+' Skills / '+Object.keys(c.servers).length+' MCP'})),...v.data.extensions.map(c=>({...c,field:'extensions',description:'MCP'}))].map(c=>`<label class="ex-check"><input type="checkbox" name="${c.field}" value="${h(c.id)}" ${(e?.[c.field]||[]).includes(c.id)?'checked':''}><span>${h(c.name)}<small>${h(c.description)} · ${c.enabled?'启用':'停用'}</small></span></label>`).join('')||note('尚无能力包。先到 Skills、插件或 MCP 页添加。')}</fieldset><div class="ex-actions"><button type="submit" class="primary">保存预设</button>${btn('取消','cancel')}</div>${note('新任务使用此预设。已有会话沿用原版本和权限。')}</form></section>`;
   }
   function scenes(){
-    return `<div class="ex-intro"><div><h1>场景与能力预设</h1><p>保存提示词、输出要求和能力组合。</p></div>${btn('新建预设','new-scene')}</div>${sceneEditor()}<div class="ex-grid">${v.data.scenes.categories.map(c=>`<section><h2>${h(c.name)}</h2>${v.data.scenes.presets.filter(p=>p.scene===c.id).map(p=>{
-      const bindings=[...p.capabilities.map(id=>caps().find(b=>b.id===id)),...p.extensions.map(id=>v.data.extensions.find(b=>b.id===id))],missing=bindings.filter(b=>!b?.enabled).length;
-      return `<article class="ex-card"><div class="ex-card-title"><h3>${h(p.name)}</h3>${status(p.enabled)}</div><div class="ex-tags">${p.default?'<span>当前场景默认</span>':''}<span>${bindings.length} 项能力</span><span>版本 ${short(p.revision)}</span></div><p class="ex-description">${h(p.prompt||'未填写提示词')}</p>${missing?`<p class="ex-error">${missing} 项能力缺失或已停用，需调整后才能使用。</p>`:''}<details><summary>输出要求与组合</summary><p>${h(p.output||'未填写')}</p>${bindings.map(b=>`<span class="ex-inline-tag">${h(b?.name||'已移除能力')}</span>`).join('')}</details><div class="ex-actions">${btn('编辑','edit-scene',p.id)}${!p.default&&p.enabled?btn('设为默认','default-scene',p.id):''}${btn(p.enabled?'停用':'启用','toggle-scene',p.id)}${btn('移除','remove-scene',p.id)}</div></article>`;
-    }).join('')||empty('没有预设，将使用工作端原有配置。')}</section>`).join('')}</div><div class="ex-footnote">Work 开始页选择场景后，应用该场景的已启用默认预设。普通项目仍可不归入场景；列表分类与实际执行配置分别保存。</div>`;
+    const cards=v.data.scenes.categories.map(c=>{
+      const presets=v.data.scenes.presets.filter(p=>p.scene===c.id);
+      const heading=presets.length===1&&presets[0].name===c.name?'':`<h2>${h(c.name)}</h2>`;
+      return `<section class="ex-scene-group">${heading}${presets.map(p=>{
+        const bindings=[...p.capabilities.map(id=>caps().find(b=>b.id===id)),...p.extensions.map(id=>v.data.extensions.find(b=>b.id===id))];
+        const missing=bindings.filter(b=>!b?.enabled).length;
+        return `<article class="ex-card">
+          <div class="ex-card-title"><h3>${h(p.name)}</h3>${status(p.enabled)}</div>
+          <div class="ex-tags">${p.default?'<span>场景默认</span>':''}${bindings.length?`<span>${bindings.length} 项能力</span>`:''}</div>
+          <p class="ex-description">${h(p.prompt||'未填写提示词')}</p>
+          ${missing?`<p class="ex-error">${missing} 项能力缺失或已停用，需调整后才能使用。</p>`:''}
+          <details><summary>提示词与输出要求</summary>
+            <p class="ex-description">${h(p.prompt||'未填写提示词')}</p><strong>输出要求</strong>
+            <p class="ex-description">${h(p.output||'未填写')}</p>
+            ${bindings.map(b=>`<span class="ex-inline-tag">${h(b?.name||'已移除能力')}</span>`).join('')}
+            <p class="ex-note">版本 ${short(p.revision)}</p>
+          </details>
+          <div class="ex-actions">${btn('编辑','edit-scene',p.id)}${!p.default&&p.enabled?btn('设为默认','default-scene',p.id):''}${btn(p.enabled?'停用':'启用','toggle-scene',p.id)}${btn('移除','remove-scene',p.id)}</div>
+        </article>`;
+      }).join('')||empty('没有预设，将使用工作端原有配置。')}</section>`;
+    }).join('');
+    return `<div class="ex-intro"><div><h1>场景与能力预设</h1></div>${btn('新建预设','new-scene')}</div>${sceneEditor()}<div class="ex-grid ex-scenes">${cards}</div>`;
   }
   function bundleEditor(kind){
     if(!v.edit)return '';const e=v.edit.row;

@@ -155,6 +155,8 @@ def reserve(service, db, room, request):
             'text':'', 'reasoning':'', 'messages':messages, 'stop_requested':False,
             'input_estimate':tokens, 'usage':None, 'error':None, 'sources':[],
             'credential_revision':service.locations.credential_revision, 'chat_api_key_binding':binding}
+    if request.get('knowledge_selection'):
+        turn['knowledge_selection'] = request['knowledge_selection']
     service.collaboration.put(db, 'ui_chat_turn', turn)
     return {**request, 'api_turn_id': turn['id'], 'status':'running'}
 
@@ -171,6 +173,7 @@ def settle(replies, db, room, request):
     if turn['text'].strip():
         source = {'api_turn_id':turn['id'], 'in_reply_to':question['id'],
                   'context_sources':request.get('context_sources', []),
+                  **{k:request[k] for k in ('knowledge_references',) if k in request},
                   'memory_references':request.get('memory_references', []),
                   'decision_refs':request.get('decision_refs', [])}
         if request['mode'] == 'discussion':

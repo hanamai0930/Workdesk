@@ -1,0 +1,94 @@
+package app
+
+import (
+	"strings"
+	"testing"
+	"workdesk/core/internal/storage"
+)
+
+func TestMemoryKnowledgeProjectGrantAndRevocation(t *testing.T) {
+	a := memoryFixture(t)
+	write := func(sql string, args ...any) {
+		t.Helper()
+		if err := a.write(func(s *storage.Session) error { _, err := s.Execute(sql, args); return err }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	grant := func(rev int64, ids ...string) {
+		if err := a.write(func(s *storage.Session) error {
+			return putMemoryObject(s, "knowledge_scope_v1", "knowledge_scope_v1:"+memoryTestProject, map[string]any{
+				"collection_ids": ids, "revision": rev, "authorization_id": ID(), "project_id": memoryTestProject,
+			})
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("CREATE TABLE resource_space_collections(id TEXT PRIMARY KEY)")
+	write("CREATE TABLE resource_space_items(id TEXT PRIMARY KEY,revision INTEGER,collection_id TEXT,title TEXT,body TEXT,kind TEXT,tags TEXT,trashed_at REAL)")
+	write("INSERT INTO resource_space_collections VALUES ('permitted'), ('other')")
+	for _, id := range []string{"disabled", "trashed", "wrong-tag", "not-page", "live1", "live2", "live3", "other-topic"} {
+		write(`INSERT INTO resource_space_items VALUES (?,1,'permitted',?,?,'page','["专业知识"]',NULL)`, id, id, strings.Repeat("示例", 400)+"可重复性检验 "+id)
+	}
+	write("UPDATE resource_space_items SET trashed_at=1 WHERE id='trashed'")
+	write("UPDATE resource_space_items SET collection_id='other' WHERE id='disabled'")
+	write("UPDATE resource_space_items SET tags='[]' WHERE id='wrong-tag'")
+	write("UPDATE resource_space_items SET kind='file' WHERE id='not-page'")
+	write("UPDATE resource_space_items SET body='天气记录' WHERE id='other-topic'")
+	write(`UPDATE resource_space_items SET tags='["长期共识"]' WHERE id='live2'`)
+	get := func(project, topic string, refs []map[string]any) []map[string]any {
+		t.Helper()
+		value, err := a.memoryCallback("memory.context", map[string]any{"project_id": project, "topic": topic, "include_knowledge": true, "check_knowledge": refs})
+		if err != nil {
+			t.Fatal(err)
+		}
+		result := value.(map[string]any)
+		if len(anyRows(result["memories"])) != 0 {
+			t.Fatal("knowledge stored as ordinary memory")
+		}
+		if len(refs) > 0 && len(result["valid_knowledge"].([]string)) > 0 {
+			t.Fatal("invalidated history remains available")
+		}
+		return anyRows(result["knowledge"])
+	}
+	topic := "帮我看一下可重复性检验怎么做"
+	if len(get(memoryTestProject, topic, nil)) != 0 {
+		t.Fatal("missing grant")
+	}
+	grant(1, "permitted")
+	if len(get("", topic, nil))+len(get(ID(), topic, nil))+len(get(memoryTestProject, "帮我看看这个问题", nil)) != 0 {
+		t.Fatal("unexpected context")
+	}
+	hits := get(memoryTestProject, topic, nil)
+	if len(hits) != 2 {
+		t.Fatalf("expected exactly two relevant pages: %v", hits)
+	}
+	for _, h := range hits {
+		body := str(h["body"])
+		if !strings.HasPrefix(str(h["source_id"]), "live") || !strings.Contains(body, "可重复性检验") || len([]rune(body)) > 300 || str(h["collection_id"]) != "permitted" {
+			t.Fatalf("unexpected excerpt: %v", h)
+		}
+		delete(h, "body")
+		delete(h, "title")
+	}
+	check := func(refs []map[string]any, want bool) {
+		t.Helper()
+		err := a.write(func(s *storage.Session) error { return memoryReferencesAvailable(s, refs, 0) })
+		if (err == nil) != want {
+			t.Fatalf("reference check %v: %v", want, err)
+		}
+	}
+	check(hits, true)
+	write("UPDATE resource_space_items SET revision=2 WHERE id=?", hits[0]["source_id"])
+	check(hits[:1], false)
+	check(hits[1:], true)
+	grant(2)
+	check(hits[1:], false)
+	if len(get(memoryTestProject, topic, hits)) != 0 {
+		t.Fatal("revoked grant")
+	}
+	grant(3, "permitted")
+	check(hits[1:], false)
+	if len(get(memoryTestProject, topic, hits)) != 2 {
+		t.Fatal("new grant should allow a fresh selection")
+	}
+}

@@ -1,7 +1,7 @@
 import {useEffect,useRef,useState} from 'react';
 import {ArrowUpRight} from 'lucide-react';
 import {coreClient} from '../core/client';
-import {partnerName} from '../lib/partner-labels';
+import {partnerDisplayName as partnerName} from '../lib/partner-labels';
 import {WorkspaceAvatar} from './workspace-avatar';
 import type {DeliveryVerification,WorkReceipt} from './workspace-chat-data';
 import {DeliveryFiles,UnarchivedFiles} from './workspace-delivery-preview';

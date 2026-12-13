@@ -1,7 +1,7 @@
 import {useEffect,useMemo,useState} from 'react';
 import {Button} from '../components/ui/button';
 import {coreClient} from '../core/client';
-import {partnerName} from '../lib/partner-labels';
+import {partnerDisplayName as partnerName} from '../lib/partner-labels';
 import {messageAuthor,quoteHref,roomName,workspaceHref,workState,type View,type WorkDetail} from './workspace-chat-data';
 import {objectReferenceLabel} from './workspace-file-sidebar';
 import {UnarchivedFiles} from './workspace-delivery-preview';

@@ -35,6 +35,9 @@ body.workdesk > #root { display:contents; }
   .wd-instance-dialog::backdrop { background:var(--wk-scrim); }
   .wd-instance-dialog header { display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:16px; }
   .wd-instance-dialog h2 { margin:0;font-size:16px; }
+  .wd-instance-dialog > details {margin-top:12px;border-top:1px solid var(--wk-line);padding-top:12px;}
+  .wd-instance-dialog > details > summary {cursor:pointer;font-weight:600;}
+  .wd-instance-dialog > details[open] > summary {margin-bottom:14px;}
   .wd-instance-dialog dl { margin:0;display:flex;flex-direction:column;gap:12px; }
   .wd-instance-dialog dt { color:var(--wk-muted);font-size:12px; }
   .wd-instance-dialog dd { margin:2px 0 0;overflow-wrap:anywhere;user-select:text; }

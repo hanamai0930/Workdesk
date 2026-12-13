@@ -145,7 +145,9 @@ internal sealed partial class WorkdeskHost : Form {
         if(allowClose || e.CloseReason!=CloseReason.UserClosing)return;
         if(lifecycleChannel!=null) {
             e.Cancel=true;
-            HideToTray();
+            closeShortcut=false;
+            if(closePreference=="exit") ExitRegisteredInstance();
+            else HideToTray();
             return;
         }
         bool confirm=closePreference=="always" || closePreference=="keyboard" && closeShortcut;
@@ -290,6 +292,7 @@ internal sealed partial class WorkdeskHost : Form {
                         if(windowAction=="configure" && m.Count==3 && m.ContainsKey("close")) {
                             string value=Convert.ToString(m["close"]);
                             if(value=="always"||value=="keyboard"||value=="never")closePreference=value;
+                            else if(value=="tray"||value=="exit")closePreference=lifecycleChannel!=null?value:"keyboard";
                         } else if(windowAction=="shortcut-close" && m.Count==2) CloseFromShortcut();
                         else if(windowAction=="hide-to-tray" && m.Count==2 && lifecycleChannel!=null) HideToTray();
                         return;

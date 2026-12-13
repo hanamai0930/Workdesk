@@ -4,11 +4,21 @@ import { Input } from '../components/ui/input';
 import { NativeSelect } from '../components/ui/native-select';
 import { coreClient } from '../core/client';
 
-type Notice={id:string;category:string;title:string;state:string;revision:number;at:number;reason?:string;
+type Notice={id:string;project_id?:string;category:string;title:string;state:string;revision:number;at:number;reason?:string;
   href:string;source_kind:string;source_state:string;task_id?:string;attempt_id?:string;job_id?:string;round_id?:string;
   source_command_id?:string;handling_command_id?:string;handling_note?:string;due_at?:number;due?:boolean};
-const labels:Record<string,string>={todo:'待办',reminder:'提醒',approval:'审批或验收',failure:'失败或阻碍',completion:'完成',review:'待核对'};
-const date=(at:number)=>new Date(at*1000).toLocaleString();
+const labels:Record<string,string>={todo:'待办',reminder:'提醒',approval:'待审批',failure:'未完成',completion:'已完成',acceptance:'待验收',review:'待核对'};
+const date=(at:number)=>new Date(at*1000).toLocaleString('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false});
+function shortTitle(title:string){
+  const first=title.trim().split(/[\r\n]/)[0].replace(/\s*·\s*(审批请求|原生请求|等待验收)$/,'').trim();
+  const chars=[...first];
+  return chars.length>48?chars.slice(0,47).join('')+'…':first||'任务通知';
+}
+function statusLabel(n:Notice){
+  if(n.source_kind==='work_item'&&['review','approval'].includes(n.category))return '待验收';
+  if(n.due_at)return n.due?'已到期':'预约提醒';
+  return labels[n.category]||n.category;
+}
 
 export function SettingsInbox(){
   const [revision,setRevision]=useState(0),[items,setItems]=useState<Notice[]>([]);
@@ -31,7 +41,12 @@ export function SettingsInbox(){
     const read=async()=>{
       const rows:Notice[]=[];let cursor='0',hasMore=true;
       while(rows.length<limit&&hasMore){
-        const q=new URLSearchParams({state:status,project_id:project,limit:String(Math.min(100,limit-rows.length)),cursor});
+        const q=new URLSearchParams({project_id:project,limit:String(Math.min(100,limit-rows.length)),cursor});
+        if(status==='COMPLETED')q.set('completion','only');
+        else {
+          q.set('state',status);
+          if(status==='OPEN')q.set('completion','exclude');
+        }
         const data=await coreClient.request<{notifications:Notice[];cursor:string;has_more:boolean}>('v2/notifications?'+q);
         rows.push(...data.notifications);cursor=data.cursor;hasMore=data.has_more;
       }
@@ -47,14 +62,14 @@ export function SettingsInbox(){
       setRevision(n=>n+1);
     }catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}
   }
-  return <section className="wd-settings-group" aria-label="任务收件箱"><h2>任务收件箱</h2>
+  return <section className="wd-settings-group wd-inbox" aria-label="任务收件箱"><h2>任务收件箱</h2>
     <div className="wd-settings-actions"><NativeSelect aria-label="收件项目" value={project} onChange={e=>{setProject(e.target.value);setLimit(25);}}>
       <option value="">全部项目</option>{projects.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</NativeSelect>
       <NativeSelect aria-label="处理状态" value={status} onChange={e=>{setStatus(e.target.value);setLimit(25);}}>
-        <option value="OPEN">待处理</option><option value="HANDLED">已处理</option></NativeSelect>
+        <option value="OPEN">待处理</option><option value="COMPLETED">已完成</option><option value="HANDLED">已处理</option></NativeSelect>
       <Button variant="outline" onClick={()=>{setError('');setRevision(n=>n+1);}}>刷新收件箱</Button></div>
     {error&&<p role="alert">{error}</p>}
-    <details className="wd-settings-card"><summary>新增待办或提醒</summary>
+    <details className="wd-settings-card wd-inbox-create"><summary>新增待办或提醒</summary>
       <form onSubmit={e=>{e.preventDefault();void submit('notice.create',{category,title,project_id:project,task_id:task.trim(),
           ...(category==='reminder'?{due_at:Math.floor(new Date(due).getTime()/1000)}:{})});}}>
         <label>类型<NativeSelect value={category} onChange={e=>setCategory(e.target.value)}><option value="todo">待办</option><option value="reminder">提醒</option></NativeSelect></label>
@@ -63,19 +78,33 @@ export function SettingsInbox(){
         {category==='reminder'&&<label>提醒时间<Input required type="datetime-local" value={due} onChange={e=>setDue(e.target.value)}/></label>}
         <Button type="submit" disabled={busy||!project}>保存到所选项目</Button></form></details>
     {!items.length&&<p className="wd-settings-empty">当前没有此范围的通知。</p>}
-    {items.map(n=><article key={n.id} className="wd-settings-card" data-notice-id={n.id}>
-      <div className="wd-settings-row"><div className="wd-settings-copy"><h3>{n.title}</h3>
-        <p>{labels[n.category]||n.category} · {n.due_at?(n.due?'已到期 ':'预约 ')+date(n.due_at):date(n.at)} · {n.source_state}</p>
-        {n.reason&&<p>{n.reason}</p>}</div>
-        <div className="wd-settings-value">
-          {n.href.startsWith('#')&&n.href!=='#settings/notifications'&&<a href={n.href}>{n.round_id?'打开原轮次':'打开来源'}</a>}
-          {n.task_id&&n.href!=='#control/task/'+n.task_id&&<a href={'#control/task/'+encodeURIComponent(n.task_id)}>原任务</a>}
-          <Button variant="outline" disabled={busy} onClick={()=>void submit('notice.state',{id:n.id,revision:n.revision,state:n.state==='OPEN'?'HANDLED':'OPEN'})}>{n.state==='OPEN'?'标为已处理':'重新打开'}</Button>
-        </div></div>
-      <details><summary>来源与处理回执</summary>
-        {Object.entries({'轮次':n.round_id,'作业':n.job_id,'任务尝试':n.attempt_id,'原命令':n.source_command_id,'处理命令':n.handling_command_id,'处理说明':n.handling_note})
-          .filter(([,v])=>v).map(([k,v])=><p key={k}>{k} <code>{v}</code></p>)}</details>
-    </article>)}
+    {!!items.length&&<div className="wd-inbox-list">{items.map(n=>{
+      const time=n.due_at||n.at;
+      const projectName=projects.find(p=>p.id===n.project_id)?.name;
+      const target=n.href?.startsWith('#')&&n.href!=='#settings/notifications'?n.href:'';
+      return <article key={n.id} className="wd-inbox-entry" data-notice-id={n.id}>
+        <details>
+          <summary>
+            <span className="wd-inbox-status" data-category={n.category}>{statusLabel(n)}</span>
+            <span className="wd-inbox-title">{shortTitle(n.title)}</span>
+            <time dateTime={new Date(time*1000).toISOString()}>{date(time)}</time>
+          </summary>
+          <div className="wd-inbox-detail">
+            <p>{n.title}</p>{n.reason&&n.reason!==n.title&&<p>{n.reason}</p>}
+            {projectName&&<p>所属项目　{projectName}</p>}
+            {n.task_id&&target!=='#control/task/'+n.task_id&&<a href={'#control/task/'+encodeURIComponent(n.task_id)}>打开原任务</a>}
+            <dl aria-label="来源与处理回执">{Object.entries({'来源状态':n.source_state,'轮次':n.round_id,'作业':n.job_id,
+              '任务尝试':n.attempt_id,'原命令':n.source_command_id,'处理命令':n.handling_command_id,'处理说明':n.handling_note})
+              .filter(([,v])=>v).map(([k,v])=><div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
+          </div>
+        </details>
+        <div className="wd-inbox-actions">
+          {target&&<a href={target}>{n.round_id?'打开原轮次':'打开来源'}</a>}
+          <Button size="sm" variant="outline" disabled={busy} onClick={()=>void submit('notice.state',{id:n.id,revision:n.revision,
+            state:n.state==='OPEN'?'HANDLED':'OPEN'})}>{n.state==='OPEN'?'标为已处理':'重新打开'}</Button>
+        </div>
+      </article>;
+    })}</div>}
     {more&&<Button variant="outline" onClick={()=>setLimit(n=>n+25)}>加载更多通知</Button>}
   </section>;
 }

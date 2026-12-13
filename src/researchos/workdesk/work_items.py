@@ -560,22 +560,26 @@ class WorkItems:
                     AND NOT COALESCE(json_extract(meta.data,'$.removed'),0)))
             ORDER BY i.updated DESC,i.id""")
         items = [dict(row) for row in rows]
-        pending_snapshots = dict(db.execute("""WITH latest AS (
+        # Saved versions are navigable without assigning an acceptance task.
+        snapshots = db.execute("""WITH latest AS (
             SELECT json_extract(data,'$.task_id') AS task_id,
-                   json_extract(data,'$.decision') AS decision,
+                   json_extract(data,'$.decision.value') AS decision,
                    row_number() OVER (PARTITION BY json_extract(data,'$.task_id')
                        ORDER BY json_extract(data,'$.created') DESC,id DESC) AS position
             FROM collaboration WHERE kind='work_result'
         )
-        SELECT ref.item_id, latest.task_id FROM work_item_records AS ref
+        SELECT ref.item_id, latest.task_id, latest.decision FROM work_item_records AS ref
         JOIN latest ON latest.task_id=ref.record_id
         JOIN tasks AS execution ON execution.id=ref.record_id
-        WHERE ref.kind='task' AND latest.position=1 AND latest.decision IS NULL
+        WHERE ref.kind='task' AND latest.position=1
             AND json_extract(execution.spec,'$.cooperative') IS NULL
             AND """+self.s.work_records.visible('task','ref.record_id')+
-            ' ORDER BY ref.created,ref.record_id'))
+            ' ORDER BY ref.created,ref.record_id')
+        available_snapshots = {item: (task, decision) for item, task, decision in snapshots}
         for item in items:
             item['needs_acceptance'] = item['state'] == 'READY_FOR_ACCEPTANCE'
+            if result := available_snapshots.get(item['id']):
+                item['result_task_id'], item['result_decision'] = result
             if item['state'] not in {'OPEN','READY_FOR_ACCEPTANCE'}:
                 continue
             if item['mode']:
@@ -586,10 +590,6 @@ class WorkItems:
                         item['delivery_saved'] = bool(self.s.work_flows.saved_delivery(db, flow, runs))
                     except (LookupError, TypeError, ValueError):
                         item['delivery_saved'] = False
-                    item['needs_acceptance'] |= item['delivery_saved']
-            if execution_id := pending_snapshots.get(item['id']):
-                item['needs_acceptance'] = True
-                item['result_task_id'] = execution_id
         return {'work_items': items, 'no_dispatch': True}
 
     def history_catalog(self, identity=None, project_id=None, scope=None):

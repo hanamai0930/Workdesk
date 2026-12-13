@@ -76,7 +76,12 @@ func (a *App) roomMemoryAction(roomID, actionID string) (any, error) {
 			}
 		}
 		project := str(room["project_id"])
-		if scope := str(params["scope"]); scope == "personal" {
+		// The interpreted action cannot broaden an instruction's original scope.
+		if str(action["type"]) == "remember" {
+			if memoryPersonalIntent(str(current["text"])) && str(params["scope"]) != "project" {
+				project = ""
+			}
+		} else if scope := str(params["scope"]); scope == "personal" {
 			project = ""
 		} else if requested, ok := params["project_id"]; ok {
 			project = str(requested)
@@ -137,10 +142,7 @@ func (a *App) roomMemoryAction(roomID, actionID string) (any, error) {
 					return errors.New("记忆关联无效")
 				}
 			}
-			// The source already records where the user said this. A personal
-			// preference stays global unless the interpreted request explicitly
-			// limits it through links; ordinary notes retain room associations.
-			if project != "" || str(params["record_type"]) != "user_instruction" {
+			if str(params["record_type"]) != "user_instruction" || memoryRoomOnly(resolved.Quote) || (project == "" && !memoryPersonalIntent(resolved.Quote)) {
 				links = append(links, memoryLinkRef{"room", roomID}, memoryLinkRef{"dialogue", roomID})
 			}
 			if project != "" {
@@ -155,7 +157,7 @@ func (a *App) roomMemoryAction(roomID, actionID string) (any, error) {
 				}
 				for _, raw := range rows.Rows {
 					var prior memoryRecord
-					if json.Unmarshal([]byte(str(raw[0])), &prior) == nil && prior.Project == project && memoryHash(prior.Links) == memoryHash(links) && prior.RecordType == "user_instruction" && prior.Formation == "explicit" && prior.SourceQuote == str(current["text"]) && liveMemory(s, prior, 0) {
+					if json.Unmarshal([]byte(str(raw[0])), &prior) == nil && prior.Project == project && memoryHash(prior.Links) == memoryHash(links) && prior.RecordType == "user_instruction" && prior.Formation == "explicit" && len(prior.Sources) > 0 && prior.Sources[0].Hash == source.Hash && liveMemory(s, prior, 0) {
 						saved = map[string]any{"memory_id": prior.ID, "revision": prior.Revision, "state": prior.State, "project_id": prior.Project}
 						break
 					}
@@ -167,7 +169,7 @@ func (a *App) roomMemoryAction(roomID, actionID string) (any, error) {
 			if e != nil {
 				return e
 			}
-			receipt = map[string]any{"state": "SAVED", "message": "已按你的交代新增记忆，并保留这条用户原文作为来源。", "receipt": saved, "links": []map[string]any{{"title": "查看这条记忆", "href": memoryLink(project, str(saved["memory_id"]), number(saved["revision"]))}}}
+			receipt = map[string]any{"state": "SAVED", "message": "已保存记忆，可从来源查看原话。", "receipt": saved, "links": []map[string]any{{"title": "查看这条记忆", "href": memoryLink(project, str(saved["memory_id"]), number(saved["revision"]))}}}
 		case "edit_memory", "delete_memory", "archive_memory", "merge_memory":
 			operation := map[string]string{"edit_memory": "memory.save", "delete_memory": "memory.delete", "archive_memory": "memory.archive", "merge_memory": "memory.merge"}[kind]
 			params["request_source"] = resolved

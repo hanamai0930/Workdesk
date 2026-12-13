@@ -52,7 +52,7 @@ const noticeRows = `WITH rounds AS (
  FROM core_partner_events pe JOIN core_partner_objects r ON r.kind='run' AND r.id=pe.run_id
  WHERE json_extract(pe.data,'$.type') IN ('approval','input') AND coalesce(json_extract(pe.data,'$.request_id'),'')!=''
  GROUP BY r.id,json_extract(pe.data,'$.request_id')
- UNION ALL SELECT json_object('id','notice:item:'||w.id||':'||w.revision,'category','approval','title',w.title||' · 等待验收',
+ UNION ALL SELECT json_object('id','notice:item:'||w.id||':'||w.revision,'category','review','title',w.title||' · 等待验收',
    'project_id',w.project_id,'item_id',w.id,'source_kind','work_item','source_state',w.state,'at',w.updated,
    'href','#work-items/item/'||w.id||'/delivery') FROM work_items w WHERE w.state='READY_FOR_ACCEPTANCE'
 ), all_sources(data) AS (
@@ -76,6 +76,13 @@ func notices(s *storage.Session, q url.Values) ([]map[string]any, error) {
 		}
 		query += " AND coalesce(json_extract(m.data,'$.state'),'OPEN')=?"
 		args = append(args, state)
+	}
+	// Filter before pagination so completion history cannot hide actionable notices.
+	switch q.Get("completion") {
+	case "only":
+		query += " AND json_extract(n.data,'$.category')='completion'"
+	case "exclude":
+		query += " AND coalesce(json_extract(n.data,'$.category'),'')<>'completion'"
 	}
 	offset := 0
 	if q.Has("cursor") {

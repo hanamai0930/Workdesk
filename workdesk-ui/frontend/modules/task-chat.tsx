@@ -305,7 +305,7 @@ export function TaskChat(p:Props){
           return <article key={i.key} className="wd-talk-delivery" aria-label="本轮成果"><div className="wd-talk-artifact">
             {filesByVersion[index].length?filesByVersion[index].map(file=><button type="button" key={file.route} className="wd-talk-file-link"
               data-preview-file={file.name} title={'预览 '+file.path} onClick={()=>openFile(file)}>{/\.(xlsx|csv)$/i.test(file.name)?<FileSpreadsheet size={18}/>:<FileText size={18}/>}<span>{file.name}</span></button>):<strong>{i.label}</strong>}
-            <small>第 {n+1} 轮 · {accepted?'已验收':returned?'已退回':'待验收'}</small></div>
+            <small>第 {n+1} 轮 · {accepted?'已验收':returned?'已退回':'已交付'}</small></div>
             {checkedValues&&<p>文件已核对：{checkedValues}。</p>}
             {snapshot&&!Object.keys(snapshot.snapshot.manifest).length&&!answer&&<details><summary>查看回复</summary><Text value={String((snapshot.snapshot as {answer?:string}).answer||'已保存回复记录。')}/></details>}
             {isLatest&&ended&&<><button disabled={p.blocked} onClick={()=>{setTarget(i.key);setAskTarget(false);input.current?.focus();}}>修改此版</button>

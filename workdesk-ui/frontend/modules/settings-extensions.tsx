@@ -7,7 +7,6 @@ import {NativeCapabilities} from './native-capabilities';
 import { Button } from '../components/ui/button';
 import { Card } from '../components/ui/card';
 import { NativeSelect } from '../components/ui/native-select';
-import { ManagementForm } from './management';
 
 type ManagementRequest = {
   id: string;
@@ -216,7 +215,7 @@ export function SettingsManagementSummary() {
     return () => { active = false; };
   }, [management, attempt]);
   if (management) return <ManagementSummaryContent management={management}/>;
-  return <div className="wd-settings-row"><span role="status">{loadError ? '无法加载管理表单。' : '正在加载管理表单…'}</span>
+  return <div className="wd-settings-row"><span role="status">{loadError ? '无法加载管理记录。' : '正在加载管理记录…'}</span>
     {loadError && <Button variant="outline" onClick={() => setAttempt(n => n + 1)}>重试</Button>}</div>;
 }
 
@@ -228,11 +227,8 @@ function ManagementSummaryContent({management}: {management: ManagementBridge}) 
   }, [management]);
   return <>
     <section className="wd-settings-group"><Card className="wd-settings-card gap-0 py-0 shadow-none">
-      <h2 className="wd-settings-card-title">新请求</h2>
-      <ManagementForm {...state} compact/>
-    </Card></section>
-    <section className="wd-settings-group"><Card className="wd-settings-card gap-0 py-0 shadow-none">
-      <h2 className="wd-settings-card-title">最近请求</h2>
+      <h2 className="wd-settings-card-title">管理记录</h2>
+      {state.error&&<p role="alert">{state.error}</p>}
       {requests?.slice(0, 5).map(row => <div className="wd-settings-row" key={row.id}>
         <div className="wd-settings-copy"><h3>{row.text.length > 120 ? row.text.slice(0, 120) + '…' : row.text}</h3></div>
         <div className="wd-settings-value"><span>{requestStates[row.state] || '待查看'}</span>
@@ -241,7 +237,7 @@ function ManagementSummaryContent({management}: {management: ManagementBridge}) 
       </div>)}
       {!state.error && !requests?.length &&
         <p className="wd-settings-empty" role="status">{requests ? '暂无管理请求。' : '正在读取请求…'}</p>}
-      {requests?.length ? <div className="wd-settings-actions"><SettingsLink href="#management" label="查看请求与详情"/></div> : null}
+      <div className="wd-settings-actions"><SettingsLink href="#management" label="查看全部管理记录"/></div>
     </Card></section>
   </>;
 }

@@ -1,10 +1,20 @@
 import { useEffect, useRef } from 'react';
 import type { ReactNode } from 'react';
 import { NativeSelect } from '../components/ui/native-select';
-import { Textarea } from '../components/ui/textarea';
+import { loadLegacyModule } from '../core/legacy-loader';
 import { Button } from '../components/ui/button';
 import { Card } from '../components/ui/card';
 import { effortNames } from './work-model-picker';
+
+export async function startManagementRequest(text:string) {
+  if (!text.trim() || text.length > 12000) throw new Error('管理请求需为 1 至 12,000 字的用户消息。');
+  const source = location.href;
+  await loadLegacyModule('management');
+  if (location.href !== source) return;
+  const bridge = (window as Window & {WorkdeskManagement?:{begin(text:string):void}}).WorkdeskManagement;
+  if (!bridge) throw new Error('管理功能暂不可用。');
+  bridge.begin(text);
+}
 
 const names:any={settings:'外观设置',scene:'场景说明',member:'模型与工作配置',skills:'查找与安装 Skill',development:'程序功能修改'};
 const providers:Record<string,string>={codex:'ChatGPT',deepseek:'DeepSeek',qwen:'Qwen',claude:'Claude',grok:'Grok',gemini:'Gemini',kimi:'Kimi',glm:'GLM'};
@@ -36,11 +46,8 @@ export function ManagementForm({ data, draft, busy, pending, error, onField, com
     : draft.kind==='settings' && !Number.isInteger(data.settings?.appearance?.revision) ? '请刷新外观设置版本。' : '';
   const Select = compact ? NativeSelect : 'select';
   return <form id="management-request-form">
-    <label className={compact?'block px-4 py-3':undefined}>你的请求
-      <Textarea name="text" value={draft.text} onChange={e=>onField('text',e.target.value)} rows={3} maxLength={12000}
-        placeholder="例如：把科研探索场景的交付要求改为先给结论，再列来源。"/>
-    </label>
-    <details className={compact?'px-4 py-2':undefined}>
+    <p className="wd-management-request" tabIndex={-1}>{draft.text}</p>
+    <details open className={compact?'px-4 py-2':undefined}>
       <summary>{[names[draft.kind]||'管理范围',(target&&draft.kind==='member'?modelLabel(target)+' · '+configurationLabel(target):target?.name)||(needsTarget?'选择对象':''),parser?.available?(parser.label||parser.name||parser.model):'选择解析伙伴',draft.kind==='skills'?(draft.intent==='install'?'安装到场景':'只查找'):''].filter(Boolean).join(' · ')} · 调整</summary>
       <div className={compact ? undefined : 'wd-management-grid'}>
       <ManagementField label="管理内容" compact={compact}><Select name="kind" value={draft.kind} onChange={e=>onField('kind',e.target.value)}>
@@ -76,8 +83,9 @@ export function ManagementForm({ data, draft, busy, pending, error, onField, com
       {!compact&&<code>{pending}</code>} <Button type="button" variant="outline" className={compact?'wd-settings-button':undefined} data-management="receipt" disabled={busy}>{compact?'核对原请求':'核对原命令'}</Button>
     </div>}
     <div className={compact?'wd-settings-actions':'wd-management-actions'}>
-      <Button type="submit" disabled={busy||!!pending||!draft.text.trim()||!!missing}>{busy?'正在处理…':'提交请求'}</Button>
-      <Button type="button" variant="outline" className={compact?'wd-settings-button':undefined} data-management="refresh" disabled={busy}>刷新记录</Button>
+      <Button type="submit" disabled={busy||!!pending||!draft.text.trim()||!!missing}>{busy?'正在处理…':'确认并提交请求'}</Button>
+      <Button type="button" variant="outline" data-management="discard" disabled={busy||!!pending}>取消</Button>
+      <Button type="button" variant="outline" data-management="refresh" disabled={busy}>刷新记录</Button>
       {!compact&&parser?.available&&<a href="#settings/accounts">模型与工作端设置</a>}
     </div>
   </form>;
@@ -96,9 +104,15 @@ export function ManagementPage(props: any) {
     record?.focus({preventScroll:true});
   },[focusRecord,hasFocusRecord]);
   return <section className="wd-management" data-react-management>
-    <header><a href="#settings/management">返回自然语言管理设置</a><h1>用自然语言管理 Workdesk</h1><p>说明需要的变化，由所选官方工作端解析，程序按本次范围调用管理功能。</p></header>
-    <Card className="wd-management-compose"><ManagementForm {...props}/></Card>
-    <section ref={recordsRef} aria-labelledby="management-records-title"><h2 id="management-records-title">请求与变化记录</h2>{records.length===0&&<p>提交后会保留原请求、提案、操作结果与生效范围。</p>}
+    <header><a href="#settings/records">返回数据与记录</a><h1>{props.draft.text?'确认管理请求':'管理记录'}</h1></header>
+    {props.draft.text?<Card className="wd-management-compose"><ManagementForm {...props}/></Card>:<>
+      {props.error&&<p role="alert" className="wd-management-error">{props.error}</p>}
+      <div className="wd-management-actions">
+        {pending&&<Button data-management="receipt" disabled={busy}>核对原命令</Button>}
+        <Button variant="outline" data-management="refresh" disabled={busy}>刷新记录</Button>
+      </div>
+    </>}
+    <section ref={recordsRef} aria-labelledby="management-records-title"><h2 id="management-records-title">请求与变化记录</h2>{records.length===0&&<p>暂无管理记录。可以从聊天中的本人消息发起管理请求。</p>}
       {records.map((row:any)=><Card key={row.id} className="wd-management-record" data-management-record={row.id} tabIndex={focusRecord===row.id?-1:undefined}>
         <div className="wd-management-record-head"><strong>{names[row.scope.kind]}</strong><span>{states[row.state]||row.state}</span><time>{new Date(row.created*1000).toLocaleString()}</time></div>
         <p className="wd-management-request">{row.text}</p><p>作用范围：{row.scope.kind==='member'?modelLabel(row.target):row.target?.name||names[row.scope.kind]}{row.target?.revision!=null?` · 提交时版本 ${row.target.revision}`:''}</p>
@@ -109,7 +123,7 @@ export function ManagementPage(props: any) {
         {row.outcome?.matches?.length===0&&<p>在当前公开目录中没有匹配条目。</p>}
         {row.outcome?.preview&&<div className="wd-management-preview"><p>已安装版本：{row.outcome.preview.name} · {row.outcome.preview.origin.commit}</p><a href={row.outcome.preview.origin.url} target="_blank" rel="noopener noreferrer">查看固定来源</a><details><summary>准确文件预览与内容校验</summary><ul>{row.outcome.preview.files.map((f:any)=><li key={f.path}>{f.path} · {f.bytes} 字节<small>{f.sha256}</small></li>)}</ul></details></div>}
         {row.outcome?.href&&<a href={row.outcome.href}>打开已登记的开发工作</a>}
-        <div className="wd-management-actions">{['PARSING','NEEDS_RECONCILIATION'].includes(row.state)&&<Button variant="outline" data-management="check" data-id={row.id} data-revision={row.revision} disabled={busy}>核对原回合</Button>}{!['APPLIED','CANCELLED'].includes(row.state)&&<Button variant="outline" data-management="cancel" data-id={row.id} data-revision={row.revision} disabled={busy}>取消请求</Button>}{row.state==='APPLIED'&&row.outcome?.restore&&row.scope.kind!=='development'&&<Button variant="outline" data-management="restore" data-id={row.id} disabled={busy}>填写撤回请求</Button>}{row.task_id&&<a href={`#work/task/${row.task_id}`}>解析回合记录</a>}</div>
+        <div className="wd-management-actions">{['PARSING','NEEDS_RECONCILIATION'].includes(row.state)&&<Button variant="outline" data-management="check" data-id={row.id} data-revision={row.revision} disabled={busy}>核对原回合</Button>}{!['APPLIED','CANCELLED'].includes(row.state)&&<Button variant="outline" data-management="cancel" data-id={row.id} data-revision={row.revision} disabled={busy}>取消请求</Button>}{row.state==='APPLIED'&&row.outcome?.restore&&row.scope.kind!=='development'&&<Button variant="outline" data-management="restore" data-id={row.id} disabled={busy}>预览撤回请求</Button>}{row.task_id&&<a href={`#work/task/${row.task_id}`}>解析回合记录</a>}</div>
         <details><summary>提案与操作回执</summary><pre>{JSON.stringify({id:row.id,scope:row.scope,target:row.target,parser_selection:row.parser_selection,member_id:row.member_id,selection:row.selection,authorization:row.authorization,proposal:row.proposal,evidence:row.evidence,outcome:row.outcome},null,2)}</pre></details>
       </Card>)}
     </section>

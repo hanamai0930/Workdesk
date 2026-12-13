@@ -1,6 +1,6 @@
 import {ProgressLine} from './workspace-progress';
 import {SafeMarkdown} from '../components/safe-markdown';
-import {partnerName} from '../lib/partner-labels';
+import {partnerDisplayName as partnerName} from '../lib/partner-labels';
 import {WorkspaceAvatar} from './workspace-avatar';
 import {WorkspaceApprovals} from './workspace-collaboration';
 import {DeliveryFiles} from './workspace-delivery-preview';

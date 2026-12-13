@@ -111,7 +111,7 @@ export function TaskDelivery({detail,run,speaker,projectName,onRunChange}:{detai
       <a target="_blank" rel="noreferrer" href={'api/v2/jobs/'+enc(j.id)+'/log'}>查看作业日志</a>{j.error&&<p>{j.error}</p>}{j.checks?.map((c,i)=><p key={i}>{c.kind} · {c.state} · {c.detail}</p>)}</details>
       {['RUNNING','QUEUED'].includes(j.state)&&<button disabled={blocked} onClick={()=>void act(async()=>{await command('tool.cancel',{invocation_id:j.id});})}>停止此作业</button>}
       {j.artifacts?.map((f,i)=>{const versions=j.decisions?.filter(d=>(d.path===f.path||!!f.relative_path&&d.relative_path===f.relative_path)&&d.sha256===f.sha256)||[],d=versions.at(-1),v=JSON.stringify(versionRef(j,f,i));return <div key={f.path}>
-        <strong>{basename(f.path)}</strong> · {d?.decision==='accept'?'已验收':d?.decision==='revise'?'已退回':'待验收'}<p>SHA-256 {f.sha256}</p>
+        <strong>{basename(f.path)}</strong> · {d?.decision==='accept'?'已验收':d?.decision==='revise'?'已退回':'已交付'}<p>SHA-256 {f.sha256}</p>
         <a download href={'api/v2/jobs/'+enc(j.id)+'/artifact?'+new URLSearchParams({path:f.path,download:'1'})}>下载此版本</a>{' '}
         {/^(text\/|application\/(pdf|json)|image\/(png|jpeg))/.test(f.mime)&&<button onClick={()=>setPreview({job:j.id,file:f})}>预览</button>}
         <button onClick={()=>setCompare(compare===v?'':v)}>{compare===v?'取消比较起点':'作为比较起点'}</button>

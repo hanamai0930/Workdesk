@@ -10,7 +10,7 @@
   const current=origin=>origin&&origin.seq===view.seq&&origin.hash===location.hash&&
     origin.embedded===embedded&&(embedded?embeddedActive():controlActive());
   const active=new Set(['RESERVED','SEND_INTENT','RUNNING','WAITING_APPROVAL','WAITING_INPUT','STOP_REQUESTED']);
-  const labels={DRAFT:'草稿',APPROVED:'范围已确认',RESERVED:'已登记执行意图',SEND_INTENT:'发送待核对',RUNNING:'已保存运行记录',WAITING_APPROVAL:'等待审批',WAITING_INPUT:'等待补充输入',STOP_REQUESTED:'停止请求待确认',COMPLETED:'回合结束（待验收）',FAILED:'失败',FAILED_NO_SEND:'发送前失败',SEND_UNKNOWN:'发送或执行未知',STOP_UNKNOWN:'停止未知',ORPHANED_UNKNOWN:'重启后待核对',INTERRUPTED:'协议已中断',STOPPED_RUNTIME:'专属运行时已停止',PAUSED:'已暂停',CANCELLED:'已取消'};
+  const labels={DRAFT:'草稿',APPROVED:'范围已确认',RESERVED:'已登记执行意图',SEND_INTENT:'发送待核对',RUNNING:'已保存运行记录',WAITING_APPROVAL:'等待审批',WAITING_INPUT:'等待补充输入',STOP_REQUESTED:'停止请求待确认',COMPLETED:'回合已完成',FAILED:'失败',FAILED_NO_SEND:'发送前失败',SEND_UNKNOWN:'发送或执行未知',STOP_UNKNOWN:'停止未知',ORPHANED_UNKNOWN:'重启后待核对',INTERRUPTED:'协议已中断',STOPPED_RUNTIME:'专属运行时已停止',PAUSED:'已暂停',CANCELLED:'已取消'};
   const h=esc;
   const field=(label,name,type='text',value='',extra='')=>`<label class="ctl-field"><span>${label}</span><input name="${name}" type="${type}" value="${h(value)}" ${extra}></label>`;
   const text=(label,name,value='',placeholder='')=>`<label class="ctl-field"><span>${label}</span><textarea name="${name}" placeholder="${h(placeholder)}">${h(value)}</textarea></label>`;

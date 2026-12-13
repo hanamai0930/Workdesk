@@ -151,6 +151,7 @@ class WorkspaceReplies:
             question = next(item for item in row['messages'] if item['id'] == request['message_ids'][0])
             source = {'task_id':task['id'],'attempt_id':attempt['id'],'run_id':result.get('partner_run_id'),
                       'session_id':attempt.get('session_id'),'in_reply_to':request['message_ids'][0],
+                      **{k:request[k] for k in ('knowledge_references',) if k in request},
                       'memory_references':request.get('memory_references',[]),'context_sources':request.get('context_sources',[])}
             if request.get('mode')=='discussion':
                 source['discussion_round']=request['round']

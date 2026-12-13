@@ -84,7 +84,8 @@ def originals(db, room, *, include_index=False, inherited=()):
 
 
 def attempt_original(db,task_id,attempt_id):
-    row=db.execute("""SELECT a.id,a.result,a.started,a.session_id,json_extract(t.spec,'$.provider') AS provider
+    row=db.execute("""SELECT a.id,a.result,a.started,a.session_id,
+        json_extract(a.baseline,'$.memory_context.knowledge') AS knowledge,json_extract(t.spec,'$.provider') AS provider
         FROM attempts a JOIN tasks t ON t.id=a.task_id WHERE a.id=? AND t.id=? AND a.state='COMPLETED'""",
         (attempt_id,task_id)).fetchone()
     if row is None:
@@ -93,7 +94,8 @@ def attempt_original(db,task_id,attempt_id):
     answer=delivered_answer(db,{'id':row['id'],'result':result,'session_id':row['session_id'],'task_id':task_id,'state':'COMPLETED'})
     if isinstance(answer,str) and answer.strip():
         yield {'id':attempt_id,'revision':1,'role':'assistant','text':answer,'at':result.get('ended_at') or row['started'],
-               'member':{'provider':row['provider']},'source':{'task_id':task_id,'attempt_id':attempt_id}}
+               'member':{'provider':row['provider']},'source':{'task_id':task_id,'attempt_id':attempt_id,
+               'knowledge_references':json.loads(row['knowledge'] or '[]')}}
 
 
 def locate(place, message, href):
@@ -139,6 +141,10 @@ def context_for(db, room, provider, topic, excluded, *, inherited=(), historical
                 found.append((layer-1,0,-message['at'],place,message,href))
     seen=set()
     for layer, _, _, place, message, href in sorted(found, key=lambda item:item[:3]):
+        # The room handles these answers separately, rechecking grants on send.
+        # An automatic cross-room or handoff match cannot bypass that check.
+        if (message.get('source') or {}).get('knowledge_references'):
+            continue
         if message['id'] in seen:
             continue
         seen.add(message['id'])

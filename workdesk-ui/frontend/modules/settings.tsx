@@ -1,7 +1,7 @@
 import { createPortal } from 'react-dom';
 import { createContext, useContext, useEffect, useRef, useState } from 'react';
 import type { ComponentType, ReactNode } from 'react';
-import { Archive, ArrowRight, Bell, ChevronDown, ChevronRight, Database, Folder, Gauge, History, Keyboard, LayoutGrid, LibraryBig, LifeBuoy, MessageSquare, Moon, Plug, Search, Settings, ShieldCheck, Sparkles, Sun, Users, Wrench } from 'lucide-react';
+import { Archive, ArrowRight, Bell, ChevronDown, ChevronRight, Database, Folder, Gauge, History, Keyboard, LayoutGrid, LibraryBig, LifeBuoy, MessageSquare, Moon, Plug, Search, Settings, ShieldCheck, Sun, Users, Wrench } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { Card } from '../components/ui/card';
 import { Input } from '../components/ui/input';
@@ -17,6 +17,7 @@ import { SettingsTokenUsage } from './settings-token-usage';
 import { SettingsWorkUsage } from './settings-work-usage';
 import { SettingsProjectBudget } from './settings-project-budget';
 import { SettingsExtensions, SettingsManagementSummary } from './settings-extensions';
+import { partnerIds, partnerName } from '../lib/partner-labels';
 import { KitEditor } from './workspace-kit';
 
 type Destination = { name: string; href: string; Icon: ComponentType; aliases: string };
@@ -33,7 +34,7 @@ type Snapshot = {
   close: string;
   opener: string;
   userNickname?: string;
-  assistantNickname?: string;
+  assistantNicknames?: Record<string,string>;
   notifications: Record<NoticeKind, boolean>;
   connectionNoticeSeconds: number;
   workAccess: Record<string, WorkAccessValue>;
@@ -75,10 +76,9 @@ const groups: { title: string; items: Destination[] }[] = [
   ] },
   { title: '偏好', items: [
     { name: '常规', href: '#settings/general', Icon: Settings, aliases: '启动 关闭窗口 确认 文件 打开方式 对话昵称 称呼' },
-    { name: '外观', href: '#settings/appearance', Icon: Sun, aliases: '浅色 深色 主题 色彩 区域配色' },
+    { name: '外观', href: '#settings/appearance', Icon: Sun, aliases: '浅色 深色 主题 色彩 区域配色 工作台 字体 字号 密度' },
     { name: '键盘快捷键', href: '#settings/shortcuts', Icon: Keyboard, aliases: 'Enter Ctrl K Esc 发送 关闭 搜索' },
     { name: '通知', href: '#settings/notifications', Icon: Bell, aliases: '审批 失败 成果 验收 提醒 连接提示时长 浮层' },
-    { name: '个人工作台', href: '#settings/personal', Icon: LayoutGrid, aliases: '布局 工具 工作台配置' },
   ] },
   { title: '执行', items: [
     { name: '执行与权限', href: '#settings/access', Icon: ShieldCheck, aliases: '审批 文件 网络 命令 PowerShell 默认 工作端' },
@@ -86,12 +86,11 @@ const groups: { title: string; items: Destination[] }[] = [
   ] },
   { title: '资料', items: [
     { name: '资料空间', href: '#settings/resources', Icon: LibraryBig, aliases: '默认视图 卡片 列表 知识库 来源 资料库' },
-    { name: '数据与记录', href: '#settings/records', Icon: Archive, aliases: '归档 恢复 导入 导出 Markdown JSON 项目外 工作目录' },
-    { name: '本地存储与恢复', href: '#settings/storage', Icon: Database, aliases: '备份 恢复 迁移 资料库' },
+    { name: '数据与记录', href: '#settings/records', Icon: Archive, aliases: '归档 恢复 导入 导出 Markdown JSON 项目外 工作目录 自然语言管理 管理记录 请求' },
+    { name: '本地存储与恢复', href: '#settings/storage', Icon: Database, aliases: '备份 恢复 迁移 资料库 工作台配置' },
   ] },
   { title: '资料与扩展', items: [
-    { name: '插件与 Skills', href: '#settings/extensions', Icon: Plug, aliases: '插件 Skill MCP 安装 场景 能力预设' },
-    { name: '自然语言管理', href: '#settings/management', Icon: Sparkles, aliases: '外观 场景 配置 技能 请求' },
+    { name: '插件与 Skills', href: '#settings/extensions', Icon: Plug, aliases: '插件 Skill MCP 安装 场景 能力预设 自定义工具' },
   ] },
   { title: '帮助与维护', items: [
     { name: '运行与恢复', href: '#settings/operations', Icon: Wrench, aliases: '运行核对 操作回执 接管 快照' },
@@ -449,7 +448,8 @@ function OperationsSettings() {
 }
 
 export function SettingsPage(props: SettingsProps) {
-  const { page = '', theme, appearance, focus } = props;
+  const { page: route = '', theme, appearance, focus } = props;
+  const page = route === 'personal' ? 'appearance' : route === 'management' ? 'records' : route;
   const navPage = ['accounts','models','chat'].includes(page) ? 'partners' : page;
   const active = destinations.find(item => item.href === '#settings/' + navPage);
   const title = page === 'models' ? '伙伴默认模型' : page === 'chat' ? 'Chat 接入' : active?.name;
@@ -502,7 +502,7 @@ export function SettingsPage(props: SettingsProps) {
     setPendingPreference(true);
     const generation = locateFeedback();
     const labels: Partial<Record<keyof Snapshot,string>> = {
-      launch:'启动偏好', close:'关闭窗口偏好', opener:'文件打开方式', userNickname:'用户昵称', assistantNickname:'AI 称呼',
+      launch:'启动偏好', close:'关闭窗口偏好', opener:'文件打开方式', userNickname:'用户昵称', assistantNicknames:'AI 称呼',
       notifications:'通知偏好', connectionNoticeSeconds:'连接提示时长', workAccess:'Work 权限偏好', chatDefaults:'Chat 默认设置', workDirectory:'工作目录',
       resourceView:'资料空间视图', resourceCollection:'归属知识库显示', resourceSource:'来源工作区显示', recordsPageSize:'记录分页偏好',
     };
@@ -557,15 +557,24 @@ export function SettingsPage(props: SettingsProps) {
         <Group title="启动与窗口">
           <SelectRow label="启动时打开" target="launch" value={preferences.launch} onChange={value => void save('launch', value)} disabled={blocked}
             values={{chat: 'Chat', work: 'Work', last: '上次页面'}}/>
-          {hasTray ? <Row label="关闭窗口与托盘" target="close"><span>关闭窗口后任务继续运行。要退出，请右键点击系统托盘里的 Workdesk 图标，选择「退出 Workdesk」。</span></Row> :
-            <SelectRow label="关闭窗口前确认" target="close" value={preferences.close} onChange={value => void save('close', value)} disabled={blocked}
+          {hasTray ? <SelectRow label="关闭窗口与托盘" target="close" value={preferences.close==='exit'?'exit':'tray'}
+            onChange={value => void save('close', value)} disabled={blocked}
+            values={{tray:'最小化到托盘',exit:'直接关闭'}}/> :
+            <SelectRow label="关闭窗口前确认" target="close" value={['tray','exit'].includes(preferences.close)?'keyboard':preferences.close} onChange={value => void save('close', value)} disabled={blocked}
               values={{keyboard: '使用关闭快捷键时', always: '每次关闭时', never: '从不'}}/>}
         </Group>
         <Group title="对话称呼">
           <DisplayNameRow label="用户昵称" target="user-nickname" value={preferences.userNickname ?? ''}
             placeholder="User" disabled={blocked} onSave={value => void save('userNickname', value)}/>
-          <DisplayNameRow label="AI 称呼" target="assistant-nickname" value={preferences.assistantNickname ?? ''}
-            placeholder="按角色和模型显示" disabled={blocked} onSave={value => void save('assistantNickname', value)}/>
+        </Group>
+        <Group title="AI 称呼">
+          <div className="wd-partner-aliases" data-settings-target="assistant-nickname" tabIndex={-1}>
+            {partnerIds.map(id => <DisplayNameRow key={id} label={partnerName(id)} target={'nickname-'+id}
+              value={preferences.assistantNicknames?.[id] ?? ''} placeholder={partnerName(id)} disabled={blocked}
+              onSave={value => void save('assistantNicknames', {[id]:value})}/>)}
+          </div>
+        </Group>
+        <Group title="聊天">
           <Row label="Chat 默认渠道"><LinkButton href="#settings/chat">管理聊天接入</LinkButton></Row>
         </Group>
         <Group title="文件">
@@ -578,12 +587,13 @@ export function SettingsPage(props: SettingsProps) {
       content = <>
         <Group title="主题"><Row label="界面主题" Icon={theme === 'dark' ? Moon : Sun}><ThemeControls theme={theme}/></Row></Group>
         <AppearancePanel a={appearance}/>
+        <KitEditor section="appearance"/>
       </>;
       break;
     case 'shortcuts':
-      content = <Group title="应用快捷键">{shortcutRows.map(([label, keys]) =>
+      content = <><Group title="应用快捷键">{shortcutRows.map(([label, keys]) =>
         <Row key={label} label={label}><span className="wd-settings-keys">{keys.map(key => <kbd key={key}>{key}</kbd>)}</span></Row>
-      )}</Group>;
+       )}</Group><KitEditor section="shortcuts"/></>;
       break;
     case 'notifications':
       content = bridge && preferences ? <>
@@ -651,6 +661,7 @@ export function SettingsPage(props: SettingsProps) {
           <Row label="已归档记录" target="archives"><LinkButton href="#archives">查看与恢复归档</LinkButton></Row>
           <Row label="当前记录" target="export"><LinkButton href="#records">查看与导出</LinkButton></Row>
         </Group>
+        <SettingsManagementSummary/>
         <Group title="文件位置">
           {typeof preferences?.workDirectory === 'string' &&
             <Row label="项目外工作默认目录"><span className="wd-settings-path">{preferences.recovery ? '读取失败，待确认目录' : preferences.workDirectory || 'Workdesk 默认目录'}</span>
@@ -687,15 +698,14 @@ export function SettingsPage(props: SettingsProps) {
     </>; break;
     case 'resources': content = <Group title="资料浏览">
       <SelectRow label="默认视图" value={preferences?.resourceView || 'cards'} onChange={value=>void save('resourceView',value as Snapshot['resourceView'])} values={{cards:'卡片',list:'列表'}} disabled={blocked}/>
-      <Row label="显示归属知识库"><input className="wd-settings-switch" type="checkbox" role="switch" aria-label="显示归属知识库" checked={preferences?.resourceCollection !== false} onChange={event=>void save('resourceCollection',event.currentTarget.checked)} disabled={blocked}/></Row>
+      <Row label="显示所属知识方向"><input className="wd-settings-switch" type="checkbox" role="switch" aria-label="显示所属知识方向" checked={preferences?.resourceCollection !== false} onChange={event=>void save('resourceCollection',event.currentTarget.checked)} disabled={blocked}/></Row>
       <Row label="显示来源工作区"><input className="wd-settings-switch" type="checkbox" role="switch" aria-label="显示来源工作区" checked={preferences?.resourceSource !== false} onChange={event=>void save('resourceSource',event.currentTarget.checked)} disabled={blocked}/></Row>
-      <Row label="所有资料"><LinkButton href="#resources">打开资料空间</LinkButton></Row>
+      <Row label="项目文件"><LinkButton href="#resources/library">打开资料库</LinkButton></Row>
+      <Row label="笔记与收藏"><LinkButton href="#resources">打开笔记与收藏</LinkButton></Row>
     </Group>; break;
-    case 'storage': content = <StorageSettings focus={focus}/>; break;
-    case 'personal': content = <KitEditor/>; break;
-    case 'extensions': content = <SettingsExtensions focus={focus}/>; break;
-    case 'management': content = <SettingsManagementSummary/>; break;
-    case 'operations': content = <OperationsSettings/>; break;
+    case 'storage': content = <><StorageSettings focus={focus}/><KitEditor section="storage"/></>; break;
+    case 'extensions': content = <><SettingsExtensions focus={focus}/><KitEditor section="tools"/></>; break;
+    case 'operations': content = <><OperationsSettings/><KitEditor section="maintenance"/></>; break;
     default:
       content = <>
         <div className="wd-settings-overview">

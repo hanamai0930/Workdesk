@@ -7,9 +7,9 @@ import { QuickWorkspace, useQuickWorkspaceView } from './quick-workspace';
 import { apiSummary, ConversationSummaryButton } from './conversation-summary';
 import './chat.css';
 
-export function chatDisplayNames(model:string){
-  const preferences=(window as Window & {WorkdeskSettingsPreferences?: {get:()=>{userNickname?:string;assistantNickname?:string}}}).WorkdeskSettingsPreferences?.get();
-  return {user:preferences?.userNickname?.trim()||'User',assistant:preferences?.assistantNickname?.trim()||model||'AI'};
+export function chatDisplayNames(model:string,provider:string){
+  const preferences=(window as Window & {WorkdeskSettingsPreferences?: {get:()=>{userNickname?:string};partnerNickname:(id:string)=>string}}).WorkdeskSettingsPreferences;
+  return {user:preferences?.get().userNickname?.trim()||'User',assistant:preferences?.partnerNickname?.(provider)||model||'AI'};
 }
 
 type ChatRecord=NonNullable<Parameters<typeof apiSummary>[0]>&HandoffChat & {archived?:boolean};

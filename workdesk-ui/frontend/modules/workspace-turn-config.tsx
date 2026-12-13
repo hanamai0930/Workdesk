@@ -1,6 +1,6 @@
 import {useLayoutEffect,useRef,useState} from 'react';
 import {Settings2,X} from 'lucide-react';
-import {connectionName,partnerName} from '../lib/partner-labels';
+import {connectionName,partnerDisplayName as partnerName} from '../lib/partner-labels';
 import {PartnerModelSelect} from '../components/partner-model-select';
 import {WorkspaceAvatar} from './workspace-avatar';
 import {availablePermissions,effortLabel,effortLevels,effectiveTurn,selectionFor,selectionStamp,type Choice,type Side,type TurnSelection,type TurnSelections} from './workspace-chat-data';

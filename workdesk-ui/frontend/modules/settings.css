@@ -105,4 +105,36 @@
 
   .wd-settings .wd-diagnostic-values { display:grid; grid-template-columns:max-content minmax(0,1fr); gap:.45rem 1rem; }
   .wd-settings .wd-diagnostic-values dd { margin:0; overflow-wrap:anywhere; }
+  .wd-settings .wd-partner-aliases { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,313px),1fr)); }
+  .wd-settings .wd-partner-aliases .wd-settings-row { min-width:0; flex-wrap:nowrap; padding:10px 14px; gap:6px; }
+  .wd-settings .wd-partner-aliases .wd-settings-copy { min-width:70px; flex:none; }
+  .wd-settings .wd-partner-aliases .wd-settings-value { min-width:0; max-width:none; flex:1; }
+  .wd-settings .wd-partner-aliases .wd-settings-display-name { width:100%; min-width:0; gap:6px; }
+  .wd-settings .wd-partner-aliases input { min-width:0; }
+  .wd-settings .wd-inbox { container-type:inline-size; }
+  .wd-settings .wd-inbox-create { padding:10px 14px; }
+  .wd-settings .wd-inbox-create form { display:grid; gap:10px; padding:12px 0; }
+  .wd-settings .wd-inbox-create label { display:grid; gap:5px; }
+  .wd-settings .wd-inbox-list { border:1px solid var(--wk-line); border-radius:12px; background:var(--wk-bg); }
+  .wd-settings .wd-inbox-entry { display:grid; grid-template-columns:minmax(0,1fr) auto; align-items:start; gap:6px 18px; padding:12px 14px; }
+  .wd-settings .wd-inbox-entry + .wd-inbox-entry { border-top:1px solid var(--wk-line); }
+  .wd-settings .wd-inbox-entry summary { display:grid; grid-template-columns:auto auto minmax(0,1fr) auto; align-items:center; gap:6px 9px; min-height:32px; cursor:pointer; }
+  .wd-settings .wd-inbox-entry summary::before { content:''; border:solid currentColor; border-width:1.5px 1.5px 0 0; width:6px; height:6px; transform:rotate(45deg); color:var(--wk-muted); }
+  .wd-settings .wd-inbox-entry details[open] summary::before { transform:rotate(135deg); }
+  .wd-settings .wd-inbox-title { overflow-wrap:anywhere; font-size:14px; line-height:1.5; font-weight:550; }
+  .wd-settings .wd-inbox-status { font-size:12px; white-space:nowrap; border-radius:6px; padding:3px 7px; color:var(--wk-muted); background:color-mix(in srgb,currentColor 8%,transparent); }
+  .wd-settings .wd-inbox-status:is([data-category="failure"],[data-category="approval"],[data-category="review"]) { color:light-dark(#9b5910,#f4b55b); }
+  .wd-settings .wd-inbox-status[data-category="completion"] { color:light-dark(#15704a,#78d39e); }
+  .wd-settings .wd-inbox-entry time, .wd-settings .wd-inbox-detail dt { font-size:12px; color:var(--wk-muted); }
+  .wd-settings .wd-inbox-actions { min-height:32px; display:flex; align-items:center; justify-content:flex-end; gap:12px; }
+  .wd-settings :is(.wd-inbox a,.wd-kit-link) { font-size:13px; text-decoration:underline; text-underline-offset:3px; }
+  .wd-settings .wd-inbox-detail { padding:10px 0 0 16px; overflow-wrap:anywhere; font-size:13px; }
+  .wd-settings .wd-inbox-detail p { white-space:pre-wrap; margin-bottom:8px; }
+  .wd-settings .wd-inbox-detail dl div { display:grid; grid-template-columns:68px minmax(0,1fr); padding:2px 0; }
+  .wd-settings .wd-inbox-detail dd { margin:0; }
+  @container (max-width:650px) {
+    .wd-settings .wd-inbox-entry { grid-template-columns:minmax(0,1fr); }
+    .wd-settings .wd-inbox-entry summary { grid-template-columns:auto auto minmax(0,1fr); }
+    .wd-settings .wd-inbox-entry time { grid-column:2/-1; }
+  }
 }

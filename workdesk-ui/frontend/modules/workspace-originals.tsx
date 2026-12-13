@@ -1,7 +1,7 @@
 import {useEffect,useState,type FormEvent} from 'react';
 import {coreClient} from '../core/client';
 import {SafeMarkdown} from '../components/safe-markdown';
-import {partnerName} from '../lib/partner-labels';
+import {partnerDisplayName as partnerName} from '../lib/partner-labels';
 import {roomName,type CapturedQuote,type Original,type View} from './workspace-chat-data';
 
 const when=new Intl.DateTimeFormat('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});

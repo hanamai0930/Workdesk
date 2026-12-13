@@ -87,6 +87,7 @@
     "reproduction":{"tool_version":"computer/1","action":"terminal.run","parameters":["path","args","source_sha256","result_id","snapshot_hash"],"args":[],"requires":"human confirmation and an eligible current Python or CommonJS (.cjs) result in a registered project","evidence":"actual job, input version, interpreter, project directory, exit code and console"}
   },
   "knowledge":{
+    "capture_command":"knowledge.capture",
     "scope":"/api/v1/knowledge/scope","scope_command":"knowledge.scope-save","index_command":"knowledge.reindex",
     "search":"/api/v1/knowledge/search","search_command":"knowledge.search","methods":["keyword","semantic"],
     "engine":"corpus-lsa/1","verify":"/api/v1/knowledge/verify","index_version":"resource-passages/1"

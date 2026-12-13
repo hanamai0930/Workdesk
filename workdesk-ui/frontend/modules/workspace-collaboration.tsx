@@ -1,7 +1,7 @@
 import {useEffect,useImperativeHandle,useRef,useState,type Ref} from 'react';
 import {Users,X} from 'lucide-react';
 import {coreClient} from '../core/client';
-import {partnerIds,partnerName} from '../lib/partner-labels';
+import {partnerIds,partnerName as officialName,partnerDisplayName as partnerName} from '../lib/partner-labels';
 import {choices,effectiveTurn,quoteWire,type CapturedQuote,type Catalog,type Choice,type Connection,type TurnSelection,type View} from './workspace-chat-data';
 import './workspace-methods.css';
 
@@ -24,7 +24,7 @@ const flowState:Record<string,string>={RUNNING:'执行中',WAITING_APPROVAL:'等
 
 type Assignment={id?:string;duty?:string};
 const namedPartners:Record<string,string>=Object.fromEntries(
-  partnerIds.flatMap(id=>[[id,id],[partnerName(id).toLowerCase(),id]]));
+  partnerIds.flatMap(id=>[[id,id],[officialName(id).toLowerCase(),id]]));
 const fixedActions=['起草|草拟|拟稿','复核|审阅|审核','交付|定稿|统稿|整合'];
 const teamActions:Record<Strategy,string[]>={
   pair:['主办|起草','复核|审阅'],

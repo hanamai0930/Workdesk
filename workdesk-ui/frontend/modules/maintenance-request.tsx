@@ -3,7 +3,7 @@ import {coreClient as core} from '../core/client';
 type Row={id:string;request:string;state:string;base:string;draft:string;candidate:string;digest:string;files:string;patch:string};
 export function MaintenancePanel({request}:{request:string}){
  const [sources,S]=useState<{id:string;name:string;root:string}[]>([]),[source,U]=useState(''),[release,L]=useState(false);
- useEffect(()=>{let live=true;async function get(){const instance=await core.request<{channel:string}>('v1/instance');if(!live)return;L(instance.channel==='release');if(instance.channel==='release'){
+ useEffect(()=>{let live=true;async function get(){const instance=await core.request<{channel:string}>('v1/instance');if(!live)return;L(instance.channel==='release');if(request&&instance.channel==='release'){
   let cursor='';const rows=[];do{const v=await core.request<{projects:{id:string;name:string;root:string}[];has_more:boolean;cursor:string}>('v2/projects?limit=200&cursor='+cursor);rows.push(...v.projects);cursor=v.has_more?v.cursor:'';}while(live&&cursor);if(live)S(rows);}}
  get().catch(e=>{if(live)M(String(e));});return ()=>{live=false;};},[]);
  const [row,R]=useState<Row>(),[busy,B]=useState(false),[msg,M]=useState(''),[identity,I]=useState('');
@@ -13,9 +13,9 @@ export function MaintenancePanel({request}:{request:string}){
  async function draft(){if(!row)return;B(true);try{const r=await core.command<{project_id:string}>('project.create',{name:'Workdesk 维护 '+row.id.slice(0,8),root:row.draft,scene:'development',create_directory:false});
   sessionStorage.setItem('workdesk:explicit-development-request',JSON.stringify({project_id:r.receipt.project_id,text:row.request+'\n在本维护副本完成改动、运行与改动相称的检查，交付差异及结果。请暂存拟交付的新文件。'}));location.hash='#work/development-request';
  }catch(e){M(String(e));}finally{B(false);}}
- return <details className="wd-kit-maintenance"><summary>Workdesk 自身维护</summary><p>按上方要求创建编辑副本。审阅差异后，可将补丁应用到单独的候选副本。</p>
+ return <details className="wd-kit-maintenance"><summary>历史维护副本</summary>{request&&<><p>按消息要求创建编辑副本，审阅差异后可应用到候选副本。</p>
   {release&&<label>安装版对应源码项目<select value={source} onChange={e=>U(e.target.value)}><option value="">选择已登记的源码副本</option>{sources.map(p=><option key={p.id} value={p.id}>{p.name} · {p.root}</option>)}</select></label>}
- <button onClick={()=>act('prepare')} disabled={busy||!request.trim()||(release&&!source)}>按以上要求建立维护副本</button>
+ <button onClick={()=>act('prepare')} disabled={busy||!request.trim()||(release&&!source)}>建立维护副本</button></>}
  <details><summary>打开已有请求</summary><div className="wd-kit-fields"><label>请求编号<input value={identity} onChange={e=>I(e.target.value)}/></label><button disabled={busy||!identity} onClick={()=>read(identity).catch(e=>M(String(e)))}>打开原请求</button></div></details>
  {row&&<section><p>{row.request}</p><p>状态 · {({DRAFT:'等待编辑',REVIEWED:'可应用补丁',APPLIED:'已应用到候选',REVERTED:'已撤回'} as Record<string,string>)[row.state]||row.state}</p><details><summary>源码版本与工作位置</summary><dl><dt>基线提交</dt><dd>{row.base}</dd><dt>编辑副本</dt><dd>{row.draft}</dd><dt>候选副本</dt><dd>{row.candidate}</dd></dl></details>
  <div className="wd-kit-buttons"><button disabled={busy||row.state==='APPLIED'} onClick={draft}>在编辑副本创建 Work 草稿</button>

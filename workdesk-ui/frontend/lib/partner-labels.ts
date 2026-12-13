@@ -18,6 +18,20 @@ export function partnerName(provider: string) {
   return names[provider.toLowerCase()] || provider;
 }
 
+// Display aliases never replace provider IDs used for routing or credentials.
+const nativePartners:Record<string,string> = {openai:'codex', anthropic:'claude', xai:'grok'};
+export function partnerDisplayName(provider: string) {
+  const id = provider.toLowerCase();
+  const partner = Object.hasOwn(nativePartners,id) ? nativePartners[id] : id;
+  if(!Object.hasOwn(names,partner))return provider;
+  const bridge = (window as Window & {WorkdeskSettingsPreferences?: {
+    partnerNickname?(provider:string):string;
+    get():{assistantNicknames?:Record<string,string>};
+  }}).WorkdeskSettingsPreferences;
+  const custom = bridge?.partnerNickname?.(partner) ?? bridge?.get().assistantNicknames?.[partner];
+  return custom?.trim() || partnerName(partner);
+}
+
 export function connectionName(c:{source_label?:string;route?:string;account_label?:string;name?:string}) {
   const source=c.source_label||(c.route==='account'?'官方账号':c.route==='api'?'API':c.name||'');
   const pieces=[source,...(c.account_label||'').split(' · ').map(s=>s.trim()).filter(part=>part&&!source.includes(part))];

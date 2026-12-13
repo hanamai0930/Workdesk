@@ -1,6 +1,9 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
+import type {ChatRead} from './workspace-chat-data';
+import {BookOpen, Plus} from 'lucide-react';
+import { Textarea } from '../components/ui/textarea';
 import { coreClient } from '../core/client';
 
 type Collection = { id: string; title: string };
@@ -95,6 +98,7 @@ function ScopedSearch({ project, collections }: { project: string; collections: 
 export function ResourceKnowledge({ collections }: { collections: Collection[] }) {
   const [projects, setProjects] = useState<Project[]>([]);
   const [project, setProject] = useState('');
+  const [filter, setFilter] = useState('');
   const [failure, setFailure] = useState('');
   useEffect(() => {
     let active = true;
@@ -110,16 +114,128 @@ export function ResourceKnowledge({ collections }: { collections: Collection[] }
         cursor = page.has_more && page.cursor ? String(page.cursor) : '';
       } while (cursor);
       setProjects(available);
-      setProject(available[0]?.id || '');
+      const preferred=new URLSearchParams(location.hash.split('?')[1]).get('project_id');
+      setProject(available.find(row=>row.id===preferred)?.id||available[0]?.id||'');
     }
     void loadProjects().catch(e => { if (active) setFailure(errorText(e)); });
     return () => { active = false; };
   }, []);
-  return <section aria-label="项目知识检索" className="wd-resource-knowledge">
-    <h2>项目知识检索</h2>
-    {failure && <p role="alert">{failure}</p>}
-    <label>检索项目 <select aria-label="检索项目" value={project} onChange={e => setProject(e.target.value)}>
-      {projects.map(row => <option key={row.id} value={row.id}>{row.name}</option>)}</select></label>
-    {project && <ScopedSearch key={project} project={project} collections={collections}/>}
-  </section>;
+  const visible=projects.filter(row=>row.name.toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase()));
+  return <details className="wd-knowledge-access">
+    <summary>项目授权与知识检索</summary>
+    <section aria-label="项目知识检索" className="wd-resource-knowledge">
+      {failure && <p role="alert">{failure}</p>}
+      {!failure&&!project&&<p>暂无可关联的项目。</p>}
+      {project&&<details className="wd-knowledge-projects">
+        <summary>检索项目　{projects.find(p=>p.id===project)?.name}</summary>
+        <Input type="search" aria-label="搜索项目" placeholder="搜索项目" value={filter} onChange={e=>setFilter(e.target.value)}/>
+        <div>{visible.map(row=><button type="button" key={row.id} aria-pressed={row.id===project}
+          onClick={event=>{event.currentTarget.closest('details')!.open=false;setProject(row.id);setFilter('');}}>{row.name}</button>)}
+          {!visible.length&&<p>未找到项目</p>}</div>
+      </details>}
+      {project && <ScopedSearch key={project} project={project} collections={collections}/>}
+    </section>
+  </details>;
+}
+
+type Source = {kind:'memory';id:string;project_id:string;revision:number} |
+  {kind:'message';chat_id:string;channel:string;message_id:string;revision:number;text_sha256:string};
+type Brief = {id:string; title:string; body:string; revision:number; project_id:string};
+type Entry = {id:string;title:string;tags?:string[];collection_id?:string|null;note?:string;kind:string};
+export const knowledgeTag=(item:Entry)=>item.kind==='page'&&item.tags?.find(tag=>tag==='专业知识'||tag==='长期共识')||'参考资料';
+export const writeHref=(collection_id='')=>'#resources/knowledge?'+new URLSearchParams({record:'1',collection_id});
+
+export function KnowledgeEditor({route,collections}:{route:string;collections:Collection[]}) {
+  const params=new URLSearchParams(route.split('?')[1]);
+  const [category,setCategory]=useState(params.has('memory_id')?'长期共识':'专业知识');
+  const [target,setTarget]=useState(params.get('collection_id')||'');
+  const [direction,setDirection]=useState('');
+  const [title,setTitle]=useState(''), [body,setBody]=useState('');
+  const [origin,setOrigin]=useState<Source>();
+  const [error,setError]=useState(''), [busy,setBusy]=useState(false);
+  const [ready,setReady]=useState(false);
+  const lock=useRef(false);
+  const source=params.has('memory_id')||params.has('message_id');
+  const back=target?'#resources/knowledge/'+encodeURIComponent(target):'#resources/knowledge';
+  useEffect(()=>{
+    const ctl=new AbortController();
+    async function load(){
+      const q=new URLSearchParams(route.split('?')[1]);
+      if(q.has('memory_id')){
+        const id=q.get('memory_id')!,project_id=q.get('project_id')||'',rev=q.get('memory_revision')||'';
+        const {memory:m,history_only}=await coreClient.request<{memory:Brief;history_only?:boolean}>(
+          'v2/memories?'+new URLSearchParams({scope:'project',project_id,id,revision:rev}),{signal:ctl.signal});
+        if(ctl.signal.aborted)return;
+        if(history_only||!project_id||m.id!==id||m.revision!==Number(rev)||m.project_id!==project_id)throw Error('此条记忆已变更，请从当前记忆重新选择。');
+        setOrigin({kind:'memory',id,project_id,revision:m.revision});
+        setTitle([...m.title].slice(0,160).join(''));setBody(m.body);
+      }else if(q.has('message_id')){
+        const chat_id=q.get('chat_id')||'',channel=q.get('channel')||'';
+        const data=await coreClient.request<ChatRead>('v1/workspace-chats?'+new URLSearchParams({id:chat_id,channel}),{signal:ctl.signal});
+        if(ctl.signal.aborted)return;
+        const m=data.room?.messages.find(row=>row.id===q.get('message_id'));
+        if(!m||!m.text_sha256||m.revision!==Number(q.get('revision'))||!['user','assistant'].includes(m.role))throw Error('此条消息已变更，请重新选择。');
+        const start=Number(q.get('start')||0),end=Number(q.get('end')||[...m.text].length);
+        if(!Number.isInteger(start)||!Number.isInteger(end)||start<0||end<=start||end>[...m.text].length)throw Error('所选范围已失效。');
+        setOrigin({kind:'message',chat_id,channel,message_id:m.id,revision:m.revision,text_sha256:m.text_sha256});
+        setBody([...m.text].slice(start,end).join(''));
+        setCategory(m.role==='user'?'长期共识':'专业知识');
+      }
+      if(!ctl.signal.aborted)setReady(true);
+    }
+    void load().catch(e=>{if(!ctl.signal.aborted)setError(errorText(e));});
+    return ()=>ctl.abort();
+  },[route]);
+  return <form className="wd-knowledge-editor" onSubmit={async event=>{
+    event.preventDefault();
+    if(lock.current||!ready||(source&&!origin))return;
+    lock.current=true;setBusy(true);setError('');
+    const current=location.hash;
+    try{
+      const result=await support().command<{item:Entry}>('knowledge.capture',{
+        category,title:title.trim(),body:body.trim(),...(target?{collection_id:target}:{direction:direction.trim()}),
+        ...(origin?{source:origin}:{}),
+      });
+      if(current===location.hash)location.hash='#resources/item/'+encodeURIComponent(result.item.id)+'?'+new URLSearchParams({from:'#resources/knowledge/'+result.item.collection_id});
+    }catch(e){setError(errorText(e));}finally{lock.current=false;setBusy(false);}
+  }}>
+    <fieldset disabled={busy||!ready}>
+      <legend>{source?'整理后收录':'新增知识条目'}</legend>
+      <div className="wd-resource-filter">{['专业知识','长期共识'].map(label=><button type="button" key={label}
+        aria-pressed={category===label} onClick={()=>setCategory(label)}>{label}</button>)}</div>
+      <label>所属方向<select value={target} onChange={e=>setTarget(e.target.value)}>
+        <option value="">新建方向</option>{collections.map(c=><option key={c.id} value={c.id}>{c.title}</option>)}
+      </select></label>
+      {!target&&<label>方向名称<Input required value={direction} maxLength={160} placeholder="例如 电磁学算法、科研写作" onChange={e=>setDirection(e.target.value)}/></label>}
+      <label>标题<Input required maxLength={160} value={title} placeholder="给这条知识一个便于检索的标题" onChange={e=>setTitle(e.target.value)}/></label>
+      <label>{category==='专业知识'?'方法与适用条件':'共识与适用范围'}
+        <Textarea required rows={8} value={body} maxLength={262144} onChange={e=>setBody(e.target.value)}/></label>
+      {origin&&<p>来源将关联到{origin.kind==='memory'?'这条项目记忆':'原会话消息'}。请只保留以后还会用到的内容。</p>}
+    </fieldset>
+    {error&&<p role="alert">{error}</p>}
+    <div><Button disabled={busy||!ready||!title.trim()||!body.trim()||(!target&&!direction.trim())} type="submit">保存到知识库</Button>
+      <Button variant="ghost" type="button" disabled={busy} onClick={()=>{location.hash=back;}}>取消</Button></div>
+  </form>;
+}
+
+export function KnowledgeHome({collections,items,query,onCreate}:{collections:Collection[];items:Entry[];query:string;onCreate:()=>void}){
+  const term=query.trim().toLocaleLowerCase();
+  const selected=items.filter(row=>row.collection_id);
+  const topics=collections.filter(c=>!term||c.title.toLocaleLowerCase().includes(term)||selected.some(row=>row.collection_id===c.id));
+  const entries=selected.filter(row=>term||knowledgeTag(row)!=='参考资料');
+  const counts=new Map<string,number>();
+  for(const row of selected)counts.set(row.collection_id!,1+(counts.get(row.collection_id!)||0));
+  return <div className="wd-knowledge-home">
+    <div className="wd-knowledge-section"><h2>知识方向</h2><Button size="sm" variant="ghost" onClick={onCreate}><Plus/>新建方向</Button></div>
+    <div className="wd-knowledge-topics">
+      {topics.map(c=><a key={c.id} href={'#resources/knowledge/'+encodeURIComponent(c.id)}>
+        <BookOpen size={18}/><strong>{c.title}</strong>{!term&&<small>{counts.get(c.id)||0} 条</small>}</a>)}
+    </div>
+    {!collections.length&&<p>按研究领域或材料类型建立第一个方向。</p>}
+    {term&&!topics.length&&!entries.length&&<p>没有匹配的方向或条目。</p>}
+    {!!entries.length&&<><div className="wd-knowledge-section"><h2>{term?'匹配条目':'最近更新'}</h2></div>
+      {(term?entries:entries.slice(0,8)).map(row=><a className="wd-knowledge-entry" key={row.id} href={'#resources/item/'+encodeURIComponent(row.id)+'?'+new URLSearchParams({from:'#resources/knowledge'})}>
+        <span>{knowledgeTag(row)}</span><strong>{row.title}</strong><small>{collections.find(c=>c.id===row.collection_id)?.title}</small></a>)}</>}
+    {collections.length>0&&<ResourceKnowledge collections={collections}/>}
+  </div>;
 }

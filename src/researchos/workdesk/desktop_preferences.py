@@ -4,6 +4,7 @@ import json
 from hashlib import sha256
 import re
 import time
+import unicodedata
 from pathlib import Path
 
 from .chat_api import API_MODELS
@@ -18,6 +19,7 @@ DEFAULTS = {
     'opener': 'system',
     'userNickname': '',
     'assistantNickname': '',
+    'assistantNicknames': {},
     'workDirectory': '',
     'notifications': {'approval': True, 'failure': True, 'review': True},
     'connectionNoticeSeconds': 10,
@@ -30,7 +32,7 @@ DEFAULTS = {
     'chatDefaults': None,
     'lastLocation': 'chat',
 }
-_ENUMS = {'launch': {'chat', 'work', 'last'}, 'close': {'keyboard', 'always', 'never'},
+_ENUMS = {'launch': {'chat', 'work', 'last'}, 'close': {'keyboard', 'always', 'never', 'tray', 'exit'},
           'resourceView': {'cards', 'list'},
           'opener': {'system', 'explorer'}, 'workProvider': set(DEFAULTS['workAccess'])}
 _ROUTE = re.compile(r'(chat|work|work-items|resources|projects|records|results|files|monitor|control|operations|planning|libraries|extensions|management|collab|drafts|archives|schedules)(/[A-Za-z0-9._:%-]+){0,5}')
@@ -61,6 +63,20 @@ def _checked(key, value):
         value = value.strip()
         if len(value) > 40:
             raise ValueError('称呼最多 40 个字符。')
+    elif key == 'assistantNicknames':
+        from .cooperation_followup_members import ALIASES
+        if not isinstance(value, dict) or not set(value).issubset(ALIASES):
+            raise ValueError('请选择已登记的伙伴。')
+        taken = {name: provider for provider, aliases in ALIASES.items() for name in aliases}
+        taken.update(chatgpt='codex', openai='codex', anthropic='claude', xai='grok')
+        value = {provider: _checked('assistantNickname', name) for provider, name in value.items()}
+        for provider, name in value.items():
+            if not name:
+                continue
+            normalized = unicodedata.normalize('NFKC', name).casefold()
+            if '@' in normalized or normalized in taken and taken[normalized] != provider:
+                raise ValueError('称呼不能包含 @ 或与其他伙伴的名称重复。')
+            taken[normalized] = provider
     elif key == 'workDirectory':
         if not isinstance(value, str) or len(value) > 1024 or any(ord(ch) < 32 for ch in value):
             raise ValueError('工作目录格式无效。')
@@ -225,7 +241,11 @@ def save(user_root, key, value):
         original = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {'schema': 1, 'values': {}}
         if path.is_file():
             atomic_bytes(directory / 'preferences.previous.json', path.read_bytes())
-        values[key] = {**values[key], **value} if key == 'workAccess' else value
+        if key == 'assistantNicknames':
+            names = _checked(key, {**values[key], **value})
+            values[key] = {k: v for k, v in names.items() if v}
+        else:
+            values[key] = {**values[key], **value} if key == 'workAccess' else value
         original['values'].update(values)
         atomic_json(path, original)
         return snapshot(user_root)

@@ -190,17 +190,17 @@ function ImportWorkspaceFile({project,file}:{project:string;file:WorkspaceFilePr
       const result=pending?await coreClient.receipt(pending):await coreClient.command<{item:{id:string}}>(importCommand,
         {project_id:project,file:file.file,sha256:file.sha256},undefined,owner);
       if(result.receipt?.item?.id){setPending(undefined);setResource(result.receipt.item.id);}
-      else setMessage('原收录操作仍待核对。');
+      else setMessage('原另存操作仍待核对。');
     }catch(cause){
       if(cause instanceof CoreRequestError&&cause.unknown)setPending(cause.commandId);
-      setMessage(cause instanceof Error?cause.message:'收录文件失败。');
+      setMessage(cause instanceof Error?cause.message:'另存副本失败。');
     }finally{active.current=false;setBusy(false);}
   }
 
-  if(resource)return <a className="chip" href={'#resources/item/'+encodeURIComponent(resource)}>查看已收录资料<ArrowUpRight aria-hidden="true"/></a>;
+  if(resource)return <a className="chip" href={'#resources/item/'+encodeURIComponent(resource)}>查看收藏副本<ArrowUpRight aria-hidden="true"/></a>;
   return <>
     <button type="button" className="chip" disabled={busy} onClick={()=>void save()}>
-      {busy?'正在核对收录…':pending?'核对收录回执':'收录到资料空间'}
+      {busy?'正在核对副本…':pending?'核对另存回执':'另存副本到收藏'}
     </button>
     {message&&<p role="status">{message}</p>}
   </>;
@@ -247,7 +247,7 @@ export function WorkspaceFileSidebar({project,onClose,onReference,onTarget}:{pro
   }
 
   const detailHref='#files/'+encodeURIComponent(project);
-  return <aside className="sidepanel wd-chat-inspector" aria-label="工作侧栏">
+  return <aside id="workspace-width-target-inspector" className="sidepanel wd-chat-inspector" aria-label="工作侧栏">
     <header className="panelhead"><PanelRight aria-hidden="true"/><span>工作侧栏</span>
       <button type="button" className="ico" aria-label="关闭工作侧栏" onClick={onClose}><X aria-hidden="true"/></button>
     </header>
@@ -272,7 +272,10 @@ export function WorkspaceFileSidebar({project,onClose,onReference,onTarget}:{pro
             {preview.kind==='pdf'&&<button type="button" className="chip" onClick={()=>documentTool({merge_pdf:preview.file})}>合并 PDF</button>}
             {canConvertFile(preview.file)&&<button type="button" className="chip" onClick={()=>documentTool({convert_file:{file:preview.file,sha256:preview.sha256}})}>转换文件格式</button>}
             {onTarget&&<button type="button" className="chip" onClick={()=>onTarget(preview.file,preview.sha256)}>作为 Work 编辑目标</button>}
-            {preview.file===file&&<ImportWorkspaceFile key={JSON.stringify([project,preview.file,preview.sha256])} project={project} file={preview}/>}
+            {preview.file===file&&<>
+              <a className="chip" href={'#resources/library?'+new URLSearchParams({project_id:project,file})}>在资料库中查看<ArrowUpRight aria-hidden="true"/></a>
+              <ImportWorkspaceFile key={JSON.stringify([project,preview.file,preview.sha256])} project={project} file={preview}/>
+            </>}
           </div>
           <FileObjectContents key={preview.sha256} preview={preview} onSheet={setSheet}
             onReference={onReference?locator=>onReference({...locator,file:preview.file,sha256:preview.sha256}):undefined}/>

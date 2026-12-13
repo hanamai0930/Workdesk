@@ -47,7 +47,7 @@
   };
   let snapshot={...v,draft:resolvedDraft()};
   const subscribers=new Set();
-  const settings=()=>location.hash.split('/').slice(0,2).join('/')==='#settings/management';
+  const settings=()=>['#settings/records','#settings/management'].includes(location.hash.split('/').slice(0,2).join('/'));
   const active=()=>settings()||location.hash.split('/')[0]==='#management';
   const hostSelector=()=>settings()?'[data-ui-module="settings"]':'[data-ui-module="management"]';
   function paint(){
@@ -108,7 +108,8 @@
     event.preventDefault();v.busy=true;v.error='';paint();
     try{
       const action=el.dataset.management;
-      if(action==='receipt'){const receipt=await api('v1/receipt?id='+encodeURIComponent(v.pending));if(receipt.state!=='RECORDED')throw Error('原命令仍未确认提交；保持原身份，未重新发送。');remember('');await load();}
+      if(action==='discard'){if(v.pending)throw Error('请先核对原请求。');v.draft.text='';}
+      else if(action==='receipt'){const receipt=await api('v1/receipt?id='+encodeURIComponent(v.pending));if(receipt.state!=='RECORDED')throw Error('原命令仍未确认提交；保持原身份，未重新发送。');remember('');v.draft.text='';await load();}
       else if(action==='refresh')await load();
       else if(action==='install'){
         if(v.pending)throw Error('先核对上一个操作的原命令回执。');
@@ -116,12 +117,19 @@
         if(!target)throw Error('原来选择的场景已不存在，请重新选择。');
         await command('management.submit',{text:`安装公开 Skill ${el.dataset.skill}，使用提交版本 ${el.dataset.commit}，加载到所选场景。`,member_id:row.member_id,scope:{kind:'skills',intent:'install',target_id:target.id,revision:target.revision}});await load();
       }
-      else if(action==='restore'){const row=v.data.requests.find(r=>r.id===el.dataset.id);v.draft={...v.draft,kind:row.scope.kind==='skills'?'scene':row.scope.kind,target_id:row.scope.target_id||'',intent:'change',text:`撤回管理请求 ${row.id} 的变化，恢复该请求生效前的配置。`};paint();$('#main').querySelector('textarea')?.focus();}
+      else if(action==='restore'){const row=v.data.requests.find(r=>r.id===el.dataset.id);v.draft={...v.draft,kind:row.scope.kind==='skills'?'scene':row.scope.kind,target_id:row.scope.target_id||'',intent:'change',text:`撤回管理请求 ${row.id} 的变化，恢复该请求生效前的配置。`};paint();requestAnimationFrame(()=>$('#main').querySelector('.wd-management-compose p')?.focus());}
       else{if(v.pending)throw Error('先核对上一个操作的原命令回执。');await command('management.'+action,{id:el.dataset.id,revision:Number(el.dataset.revision)});await load();}
     }catch(error){v.error=error.message;}finally{v.busy=false;paint();poll();}
   });
-  window.WorkdeskModules.onLeave('management',()=>{++v.sequence;stopPoll();});
-  window.WorkdeskManagement={render,snapshot:()=>snapshot,subscribe(listener){
+  window.WorkdeskModules.onLeave('management',()=>{++v.sequence;stopPoll();if(!v.pending&&!v.busy)v.draft.text='';});
+  function begin(text){
+    if(v.busy||v.pending)throw Error('请先到「数据与记录」核对上一次管理请求。');
+    if(typeof text!=='string'||!text.trim()||text.length>12000)throw Error('管理请求需为 1 至 12,000 字的用户消息。');
+    v.error='';v.data=null;
+    v.draft={kind:'',parser_provider:'',parser_id:'',target_id:'',intent:'inspect',text};
+    location.hash='#management';
+  }
+  window.WorkdeskManagement={render,begin,snapshot:()=>snapshot,subscribe(listener){
     subscribers.add(listener);
     return ()=>{subscribers.delete(listener);if(!active()){++v.sequence;stopPoll();}};
   }};

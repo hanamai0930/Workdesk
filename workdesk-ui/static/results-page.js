@@ -58,22 +58,24 @@
   function resultCard(v,r){
     const {verification:check,decision,snapshot}=r;
     const names=Object.keys(snapshot.manifest);
-    const status=decision?(decision.value==='accept'?'人工已接受':'人工已退回'):'待人工验收';
+    const status=decision?(decision.value==='accept'?'人工已接受':'人工已退回'):'已交付';
     const verification=check?(check.state==='CURRENT'?'上次核对一致':'上次核对发现变化'):'尚未核对';
     const review=snapshot.independent_review==='NOT_RECORDED'?'未记录':snapshot.independent_review;
     const opened=v.preview?.id===r.id&&v.preview.hash===r.snapshot_hash;
     return `<article class="sp-card" data-result="${h(r.id)}">
       <div class="sp-row"><h2>${h(r.title)}</h2><span class="sp-badge">${status}</span></div>
       <p class="sp-note">保存于 ${h(S.when(r.created))} · ${names.length} 个文件</p>
+      <details class="result-check"><summary>版本核对 · ${verification}</summary>
       <p>版本核对：${verification}${check?' · '+h(S.when(check.checked_at)):''}</p>
       ${check?.problems?.length?`<p class="sp-error">${h(check.problems.join('；'))}</p>`:''}
-      <p class="sp-note">版本核对只检查文件和配置。独立审查：${h(review)}；官方检查证据：${snapshot.native_checks?'已记录，见详情':'未记录'}。</p>
+      <p class="sp-note">版本核对只检查文件和配置。独立审查：${h(review)}；官方检查证据：${snapshot.native_checks?'已记录，见详情':'未记录'}。</p></details>
       ${decision?`<p>验收说明：${h(decision.note||'未填写')} · ${h(S.when(decision.at))}</p>`:''}
       <div class="sp-actions">${names.map(name=>S.button('查看 '+name,`data-result-action="preview" data-id="${h(r.id)}" data-file="${h(name)}"`)).join('')}</div>
       ${opened?preview(r,v.preview.data):''}
       <details><summary>回复与文件快照</summary><pre>${h(snapshot.answer)}</pre>
         ${S.raw({files:snapshot.manifest,configuration:snapshot.configuration,native_checks:snapshot.native_checks,snapshot_hash:r.snapshot_hash})}
       </details>
+      <details class="result-review" ${v.notes.has(r.id)?'open':''}><summary>反馈与验收</summary>
       <form data-result-form="${h(r.id)}">
         ${S.text('验收说明','note',v.notes.get(r.id)||'','maxlength="4000"')}
         <div class="sp-actions">
@@ -83,7 +85,7 @@
           <button type="submit" name="decision" value="accept">接受此版本</button>
           <button type="submit" name="decision" value="return">退回此版本</button>
         </div>
-      </form>
+      </form></details>
     </article>`;
   }
 
@@ -91,12 +93,12 @@
     if(!active(v))return;
     const task=v.detail?.task,rows=results(v);
     const title=v.embedded?'':`${S.nav('results')}${contextBack(v,task)}
-      <header class="sp-heading"><div><h1>成果检查与验收</h1></div></header>`;
+      <header class="sp-heading"><div><h1>成果与验收</h1></div></header>`;
     const selector=v.catalog&&!v.pinned?S.select('选择工作','task',[['','选择一项工作'],
       ...v.catalog.tasks.map(t=>[t.id,t.title+' · '+S.state(t.state)])],v.task):'';
     const error=v.error?`<p class="sp-error" role="alert">${h(v.error)}</p>`:'';
     const content=v.data?`${v.embedded&&!rows.length?replyPreview(v):''}${captureForm(v,task)}
-      <h2>已保存成果</h2>${rows.map(r=>resultCard(v,r)).join('')||`<p class="sp-empty">${!task?'选择一项工作，保存成果版本后再登记验收。':latest(v)?.state==='COMPLETED'?'尚未保存成果版本。请在上方保存本回合回复和指定文件，再登记验收。':'尚未保存成果版本。回合完成后，可在上方保存回复和指定文件，再登记验收。'}</p>`}`:
+      <h2>已保存成果</h2>${rows.map(r=>resultCard(v,r)).join('')||`<p class="sp-empty">${!task?'选择一项工作查看交付记录。':latest(v)?.state==='COMPLETED'?'可在上方保存本回合回复及指定文件。':'回合完成后，可保存回复及指定文件。'}</p>`}`:
       v.error?S.button('重新读取','data-result-action="reload"'):'<p class="sp-note" role="status">正在读取成果记录…</p>';
     v.host.innerHTML=`<section class="sp-page${v.embedded?' results-embedded':''}" ${v.embedded?'aria-label="成果与验收"':''}>
       ${title}${error}${selector}${content}

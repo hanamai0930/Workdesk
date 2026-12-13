@@ -9,7 +9,8 @@ import { Input } from '../components/ui/input';
 import { Textarea } from '../components/ui/textarea';
 import { Template } from '../components/template';
 import { ProjectMemory } from './project-memory';
-import { ResourceKnowledge } from './resource-knowledge';
+import { KnowledgeHome, KnowledgeEditor, knowledgeTag, writeHref } from './resource-knowledge';
+import { ProjectLibrary } from './project-library';
 import { canConvertFile, type ResourceVersionRef } from '../core/document-form';
 import './resource-space.css';
 
@@ -20,6 +21,7 @@ type Item = {
   id: string; title: string; kind: Kind; category: Category; revision: number; note?: string; tags?: string[];
   collection_id?: string | null; updated: number; trashed: boolean; trashed_at?: number | null;
   body?: string; url?: string; filename?: string; bytes?: number; sha256?: string; preview?: 'image' | 'pdf' | 'text' | null;
+  knowledge_origin?: {kind:'message'|'memory';href:string};
   source_workspace?: { project_id: string; project_name: string; file: string };
 };
 type Catalog = { items: Item[]; collections: Collection[] };
@@ -45,16 +47,14 @@ const categories = {
   file: { label: '文件', Icon: FileIcon },
 };
 const destinations = [
-  { route: '', label: '全部资料', Icon: Library },
   { route: 'library', label: '资料库', Icon: FolderOpen },
   { route: 'knowledge', label: '知识库', Icon: BookOpen },
   { route: 'memory', label: '记忆与项目接续', Icon: BookOpen },
+  { route: '', label: '笔记与收藏', Icon: Library },
   { route: 'recent', label: '最近', Icon: Clock3 },
   { route: 'trash', label: '回收站', Icon: Trash2 },
 ];
-const viewDescriptions = new Map([
-  ['library', '尚未归入知识库的笔记、参考文件和链接。'],
-]);
+
 
 function href(view = '', id = '') {
   return '#resources' + (view ? '/' + view : '') + (id ? '/' + encodeURIComponent(id) : '');
@@ -164,7 +164,7 @@ function ResourceDialog({ state, collectionId, collections, onClose, onSave }: {
   const text: EditorText = { title, body, note, tags, url, selected, revision: initial.text.revision };
   const dirty = initial.restored || title !== (item?.title || '') || body !== (item?.body || '') || note !== (item?.note || '') ||
     tags !== (item?.tags?.join('、') || '') || url !== (item?.url || '') || selected !== (item?.collection_id || collectionId);
-  const heading = item ? '编辑资料' : { page: '新建页面', file: '收录文件', link: '收录链接', collection: '新建知识库' }[kind];
+  const heading = item ? item.collection_id ? '编辑知识条目' : '编辑资料' : { page: '新建页面', file: '收录文件', link: '收录链接', collection: '新建知识方向' }[kind];
   const submitLabel = item || kind === 'collection' ? '保存' : '收录';
   const quick = !item && kind !== 'collection';
   const Metadata = quick ? 'details' : 'div';
@@ -173,7 +173,7 @@ function ResourceDialog({ state, collectionId, collections, onClose, onSave }: {
     : kind === 'link' ? localLink(url)?.hostname : file?.name;
   const suggestedTitle = Array.from(inferred || '').slice(0, kind === 'page' ? 52 : 160).join('');
   const finalTitle = title.trim() || (quick ? suggestedTitle : '');
-  const destination = selected ? collections.find(row => row.id === selected)?.title || '知识库已变更' : '资料库';
+  const destination = selected ? collections.find(row => row.id === selected)?.title || '知识方向已变更' : '笔记与收藏';
 
   useEffect(() => {
     const dialog = ref.current;
@@ -264,7 +264,7 @@ function ResourceDialog({ state, collectionId, collections, onClose, onSave }: {
         {quick && <summary title={finalTitle + ' · ' + destination}>标题与分类 · {finalTitle || (kind === 'page' ? '取正文首行' : kind === 'link' ? '取网站域名' : '取文件名')} · {destination}</summary>}
         {quick && <label>标题<Input maxLength={160} value={title} onChange={event => setTitle(event.target.value)} placeholder={suggestedTitle || '自动命名'}/></label>}
         {kind !== 'collection' && <div className="wd-resource-form-row">
-          <label>知识库<select value={selected} onChange={event => setSelected(event.target.value)}><option value="">放在资料库</option>{collections.map(collection => <option key={collection.id} value={collection.id}>{collection.title}</option>)}</select></label>
+          <label>知识方向<select value={selected} onChange={event => setSelected(event.target.value)}><option value="">放在笔记与收藏</option>{collections.map(collection => <option key={collection.id} value={collection.id}>{collection.title}</option>)}</select></label>
           <label>标签<Input maxLength={1560} value={tags} placeholder="用逗号分隔" onChange={event => setTags(event.target.value)}/></label>
         </div>}
         <label>{kind === 'collection' ? '描述' : '备注'}<Textarea aria-label={kind === 'collection' ? '描述' : '备注'} rows={2} maxLength={kind === 'collection' ? 1000 : 4000} value={note} onChange={event => setNote(event.target.value)}/></label>
@@ -371,6 +371,9 @@ function ResourceCatalog({ routeKey, onNewPresentation }: { routeKey?: string; o
   const inTrash = view === 'trash';
   const collectionId = view === 'knowledge' ? identity : '';
   const showingCollections = view === 'knowledge' && !id;
+  const showingLibrary = view === 'library';
+  const writing = showingCollections && ['record','memory_id','message_id'].some(key=>params.has(key));
+  const [knowledgeType,setKnowledgeType]=useState('');
   const [catalog, setCatalog] = useState<Catalog>({ items: [], collections: [] });
   const [detail, setItem] = useState<Item | null>(null);
   const item = showingItem && detail?.id === identity ? detail : null;
@@ -419,6 +422,7 @@ function ResourceCatalog({ routeKey, onNewPresentation }: { routeKey?: string; o
     else if (!showingItem) backTo.current = rawRoute ? '#' + rawRoute.replace(/^#/, '') : href();
     setEditor(null);
     setQuery(showingItem ? '' : params.get('q') || '');
+    setKnowledgeType('');
     setCategory((!showingItem && Object.hasOwn(categories, categoryParam) ? categoryParam : '') as Category | '');
     setNotice('');
     setCopyError('');
@@ -428,7 +432,7 @@ function ResourceCatalog({ routeKey, onNewPresentation }: { routeKey?: string; o
   useEffect(() => {
     let cancelled = false;
     const params = new URLSearchParams({ view: inTrash ? 'trash' : 'active' });
-    if (query.trim() && !showingItem && !showingCollections) params.set('q', query.trim());
+    if (query.trim() && !showingItem && !showingLibrary) params.set('q', query.trim());
     if (collectionId) params.set('collection_id', collectionId);
     setBusy(true);
     setError('');
@@ -468,7 +472,7 @@ function ResourceCatalog({ routeKey, onNewPresentation }: { routeKey?: string; o
     setNotice('已保存。');
     setRevision(current => current + 1);
     if (result.collection) location.hash = href('knowledge', result.collection.id);
-    else if (kind === 'create' && result.item) location.hash = href('item', result.item.id);
+    else if (kind === 'create' && result.item) location.hash = itemHref(result.item.id);
   }
 
   async function changeTrash(record: Item) {
@@ -488,13 +492,13 @@ function ResourceCatalog({ routeKey, onNewPresentation }: { routeKey?: string; o
   }
 
   const collection = catalog.collections.find(row => row.id === collectionId);
-  const activeItems = catalog.items.filter(row => (view !== 'library' || !row.collection_id) && (!category || row.category === category));
+  const activeItems = catalog.items.filter(row => (!category || row.category === category) &&
+    (!collectionId || !knowledgeType || knowledgeTag(row)===knowledgeType) && (view!==''||!row.collection_id));
   const rows = view === 'recent' ? activeItems.slice(0, 20) : activeItems;
-  const collectionRows = query.trim() ? catalog.collections.filter(row => (row.title + ' ' + row.description).toLocaleLowerCase().includes(query.trim().toLocaleLowerCase())) : catalog.collections;
   const title = showingItem ? item?.title || '资料详情' : collection?.title || destinations.find(destination => destination.route === view)?.label || '全部资料';
   const link = localLink(item?.url);
   const reference = item?.kind === 'page' ? item.body : link?.href;
-  const description = collection?.description || viewDescriptions.get(view);
+  const description = collection?.description;
 
   async function copyReference() {
     if (!item || !reference) return;
@@ -516,19 +520,21 @@ function ResourceCatalog({ routeKey, onNewPresentation }: { routeKey?: string; o
         {destinations.map(({ route, label, Icon }) => <a key={route} href={href(route)} aria-current={!showingItem && route === view && !collectionId ? 'page' : undefined}><Icon aria-hidden="true"/>{label}</a>)}
         <a href="#projects"><FolderOpen aria-hidden="true"/>项目与工作区</a>
       </nav>
-      <section className="wd-resource-collections" aria-label="我的知识库">
-        <header><h2>我的知识库</h2><Button type="button" variant="ghost" size="icon-sm" aria-label="新建知识库" onClick={() => begin('collection')}><Plus/></Button></header>
-        <nav aria-label="知识库列表">{catalog.collections.map(row => <a key={row.id} href={href('knowledge', row.id)} aria-current={collectionId === row.id ? 'page' : undefined}><BookOpen aria-hidden="true"/><span title={row.title}>{row.title}</span></a>)}</nav>
+      <section className="wd-resource-collections" aria-label="我的知识方向">
+        <header><h2>我的知识方向</h2><Button type="button" variant="ghost" size="icon-sm" aria-label="新建知识方向" onClick={() => begin('collection')}><Plus/></Button></header>
+        <nav aria-label="知识方向列表">{catalog.collections.map(row => <a key={row.id} href={href('knowledge', row.id)} aria-current={collectionId === row.id ? 'page' : undefined}><BookOpen aria-hidden="true"/><span title={row.title}>{row.title}</span></a>)}</nav>
       </section>
     </aside>
-    <div className="wd-resource-content" aria-busy={busy}>
+    {showingLibrary?<ProjectLibrary route={rawRoute}/>:<div className="wd-resource-content" aria-busy={busy}>
+      {collectionId&&<a className="wd-resource-back" href="#resources/knowledge"><ArrowLeft size={15}/>知识库</a>}
       <header className="wd-resource-header">
         <div>
           {showingItem && <a href={backTo.current} className="wd-resource-back"><ArrowLeft size={15}/>返回资料</a>}
           <h1>{title}</h1>
           {description && <p>{description}</p>}
         </div>
-        {!showingItem && !inTrash && <div className="wd-resource-heading-actions">
+        {view==='knowledge'&&!writing&&<Button asChild><a href={writeHref(collectionId)}><Plus size={16}/>新增知识</a></Button>}
+        {!showingItem && !inTrash && view!=='knowledge' && <div className="wd-resource-heading-actions">
           <Button asChild variant="ghost"><a href="#settings/resources">设置</a></Button>
           <details ref={newMenu} className="wd-resource-menu"><summary><Plus size={16}/>新建</summary>
             <div>
@@ -536,7 +542,7 @@ function ResourceCatalog({ routeKey, onNewPresentation }: { routeKey?: string; o
               {onNewPresentation && <button type="button" onClick={() => { if (newMenu.current) newMenu.current.open = false; onNewPresentation(); }}><Presentation/>新建演示文稿</button>}
               <button type="button" onClick={() => begin('link')}><Link2/>收录链接</button>
               <button type="button" onClick={() => begin('file')}><Upload/>收录文件</button>
-              <button type="button" onClick={() => begin('collection')}><BookOpen/>新建知识库</button>
+              <button type="button" onClick={() => begin('collection')}><BookOpen/>新建知识方向</button>
             </div>
           </details>
         </div>}
@@ -548,10 +554,14 @@ function ResourceCatalog({ routeKey, onNewPresentation }: { routeKey?: string; o
         </div>}
       </header>
 
-      {!showingItem && <div className="wd-resource-toolbar">
-        <label className="wd-resource-search"><Search size={17} aria-hidden="true"/><input type="search" maxLength={300} aria-label={showingCollections ? '搜索知识库' : '搜索资料'} value={query} onChange={event => filter(event.target.value, category)} placeholder={showingCollections ? '搜索知识库' : '搜索资料'}/></label>
+      {writing&&loadedFor===listingKey&&<KnowledgeEditor key={rawRoute} route={rawRoute} collections={catalog.collections}/>}
+      {!showingItem && !writing && <div className="wd-resource-toolbar">
+        <label className="wd-resource-search"><Search size={17} aria-hidden="true"/><input type="search" maxLength={300} aria-label={showingCollections ? '搜索知识库' : '搜索资料'} value={query} onChange={event => filter(event.target.value, category)} placeholder={showingCollections ? '搜索方向、标题或正文' : '搜索资料'}/></label>
         {(query || category) && <Button type="button" variant="ghost" size="sm" onClick={() => filter('', '')}>清除筛选</Button>}
-        {!showingCollections && <><div className="wd-resource-filter" aria-label="资料类型"><button type="button" aria-pressed={!category} onClick={() => filter(query, '')}>全部</button>{Object.entries(categories).map(([name, config]) => <button type="button" key={name} aria-pressed={category === name} onClick={() => filter(query, name as Category)}>{config.label}</button>)}</div>
+        {collectionId&&<div className="wd-resource-filter" aria-label="知识条目类型">
+          {['','专业知识','长期共识','参考资料'].map(t=><button key={t} type="button" aria-pressed={knowledgeType===t} onClick={()=>setKnowledgeType(t)}>{t||'全部'}</button>)}
+        </div>}
+        {!showingCollections && !collectionId && <><div className="wd-resource-filter" aria-label="资料类型"><button type="button" aria-pressed={!category} onClick={() => filter(query, '')}>全部</button>{Object.entries(categories).map(([name, config]) => <button type="button" key={name} aria-pressed={category === name} onClick={() => filter(query, name as Category)}>{config.label}</button>)}</div>
           <div className="wd-resource-layout" aria-label="显示方式"><Button type="button" variant="ghost" size="icon-sm" aria-label="卡片视图" aria-pressed={layout === 'cards'} onClick={() => setLayout('cards')}><Grid2X2/></Button><Button type="button" variant="ghost" size="icon-sm" aria-label="列表视图" aria-pressed={layout === 'list'} onClick={() => setLayout('list')}><List/></Button></div></>}
       </div>}
 
@@ -561,6 +571,8 @@ function ResourceCatalog({ routeKey, onNewPresentation }: { routeKey?: string; o
       {busy && <p className="wd-resource-muted" role="status">{loadedFor === listingKey ? '正在更新资料…' : '正在读取资料…'}</p>}
       {!busy && !error && showingItem && item && <div className="wd-resource-detail">
         <div className="wd-resource-item-info"><span>{categories[item.category]?.label || '文件'}</span><time dateTime={new Date(item.updated * 1000).toISOString()}>更新于 {dateLabel(item.updated)}</time>{item.trashed && <span>回收站</span>}</div>
+        {item.collection_id&&collectionTitles.has(item.collection_id)&&<a className="wd-resource-back" href={href('knowledge',item.collection_id)}><BookOpen size={15}/>{collectionTitles.get(item.collection_id)}</a>}
+        {item.knowledge_origin&&<a className="wd-resource-back" href={item.knowledge_origin.href}>回查{item.knowledge_origin.kind==='memory'?'项目记忆':'会话原文'}<ArrowUpRight size={15}/></a>}
         {item.source_workspace && <p className="wd-resource-item-note">来源工作区 · {item.source_workspace.project_name} / {item.source_workspace.file}</p>}
         {item.note && <p className="wd-resource-item-note">{item.note}</p>}
         {item.tags?.length ? <div className="wd-resource-tags">{item.tags.map(tag => <span key={tag}>{tag}</span>)}</div> : null}
@@ -569,21 +581,19 @@ function ResourceCatalog({ routeKey, onNewPresentation }: { routeKey?: string; o
         {item.kind === 'link' && <section className="wd-resource-detail-card wd-resource-link"><Visual category="link"/>{link ? <a href={link.href} target="_blank" rel="noopener noreferrer">{link.href}<ArrowUpRight size={15}/></a> : <p>网址不可用。</p>}</section>}
       </div>}
 
-      {loadedFor === listingKey && showingCollections && <ResourceKnowledge collections={catalog.collections}/>}
-      {loadedFor === listingKey && !showingItem && showingCollections && (collectionRows.length ? <div className="wd-resource-grid">
-        {collectionRows.map(row => <article key={row.id} className="wd-resource-card"><a href={href('knowledge', row.id)}><Visual category="page"/><strong>{row.title}</strong><small>{row.description || '知识库'}</small></a></article>)}
-      </div> : !busy && !error && <Empty icon={<BookOpen size={26}/>} title={query.trim() ? '没有匹配的知识库' : '无知识库'}>{query.trim() ? <Button type="button" variant="outline" onClick={() => filter('', '')}>清除筛选</Button> : <Button type="button" variant="outline" onClick={() => begin('collection')}><Plus size={15}/>新建知识库</Button>}</Empty>)}
+      {loadedFor===listingKey&&showingCollections&&!writing&&!error&&
+        <KnowledgeHome collections={catalog.collections} items={catalog.items} query={query} onCreate={()=>begin('collection')}/>}
 
       {loadedFor === listingKey && !showingItem && !showingCollections && (rows.length ? <div className={'wd-resource-grid wd-resource-' + layout}>
         {rows.map(row => <article className="wd-resource-card" key={row.id}>
-          <a href={itemHref(row.id)}><Visual category={row.category}/><span className="wd-resource-card-text"><strong>{row.title}</strong><small>{categories[row.category]?.label || '文件'} · {dateLabel(row.trashed_at || row.updated)}{showCollection&&row.collection_id&&collectionTitles.has(row.collection_id) ? ' · '+collectionTitles.get(row.collection_id) : ''}{showSource&&row.source_workspace ? ' · 来源工作区 '+ row.source_workspace.project_name : ''}</small></span></a>
+          <a href={itemHref(row.id)}><Visual category={row.category}/><span className="wd-resource-card-text"><strong>{row.title}</strong><small>{collectionId?knowledgeTag(row):categories[row.category]?.label || '文件'} · {dateLabel(row.trashed_at || row.updated)}{showCollection&&row.collection_id&&collectionTitles.has(row.collection_id) ? ' · '+collectionTitles.get(row.collection_id) : ''}{showSource&&row.source_workspace ? ' · 来源工作区 '+ row.source_workspace.project_name : ''}</small></span></a>
           <details className="wd-resource-card-menu"><summary aria-label={'更多操作：' + row.title}><Ellipsis aria-hidden="true" size={18}/></summary><div><button type="button" disabled={actionBusy} onClick={() => void changeTrash(row)}>{row.trashed ? <RotateCcw size={15}/> : <Trash2 size={15}/>} {row.trashed ? '恢复资料' : '移入回收站'}</button></div></details>
         </article>)}
-      </div> : !busy && !error && <Empty icon={inTrash ? <Trash2 size={26}/> : <FolderOpen size={26}/>} title={query.trim() || category ? '没有匹配的资料' : inTrash ? '回收站为空' : '无收录资料'}>
+      </div> : !busy && !error && <Empty icon={inTrash ? <Trash2 size={26}/> : <FolderOpen size={26}/>} title={collectionId?(knowledgeType||query.trim()?'没有匹配条目':'这个方向还没有知识条目'):query.trim() || category ? '没有匹配的资料' : inTrash ? '回收站为空' : '无收录资料'}>
         {(query.trim() || category) && <Button type="button" variant="outline" onClick={() => filter('', '')}>清除筛选</Button>}
-        {!query.trim() && !category && !inTrash && <div className="wd-resource-empty-actions"><Button type="button" variant="outline" onClick={() => begin('page')}><FilePlus2 size={15}/>新建页面</Button><Button type="button" variant="ghost" onClick={() => begin('file')}><Upload size={15}/>收录文件</Button></div>}
+        {!query.trim() && !category && !inTrash && !collectionId && <div className="wd-resource-empty-actions"><Button type="button" variant="outline" onClick={() => begin('page')}><FilePlus2 size={15}/>新建页面</Button><Button type="button" variant="ghost" onClick={() => begin('file')}><Upload size={15}/>收录文件</Button></div>}
       </Empty>)}
-    </div>
+    </div>}
     {editor && <ResourceDialog state={editor} collectionId={collectionId} collections={catalog.collections} onClose={() => setEditor(null)} onSave={save}/>}
   </section>;
 }

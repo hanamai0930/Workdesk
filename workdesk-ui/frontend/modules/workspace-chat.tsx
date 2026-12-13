@@ -3,17 +3,18 @@ import {useReceiptStyle} from './workspace-receipt-preference';
 import {DeliveryReceipt} from './workspace-delivery-receipt';
 import {DeliveryReader} from './workspace-delivery-preview';
 import {Fragment, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type FormEvent, type ReactNode} from 'react';
-import {ArrowUp, ArrowUpRight, AtSign, CheckSquare, ChevronDown, ChevronRight, ClipboardList, Columns2, Copy, Download, Ellipsis, FolderClosed, Globe2, LibraryBig, ListPlus, MessagesSquare, MessageSquare, PanelLeftClose, PanelRight, Plus, Quote as QuoteIcon, ScrollText, Settings2, Shield, Users, X} from 'lucide-react';
+import {ArrowUp, ArrowUpRight, BookOpen, AtSign, CheckSquare, ChevronDown, ChevronRight, ClipboardList, Columns2, Copy, Download, Ellipsis, FolderClosed, Globe2, LibraryBig, ListPlus, MessagesSquare, MessageSquare, PanelLeftClose, PanelRight, Plus, Quote as QuoteIcon, ScrollText, Settings2, Shield, Users, X} from 'lucide-react';
 import {Button} from '../components/ui/button';
 import {OutputImages} from '../components/output-images';
 import {coreClient} from '../core/client';
 import {draftHref,isOpenChatRequest,type WorkspaceChat,type Room,type HandoffReceipt} from './workspace-chat-data';
 import {useWorkspaceQuota,PartnerQuota,QuotaHint} from './workspace-quota';
-import {connectionName,modelName,partnerIds, partnerName} from '../lib/partner-labels';
+import {connectionName,modelName,partnerIds,partnerName as officialName,partnerDisplayName as partnerName} from '../lib/partner-labels';
 import {TurnActivity} from './turn-activity';
 import {availablePermissions, choices, effectiveTurn, effortLabel, messageAuthor, quoteFromSelection, quoteKey, quoteRange, quoteWire, readSessionTurn, roomName, selectionFor, selectionStamp, workspaceHref, workState, type CapturedQuote, type ChatRead, type DecisionProof, type DecisionRead, type DecisionScope, type DecisionSource, type Message, type Project, type Side, type TurnSelections, type View, type Work, type WorkDetail, type TeamWork, type WorkRead, type WorkspaceDecision} from './workspace-chat-data';
 import {WorkspaceWorkTargets, QuoteList, WorkCard, WorkInspector, workSubject,type FileTarget} from './workspace-work-panel';
 import {WorkspaceAvatar} from './workspace-avatar';
+import {WorkspaceProjectPicker} from './workspace-project-picker';
 import {WorkspaceNavigation} from './workspace-navigation';
 import {WorkspaceFrame,WorkspacePaneBoundary} from './workspace-frame';
 import {WorkspaceLocationDialog,type ChatCreation,type LocationDialog,type LocationInput,type MigrationInput} from './workspace-location-dialogs';
@@ -40,7 +41,8 @@ const roomOwner=(view:View)=>'workspace-chat:'+view.chatId+':'+view.channel;
 const workOwner=(view:View)=>'workspace-work:'+view.chatId;
 const decisionOwner=(view:View)=>'workspace-decisions:'+view.chatId;
 const draftKey=(view:View)=>view.chatId?roomOwner(view)+':'+view.side:'workspace-chat:draft:'+view.side;
-const mentionPattern=(provider:string)=>new RegExp('@(?:'+[...new Set([provider,partnerName(provider)])].join('|')+')(?=$|[\\s，。！？、；：,.:!?])','ig');
+const literalName=(text:string)=>text.replace(/[.*+?^$()|[\]{}\\]/g,'\\$&');
+const mentionPattern=(provider:string)=>new RegExp('@(?:'+[...new Set([provider,officialName(provider),partnerName(provider)])].map(literalName).join('|')+')(?=$|[\\s，。！？、；：,.:!?])','ig');
 // A restriction on one detail can accompany a positive edit request.
 const holdWork=(text:string)=>/^(?:@[\w-]+[\s，,：:]+)?(?:请|这次|现在|暂时|先|还是|这轮|我们)*\s*(?:不要|不用|别|不必|不急|不需要|不(?:做|动|改|执行|运行|继续)|只(?:聊|说|讨论|解释))/.test(text.trim())||
   /(?:^|[，。！？；,;]\s*)(?:先|暂时|还是|现在)?(?:别|不要|不用|不必|不需要)(?:再|继续|实际|直接)?(?:执行|动手|运行|开始|做了|改了|修改了|改动了|改[。！\s]*$|修改[。！\s]*$)/.test(text.trim());
@@ -119,6 +121,15 @@ function MessageCard({message,view,selected,focused,sourceSelection,onCompare,on
   const content=useRef<HTMLParagraphElement>(null);
   const [selection,setSelection]=useState<CapturedQuote>();
   const [copyStatus,setCopyStatus]=useState('');
+  const [managing,setManaging]=useState(false);
+  async function manage(){
+    setManaging(true);setCopyStatus('');
+    try{
+      const {startManagementRequest}=await import('./management');
+      await startManagementRequest(message.text);
+    }catch(error){setCopyStatus(errText(error));}
+    finally{setManaging(false);}
+  }
   const messageSide=message.location?.side||'chat';
   const captureQuote=(quote:CapturedQuote)=>onQuote({...quote,chat_id:view.chatId,channel:view.channel,side:messageSide});
   function updateSelection(){if(content.current)setSelection(quoteFromSelection(content.current,message));}
@@ -154,6 +165,14 @@ function MessageCard({message,view,selected,focused,sourceSelection,onCompare,on
             void navigator.clipboard.writeText(message.text).then(()=>setCopyStatus('已复制'),()=>setCopyStatus('无法复制消息'));
           }}><Copy/></IconButton>
           <IconButton label="引用整条消息" onClick={()=>captureQuote(quoteRange(message))}><QuoteIcon/></IconButton>
+          {mine&&!detached&&messageSide==='chat'&&<IconButton label="作为管理请求" disabled={managing} onClick={()=>void manage()}><Settings2/></IconButton>}
+          {!detached&&message.text_sha256&&['user','assistant'].includes(message.role)&&<IconButton
+            label={selection?'选段收录到知识库':'收录到知识库'} onClick={()=>{
+              location.hash='#resources/knowledge?'+new URLSearchParams({
+                chat_id:view.chatId,channel:view.channel,message_id:message.id,revision:String(message.revision),
+                ...(selection?{start:String(selection.start),end:String(selection.end)}:{}),
+              });
+            }}><BookOpen/></IconButton>}
           {onDecision&&messageSide==='chat'&&message.text_sha256&&['user','assistant'].includes(message.role)&&<button type="button" className="chip" onClick={()=>onDecision({
             chat_id:view.chatId,channel:view.channel,side:'chat',message_id:message.id,revision:message.revision,text_sha256:message.text_sha256,
             href:workspaceHref(view.chatId,view.channel,'chat',{kind:'message',id:message.id}),text:message.text,
@@ -570,13 +589,21 @@ export function WorkspaceChatPage({view}:{view:View}) {
   function openLocation(action:LocationDialog) {
     setActionError('');setLocationDialog(action);
   }
+  function chooseProject(id:string|null) {
+    setIntendedProject(id);
+    changeDraft({fullConfirmation:undefined},'chat');
+    requestAnimationFrame(()=>inputs.current.chat?.focus({preventScroll:true}));
+  }
   function saveLocation(payload:LocationInput|MigrationInput) {
     if(blocked)return;
     const command='project_id' in payload?'workspace-location.migrate':'workspace-location.create';
     const source=location.hash;
     void act(async()=>{
-      await coreClient.command(command,payload,undefined,'workspace-chat:new');
-      if(source===location.hash&&alive.current)setLocationDialog(undefined);
+      const result=await coreClient.command<{project_id:string}>(command,payload,undefined,'workspace-chat:new');
+      if(source===location.hash&&alive.current){
+        if(starting&&locationDialog?.kind==='create'&&locationDialog.forDraft)chooseProject(result.receipt.project_id);
+        setLocationDialog(undefined);
+      }
     });
   }
   function selectFollowup(task:Work|undefined,side:Side=view.side,basedOn?:string,currentBase?:FileTarget) {
@@ -844,7 +871,10 @@ export function WorkspaceChatPage({view}:{view:View}) {
         }
         location.hash=receipt.href;
       }
-      if(String(result.kind).startsWith('workspace-location.'))setLocationDialog(undefined);
+      if(String(result.kind).startsWith('workspace-location.')){
+        if(starting&&locationDialog?.kind==='create'&&locationDialog.forDraft&&receipt.project_id)chooseProject(receipt.project_id);
+        setLocationDialog(undefined);
+      }
       if(result.kind==='workspace-decision.save')setDecisionEditor(undefined);
       if(result.kind==='workspace-decision.archive')setArchiveDecision(undefined);
       if(result.kind==='workspace-chat.continue'){
@@ -909,7 +939,7 @@ export function WorkspaceChatPage({view}:{view:View}) {
       .map(turn=>({at:turn.at,task,message:undefined,turn}))),
     ...workMessages.filter(message=>!chapter||showEarlier||message.at>chapter.at||message.id===view.messageId)
       .map(message=>({at:message.at,task:undefined,message,turn:undefined}))].sort((left,right)=>left.at-right.at);
-  const visibleSides:Side[]=chatOnly?['chat']:split&&!view.taskId&&!showFiles?['chat','work']:[showFiles?focusedSide:view.side];
+  const visibleSides:Side[]=chatOnly?['chat']:split&&!view.taskId?['chat','work']:[showFiles?focusedSide:view.side];
   function continueTeam(team:TeamWork) {
     setPreparedTeam(undefined);
     const destination=sideKey('work');
@@ -1106,7 +1136,7 @@ export function WorkspaceChatPage({view}:{view:View}) {
                 const multiple=allChoices.some(other=>other!==choice&&other.member.provider===choice.member.provider);
                 const compact=(value:typeof choice)=>{
                   const parts=connectionName(value.connection).split(' · ').filter(part=>part.toLowerCase()!==name.toLowerCase());
-                  const route=parts.join(' · ').replace(new RegExp('^'+name+'(?:\\s+|[·/])','i'),'').trim()||value.connection.route||'默认连接';
+                  const route=parts.join(' · ').replace(new RegExp('^'+literalName(officialName(value.member.provider))+'(?:\\s+|[·/])','i'),'').trim()||value.connection.route||'默认连接';
                   return route.length>16?route.slice(0,9)+'…'+route.slice(-5):route;
                 };
                 const label=compact(choice);
@@ -1230,18 +1260,8 @@ export function WorkspaceChatPage({view}:{view:View}) {
           <IconButton label="移除文件引用" onClick={()=>changeDraft({objects:entry.objects.filter((_,i)=>index!==i)},side)}><X/></IconButton></div>)}
         {entry.handoff&&entry.files.map(file=><div className="quotechip" key={file}><FolderClosed/><span className="cut">编辑 {file}</span>
           <IconButton label="移除编辑目标" onClick={()=>changeDraft({files:entry.files.filter(item=>item!==file)},side)}><X/></IconButton></div>)}
-        {starting&&<label className="wd-draft-project">
-          <FolderClosed aria-hidden="true" size={15}/>
-          <select aria-label="聊天所属项目" disabled={blocked} value={intendedProject||''}
-            onChange={event=>{setIntendedProject(event.target.value||null);changeDraft({fullConfirmation:undefined},'chat');}}>
-            <option value="">不在项目中聊天</option>
-            {intendedProject&&!project&&<option value={intendedProject} disabled>项目已不可用，请重新选择</option>}
-            {projectRows.filter(item=>item.kind!=='pure'&&!item.directory_execution_only).map(item=>
-              <option key={item.id} value={item.id} title={item.root}>
-                {item.name}{projectRows.some(other=>item.id!==other.id&&other.name===item.name)?' · '+item.root:''}
-              </option>)}
-          </select>
-        </label>}
+        {starting&&<WorkspaceProjectPicker projects={projectRows} intended={intendedProject} disabled={blocked}
+          select={chooseProject} create={()=>openLocation({kind:'create',forDraft:true})}/>}
         <textarea title="Enter 发送，Shift + Enter 换行" value={entry.text} ref={element=>{inputs.current[side]=element;}} maxLength={16000} aria-label={onWork||entry.handoff?'委托指令':'聊天消息'}
           rows={2} spellCheck={false} disabled={blocked||!room||(!chatOnly&&workData?.chatId!==view.chatId&&!workError)}
           placeholder={isWork?'交代任务，或补充本轮修改要求…':view.channel==='group'?'@ 伙伴请其回复，直接发送可记在群里…':'给 '+roomName(view.channel)+' 发消息…'}
@@ -1338,8 +1358,10 @@ export function WorkspaceChatPage({view}:{view:View}) {
               {!pair&&!onWork&&!chatOnly&&<button type="button" className="trace" onClick={()=>{
                 setToolsFor(undefined);
                 if(entry.handoff){changeDraft({handoff:false,followup:'',files:[],title:undefined},side);inputs.current[side]?.focus();}
-                else newTask(side,true);
+                else newTask(side);
               }}>{entry.handoff?<MessageSquare/>:<ListPlus/>}{entry.handoff?'返回 Chat 发言':'交给 Work'}</button>}
+              {onWork&&!pair&&!supplement&&!ambiguous&&!followup&&!entry.text.trim()&&(entry.quotes.length>0||messages.some(message=>message.role==='user'))&&
+                <button type="button" className="trace" onClick={()=>{setToolsFor(undefined);newTask(side,true);}}><MessageSquare/>从聊天填入需求</button>}
               {onWork&&!pair&&!supplement&&!ambiguous&&!followup&&!windowOnly&&<button type="button" className="trace" onClick={()=>{
                 setToolsFor(undefined);setPickingFor(destination);
                 requestAnimationFrame(()=>{const options=taskOptions.current[side];if(options){
@@ -1401,8 +1423,7 @@ export function WorkspaceChatPage({view}:{view:View}) {
         <div className="tools" role="group" aria-label="工作台功能栏" ref={peerToggle}>
           <IconButton label="伙伴与群聊" className={showPeers?'on':''} aria-expanded={showPeers} onClick={()=>setShowPeers(value=>!value)}><Users/></IconButton>
           {!starting&&<>
-          {pure&&project?<IconButton label="转为正式工作区" onClick={()=>openLocation({kind:'migrate',project})}><FolderClosed/></IconButton>:
-            !pure&&<IconButton label="整理需求并发送任务" onClick={()=>newTask(split?focusedSide:view.side,true)}><ListPlus/></IconButton>}
+          {pure&&project&&<IconButton label="转为正式工作区" onClick={()=>openLocation({kind:'migrate',project})}><FolderClosed/></IconButton>}
           <IconButton label="会话摘要" className="extra" onClick={()=>summary.current?.showModal()}><ScrollText/></IconButton>
            <IconButton label="导出当前对话" className="extra" disabled={busy||(focusedSide==='work'?!workTimeline.length&&!workMessages.length:!timeline.length)} onClick={()=>void act(exportChat)}><Download/></IconButton>
           {!pure&&<><IconButton label="Chat 与 Work 左右分栏" className={split?'on':''} aria-pressed={split} onClick={()=>setSplit(value=>!value)}><Columns2/></IconButton>
@@ -1601,11 +1622,12 @@ export function WorkspaceChatPage({view}:{view:View}) {
             <Globe2 aria-hidden="true"/><span>官方网页聊天</span></a></div>
         </nav>
         <WorkspacePaneBoundary pane="partners"/>
-        <div className={'panes'+(visibleSides.length===2?' split':'')+(view.taskId||showFiles?' with-inspector':'')}>
+        <div data-focus={focusedSide} className={'panes'+(visibleSides.length===2?' split':'')+(view.taskId||showFiles?' with-inspector':'')}>
           {comparisonOpen&&selected.length>=2&&!view.taskId&&!showFiles&&(split||view.side==='chat')?
             <CandidateCompare messages={messages.filter(item=>selected.includes(item.id))} view={view}
               onQuote={quote=>{addQuote(quote);setComparison({key,ids:selected,open:false});}} onClose={()=>setComparison({key,ids:selected,open:false})}/>:
             visibleSides.map(side=><Fragment key={side}>{pane(side)}{side==='chat'&&visibleSides.length===2&&<WorkspacePaneBoundary pane="split"/>}</Fragment>)}
+          {!chatOnly&&(view.taskId||showFiles)&&<WorkspacePaneBoundary pane="inspector"/>}
           {!chatOnly&&view.taskId&&<WorkInspector key={view.taskId+(view.taskFile?':file':'')+':'+(view.workVersion||'')} id={view.taskId} view={view} refreshKey={String(workRevision)+':'+revision} onRefresh={reload}
              onDelivered={detail=>{
                setWorkData(previous=>{

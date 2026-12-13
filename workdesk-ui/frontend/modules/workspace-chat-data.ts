@@ -1,4 +1,4 @@
-import {modelName, partnerName} from '../lib/partner-labels';
+import {modelName, partnerDisplayName as partnerName} from '../lib/partner-labels';
 import {effortNames,reasoningLevels} from './work-model-picker';
 
 export type Side = 'chat' | 'work';

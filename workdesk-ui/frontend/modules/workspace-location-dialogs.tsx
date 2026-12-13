@@ -7,7 +7,7 @@ import {coreClient} from '../core/client';
 export type LocationInput = {kind:'formal'|'temporary'|'pure'; name?:string; root?:string};
 export type ChatCreation = {project_id:string|null; title?:string; channel?:string; location?:LocationInput;
   handoff?:{chat_id:string;channel:string;side:Side;revision:number;note:string;work_id?:string}};
-export type LocationDialog = {kind:'create'} | {kind:'migrate'; project:Project; chat?:{id:string;title:string}};
+export type LocationDialog = {kind:'create';forDraft?:boolean} | {kind:'migrate'; project:Project; chat?:{id:string;title:string}};
 export type MigrationInput = {project_id:string;name:string;root:string;chat_id?:string};
 
 type CommandState = {
@@ -196,7 +196,8 @@ export function WorkspaceLocationDialog({action,projects,onClose,onSubmit,...sta
   const [kind,setKind]=useState<'formal'|'temporary'>('formal');
   const [name,setName]=useState(chat?.title||promote?.name||'');
   const [root,setRoot]=useState('');
-  const title=promote?'转为正式工作区':'新建工作区';
+  const fromPicker=action.kind==='create'&&action.forDraft;
+  const title=promote?'转为正式工作区':fromPicker?'新建项目':'新建工作区';
   const valid=!!name.trim()&&(kind==='temporary'||!!root.trim());
   useEffect(()=>{if(!dialog.current?.open)dialog.current?.showModal();},[]);
   function submit(event:FormEvent) {
@@ -208,7 +209,7 @@ export function WorkspaceLocationDialog({action,projects,onClose,onSubmit,...sta
   return <dialog className="wd-chat-new" ref={dialog} aria-label={title} onClose={onClose}>
     <form onSubmit={submit}>
       <header><h2>{title}</h2><Button type="button" size="icon-sm" variant="ghost" aria-label={'关闭'+title} onClick={onClose}><X/></Button></header>
-      <label>工作区名称<input autoFocus value={name} onChange={event=>setName(event.target.value)} maxLength={100} required/></label>
+      <label>{fromPicker?'项目名称':'工作区名称'}<input autoFocus value={name} onChange={event=>setName(event.target.value)} maxLength={100} required/></label>
       {!promote&&<label>工作位置<select value={kind} onChange={event=>setKind(event.target.value as 'formal'|'temporary')}>
         <option value="formal">选择或新建正式工作目录</option><option value="temporary">应用内临时工作区</option>
       </select></label>}
@@ -216,7 +217,7 @@ export function WorkspaceLocationDialog({action,projects,onClose,onSubmit,...sta
       {promote&&<p>{chat?'聊天与关联文件移入正式目录。其他聊天共用的文件仍从原临时工作区访问。':'本地文件 '+localSpace(promote.local_bytes)+'。'}
         聊天、任务和交付版本沿用原链接。选择已登记的正式工作区时，在其目录内创建专用子目录。</p>}
       <Receipt {...state}/>
-      <Button type="submit" disabled={!valid||state.busy||!!state.pending.length}>{promote?'确认转入':'建立工作区'}</Button>
+      <Button type="submit" disabled={!valid||state.busy||!!state.pending.length}>{promote?'确认转入':fromPicker?'创建项目':'建立工作区'}</Button>
     </form>
   </dialog>;
 }

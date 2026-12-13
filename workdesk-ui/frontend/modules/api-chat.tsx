@@ -79,7 +79,7 @@ function ChatTokenUsage({ replies }: { replies: { usage?: TokenReceipt; state: s
 export function ChatHistory({v}:any){
   const c=v.chats.find((row:any)=>row.id===v.activeChat),rows=c?.messages||emptyMessages;
   const pending=!!c?.pending;
-  const display=chatDisplayNames(c?.config?.model||c?.provider);
+  const display=chatDisplayNames(c?.config?.model||c?.provider,c?.provider);
   const messages=useMemo<ThreadMessageLike[]>(()=>rows.map((m:any)=>({id:m.id,role:m.role==='human'?'user':'assistant',
     content:(m.content||'')+(m.attachments?.length?'\n\n附件：'+m.attachments.map((f:any)=>f.name).join('、'):'')})),[rows]);
   const runtime=useExternalStoreRuntime({messages,isRunning:pending,convertMessage:threadMessage,

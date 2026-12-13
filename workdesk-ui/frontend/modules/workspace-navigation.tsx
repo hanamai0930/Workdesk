@@ -135,6 +135,8 @@ export function WorkspaceNavigation({data,view,busy,onNew,onLocation,onRelease,o
       side:!menu.project||menu.project.kind==='pure'?'chat':menu.chat.id===view.chatId?view.side:menu.chat.last_side||'chat'});},disabled);
   }
   const pureIds=new Set(data.projects.filter(p=>p.kind==='pure').map(p=>p.id));
+  const standalone=data.chats.filter(c=>!c.project_id);
+  const legacy=data.chats.filter(c=>c.project_id&&pureIds.has(c.project_id));
   function action(label:string,icon:ReactNode,run:()=>void,unavailable=false){
     return <button type="button" role="menuitem" tabIndex={-1} disabled={unavailable} onClick={()=>{setMenu(undefined);menu?.trigger.focus({preventScroll:true});run();}}>{icon}{label}</button>;
   }
@@ -144,10 +146,13 @@ export function WorkspaceNavigation({data,view,busy,onNew,onLocation,onRelease,o
   }}>核对原操作</button>}</>;
   return <>
     {visibleProjects.filter(p=>p.kind!=='pure'&&!visibleProjects.some(parent=>parent.id===p.parent_id)).map(projectRow)}
-    <a className="workspace-resource-row" href="#resources"><LibraryBig aria-hidden="true"/>资料空间</a>
-    {chatList(data.chats.filter(c=>c.project_id&&pureIds.has(c.project_id)))}
-    {data.chats.some(c=>!c.project_id)&&<><div className="label">独立聊天</div>
-      {chatList(data.chats.filter(c=>!c.project_id))}</>}
+    <section className="wd-independent-chats" aria-label="独立聊天">
+      <div className="label">独立聊天</div>
+      {standalone.length?chatList(standalone):<span className="sub">暂无独立聊天</span>}
+    </section>
+    {!!legacy.length&&<details className="wd-archived wd-history-chats" open={legacy.some(c=>c.id===view.chatId)}>
+      <summary>资料空间历史聊天（{legacy.length}）</summary>{chatList(legacy)}
+    </details>}
     {!rename&&issue}
     {menu&&<RowMenu menu={menu} close={()=>setMenu(undefined)}>
       {menu.chat? <>

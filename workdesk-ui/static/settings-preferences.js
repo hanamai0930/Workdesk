@@ -2,7 +2,7 @@
 (() => {
   'use strict';
   const endpoint='preferences';
-  const defaults={launch:'chat',close:'keyboard',opener:'system',userNickname:'',assistantNickname:'',workDirectory:'',lastLocation:'chat',chatDefaults:null,workProvider:'codex',
+  const defaults={launch:'chat',close:'keyboard',opener:'system',userNickname:'',assistantNickname:'',assistantNicknames:{},workDirectory:'',lastLocation:'chat',chatDefaults:null,workProvider:'codex',
     resourceView:'cards',resourceCollection:true,resourceSource:true,recordsPageSize:12,
     notifications:{approval:true,failure:true,review:true},connectionNoticeSeconds:10,workAccess:{codex:'workspace',deepseek:'workspace',qwen:'workspace',claude:'workspace',grok:'workspace',gemini:'workspace',kimi:'workspace',glm:'workspace'}};
   const launchRoute=/^(?:chat|work|work-items|resources|projects|records|results|files|monitor|control|operations|planning|libraries|extensions|management|collab|drafts|archives|schedules)(?:\/[A-Za-z0-9._:%-]+){0,5}$/;
@@ -92,5 +92,11 @@
     return {items:items.sort((a,b)=>(b.at||0)-(a.at||0)).slice(0,24)};
   }
   document.addEventListener('keydown',closeFromShortcut);
-  window.WorkdeskSettingsPreferences=Object.freeze({get:()=>structuredClone(current),lastPage:()=>lastViewed||current.lastLocation,save,recover,reload,start,remember,getAttention});
+  window.WorkdeskSettingsPreferences=Object.freeze({get:()=>structuredClone(current),
+    partnerNickname(id) {
+      const partner=({openai:'codex',anthropic:'claude',xai:'grok'})[id]||id;
+      const value=current.assistantNicknames?.[partner];
+      return typeof value==='string'?value.trim():'';
+    },
+    lastPage:()=>lastViewed||current.lastLocation,save,recover,reload,start,remember,getAttention});
 })();

@@ -73,7 +73,7 @@ window.WorkdeskWorkDetail=(()=>{
     const results=catalog.results.filter(result=>result.task_id===id);
     const accepted=results.filter(result=>result.decision?.value==='accept').length;
     const returned=results.filter(result=>result.decision?.value==='return').length;
-    const pending=results.filter(result=>!result.decision).length;
+
     const savedFiles=[...new Set(results.flatMap(result=>Object.keys(result.snapshot?.manifest||{})))];
     const summaries=[];
     if(results.length){
@@ -102,7 +102,7 @@ window.WorkdeskWorkDetail=(()=>{
         {label:'成果保存',value:results.length?'已保存 '+results.length+' 个版本':'尚未保存成果版本'},
         {label:'成果验收',value:results.length?[
           accepted?'已接受 '+accepted+' 个版本':'',returned?'已退回 '+returned+' 个版本':'',
-          pending?'待验收 '+pending+' 个版本':''
+          !accepted&&!returned?'未登记决定':''
         ].filter(Boolean).join(' · '):'保存成果版本后可验收'},
         {label:current.model?'最近回合模型':'任务登记模型',value:label(current.provider||spec.provider,current.model||spec.model)},
         {label:'工作目录',value:last?.workspace||spec.workspace},

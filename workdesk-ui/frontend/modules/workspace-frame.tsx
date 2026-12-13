@@ -3,7 +3,7 @@ import {ArrowLeft, ArrowRight, Bell, ClipboardList, Clock3, Ellipsis, FolderPlus
 import {draftHref,workspaceHref, roomName, stamp, type Side, type Project, type View, type WorkspaceChat, type WorkspaceSpaceRead} from './workspace-chat-data';
 import {isWorkspaceReference,resolveWorkspaceReference} from './workspace-chat-link';
 import {coreClient} from '../core/client';
-import {partnerName} from '../lib/partner-labels';
+import {partnerDisplayName as partnerName} from '../lib/partner-labels';
 import './workspace-search.css';
 import {QuotaPopup} from './shell';
 import {localSpace, WorkspaceSpaceDialog} from './workspace-location-dialogs';
@@ -93,6 +93,10 @@ export function WorkspaceFrame({view,navigation,children,folder,chats=[],project
     {!chatOnly&&<button type="button" onClick={()=>selectAction(()=>selectMode('work'))}>Work</button>}
     {!chatOnly&&onModeChange&&<button type="button" onClick={()=>selectAction(()=>selectMode('split'))}>Chat 与 Work 左右分栏</button>}
   </>;
+  const help=<>
+    <a href="#settings/diagnostics">帮助与诊断</a>
+    {document.documentElement.dataset.workdeskChannel==='development'&&<button type="button" onClick={()=>selectAction(()=>window.dispatchEvent(new Event('workdesk:instance-details')))}>开发实例详情</button>}
+  </>;
   const menuContent:Record<MenuName,ReactNode>={
     file:<>
       <button type="button" onClick={()=>selectAction(onNewChat)}>新聊天</button>
@@ -100,12 +104,12 @@ export function WorkspaceFrame({view,navigation,children,folder,chats=[],project
     </>,
     edit:<button type="button" onClick={()=>selectAction(showSearch)}>搜索工作区</button>,
     layout:<>{layout}<button type="button" onClick={()=>selectAction(toggleNav)}>展开或收起工作区</button></>,
-    help:<a href="#settings/diagnostics">帮助与诊断</a>,
+    help,
     compact:<>
       <button type="button" onClick={()=>selectAction(onNewChat)}>新聊天</button>
       {onRegisterWorkspace&&<button type="button" onClick={()=>selectAction(onRegisterWorkspace)}>新建工作区</button>}
       <button type="button" onClick={()=>selectAction(showSearch)}>搜索工作区</button>
-      <a href="#settings/diagnostics">帮助与诊断</a>
+      {help}
     </>,
     more:<><a href="#files">文件与版本</a><a href="#results">成果记录</a><a href="#planning">计划与预约</a></>,
     account:<><a href="#settings/partners">伙伴连接</a><a href="#settings/usage">余额与用量</a><a href="#settings">设置总览</a></>,
@@ -148,7 +152,7 @@ export function WorkspaceFrame({view,navigation,children,folder,chats=[],project
     <div className="root" ref={root}>
       <nav className="rail" aria-label="功能分区">
         <RailLink icon={House} label="主页" href="#workspace" active/>
-        <RailLink icon={LibraryBig} label="资料空间" href="#resources"/>
+        <RailLink icon={LibraryBig} label="资料空间" href="#resources/library"/>
         <RailLink icon={MessagesSquare} label="全员群聊" href={groupHref}/>
         <RailLink icon={ClipboardList} label="工作与记录" href="#records"/>
         <RailLink icon={Plug} label="插件与 Skills" href="#extensions"/>

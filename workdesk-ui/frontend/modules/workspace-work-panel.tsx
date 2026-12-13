@@ -5,7 +5,7 @@ import {ArrowLeft, ClipboardList, Download, FileText, GitPullRequest, PanelRight
 import {Button} from '../components/ui/button';
 import {SafeMarkdown} from '../components/safe-markdown';
 import {coreClient,CoreRequestError} from '../core/client';
-import {modelName,partnerName} from '../lib/partner-labels';
+import {modelName,partnerDisplayName as partnerName} from '../lib/partner-labels';
 import {TurnActivity} from './turn-activity';
 import {WorkspaceRunSupplement,SupplementQueue} from './workspace-run-supplement';
 import {WorkspaceApprovals} from './workspace-collaboration';
@@ -351,7 +351,7 @@ function DeliveryReview({taskId,delivery}:{taskId:string;delivery:NonNullable<Wo
   return <section className="detailbox" aria-label="交付验收">
     <h4>交付验收</h4>
     <Verification delivery={delivery}/>
-    <p role="status">{result?.decision?.value==='accept'?'已验收':result?.decision?.value==='return'?'已退回':result?'待验收':'正在核对交付版本…'}</p>
+    <p role="status">{result?.decision?.value==='accept'?'已验收':result?.decision?.value==='return'?'已退回':result?'已交付':'正在核对交付版本…'}</p>
     {error&&<p role="alert">{error} <button type="button" className="chip" onClick={()=>{setResult(undefined);setRetry(n=>n+1);}}>重新读取验收记录</button></p>}
     {pending.map(item=><button key={item.id} type="button" className="chip" disabled={busy} onClick={()=>void run(async()=>{
       const receipt=await coreClient.receipt(item.id);
@@ -422,7 +422,7 @@ export function WorkInspector({id,view,onDelivered,onClose,onFollowup,onRefresh,
   const version=selectedVersion||(view.taskFile&&work&&files.length?
     view.workVersion?{attempt:view.workVersion,tab:'after' as const}:taskFileVersion(work):undefined);
   const versionDelivery=work?.rounds.find(round=>round.attempt_id===version?.attempt)?.delivery;
-  return <aside className="sidepanel wd-chat-inspector" aria-label="任务详情">
+  return <aside id="workspace-width-target-inspector" className="sidepanel wd-chat-inspector" aria-label="任务详情">
     <header className="panelhead"><PanelRight size={16} aria-hidden="true"/><span>{version?'文件版本':'任务详情'}</span>
       <button type="button" className="ico" aria-label="关闭任务详情" title="关闭右侧栏" onClick={onClose}><X/></button>
     </header>
@@ -538,7 +538,7 @@ export function WorkInspector({id,view,onDelivered,onClose,onFollowup,onRefresh,
          {tab==='review'&&(work.delivery?<>{resultAnswer&&(hasDeliveredFiles?<details className="detailbox"><summary>交付回复原文</summary><SafeMarkdown text={resultAnswer}/></details>:
            <section className="detailbox"><h4>交付结果</h4><SafeMarkdown text={resultAnswer}/></section>)}
            <DeliveryReview key={work.delivery.result_id} taskId={work.task_id} delivery={work.delivery}/></>:
-          <section className="detailbox"><p>等待交付后验收。</p></section>)}
+          <section className="detailbox"><p>尚未交付。</p></section>)}
       </>)}
     </div>
   </aside>;

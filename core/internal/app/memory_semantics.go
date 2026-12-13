@@ -10,7 +10,7 @@ import (
 	"workdesk/core/internal/storage"
 )
 
-const localMemorySemantics = "local-source-clauses/1"
+const localMemorySemantics = "local-source-clauses/2"
 
 // This parser extracts bounded propositions and their causal/temporal links
 // from saved local text. It neither calls a model nor treats suggestions,
@@ -103,7 +103,7 @@ func memorySubject(text, title string) string {
 	return ""
 }
 func memorySentenceIsFactual(text string, question bool) bool {
-	if question || memoryContains(text, "如果", "假如", "假设", "例如", "比如", "据说", "他说", "她说", "引文", "引用", "“", "”", "\"", "是否", "要不要", "可能", "也许", "或许", "似乎") {
+	if question || memoryContains(text, "比如说", "我建议", "不妨", "还在讨论", "尚未确认", "我反对", "先讨论", "不记住", "不要记住", "不要保存", "不记录", "不要记录", "这次", "这一次", "此次", "本次任务", "仅本次", "按模板", "按默认", "日志：", "任务回执", "假定", "设想", "尚未决定", "没决定", "我不确定", "暂定", "我想", "暂时考虑", "也可以", "如果", "假如", "假设", "例如", "比如", "据说", "他说", "她说", "引文", "引用", "“", "”", "\"", "是否", "要不要", "可能", "也许", "或许", "似乎") {
 		return false
 	}
 	return true
@@ -131,7 +131,7 @@ func memoryExtractPropositions(ref memorySource) []memoryProposition {
 		clauses := strings.FieldsFunc(text, func(r rune) bool { return r == '，' || r == ',' || r == '；' || r == ';' })
 		for _, part := range clauses {
 			part = strings.TrimSpace(part)
-			if part == "" || len([]rune(part)) > 600 {
+			if part == "" || len([]rune(part)) > 130 {
 				continue
 			}
 			if cause := memoryCause.FindStringSubmatch(part); len(cause) > 1 && carry != "" {
@@ -194,7 +194,7 @@ func memoryExtractPropositions(ref memorySource) []memoryProposition {
 			if memoryFirstPersonPreference.MatchString(part) {
 				p.Preferences = append(p.Preferences, part)
 			}
-			if ref.Role == "user" && memoryContains(part, "以后", "默认", "之后都", "统一", "请用", "不要再", "以后都") && !future {
+			if ref.Role == "user" && memoryContains(part, "以后", "默认采用", "默认使用", "默认用", "之后都", "统一使用", "统一采用", "不要再", "以后都", "今后", "始终", "长期", "必须遵守") && !future {
 				p.Instructions = append(p.Instructions, part)
 			}
 			if memoryContains(part, "尝试过", "试过", "试了一", "试了", "测试过", "已尝试", "已经尝试", "跑过", "测过") && !memoryContains(part, "未尝试", "没尝试", "没有尝试", "没试过", "没有试过") {
@@ -239,7 +239,7 @@ func memoryStateLabel(state string) string {
 }
 func memoryAddLine(lines []string, label, value string) []string {
 	value = strings.TrimSpace(value)
-	if value != "" {
+	if value != "" && len([]rune(value)) <= 140 {
 		lines = append(lines, label+"："+value)
 	}
 	return lines
@@ -287,9 +287,42 @@ func rememberConversationSemantics(s *storage.Session, command, project string, 
 	}
 	created := 0
 	for _, p := range propositions {
-		prefix := semanticTopicPrefix(project, p.Subject)
+		if !durableMemory(p, ref) {
+			continue
+		}
+		if ref.Role != "user" {
+			p.Decisions = nil
+			p.Preferences = nil
+			p.Instructions = nil
+		}
+		if ref.Role == "user" && memoryPersonalIntent(ref.Quote) && len(p.Preferences) > 0 {
+			p.Reasons = nil
+			p.Next = nil
+			p.Reopen = nil
+			p.Progress = nil
+			p.Attempts = nil
+			p.Decisions = nil
+			p.Instructions = nil
+			p.State = ""
+			p.Availability = ""
+		}
+		owner := project
+		scopeLinks := links
+		if len(p.Preferences) > 0 && memoryPersonalIntent(ref.Quote) {
+			owner = ""
+			scopeLinks = nil
+		}
+
+		prefix := semanticTopicPrefix(owner, p.Subject)
+		track := ref.Room
+		if owner != "" && ref.Role == "user" {
+			track = owner
+		}
+		if owner == "" && len(scopeLinks) == 0 {
+			track = "personal"
+		}
 		actor := ref.Role + ":" + ref.Partner
-		key := prefix + memoryHash([]string{ref.Room, actor})
+		key := prefix + memoryHash([]string{track, actor})
 		if p.Subject == "未指明对象" || ref.At <= 0 {
 			key += ":" + memoryHash([]string{ref.Kind, ref.ID})
 		}
@@ -317,10 +350,10 @@ func rememberConversationSemantics(s *storage.Session, command, project string, 
 			continue
 		}
 		sort.SliceStable(previous, func(i, j int) bool { return semanticSourceTime(previous[i]) > semanticSourceTime(previous[j]) })
-		row := memoryRecord{Project: project, RecordType: "historical_fact", Area: "note", Title: p.Subject + " · 对话记忆", Body: memorySemanticBody(p, ref), AutoKey: key, Sources: []memorySource{ref}, Links: links, Condition: "仅按本机已保存的陈述及其因果、时间关系整理；未独立核实外部事实。只有用户问起时再回顾原事。", Lifecycle: p.State}
+		row := memoryRecord{Project: owner, RecordType: "historical_fact", Area: "note", Title: p.Subject, Body: memorySemanticBody(p, ref), AutoKey: key, Sources: []memorySource{ref}, Links: scopeLinks, Lifecycle: p.State}
 		if ref.Role != "user" {
 			row.RecordType = "observation"
-			row.Condition = "伙伴陈述的本地整理，不是用户指令，也不代表已独立验证；只有用户问起时再展开。"
+			row.Condition = "伙伴观察，待核实。"
 		}
 		if len(p.Decisions) > 0 {
 			row.Area = "decision"
@@ -347,6 +380,10 @@ func rememberConversationSemantics(s *storage.Session, command, project string, 
 			newAvailability := memorySemanticField(row.Body, "依赖")
 			contradictory := oldState != "" && newState != "" && oldState != newState || oldAvailability != "" && newAvailability != "" && oldAvailability != newAvailability
 			if sameTrack && ref.At > oldSource.At && oldSource.At > 0 {
+				if memorySemanticBody(p, oldSource) == old.Body {
+					already = true
+					break
+				}
 				if contradictory {
 					row.Body += "\n前后变化：" + memorySpeaker(oldSource) + "于" + memoryClock(oldSource.At) + "记录" + stateOrAvailability(oldState, oldAvailability) + "；本条记录" + stateOrAvailability(newState, newAvailability) + "。"
 					if reason := memorySemanticField(old.Body, "原因"); reason != "" {
@@ -394,13 +431,16 @@ func semanticSourceTime(row memoryRecord) float64 {
 }
 
 func projectSemanticRecords(project string, r []any, ref memorySource) []memoryRecord {
-	progress, next, constraints, goal, state := str(r[6]), str(r[4]), str(r[5]), str(r[3]), str(r[7])
+	progress, next, constraints, goal := str(r[6]), str(r[4]), str(r[5]), str(r[3])
 	factRef := ref
 	factRef.Role = "user"
 	factRef.Quote = progress + "。" + constraints + "。下一步：" + next
 	extracted := memoryExtractPropositions(factRef)
-	short := memoryAddLine(nil, "记录状态", state)
-	short = memoryAddLine(short, "手头进展", progress)
+
+	short := []string{}
+	if len(extracted) > 0 && !memoryContains(progress, "日志", "执行成功", "已收到", "已完成任务") {
+		short = memoryAddLine(short, "手头进展", progress)
+	}
 	long := memoryAddLine(nil, "目标", goal)
 	lifecycle := "active"
 	for _, p := range extracted {
@@ -419,9 +459,7 @@ func projectSemanticRecords(project string, r []any, ref memorySource) []memoryR
 	for _, p := range extracted {
 		long = memoryAddFacts(long, "重开条件", p.Reopen)
 	}
-	if len(long) == 0 {
-		long = []string{"尚未记录长期目标、决定或约定；不从当前状态推断。"}
-	}
+
 	condition := "依据项目记录的准确修订整理，记录时点 " + memoryClock(ref.At) + "；项目字段的陈述与实际验证分别保留。"
 	return []memoryRecord{
 		{Project: project, RecordType: "project_short_term", Area: "next_step", Title: str(r[1]) + " · 当前进展", Body: strings.Join(memoryUnique(short, 12), "\n"), AutoKey: project + ":" + str(r[0]) + ":project_short_term", Sources: []memorySource{ref}, Links: []memoryLinkRef{{"project", project}}, Lifecycle: lifecycle, Condition: condition},
@@ -430,7 +468,7 @@ func projectSemanticRecords(project string, r []any, ref memorySource) []memoryR
 }
 
 func memorySemanticLimits() map[string]any {
-	return map[string]any{"method": localMemorySemantics, "external_requests": 0, "external_transfer": false, "limits": "本地结构提取覆盖明确的陈述、因果和时间关系；未识别、含混、引述和假设保留原文索引；不推断未指明对象，不裁定冲突来源，不将伙伴观察升级为用户指令。"}
+	return map[string]any{"method": localMemorySemantics, "external_requests": 0, "external_transfer": false, "limits": "本地结构提取覆盖明确的陈述、因果和时间关系；未识别、含混、引述和假设留在原会话；不推断未指明对象，不裁定冲突来源，不将伙伴观察升级为用户指令。"}
 }
 
 func memoryClauseContinuesSubject(text string) bool {

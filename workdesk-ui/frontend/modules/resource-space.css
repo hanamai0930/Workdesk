@@ -10,6 +10,34 @@
   .wd-resource-knowledge ol { display:grid;gap:12px;margin:0;padding-inline-start:22px; }
   .wd-resource-knowledge li p { margin:4px 0;color:var(--rs-muted);white-space:pre-wrap;overflow-wrap:anywhere; }
   .wd-resource-knowledge a { text-decoration:underline; }
+  .wd-knowledge-home,.wd-knowledge-editor {font-size:14px;line-height:1.6}
+  .wd-knowledge-home p,.wd-knowledge-editor p {color:var(--rs-muted);font-size:13px}
+  .wd-knowledge-section {display:flex;align-items:center;justify-content:space-between;margin:22px 0 10px}
+  .wd-knowledge-section h2 {font-size:16px;font-weight:650}
+  .wd-knowledge-topics {display:grid;grid-template-columns:repeat(auto-fill,minmax(min(220px,100%),1fr));gap:12px}
+  .wd-knowledge-topics>a,.wd-knowledge-entry {display:flex;align-items:center;gap:12px;padding:14px;min-width:0}
+  .wd-knowledge-topics>a {border:1px solid var(--rs-line);border-radius:12px;min-height:68px}
+  .wd-knowledge-topics>a svg {color:var(--rs-accent)}
+  .wd-knowledge-topics>a:hover,.wd-knowledge-entry:hover,.wd-knowledge-projects button:is(:hover,[aria-pressed=true]) {background:var(--rs-soft);text-decoration:none}
+  .wd-knowledge-home :is(strong,small) {min-width:0;overflow-wrap:anywhere}
+  .wd-knowledge-home small {color:var(--rs-muted);margin-left:auto}
+  .wd-knowledge-entry {border-bottom:1px solid var(--rs-line);padding-inline:4px;flex-wrap:wrap}
+  .wd-knowledge-entry span {padding:2px 7px;font-size:12px;border-radius:6px;background:var(--rs-soft);color:var(--rs-accent)}
+  .wd-knowledge-access {margin-top:24px}
+  .wd-knowledge-access summary {cursor:pointer;font-weight:550;padding:8px 0;color:var(--wk-text);overflow-wrap:anywhere}
+  .wd-knowledge-access .wd-resource-knowledge {margin:6px 0;min-width:0;grid-template-columns:minmax(0,1fr)}
+  .wd-resource-knowledge fieldset {border:0;min-width:0;padding:10px 0}
+  .wd-resource-knowledge legend {font-size:12px;color:var(--rs-muted)}
+  .wd-knowledge-projects>div {display:grid;max-height:210px;overflow:auto;gap:2px;margin-top:6px}
+  .wd-knowledge-projects>div button {padding:6px 10px;text-align:left;border-radius:6px;overflow-wrap:anywhere}
+  .wd-knowledge-editor {max-width:780px}
+  .wd-knowledge-editor fieldset {padding:0;margin:0;border:0;display:grid;gap:14px;min-width:0}
+  .wd-knowledge-editor legend {font-size:18px;font-weight:600;margin-bottom:14px}
+  .wd-knowledge-editor label {display:grid;gap:6px;min-width:0;font-size:13px;font-weight:500}
+  .wd-knowledge-editor :is(select,input,textarea) {font-size:14px;width:100%;min-width:0;color:var(--wk-text);background:var(--wk-bg);border:1px solid var(--rs-line);padding:8px 10px;border-radius:8px}
+  .wd-knowledge-editor textarea {resize:vertical;min-height:160px;line-height:1.7}
+  .wd-knowledge-editor>div {display:flex;gap:12px;margin:20px 0}
+  .wd-knowledge-editor p[role=alert] {color:var(--wk-danger,#b53535)}
   .wd-resource-space {
     --rs-accent:var(--wk-work-accent,#2d6755);
     --rs-soft:color-mix(in srgb,var(--rs-accent) 8%,var(--wk-bg));

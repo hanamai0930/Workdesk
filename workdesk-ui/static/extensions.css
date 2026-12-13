@@ -36,6 +36,18 @@
   h3 {font-size:14px;font-weight:600;margin:0;}
   p {margin:8px 0;}.ex-intro p,.ex-note,.ex-footnote {color:var(--wk-muted);}
   .ex-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:22px;}
+  .ex-scenes {gap:14px;grid-template-columns:repeat(auto-fit,minmax(min(100%,370px),1fr))}
+  .ex-scene-group {min-width:0;display:flex;flex-direction:column;gap:10px}
+  .ex-scenes .ex-card {flex:1;display:flex;flex-direction:column;padding:17px 19px 14px;border:1px solid var(--wk-line);border-radius:13px;background:var(--wk-bg)}
+  .ex-scenes .ex-card-title h3 {font-size:16px;font-weight:650;overflow-wrap:anywhere}
+  .ex-scenes .ex-tags {margin:7px 0}
+  .ex-scenes .ex-tags:empty,.ex-scenes article:has(details[open])>.ex-description {display:none}
+  .ex-scenes article>.ex-description {display:-webkit-box;-webkit-line-clamp:3;-webkit-box-orient:vertical;overflow:hidden;margin:6px 0;line-height:1.75}
+  .ex-scenes .ex-card details {margin:6px 0 14px}
+  .ex-scenes .ex-card summary {color:var(--wk-action)}
+  .ex-scenes .ex-actions {margin-top:auto;padding-top:11px;border-top:1px solid var(--wk-line)}
+  .ex-scenes .ex-actions button:last-child {margin-left:auto;color:var(--wk-muted)}
+  .ex-scenes .ex-actions button:last-child:hover {color:var(--wk-danger)}
   .ex-card,.ex-editor textarea {field-sizing:fixed;min-width:0;max-width:100%;resize:vertical;}
   .ex-editor {background:var(--wk-bg);border:1px solid var(--wk-line);border-radius:16px;padding:20px;margin-bottom:14px;min-width:0;}
   .ex-editor textarea {field-sizing:fixed;min-width:0;max-width:100%;resize:vertical;}

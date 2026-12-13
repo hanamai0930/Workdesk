@@ -1446,7 +1446,7 @@
     const readingAnchor=nearEnd?null:view.reading.relayout&&view.reading.anchor?view.reading.anchor:cooperationReadingAnchor(viewport);
     const prefs=window.WorkdeskSettingsPreferences?.get()||{};
     const signature=JSON.stringify([data.messages,data.discussion_model,data.state==='DISCUSSING'?null:data.brief,
-      data.stages,data.turns,data.mode,data.resume_notes,data.handoff,data.handoff_history,prefs.userNickname,prefs.assistantNickname]);
+      data.stages,data.turns,data.mode,data.resume_notes,data.handoff,data.handoff_history,prefs.userNickname,prefs.assistantNicknames]);
     if(signature!==view.transcript){
       const transcript=page.querySelector('[data-cooperation-transcript]');
       const detailsKey=node=>node.closest('[data-cooperation-message-key]').dataset.cooperationMessageKey+':'+
@@ -2429,7 +2429,11 @@
   }
   function projectTaskStatus(item){
     if(item.state==='ACCEPTED')return '已验收';
-    if(item.state==='OPEN')return item.delivery_saved?'已交付':item.mode?'方案已保存':'已登记';
+    if(item.state==='OPEN'){
+      if(item.result_decision==='return')return '成果已退回';
+      if(item.result_decision==='accept')return '成果已接受';
+      return item.delivery_saved||item.result_task_id?'已交付':item.mode?'方案已保存':'已登记';
+    }
     return states.find(([key])=>key===item.state)?.[1]||'待查看';
   }
   function contextualTaskHref(item,origin,tab='controls'){
@@ -2451,7 +2455,7 @@
           <p class="wi-directory-meta">${h(projectName(item.project_id))}${mode?` · ${h(mode)}`:''}</p>
           ${goal?`<p class="wi-directory-goal">${h(goal)}</p>`:''}</div>
           <div class="wi-directory-status"><span class="wi-project-state">${h(item.needs_acceptance?'待验收':projectTaskStatus(item))}</span>
-          ${acceptance?`<a href="${acceptance}">核对成果</a>`:''}</div>
+          ${acceptance?`<a href="${acceptance}">查看成果</a>`:''}</div>
         </article>`;
       }).join('')}</div>`:'<p class="sp-empty">没有匹配的任务。</p>'}`;
   }
