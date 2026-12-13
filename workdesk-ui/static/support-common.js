@@ -59,7 +59,15 @@ window.WorkdeskSupport=(()=>{
   const state=value=>labels[value]||value;
   const confirm=(title,message,details,options={})=>window.WorkdeskDialogs.confirm({title,message,details,...options});
   function download(value,name,type){const url=URL.createObjectURL(new Blob([value],{type})),a=document.createElement('a');a.href=url;a.download=name;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
-  async function refreshChrome(token){await window.WorkdeskWorkbench.load();if(token!==undefined&&!WorkdeskModules.isCurrent(token))return;if(!supportOwners.has(WorkdeskModules.currentOwner()))return;window.WorkdeskWorkbench.renderSidebar();document.getElementById('wb-header-actions').innerHTML='';document.getElementById('wb-title').textContent='';}
+  async function refreshChrome(token){
+    const active=()=> (token===undefined||WorkdeskModules.isCurrent(token))&&supportOwners.has(WorkdeskModules.currentOwner());
+    if(!active()||!window.WorkdeskWorkbench.usesRecordSidebar())return;
+    await window.WorkdeskWorkbench.load();
+    if(!active())return;
+    window.WorkdeskWorkbench.renderSidebar();
+    document.getElementById('wb-header-actions').innerHTML='';
+    document.getElementById('wb-title').textContent='';
+  }
   async function directory(){return (await api('pick-directory',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})).path;}
   return {directory,refreshChrome,h,request,command,nav,subnav,managementRoute,renderManagementNavigation,button,field,text,select,raw,when,state,confirm,download};
 })();

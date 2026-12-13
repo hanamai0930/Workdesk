@@ -31,14 +31,20 @@ class WorkRecords:
         row=db.execute("SELECT data FROM collaboration WHERE kind='work_project' AND id=?",('work-project:'+identity,)).fetchone()
         return json.loads(row[0]) if row else {}
 
+    def project_rows(self, db):
+        # Metadata belongs to the same read snapshot as the project and its revision.
+        rows = db.execute("""SELECT p.*, m.data AS metadata FROM projects p
+            LEFT JOIN collaboration m ON m.kind='work_project' AND m.id='work-project:'||p.id
+            ORDER BY p.created DESC""")
+        for row in rows:
+            project = dict(row)
+            meta = json.loads(project.pop('metadata') or '{}')
+            if not meta.get('removed'):
+                yield {**project, 'scene': meta.get('scene'), 'pinned': meta.get('pinned', False),
+                       'revision': digest({'project': project, 'display': meta})}, meta
+
     def projects(self,db):
-        result=[]
-        for row in db.execute('SELECT * FROM projects ORDER BY created DESC'):
-            project=dict(row);meta=self.project_meta(db,project['id'])
-            if meta.get('removed'):continue
-            result.append({**project,'scene':meta.get('scene'),'pinned':meta.get('pinned',False),
-                           'revision':digest({'project':project,'display':meta})})
-        return result
+        return [project for project, _ in self.project_rows(db)]
 
     def guard_project(self,db,identity):
         if self.project_meta(db,identity).get('removed'):raise ValueError('该工作区登记已删除，请重新选择文件夹添加项目。')
@@ -47,19 +53,31 @@ class WorkRecords:
         self.c.put(db,'work_project',{**self.project_meta(db,identity),'id':'work-project:'+identity,
                    'project_id':identity,**changes})
 
-    def task_rows(self,db,identity=None,all_rows=False):
+    def task_rows(self,db,identity=None,all_rows=False,*,identities=None):
         fields=('interaction','work_scene','work_mode','provider','model','cooperative')
         columns=','.join("json_extract(spec,'$."+key+"') AS "+key for key in fields)
         query='SELECT id,project_id,title,state,created,updated,spec_hash,'+columns+",(SELECT MAX(seq) FROM events WHERE task_id=tasks.id) AS cursor FROM tasks"
+        if identities is not None:
+            return [dict(r) for r in db.execute(query+" WHERE id IN (SELECT value FROM json_each(?))",
+                                                (json.dumps(identities),))]
         return [dict(r) for r in db.execute(query+(' WHERE id=?' if identity else " WHERE coalesce(json_extract(spec,'$.interaction'),'')!='chat' ORDER BY created DESC"+('' if all_rows else ' LIMIT 200')),(identity,) if identity else ())]
 
-    def view(self,db,kind,source,display=None):
+    @staticmethod
+    def revision(kind, source, display):
+        return digest({'kind':kind,'source':source,'display':display})
+
+    def view(self,db,kind,source,display=None,*,catalog_data=None):
         display=self.display(db,kind,source['id']) if display is None else display
         original_scene=source.get('work_scene');original_project=source['project_id']
         scene=display.get('scene',original_scene);project=display.get('project',original_project)
-        scope=db.execute('SELECT project_id FROM record_scopes WHERE kind=? AND record_id=?',(kind,source['id'])).fetchone()
-        if scope:project=scope[0]
-        meta=self.project_meta(db,project) if project else {}
+        if catalog_data is None:
+            scope=db.execute('SELECT project_id FROM record_scopes WHERE kind=? AND record_id=?',(kind,source['id'])).fetchone()
+            if scope:project=scope[0]
+            meta=self.project_meta(db,project) if project else {}
+        else:
+            scopes, metadata = catalog_data
+            project = scopes.get((kind, source['id']), project)
+            meta = metadata.get('work-project:' + project, {}) if project else {}
         group_scene=scene if scene in SCENES else ('general' if 'scene' in meta and meta['scene'] is None else 'legacy')
         return {'id':source['id'],'kind':kind,'title':display.get('title') or source['title'],
                 'scene':scene,'project':project,'group_scene':group_scene,
@@ -67,21 +85,24 @@ class WorkRecords:
                 'execution_only':kind=='task' and (source.get('work_mode')=='cooperative' or bool(source.get('cooperative'))),
                 'state':source['state'] if kind=='task' else ('RUNNING' if source.get('pending') else 'DISCUSSION'),
                 'created':source['created'],'pinned':display.get('pinned',False),'archived':display.get('archived',False),
-                'deleted':display.get('deleted',False),'revision':digest({'kind':kind,'source':source,'display':display})}
+                'deleted':display.get('deleted',False),'revision':self.revision(kind,source,display)}
 
     def catalog(self,db,all_records=False,sidebar=False):
         dialogues=self.c.all(db,'dialogue')
         owned={m['task_id'] for d in dialogues for m in d.get('messages',[]) if m.get('task_id')}
         owned.update(d['pending'] for d in dialogues if d.get('pending'))
         displays={(d.get('kind'),d.get('record_id')):d for d in self.c.all(db,'display')}
-        rows=[self.view(db,'task',t,displays.get(('task',t['id']),{})) for t in self.task_rows(db,all_rows=all_records)
+        scopes = {(kind, identity): project for kind, identity, project in db.execute(
+            "SELECT kind,record_id,project_id FROM record_scopes WHERE kind IN ('task','dialogue')")}
+        metadata = {identity: json.loads(data) for identity, data in db.execute(
+            "SELECT id,data FROM collaboration WHERE kind='work_project'")}
+        catalog_data = scopes, metadata
+        rows=[self.view(db,'task',t,displays.get(('task',t['id']),{}),catalog_data=catalog_data) for t in self.task_rows(db,all_rows=all_records)
               if t['id'] not in owned and t.get('interaction')!='chat']
-        rows.extend(self.view(db,'dialogue',d,displays.get(('dialogue',d['id']),{})) for d in dialogues)
+        rows.extend(self.view(db,'dialogue',d,displays.get(('dialogue',d['id']),{}),catalog_data=catalog_data) for d in dialogues)
         rows=[r for r in rows if not r['deleted']]
         rows.sort(key=lambda r:(-int(r['pinned']),-r['created'],r['id']))
-        scopes=set() if all_records else {tuple(row) for row in db.execute(
-            "SELECT kind,record_id FROM record_scopes WHERE kind IN ('task','dialogue') AND project_id IS NOT NULL")}
-        result={'records':[r for r in rows if (r['kind'],r['id']) not in scopes],
+        result={'records':[r for r in rows if all_records or scopes.get((r['kind'],r['id'])) is None],
                 'projects':self.projects(db),'no_dispatch':True,'deletion_mode':'RECORD_ONLY_EXECUTION_AUDIT_RETAINED'}
         if sidebar:
             result['sidebar_records']=[r for r in rows if not r['archived'] and not r['execution_only']]

@@ -98,9 +98,15 @@ class Collaboration(PlanCommands, CandidateCommands, CollaborationScheduler):
                 # Work conversations do not need candidate filesystem checks or
                 # queue integration previews merely to render their sidebar.
                 organized=self.s.work_records.catalog(db,sidebar=True)
-                legacy_rooms=[r for r in self.all(db,'discussion_room') if not r.get('location')]
-                return {'dialogues':[d for d in self.all(db,'dialogue') if not self.s.work_records.display(db,'dialogue',d['id']).get('deleted')],
-                        'display_records':self.all(db,'display'),'work_records':organized['records'],'work_projects':organized['projects'],
+                # The sidebar needs only legacy room headers. Never transfer the
+                # entire history of every workspace room across the database bridge.
+                legacy_rooms = [r for raw, in db.execute("""SELECT json_remove(data,'$.messages') FROM collaboration
+                    WHERE kind='discussion_room' AND json_extract(data,'$.location.chat_id') IS NULL ORDER BY updated DESC""")
+                    if not (r := json.loads(raw)).get('location')]
+                displays = self.all(db,'display')
+                deleted = {d['id'] for d in displays if d.get('deleted')}
+                return {'dialogues':[d for d in self.all(db,'dialogue') if 'display:dialogue:'+d['id'] not in deleted],
+                        'display_records':displays,'work_records':organized['records'],'work_projects':organized['projects'],
                         'sidebar_work_records':organized['sidebar_records'],
                         'sidebar_cooperation_conversations':self.s.cooperation_conversation.sidebar_entries(db),
                         'sidebar_discussion_rooms':[{k:r[k] for k in ('id','title','project_id','revision','updated')}

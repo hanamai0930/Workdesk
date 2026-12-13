@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import {
   ArrowLeft, ArrowUpRight, BookOpen, ClipboardCopy, Clock3, Download, Ellipsis, File as FileIcon, FilePlus2,
   FileSpreadsheet, FileText, FolderOpen, Grid2X2, Image, Library, Link2, List,
@@ -10,6 +10,7 @@ import { Textarea } from '../components/ui/textarea';
 import { Template } from '../components/template';
 import { ProjectMemory } from './project-memory';
 import { KnowledgeHome, KnowledgeEditor, knowledgeTag, writeHref } from './resource-knowledge';
+import { coreClient } from '../core/client';
 import { ProjectLibrary } from './project-library';
 import { canConvertFile, type ResourceVersionRef } from '../core/document-form';
 import './resource-space.css';
@@ -84,9 +85,8 @@ function decodeId(value: string) {
   catch { return value; }
 }
 
-function dateLabel(seconds: number) {
-  return new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'short', day: 'numeric' }).format(seconds * 1000);
-}
+const dateFormat = new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'short', day: 'numeric' });
+function dateLabel(seconds: number) { return dateFormat.format(seconds * 1000); }
 
 function sizeLabel(bytes: number) {
   if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
@@ -362,7 +362,7 @@ function FilePreview({ item }: { item: Item }) {
 
 export function ResourceSpace({ routeKey, onNewPresentation }: { routeKey?: string; onNewPresentation?: () => void }) {
   const route = routeKey || location.hash;
-  if (/^#?resources\/memory(?:[?/#]|$)/.test(route)) return <ProjectMemory key={route} route={route}/>;
+  if (/^#?resources\/memory(?:[?/#]|$)/.test(route)) return <ProjectMemory route={route}/>;
   return <ResourceCatalog routeKey={routeKey} onNewPresentation={onNewPresentation}/>;
 }
 
@@ -390,7 +390,8 @@ function ResourceCatalog({ routeKey, onNewPresentation }: { routeKey?: string; o
   const [showSource, setShowSource] = useState(()=>resourcePreferences().resourceSource ?? true);
   const [editor, setEditor] = useState<EditorState | null>(null);
   const [revision, setRevision] = useState(0);
-  const [busy, setBusy] = useState(true);
+  const [catalogError, setCatalogError] = useState('');
+  const [detailRetry,retryDetail]=useState(0);
   const [actionBusy, setActionBusy] = useState(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
@@ -399,7 +400,15 @@ function ResourceCatalog({ routeKey, onNewPresentation }: { routeKey?: string; o
   const [loadedFor, setLoadedFor] = useState('');
   const newMenu = useRef<HTMLDetailsElement>(null);
   const backTo = useRef(href());
-  const listingKey = view + '/' + identity;
+  const appliedRoute = useRef(rawRoute);
+  const term = (appliedRoute.current===rawRoute ? query : params.get('q')||'').trim();
+  const requestParams = new URLSearchParams({view: inTrash ? 'trash' : 'active'});
+  if(term&&!showingItem&&!showingLibrary&&!writing)requestParams.set('q',term);
+  if(collectionId)requestParams.set('collection_id',collectionId);
+  // The active catalog supplies the same data to notes, recent items and the knowledge home.
+  const listingKey = requestParams.toString();
+  const busy = showingItem ? !item : loadedFor!==listingKey;
+  const readError = error || catalogError;
   const listHref = filteredHref(view, id, query, category);
   const collectionTitles = new Map(catalog.collections.map(collection=>[collection.id,collection.title]));
 
@@ -422,7 +431,9 @@ function ResourceCatalog({ routeKey, onNewPresentation }: { routeKey?: string; o
     return () => { cancelled = true; };
   }, []);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
+    appliedRoute.current=rawRoute;
+    setError('');
     const origin = params.get('from');
     if (showingItem && origin && /^#resources(?:\/(?:library|knowledge(?:\/[^/?#]+)?|recent|trash)?\/?)?(?:\?[^#]*)?$/.test(origin)) backTo.current = origin;
     else if (!showingItem) backTo.current = rawRoute ? '#' + rawRoute.replace(/^#/, '') : href();
@@ -436,25 +447,34 @@ function ResourceCatalog({ routeKey, onNewPresentation }: { routeKey?: string; o
   }, [rawRoute]);
 
   useEffect(() => {
-    let cancelled = false;
-    const params = new URLSearchParams({ view: inTrash ? 'trash' : 'active' });
-    if (query.trim() && !showingItem && !showingLibrary) params.set('q', query.trim());
-    if (collectionId) params.set('collection_id', collectionId);
-    setBusy(true);
-    setError('');
-    const timer = setTimeout(() => {
-      const open = showingItem ? support().request<{ item: Item }>('resource-space/item?' + new URLSearchParams({ id: identity })) : Promise.resolve(null);
-      Promise.all([support().request<Catalog>('resource-space?' + params), open]).then(([listing, detail]) => {
-        if (cancelled) return;
+    const controller = new AbortController();
+    const {signal} = controller;
+    setCatalogError('');
+    const read = () => {
+      void coreClient.request<Catalog>('v1/resource-space?'+listingKey,{signal}).then(listing=>{
+        if(signal.aborted)return;
         setCatalog(listing);
-        setItem(detail?.item || null);
         setLoadedFor(listingKey);
-      }).catch(cause => {
-        if (!cancelled) setError(cause instanceof Error ? cause.message : '资料读取失败。');
-      }).finally(() => { if (!cancelled) setBusy(false); });
-    }, query ? 180 : 0);
-    return () => { cancelled = true; clearTimeout(timer); };
-  }, [inTrash, query, collectionId, revision, identity, showingItem, showingCollections]);
+      }).catch(cause=>{
+        if(!signal.aborted)setCatalogError(cause instanceof Error?cause.message:'资料读取失败。');
+      });
+    };
+    // Only debounce typed searches. A route change to another unfiltered view is immediate.
+    const timer = new URLSearchParams(listingKey).has('q') ? setTimeout(read,180) : undefined;
+    if(timer===undefined)read();
+    return () => {controller.abort();clearTimeout(timer);};
+  }, [listingKey, revision]);
+
+  useEffect(()=>{
+    setItem(null);
+    if(!showingItem)return;
+    const ctl=new AbortController();
+    setError('');
+    void coreClient.request<{item:Item}>('v1/resource-space/item?'+new URLSearchParams({id:identity}),{signal:ctl.signal})
+      .then(value=>{if(!ctl.signal.aborted)setItem(value.item);})
+      .catch(e=>{if(!ctl.signal.aborted)setError(e instanceof Error?e.message:'资料读取失败。');});
+    return ()=>ctl.abort();
+  },[showingItem,identity,detailRetry]);
 
   function begin(kind: EditorState['kind'], editing?: Item) {
     if (newMenu.current) newMenu.current.open = false;
@@ -476,6 +496,7 @@ function ResourceCatalog({ routeKey, onNewPresentation }: { routeKey?: string; o
     if (location.hash !== origin) return;
     setEditor(null);
     setNotice('已保存。');
+    if(kind==='update'&&result.item)setItem(result.item);
     setRevision(current => current + 1);
     if (result.collection) location.hash = href('knowledge', result.collection.id);
     else if (kind === 'create' && result.item) location.hash = itemHref(result.item.id);
@@ -486,8 +507,10 @@ function ResourceCatalog({ routeKey, onNewPresentation }: { routeKey?: string; o
     setError('');
     setActionBusy(true);
     try {
-      await support().command('resource-space.trash', { id: record.id, revision: record.revision, trashed: !record.trashed });
+      const result=await support().command<{item:Item}>('resource-space.trash', { id: record.id, revision: record.revision, trashed: !record.trashed });
       if (location.hash !== origin) return;
+      if(showingItem)setItem(result.item);
+      else setCatalog(old=>({...old,items:old.items.filter(row=>row.id!==record.id)}));
       setNotice(record.trashed ? '资料已恢复。' : '已移入回收站。');
       setRevision(current => current + 1);
     } catch (cause) {
@@ -501,7 +524,7 @@ function ResourceCatalog({ routeKey, onNewPresentation }: { routeKey?: string; o
   const activeItems = catalog.items.filter(row => (!category || row.category === category) &&
     (!collectionId || !knowledgeType || knowledgeTag(row)===knowledgeType) && (view!==''||!row.collection_id));
   const rows = view === 'recent' ? activeItems.slice(0, 20) : activeItems;
-  const title = showingItem ? item?.title || '资料详情' : collection?.title || destinations.find(destination => destination.route === view)?.label || '全部资料';
+  const title = showingItem ? item?.title || catalog.items.find(row=>row.id===identity)?.title || '资料详情' : collection?.title || destinations.find(destination => destination.route === view)?.label || '全部资料';
   const link = localLink(item?.url);
   const reference = item?.kind === 'page' ? item.body : link?.href;
   const description = collection?.description;
@@ -554,13 +577,13 @@ function ResourceCatalog({ routeKey, onNewPresentation }: { routeKey?: string; o
         </div>}
         {showingItem && item && <div className="wd-resource-heading-actions">
           {!item.trashed && reference?.trim() && <Button type="button" variant="outline" onClick={() => void copyReference()}><ClipboardCopy size={15}/>复制引用</Button>}
-          {!item.trashed && <Button type="button" variant="outline" onClick={() => begin(item.kind, item)}><Pencil size={15}/>编辑</Button>}
+          {!item.trashed && <Button type="button" variant="outline" disabled={!loadedFor} onClick={() => begin(item.kind, item)}><Pencil size={15}/>编辑</Button>}
           <Button type="button" variant="ghost" onClick={() => void changeTrash(item)} disabled={actionBusy}>{item.trashed ? <RotateCcw size={15}/> : <Trash2 size={15}/>
           }{item.trashed ? '恢复资料' : '移入回收站'}</Button>
         </div>}
       </header>
 
-      {writing&&loadedFor===listingKey&&<KnowledgeEditor key={rawRoute} route={rawRoute} collections={catalog.collections}/>}
+      {writing&&loadedFor===listingKey&&<KnowledgeEditor key={rawRoute} route={rawRoute} collections={catalog.collections} onSaved={()=>setRevision(n=>n+1)}/>}
       {!showingItem && !writing && <div className="wd-resource-toolbar">
         <label className="wd-resource-search"><Search size={17} aria-hidden="true"/><input type="search" maxLength={300} aria-label={showingCollections ? '搜索知识库' : '搜索资料'} value={query} onChange={event => filter(event.target.value, category)} placeholder={showingCollections ? '搜索方向、标题或正文' : '搜索资料'}/></label>
         {(query || category) && <Button type="button" variant="ghost" size="sm" onClick={() => filter('', '')}>清除筛选</Button>}
@@ -571,11 +594,13 @@ function ResourceCatalog({ routeKey, onNewPresentation }: { routeKey?: string; o
           <div className="wd-resource-layout" aria-label="显示方式"><Button type="button" variant="ghost" size="icon-sm" aria-label="卡片视图" aria-pressed={layout === 'cards'} onClick={() => setLayout('cards')}><Grid2X2/></Button><Button type="button" variant="ghost" size="icon-sm" aria-label="列表视图" aria-pressed={layout === 'list'} onClick={() => setLayout('list')}><List/></Button></div></>}
       </div>}
 
-      {error && <div className="wd-resource-error" role="alert"><span>{error}</span><Button type="button" variant="outline" onClick={() => setRevision(current => current + 1)}>刷新</Button></div>}
+      {readError && <div className="wd-resource-error" role="alert"><span>{readError}</span><Button type="button" variant="outline" onClick={() => {
+        setError('');if(showingItem&&error)retryDetail(n=>n+1);else setRevision(current=>current+1);
+      }}>刷新</Button></div>}
       {copyError && <p className="wd-resource-error" role="alert">{copyError}</p>}
       {notice && <p className="wd-resource-notice" role="status">{notice}</p>}
-      {busy && <p className="wd-resource-muted" role="status">{loadedFor === listingKey ? '正在更新资料…' : '正在读取资料…'}</p>}
-      {!busy && !error && showingItem && item && <div className="wd-resource-detail">
+      {busy&&!readError&&<p className="wd-resource-muted wd-resource-loading" role="status">正在读取资料…</p>}
+      {showingItem && item && <div className="wd-resource-detail">
         <div className="wd-resource-item-info"><span>{categories[item.category]?.label || '文件'}</span><time dateTime={new Date(item.updated * 1000).toISOString()}>更新于 {dateLabel(item.updated)}</time>{item.trashed && <span>回收站</span>}</div>
         {item.collection_id&&collectionTitles.has(item.collection_id)&&<a className="wd-resource-back" href={href('knowledge',item.collection_id)}><BookOpen size={15}/>{collectionTitles.get(item.collection_id)}</a>}
         {item.knowledge_origin&&<a className="wd-resource-back" href={knowledgeHref(item.knowledge_origin)}>回查{item.knowledge_origin.kind==='memory'?'项目记忆':'会话原文'}<ArrowUpRight size={15}/></a>}
@@ -587,8 +612,8 @@ function ResourceCatalog({ routeKey, onNewPresentation }: { routeKey?: string; o
         {item.kind === 'link' && <section className="wd-resource-detail-card wd-resource-link"><Visual category="link"/>{link ? <a href={link.href} target="_blank" rel="noopener noreferrer">{link.href}<ArrowUpRight size={15}/></a> : <p>网址不可用。</p>}</section>}
       </div>}
 
-      {loadedFor===listingKey&&showingCollections&&!writing&&!error&&
-        <KnowledgeHome collections={catalog.collections} items={catalog.items} query={query} onCreate={()=>begin('collection')}/>}
+      {showingCollections&&!writing&&!readError&&<div hidden={loadedFor!==listingKey}>
+        <KnowledgeHome collections={catalog.collections} items={catalog.items} query={query} onCreate={()=>begin('collection')}/></div>}
 
       {loadedFor === listingKey && !showingItem && !showingCollections && (rows.length ? <div className={'wd-resource-grid wd-resource-' + layout}>
         {rows.map(row => <article className="wd-resource-card" key={row.id}>

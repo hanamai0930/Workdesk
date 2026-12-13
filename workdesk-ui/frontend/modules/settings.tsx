@@ -1,5 +1,5 @@
 import { createPortal } from 'react-dom';
-import { createContext, useContext, useEffect, useRef, useState } from 'react';
+import { createContext, useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { ComponentType, ReactNode } from 'react';
 import { Archive, ArrowRight, Bell, ChevronDown, ChevronRight, Database, Folder, Gauge, History, Keyboard, LayoutGrid, LibraryBig, LifeBuoy, MessageSquare, Moon, Plug, Search, Settings, ShieldCheck, Sun, Users, Wrench } from 'lucide-react';
 import { Button } from '../components/ui/button';
@@ -56,7 +56,7 @@ type PreferencesBridge = {
   recover(source: 'defaults' | 'backup'): Promise<Snapshot>;
   reload(): Promise<Snapshot>;
   save(key: keyof Snapshot, value: Snapshot[keyof Snapshot]): Promise<Snapshot>;
-  getAttention(): Promise<{ items: Notice[] }>;
+  getAttention(signal?:AbortSignal): Promise<{ items: Notice[] }>;
 };
 type SettingsProps = {
   data?: { health?: { program_base?: string; implementation?: string }; storage?: { library?: string } };
@@ -294,18 +294,18 @@ function NoticeList({ bridge, choices }: { bridge: PreferencesBridge; choices: S
   const [status, setStatus] = useState('正在读取任务提醒…');
   const [refresh, setRefresh] = useState(0);
   useEffect(() => {
-    let active = true;
+    const controller = new AbortController();
     setStatus('正在读取任务提醒…');
-    bridge.getAttention().then(result => {
-      if (!active) return;
+    bridge.getAttention(controller.signal).then(result => {
+      if (controller.signal.aborted) return;
       setNotices(Array.isArray(result.items) ? result.items : []);
       setStatus('');
     }).catch(error => {
-      if (!active) return;
+      if (controller.signal.aborted) return;
       setNotices([]);
       setStatus(error instanceof Error ? error.message : '无法读取任务提醒。');
     });
-    return () => { active = false; };
+    return () => controller.abort();
   }, [bridge, refresh]);
   const visible = notices.filter(item => choices[item.kind] && /^#[a-z]/i.test(item.href));
   return <Group title="工作台提醒">
@@ -473,7 +473,7 @@ export function SettingsPage(props: SettingsProps) {
     update();
     return () => window.removeEventListener('workdesk:preferences', update);
   }, []);
-  useEffect(() => {
+  useLayoutEffect(() => {
     setSearch('');
     setMessage('');
     setMessageTarget(null); feedbackGeneration.current++;

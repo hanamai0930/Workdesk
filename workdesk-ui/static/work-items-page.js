@@ -2484,11 +2484,12 @@
     if(field.name==='goal')prepareTask(field.form);
     else delete field.dataset.suggested;
   });
+  const directoryHeading='<header class="sp-heading"><div><h1>任务</h1><p>查看普通任务和各个项目的进度及验收状态。</p></div></header>';
   function taskDirectory(){
     const activeProjects=new Set(v.projects.map(p=>p.id));
     if(!['all','unfiled'].includes(taskFilters.project)&&!activeProjects.has(taskFilters.project))taskFilters.project='all';
     return `<section class="sp-page wi-directory" aria-label="任务总览">${S.nav('workitems')}
-      <header class="sp-heading"><div><h1>任务</h1><p>查看普通任务和各个项目的进度及验收状态。</p></div></header>
+      ${directoryHeading}
       ${v.error?`<p class="sp-error" role="alert">${h(v.error)}</p>`:''}
       <div class="wi-directory-filters" data-task-directory-filters>
         ${S.select('项目','project',[['all','全部项目'],['unfiled','普通任务'],...v.projects.map(p=>[p.id,p.name])],taskFilters.project)}
@@ -3038,6 +3039,9 @@
       const href=projectHref(c.project);
       history.replaceState(history.state,'',href);
       window.WorkdeskSettingsPreferences?.remember(href.slice(1));
+    }
+    if(!c.id&&!c.project&&!$('#main .wi-directory')){
+      $('#main').innerHTML=`<section class="sp-page wi-directory">${S.nav('workitems')}${directoryHeading}<p role="status">正在读取任务…</p></section>`;
     }
     const fullDetail=full||v.busy||controls;
     if(c.id&&(!fullDetail||(controls&&!full&&!v.busy&&previous?.id!==c.id))){

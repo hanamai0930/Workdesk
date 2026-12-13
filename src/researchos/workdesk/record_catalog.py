@@ -1,4 +1,5 @@
 """Unified read-only conversation directory with bounded keyset pagination."""
+from collections import Counter
 import base64
 import json
 import math
@@ -21,7 +22,8 @@ _RECORDS="""WITH owned AS (
  coalesce(json_extract(d.data,'$.pinned'),0) AS pinned,coalesce(json_extract(d.data,'$.archived'),0) AS archived,
  json_extract(t.spec,'$.goal') AS body,
  coalesce(json_extract(d.data,'$.project'),t.project_id) AS project,
- coalesce(json_extract(d.data,'$.scene'),json_extract(t.spec,'$.work_scene')) AS scene
+ coalesce(json_extract(d.data,'$.scene'),json_extract(t.spec,'$.work_scene')) AS scene,
+ t.project_id AS execution_project, NULL AS entry_revision
  FROM tasks t LEFT JOIN collaboration d ON d.kind='display' AND d.id='display:task:'||t.id
  WHERE coalesce(json_extract(t.spec,'$.interaction'),'')!='chat'
  AND NOT EXISTS(SELECT 1 FROM owned WHERE owned.id=t.id)
@@ -30,14 +32,15 @@ _RECORDS="""WITH owned AS (
  SELECT 'chat',c.id,json_extract(c.data,'$.title'),json_extract(c.data,'$.provider'),
  CASE WHEN json_extract(c.data,'$.pending') IS NOT NULL THEN 'RUNNING' ELSE 'SAVED' END,
  json_extract(c.data,'$.created'),coalesce(json_extract(c.data,'$.updated'),c.updated),
- coalesce(json_extract(c.data,'$.pinned'),0),coalesce(json_extract(c.data,'$.archived'),0),c.data,NULL,NULL
+ coalesce(json_extract(c.data,'$.pinned'),0),coalesce(json_extract(c.data,'$.archived'),0),c.data,NULL,NULL,
+ NULL,json_extract(c.data,'$.revision')
  FROM collaboration c WHERE c.kind='ui_chat'
  UNION ALL
  SELECT 'dialogue',c.id,coalesce(json_extract(d.data,'$.title'),json_extract(c.data,'$.title')),
  json_extract(c.data,'$.config.provider'),CASE WHEN json_extract(c.data,'$.pending') IS NOT NULL THEN 'RUNNING' ELSE 'DISCUSSION' END,
  json_extract(c.data,'$.created'),c.updated,coalesce(json_extract(d.data,'$.pinned'),0),coalesce(json_extract(d.data,'$.archived'),0),c.data,
  coalesce(json_extract(d.data,'$.project'),json_extract(c.data,'$.project_id')),
- coalesce(json_extract(d.data,'$.scene'),json_extract(c.data,'$.work_scene'))
+ coalesce(json_extract(d.data,'$.scene'),json_extract(c.data,'$.work_scene')),json_extract(c.data,'$.project_id'),NULL
  FROM collaboration c LEFT JOIN collaboration d ON d.kind='display' AND d.id='display:dialogue:'||c.id
  WHERE c.kind='dialogue' AND coalesce(json_extract(d.data,'$.deleted'),0)=0
 """
@@ -52,7 +55,7 @@ _DIRECTORY_CTE=_RECORDS+""" UNION ALL
      FROM json_each(c.data,'$.messages') m
  ),''),
  CASE WHEN json_type(d.data,'$.project') IS NULL THEN i.project_id ELSE json_extract(d.data,'$.project') END,
- json_extract(c.data,'$.formal.work_scene')
+ json_extract(c.data,'$.formal.work_scene'),i.project_id,NULL
  FROM collaboration c JOIN work_items i ON c.id='cooperation-conversation:'||i.id
  LEFT JOIN collaboration d ON d.kind='display' AND d.id='display:item:'||i.id
  WHERE c.kind='work_cooperation_conversation' AND coalesce(json_extract(d.data,'$.deleted'),0)=0
@@ -69,7 +72,7 @@ _PARTNER_RECORDS=""" UNION ALL
  json_extract(r.data,'$.partner_id'),json_extract(r.data,'$.state'),
  coalesce(json_extract(r.data,'$.created'),r.updated,0),coalesce(json_extract(r.data,'$.updated'),r.updated,0),0,0,
  coalesce(json_extract(r.data,'$.prompt'),'')||char(10)||coalesce(json_extract(r.data,'$.result.text'),json_extract(r.data,'$.result.output'),''),
- json_extract(r.data,'$.project_id'),NULL
+ json_extract(r.data,'$.project_id'),NULL,NULL,coalesce(json_extract(r.data,'$.revision'),0)
  FROM core_partner_objects r WHERE r.kind='run' AND json_extract(r.data,'$.mode')='run'
  AND coalesce(json_extract(r.data,'$.parent_task_id'),'')=''
 """
@@ -80,6 +83,57 @@ def _with_partner_records(db, cte):
         before,after=cte.rsplit(')',1)
         return before+_PARTNER_RECORDS+')'+after
     return cte
+
+
+def project_record_counts(db):
+    """Match Work record visibility, counting each owner and execution project once."""
+    counts = Counter()
+    for owner, original, count in db.execute(CTE + "SELECT " + PROJECT_SCOPE +
+            ",execution_project,COUNT(*) FROM records WHERE kind IN ('task','dialogue') GROUP BY 1,2"):
+        for project in {owner, original}:
+            counts[project] += count
+    return counts
+
+
+def _page_metadata(service, db, rows, scope):
+    """Only the bounded page needs revision inputs. Keep them in one read transaction."""
+    tasks = [row['id'] for row in rows if row['kind'] == 'task']
+    ids = ['display:' + row['kind'] + ':' + row['id'] for row in rows if row['kind'] in ('task','dialogue')]
+    if scope == 'directory':
+        ids.extend('workspace-work:' + identity for identity in tasks)
+    objects = {(kind, identity): json.loads(data) for kind, identity, data in db.execute(
+        """SELECT kind,id,CASE WHEN kind=? THEN json_object('id',json_extract(data,'$.id'),
+                  'origin',json_extract(data,'$.origin')) ELSE data END
+           FROM collaboration WHERE id IN (SELECT value FROM json_each(?)) AND kind IN ('display',?)""",
+        (WORKSPACE_WORK_KIND, json.dumps(ids), WORKSPACE_WORK_KIND))} if ids else {}
+    sources = {t['id']: t for t in service.work_records.task_rows(db, identities=tasks)} if tasks else {}
+    projects = dict(db.execute('SELECT id,name FROM projects')) if scope == 'directory' else {}
+    for row in rows:
+        kind, identity = row['kind'], row['id']
+        revision = row.pop('entry_revision')
+        if scope == 'directory':
+            row['project_name'] = projects.get(row['project'])
+        if kind == 'cooperation':
+            _cooperation_fields(service, db, row)
+        elif kind == 'partner_run':
+            row.update(revision=str(revision), independent_work=True, run_id=identity,
+                       read_only=True, can_archive=False, can_delete=False, actions=[])
+        elif kind == 'chat':
+            row['revision'] = revision
+        else:
+            # Legacy dialogue revisions hash the original text. Keep large
+            # transcripts separate to avoid exceeding a single bridge frame.
+            source = sources[identity] if kind == 'task' else service.work_records.source(db, kind, identity)
+            display = objects.get(('display', 'display:' + kind + ':' + identity), {})
+            row['revision'] = service.work_records.revision(kind, source, display)
+            if scope in {'project','directory'} and kind == 'task':
+                row['independent_work'] = source.get('work_mode') == 'independent'
+            if scope == 'directory' and kind == 'task':
+                work = objects.get((WORKSPACE_WORK_KIND, 'workspace-work:' + identity))
+                if work:
+                    origin = work['origin']
+                    route = (origin['chat_id'], origin['channel'], 'work', 'task', work['id'])
+                    row['workspace_href'] = '#workspace/' + '/'.join(quote(part,safe='') for part in route)
 
 
 def _cooperation_fields(service, db, row):
@@ -163,34 +217,20 @@ def catalog(service,query='',mode='all',archive='all',cursor='',limit=40,scope='
         page_args.extend([last['pinned'],last['pinned'],last['created'],last['created'],last['kind'],last['kind'],last['id']])
     with service.store.read() as db:
         cte=_with_partner_records(db,_DIRECTORY_CTE if scope=='directory' else CTE)
-        total=db.execute(cte+'SELECT COUNT(*) FROM records WHERE '+filtered,args).fetchone()[0]
-        rows=[dict(r) for r in db.execute(cte+'SELECT kind,id,title,provider,state,created,updated,pinned,archived,'+PROJECT_SCOPE+' AS project,scene FROM records WHERE '+paged+' ORDER BY pinned DESC,created DESC,kind,id LIMIT ?',[*page_args,limit+1])]
-        for row in rows[:limit]:
-            if scope=='directory':
-                project_row=db.execute('SELECT name FROM projects WHERE id=?',(row['project'],)).fetchone() if row['project'] else None
-                row['project_name']=project_row['name'] if project_row else None
-            if row['kind']=='cooperation':
-                _cooperation_fields(service,db,row)
-            elif row['kind']=='partner_run':
-                raw=db.execute("SELECT data FROM core_partner_objects WHERE kind='run' AND id=?",(row['id'],)).fetchone()
-                run=json.loads(raw[0])
-                row.update(revision=str(run.get('revision',0)),independent_work=True,run_id=row['id'],
-                           read_only=True,can_archive=False,can_delete=False,actions=[])
-            elif row['kind']=='chat':
-                row['revision']=service.collaboration.get(db,'ui_chat',row['id'])['revision']
-            else:
-                source=service.work_records.source(db,row['kind'],row['id'])
-                row['revision']=service.work_records.view(db,row['kind'],source)['revision']
-                if scope in {'project','directory'} and row['kind']=='task':
-                    row['independent_work']=source.get('work_mode')=='independent'
-                if scope=='directory' and row['kind']=='task':
-                    workspace_work=db.execute("SELECT data FROM collaboration WHERE kind=? AND id=?",
-                                              (WORKSPACE_WORK_KIND,'workspace-work:'+row['id'])).fetchone()
-                    if workspace_work:
-                        work=json.loads(workspace_work['data'])
-                        origin=work['origin']
-                        route=(origin['chat_id'],origin['channel'],'work','task',work['id'])
-                        row['workspace_href']='#workspace/'+'/'.join(quote(part,safe='') for part in route)
+        # The first page covers the complete filtered set, so a window count
+        # avoids a second scan. Later pages still report the pre-cursor total.
+        count = '' if cursor else ',COUNT(*) OVER () AS matched'
+        rows = [dict(r) for r in db.execute(
+            cte+'SELECT kind,id,title,provider,state,created,updated,pinned,archived,'+PROJECT_SCOPE+
+            ' AS project,scene,entry_revision'+count+' FROM records WHERE '+paged+
+            ' ORDER BY pinned DESC,created DESC,kind,id LIMIT ?', [*page_args,limit+1])]
+        if cursor:
+            total=db.execute(cte+'SELECT COUNT(*) FROM records WHERE '+filtered,args).fetchone()[0]
+        else:
+            total=rows[0]['matched'] if rows else 0
+            for row in rows:
+                row.pop('matched')
+        _page_metadata(service, db, rows[:limit], scope)
     more=len(rows)>limit;rows=rows[:limit];next_cursor=None
     if more:
         last=rows[-1];value={k:last[k] for k in ('pinned','created','kind','id')};value['filters']=filters

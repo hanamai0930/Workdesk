@@ -168,17 +168,16 @@ class WorkspaceLocations:
 
     def catalog(self, db):
         rows = []
-        for row in self.s.work_records.projects(db):
+        problems = dict(db.execute("SELECT id,json_extract(data,'$.problem') FROM collaboration WHERE kind=?", (MIGRATION,)))
+        for row, meta in self.s.work_records.project_rows(db):
             project = {key: row[key] for key in ('id', 'name', 'root', 'pinned', 'revision')}
-            meta = self.s.work_records.project_meta(db, row['id'])
             kind = meta.get('workspace_kind', 'formal')
             project.update(kind=kind, parent_id=meta.get('workspace_parent_id'))
             project['directory_execution_only']=bool(meta.get('directory_execution_only'))
             project['directories']=self.directories(project,meta)
-            migration = db.execute("""SELECT json_extract(data,'$.problem')
-                FROM collaboration WHERE id=? AND kind=?""", ('workspace-migration:' + row['id'], MIGRATION)).fetchone()
-            if migration and migration[0]:
-                project['migration_problem'] = migration[0]
+            problem = problems.get('workspace-migration:' + row['id'])
+            if problem:
+                project['migration_problem'] = problem
             if kind in MANAGED or project.get('migration_problem'):
                 try:
                     source = Path(row['root']) if kind in MANAGED else self.managed / row['id']

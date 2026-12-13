@@ -3,6 +3,7 @@
   'use strict';
   const $=window.WorkdeskModules.dom('extensions'),h=esc;
   const v={data:null,edit:null,busy:false,timer:null,seq:0,path:'',error:'',taskFilter:'',catalogs:new Map()};
+  let currentRead,visit=0,catalogUntil=0;
   const call=(route,options)=>api('v1/'+route,options),tab=()=>location.hash.split('/')[1]||'plugins';
   const tabs={plugins:'插件',skills:'技能',mcp:'MCP 连接',scenes:'提示词与预设',records:'加载与操作记录'};
   const pageSize=12;
@@ -209,36 +210,68 @@
     if(!row){v.error='此条设置已不存在，请重新选择。';return;}
     v.edit={type,row};v.path=row.source_path||'';
   }
-  async function render(){
+  async function render(poll=false){
+    if(!location.hash.startsWith('#extensions'))return;
     clearTimeout(v.timer);
+    currentRead?.abort();
     const seq=++v.seq, route=location.hash;
-    if(v.route!==route){v.route=route;v.edit=null;v.path='';v.error='';}
+    const changed=v.route!==route;
+    if(changed){
+      ++visit;v.route=route;v.edit=null;v.path='';v.error='';
+      $('#main').scrollTop=0;
+      // These tabs and their detail views share a single versioned catalogue.
+      // Editors, records, explicit refresh and commands always read afresh.
+      if(v.data&&!v.busy&&performance.now()<catalogUntil&&tab()!=='records'&&!['edit','add'].includes(route.split('/')[2])){
+        draw();return;
+      }
+      $('#main').innerHTML='<div class="loading" role="status">正在读取扩展…</div>';
+    }
+    currentRead=new AbortController();
+    const options={signal:currentRead.signal},filter=tab()==='records'&&v.taskFilter;
     try{
-      const data=await call('extensions');
-      if(tab()==='records'&&v.taskFilter)data.filteredRuns=(await call('extensions?task_id='+encodeURIComponent(v.taskFilter))).runs;
+      const [data,filtered]=await Promise.all([call('extensions',options),
+        filter?call('extensions?task_id='+encodeURIComponent(filter),options):null]);
       if(seq!==v.seq||route!==location.hash||!route.startsWith('#extensions'))return;
+      if(filtered)data.filteredRuns=filtered.runs;
+      const unchanged=poll&&v.data&&JSON.stringify([data.scenes.loads,data.filteredRuns||data.runs])===
+        JSON.stringify([v.data.scenes.loads,v.data.filteredRuns||v.data.runs]);
       v.data=data;
+      catalogUntil=performance.now()+5000;
       applyEditorLink(data,route);
-      draw();
-      if(tab()==='records'&&data.runs.some(r=>['QUEUED','RUNNING','STOP_REQUESTED'].includes(r.state)))v.timer=setTimeout(render,1000);
-    }catch(e){if(seq===v.seq&&location.hash.startsWith('#extensions'))$('#main').innerHTML=errorPage(e.message);}
+      if(!unchanged){
+        const input=poll&&$('#ex-filter [name=task]'),focused=input&&input===document.activeElement;
+        const start=focused&&input.selectionStart,end=focused&&input.selectionEnd;
+        draw();
+        if(input){
+          const replacement=$('#ex-filter [name=task]');
+          replacement.value=input.value;
+          if(focused){replacement.focus({preventScroll:true});replacement.setSelectionRange(start,end);}
+        }
+      }
+      if(tab()==='records'&&(data.filteredRuns||data.runs).some(r=>['QUEUED','RUNNING','STOP_REQUESTED'].includes(r.state))){
+        v.timer=setTimeout(()=>{if(route===location.hash&&seq===v.seq)void render(true);},1000);
+      }
+    }catch(e){if(seq===v.seq&&location.hash===route)$('#main').innerHTML=errorPage(e.message);}
   }
   async function command(kind,payload,confirm){
     if(v.busy)return;v.busy=true;v.error='';
-    const origin=location.hash;
+    const origin=location.hash,entry=visit;
     try{
       if(confirm&&!await window.WorkdeskDialogs.confirm({title:'确认操作',message:confirm,details:JSON.stringify(payload,null,2)}))return;
-      if(origin!==location.hash)return;
+      if(origin!==location.hash||entry!==visit)return;
       const id=crypto.randomUUID();
+      catalogUntil=0;
       const result=await call('command',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id,kind,payload})});
-      if(origin!==location.hash)return result;
+      if(origin!==location.hash||entry!==visit)return;
       v.edit=null;v.path='';
+      if(kind==='extension.run')return result; // The caller opens the live records tab.
       const category=tab();
       if(kind.endsWith('.remove')&&origin.includes('/view/')){
         v.route='#extensions/'+category;
         history.replaceState(history.state,'',v.route);
       }
       await render();
+      if(entry!==visit)return;
       const imported=kind==='capability.import'?result.receipt?.capability?.id:
         kind==='extension.save'&&!payload.id?result.receipt?.extension?.id:undefined;
       if(imported&&location.hash==='#extensions/'+category){
@@ -250,7 +283,7 @@
       }
       return result;
     }catch(e){
-      if(origin===location.hash){v.error=e.message+'。未自动重发；可到运行与控制查看回执。';draw();}
+      if(origin===location.hash&&entry===visit){v.error=e.message+'。未自动重发；可到运行与控制查看回执。';draw();}
       return false;
     }finally{v.busy=false;}
   }
@@ -324,6 +357,6 @@
     }catch(e){v.error=e.message;draw();}
   });
   window.addEventListener('hashchange',()=>{v.edit=null;v.path='';v.error='';});
-  window.WorkdeskModules.onLeave('extensions',()=>{clearTimeout(v.timer);++v.seq;v.edit=null;v.path='';v.error='';});
+  window.WorkdeskModules.onLeave('extensions',()=>{clearTimeout(v.timer);currentRead?.abort();++v.seq;++visit;v.route=null;v.data=null;v.edit=null;v.path='';v.error='';});
   window.WorkdeskExtensions={render};
 })();

@@ -1,4 +1,4 @@
-import { createPortal } from 'react-dom';
+import { createPortal, flushSync } from 'react-dom';
 import {WorkspaceViews} from './workspace-views';
 import { ArrowLeft, ArrowRight, PanelLeft, House, LibraryBig, ClipboardList, MessageSquare, Plug, Wrench, MoreHorizontal, Search, SquarePen, Plus, Bell, Settings, CircleHelp, Gauge, RefreshCw, CalendarDays, Check, Folder, Shield } from 'lucide-react';
 import { Button } from '../components/ui/button';
@@ -183,15 +183,15 @@ export function Shell() {
   const development=document.documentElement.dataset.workdeskChannel==='development';
   const [hash,setHash]=useState(location.hash);
   const workspacePath=useRef('#workspace');
-  useEffect(()=>{
+  useLayoutEffect(()=>{
+    // The URL may change while the previous page is still on screen.
     const onRoute=()=>{
       const path=location.hash;
       if(/^#workspace\/[^/]+\/[^/]+/.test(path))workspacePath.current=path.split('/').slice(0,3).join('/');
-      setHash(path);
+      flushSync(()=>setHash(path));
     };
-    onRoute();
-    window.addEventListener('hashchange',onRoute);
-    return ()=>window.removeEventListener('hashchange',onRoute);
+    window.addEventListener('workdesk:route-commit',onRoute);
+    return ()=>window.removeEventListener('workdesk:route-commit',onRoute);
   },[]);
   const sideHref=(side:'chat'|'work')=>workspacePath.current==='#workspace'?'#workspace':workspacePath.current+'/'+side;
   const section=hash.slice(1).split('/')[0];

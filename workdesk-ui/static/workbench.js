@@ -94,7 +94,7 @@
   const features=window.WorkdeskFeatures({v,useWorkDefault,call,command,modal,b,h,draw,go,renderSidebar,load,names,urls,answer,records,closeMenu,saveRecord,config,error,rerender:()=>render(location.hash.slice(1).split('/').slice(1))});
   const chatRecords=window.WorkdeskChatRecords({v,h,b,command,modal,closeMenu,renderSidebar,go,refresh:()=>features.refresh(),suspendDrafts:ids=>features.suspendChatDrafts(ids)});
   const workRecords=window.WorkdeskWorkRecords({v,h,b,command,modal,closeMenu,renderSidebar,go,load,scenes,records,suspendDrafts:ids=>features.suspendWorkDrafts(ids)});
-  async function load({refresh=true,generation}={}){
+  async function load({refresh=true,generation=v.generation}={}){
     const [data,co]=await Promise.all([call('workspace?view=workbench'),call('collaboration?view=workbench'),...(refresh?[features.refresh()]:[])]);
     if(generation!==undefined&&generation!==v.generation)return;
     v.data=data;v.co=co;for(const row of data.partner_connections?.partners||[])names[row.id]=row.name;independent.install(data);
@@ -157,8 +157,13 @@
     return [...v.data.tasks.filter(t=>!owned.has(t.id)&&t.spec.interaction!=='chat').map(t=>({id:t.id,kind:'task',title:t.title,scene:t.spec.work_scene,project:t.project_id,state:t.state,created:t.created})),...(v.co?.dialogues||[]).map(d=>({id:d.id,kind:'dialogue',title:d.title,scene:d.work_scene,project:d.project_id,state:d.pending?'RUNNING':'DISCUSSION',created:d.created}))].map(r=>({...r,...display(r.kind,r.id),id:r.id})).sort((a,b)=>Number(!!b.pinned)-Number(!!a.pinned)||b.created-a.created);
   }
   const insideProjectChat=()=>v.chats.some(c=>c.id===v.activeChat&&c.list_project);
+  function usesRecordSidebar(){
+    return !document.body.hasAttribute('data-v21-chrome')&&
+      !['resources','settings','maintenance','workspace','official-chat'].includes(document.body.dataset.activePage);
+  }
   function renderSidebar(){
     if(!$('#wb-sidebar')||/^#workspace(?:\/|$)/.test(location.hash))return;
+    if(!usesRecordSidebar()&&document.body.dataset.activePage!=='maintenance'){shell();return;}
     if(/^#maintenance(?:\/|$)/.test(location.hash)){
       shell();window.WorkdeskReact?.release($('#wb-sidebar'));
       $('#sidebar').setAttribute('aria-label','维护导航');
@@ -197,10 +202,15 @@
       }
       // Capture the previous composer before changing modes. Refresh drafts and
       // read lightweight Work catalogs in parallel; never dispatch from a read.
-      const ready=mode==='work'?Promise.all([features.beforeRender(),load({refresh:false,generation})]):features.beforeRender();
+      const listing={drafts:'草稿箱',archives:'已归档',schedules:'计划任务'}[document.body.dataset.activePage];
+      const needsCatalog=mode==='work'&&(!listing||document.body.dataset.activePage==='archives'||usesRecordSidebar());
+      const ready=needsCatalog?Promise.all([features.beforeRender(),load({refresh:false,generation})]):features.beforeRender();
       if(mode==='work'){
         v.mode=mode;v.detail=null;v.dialogue=null;v.activeChat=null;v.mobileSidebar=false;v.workLoading=true;v.workPlanOnly=false;
-        if(!parts.length){
+        if(listing){
+          shell();
+          $('#main').innerHTML=`<section class="wk-content">${document.body.dataset.activePage==='drafts'?window.WorkdeskSupport.subnav('drafts'):''}<div class="wk-page-title"><h2>${listing}</h2></div><p role="status">正在读取…</p></section>`;
+        }else if(!parts.length){
           if(!scenes[v.scene])v.scene='research';v.input='';v.files='';v.attachments=[];v.formDraft={};
           draw();
         }else {shell();$('#main').innerHTML='<div class="loading"><span class="loader"></span>正在读取工作记录…</div>';}
@@ -1182,7 +1192,7 @@
   },true);
   window.addEventListener('hashchange',()=>{closeMenu();if($('#wb-dialog').open)$('#wb-dialog').close();if(v.mobileSidebar){v.mobileSidebar=false;shell();}});
   window.addEventListener('resize',()=>{if(!document.getElementById('root')?.inert){closeMenu();shell();}});
-  window.WorkdeskWorkbench={render:async(parts=[],connections,chatEntry)=>{await render(parts,connections,chatEntry);if(location.hash==='#work'){const draft=getLocal('fork-draft','');if(draft){v.input=draft;setLocal('fork-draft','');draw();}}},leave,renderSidebar,setWorkMode:()=>{v.mode='work';shell();},load,
+  window.WorkdeskWorkbench={render:async(parts=[],connections,chatEntry)=>{await render(parts,connections,chatEntry);if(location.hash==='#work'){const draft=getLocal('fork-draft','');if(draft){v.input=draft;setLocal('fork-draft','');draw();}}},leave,renderSidebar,usesRecordSidebar,setWorkMode:()=>{v.mode='work';shell();},load,
     updateDiscussionRooms:rooms=>{
       if(!v.co||!Array.isArray(rooms))return;
       v.co.discussion_rooms=rooms;

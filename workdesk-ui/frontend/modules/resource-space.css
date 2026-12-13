@@ -125,6 +125,8 @@
   .wd-resource-empty-icon { display:grid;place-items:center;width:49px;height:49px;border-radius:15px;color:var(--rs-accent);background:var(--rs-soft); }
   .wd-resource-empty h2 { margin:0;font-size:16px;font-weight:600; }
   .wd-resource-empty-actions { display:flex;justify-content:center;gap:6px;flex-wrap:wrap; }
+  .wd-resource-loading { transition:opacity .001s linear .15s; }
+  @starting-style { .wd-resource-loading { opacity:0; } }
   .wd-resource-muted { color:var(--rs-muted);font-size:13px; }
   .wd-resource-notice { margin:0 0 12px;color:var(--wk-good);font-size:13px; }
   .wd-resource-error { display:flex;align-items:center;gap:10px;justify-content:space-between;margin:0 0 12px;color:light-dark(#9b3b29,#f99480);overflow-wrap:anywhere; }

@@ -69,11 +69,11 @@
       window.chrome.webview.postMessage({channel:'workdesk.window',action:'shortcut-close'});
     }
   }
-  async function getAttention(){
+  async function getAttention(signal){
     const flags=current.notifications;
     const [runtime,taskData]=await Promise.all([
-      flags.approval||flags.failure?api('v1/monitor?scope='+(flags.failure?'all':'attention')):null,
-      flags.review?api('v1/work-items/acceptance-notices'):null
+      flags.approval||flags.failure?api('v1/monitor?scope='+(flags.failure?'all':'attention'),{signal}):null,
+      flags.review?api('v1/work-items/acceptance-notices',{signal}):null
     ]);
     const items=[];
     for(const run of [...runtime?.runs||[],...runtime?.partner_runs||[]]){

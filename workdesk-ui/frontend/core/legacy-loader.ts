@@ -12,6 +12,8 @@ export function loadScript(name: string): Promise<void> {
   if (!loaded.has(name)) {
     loaded.set(name, new Promise<void>((resolve, reject) => {
       const script = document.createElement('script');
+      // Download in parallel, evaluate in dependency order.
+      script.async = false;
       script.src = name + '.js';
       script.onload = () => resolve();
       script.onerror = () => { loaded.delete(name); script.remove(); reject(new Error('界面模块读取失败：' + name)); };
@@ -22,5 +24,5 @@ export function loadScript(name: string): Promise<void> {
 }
 
 export async function loadLegacyModule(route: string) {
-  for (const name of groups[route] || []) await loadScript(name);
+  await Promise.all((groups[route] || []).map(loadScript));
 }

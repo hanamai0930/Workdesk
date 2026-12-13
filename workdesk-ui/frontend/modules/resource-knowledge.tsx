@@ -100,32 +100,35 @@ export function ResourceKnowledge({ collections }: { collections: Collection[] }
   const [project, setProject] = useState('');
   const [filter, setFilter] = useState('');
   const [failure, setFailure] = useState('');
+  const [opened,setOpened]=useState(false),[loaded,setLoaded]=useState(false);
   useEffect(() => {
-    let active = true;
+    if(!opened)return;
+    const ctl=new AbortController(),{signal}=ctl;
     async function loadProjects() {
-      await coreClient.loadIdentity();
+      if(!coreClient.identity())await coreClient.loadIdentity(signal);
+      if(signal.aborted)return;
       const available: Project[] = [];
       let cursor = '';
       do {
         const page = await coreClient.request<{projects: Project[]; has_more: boolean; cursor?: string | number}>(
-          'v2/projects?' + new URLSearchParams({ limit: '100', cursor: cursor || '0' }));
-        if (!active) return;
+          'v2/projects?' + new URLSearchParams({ limit: '100', cursor: cursor || '0' }),{signal});
+        if(signal.aborted)return;
         available.push(...page.projects);
         cursor = page.has_more && page.cursor ? String(page.cursor) : '';
       } while (cursor);
-      setProjects(available);
+      setProjects(available);setLoaded(true);
       const preferred=new URLSearchParams(location.hash.split('?')[1]).get('project_id');
       setProject(available.find(row=>row.id===preferred)?.id||available[0]?.id||'');
     }
-    void loadProjects().catch(e => { if (active) setFailure(errorText(e)); });
-    return () => { active = false; };
-  }, []);
+    void loadProjects().catch(e=>{if(!signal.aborted)setFailure(errorText(e));});
+    return ()=>ctl.abort();
+  },[opened]);
   const visible=projects.filter(row=>row.name.toLocaleLowerCase().includes(filter.trim().toLocaleLowerCase()));
-  return <details className="wd-knowledge-access">
+  return <details className="wd-knowledge-access" onToggle={event=>{if(event.currentTarget.open)setOpened(true);}}>
     <summary>项目授权与知识检索</summary>
     <section aria-label="项目知识检索" className="wd-resource-knowledge">
       {failure && <p role="alert">{failure}</p>}
-      {!failure&&!project&&<p>暂无可关联的项目。</p>}
+      {!failure&&!project&&<p role="status">{loaded?'暂无可关联的项目。':'正在读取项目…'}</p>}
       {project&&<details className="wd-knowledge-projects">
         <summary>检索项目　{projects.find(p=>p.id===project)?.name}</summary>
         <Input type="search" aria-label="搜索项目" placeholder="搜索项目" value={filter} onChange={e=>setFilter(e.target.value)}/>
@@ -145,7 +148,7 @@ type Entry = {id:string;title:string;tags?:string[];collection_id?:string|null;n
 export const knowledgeTag=(item:Entry)=>item.kind==='page'&&item.tags?.find(tag=>tag==='专业知识'||tag==='长期共识')||'参考资料';
 export const writeHref=(collection_id='')=>'#resources/knowledge?'+new URLSearchParams({record:'1',collection_id});
 
-export function KnowledgeEditor({route,collections}:{route:string;collections:Collection[]}) {
+export function KnowledgeEditor({route,collections,onSaved}:{route:string;collections:Collection[];onSaved:()=>void}) {
   const params=new URLSearchParams(route.split('?')[1]);
   const [category,setCategory]=useState(params.has('memory_id')?'长期共识':'专业知识');
   const [target,setTarget]=useState(params.get('collection_id')||'');
@@ -201,7 +204,9 @@ export function KnowledgeEditor({route,collections}:{route:string;collections:Co
         category,title:title.trim(),body:body.trim(),...(target?{collection_id:target}:{direction:direction.trim()}),
         ...(origin?{source:origin}:{}),
       });
-      if(current===location.hash)location.hash='#resources/item/'+encodeURIComponent(result.item.id)+'?'+new URLSearchParams({from:'#resources/knowledge/'+result.item.collection_id});
+      if(current!==location.hash)return;
+      onSaved();
+      location.hash='#resources/item/'+encodeURIComponent(result.item.id)+'?'+new URLSearchParams({from:'#resources/knowledge/'+result.item.collection_id});
     }catch(e){setError(errorText(e));}finally{lock.current=false;setBusy(false);}
   }}>
     <fieldset disabled={busy||!ready}>

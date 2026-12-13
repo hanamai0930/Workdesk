@@ -1,4 +1,5 @@
 """Project registration and relocation metadata, never moving a user's folder."""
+from collections import Counter, defaultdict
 from pathlib import Path
 import time
 
@@ -20,24 +21,53 @@ class Projects:
             task=self.s.store.task(row['task_id'],db)
             if task['project_id']==identity:files.update(row['snapshot']['manifest'])
         return files
+    @staticmethod
+    def identity_names(db):
+        # Listing only needs names. Relocation still verifies complete file versions via known().
+        names = defaultdict(set)
+        rows = db.execute("""SELECT t.project_id, f.key FROM tasks t, json_each(t.spec,'$.materials') f
+            UNION
+            SELECT json_extract(s.data,'$.project_id'),json_extract(f.value,'$.file')
+            FROM collaboration s, json_each(s.data,'$.selected') f WHERE s.kind='file_selection'
+            UNION
+            SELECT t.project_id,f.key FROM collaboration r
+            JOIN tasks t ON t.id=json_extract(r.data,'$.task_id'), json_each(r.data,'$.snapshot.manifest') f
+            WHERE r.kind='work_result'""")
+        for project, name in rows:
+            if isinstance(name, str):
+                names[project].add(name)
+        return names
+
     def catalog(self):
+        from .record_catalog import project_record_counts
         with self.s.store.read() as db:
-            projects=self.s.work_records.projects(db);records=self.s.work_records.catalog(db,True)['records'];drafts=self.c.all(db,'ui_draft')
+            projects = self.s.work_records.projects(db)
+            records = project_record_counts(db)
+            names = self.identity_names(db)
+            drafts = Counter(row[0] for row in db.execute(
+                "SELECT json_extract(data,'$.value.project') FROM collaboration WHERE kind='ui_draft'"))
+            goals = Counter(row[0] for row in db.execute("""SELECT json_extract(data,'$.project_id')
+                FROM collaboration WHERE kind='goal_job' AND json_extract(data,'$.state')!='CANCELLED'"""))
+            items = dict(db.execute('SELECT project_id,COUNT(*) FROM work_items WHERE ' +
+                self.s.work_records.visible('item','work_items.id') + ' GROUP BY project_id'))
+            chats = dict(db.execute("""SELECT s.project_id,COUNT(*) FROM record_scopes s
+                JOIN collaboration c ON c.kind='ui_chat' AND c.id=s.record_id
+                WHERE s.kind='chat' GROUP BY s.project_id"""))
             for p in projects:
-                p['identity_files']=sorted(self.known(db,p['id']))
-                if Path(p['root']).is_dir():
+                identity = p['id']
+                p['exists'] = Path(p['root']).is_dir()
+                if p['exists']:
                     try:
-                        p['identity_files']=sorted(set(p['identity_files'])|{f['file'] for f in self.s.ui_features.files(p['id'],db=db)['files'] if not f['directory']})
-                        p['file_listing_status']='AVAILABLE'
+                        listing = self.s.ui_features.files(identity, db=db)
+                        names[identity].update(f['file'] for f in listing['files'] if not f['directory'])
+                        p['file_listing_status'] = 'AVAILABLE'
                     except (ValueError,OSError) as exc:
-                        p['file_listing_status']='UNAVAILABLE';p['file_listing_error']=str(exc)
-                p['goals']=sum(g['project_id']==p['id'] and g['state']!='CANCELLED' for g in self.c.all(db,'goal_job'))
-                p['exists']=Path(p['root']).is_dir();p['records']=sum(p['id'] in {r.get('project'),r.get('execution_project')} for r in records)
-                p['drafts']=sum(d['value'].get('project')==p['id'] for d in drafts)
-                p['work_items']=db.execute('SELECT COUNT(*) FROM work_items WHERE project_id=? AND '+
-                    self.s.work_records.visible('item','work_items.id'),(p['id'],)).fetchone()[0]
-                p['project_conversations']=db.execute("SELECT COUNT(*) FROM record_scopes s JOIN collaboration c ON c.kind='ui_chat' AND c.id=s.record_id WHERE s.kind='chat' AND s.project_id=?",(p['id'],)).fetchone()[0]
+                        p['file_listing_status'] = 'UNAVAILABLE'
+                        p['file_listing_error'] = str(exc)
+                p.update(identity_files=sorted(names[identity]), goals=goals[identity], records=records[identity],
+                         drafts=drafts[identity], work_items=items.get(identity,0), project_conversations=chats.get(identity,0))
             return {'projects':projects,'relocations':self.c.all(db,'project_location'),'no_dispatch':True,'project_files_moved':False}
+
     def prepare(self,db,p):
         self.s.persistence.idle(db);project=next((x for x in self.s.work_records.projects(db) if x['id']==p.get('project_id')),None)
         if not project or project['revision']!=p.get('revision'):raise ValueError('项目版本已变化。')

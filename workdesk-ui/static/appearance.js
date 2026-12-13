@@ -70,8 +70,14 @@
   let channel=null;
   try{channel=new BroadcastChannel('workdesk.appearance');channel.onmessage=()=>load().catch(()=>{});}catch{}
   new MutationObserver(()=>{if(!dirty())a.editTheme=root.dataset.theme==='dark'?'dark':'light';apply();notify();}).observe(root,{attributes:true,attributeFilter:['data-theme']});
-  window.addEventListener('focus',()=>load().catch(()=>{}));
-  document.addEventListener('visibilitychange',()=>{if(!document.hidden)load().catch(()=>{});});
+  // A single window activation can emit both focus and visibilitychange.
+  let focusRead;
+  function refreshOnFocus(){
+    if(document.hidden||focusRead)return;
+    focusRead=load().catch(()=>{}).finally(()=>{focusRead=null;});
+  }
+  window.addEventListener('focus',refreshOnFocus);
+  document.addEventListener('visibilitychange',refreshOnFocus);
   window.WorkdeskAppearance={load,edit,cancel,reset,save,apply,
     snapshot:()=>({...a,dirty:dirty(),valid:!!valid(a.draft)}),
     selectRegion:id=>{if(a.regions.some(r=>r.id===id)){a.region=id;notify();}},

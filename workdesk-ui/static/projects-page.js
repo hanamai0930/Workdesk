@@ -135,11 +135,12 @@
       </form>${relocation(p)}</details>
     </article>`;
   }
+  const heading='<header class="sp-heading"><div><h1>项目与工作区</h1></div></header>';
   function draw(){
     if(!active()||!v.data)return;
     const expanded = [...$('#main').querySelectorAll('[data-project-settings][open],[data-project-tools][open]')].map(el=>[el.hasAttribute('data-project-settings')?'data-project-settings':'data-project-tools',el.dataset.projectSettings||el.dataset.projectTools]);
     $('#main').innerHTML=`<section class="sp-page">${S.nav('projects')}
-      <header class="sp-heading"><div><h1>项目与工作区</h1></div></header>
+      ${heading}
       ${v.error?`<p class="sp-error" role="alert">${h(v.error)}</p>`:''}
       <details class="sp-card project-add" ${!v.data.projects.length||v.folder||v.name?'open':''}><summary>登记新项目</summary><form id="projects-add">${S.field('项目名称','name',v.name,'required maxlength="100"')}${S.select('工作场景','scene',scenes,v.scene)}
         <p class="sp-note">${h(v.folder||'请选择项目源文件夹')}</p>${S.button('选择项目文件夹','data-project="pick"')}<button type="submit" ${v.folder?'':'disabled'}>添加项目</button>
@@ -185,7 +186,10 @@
   }catch(e){v.error=e.message;draw();}finally{v.busy=false;}});
   document.addEventListener('submit',async e=>{const f=e.target;if(!active()||!(f.id==='projects-add'||f.dataset.projectEdit))return;e.preventDefault();if(v.busy)return;v.busy=true;try{const data=new FormData(f);if(f.id==='projects-add'){await S.command('project.create',{root:v.folder,name:data.get('name'),scene:data.get('scene')||null});v.folder='';v.name='';}else{const p=v.data.projects.find(p=>p.id===f.dataset.projectEdit);updateEdit(f);if(!changed(p))return;await S.command('work.project-record',{project_id:p.id,revision:p.revision,title:data.get('title'),scene:data.get('scene')||null});delete v.edits[p.id];}v.error='';await S.refreshChrome();await load();}catch(e){v.error=e.message;draw();}finally{v.busy=false;}});
   async function render(){
+    if(!$('#main').childElementCount)$('#main').innerHTML=`<section class="sp-page">${S.nav('projects')}${heading}<p role="status">正在读取项目…</p></section>`;
+    const target=location.hash;
     await load();
+    if(!active()||location.hash!==target)return;
     const prefix='#projects/coordination/',current=location.hash;
     const p=v.data?.projects.find(p=>current===prefix+encodeURIComponent(p.id));
     const dialog=document.getElementById('project-coordination-dialog');

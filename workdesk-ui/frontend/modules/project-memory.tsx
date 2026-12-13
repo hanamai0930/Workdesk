@@ -28,69 +28,138 @@ function sourceLink(ref:Source){
   return ref.href?<a href={ref.href}>{text}</a>:<span>{text}</span>;
 }
 
+type Project = {id:string;name:string};
+type Room = {id:string;title:string};
 export function ProjectMemory({route}:{route:string}) {
+  const project=new URLSearchParams(route.split('?')[1]).get('project_id')||'';
+  const [projects,setProjects]=useState<Project[]>([]),[rooms,setRooms]=useState<Room[]>([]);
+  const [projectFilter,setProjectFilter]=useState(''),[ready,setReady]=useState(false);
+  const [revision,retry]=useState(0),[projectError,setProjectError]=useState(''),[roomError,setRoomError]=useState('');
+  const visibleProjects=projects.filter(p=>p.name.toLowerCase().includes(projectFilter.trim().toLowerCase()));
+  useEffect(()=>{
+    const ctl=new AbortController(),{signal}=ctl;
+    setProjectError('');setRoomError('');
+    async function loadProjects(){
+      const rows:Project[]=[];
+      let cursor='0';
+      do{
+        const page=await coreClient.request<{projects:Project[];has_more:boolean;cursor:string}>(
+          'v2/projects?limit=200&cursor='+encodeURIComponent(cursor),{signal});
+        rows.push(...page.projects);
+        cursor=page.has_more?page.cursor:'';
+      }while(cursor&&!signal.aborted);
+      if(!signal.aborted){setProjects(rows);setReady(true);}
+    }
+    void loadProjects().catch(e=>{if(!signal.aborted)setProjectError(e.message);});
+    void coreClient.request<{rooms:Room[]}>('v1/discussion-rooms',{signal})
+      .then(data=>{if(!signal.aborted)setRooms(data.rooms);})
+      .catch(e=>{if(!signal.aborted)setRoomError(e.message);});
+    return ()=>ctl.abort();
+  },[revision]);
+  return <section className="wd-resource-space wd-memory-space"><aside className="wd-resource-index" aria-label="记忆范围">
+    <a href="#resources">返回资料空间</a><nav><a href="#resources/memory" aria-current={!project?'page':undefined}>个人记忆</a>
+    <div className="wd-memory-project-label">项目记忆</div>
+    {projects.length>5&&<Input aria-label="筛选记忆项目" placeholder="查找项目" value={projectFilter} onChange={e=>setProjectFilter(e.target.value)}/>}
+    <div className="wd-memory-projects">{visibleProjects.map(p=><a key={p.id} href={'#resources/memory?project_id='+encodeURIComponent(p.id)} aria-current={p.id===project?'page':undefined}>{p.name}</a>)}{!visibleProjects.length&&<p>{projectError||(!ready?'正在读取项目…':projects.length?'未找到匹配的项目':'暂无项目')}</p>}</div>
+    <details><summary>伙伴小房间</summary>{Object.entries(partners).map(([id,name])=><a key={id} href={'#resources/memory?partner_id='+id}>{name}</a>)}</details>
+    <details><summary>讨论室关联</summary>{roomError&&<p role="alert">{roomError}</p>}{rooms.map(r=><a key={r.id} href={'#resources/memory?room_id='+encodeURIComponent(r.id)}>{r.title}</a>)}</details></nav>
+    {(projectError||roomError)&&<Button variant="outline" onClick={()=>retry(n=>n+1)}>重新读取导航</Button>}
+  </aside>
+    <MemoryContent key={route} route={route} projects={projects} rooms={rooms}/>
+  </section>;
+}
+
+function MemoryContent({route,projects,rooms}:{route:string;projects:Project[];rooms:Room[]}) {
   const params=new URLSearchParams(route.split('?')[1]||'');
   const project=params.get('project_id')||'', memoryId=params.get('id'), rev=params.get('revision');
   const partner=params.get('partner_id')||'',roomId=params.get('room_id')||'',dialogue=params.get('dialogue_id')||'',changeId=params.get('change_id');
   const scope=project?'project':'personal', query=new URLSearchParams({scope,project_id:project}).toString();
   const historical=params.get('history')==='true';
   const [historyCount,setHistoryCount]=useState(0);
-  const [filter,setFilter]=useState(''),[projectFilter,setProjectFilter]=useState('');
-  const [projects,setProjects]=useState<{id:string;name:string}[]>([]);
-  const [rows,setRows]=useState<Memory[]>([]),[sources,setSources]=useState<Source[]>([]);
+  const [filter,setFilter]=useState('');
+  const [rows,setRows]=useState<Memory[]>([]);
   const [handoffs,setHandoffs]=useState<Handoff[]>([]),[detail,setDetail]=useState<Detail>();
   const [citation]=useState<Source|undefined>(()=>{try{
     const c: Citation=JSON.parse(params.get('citation')||'null');
     if(c?.project_id===project && project && c.source_id && typeof c.locator==='string' && c.text_sha256)
       return {kind:'knowledge',citation:c,title:'知识段落 '+c.locator};
   }catch{/* An invalid deep link grants no source. */}return undefined;});
+  const [sources,setSources]=useState<Source[]>(citation?[citation]:[]);
   const [selected,setSelected]=useState<string[]>(citation?[refKey(citation)]:[]),[updated,setUpdated]=useState(0);
   const [draft,setDraft]=useState(blank),[editing,setEditing]=useState<Memory>();
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[loaded,setLoaded]=useState(false);
   const [notice,setNotice]=useState(''),[showEditor,setShowEditor]=useState(false),[correction,setCorrection]=useState<Memory>(),[correctionText,setCorrectionText]=useState(''),[reason,setReason]=useState('');
   const [policy,setPolicy]=useState<Policy>(),[proposal,setProposal]=useState<Change>(),[approved,setApproved]=useState(false),[confirmId,setConfirmId]=useState('');
-  const [topic,setTopic]=useState(''),[related,setRelated]=useState<Memory[]>([]),[searched,setSearched]=useState(false),[rooms,setRooms]=useState<{id:string;title:string}[]>([]);
+  const [topic,setTopic]=useState(''),[related,setRelated]=useState<Memory[]>([]),[searched,setSearched]=useState(false);
   const [uncertain,setUncertain]=useState(()=>coreClient.uncertainCommands('memory'));
   const alive=useRef(true),lock=useRef(false);
-  useEffect(()=>{alive.current=true;return()=>{alive.current=false;};},[]);
+  const topicRead=useRef<AbortController|null>(null);
+  useEffect(()=>{alive.current=true;return()=>{alive.current=false;topicRead.current?.abort();};},[]);
   const startUrl='#resources/memory'+(project?'?project_id='+encodeURIComponent(project):'');
   const historyUrl='#resources/memory?'+new URLSearchParams({project_id:project,history:'true'});
   const currentLink=(id:string,revision?:number)=>'#resources/memory?'+new URLSearchParams({project_id:project,id,...(revision?{revision:String(revision)}:{}),...(historical?{history:'true'}:{})});
   const projectName=projects.find(row=>row.id===project)?.name;
   const visibleRows=rows.filter(row=>!filter||row.area===filter);
-  const visibleProjects=projects.filter(p=>p.name.toLowerCase().includes(projectFilter.trim().toLowerCase()));
+  // The current route owns the draft and the requests. Navigation stays mounted across projects.
+  const [showSources,setShowSources]=useState(false),[loadingSources,setLoadingSources]=useState(false);
+  const [sourceError,setSourceError]=useState(''),[retrySources,reloadSources]=useState(0);
+  const [handoffError,setHandoffError]=useState('');
   useEffect(()=>{
-    let active=true;
+    const ctl=new AbortController(),{signal}=ctl;
+    const read=<T,>(url:string)=>coreClient.request<T>(url,{signal});
+    setError('');
     async function load(){
-      const catalog=await coreClient.request<{memories:Memory[];history_count?:number}>('v2/memories?'+query+(historical?'&history=true':''));
-      const [settings,roomList]=await Promise.all([coreClient.request<Policy>('v2/memory-policy'),coreClient.request<{rooms:{id:string;title:string}[]}>('v1/discussion-rooms')]);
-      const projectRows:{id:string;name:string}[]=[]; let more=true,cursor='0';
-      while(more){
-        const list=await coreClient.request<{projects:{id:string;name:string}[];has_more:boolean;cursor:string}>('v2/projects?limit=200&cursor='+cursor);
-        projectRows.push(...list.projects);more=list.has_more;cursor=list.cursor;
+      if(memoryId){
+        const open=await read<Detail>('v2/memories?'+query+'&id='+encodeURIComponent(memoryId)+(rev?'&revision='+encodeURIComponent(rev):''));
+        if(!signal.aborted){setDetail(open);setLoaded(true);}
+        return;
       }
-      const refs:Source[]=citation?[citation]:[];
-      let history:Handoff[]=[];
-      if(project){
-        const items=await coreClient.request<{work_items:{id:string;revision:number;title:string}[]}>('v1/work-items?project='+encodeURIComponent(project));
-        refs.push(...items.work_items.map(i=>({kind:'work_item',id:i.id,revision:i.revision,title:i.title})));
-        cursor='0'; more=true;
-        while(more){
-          const page=await coreClient.request<{materials:{name:string;version:Record<string,string>}[];has_more:boolean;cursor:string}>('v2/projects/'+encodeURIComponent(project)+'/materials?limit=100&cursor='+cursor);
-          refs.push(...page.materials.map(m=>({kind:'material',title:m.name,version:m.version})));
-          more=page.has_more;cursor=page.cursor;
-        }
-        history=(await coreClient.request<{handoffs:Handoff[]}>('v2/project-handoffs?'+query)).handoffs;
-      }
-      let open:Detail|undefined;
-      if(memoryId)open=await coreClient.request<Detail>('v2/memories?'+query+'&id='+encodeURIComponent(memoryId)+(rev?'&revision='+encodeURIComponent(rev):''));
-      const context=partner||roomId||dialogue?await coreClient.request<{memories:Memory[]}>('v2/memory-context?'+new URLSearchParams({project_id:project,partner_id:partner,room_id:roomId,dialogue_id:dialogue,limit:'12'})):null;
-      const change=changeId?await coreClient.request<Change>('v2/memory-change?id='+encodeURIComponent(changeId)):null;
-      if(active){setProjects(projectRows);setRows(catalog.memories);setHistoryCount(catalog.history_count||0);setSources(refs);setHandoffs(history);setDetail(open);setLoaded(true);setPolicy(settings);setRooms(roomList.rooms);if(context){setRelated(context.memories);setSearched(true);}if(change){setProposal(change);setApproved(false);setConfirmId(crypto.randomUUID());}}
+      const [catalog,settings,context,change]=await Promise.all([
+        read<{memories:Memory[];history_count?:number}>('v2/memories?'+query+(historical?'&history=true':'')),
+        read<Policy>('v2/memory-policy'),
+        partner||roomId||dialogue?read<{memories:Memory[]}>('v2/memory-context?'+new URLSearchParams({
+          project_id:project,partner_id:partner,room_id:roomId,dialogue_id:dialogue,limit:'12'})):null,
+        changeId?read<Change>('v2/memory-change?id='+encodeURIComponent(changeId)):null,
+      ]);
+      if(signal.aborted)return;
+      setRows(catalog.memories);setHistoryCount(catalog.history_count||0);setLoaded(true);setPolicy(settings);
+      if(context){setRelated(context.memories);setSearched(true);}
+      if(change){setProposal(change);setApproved(false);setConfirmId(crypto.randomUUID());}
     }
-    load().catch(e=>{if(active)setError(String(e.message||e));});
-    return ()=>{active=false;};
-  },[query,updated,memoryId,rev,project,citation,partner,roomId,dialogue,changeId,historical]);
+    void load().catch(e=>{if(!signal.aborted)setError(String(e.message||e));});
+    if(project&&!memoryId&&!historical){
+      setHandoffError('');
+      void read<{handoffs:Handoff[]}>('v2/project-handoffs?'+query)
+        .then(data=>{if(!signal.aborted)setHandoffs(data.handoffs);})
+        .catch(e=>{if(!signal.aborted)setHandoffError(e.message);});
+    }
+    return ()=>ctl.abort();
+  },[query,updated,memoryId,rev,project,partner,roomId,dialogue,changeId,historical]);
+
+  useEffect(()=>{
+    if(!showSources||!project)return;
+    const ctl=new AbortController(),{signal}=ctl;
+    setLoadingSources(true);setSourceError('');
+    async function materials(){
+      const refs:Source[]=[];
+      let cursor='0';
+      do{
+        const page=await coreClient.request<{materials:{name:string;version:Record<string,string>}[];has_more:boolean;cursor:string}>(
+          'v2/projects/'+encodeURIComponent(project)+'/materials?limit=100&cursor='+encodeURIComponent(cursor),{signal});
+        refs.push(...page.materials.map(m=>({kind:'material',title:m.name,version:m.version})));
+        cursor=page.has_more?page.cursor:'';
+      }while(cursor&&!signal.aborted);
+      return refs;
+    }
+    void Promise.all([coreClient.request<{work_items:{id:string;revision:number;title:string}[]}>(
+      'v1/work-items?project='+encodeURIComponent(project),{signal}),materials()])
+      .then(([items,refs])=>{
+        if(!signal.aborted)setSources([...(citation?[citation]:[]),
+          ...items.work_items.map(i=>({kind:'work_item',id:i.id,revision:i.revision,title:i.title})),...refs]);
+      }).catch(e=>{if(!signal.aborted)setSourceError(e.message);})
+      .finally(()=>{if(!signal.aborted)setLoadingSources(false);});
+    return ()=>ctl.abort();
+  },[showSources,project,citation,retrySources,updated]);
 
   const memories=rows.filter(r=>r.state==='ACTIVE').map(r=>({kind:'memory',id:r.id,revision:r.revision,title:r.title}));
   const chosen=[...memories,...sources].filter(r=>selected.includes(refKey(r)));
@@ -124,7 +193,24 @@ export function ProjectMemory({route}:{route:string}) {
     finally{lock.current=false;if(alive.current){setBusy(false);setUncertain(coreClient.uncertainCommands('memory'));}}
   }
   async function receipt(id:string){if(lock.current)return;lock.current=true;setBusy(true);try{const value=await coreClient.receipt(id);if(alive.current){setUncertain(coreClient.uncertainCommands('memory'));setNotice(value.state==='RECORDED'?'已找到原操作回执，请刷新查看。':'原操作仍待核对。');setUpdated(n=>n+1);}}catch(e){if(alive.current)setError(e instanceof Error?e.message:'原回执读取失败');}finally{lock.current=false;if(alive.current)setBusy(false);}}
-  async function readContext(){if(busy)return;setBusy(true);setError('');try{const value=await coreClient.request<{memories:Memory[]}>('v2/memory-context?'+new URLSearchParams({topic,project_id:project,partner_id:partner,room_id:roomId,dialogue_id:dialogue,limit:'12'}));if(alive.current){setRelated(value.memories);setSearched(true);}}catch(e){if(alive.current)setError(e instanceof Error?e.message:'记忆检索失败');}finally{if(alive.current)setBusy(false);}}
+  function updateTopic(value:string){
+    if(topicRead.current){topicRead.current.abort();topicRead.current=null;setBusy(false);}
+    setTopic(value);setSearched(false);setRelated([]);
+  }
+  async function readContext(){
+    if(busy||!loaded||!topic.trim())return;
+    const ctl=new AbortController();
+    topicRead.current=ctl;setBusy(true);setError('');
+    try{
+      const value=await coreClient.request<{memories:Memory[]}>('v2/memory-context?'+new URLSearchParams({
+        topic,project_id:project,partner_id:partner,room_id:roomId,dialogue_id:dialogue,limit:'12'}),{signal:ctl.signal});
+      if(!ctl.signal.aborted){setRelated(value.memories);setSearched(true);}
+    }catch(e){
+      if(!ctl.signal.aborted)setError(e instanceof Error?e.message:'记忆检索失败');
+    }finally{
+      if(!ctl.signal.aborted){topicRead.current=null;setBusy(false);}
+    }
+  }
   async function savePolicy(next:Policy){if(lock.current||uncertain.length)return;lock.current=true;setBusy(true);try{const value=await coreClient.command<{policy:Policy}>('memory.policy-save',next,crypto.randomUUID(),'memory');if(alive.current)setPolicy(value.receipt.policy);}catch(e){if(alive.current)setError(e instanceof Error?e.message:'设置保存失败');}finally{lock.current=false;if(alive.current){setBusy(false);setUncertain(coreClient.uncertainCommands('memory'));}}}
   function edit(row:Memory){setEditing(row);setDraft({title:row.title,body:row.body,area:row.area,record_type:row.record_type||'user_note',condition:row.condition||'',lifecycle:row.lifecycle||'active',links:row.links||[]});setSelected([]);setShowEditor(true);}
   function save(merge:boolean){
@@ -135,24 +221,17 @@ export function ProjectMemory({route}:{route:string}) {
   }
   function relations(row:Memory){return <div className="wd-memory-links">{row.links?.map(link=><a key={link.kind+link.id} href={link.kind==='project'?'#resources/memory?project_id='+encodeURIComponent(link.id):link.kind==='room'?'#discussion/'+encodeURIComponent(link.id):'#resources/memory?'+new URLSearchParams({[link.kind==='partner'?'partner_id':'dialogue_id']:link.id})}>{linkKinds[link.kind]||link.kind} · {link.kind==='partner'?partners[link.id]||link.id:link.kind==='project'?projects.find(p=>p.id===link.id)?.name||link.id:rooms.find(r=>r.id===link.id)?.title||link.id}</a>)}</div>;}
   function metadata(row:Memory){return <><p className="wd-memory-meta">{types[row.record_type||'user_note']} · {formations[row.formation||'explicit']} · {life[row.lifecycle||'active']}{row.updated?' · '+new Date(row.updated*1000).toLocaleString('zh-CN'):''}</p>{row.condition&&<p><strong>适用条件与原因：</strong>{row.condition}</p>}{relations(row)}{row.source_quote&&<details><summary>用户原话</summary><blockquote>{row.source_quote}</blockquote></details>}{!!row.sources?.length&&<details><summary>来源与修改依据（{row.sources.length}）</summary>{row.sources.map(ref=><div key={refKey(ref)}>{sourceLink(ref)}{ref.role&&<small> · {ref.role==='user'?'用户原话':ref.role==='assistant'?'伙伴发言':ref.role}</small>}{ref.quote&&ref.quote!==row.source_quote&&ref.quote!==row.body&&<blockquote>{ref.quote}</blockquote>}</div>)}</details>}</>;}
-  return <section className="wd-resource-space wd-memory-space"><aside className="wd-resource-index" aria-label="记忆范围">
-    <a href="#resources">返回资料空间</a><nav><a href="#resources/memory" aria-current={!project?'page':undefined}>个人记忆</a>
-    <div className="wd-memory-project-label">项目记忆</div>
-    {projects.length>5&&<Input aria-label="筛选记忆项目" placeholder="查找项目" value={projectFilter} onChange={e=>setProjectFilter(e.target.value)}/>}
-    <div className="wd-memory-projects">{visibleProjects.map(p=><a key={p.id} href={'#resources/memory?project_id='+encodeURIComponent(p.id)} aria-current={p.id===project?'page':undefined}>{p.name}</a>)}{!visibleProjects.length&&<p>{projects.length?'未找到匹配的项目':'暂无项目'}</p>}</div>
-    <details><summary>伙伴小房间</summary>{Object.entries(partners).map(([id,name])=><a key={id} href={'#resources/memory?partner_id='+id}>{name}</a>)}</details>
-    <details><summary>讨论室关联</summary>{rooms.map(r=><a key={r.id} href={'#resources/memory?room_id='+encodeURIComponent(r.id)}>{r.title}</a>)}</details></nav></aside>
-    <main className="wd-resource-content wd-memory-content"><header className="wd-resource-header"><h1>{partner?(partners[partner]||partner)+'的小房间':roomId?'讨论室关联记忆':dialogue?'对话关联记忆':project?projectName||'项目记忆':'个人记忆'}</h1>
+  return <main className="wd-resource-content wd-memory-content"><header className="wd-resource-header"><h1>{partner?(partners[partner]||partner)+'的小房间':roomId?'讨论室关联记忆':dialogue?'对话关联记忆':project?projectName||'项目记忆':'个人记忆'}</h1>
       <Button variant="outline" disabled={busy||uncertain.length>0} onClick={()=>{setEditing(undefined);setDraft({...blank,links:[...(project?[{kind:'project',id:project}]:[]),...(partner?[{kind:'partner',id:partner}]:[]),...(roomId?[{kind:'room',id:roomId}]:[])]});setShowEditor(true);}}>新增用户记忆</Button></header>
-    {!detail&&<p className="wd-memory-subtitle">{project?'记录项目决定、理由、约束和待解决的问题。':'记录跨项目沿用的个人偏好、习惯和约定。'} 完整讨论可从来源回查。</p>}
+    {!memoryId&&<p className="wd-memory-subtitle">{project?'记录项目决定、理由、约束和待解决的问题。':'记录跨项目沿用的个人偏好、习惯和约定。'} 完整讨论可从来源回查。</p>}
     {error&&<p role="alert">{error} <Button variant="outline" onClick={()=>setUpdated(n=>n+1)}>刷新</Button></p>}
-    {!loaded&&!error&&<p role="status">正在读取记忆…</p>}
     {notice&&<p role="status">{notice}</p>}{uncertain.length>0&&<section role="alert"><p>原操作回执待核对。</p>{uncertain.map(c=><Button key={c.id} variant="outline" disabled={busy} onClick={()=>void receipt(c.id)}>核对原操作 · {c.id.slice(0,8)}</Button>)}</section>}
-    {!detail&&policy&&<details className="wd-resource-detail-card"><summary>记忆整理与取用设置</summary>
+    {!memoryId&&<details className="wd-resource-detail-card"><summary>记忆整理与取用设置</summary>{policy?<>
       <label className="wd-memory-check"><input type="checkbox" checked={policy.automatic} disabled={busy||uncertain.length>0} onChange={e=>void savePolicy({...policy,automatic:e.target.checked})}/>自动整理本机项目与对话记录</label>
       <label className="wd-memory-check"><input type="checkbox" checked={policy.recall} disabled={busy||uncertain.length>0} onChange={e=>void savePolicy({...policy,recall:e.target.checked})}/>按当前话题取用相关记忆</label><p>依据本机已有原文整理并保留来源。伙伴观察和推断分别标记；在你主动问起时再展开往事。</p>
-      <Button variant="outline" size="sm" disabled={busy||!policy.automatic||uncertain.length>0} onClick={()=>void mutate('memory.refresh',{project_id:project,room_id:roomId})}>整理本机已有记录</Button></details>}
-    {!detail&&!historical&&<form className="wd-memory-search" onSubmit={e=>{e.preventDefault();void readContext();}}><Input aria-label="记忆话题" placeholder="按话题查找，例如 Origin 绘图暂缓原因" value={topic} maxLength={300} onChange={e=>setTopic(e.target.value)}/><Button disabled={busy||!topic.trim()}>查找相关记忆</Button></form>}
+      <Button variant="outline" size="sm" disabled={busy||!policy.automatic||uncertain.length>0} onClick={()=>void mutate('memory.refresh',{project_id:project,room_id:roomId})}>整理本机已有记录</Button></>:<p>正在读取设置…</p>}</details>}
+    {!memoryId&&!historical&&<form className="wd-memory-search" onSubmit={e=>{e.preventDefault();void readContext();}}><Input aria-label="记忆话题" placeholder="按话题查找，例如 Origin 绘图暂缓原因" value={topic} maxLength={300} onChange={e=>updateTopic(e.target.value)}/><Button disabled={!loaded||busy||!topic.trim()}>查找相关记忆</Button></form>}
+    {!loaded&&!error&&<p className="wd-resource-loading" role="status">正在读取记忆…</p>}
     {searched&&<section aria-label="相关记忆"><h2>相关记忆</h2>{!related.length&&<p>{policy?.recall===false?'话题取用已暂停；原有记忆仍可在列表中阅读。':'没有找到当前条件下的相关本机记忆。'}</p>}{related.map(row=><article key={row.id} className="wd-resource-detail-card"><h3><a href={'#resources/memory?'+new URLSearchParams({project_id:row.project_id||'',id:row.id,revision:String(row.revision)})}>{row.title}</a></h3><p className="wd-memory-text">{row.body}</p>{metadata(row)}</article>)}</section>}
     {proposal&&<section className="wd-resource-detail-card wd-memory-change" role="region" aria-label="高权限记忆变更确认"><h2 id="wd-memory-confirm-title" tabIndex={-1}>确认具体记忆变更</h2>
       <p>本次操作：{({'memory.save':'覆盖当前文本','memory.delete':'删除记忆及历史正文','memory.merge':'合并并归档来源','memory.archive':'更改归档状态'} as Record<string,string>)[proposal.operation]||proposal.operation}</p>
@@ -210,11 +289,14 @@ export function ProjectMemory({route}:{route:string}) {
         {!historical&&row.state==='ACTIVE'&&<Button type="button" variant="ghost" onClick={()=>edit(row)}>准备覆盖当前文本</Button>}
         <Button type="button" variant="ghost" onClick={()=>void prepare('memory.archive',{id:row.id,revision:row.revision,archived:row.state==='ACTIVE'},row.project_id||'')}>{row.state==='ACTIVE'?'准备归档':'准备恢复'}</Button>
         <Button type="button" variant="ghost" onClick={()=>void prepare('memory.delete',{id:row.id,revision:row.revision},row.project_id||'')}>准备删除</Button></div></details></div></article>;})}
-      {project&&!historical&&<section><h2>项目接续材料</h2><details><summary>选择工作项和材料版本</summary>
-        {sources.map(ref=><p key={refKey(ref)}><label><input type="checkbox" checked={selected.includes(refKey(ref))} onChange={()=>select(ref)}/> {ref.title} · {ref.version?.sha256?.slice(0,12)||'r'+(ref.citation?.source_revision||ref.revision)}</label></p>)}
-        {!sources.length&&<p>项目尚无工作项或已登记材料。</p>}</details>
+      {project&&!historical&&<section><h2>项目接续材料</h2><details onToggle={event=>{if(event.currentTarget.open)setShowSources(true);}}><summary>选择工作项和材料版本</summary>
+        {loadingSources&&<p role="status">正在读取工作项和材料版本…</p>}
+        {sourceError&&<p role="alert">{sourceError} <Button type="button" onClick={()=>reloadSources(n=>n+1)}>重试</Button></p>}
+        {sources.map(ref=><p key={refKey(ref)}><label className="wd-memory-check"><input type="checkbox" checked={selected.includes(refKey(ref))} onChange={()=>select(ref)}/> {ref.title} · {ref.version?.sha256?.slice(0,12)||'r'+(ref.citation?.source_revision||ref.revision)}</label></p>)}
+        {showSources&&!loadingSources&&!sourceError&&!sources.length&&<p>项目尚无工作项或已登记材料。</p>}</details>
         <Button type="button" disabled={!chosen.length} onClick={()=>void mutate('project.handoff-create',{sources:chosen})}>按所选来源生成接续材料</Button>
+        {handoffError&&<p role="alert">{handoffError} <Button type="button" onClick={()=>setUpdated(n=>n+1)}>重试</Button></p>}
         {handoffs.map(h=><details key={h.id} className="wd-resource-detail-card"><summary>{new Date(h.updated*1000).toLocaleString()} · 接续材料</summary>
           {Object.entries(sections).map(([section,label])=><section key={section}><h3>{label}</h3>{(h.sections[section]||[]).map((line,i)=><p key={i}>{line.text} · {sourceLink(line.source)}</p>)}</section>)}</details>)}</section>}
-    </fieldset>}</main></section>;
+    </fieldset>}</main>;
 }

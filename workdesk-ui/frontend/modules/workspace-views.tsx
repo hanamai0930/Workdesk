@@ -41,15 +41,47 @@ export function WorkspaceViews(){
    if(selector)reading.current.set(route.current,{...current,element:selector,top:el.scrollTop});
    if(el instanceof HTMLTextAreaElement&&el.id)reading.current.set(route.current,{...current,start:el.selectionStart,end:el.selectionEnd,focus:el.id});
   };
-  let timer=0;
-  const changed=()=>{route.current=location.hash;clearTimeout(timer);const pos=reading.current.get(route.current);
-   if(!pos)return;
-   timer=window.setTimeout(()=>{const el=document.querySelector(pos.element);if(el)el.scrollTop=pos.top;
-    const input=pos.focus&&document.getElementById(pos.focus);if(input instanceof HTMLTextAreaElement&&pos.start!=null)input.setSelectionRange(pos.start,pos.end??pos.start);
-   },350);
+  const main=document.getElementById('main')!;
+  let stop=()=>{};
+  const changed=()=>{
+   stop();
+   const hash=route.current=location.hash;
+   const saved=reading.current.get(hash);
+   if(!saved||(!saved.top&&!saved.focus))return;
+   const pos=saved;
+   // Restore only after this page can display the saved position. A user
+   // interaction always wins, including during a slow response.
+   let frame=0;
+   const observer=new MutationObserver(schedule);
+   const events=['wheel','pointerdown','keydown','touchstart'];
+   const cancel=()=>{
+    observer.disconnect();cancelAnimationFrame(frame);clearTimeout(timeout);
+    for(const name of events)document.removeEventListener(name,cancel,true);
+   };
+   const timeout=window.setTimeout(cancel,3000);
+   stop=cancel;
+   function schedule(){
+    cancelAnimationFrame(frame);
+    frame=requestAnimationFrame(()=>{
+     if(location.hash!==hash||!main.isConnected)return cancel();
+     const el=pos.element==='#main'?main:main.querySelector(pos.element);
+     if(!el||el.scrollHeight-el.clientHeight+1<pos.top)return;
+     el.scrollTop=pos.top;
+     if(pos.focus&&pos.start!=null){
+      const input=document.getElementById(pos.focus);
+      if(!(input instanceof HTMLTextAreaElement)||!main.contains(input))return;
+      input.setSelectionRange(pos.start,pos.end??pos.start);
+     }
+     cancel();
+    });
+   }
+   for(const name of events)document.addEventListener(name,cancel,{capture:true,passive:true});
+   observer.observe(main,{childList:true,subtree:true});
+   schedule();
   };
-  document.addEventListener('scroll',remember,true);document.addEventListener('select',remember,true);window.addEventListener('hashchange',changed);
-  return ()=>{clearTimeout(timer);document.removeEventListener('scroll',remember,true);document.removeEventListener('select',remember,true);window.removeEventListener('hashchange',changed);};
+  document.addEventListener('scroll',remember,true);document.addEventListener('select',remember,true);
+  window.addEventListener('workdesk:route-commit',changed);
+  return ()=>{stop();document.removeEventListener('scroll',remember,true);document.removeEventListener('select',remember,true);window.removeEventListener('workdesk:route-commit',changed);};
  },[]);
  useEffect(()=>{document.body.toggleAttribute('data-kit-focus',focus);return ()=>document.body.removeAttribute('data-kit-focus');},[focus]);
  useEffect(()=>{document.documentElement.style.setProperty('--kit-pane-width',width+'vw');return ()=>{document.documentElement.style.removeProperty('--kit-pane-width');};},[width]);

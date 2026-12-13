@@ -46,12 +46,22 @@ import '../static/work-detail-data.js';
 
 document.body.dataset.connectionRequired = 'checking';
 window.WorkdeskCore = coreClient;
-window.WorkdeskLegacyModules = loadLegacyModule;
+// Resolve a page's code before committing its navigation. Mounting a lazy
+// page first would commit a fallback and throttle the real screen on first use.
+let ResourceSpace: typeof import('./modules/resource-space').ResourceSpace;
+let MaintenanceCenter: typeof import('./modules/maintenance-center').MaintenanceCenter;
+let DiscussionRoom: typeof import('./modules/discussion-room').DiscussionRoom;
+let WorkspaceChat: typeof import('./modules/workspace-chat').WorkspaceChatPage;
+window.WorkdeskLegacyModules = async route => {
+  switch(route) {
+    case 'resources': ResourceSpace ??= (await import('./modules/resource-space')).ResourceSpace; break;
+    case 'maintenance': MaintenanceCenter ??= (await import('./modules/maintenance-center')).MaintenanceCenter; break;
+    case 'discussion': DiscussionRoom ??= (await import('./modules/discussion-room')).DiscussionRoom; break;
+    case 'workspace': WorkspaceChat ??= (await import('./modules/workspace-chat')).WorkspaceChatPage; break;
+    default: await loadLegacyModule(route);
+  }
+};
 const WorkItemFilePreview = lazy(() => import('./modules/work-item-file-preview'));
-const ResourceSpace = lazy(async () => ({ default: (await import('./modules/resource-space')).ResourceSpace }));
-const MaintenanceCenter = lazy(async () => ({default: (await import("./modules/maintenance-center")).MaintenanceCenter}));
-const DiscussionRoom = lazy(async () => ({ default: (await import('./modules/discussion-room')).DiscussionRoom }));
-const WorkspaceChat = lazy(async () => ({default:(await import('./modules/workspace-chat')).WorkspaceChatPage}));
 const WorkspaceTeamRecord = lazy(async () => ({default:(await import('./modules/workspace-full-record')).WorkspaceTeamRecord}));
 const DocumentTools = lazy(() => import('./core/document-tools'));
 const ToolSchedules = lazy(() => import('./core/tool-schedules'));
@@ -173,9 +183,7 @@ for(const id of ['wb-sidebar','wb-header-actions','wb-dialog','wb-overlays','sea
 // Retain audited command/state controllers as classic scripts during the view
 // migration. They cannot render before React and the module boundary exist.
 async function boot() {
-  for(const name of ['ui-modules','app','appearance','ui-dialogs','support-common','settings-preferences','chat-api','chat','chat-records','work-records','workbench-features','independent-work','cooperation-intent','workbench']) {
-    await loadScript(name);
-  }
+  await Promise.all(['ui-modules','app','appearance','ui-dialogs','support-common','settings-preferences','chat-api','chat','chat-records','work-records','workbench-features','independent-work','cooperation-intent','workbench'].map(loadScript));
   await window.WorkdeskLegacy.startPreferences();
   window.WorkdeskLegacy.start();
   document.documentElement.dataset.uiRuntime=window.WorkdeskReact.version;

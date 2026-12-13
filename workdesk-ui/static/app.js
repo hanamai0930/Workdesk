@@ -70,18 +70,29 @@ function settings(){return window.WorkdeskSettings.view();}
 function legacyUpdateSidebar(){const data=state.data;$('#task-count').textContent=data.records.length;const recent=state.recent.map(id=>data.records.find(r=>r.id===id)).filter(Boolean);const fallback=data.records.slice(0,5);$('#recent-nav').innerHTML=(recent.length?recent:fallback).slice(0,6).map(r=>`<a href="#task/${esc(r.id)}" class="${state.detail?.id===r.id?'active':''}"><span class="tiny-provider">${esc(provider(r.provider).mark)}</span><span class="recent-title" title="${esc(r.title)}">${esc(r.title)}</span></a>`).join('');}
 async function loadWorkspace(){const data=await api('workspace');state.data=data;$('#load-status').textContent='记录读取于 '+data.loaded_at+' · 后台存活未知';updateSidebar();}
 function errorPage(message){return `<div class="error-page"><h1>暂时无法读取记录</h1><p>${esc(message)}<br>旧内容已清除，状态保持未知。</p><button class="button" data-action="refresh">${icon('refresh')}重新读取</button></div>`;}
-async function legacyRoute(){const current=location.hash.slice(1)||'control';const [page,id]=current.split('/');const generation=++state.generation;const previous=state.route;state.route=current;state.detail=null;state.history=null;$('#sidebar').classList.remove('open');document.querySelectorAll('[data-nav]').forEach(el=>el.classList.toggle('active',el.dataset.nav===(page==='task'?'tasks':page)));$('#breadcrumb').textContent=({home:'工作台',control:'任务执行',collab:'旧版协作队列',operations:'恢复工具与诊断',tasks:'后台任务',task:'后台任务',providers:'工作端',history:'历史交接',settings:'设置',extensions:'用户扩展',drafts:'草稿箱'})[page]||'工作台';try{if(!state.data)await loadWorkspace();if(generation!==state.generation)return;if(page==='extensions'){await window.WorkdeskExtensions.render();return;}if(page==='settings'){await window.WorkdeskSettings.render();return;}if(page==='operations'){await window.WorkdeskOperations.render();updateSidebar();return;}if(page==='collab'){await window.WorkdeskCollaboration.render(id||'',current.split('/')[2]||'');updateSidebar();return;}if(page==='control'){await window.WorkdeskControl.render(id||'',current.split('/')[2]||'');updateSidebar();return;}if(page==='task'){if(previous!==current)state.tab='result';$('#main').innerHTML='<div class="loading"><span class="loader"></span>正在读取任务…</div>';const detail=await api('attempt?id='+encodeURIComponent(id));if(generation!==state.generation)return;state.detail=detail;state.recent=[id,...state.recent.filter(v=>v!==id)].slice(0,6);setLocal('recent',state.recent);$('#main').innerHTML=detailPage(detail);}else if(page==='history'&&id){$('#main').innerHTML='<div class="loading"><span class="loader"></span>正在读取历史…</div>';const detail=await api('history?id='+encodeURIComponent(id));if(generation!==state.generation)return;state.history=detail;$('#main').innerHTML=historyDetail(detail);}else{$('#main').innerHTML=page==='tasks'?tasks(id||'all'):page==='providers'?providers():page==='history'?historyPage():page==='settings'?settings():page==='drafts'?drafts():home();}if(previous!==current)$('#main').scrollTop=0;updateSidebar();}catch(error){if(generation===state.generation){state.detail=null;state.history=null;$('#main').innerHTML=errorPage(error.message);$('#load-status').textContent='读取失败 · 当前状态未知';}}}
-function openSearch(){if(!state.data)return;$('#search-dialog').showModal();$('#search-input').value='';search('');$('#search-input').focus();}
+async function legacyRoute(){const current=location.hash.slice(1)||'control';const [page,id]=current.split('/');const generation=++state.generation;const previous=state.route;state.route=current;state.detail=null;state.history=null;$('#sidebar').classList.remove('open');document.querySelectorAll('[data-nav]').forEach(el=>el.classList.toggle('active',el.dataset.nav===(page==='task'?'tasks':page)));$('#breadcrumb').textContent=({home:'工作台',control:'任务执行',collab:'旧版协作队列',operations:'恢复工具与诊断',tasks:'后台任务',task:'后台任务',providers:'工作端',history:'历史交接',settings:'设置',extensions:'用户扩展',drafts:'草稿箱'})[page]||'工作台';try{if(page==='extensions'){await window.WorkdeskExtensions.render();return;}if(page==='settings'){await window.WorkdeskSettings.render();return;}if(page==='operations'){await window.WorkdeskOperations.render();updateSidebar();return;}if(page==='collab'){await window.WorkdeskCollaboration.render(id||'',current.split('/')[2]||'');updateSidebar();return;}if(page==='control'){await window.WorkdeskControl.render(id||'',current.split('/')[2]||'');updateSidebar();return;}if(!state.data)await loadWorkspace();if(generation!==state.generation)return;if(page==='task'){if(previous!==current)state.tab='result';$('#main').innerHTML='<div class="loading"><span class="loader"></span>正在读取任务…</div>';const detail=await api('attempt?id='+encodeURIComponent(id));if(generation!==state.generation)return;state.detail=detail;state.recent=[id,...state.recent.filter(v=>v!==id)].slice(0,6);setLocal('recent',state.recent);$('#main').innerHTML=detailPage(detail);}else if(page==='history'&&id){$('#main').innerHTML='<div class="loading"><span class="loader"></span>正在读取历史…</div>';const detail=await api('history?id='+encodeURIComponent(id));if(generation!==state.generation)return;state.history=detail;$('#main').innerHTML=historyDetail(detail);}else{$('#main').innerHTML=page==='tasks'?tasks(id||'all'):page==='providers'?providers():page==='history'?historyPage():page==='settings'?settings():page==='drafts'?drafts():home();}if(previous!==current)$('#main').scrollTop=0;updateSidebar();}catch(error){if(generation===state.generation){state.detail=null;state.history=null;$('#main').innerHTML=errorPage(error.message);$('#load-status').textContent='读取失败 · 当前状态未知';}}}
+async function openSearch(){
+  const generation=state.generation;
+  if(!state.data){
+    try{await loadWorkspace();}catch(error){if(generation===state.generation)toast(error.message);return;}
+    if(generation!==state.generation)return;
+  }
+  if($('#search-dialog').open)return;
+  $('#search-dialog').showModal();$('#search-input').value='';search('');$('#search-input').focus();}
 function search(query){const q=query.trim().toLowerCase();const items=[...state.data.records.map(r=>({title:r.title,sub:provider(r.provider).name+' · '+r.model+' · '+r.state_label,href:'#task/'+r.id,provider:r.provider})),...state.data.history.map(r=>({title:r.title,sub:'历史交接 · '+r.label,href:'#history/'+r.id}))];const shown=items.filter(i=>(i.title+' '+i.sub).toLowerCase().includes(q)).slice(0,20);$('#search-results').innerHTML=shown.map(i=>`<a href="${esc(i.href)}" data-search-result>${i.provider?mark(i.provider):icon('history')}<div><strong>${esc(i.title)}</strong><small>${esc(i.sub)}</small></div></a>`).join('')||empty('没有找到匹配的本地记录。');}
 async function copyText(value){try{await navigator.clipboard.writeText(value);toast('已复制。');}catch{toast('复制不可用，请在正文中选中文本复制。');}}
 async function action(name){if(name==='theme'){theme(state.theme==='light'?'dark':'light');if(state.route==='settings')$('#main').innerHTML=settings();}else if(name==='refresh'){const button=$('[data-action="refresh"]');if(button)button.disabled=true;try{await loadWorkspace();await route();toast('记录已刷新。');}catch(error){state.data=null;state.detail=null;state.history=null;$('#recent-nav').innerHTML='';$('#task-count').textContent='—';$('#main').innerHTML=errorPage(error.message);$('#load-status').textContent='读取失败 · 状态未知';}finally{if(button?.isConnected)button.disabled=false;}}else if(name==='search')openSearch();else if(name==='menu')$('#sidebar').classList.toggle('open');else if(name==='project')toast('当前工作区：Workdesk。项目目录保持不变。');else if(name==='focus-draft'){location.hash='#control/new';}else if(name==='save-draft'){const text=$('#draft-input')?.value.trim();if(!text){toast('请输入任务内容。');$('#draft-input')?.focus();return;}if(text.length>16000){toast('草稿过长，请缩短到 16000 字以内。');return;}if(state.drafts.length>=50){toast('草稿箱已达到 50 份，请先整理。');return;}const draft={id:crypto.randomUUID(),text,time:new Date().toLocaleString('zh-CN',{hour12:false})};const next=[draft,...state.drafts];if(setLocal('drafts',next)){state.drafts=next;$('#draft-input').value='';toast('已保存到当前浏览器的草稿箱，未发送给模型。');if(state.route==='drafts')$('#main').innerHTML=drafts();}}else if(name==='inspector'){if(state.detail){if(narrow.matches)state.drawer=!state.drawer;else{state.inspector=!state.inspector;setLocal('inspector',state.inspector);}syncInspector();}else toast('任务详情页可查看材料、身份与保存状态。');}else if(name==='copy-id'&&state.detail)copyText(state.detail.attempt_id);else if(name==='request-stop'&&state.detail?.can_request_stop){$('#confirm-dialog').showModal();}else if(name==='cancel-stop')$('#confirm-dialog').close();else if(name==='confirm-stop'){if(state.pendingStop||!state.detail?.can_request_stop)return;const item=state.detail;state.pendingStop=true;$('#confirm-dialog').close();try{const value=await api('stop',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:item.id,spec_hash:item.spec_hash,owner:item.owner})});toast(value.registered?'已登记停止请求；是否已停止仍待核对。':value.reason);await loadWorkspace();await route();}catch{toast('停止请求回执未知，请先刷新并核对原任务记录；不会自动重发。');}finally{state.pendingStop=false;}}}
 document.addEventListener('click',event=>{const el=event.target.closest('button,a');if(!el)return;if(el.matches('[data-action]'))action(el.dataset.action);if(el.matches('[data-filter]')){location.hash='#tasks/'+el.dataset.filter;}if(el.matches('[data-tab]')&&state.detail){state.tab=el.dataset.tab;document.querySelectorAll('[data-tab]').forEach(b=>{b.classList.toggle('active',b===el);b.setAttribute('aria-selected',String(b===el));});$('#detail-content').innerHTML=detailContent(state.detail);}if(el.matches('[data-theme]')){theme(el.dataset.theme);$('#main').innerHTML=settings();}if(el.matches('[data-search-result]'))$('#search-dialog').close();if(el.matches('[data-copy-draft]')){const draft=state.drafts.find(d=>d.id===el.dataset.copyDraft);if(draft)copyText(draft.text);}if(el.matches('[data-delete-draft]')){const next=state.drafts.filter(d=>d.id!==el.dataset.deleteDraft);if(setLocal('drafts',next)){state.drafts=next;$('#main').innerHTML=drafts();toast('草稿已删除。');}}});
 $('#search-input').addEventListener('input',event=>search(event.target.value));
 document.addEventListener('keydown',event=>{if(document.getElementById('root')?.inert||document.body.hasAttribute('data-connection-required'))return;if((event.ctrlKey||event.metaKey)&&event.key.toLowerCase()==='k'){event.preventDefault();openSearch();}if(event.key==='Escape')$('#sidebar').classList.remove('open');});
-window.addEventListener('hashchange',()=>route());
+// Do not run a partial router if a user navigates while boot scripts load.
+function startRouting(){
+  window.addEventListener('hashchange',route);
+  return route();
+}
 icons();theme(state.theme);
-window.WorkdeskLegacy={start:route,startPreferences:()=>window.WorkdeskSettingsPreferences?.start(),markdown};
-if(!window.WorkdeskReact)window.addEventListener('DOMContentLoaded',()=>route());
+window.WorkdeskLegacy={start:startRouting,startPreferences:()=>window.WorkdeskSettingsPreferences?.start(),markdown};
+if(!window.WorkdeskReact)window.addEventListener('DOMContentLoaded',startRouting);
 
 function updateSidebar(){
   if(window.WorkdeskWorkbench){window.WorkdeskWorkbench.renderSidebar();return;}
@@ -105,43 +116,44 @@ async function route(){
   if(requested!==hash)history.replaceState(history.state,'','#'+requested);
   const official=/^official-chat(?:\/|$)/.test(requested);
   const localResources=official||/^(?:resources|workspace|discussion|maintenance|chat)(?:\/|$)/.test(requested);
-  let current=requested,connectionStatus=null,connectionRequired=false;
-  if(official)delete document.body.dataset.connectionRequired;
-  else if(window.WorkdeskReact?.connectionSetup){
+  const partnerAccess=/^settings\/(?:accounts|partners)(?:\/|$)|^work\/partners(?:\/|$)/.test(requested);
+  let current=requested,connectionStatus=null,requireSetup=false;
+  // Only pages whose routing depends on the setup result need this round trip.
+  if(!localResources&&!partnerAccess&&window.WorkdeskReact?.connectionSetup){
     try{connectionStatus=await api('v1/connection-setup');}catch{/* Render the setup retry page. */}
-    if(request!==routeRequest)return;
-    connectionRequired=!connectionStatus?.ready;
-    // A registered development instance can inspect local projects/settings
-    // without importing a daily login. Dispatch still validates real credentials.
-    const developmentLocal=document.documentElement.dataset.workdeskChannel==='development'&&!!connectionStatus;
-    // The installed project list exposes local document tools without a model account.
-    const releaseProjects=document.documentElement.dataset.workdeskChannel==='release'&&
-      requested==='projects'&&connectionStatus?.ready===false;
-    const partnerAccess=/^settings\/(?:accounts|partners)(?:\/|$)|^work\/partners(?:\/|$)/.test(requested);
-    if(connectionRequired&&!localResources&&!developmentLocal&&!releaseProjects&&!partnerAccess&&!isConnect(requested)){
-      document.body.dataset.connectionRequired='true';
-      connectionReturn=requested;
-      current='connect';
-      history.replaceState(history.state,'','#connect');
-    }else{
-      if(connectionRequired&&!developmentLocal&&isConnect(requested))document.body.dataset.connectionRequired='true';
-      else delete document.body.dataset.connectionRequired;
-      if(isConnect(requested)&&state.route&&!isConnect(state.route))connectionReturn=state.route;
-    }
+    if(request!==routeRequest||location.hash.slice(1)!==requested)return;
+    const channel=document.documentElement.dataset.workdeskChannel;
+    const developmentLocal=channel==='development'&&!!connectionStatus;
+    const releaseProjects=channel==='release'&&requested==='projects'&&connectionStatus?.ready===false;
+    requireSetup=!connectionStatus?.ready&&!developmentLocal&&!releaseProjects;
+    if(requireSetup&&!isConnect(requested))current='connect';
   }
   const parts=current.split('/');
-  try{await window.WorkdeskLegacyModules?.(parts[0]);}catch(error){
-    if(request===routeRequest){showWorkspaceSurface(false);window.WorkdeskModules.activate(parts[0]);$('#main').innerHTML=errorPage(error.message);}
-    return;
-  }
-  if(request!==routeRequest)return;
-  showWorkspaceSurface(official||parts[0]==='workspace');
+  let loadError;
+  try{await window.WorkdeskLegacyModules?.(parts[0]);}catch(error){loadError=error;}
+  if(request!==routeRequest||location.hash.slice(1)!==requested)return;
+  // Publish the URL, page host and both navigation rails as one render.
+  if(current!==requested){
+    connectionReturn=requested;
+    history.replaceState(history.state,'','#connect');
+  }else if(isConnect(requested)&&state.route&&!isConnect(state.route))connectionReturn=state.route;
+  if(requireSetup)document.body.dataset.connectionRequired='true';
+  else delete document.body.dataset.connectionRequired;
+  showWorkspaceSurface(!loadError&&(official||parts[0]==='workspace'));
   document.body.dataset.activePage=parts[0];
   document.body.toggleAttribute('data-v21-chrome',document.documentElement.dataset.workdeskChannel==='development'&&
     ['settings','resources','extensions','records','drafts','work-items','results','monitor','files','planning','projects','maintenance','libraries','management'].includes(parts[0]));
+  const token=window.WorkdeskModules.activate(parts[0]);
+  window.dispatchEvent(new Event('workdesk:route-commit'));
   window.WorkdeskSupport?.renderManagementNavigation(location.hash);
+  if(loadError){
+    state.generation++;
+    window.WorkdeskWorkbench?.leave();window.WorkdeskControl?.leave();window.WorkdeskCollaboration?.leave();
+    window.WorkdeskWorkbench?.renderSidebar();
+    $('#main').innerHTML=errorPage(loadError.message);
+    return;
+  }
   window.WorkdeskSettingsPreferences?.remember(current);
-  const token=window.WorkdeskModules.activate(parts[0]);await Promise.resolve();if(!window.WorkdeskModules.isCurrent(token))return;
   if(parts[0]==='maintenance'){
     state.route=current;state.generation++;
     window.WorkdeskWorkbench?.leave();window.WorkdeskControl?.leave();window.WorkdeskCollaboration?.leave();
@@ -175,7 +187,8 @@ async function route(){
     const selection=parts[4]==='message'&&(parts.length===9||parts.length===10&&/^[a-f0-9]{64}$/.test(parts[9]))&&
       parts.slice(6,9).every(value=>/^\d+$/.test(value))?
       {revision:Number(parts[6]),start:Number(parts[7]),end:Number(parts[8]),text_sha256:parts[9]}:undefined;
-    window.WorkdeskReact.workspaceChat(document.getElementById('workspace-stage'),{view:{
+    window.WorkdeskReact.workspaceChat(document.getElementById('workspace-stage'),{
+      resumeRecent:current==='workspace'||current==='workspace//group/work',view:{
       chatId:decode(parts[1]),channel:window.WorkdeskReact.partnerIds.includes(channel)?channel:'group',
       side:parts[3]==='work'?'work':'chat',
       taskId:parts[4]==='task'?decode(parts[5]):undefined,
@@ -220,7 +233,8 @@ async function route(){
   const supportPages={management:window.WorkdeskManagement,'work-items':window.WorkdeskWorkItemsPage,projects:window.WorkdeskProjectsPage,planning:window.WorkdeskPlanningPage,libraries:window.WorkdeskLibrariesPage,files:window.WorkdeskFilesPage,records:window.WorkdeskRecordsPage,results:window.WorkdeskResultsPage,monitor:window.WorkdeskMonitorPage};
   if(supportPages[parts[0]]){state.route=current;state.generation++;await supportPages[parts[0]].render();await window.WorkdeskSupport.refreshChrome(token);return;}
   await legacyRoute();
-  window.WorkdeskWorkbench?.load().then(()=>updateSidebar()).catch(()=>{});
+  if(!window.WorkdeskModules.isCurrent(token)||!window.WorkdeskWorkbench?.usesRecordSidebar())return;
+  window.WorkdeskWorkbench.load().then(()=>{if(window.WorkdeskModules.isCurrent(token))updateSidebar();}).catch(()=>{});
 }
 Object.assign(paths,{
  list:'<path d="m3 6 2 2 4-4m-6 13 2 2 4-4M12 6h9M12 12h9M12 18h9"/>',

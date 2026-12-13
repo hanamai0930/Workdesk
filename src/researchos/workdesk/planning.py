@@ -58,20 +58,47 @@ class Planning:
                        ('workspace-work:'+task['id'],)).fetchone()
         return row[0] if row and row[0] else task['title']
 
+    def _catalog_tasks(self, db):
+        from .record_catalog import CTE
+        # Project only candidate identities and the fields needed to reject a
+        # missing round or unsupported version. A positive answer must always
+        # pass eligible(), which rechecks controls, exit proofs and bindings.
+        rows = db.execute(CTE + """SELECT t.id,t.title,r.state,json_extract(w.data,'$.title') AS work_title,
+            json_extract(t.spec,'$.execution') AS execution, json_extract(t.spec,'$.access') AS access,
+            json_extract(t.spec,'$.partner_connection') AS binding,
+            EXISTS(SELECT 1 FROM attempts a WHERE a.task_id=t.id) AS has_round,
+            (t.id IN (SELECT record_id FROM work_item_records WHERE kind='task')
+             OR EXISTS(SELECT 1 FROM chain_members WHERE task_id=t.id)
+             OR EXISTS(SELECT 1 FROM collaboration WHERE id=t.id AND kind='link')
+             OR EXISTS(SELECT 1 FROM collaboration WHERE id='manual:'||t.id AND kind='manual_control')) AS guarded
+            FROM records r JOIN tasks t ON r.id=t.id
+            LEFT JOIN collaboration w ON w.id='workspace-work:'||t.id AND w.kind='workspace_work'
+            WHERE r.kind='task' AND r.state='COMPLETED'
+            AND json_extract(t.spec,'$.runtime_mode')='official'
+            AND coalesce(json_extract(t.spec,'$.work_mode'),'')!='cooperative'
+            ORDER BY r.pinned DESC,r.created DESC,r.id""")
+        tasks = []
+        for row in rows:
+            reason = ''
+            if not row['guarded'] and row['execution'] == 'partner_native' and not partner_task.native_continuation(
+                    json.loads(row['binding'] or '{}'), automatic=True, access=row['access'] or 'workspace'):
+                reason = PARTNER_CONTINUATION_REASON
+            elif not row['guarded'] and not row['has_round']:
+                reason = '请先完成并核对工作回合。'
+            else:
+                try:
+                    self.eligible(db, row['id'])
+                except (ValueError, LookupError, OSError) as exc:
+                    reason = str(exc)
+            tasks.append({'id':row['id'], 'title':row['work_title'] or row['title'], 'state':row['state'],
+                          'can_schedule':not reason, 'reason':reason})
+        return tasks
+
     def catalog(self):
         with self.s.store.read() as db:
             from .partner_connections import projection
             partners=projection(db,self.s.locations)
-            tasks=[]
-            for record in self.s.work_records.catalog(db,True)['records']:
-                if record['kind']!='task' or record['state']!='COMPLETED':continue
-                task=self.s.store.task(record['id'],db)
-                if task['spec'].get('runtime_mode')!='official' or task['spec'].get('work_mode')=='cooperative':continue
-                reason=''
-                try:self.eligible(db,task['id'])
-                except (ValueError,LookupError,OSError) as exc:reason=str(exc)
-                tasks.append({'id':record['id'],'title':self.task_title(db,task),'state':record['state'],
-                              'can_schedule':not reason,'reason':reason})
+            tasks=self._catalog_tasks(db)
             return {**self.cooperative.catalog(db),'schedules':self.c.all(db,'scheduled_job'),'goals':self.c.all(db,'goal_job'),'legacy':self.c.all(db,'ui_schedule'),
                     'fixed_schedules':self.s.work_flows.schedule_catalog(db),
                     'projects':self.s.work_records.projects(db),'tasks':tasks,

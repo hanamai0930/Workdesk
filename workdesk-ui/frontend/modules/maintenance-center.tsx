@@ -72,59 +72,82 @@ function CenterHeader({section}:{section:Section}){
 type CenterProps={section:Section;recordId?:string;handoffId?:string};
 export function MaintenanceCenter(props:CenterProps){
   if(props.section==='updates')return <main className="mc-page"><CenterHeader section="updates"/><OfficialUpdates/></main>;
-  return <RequestPage {...props}/>;
+  return <RequestPage key={props.recordId?'record:'+props.recordId:'new:'+props.section+':'+(props.handoffId||'')} {...props}/>;
 }
 function RequestPage({section,recordId,handoffId}:CenterProps){
-  const [request,setRequest]=useState(''),[acceptance,setAcceptance]=useState(''),[handoff,setHandoff]=useState<ReturnType<typeof readMaintenanceHandoff>>(null);
-  const [records,setRecords]=useState<RecordRow[]>([]),[row,setRow]=useState<RecordRow>(),[update,setUpdate]=useState<Update>();
+  const [handoff,setHandoff]=useState<ReturnType<typeof readMaintenanceHandoff>>(null);
+  const [request,setRequest]=useState(''),[acceptance,setAcceptance]=useState('');
+  const edited=useRef(false);
+  const [records,setRecords]=useState<RecordRow[]>(),[row,setRow]=useState<RecordRow>(),[update,setUpdate]=useState<Update>();
   const [catalogReady,setCatalogReady]=useState(false),[choices,setChoices]=useState<Choice[]>([]),[choice,setChoice]=useState(''),[projects,setProjects]=useState<{id:string;name:string}[]>([]),[source,setSource]=useState('');
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[note,setNote]=useState(''),[confirm,setConfirm]=useState('');
   const alive=useRef(false), stableId=useRef(handoffId||crypto.randomUUID()), acting=useRef(false);
   const [receiptMessage,setReceiptMessage]=useState('');
-  const readVersion=useRef(0);
+  const reads=useRef(core.createReadScope());
   const selected=choices.find(c=>c.id===choice);
   const upgrade=section==='upgrades'||row?.request_type==='upgrade';
-  const history=records.filter(r=>upgrade?r.request_type==='upgrade':r.request_type!=='upgrade');
+  const history=records?.filter(r=>upgrade?r.request_type==='upgrade':r.request_type!=='upgrade');
   const read=useCallback(async()=>{
-    if(!recordId)return;
-    const version=++readVersion.current;
-    const [r,u]=await Promise.all([core.request<RecordRow>(detailUrl('request',recordId)),core.request<Update>(detailUrl('update',recordId))]);
-    if(alive.current&&version===readVersion.current){setRow(r);setUpdate(u);}
+    if(!recordId||!alive.current)return;
+    const current=reads.current.begin();
+    try{
+      const [r,u]=await Promise.all([core.request<RecordRow>(detailUrl('request',recordId),{signal:current.signal}),core.request<Update>(detailUrl('update',recordId),{signal:current.signal})]);
+      if(current.isCurrent()){setRow(r);setUpdate(u);}
+    }catch(e){if(current.isCurrent())throw e;}
   },[recordId]);
   useEffect(()=>{
     alive.current=true;
+    const controller=new AbortController(),{signal}=controller;
     async function load(){
-      const identity=await core.loadIdentity();if(!alive.current)return;
-      const h=handoffId?readMaintenanceHandoff(handoffId):null;
-      setHandoff(h);setRequest(h?.request||'');
+      await core.loadIdentity(signal);if(signal.aborted)return;
+      if(handoffId){
+        const source=readMaintenanceHandoff(handoffId);
+        setHandoff(source);
+        if(source&&!edited.current)setRequest(source.request);
+      }
       if(!recordId){
-        const {requests}=await core.request<{requests:RecordRow[]}>('v2/maintenance-requests');if(!alive.current)return;
+        const {requests}=await core.request<{requests:RecordRow[]}>('v2/maintenance-requests',{signal});if(signal.aborted)return;
         if(handoffId&&requests?.some(r=>r.id===handoffId)){location.hash='#maintenance/'+handoffId;return;}
         setRecords(requests||[]);
       }else{
         await read();if(!alive.current)return;
         const pending=messages.get(recordId);if(pending){setError(pending);messages.delete(recordId);}
       }
-      if(identity.channel==='release'&&recordId){
-        let cursor='';const registered:{id:string;name:string}[]=[];
-        do{const v=await core.request<{projects:{id:string;name:string}[];has_more:boolean;cursor:string}>('v2/projects?limit=200&cursor='+encodeURIComponent(cursor));
-          registered.push(...v.projects);cursor=v.has_more?v.cursor:'';}while(alive.current&&cursor);
-        if(alive.current)setProjects(registered);
-      }
     }
-    void load().catch(e=>{if(alive.current)setError(errorText(e));});
-    void core.request<{connections:Connection[]}>('v1/execution-resources').then(v=>{
-      if(!alive.current)return;
+    void load().catch(e=>{if(!signal.aborted)setError(errorText(e));});
+    return()=>{alive.current=false;controller.abort();reads.current.cancel();};
+  },[recordId,handoffId,read]);
+  const running=!!row?.task_id&&!finished(row?.task_state);
+  const updating=['BUILDING','INSTALLING','ROLLING_BACK'].includes(update?.state||'');
+  const canStart=row?.resolution==='open'&&!running&&!updating&&['REPORTED','DRAFT','REVIEWED','REVERTED'].includes(row.state);
+  const needProjects=canStart&&row.state==='REPORTED'&&core.identity()?.channel==='release';
+  const needPartner=!recordId||(canStart&&!row.task_id);
+  useEffect(()=>{
+    if(!needProjects)return;
+    const controller=new AbortController(),{signal}=controller;
+    async function load(){
+      let cursor='';const registered:{id:string;name:string}[]=[];
+      do{const v=await core.request<{projects:typeof registered;has_more:boolean;cursor:string}>('v2/projects?limit=200&cursor='+encodeURIComponent(cursor),{signal});
+        registered.push(...v.projects);cursor=v.has_more?v.cursor:'';}while(!signal.aborted&&cursor);
+      if(!signal.aborted)setProjects(registered);
+    }
+    void load().catch(e=>{if(!signal.aborted)setError(errorText(e));});
+    return()=>controller.abort();
+  },[needProjects]);
+  useEffect(()=>{
+    if(!needPartner)return;
+    const controller=new AbortController(),{signal}=controller;
+    setCatalogReady(false);
+    void core.request<{connections:Connection[]}>('v1/execution-resources',{signal}).then(v=>{
+      if(signal.aborted)return;
       const options=(v.connections||[]).filter(c=>c.available&&c.turn_models?.length).flatMap(c=>c.turn_models!.map(m=>({
         id:JSON.stringify([c.id,m.id]),provider:c.provider,model:m.id,connection_id:c.id,connection_revision:String(c.revision),
         label:modelName(m.id,m.name),connectionLabel:c.name,preferred:c.model===m.id})));
       setChoices(options);const preferred=v.connections?.find(c=>c.available&&c.turn_models?.length&&c.provider==='codex')||v.connections?.find(c=>c.available&&c.turn_models?.length);
       setChoice((options.find(o=>o.connection_id===preferred?.id&&o.model===preferred?.model)||options.find(o=>o.connection_id===preferred?.id)||options[0])?.id||'');
-    }).catch(e=>{if(alive.current)setError(errorText(e));}).finally(()=>{if(alive.current)setCatalogReady(true);});
-    return()=>{alive.current=false;};
-  },[recordId,handoffId,read]);
-  const running=!!row?.task_id&&!finished(row?.task_state);
-  const updating=['BUILDING','INSTALLING','ROLLING_BACK'].includes(update?.state||'');
+    }).catch(e=>{if(!signal.aborted)setError(errorText(e));}).finally(()=>{if(!signal.aborted)setCatalogReady(true);});
+    return()=>controller.abort();
+  },[needPartner]);
   useEffect(()=>{
     if(!running&&!updating)return;
     let stopped=false,timer:ReturnType<typeof setTimeout>;
@@ -198,10 +221,10 @@ function RequestPage({section,recordId,handoffId}:CenterProps){
     {!recordId?<><form className="mc-card" onSubmit={e=>{e.preventDefault();void act(file);}}>
       <h2>{upgrade?'提出升级需求':'报告问题'}</h2>{handoff&&<a href={handoff.source_route}>来自{handoff.source_label}</a>}
       <label htmlFor="wd-maint-request">{upgrade?'希望 Workdesk 增加或改变什么？':'遇到了什么问题？'}</label>
-      <textarea id="wd-maint-request" rows={4} maxLength={4000} value={request} placeholder={upgrade?'例如，希望在任务结果里直接预览仪器导出的数据，并显示单位。':'描述出现问题的位置、当时的操作和看到的结果…'} onChange={e=>setRequest(e.target.value)}/>
+      <textarea id="wd-maint-request" rows={4} maxLength={4000} value={request} placeholder={upgrade?'例如，希望在任务结果里直接预览仪器导出的数据，并显示单位。':'描述出现问题的位置、当时的操作和看到的结果…'} onChange={e=>{edited.current=true;setRequest(e.target.value);}}/>
       {upgrade&&<details><summary>添加验收方式</summary><label>怎样算完成？<textarea rows={2} maxLength={2000} value={acceptance} onChange={e=>setAcceptance(e.target.value)}/></label></details>}
       <div className="mc-compose">{partner}<button className="mc-primary" disabled={busy||!catalogReady||!request.trim()}>{busy?'正在登记…':selected?(upgrade?'提交并开始升级':'提交并诊断'):(upgrade?'登记升级需求':'登记问题')}</button></div>
-    </form><section className="mc-history"><h2>{upgrade?'升级记录':'维护记录'}</h2>{!history.length?<p>{upgrade?'暂无升级记录':'暂无维护记录'}</p>:history.map(r=><a key={r.id} href={'#maintenance/'+r.id}>
+    </form><section className="mc-history"><h2>{upgrade?'升级记录':'维护记录'}</h2>{!history?!error&&<p role="status">正在读取记录…</p>:!history.length?<p>{upgrade?'暂无升级记录':'暂无维护记录'}</p>:history.map(r=><a key={r.id} href={'#maintenance/'+r.id}>
       <span>{r.request}</span><small>{upgrade&&r.resolution==='resolved'?'已验收':upgrade&&r.resolution==='unresolved'?'暂未达成':label(r.resolution)}</small><ChevronRight size={15}/></a>)}</section></>:row?<><section className="mc-card">
       <div className="mc-title"><h2>{upgrade?'升级需求':'问题记录'}</h2><small>{upgrade&&row.resolution==='resolved'?'已验收':upgrade&&row.resolution==='unresolved'?'暂未达成':label(row.resolution)}</small></div><p className="mc-answer">{row.request}</p>
       {row.acceptance&&<div><h3>验收方式</h3><p className="mc-answer">{row.acceptance}</p></div>}
@@ -219,12 +242,12 @@ function RequestPage({section,recordId,handoffId}:CenterProps){
         setReceiptMessage(receipt.state==='RECORDED'?'已核对原操作回执。':'尚未查到原操作回执，请稍后核对。');
         await read();
       })}>核对原操作回执</button>)}
-      {row.resolution==='open'&&!running&&!updating&&['REPORTED','DRAFT','REVIEWED','REVERTED'].includes(row.state)&&<div className="mc-input">
+      {canStart&&<div className="mc-input">
         {!row.task_id?partner:<label>补充说明<textarea rows={2} value={note} onChange={e=>setNote(e.target.value)} placeholder="还需要伙伴检查什么？"/></label>}
         {row.state==='REPORTED'&&projects.length>0&&<details><summary>选择对应版本的源码项目</summary><select aria-label="源码项目" value={source} onChange={e=>setSource(e.target.value)}><option value="">使用随程序提供的源码</option>
           {projects.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></details>}
-        {!row.task_id&&!selected&&<a href="#settings/accounts">接通维护伙伴</a>}
-        <button disabled={busy||(row.task_id?!note.trim():!selected)} onClick={()=>act(()=>doRefresh(()=>start(row.id,row)))}>{row.task_id?'发送补充说明':upgrade?'开始升级':'开始诊断'}</button></div>}
+        {!row.task_id&&catalogReady&&!selected&&<a href="#settings/accounts">接通维护伙伴</a>}
+        <button disabled={busy||(row.task_id?!note.trim():!catalogReady||!selected)} onClick={()=>act(()=>doRefresh(()=>start(row.id,row)))}>{row.task_id?'发送补充说明':upgrade?'开始升级':'开始诊断'}</button></div>}
       {((row.task_id&&!running)||row.state==='APPLIED'||row.state==='REVIEWED'||!!row.patch)&&<div className="mc-update">
         <h3>程序更新</h3><p role="status">{label(update?.state&&update.state!=='NONE'?update.state:row.state)}{update?.message?' · '+update.message:''}</p>
         {row.files&&<details><summary>查看改动</summary><pre>{row.files}</pre><pre>{row.patch}</pre></details>}

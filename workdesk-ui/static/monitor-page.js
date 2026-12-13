@@ -175,6 +175,8 @@
 
   async function load() {
     const seq=++v.seq;
+    if(!$('#main').childElementCount)$('#main').innerHTML=`<section class="sp-page wd-monitor-page">${S.nav('monitor')}${S.subnav('monitor')}
+      <header class="sp-heading"><div><h1>运行监控与人工接管</h1></div></header><p role="status">正在读取运行状态…</p></section>`;
     try{
       const data=await S.request('monitor?scope='+v.scope);
       if(seq!==v.seq||!active())return;

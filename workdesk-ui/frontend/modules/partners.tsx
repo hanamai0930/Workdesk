@@ -111,7 +111,7 @@ function partnerSummary(id:string,data:PartnersSnapshot,catalog:TurnConnection[]
  return {routes,preferred,method,connected:!!connection};
 }
 
-function PartnerDirectory({data,catalog,loaded,refresh,feedback,missing}:{data:PartnersSnapshot;catalog:TurnConnection[];loaded:boolean;refresh:()=>void;feedback:ReactNode;missing?:boolean}){
+function PartnerDirectory({data,catalog,loaded,refresh,feedback,missing,failed}:{data:PartnersSnapshot;catalog:TurnConnection[];loaded:boolean;refresh:()=>void;feedback:ReactNode;missing?:boolean;failed:boolean}){
  const [filter,setFilter]=useState<'all'|'connected'|'pending'>('all'),[query,setQuery]=useState('');
  const rows=[...data.partners].sort((left,right)=>directoryOrder.indexOf(left.id)-directoryOrder.indexOf(right.id)).map(partner=>({partner,...partnerSummary(partner.id,data,catalog)}))
   .filter(row=>row.partner.name.toLowerCase().includes(query.trim().toLowerCase())&&(filter==='all'||row.connected===(filter==='connected')));
@@ -125,7 +125,7 @@ function PartnerDirectory({data,catalog,loaded,refresh,feedback,missing}:{data:P
      <button key={key} type="button" aria-pressed={filter===key} onClick={()=>setFilter(key)}>{label}</button>)}</div>
     <label className="wd-partners-search"><Search size={15}/><input aria-label="搜索伙伴" type="search" placeholder="搜索伙伴" value={query} onChange={event=>setQuery(event.currentTarget.value)}/></label>
    </div>
-   {!loaded&&!rows.length&&<div className="wd-partners-list-empty"><Button variant="outline" onClick={refresh}><RefreshCw size={14}/>重新读取伙伴</Button></div>}
+   {!loaded&&failed&&<div className="wd-partners-list-empty"><Button variant="outline" onClick={refresh}><RefreshCw size={14}/>重新读取伙伴</Button></div>}
    {loaded&&!rows.length&&<p className="wd-partners-list-empty">没有匹配的伙伴。</p>}
    {rows.map(({partner,routes,connected})=>{
     const visible=routes.filter(route=>route.configured||route.preferred);
@@ -203,7 +203,6 @@ export function SettingsPartners({initialPartner,initialDefaults,initialMethod,m
  const [apiProviderId,setApiProviderId]=useState(''),[apiModel,setApiModel]=useState(''),[apiLabel,setApiLabel]=useState('');
  const [manageOpen,setManageOpen]=useState(false);
  const [localChatApi,setLocalChatApi]=useState<Partial<Record<string,boolean>>>({});
- useEffect(()=>{if(mode==='work'||mode==='defaults'||chatApiConnections)return;const controller=new AbortController();void coreClient.request('v1/connection-setup',{signal:controller.signal}).then(value=>{if(!controller.signal.aborted)setLocalChatApi(value.chat_api_connections||{});}).catch(()=>{});return()=>controller.abort();},[mode,chatApiConnections,refreshRevision]);
  const [newLabel,setNewLabel]=useState(''),[apiKey,setApiKey]=useState(''),[site,setSite]=useState(''),[reply,setReply]=useState<Record<string,string>>({});
  const [busy,setBusy]=useState(false),[loaded,setLoaded]=useState(false),[notice,setNotice]=useState(''),[error,setError]=useState(''),[remove,setRemove]=useState<PartnerRelease|null>(null);
  const [installRequest,setInstallRequest]=useState<string|null>(null),[pickingBundle,setPickingBundle]=useState(false);
@@ -212,21 +211,42 @@ export function SettingsPartners({initialPartner,initialDefaults,initialMethod,m
  const [startingLogin,setStartingLogin]=useState(false),[savingApi,setSavingApi]=useState(false);
  const loginSequence=useRef(false),apiSequence=useRef(false);
  const [uncertain,setUncertain]=useState(()=>coreClient.uncertainCommands());const mounted=useRef(false),lock=useRef(false),reads=useRef(coreClient.createReadScope());
- const refresh=useCallback(async()=>{const read=reads.current.begin();try{const [value,workspace]=await Promise.all([coreClient.request<PartnersSnapshot>('v2/partners',{signal:read.signal}),
-  coreClient.request<{partner_connections?:{connections:TurnConnection[]}}>('v1/workspace?view=workbench',{signal:read.signal}).catch(()=>null)]);if(mounted.current&&read.isCurrent()){setData(value);setCatalogUnavailable(!workspace?.partner_connections);setModelConnections(workspace?.partner_connections?.connections||[]);setLoaded(true);}}catch(e){if(mounted.current&&read.isCurrent())setError(e instanceof Error?e.message:'暂时无法读取账号状态。');}},[]);
- useEffect(()=>{let active=true;mounted.current=true;void(async()=>{try{await coreClient.loadIdentity();if(active){setUncertain(coreClient.uncertainCommands());await refresh();}}catch(e){if(active)setError(e instanceof Error?e.message:'暂时无法连接本地服务。');}})();return()=>{active=false;mounted.current=false;reads.current.cancel();};},[refresh]);
+ const pendingRead=useRef<AbortSignal|null>(null);
+ // Focus, visibility and the poll timer can fire together. Explicit refresh
+ // and post-command reads must still supersede an older snapshot.
+ const refresh=useCallback(async(background=false)=>{
+  if(!mounted.current||(background&&pendingRead.current&&!pendingRead.current.aborted))return;
+  const read=reads.current.begin();
+  pendingRead.current=read.signal;
+  try{
+   const [value,workspace]=await Promise.all([coreClient.request<PartnersSnapshot>('v2/partners',{signal:read.signal}),
+    coreClient.request<{partner_connections?:{connections:TurnConnection[]}}>('v1/workspace?view=workbench',{signal:read.signal}).catch(()=>null)]);
+   if(mounted.current&&read.isCurrent()){
+    setData(value);setCatalogUnavailable(!workspace?.partner_connections);setModelConnections(workspace?.partner_connections?.connections||[]);setLoaded(true);
+   }
+  }catch(e){if(mounted.current&&read.isCurrent())setError(e instanceof Error?e.message:'暂时无法读取账号状态。');}
+  finally{if(pendingRead.current===read.signal)pendingRead.current=null;}
+ },[]);
+ useEffect(()=>{
+  const controller=new AbortController();
+  mounted.current=true;pendingRead.current=controller.signal;
+  void coreClient.loadIdentity(controller.signal).then(()=>{
+   if(!controller.signal.aborted){setUncertain(coreClient.uncertainCommands());void refresh();}
+  }).catch(e=>{if(!controller.signal.aborted){pendingRead.current=null;setError(e instanceof Error?e.message:'暂时无法连接本地服务。');}});
+  return()=>{controller.abort();mounted.current=false;reads.current.cancel();};
+ },[refresh]);
  const previousRefresh=useRef(refreshRevision);
  useEffect(()=>{if(previousRefresh.current!==refreshRevision){previousRefresh.current=refreshRevision;if(mounted.current)void refresh();}},[refreshRevision,refresh]);
  const ongoing=data.runs.some(run=>partnerRunning(run.state))||data.operations.some(op=>activeOperation(op.state));
  useEffect(()=>{
   let timer:ReturnType<typeof setTimeout>|undefined,disposed=false,polling=false;
   const schedule=()=>{if(!disposed&&ongoing&&!document.hidden)timer=setTimeout(tick,1500);};
-  async function tick(){if(polling)return;polling=true;try{await refresh();}finally{polling=false;schedule();}}
+  async function tick(){if(polling)return;polling=true;try{await refresh(true);}finally{polling=false;schedule();}}
   const visible=()=>{if(timer)clearTimeout(timer);if(document.hidden)reads.current.cancel();else void tick();};
   schedule();document.addEventListener('visibilitychange',visible);
   return()=>{disposed=true;if(timer)clearTimeout(timer);document.removeEventListener('visibilitychange',visible);};
  },[ongoing,refresh]);
- useEffect(()=>{if(!settingsPage)return;const focus=()=>{if(!document.hidden)void refresh();};window.addEventListener('focus',focus);return()=>window.removeEventListener('focus',focus);},[settingsPage,refresh]);
+ useEffect(()=>{if(!settingsPage)return;const focus=()=>{if(!document.hidden)void refresh(true);};window.addEventListener('focus',focus);return()=>window.removeEventListener('focus',focus);},[settingsPage,refresh]);
  const dedicated=mode==='all';
  const matchingPartner=data.partners.find(p=>p.id===partnerId);
  const partner=matchingPartner||(dedicated?undefined:data.partners[0]),id=partner?.id||partnerId;
@@ -256,6 +276,16 @@ export function SettingsPartners({initialPartner,initialDefaults,initialMethod,m
  const official=release?allOfficial.filter(a=>a.work_endpoint===release.work_endpoint):allOfficial;
  const account=official.find(a=>a.id===currentAccount?.id)||official.find(a=>a.auth_state==='AUTHENTICATED')||official[0];
  const apiSupported=compatibility?.state==='supported'&&allowsApi(release,selectedApiProvider);
+ const needChatKey=!chatApiConnections&&loaded&&apiSupported&&!api?.key_ready&&
+  (mode==='api'||(dedicated&&!!initialPartner&&!!partner&&method==='api'));
+ useEffect(()=>{
+  if(!needChatKey)return;
+  const controller=new AbortController(),{signal}=controller;
+  void coreClient.request('v1/connection-setup',{signal}).then(value=>{
+   if(!signal.aborted)setLocalChatApi(value.chat_api_connections||{});
+  }).catch(()=>{});
+  return()=>controller.abort();
+ },[needChatKey,refreshRevision]);
  const permittedApiNames=release?.api_provider_allowlist?.map(provider=>apiProviders.find(entry=>entry.id===provider)?.name||provider);
  const familyConnections=connections.filter(c=>!release||c.release_id===release.id||
   releases.some(r=>r.id===c.release_id&&r.work_endpoint===release.work_endpoint));
@@ -401,7 +431,7 @@ export function SettingsPartners({initialPartner,initialDefaults,initialMethod,m
    {dedicated&&(!release?setupControl:apiAvailable&&apiConnection?.state!=='VERIFIED'&&<p className="wd-partners-note">API 连接配置已就绪，等工作端首次成功使用后可确认连接结果。</p>)}
    {mode==='api'&&modelDefaults(apiConnection)}
   </Panel>;
-  if(dedicated&&(!initialPartner||loaded&&!partner))return <PartnerDirectory data={data} catalog={modelConnections} loaded={loaded} refresh={()=>void refresh()} feedback={feedback} missing={!!initialPartner}/>;
+  if(dedicated&&(!initialPartner||loaded&&!partner))return <PartnerDirectory data={data} catalog={modelConnections} loaded={loaded} refresh={()=>void refresh()} feedback={feedback} missing={!!initialPartner} failed={!!error}/>;
   if(dedicated&&!partner)return <div className="wd-partners wd-partners-detail" data-partners-panel>{feedback}<div className="wd-partners-actions">
    {error&&<Button variant="outline" onClick={()=>void refresh()}><RefreshCw size={14}/>重新读取伙伴</Button>}
    <a className="wd-partners-back" href={partnerRoute()}><ArrowLeft size={15}/>切换伙伴</a>

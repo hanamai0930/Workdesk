@@ -4,9 +4,12 @@
   const $=window.WorkdeskModules.dom('settings'),h=esc;
   const stateSettings={data:null,sequence:0,busy:false,pending:null,diagnostics:false,route:null};
   const isSettings=()=>location.hash.split('/')[0]==='#settings';
+  let diagnosticRead;
   function paint(){
+    if(!isSettings()||stateSettings.route!==location.hash)return;
     const [,page='',focus,detail]=location.hash.split('/');
-    if(window.WorkdeskReact)window.WorkdeskReact.settings($('#main'),{...stateSettings,page,focus,detail,theme:state.themePreference||state.theme,appearance:window.WorkdeskAppearance?.snapshot()});
+    if(window.WorkdeskReact)window.WorkdeskReact.settings($('#main'),{...stateSettings,page,focus,detail,theme:state.themePreference||state.theme,
+      appearance:['appearance','personal'].includes(page)?window.WorkdeskAppearance?.snapshot():undefined});
     else $('#main').innerHTML=view();
   }
   function focusSearch(){
@@ -34,11 +37,19 @@
     </section>`;
   }
   async function render(refresh=false){
+    if(!isSettings())return;
     const route=location.hash,sequence=++stateSettings.sequence;
-    if(stateSettings.route!==route){$('#main').scrollTop=0;stateSettings.diagnostics=false;stateSettings.route=route;}
-    if(stateSettings.data&&!refresh){paint();return;}
+    const changed=stateSettings.route!==route;
+    if(changed){$('#main').scrollTop=0;stateSettings.diagnostics=false;stateSettings.route=route;}
+    diagnosticRead?.abort();
+    // The appearance adapter loads at startup and notifies its own pane.
+    // Only diagnostics (or the legacy overview) displays service information.
+    paint();
+    if(window.WorkdeskReact&&route.split('/')[1]!=='diagnostics')return;
+    if(!changed&&stateSettings.data&&!refresh)return;
+    diagnosticRead=new AbortController();
     try{
-      const [data]=await Promise.all([api('v1/settings'),window.WorkdeskAppearance?.load()]);
+      const data=await api('v1/settings',{signal:diagnosticRead.signal});
       if(sequence!==stateSettings.sequence||location.hash!==route)return;
       stateSettings.data=data;paint();
     }catch(error){if(sequence===stateSettings.sequence&&location.hash===route)$('#main').innerHTML=errorPage(error.message);}
@@ -60,7 +71,12 @@
       return;
     }
     if(el.dataset.settingsTheme){theme(el.dataset.settingsTheme);window.WorkdeskAppearance?.selectTheme(state.theme);paint();return;}
-    if(el.dataset.settings==='refresh'){try{await window.WorkdeskSettingsPreferences?.reload();}catch(error){toast(error.message);}await render(true);return;}
+    if(el.dataset.settings==='refresh'){
+      const sequence=stateSettings.sequence;
+      try{await window.WorkdeskSettingsPreferences?.reload();}catch(error){toast(error.message);}
+      if(sequence===stateSettings.sequence&&location.hash===stateSettings.route)await render(true);
+      return;
+    }
     if(el.dataset.settings==='reload'){
       stateSettings.busy=true;
       try{
@@ -85,7 +101,7 @@
     if(el.dataset.appearanceSelect==='theme'){theme(el.value);window.WorkdeskAppearance?.selectTheme(el.value);paint();}
   });
   document.addEventListener('workdesk:appearance-select',event=>{const {field,value}=event.detail;if(field==='region')window.WorkdeskAppearance?.selectRegion(value);if(field==='theme'){theme(value);window.WorkdeskAppearance?.selectTheme(value);paint();}});
-  document.addEventListener('workdesk:appearance',()=>{if(isSettings())paint();});
-  window.WorkdeskModules.onLeave('settings',()=>{++stateSettings.sequence;stateSettings.route=null;stateSettings.diagnostics=false;const a=window.WorkdeskAppearance;if(a?.snapshot().preview)a.cancel();});
+  document.addEventListener('workdesk:appearance',()=>{if(['appearance','personal'].includes(location.hash.split('/')[1]))paint();});
+  window.WorkdeskModules.onLeave('settings',()=>{++stateSettings.sequence;diagnosticRead?.abort();stateSettings.route=null;stateSettings.diagnostics=false;const a=window.WorkdeskAppearance;if(a?.snapshot().preview)a.cancel();});
   window.WorkdeskSettings={render,view,focusSearch};
 })();

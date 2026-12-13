@@ -24,7 +24,8 @@ function useListing<T>(url:string,revision:number) {
       .catch(error=>{if(!ctl.signal.aborted)setState({url,revision,error:message(error)});});
     return ()=>ctl.abort();
   },[url,revision]);
-  return state?.url===url&&state.revision===revision?state:undefined;
+  // Keep the current controls and filter during an explicit refresh of this URL only.
+  return state?.url===url?{...state,refreshing:state.revision!==revision}:undefined;
 }
 
 function Filter({value,onChange,label}:{value:string;onChange:(s:string)=>void;label:string}) {
@@ -33,9 +34,9 @@ function Filter({value,onChange,label}:{value:string;onChange:(s:string)=>void;l
   </label>;
 }
 
-function CurrentFolder({project,folder}:{project:string;folder:string}) {
+function CurrentFolder({project,folder,revision}:{project:string;folder:string;revision:number}) {
   const [query,setQuery]=useState('');
-  const content=useListing<{files:Entry[];limited:boolean}>('v1/work-files?'+new URLSearchParams({project,folder}),0);
+  const content=useListing<{files:Entry[];limited:boolean}>('v1/work-files?'+new URLSearchParams({project,folder}),revision);
   if(!content)return <p role="status">正在读取目录…</p>;
   if(!content.data)return <p className="wd-resource-error" role="alert">{content.error}</p>;
   const files=content.data.files.filter(row=>matches(row.name,query));
@@ -43,7 +44,7 @@ function CurrentFolder({project,folder}:{project:string;folder:string}) {
     <div className="pl-tools"><Filter value={query} onChange={setQuery} label="搜索当前目录"/>
       <span role="status">{files.length} 项</span></div>
     {content.data.limited&&<p role="status">此目录只列出前 500 项，搜索范围限于已列出的内容。</p>}
-    <ul aria-label="项目文件" className="pl-list">{files.map(row=><li key={row.file}>
+    <ul aria-label="项目文件" aria-busy={content.refreshing} className="pl-list">{files.map(row=><li key={row.file}>
       <a href={href(project,row.directory?{folder:row.file}:{file:row.file})}>
         {row.directory?<Folder aria-hidden="true"/>:<FileText aria-hidden="true"/>}
         <span>{row.name}</span><small>{row.bytes===null?'文件夹':formatSize(row.bytes)}</small>
@@ -53,20 +54,20 @@ function CurrentFolder({project,folder}:{project:string;folder:string}) {
   </>;
 }
 
-function CurrentFile({project,file}:{project:string;file:string}) {
+function CurrentFile({project,file,revision}:{project:string;file:string;revision:number}) {
   const [sheet,setSheet]=useState<string>();
   const content=useListing<WorkspaceFilePreview & {bytes:number}>('v1/file-inspect?'+new URLSearchParams({
     project,file,objects:'1',...(sheet===undefined?{}:{sheet}),
-  }),0);
+  }),revision);
   if(!content)return <p role="status">正在打开文件…</p>;
   const preview=content.data;
   if(!preview||preview.file!==file)return <p className="wd-resource-error" role="alert">{content.error||'文件路径已变化，请返回目录重新选择。'}</p>;
-  return <section className="pl-preview" aria-label="当前项目文件">
+  return <section className="pl-preview" aria-label="当前项目文件" aria-busy={content.refreshing}>
     <header>
       <h2>{file.split('/').at(-1)}</h2>
       <span title={'SHA-256 '+preview.sha256}>{formatSize(preview.bytes)} · {preview.sha256.slice(0,12)}</span>
       {(preview.data!==undefined||preview.kind==='text')&&
-        <Button type="button" variant="outline" size="sm" onClick={()=>downloadWorkspaceFile(preview)}><Download/>下载文件</Button>}
+        <Button type="button" variant="outline" size="sm" disabled={content.refreshing} onClick={()=>downloadWorkspaceFile(preview)}><Download/>下载文件</Button>}
     </header>
     <FileObjectContents key={preview.sha256} preview={preview} onSheet={setSheet}/>
   </section>;
@@ -138,7 +139,7 @@ export function ProjectLibrary({route}:{route:string}) {
   return <div className="wd-resource-content wd-project-library">
     <header className="wd-resource-header">
       <div><h1>资料库</h1><p>文件保留在项目原目录。</p></div>
-      <Button type="button" variant="outline" size="sm" onClick={()=>refresh(n=>n+1)}><RefreshCw/>刷新</Button>
+      <Button type="button" variant="outline" size="sm" disabled={!catalog||catalog.refreshing} onClick={()=>refresh(n=>n+1)}><RefreshCw/>{catalog?.refreshing?'刷新中…':'刷新'}</Button>
     </header>
     {!catalog?<p role="status">正在读取项目…</p>:catalog.error?<p className="wd-resource-error" role="alert">{catalog.error}</p>:
       !projects.length?<div className="wd-resource-empty"><h2>暂无可浏览的项目</h2><a href="#workspace">前往工作区新建项目</a></div>:<>
@@ -153,14 +154,14 @@ export function ProjectLibrary({route}:{route:string}) {
           <a aria-current={versions?'page':undefined} href={href(project.id,{versions:'1'})}>成果快照</a>
         </nav>}
       </div>
-      {!project?<p role="alert">此项目已不可用，请重新选择。</p>:versions?<Snapshots key={project.id} project={project.id}/>:<>
+      {!project?<p role="alert">此项目已不可用，请重新选择。</p>:versions?<Snapshots key={project.id+":"+catalog.revision} project={project.id}/>:<>
         {(file||folder)&&<nav className="pl-path" aria-label="项目目录">
           <a href={href(project.id)} title={project.root}><Folder aria-hidden="true"/>{project.name}</a>
           {segments.map((part,index)=><span key={index}><ChevronRight aria-hidden="true"/>
             <a href={href(project.id,{folder:segments.slice(0,index+1).join('/')})}>{part}</a>
           </span>)}
         </nav>}
-        {file?<CurrentFile key={route} project={project.id} file={file}/>:<CurrentFolder key={route} project={project.id} folder={folder}/>}
+        {file?<CurrentFile key={route} project={project.id} file={file} revision={catalog.revision}/>:<CurrentFolder key={route} project={project.id} folder={folder} revision={catalog.revision}/>}
       </>}
     </>}
   </div>;

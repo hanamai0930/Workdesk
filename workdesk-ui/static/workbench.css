@@ -560,7 +560,9 @@ body.workdesk[data-v21-chrome][data-active-page=settings]:has(.wd-settings-stand
 @media(min-width:941px) {
   body.workdesk[data-v21-chrome]:not([data-sidebar=closed]) .wk-shell:has(.wk-v21-sidebar) [data-management-navigation] {display:none}
 }
-body.workdesk[data-v21-chrome] .wk-main:has(.sp-heading h1,.ex-page-title,.wd-resource-header) .wk-location-label {display:none}
+/* Keep the header height independent of when the first response supplies a title. */
+body.workdesk[data-v21-chrome]:is([data-active-page=resources],[data-active-page=extensions]) .wk-location-label,
+body.workdesk[data-v21-chrome] .wk-shell:has(.wk-v21-sidebar) .wk-location-label {display:none}
 body.workdesk[data-v21-chrome] .wk-main {background:var(--wk-side)}
 body.workdesk[data-v21-chrome] .wk-main #main {background:var(--wk-side)}
 body.workdesk[data-v21-chrome] .wk-v21-sidebar a{padding:8px 10px;margin:2px 0}

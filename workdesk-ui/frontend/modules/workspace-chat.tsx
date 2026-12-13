@@ -204,14 +204,14 @@ function CandidateCompare({messages,view,onQuote,onClose}:{messages:Message[];vi
   </section>;
 }
 
-export function WorkspaceChatPage({view}:{view:View}) {
+export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:boolean}) {
   const [data,setData]=useState<ChatRead>();
   const [preparedTeam,setPreparedTeam]=useState<{destination:string;label:string}>();
   useEffect(()=>setPreparedTeam(undefined),[view.chatId,view.channel,view.side,view.taskId]);
   const collaborations=useRef<Partial<Record<Side,CollaborationHandle|null>>>({});
   const [steerNotice,setSteerNotice]=useState('');
   const [workData,setWorkData]=useState<{chatId:string;value:WorkRead}>();
-  const [roomData,setRoomData]=useState<{key:string;side:Side;value:ChatRead}>();
+  const [roomData,setRoomData]=useState<{key:string;value:ChatRead}>();
   const [readError,setReadError]=useState('');
   const [workError,setWorkError]=useState('');
   const [actionError,setActionError]=useState('');
@@ -220,7 +220,6 @@ export function WorkspaceChatPage({view}:{view:View}) {
   const [workRevision,setWorkRevision]=useState(0);
   const [newChatVersion,setNewChatVersion]=useState(0);
   const [intendedProject,setIntendedProject]=useState<string|null>(null);
-  const starting=!view.chatId&&view.side==='chat'&&!!data;
   const [drafts,setDrafts]=useState<Record<string,Draft>>({});
   const [answerDrafts,setAnswerDrafts]=useState<Record<string,{id:string;text:string}|undefined>>({});
   const [baselines,setBaselines]=useState<Record<string,FileTarget[]>>({});
@@ -283,9 +282,16 @@ export function WorkspaceChatPage({view}:{view:View}) {
   const currentDraftKey=draftKey(view);
   const draft=drafts[currentDraftKey]||emptyDraft;
   const sideKey=(side:Side)=>draftKey({...view,side});
+  const uncertain=pending.filter(item=>[key,workOwner(view),decisionOwner(view),'workspace-collaboration:'+view.chatId+':'+view.channel,'workspace-chat:new'].includes(item.owner||''));
+  const blocked=busy||!!uncertain.length;
+  // Only an explicit draft or an empty workspace should show the new-chat composer.
+  const recentTarget=resumeRecent&&!blocked&&data?data.chats.filter(item=>!item.archived&&
+    (view.side==='chat'||item.project_id&&data.projects.find(p=>p.id===item.project_id)?.kind!=='pure'))
+    .sort((a,b)=>b.updated-a.updated)[0]:undefined;
+  const starting=!view.chatId&&view.side==='chat'&&!!data&&!recentTarget;
   // A draft has no persisted identity. Only the first successful message creates the conversation.
   const room:Room|undefined=starting?{id:'',revision:0,messages:[]}:
-    roomData?.key===key&&roomData.side===view.side?roomData.value.room:undefined;
+    roomData?.key===key?roomData.value.room:undefined;
   const chat:WorkspaceChat|undefined=starting?{id:'',project_id:intendedProject,title:'新聊天',created:0,updated:0}:
     roomData?.key===key?roomData.value.chat:data?.chats.find(value=>value.id===view.chatId);
   useEffect(()=>{
@@ -311,8 +317,6 @@ export function WorkspaceChatPage({view}:{view:View}) {
     return candidates.length===1?candidates[0]:undefined;
   }
   const quota=useWorkspaceQuota(partnerIds.flatMap(provider=>{const c=defaultConnection(provider);return c?[c.connection]:[]}));
-  const uncertain=pending.filter(item=>[key,workOwner(view),decisionOwner(view),'workspace-collaboration:'+view.chatId+':'+view.channel,'workspace-chat:new'].includes(item.owner||''));
-  const blocked=busy||!!uncertain.length;
   const messages=(room?.messages||[]).filter(message=>message.location?.side!=='work');
   const latestWorkMessage=new Map(messages.filter(row=>row.work_id).map(row=>[row.work_id,row.id]));
   const workMessages=(room?.messages||[]).filter(message=>message.location?.side==='work');
@@ -375,13 +379,13 @@ export function WorkspaceChatPage({view}:{view:View}) {
       try {
         const response=await coreClient.request<ChatRead>('v1/workspace-chats'+params,{signal:ctl.signal});
         if(ctl.signal.aborted)return;
-        setData(response);setRoomData({key,side:view.side,value:response});setReadError('');
+        setData(response);setRoomData({key,value:response});setReadError('');
       } catch(error) {if(!ctl.signal.aborted)setReadError(errText(error));}
       if(!ctl.signal.aborted)timer=window.setTimeout(load,2300);
     }
     void load();
     return ()=>{ctl.abort();clearTimeout(timer);};
-  },[key,revision,view.chatId,view.channel,view.side]);
+  },[key,revision,view.chatId,view.channel]);
   useEffect(()=>{
     if(!view.chatId||pure){setWorkError('');return;}
     const ctl=new AbortController();
@@ -399,16 +403,11 @@ export function WorkspaceChatPage({view}:{view:View}) {
     return ()=>{ctl.abort();clearTimeout(timer);};
   },[view.chatId,pure,revision]);
   useEffect(()=>{
-    if(!view.chatId&&!blocked&&data?.chats.length&&/^#workspace(?:\/\/group\/work)?$/.test(location.hash)){
-      const recent=data.chats.filter(item=>!item.archived).sort((a,b)=>b.updated-a.updated);
-      const target=view.side==='work'?recent.find(item=>item.project_id&&data.projects.find(project=>project.id===item.project_id)?.kind!=='pure'):recent[0];
-      if(target){
-        const side=!target.project_id||data.projects.find(item=>item.id===target.project_id)?.kind==='pure'?'chat':
-          view.side==='work'?'work':target.last_side;
-        location.replace(workspaceHref(target.id,target.last_channel||'group',side));
-      }
-    }
-  },[view.chatId,view.side,data?.chats,data?.projects,blocked]);
+    if(!recentTarget||!data||!/^#workspace(?:\/\/group\/work)?$/.test(location.hash))return;
+    const side=!recentTarget.project_id||data.projects.find(item=>item.id===recentTarget.project_id)?.kind==='pure'?'chat':
+      view.side==='work'?'work':recentTarget.last_side;
+    location.replace(workspaceHref(recentTarget.id,recentTarget.last_channel||'group',side));
+  },[recentTarget,view.side,data]);
   useEffect(()=>{setActionError('');setSteerNotice('');setOptionsFor(undefined);setPickingFor(undefined);setToolsFor(undefined);setConfiguration(undefined);setShowFiles(false);setShowEarlier(false);},[key,view.taskId]);
   useEffect(()=>{decisionsDialog.current?.close();continueDialog.current?.close();setChapterTitle('');setChapterNote('');},[key,view.taskId]);
   useEffect(()=>{
@@ -1410,7 +1409,9 @@ export function WorkspaceChatPage({view}:{view:View}) {
     {locationDialog&&<WorkspaceLocationDialog action={locationDialog} projects={projectRows} busy={busy}
       pending={uncertain.filter(item=>String(item.kind).startsWith('workspace-location.')).map(item=>item.id)}
       check={id=>void check(id)} error={actionError} onClose={()=>setLocationDialog(undefined)} onSubmit={saveLocation}/>}
-    {!chat?<section className="wd-chat-home empty">
+    {!chat&&!readError&&!actionError&&!uncertain.length&&(!data||view.chatId||recentTarget)?
+      <section className="wd-chat-home empty" role="status">{view.chatId||recentTarget?'正在读取聊天…':'正在读取工作区…'}</section>:
+    !chat?<section className="wd-chat-home empty">
       <MessagesSquare aria-hidden="true" size={34}/><h1>协作工作台</h1>
       {readError?<p role="alert">{readError} <button className="chip" onClick={reload}>重新读取</button></p>:
         !data?<p role="status">正在读取工作区…</p>:view.chatId?<p role="status">正在读取聊天…</p>:<p>选择工作区或开始一条新聊天。</p>}

@@ -21,40 +21,47 @@ function statusLabel(n:Notice){
 }
 
 export function SettingsInbox(){
-  const [revision,setRevision]=useState(0),[items,setItems]=useState<Notice[]>([]);
+  const [revision,setRevision]=useState(0);
   const [projects,setProjects]=useState<{id:string;name:string}[]>([]);
   const [project,setProject]=useState(''),[status,setStatus]=useState('OPEN'),[limit,setLimit]=useState(25);
-  const [more,setMore]=useState(false),[error,setError]=useState(''),[busy,setBusy]=useState(false);
+  const [result,setResult]=useState<{status:string;project:string;items:Notice[];more:boolean}>();
+  const current=result?.status===status&&result.project===project?result:undefined;
+  const items=current?.items||[];
+  const [error,setError]=useState(''),[busy,setBusy]=useState(false);
   const [category,setCategory]=useState('todo'),[title,setTitle]=useState(''),[due,setDue]=useState(''),[task,setTask]=useState('');
   useEffect(()=>{
-    let active=true;
+    const controller=new AbortController(),{signal}=controller;
     async function loadProjects(){
       const all:{id:string;name:string}[]=[];let cursor='0',morePages=true;
-      while(morePages){const page=await coreClient.request<{projects:typeof all;cursor:string;has_more:boolean}>('v2/projects?limit=200&cursor='+cursor);
+      while(!signal.aborted&&morePages){const page=await coreClient.request<{projects:typeof all;cursor:string;has_more:boolean}>('v2/projects?limit=200&cursor='+cursor,{signal});
         all.push(...page.projects);cursor=page.cursor;morePages=page.has_more;}
-      if(active)setProjects(all);
+      if(!signal.aborted)setProjects(all);
     }
-    loadProjects().catch(e=>{if(active)setError(String(e.message||e));});return()=>{active=false;};
+    loadProjects().catch(e=>{if(!signal.aborted)setError(String(e.message||e));});return()=>controller.abort();
   },[]);
   useEffect(()=>{
-    let active=true;
+    const controller=new AbortController(),{signal}=controller;
+    let timer:number|undefined;
     const read=async()=>{
       const rows:Notice[]=[];let cursor='0',hasMore=true;
-      while(rows.length<limit&&hasMore){
+      while(!signal.aborted&&rows.length<limit&&hasMore){
         const q=new URLSearchParams({project_id:project,limit:String(Math.min(100,limit-rows.length)),cursor});
         if(status==='COMPLETED')q.set('completion','only');
         else {
           q.set('state',status);
           if(status==='OPEN')q.set('completion','exclude');
         }
-        const data=await coreClient.request<{notifications:Notice[];cursor:string;has_more:boolean}>('v2/notifications?'+q);
+        const data=await coreClient.request<{notifications:Notice[];cursor:string;has_more:boolean}>('v2/notifications?'+q,{signal});
         rows.push(...data.notifications);cursor=data.cursor;hasMore=data.has_more;
       }
-      if(active){setItems(rows);setMore(hasMore);}
+      if(!signal.aborted)setResult({status,project,items:rows,more:hasMore});
     };
-    const refresh=()=>read().catch(e=>{if(active)setError(String(e.message||e));});
-    void refresh();const timer=window.setInterval(refresh,15000);
-    return ()=>{active=false;clearInterval(timer);};
+    const refresh=async()=>{
+      try{await read();}catch(e){if(!signal.aborted)setError(e instanceof Error?e.message:String(e));}
+      if(!signal.aborted)timer=window.setTimeout(refresh,15000);
+    };
+    void refresh();
+    return ()=>{controller.abort();window.clearTimeout(timer);};
   },[revision,status,project,limit]);
   async function submit(kind:string,payload:object){
     if(busy)return;setBusy(true);setError('');
@@ -77,7 +84,8 @@ export function SettingsInbox(){
         <label>关联任务标识（可选）<Input value={task} onChange={e=>setTask(e.target.value)}/></label>
         {category==='reminder'&&<label>提醒时间<Input required type="datetime-local" value={due} onChange={e=>setDue(e.target.value)}/></label>}
         <Button type="submit" disabled={busy||!project}>保存到所选项目</Button></form></details>
-    {!items.length&&<p className="wd-settings-empty">当前没有此范围的通知。</p>}
+    {!current&&!error&&<p className="wd-settings-empty" role="status">正在读取通知…</p>}
+    {current&&!items.length&&<p className="wd-settings-empty">当前没有此范围的通知。</p>}
     {!!items.length&&<div className="wd-inbox-list">{items.map(n=>{
       const time=n.due_at||n.at;
       const projectName=projects.find(p=>p.id===n.project_id)?.name;
@@ -105,6 +113,6 @@ export function SettingsInbox(){
         </div>
       </article>;
     })}</div>}
-    {more&&<Button variant="outline" onClick={()=>setLimit(n=>n+25)}>加载更多通知</Button>}
+    {current?.more&&<Button variant="outline" onClick={()=>setLimit(n=>n+25)}>加载更多通知</Button>}
   </section>;
 }

@@ -1,8 +1,9 @@
-import { useEffect, useState, useSyncExternalStore } from 'react';
+import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import { Link, Package, ScrollText, Search } from 'lucide-react';
 import {SceneSharing} from './scene-sharing';
 import { loadLegacyModule } from '../core/legacy-loader';
+import { coreClient } from '../core/client';
 import {NativeCapabilities} from './native-capabilities';
 import { Button } from '../components/ui/button';
 import { Card } from '../components/ui/card';
@@ -43,7 +44,6 @@ type ExtensionCatalog = {
 };
 
 type Support = {
-  request<T>(route: string): Promise<T>;
   command<T>(kind: string, payload: object): Promise<T>;
 };
 
@@ -117,33 +117,40 @@ function ExtensionEntries({catalog, category, busy, toggle, navigation}: {
 export function SettingsExtensions({focus}:{focus?:string}) {
   const [catalog, setCatalog] = useState<ExtensionCatalog>();
   const category = extensionTabs.find(([id])=>focus===id)?.[0] ?? 'plugins';
-  const nativeTab = focus==='native'||focus?.startsWith('native-');
+  const nativeTab = focus==='native'||!!focus?.startsWith('native-');
   const sceneTab = focus==='scenes';
   const [sceneId, setSceneId] = useState('');
   const [refresh, setRefresh] = useState(0);
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
+  const catalogRead = useRef<AbortController | null>(null);
   useEffect(() => {
-    let active = true;
     setError('');
-    support().request<ExtensionCatalog>('extensions').then(data => {
-      if (active) setCatalog(data);
+    if(nativeTab)return;
+    const read=new AbortController();
+    catalogRead.current=read;
+    coreClient.request<ExtensionCatalog>('v1/extensions',{signal:read.signal}).then(data => {
+      if (!read.signal.aborted) setCatalog(data);
     }).catch(() => {
-      if (active) setError('无法读取扩展列表。');
+      if (!read.signal.aborted) setError('无法读取扩展列表。');
     });
-    return () => { active = false; };
-  }, [refresh]);
+    return () => { read.abort(); catalogRead.current=null; };
+  }, [refresh,nativeTab]);
 
   async function toggle(row: ExtensionEntry, type: 'capability' | 'extension') {
     if (busy) return;
+    const read=catalogRead.current;
     setBusy(true);
     setError('');
     try {
       if(row.kind==='WORKSPACE_COLLABORATION')await support().command('workspace-collaboration.enable',{revision:row.revision,enabled:!row.enabled});
       else await support().command(`${type}.enable`, { id: row.id, revision: row.revision, enabled: !row.enabled });
-      setCatalog(await support().request<ExtensionCatalog>('extensions'));
+      if(read&&!read.signal.aborted){
+        const data=await coreClient.request<ExtensionCatalog>('v1/extensions',{signal:read.signal});
+        if(!read.signal.aborted)setCatalog(data);
+      }else setRefresh(n=>n+1);
     } catch {
-      setError('未确认启用状态，请刷新列表。');
+      if(!read?.signal.aborted)setError('未确认启用状态，请刷新列表。');
     } finally {
       setBusy(false);
     }
