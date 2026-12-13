@@ -10,7 +10,7 @@ import (
 	"workdesk/core/internal/storage"
 )
 
-const localMemorySemantics = "local-source-clauses/2"
+const localMemorySemantics = "local-source-clauses/3"
 
 // This parser extracts bounded propositions and their causal/temporal links
 // from saved local text. It neither calls a model nor treats suggestions,
@@ -124,12 +124,26 @@ func memoryExtractPropositions(ref memorySource) []memoryProposition {
 		if text == "" || !memorySentenceIsFactual(text, question) {
 			return
 		}
+		// A committed rule and its qualifiers form one fact. Splitting every
+		// comma loses exceptions and ordering ("先…，再…"). Keep these short
+		// statements intact but still split independent facts and causal links.
+		if ref.Role == "user" {
+			if p, ok := memoryRule(text); ok {
+				carry = p.Subject
+				key := "rule:" + text
+				if groups[key] == nil {
+					groups[key] = &p
+					order = append(order, key)
+				}
+				return
+			}
+		}
 		sentenceSubject := memorySubject(text, ref.Title)
 		if sentenceSubject == "" || (carry != "" && memoryEntity.FindString(text) == "" && memoryClauseContinuesSubject(text)) {
 			sentenceSubject = carry
 		}
 		clauses := strings.FieldsFunc(text, func(r rune) bool { return r == '，' || r == ',' || r == '；' || r == ';' })
-		for _, part := range clauses {
+		for i, part := range clauses {
 			part = strings.TrimSpace(part)
 			if part == "" || len([]rune(part)) > 130 {
 				continue
@@ -137,6 +151,12 @@ func memoryExtractPropositions(ref memorySource) []memoryProposition {
 			if cause := memoryCause.FindStringSubmatch(part); len(cause) > 1 && carry != "" {
 				if prior := groups[strings.ToLower(carry)]; prior != nil && (len(prior.Decisions) > 0 || prior.State != "" || len(prior.Attempts) > 0 || len(prior.Progress) > 0) {
 					prior.Reasons = append(prior.Reasons, strings.TrimSpace(cause[1]))
+					continue
+				}
+			}
+			if i > 0 && strings.HasPrefix(part, "先") && !strings.HasPrefix(part, "先不") {
+				if prior := groups[strings.ToLower(carry)]; prior != nil && prior.State == "active" {
+					prior.Next = append(prior.Next, part)
 					continue
 				}
 			}
@@ -181,9 +201,11 @@ func memoryExtractPropositions(ref memorySource) []memoryProposition {
 			if memoryContains(part, "放弃", "不再继续", "取消这个", "取消该") && !memoryContains(part, "不要放弃", "没有放弃", "未放弃", "不放弃", "暂不放弃") {
 				p.State = "abandoned"
 			}
-			if !future && memoryContains(part, "已恢复", "恢复了", "现在恢复", "重新开始", "现已继续", "继续绘图", "恢复绘图", "重新绘图", "已重开") && !memoryContains(part, "未恢复", "没有恢复", "还没恢复", "尚未恢复", "不要恢复", "不恢复") {
+			if !future && memoryContains(part, "已恢复", "恢复了", "现在恢复", "决定恢复", "确定恢复", "重新开始", "现已继续", "继续绘图", "恢复绘图", "重新绘图", "已重开") && !memoryContains(part, "未恢复", "没有恢复", "还没恢复", "尚未恢复", "不要恢复", "不恢复", "未决定恢复", "没有决定恢复", "没决定恢复", "再决定恢复") {
 				p.State = "active"
-				p.Progress = append(p.Progress, part)
+				if !memoryContains(part, "决定恢复") {
+					p.Progress = append(p.Progress, part)
+				}
 			}
 			if memoryContains(part, "下一步", "接下来", "随后要", "准备先", "后续将") {
 				p.Next = append(p.Next, part)
@@ -194,7 +216,7 @@ func memoryExtractPropositions(ref memorySource) []memoryProposition {
 			if memoryFirstPersonPreference.MatchString(part) {
 				p.Preferences = append(p.Preferences, part)
 			}
-			if ref.Role == "user" && memoryContains(part, "以后", "默认采用", "默认使用", "默认用", "之后都", "统一使用", "统一采用", "不要再", "以后都", "今后", "始终", "长期", "必须遵守") && !future {
+			if ref.Role == "user" && memoryIsInstruction(part) && !future {
 				p.Instructions = append(p.Instructions, part)
 			}
 			if memoryContains(part, "尝试过", "试过", "试了一", "试了", "测试过", "已尝试", "已经尝试", "跑过", "测过") && !memoryContains(part, "未尝试", "没尝试", "没有尝试", "没试过", "没有试过") {
@@ -205,7 +227,7 @@ func memoryExtractPropositions(ref memorySource) []memoryProposition {
 			}
 		}
 	}
-	for _, r := range ref.Quote {
+	for _, r := range memoryMainText(ref.Quote) {
 		if strings.ContainsRune("。！？!?\n；;", r) {
 			process(sentence.String(), r == '?' || r == '？')
 			sentence.Reset()
@@ -313,7 +335,14 @@ func rememberConversationSemantics(s *storage.Session, command, project string, 
 			scopeLinks = nil
 		}
 
+		// Retain the original topic prefix to find older summaries of the
+		// same source, even when its display title is now more specific.
 		prefix := semanticTopicPrefix(owner, p.Subject)
+		if p.Subject == "本项目" || p.Subject == "这个项目" || p.Subject == "当前项目" || p.Subject == "未指明对象" {
+			if len(p.Decisions) != 0 {
+				p.Subject = memoryRuleTitle(p.Decisions[0])
+			}
+		}
 		track := ref.Room
 		if owner != "" && ref.Role == "user" {
 			track = owner
@@ -322,8 +351,16 @@ func rememberConversationSemantics(s *storage.Session, command, project string, 
 			track = "personal"
 		}
 		actor := ref.Role + ":" + ref.Partner
+		originalKey := prefix + memoryHash([]string{track, actor})
+		if ref.Role == "user" && memoryRoomOnly(ref.Quote) {
+			track = ref.Room
+		}
 		key := prefix + memoryHash([]string{track, actor})
-		if p.Subject == "未指明对象" || ref.At <= 0 {
+		// "本项目", "报告", "表达偏好" etc. are search hints, not
+		// evidence that the user is replacing a previous decision.
+		if p.State == "" && p.Availability == "" {
+			key += ":" + memoryHash([]any{p.Decisions, p.Preferences, p.Instructions, p.Next, p.Reasons})
+		} else if p.Subject == "未指明对象" || ref.At <= 0 {
 			key += ":" + memoryHash([]string{ref.Kind, ref.ID})
 		}
 		rows, e := s.Execute("SELECT data FROM collaboration WHERE kind=? AND json_extract(data,'$.auto_key') LIKE ? ORDER BY updated DESC LIMIT 100", []any{memoryKind, prefix + "%"})
@@ -332,15 +369,28 @@ func rememberConversationSemantics(s *storage.Session, command, project string, 
 		}
 		previous := []memoryRecord{}
 		already := false
+		body := memorySemanticBody(p, ref)
+		priorID := ""
 		for _, raw := range rows.Rows {
 			var old memoryRecord
-			if json.Unmarshal([]byte(str(raw[0])), &old) != nil || old.Formation != "automatic" {
+			if json.Unmarshal([]byte(str(raw[0])), &old) != nil || len(old.Sources) == 0 {
 				continue
 			}
-			for _, source := range old.Sources {
-				if source.Kind == ref.Kind && source.ID == ref.ID && source.Room == ref.Room && source.Hash == ref.Hash {
+			// Re-extraction may improve a previously truncated statement or
+			// separate facts which used to share a generic key. Only replace
+			// this exact automated source, never a manual edit or archive.
+			source := old.Sources[0]
+			if (old.AutoKey == key || old.AutoKey == originalKey) &&
+				source.Kind == ref.Kind && source.ID == ref.ID && source.Room == ref.Room && source.Hash == ref.Hash {
+				if old.Formation != "automatic" || old.State != "ACTIVE" || old.Revision != 1 ||
+					(old.AutoKey == key && (old.Body == body || strings.HasPrefix(old.Body, body+"\n"))) {
 					already = true
+					break
 				}
+				priorID = old.ID
+			}
+			if old.Formation != "automatic" {
+				continue
 			}
 			if old.State == "ACTIVE" && liveMemory(s, old, 0) {
 				previous = append(previous, old)
@@ -350,7 +400,7 @@ func rememberConversationSemantics(s *storage.Session, command, project string, 
 			continue
 		}
 		sort.SliceStable(previous, func(i, j int) bool { return semanticSourceTime(previous[i]) > semanticSourceTime(previous[j]) })
-		row := memoryRecord{Project: owner, RecordType: "historical_fact", Area: "note", Title: p.Subject, Body: memorySemanticBody(p, ref), AutoKey: key, Sources: []memorySource{ref}, Links: scopeLinks, Lifecycle: p.State}
+		row := memoryRecord{Project: owner, RecordType: "historical_fact", Area: "note", Title: p.Subject, Body: body, AutoKey: key, Supersedes: priorID, Sources: []memorySource{ref}, Links: scopeLinks, Lifecycle: p.State}
 		if ref.Role != "user" {
 			row.RecordType = "observation"
 			row.Condition = "伙伴观察，待核实。"
@@ -431,14 +481,15 @@ func semanticSourceTime(row memoryRecord) float64 {
 }
 
 func projectSemanticRecords(project string, r []any, ref memorySource) []memoryRecord {
-	progress, next, constraints, goal := str(r[6]), str(r[4]), str(r[5]), str(r[3])
+	progress, next := memoryMainText(str(r[6])), memoryMainText(str(r[4]))
+	constraints, goal := memoryMainText(str(r[5])), memoryMainText(str(r[3]))
 	factRef := ref
 	factRef.Role = "user"
 	factRef.Quote = progress + "。" + constraints + "。下一步：" + next
 	extracted := memoryExtractPropositions(factRef)
 
 	short := []string{}
-	if len(extracted) > 0 && !memoryContains(progress, "日志", "执行成功", "已收到", "已完成任务") {
+	if !memoryContains(progress, "日志", "执行成功", "已收到", "已完成任务") {
 		short = memoryAddLine(short, "手头进展", progress)
 	}
 	long := memoryAddLine(nil, "目标", goal)

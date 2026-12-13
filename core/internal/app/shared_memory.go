@@ -427,7 +427,7 @@ func memoryDerivedAncestry(s *storage.Session, task, attempt string, depth int) 
 	if depth > 16 {
 		return errors.New("记忆来源血缘过深，停止自动提炼")
 	}
-	query := "SELECT t.spec,a.baseline FROM tasks t JOIN attempts a ON a.task_id=t.id WHERE t.id=?"
+	query := "SELECT t.spec,a.baseline,a.result FROM tasks t JOIN attempts a ON a.task_id=t.id WHERE t.id=?"
 	args := []any{task}
 	if attempt != "" {
 		query += " AND a.id=?"
@@ -452,8 +452,28 @@ func memoryDerivedAncestry(s *storage.Session, task, attempt string, depth int) 
 	context, _ := baseline["memory_context"].(map[string]any)
 	cooperative, _ := spec["cooperative"].(map[string]any)
 	refs := append(anyRows(context["memories"]), anyRows(cooperative["memory_references"])...)
-	refs = append(refs, anyRows(context["knowledge"])...)
-	refs = append(refs, anyRows(cooperative["knowledge_references"])...)
+	// A completed send may have lost access to a page between reservation
+	// and dispatch. An explicit empty list is distinct from a legacy result.
+	var result map[string]any
+	if raw := str(rows.Rows[0][2]); raw != "" && json.Unmarshal([]byte(raw), &result) != nil {
+		return errors.New("工作回复的实际引用不可核对")
+	}
+	if used, ok := result["knowledge_used"]; ok {
+		list, valid := used.([]any)
+		if !valid {
+			return errors.New("工作回复的知识引用格式无效")
+		}
+		for _, item := range list {
+			ref, valid := item.(map[string]any)
+			if !valid || ref["record_type"] != "knowledge" {
+				return errors.New("工作回复的知识引用身份不完整")
+			}
+			refs = append(refs, ref)
+		}
+	} else {
+		refs = append(refs, anyRows(context["knowledge"])...)
+		refs = append(refs, anyRows(cooperative["knowledge_references"])...)
+	}
 	return memoryReferencesAvailable(s, refs, depth)
 }
 func memoryReferencesAvailable(s *storage.Session, refs []map[string]any, depth int) error {
@@ -907,17 +927,7 @@ func memoryContext(s *storage.Session, q url.Values, policy memoryPolicy) (map[s
 	}
 	hits := []hit{}
 	globalCount := 0
-	parsed := []memoryRecord{}
-	superseded := map[string]bool{}
-	for _, raw := range rows.Rows {
-		var row memoryRecord
-		if json.Unmarshal([]byte(str(raw[0])), &row) == nil {
-			parsed = append(parsed, row)
-			if row.Supersedes != "" {
-				superseded[row.Supersedes] = true
-			}
-		}
-	}
+	parsed, superseded := memoryTimeline(rows.Rows)
 	for _, row := range parsed {
 		if len(frozen) > 0 && !frozen[memoryKey(row.ID, row.Revision)] {
 			continue
@@ -934,10 +944,11 @@ func memoryContext(s *storage.Session, q url.Values, policy memoryPolicy) (map[s
 				globalInstruction = false
 			}
 		}
-		if globalInstruction && globalCount >= 2 && memoryRelevance(topic, row.Title+" "+row.Body+" "+row.Condition) == 0 {
+		relevance := memoryRelevance(topic, row.Title+" "+row.Body+" "+row.Condition)
+		if globalInstruction && globalCount >= 2 && relevance == 0 {
 			continue
 		}
-		score := memoryRelevance(topic, row.Title+" "+row.Body+" "+row.Condition)
+		score := relevance
 		sameProject := project != "" && row.Project == project
 		matchedLink := false
 		if sameProject {
@@ -961,7 +972,7 @@ func memoryContext(s *storage.Session, q url.Values, policy memoryPolicy) (map[s
 				matchedLink = true
 			}
 		}
-		if topic != "" && memoryRelevance(topic, row.Title+" "+row.Body+" "+row.Condition) == 0 && !globalInstruction && !(row.RecordType == "user_instruction" && (sameProject || matchedLink)) {
+		if topic != "" && relevance == 0 && !globalInstruction && !(row.RecordType == "user_instruction" && (sameProject || matchedLink)) {
 			continue
 		}
 		if topic == "" && !sameProject && !matchedLink && !globalInstruction {
@@ -1027,6 +1038,12 @@ func memoryRelevance(topic, text string) int {
 				}
 			}
 		}
+	}
+	// A follow-up often asks for the category, while the decision only
+	// mentions a concrete measure. Rank such hits below any literal match.
+	if score == 0 && memoryContains(topic, "统计量", "统计指标", "统计口径", "统计方法") &&
+		memoryContains(text, "均值", "平均数", "中位数", "众数", "极差", "分位数", "方差", "标准差", "百分位") {
+		return 1
 	}
 	return score
 }
@@ -1106,7 +1123,14 @@ func projectWorkMemorySource(s *storage.Session, project string, r []any) (memor
 		return ref, nil
 	}
 	snapshot := map[string]any{"source_id": ref.ID, "revision": ref.Revision, "text_sha256": ref.Hash, "title": str(r[1]), "at": r[8], "project_id": project}
-	if len([]rune(text)) <= memoryBriefLimit {
+	containsMaterial := false
+	for _, field := range r[3:7] {
+		if memoryMainText(str(field)) != strings.TrimSpace(str(field)) {
+			containsMaterial = true
+			break
+		}
+	}
+	if !containsMaterial && len([]rune(text)) <= memoryBriefLimit {
 		snapshot["text"] = text
 	} else {
 		snapshot["pointer_only"] = true
@@ -1384,21 +1408,39 @@ func autoMemory(s *storage.Session, command string, row memoryRecord) (bool, err
 		row.Lifecycle = "active"
 	}
 	memoryPointers(&row)
+	setting := memorySettingKey(row)
+	if setting != "" {
+		row.AutoKey = setting
+	}
 	key := row.AutoKey
-	rows, e := s.Execute("SELECT data FROM collaboration WHERE kind=? AND json_extract(data,'$.auto_key')=? ORDER BY updated DESC LIMIT 1", []any{memoryKind, key})
+	rows, e := s.Execute("SELECT data FROM collaboration WHERE kind=? AND json_extract(data,'$.auto_key')=? ORDER BY json_extract(data,'$.sources[0].at') DESC, updated DESC LIMIT 1", []any{memoryKind, key})
 	if e != nil {
 		return false, e
 	}
 	if len(rows.Rows) > 0 {
 		var prior memoryRecord
 		_ = json.Unmarshal([]byte(str(rows.Rows[0][0])), &prior)
-		if prior.State == "DELETED" {
-			return false, nil
+		if setting != "" {
+			// A refresh can enumerate rooms in any order. Never re-activate
+			// an older value just because its source was scanned last.
+			if semanticSourceTime(prior) > semanticSourceTime(row) ||
+				(semanticSourceTime(prior) == semanticSourceTime(row) && len(prior.Sources) > 0 && memorySourceKey(row.Sources[0]) == memorySourceKey(prior.Sources[0])) {
+				return false, nil
+			}
+			if prior.State == "ACTIVE" && memorySettingKey(prior) == setting {
+				if prior.Body == row.Body && liveMemory(s, prior, 0) {
+					return false, nil
+				}
+				if semanticSourceTime(prior) < semanticSourceTime(row) {
+					row.Supersedes = prior.ID
+				}
+			}
+		} else {
+			if prior.State == "DELETED" || memoryHash(prior.Sources) == memoryHash(row.Sources) && prior.Body == row.Body || prior.Formation == "explicit" && key != "" && prior.RecordType == "user_instruction" {
+				return false, nil
+			}
+			row.Supersedes = prior.ID
 		}
-		if memoryHash(prior.Sources) == memoryHash(row.Sources) && prior.Body == row.Body || (prior.Formation == "explicit" && key != "" && prior.RecordType == "user_instruction") {
-			return false, nil
-		}
-		row.Supersedes = prior.ID
 	}
 	if row.Supersedes == "" && row.Formation == "explicit" {
 		prior, err := alreadyRemembered(s, row)
@@ -1450,10 +1492,13 @@ func refreshMemory(s *storage.Session, command, project, room string) (map[strin
 	if e != nil {
 		return nil, e
 	}
+	// Different rooms are fetched by last activity, not message time.
+	sort.SliceStable(refs, func(i, j int) bool { return refs[i].At < refs[j].At })
 	for _, ref := range refs {
 		if memoryContains(ref.Quote, "不要记住", "不要保存为记忆", "不要写入记忆", "不必记住", "别记住", "不需要记住", "无需记住", "不要形成记忆") {
 			continue
 		}
+		ref.Quote = memoryMainText(ref.Quote)
 		explicit := explicitMemoryRequest(ref)
 		if !policy.Automatic && !explicit {
 			continue

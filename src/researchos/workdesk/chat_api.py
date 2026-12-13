@@ -327,7 +327,10 @@ class ChatAPI:
                 from .chat_api_transport import stream
                 transport=partial(stream,provider)
             if worker['stop'].is_set():state='INTERRUPTED';return
-            self.publish(identity,'SEND_INTENT',text,reasoning,usage,None,memory_used=memory_refs(selected['memories']));sent=True
+            self.publish(identity,'SEND_INTENT',text,reasoning,usage,None,
+                         memory_used=memory_refs(selected['memories']),
+                         knowledge_used=memory_runtime.knowledge_used(selected))
+            sent=True
             for chunk in transport(secret,body,worker['stop'],opened):
                 if worker['stop'].is_set():break
                 if time.monotonic()-started>1800:raise TimeoutError('API请求超过30分钟，未自动重发。')
@@ -364,13 +367,15 @@ class ChatAPI:
             worker['abort']=None
             self.publish(identity,state,text,reasoning,usage,error,final=True,provider_created=provider_created)
 
-    def publish(self,identity,state,text,reasoning,usage,error,final=False,provider_created=None,memory_used=None):
+    def publish(self,identity,state,text,reasoning,usage,error,final=False,provider_created=None,memory_used=None,knowledge_used=None):
         with self.s.store.write() as db:
             turn=self.c.get(db,'ui_chat_turn',identity)
             if turn['state'] not in ACTIVE:return
             if state=='SEND_INTENT':
                 turn['model_requested_at']=pricing_now() if turn.get('provider')=='deepseek' else time.time()
                 turn['memory_used'] = memory_used or []
+                if turn.get('workspace_reply'):
+                    turn['knowledge_used'] = knowledge_used or []
             if provider_created is not None:
                 turn['provider_requested_at']=provider_created
             turn.update(state=('INTERRUPTED' if final else 'STOP_REQUESTED') if turn['stop_requested'] else state,

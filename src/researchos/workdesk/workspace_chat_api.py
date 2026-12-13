@@ -171,9 +171,10 @@ def settle(replies, db, room, request):
     entry.update(status='completed' if completed else 'stopped' if turn['stop_requested'] else 'failed',
                  ended_at=turn['ended'], problem=turn['error'] or (None if completed else '未收到完整回复，未自动重发。'))
     if turn['text'].strip():
+        from .memory_runtime import knowledge_source
         source = {'api_turn_id':turn['id'], 'in_reply_to':question['id'],
                   'context_sources':request.get('context_sources', []),
-                  **{k:request[k] for k in ('knowledge_references',) if k in request},
+                  **knowledge_source(turn, request),
                   'memory_references':request.get('memory_references', []),
                   'decision_refs':request.get('decision_refs', [])}
         if request['mode'] == 'discussion':

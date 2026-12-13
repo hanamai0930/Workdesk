@@ -172,8 +172,9 @@ async function route(){
     }
     const decode=value=>{try{return decodeURIComponent(value||'');}catch{return '';}};
     const channel=decode(parts[2]);
-    const selection=parts[4]==='message'&&parts.length===9&&parts.slice(6).every(value=>/^\d+$/.test(value))?
-      {revision:Number(parts[6]),start:Number(parts[7]),end:Number(parts[8])}:undefined;
+    const selection=parts[4]==='message'&&(parts.length===9||parts.length===10&&/^[a-f0-9]{64}$/.test(parts[9]))&&
+      parts.slice(6,9).every(value=>/^\d+$/.test(value))?
+      {revision:Number(parts[6]),start:Number(parts[7]),end:Number(parts[8]),text_sha256:parts[9]}:undefined;
     window.WorkdeskReact.workspaceChat(document.getElementById('workspace-stage'),{view:{
       chatId:decode(parts[1]),channel:window.WorkdeskReact.partnerIds.includes(channel)?channel:'group',
       side:parts[3]==='work'?'work':'chat',

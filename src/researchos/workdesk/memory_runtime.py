@@ -44,10 +44,35 @@ def reserve(db, spec, topic):
     return selected
 
 
-def reserved_pages(latest, refs):
-    # The Go identity includes scope revision, grant, page revision and body hash.
-    allowed = {row['id'] for row in knowledge_refs(refs)}
-    return [row for row in latest.get('knowledge', []) if row['id'] in allowed][:2]
+def reserved_pages(latest, refs, project):
+    """Recheck the complete frozen pointer, including owner and authorization."""
+    if not project:
+        return []
+    allowed = {row['id']: row for row in knowledge_refs(refs) if row['project_id'] == project}
+    pages = []
+    for page in latest.get('knowledge', []):
+        pointer = allowed.get(page.get('id'))
+        if pointer and all(page.get(key) == value for key, value in pointer.items()):
+            pages.append(page)
+            del allowed[page['id']]
+    return pages[:2]
+
+
+def knowledge_used(selected):
+    """Only direct excerpts and dependencies of answers actually included."""
+    rows = [*selected.get('knowledge', []), *selected.get('history_knowledge', [])]
+    return list({ref['id']: ref for ref in knowledge_refs(rows)}.values())
+
+
+def knowledge_source(delivery, reservation):
+    # Older receipts lack this field. An explicit [] on a new receipt is final.
+    refs = delivery.get('knowledge_used', reservation.get('knowledge_references', []))
+    return {'knowledge_references': refs} if refs else {}
+
+
+def history_allowed(refs, project, valid):
+    return bool(project and refs and len(knowledge_refs(refs)) == len(refs)
+                and all(ref['project_id'] == project and ref['id'] in valid for ref in refs))
 
 
 def room_reservation(db, row, request, current, messages, fallback):
@@ -64,7 +89,7 @@ def room_reservation(db, row, request, current, messages, fallback):
         used = (message.get('source') or {}).get('knowledge_references', [])
         if not used:
             retained.append(message)
-        elif all(ref['id'] in valid for ref in used):
+        elif history_allowed(used, spec['project_id'], valid):
             prior.append(message['id'])
             refs.extend(used)
     request.pop('knowledge_selection', None)
@@ -97,16 +122,37 @@ def room_knowledge(db, room_id, selection):
     prior = []
     for message in history:
         used = message['source'].get('knowledge_references', [])
-        if used and all(ref['id'] in valid for ref in used):
+        if history_allowed(used, selection['project_id'], valid):
             text, _ = excerpt(message['text'], topic_terms(current['text']), 800)
-            prior.append({'id': message['id'], 'role': 'assistant', 'text': text})
-    return {**empty, 'knowledge': reserved_pages(latest, selection['references']), 'previous_replies': prior[-4:]}
+            prior.append(({'id': message['id'], 'role': 'assistant', 'text': text}, used))
+    prior = prior[-4:]
+    return {**empty, 'knowledge': reserved_pages(latest, selection['references'], selection['project_id']),
+            'previous_replies': [answer for answer, _ in prior],
+            'history_knowledge': [ref for _, rows in prior for ref in rows]}
+
+
+def handoff_messages(db, task, turns):
+    """A fresh native session may inherit authorized answers, never just a reservation."""
+    refs = {ref['id']: ref for _, _, used in reversed(turns) for ref in used}
+    valid = set()
+    if refs:
+        latest = context(db, task['spec'], '', knowledge=True, history=list(refs.values()))
+        valid = set(latest.get('valid_knowledge', []))
+    messages = []
+    for user, answer, used in turns:
+        if user:
+            messages.append('用户：' + user[:4000])
+        if answer and (not used or history_allowed(used, task['spec'].get('project_id'), valid)):
+            messages.append('助手：' + answer[:8000])
+            if used:
+                task.setdefault('_memory_context', {}).setdefault('history_knowledge', []).extend(used)
+    return messages
 
 
 def current(db, spec, topic, frozen):
     """A deleted, replaced or disabled memory is not injected from an old reservation."""
     latest = context(db, spec, topic, knowledge=bool(frozen.get('knowledge')))
-    latest['knowledge'] = reserved_pages(latest, frozen.get('knowledge', []))
+    latest['knowledge'] = reserved_pages(latest, frozen.get('knowledge', []), spec.get('project_id'))
     refs = {(row['id'], row['revision']) for row in latest.get('memories', [])}
     return {**latest, 'memories': [row for row in frozen.get('memories', [])
                                  if (row['id'], row['revision']) in refs]}

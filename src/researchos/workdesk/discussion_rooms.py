@@ -611,8 +611,8 @@ class DiscussionRooms:
         source={k:v for k,v in {'task_id':task['id'],'attempt_id':attempt['id'],'run_id':result.get('partner_run_id'),
                                 'session_id':attempt.get('session_id')}.items() if v is not None}
         source['memory_references']=pending.get('memory_references',[])
-        if pending.get('knowledge_references'):
-            source['knowledge_references']=pending['knowledge_references']
+        from .memory_runtime import knowledge_source
+        source.update(knowledge_source(result, pending))
         if row.get('location'):
             source['in_reply_to']=pending['message_ids'][0]
         action_receipt=None

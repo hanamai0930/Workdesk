@@ -468,6 +468,14 @@ func (a *App) readProjectMemory(path string, q url.Values) (any, error) {
 			return nil, e
 		}
 		historyOnly := memoryHistoryOnly(row) || row.State != "ACTIVE" || current.Revision != row.Revision || len(replacements.Rows) > 0
+		if !historyOnly && memorySettingKey(row) != "" {
+			rows, e := s.Execute("SELECT data FROM collaboration WHERE kind=? AND json_extract(data,'$.project_id')=? AND json_extract(data,'$.sources[0].role')='user'", []any{memoryKind, project})
+			if e != nil {
+				return nil, e
+			}
+			_, replaced := memoryTimeline(rows.Rows)
+			historyOnly = replaced[row.ID]
+		}
 		memoryDetailSources(s, &row)
 		return map[string]any{"memory": row, "versions": versions, "history_only": historyOnly}, nil
 	}
@@ -482,23 +490,16 @@ func (a *App) readProjectMemory(path string, q url.Values) (any, error) {
 		return nil, e
 	}
 	values := []json.RawMessage{}
-	superseded := map[string]bool{}
+	var parsed []memoryRecord
+	var superseded map[string]bool
 	if kind == memoryKind {
-		for _, raw := range rows.Rows {
-			var prior struct {
-				Supersedes string `json:"supersedes"`
-			}
-			if json.Unmarshal([]byte(str(raw[0])), &prior) == nil && prior.Supersedes != "" {
-				superseded[prior.Supersedes] = true
-			}
-		}
+		parsed, superseded = memoryTimeline(rows.Rows)
 	}
 	historyCount := 0
 	seen := map[string]bool{}
-	for _, r := range rows.Rows {
-		if kind == memoryKind {
-			var memory memoryRecord
-			if json.Unmarshal([]byte(str(r[0])), &memory) != nil || !liveMemory(s, memory, 0) {
+	if kind == memoryKind {
+		for _, memory := range parsed {
+			if !liveMemory(s, memory, 0) {
 				continue
 			}
 			key := memoryIdentity(memory)
@@ -520,7 +521,9 @@ func (a *App) readProjectMemory(path string, q url.Values) (any, error) {
 				return nil, e
 			}
 			values = append(values, data)
-		} else {
+		}
+	} else {
+		for _, r := range rows.Rows {
 			clean, e := redactMemoryHandoff(s, project, []byte(str(r[0])))
 			if e != nil {
 				return nil, e

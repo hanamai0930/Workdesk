@@ -59,7 +59,7 @@ export type WorkDetail = Work & {instructions:{continuation?:'handoff';id:string
 export type Version = import('./workspace-file-sidebar').WorkspaceFilePreview & {bytes:number};
 export type VersionRead = {file:string; files:string[]; before:Version|null; after:Version|null; diff?:string};
 
-export type View = {chatId:string; channel:string; side:Side; taskId?:string; taskFile?:boolean; workVersion?:string; workAttempt?:string; workInstruction?:string; messageId?:string; selection?:{revision:number;start:number;end:number}};
+export type View = {chatId:string; channel:string; side:Side; taskId?:string; taskFile?:boolean; workVersion?:string; workAttempt?:string; workInstruction?:string; messageId?:string; selection?:{revision:number;start:number;end:number;text_sha256?:string}};
 export const draftHref=(channel:string)=>'#workspace//'+encodeURIComponent(channel)+'/chat';
 export function workspaceHref(chatId:string, channel='group', side:Side='chat', item?:{kind:'task'|'message'; id:string; file?:boolean}) {
   return chatId?'#workspace/'+[chatId,channel,side,...(item?[item.kind,item.id]:[]),...(item?.kind==='task'&&item.file?['file']:[])].map(encodeURIComponent).join('/'):'#workspace';

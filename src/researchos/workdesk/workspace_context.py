@@ -95,7 +95,7 @@ def attempt_original(db,task_id,attempt_id):
     if isinstance(answer,str) and answer.strip():
         yield {'id':attempt_id,'revision':1,'role':'assistant','text':answer,'at':result.get('ended_at') or row['started'],
                'member':{'provider':row['provider']},'source':{'task_id':task_id,'attempt_id':attempt_id,
-               'knowledge_references':json.loads(row['knowledge'] or '[]')}}
+               'knowledge_references':result.get('knowledge_used', json.loads(row['knowledge'] or '[]'))}}
 
 
 def locate(place, message, href):

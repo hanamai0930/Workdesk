@@ -372,6 +372,14 @@ def run(service, identity, stop, resume_mode, note):
     from .attachments import summary
     result['attachments']=summary(service.store,task,attempt) if not resume else []
     if result['state']=='COMPLETED' and (not result.get('known_tools_exited') or (result.get('owned_job') or {}).get('active_processes')!=0):result['state']='SEND_UNKNOWN'
+    if '_memory_context' in task:
+        from .memory_runtime import knowledge_used
+        # Keep the immutable baseline as the reservation. Only a confirmed
+        # delivery establishes provenance for reuse of the resulting answer.
+        if result['state'] == 'COMPLETED':
+            result['knowledge_used'] = knowledge_used(task['_memory_context'])
+        elif result['state'] == 'FAILED_NO_SEND':
+            result['knowledge_used'] = []
     try:atomic_json(service.locations.data/'tasks'/task['id']/'attempts'/identity/'result.json',result)
     except OSError as exc:
         result['state']='SEND_UNKNOWN';result.setdefault('errors',[]).append({'artifact_save_error':str(exc)})

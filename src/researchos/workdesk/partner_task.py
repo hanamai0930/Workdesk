@@ -429,18 +429,19 @@ def run(service, task, attempt, stop, resume=None, note='', *, rpc=None, poll_in
     handoff = (attempt.get('baseline') or {}).get('partner_handoff') or (attempt.get('baseline') or {}).get('partner_model_recovery')
     if handoff:
         from .result_records import delivered_answer
+        from .memory_runtime import handoff_messages
         with service.store.read() as db:
-            messages = []
+            turns = []
             rows = db.execute('SELECT * FROM attempts WHERE task_id=? AND started<? ORDER BY started DESC LIMIT 8',
                               (task['id'], attempt['started'])).fetchall()
             for row in reversed(rows):
                 turn = service.store.attempt_row(row)
                 user = db.execute("SELECT COALESCE(json_extract(payload,'$.user_message'),json_extract(payload,'$.human_note')) FROM events WHERE attempt_id=? AND kind IN ('execution_reserved','single_task_continued') ORDER BY seq DESC LIMIT 1",(turn['id'],)).fetchone()
-                if user and user[0]:
-                    messages.append('用户：'+user[0][:4000])
                 answer = delivered_answer(db, turn)
-                if answer:
-                    messages.append('助手：'+answer[:8000])
+                baseline = (turn.get('baseline') or {}).get('memory_context') or {}
+                used = (turn.get('result') or {}).get('knowledge_used', baseline.get('knowledge', []))
+                turns.append((user[0] if user else '', answer, used if answer else []))
+            messages = handoff_messages(db, task, turns)
         note = ('原任务目标：'+task['spec']['goal']+'\n\n近期对话摘录（此前回合）：\n'+'\n'.join(messages)+'\n\n本轮用户要求：'+note)
     relocated = (attempt.get('baseline') or {}).get('workspace_relocation')
     text = prompt_for(task, note, bool(resume), bool(handoff or relocated), baseline=attempt.get('baseline'))

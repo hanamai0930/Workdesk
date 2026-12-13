@@ -49,6 +49,11 @@ func memoryApplies(row memoryRecord, project, partner, room, dialogue string) bo
 		return false
 	}
 	if row.RecordType != "user_instruction" && row.Formation == "automatic" {
+		// Partner and room links usually describe provenance. A conversation-
+		// only instruction, however, must not follow a topic into another room.
+		if restricted := memoryRoomBoundary(row); restricted != "" {
+			return restricted == room || (room == "" && restricted == dialogue)
+		}
 		return true
 	}
 	for kind, id := range map[string]string{"project": project, "partner": partner, "room": room, "dialogue": dialogue} {
@@ -72,8 +77,20 @@ func memoryApplies(row memoryRecord, project, partner, room, dialogue string) bo
 	return true
 }
 
+func memoryRoomBoundary(row memoryRecord) string {
+	for _, link := range row.Links {
+		if link.Kind == "room" && (row.Formation != "automatic" || memoryRoomOnly(row.Body) || (row.Project == "" && row.Area == "decision")) {
+			return link.ID
+		}
+	}
+	return ""
+}
+
 func memoryIdentity(row memoryRecord) string {
 	links := []string{}
+	if room := memoryRoomBoundary(row); row.Formation == "automatic" && room != "" {
+		links = append(links, "room="+room)
+	}
 	if row.Formation != "automatic" {
 		for _, link := range row.Links {
 			links = append(links, link.Kind+"="+link.ID)
@@ -104,6 +121,25 @@ func alreadyRemembered(s *storage.Session, row memoryRecord) (*memoryRecord, err
 	return nil, nil
 }
 
+// Only a labelled block on its own line or an actual code fence marks the
+// end of the statement. Never trim an exception at a character limit.
+func memoryMainText(text string) string {
+	for start := 0; start < len(text); {
+		line, _, _ := strings.Cut(text[start:], "\n")
+		trimmed := strings.TrimSpace(line)
+		if strings.HasPrefix(trimmed, "```") || strings.HasPrefix(trimmed, "~~~") {
+			return strings.TrimSpace(text[:start])
+		}
+		for _, label := range []string{"原文", "参考材料", "运行日志", "附件", "日志"} {
+			if strings.HasPrefix(trimmed, label+"：") || strings.HasPrefix(trimmed, label+":") {
+				return strings.TrimSpace(text[:start])
+			}
+		}
+		start += len(line) + 1
+	}
+	return strings.TrimSpace(text)
+}
+
 func briefInstruction(text string) string {
 	body := strings.TrimSpace(text)
 	for _, prefix := range []string{"请保存为记忆", "请帮我记住", "帮我记住", "请记住", "记住"} {
@@ -118,15 +154,7 @@ func briefInstruction(text string) string {
 			break
 		}
 	}
-	// Never cut an exception or qualifying clause out of a user instruction.
-	if utf8.RuneCountInString(body) > memoryBriefLimit {
-		for _, separator := range []string{"\n原文：", "\n参考材料：", "\n运行日志：", "\n附件：", "\n日志："} {
-			if point, _, ok := strings.Cut(body, separator); ok {
-				body = strings.TrimSpace(point)
-				break
-			}
-		}
-	}
+	body = memoryMainText(body)
 	if utf8.RuneCountInString(body) > memoryBriefLimit || strings.Contains(body, "~~~") || strings.Count(body, "\n") > 3 {
 		return ""
 	}
@@ -155,7 +183,7 @@ func memoryPersonalIntent(text string) bool {
 }
 
 func memoryExplicitRecord(owner string, ref memorySource) memoryRecord {
-	body := briefInstruction(ref.Quote)
+	body := memoryCurrentSetting(briefInstruction(ref.Quote))
 	if memoryPersonalIntent(body) {
 		owner = ""
 	}
@@ -166,7 +194,10 @@ func memoryExplicitRecord(owner string, ref memorySource) memoryRecord {
 	if memoryRoomOnly(body) || (owner == "" && !memoryPersonalIntent(body)) {
 		links = append(links, memoryLinkRef{"room", ref.Room})
 	}
-	subject := memorySubject(body, "")
+	subject := memorySettingName(body)
+	if subject == "" {
+		subject = memorySubject(body, "")
+	}
 	if subject == "" || subject == "未指明对象" {
 		subject = "用户约定"
 	}

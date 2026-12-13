@@ -314,18 +314,27 @@ class ResourceSpace:
                 raise ValueError('项目记忆已变更或失效，请重新选择。')
             return {'kind':'memory', 'href':'#resources/memory?' + urlencode(
                 {'project_id':project, 'id':identity, 'revision':ref['revision']})}
-        if ref.get('kind') == 'message' and set(ref) == {'kind','chat_id','channel','message_id','revision','text_sha256'}:
+        message_fields = {'kind', 'chat_id', 'channel', 'message_id', 'revision', 'text_sha256'}
+        if ref.get('kind') == 'message' and set(ref) in (message_fields, message_fields | {'start', 'end'}):
             from .discussion_rooms import text_hash
             from .discussion_references import workspace_message_href
-            if not all(isinstance(v, str) for k,v in ref.items() if k!='revision'):
+            if not all(isinstance(ref[k], str) for k in message_fields - {'revision'}):
                 raise ValueError('聊天来源无效。')
             room = service.workspace_chats.room(db, ref['chat_id'], ref['channel'])
             message = next((m for m in room['messages'] if m['id']==ref['message_id']), None)
             if (not message or message['role'] not in ('user','assistant') or message['revision']!=ref['revision']
                     or text_hash(message['text'])!=ref['text_sha256']):
                 raise ValueError('聊天原文已变更，请重新选择。')
-            return {'kind':'message', 'revision':ref['revision'], 'text_sha256':ref['text_sha256'],
-                    'href':workspace_message_href(message.get('location') or room['location'], message['id'])}
+            origin = {'kind':'message', 'revision':ref['revision'], 'text_sha256':ref['text_sha256'],
+                      'href':workspace_message_href(message.get('location') or room['location'], message['id'])}
+            if 'start' in ref:
+                # The editor may rewrite the note. Keep only offsets into the verified original.
+                start, end = ref['start'], ref['end']
+                if (type(start) is not int or type(end) is not int or not 0 <= start < end <= len(message['text'])
+                        or not message['text'][start:end].strip()):
+                    raise ValueError('聊天选段无效，请重新选择。')
+                origin.update(start=start, end=end)
+            return origin
         raise ValueError('知识来源无效。')
 
     def import_workspace_file(self, service, db, payload):

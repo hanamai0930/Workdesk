@@ -3,6 +3,7 @@ package app
 import (
 	"encoding/json"
 	"net/url"
+	"regexp"
 	"strings"
 	"unicode"
 	"workdesk/core/internal/storage"
@@ -64,6 +65,124 @@ func knowledgeTerms(topic string) map[string]int {
 	return terms
 }
 
+// Suppress a status-only message, never a follow-up request in the same turn.
+var knowledgeStatus = regexp.MustCompile(
+	`^我?(?:只是|仅仅|仅|就)?(?:通知你|告诉你|知会|告知|同步一下|报备|通知[：:，,])|仅供知悉|` +
+		`(?:已经|已|刚刚|刚|现已)(?:完成|提交|上交|发送|发出|收到|送到|送达|到达|更新|上传|交付|签收|归档|发布|处理完|结束|办妥)(?:了|啦)?[。.!！\s]*$`)
+var knowledgeRequest = regexp.MustCompile(
+	`[?？吗]|如何|怎么|什么|是否|为何|多少|哪个|哪些|能否|要不要|帮我|麻烦|帮忙|需要你|能不能|记得|查一下|看一下|看看|检查一下|确认一下|` +
+		`(?:^|[，,。；;：:\s])(?:再|也|顺便|还要|另外)?(?:请|按|把|查询|查找|检查|核对|找出|给我|补充|修改|整理|继续|对照|解释|分析|提供)`)
+
+// Related vocabulary is weak evidence. Require two different facets plus
+// independent subject evidence in the title, never a synonym alone.
+var knowledgeWordGroups = [][]string{
+	{"报告", "小结", "总结", "汇报"},
+	{"格式", "写法", "体例", "版式"},
+	{"步骤", "流程", "次序", "顺序"},
+	{"移交", "交接", "交付"},
+	{"要求", "规范", "标准", "准则"},
+	{"核对", "复核", "校验", "检查"},
+	{"期限", "时限", "截止"},
+	{"存档", "归档", "留存"},
+}
+
+// For an explicit reference to a prior convention, allow a compact rewording
+// retaining three distinct content characters in order within five positions.
+// The same characters scattered around a page are not evidence of a phrase.
+func knowledgePhrase(text string, terms map[string]int, visit func([3]rune, string) bool) bool {
+	var window [5]rune
+	for _, r := range text {
+		if !unicode.Is(unicode.Han, r) {
+			window = [5]rune{}
+			continue
+		}
+		copy(window[:], window[1:])
+		window[4] = r
+		if _, ok := terms[string(r)]; !ok {
+			continue
+		}
+		for j := 2; j <= 3; j++ {
+			if _, ok := terms[string(window[j])]; !ok || window[j] == r {
+				continue
+			}
+			for i := j - 2; i < j; i++ {
+				if _, ok := terms[string(window[i])]; ok && window[i] != window[j] && window[i] != r &&
+					visit([3]rune{window[i], window[j], r}, string(window[i:])) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func knowledgeParaphrase(s *storage.Session, project, topic string) [][]any {
+	if len(topic) > 512 {
+		return nil
+	}
+	previous := memoryContains(topic, "记得", "上次", "之前", "以前", "原来", "说好", "约定", "惯例", "照旧")
+	terms := map[string]int{}
+	groups := 0
+	for i, words := range knowledgeWordGroups {
+		if memoryContains(topic, words...) {
+			groups++
+			for _, word := range words {
+				terms[word] = i + 1
+				topic = strings.ReplaceAll(topic, word, " ")
+			}
+		}
+	}
+	if !previous && groups < 2 {
+		return nil
+	}
+	for _, r := range topic {
+		if len(terms) >= 36 {
+			break
+		}
+		if unicode.Is(unicode.Han, r) && !strings.ContainsRune("我们你他她它的了是把按将给对和在上下来去个吗么怎还就要再先后这那用请帮以之原前说好过次记得约定", r) {
+			terms[string(r)] = 0
+		}
+	}
+	patterns := map[[3]rune]bool{}
+	if previous {
+		knowledgePhrase(topic, terms, func(p [3]rune, _ string) bool { patterns[p] = true; return false })
+	}
+	if len(patterns) == 0 && groups < 2 {
+		return nil
+	}
+	encoded, _ := json.Marshal(terms)
+	query := `WITH pages AS (` + knowledgePagesSQL + `)
+    SELECT p.*, COUNT(DISTINCT NULLIF(t.value,0)) facets,
+           MAX(t.key) FILTER (WHERE t.value>0 AND instr(p.body,t.key)>0) anchor
+    FROM pages p JOIN json_each(?) t
+    WHERE instr(p.title,t.key)>0 OR instr(p.body,t.key)>0
+    GROUP BY p.id
+    HAVING MAX(t.value=0 AND instr(p.title,t.key)>0)
+       AND (facets>=2 OR (? AND SUM(t.value=0)>=3))
+    LIMIT 5`
+	candidates, err := s.Execute(query, []any{project, string(encoded), len(patterns)})
+	if err != nil || len(candidates.Rows) >= 5 {
+		return nil // Cannot prove uniqueness when the candidate set was capped.
+	}
+	var selected [][]any
+	for _, row := range candidates.Rows {
+		if number(row[7]) < 2 && !knowledgePhrase(str(row[3])+" "+str(row[4]), terms, func(p [3]rune, phrase string) bool {
+			if !patterns[p] {
+				return false
+			}
+			row[8] = phrase
+			return true
+		}) {
+			continue
+		}
+		if len(selected) > 0 {
+			return nil
+		}
+		selected = append(selected, row)
+	}
+	return selected
+}
+
 func knowledgePointer(project string, row []any) map[string]any {
 	source := str(row[0])
 	return map[string]any{
@@ -75,7 +194,8 @@ func knowledgePointer(project string, row []any) map[string]any {
 
 func authorizedKnowledge(s *storage.Session, project, topic string) []map[string]any {
 	result := []map[string]any{}
-	if project == "" {
+	topic = strings.TrimSpace(topic)
+	if project == "" || (knowledgeStatus.MatchString(topic) && !knowledgeRequest.MatchString(topic)) {
 		return result
 	}
 	terms := knowledgeTerms(topic)
@@ -91,6 +211,9 @@ func authorizedKnowledge(s *storage.Session, project, topic string) []map[string
 	rows, e := s.Execute(query, []any{project, string(jsonTerms)})
 	if e != nil {
 		return result
+	}
+	if len(rows.Rows) == 0 {
+		rows.Rows = knowledgeParaphrase(s, project, topic)
 	}
 	seen := map[string]bool{}
 	for _, row := range rows.Rows {

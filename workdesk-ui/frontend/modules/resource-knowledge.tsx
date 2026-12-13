@@ -139,7 +139,7 @@ export function ResourceKnowledge({ collections }: { collections: Collection[] }
 }
 
 type Source = {kind:'memory';id:string;project_id:string;revision:number} |
-  {kind:'message';chat_id:string;channel:string;message_id:string;revision:number;text_sha256:string};
+  {kind:'message';chat_id:string;channel:string;message_id:string;revision:number;text_sha256:string;start?:number;end?:number};
 type Brief = {id:string; title:string; body:string; revision:number; project_id:string};
 type Entry = {id:string;title:string;tags?:string[];collection_id?:string|null;note?:string;kind:string};
 export const knowledgeTag=(item:Entry)=>item.kind==='page'&&item.tags?.find(tag=>tag==='专业知识'||tag==='长期共识')||'参考资料';
@@ -175,10 +175,15 @@ export function KnowledgeEditor({route,collections}:{route:string;collections:Co
         if(ctl.signal.aborted)return;
         const m=data.room?.messages.find(row=>row.id===q.get('message_id'));
         if(!m||!m.text_sha256||m.revision!==Number(q.get('revision'))||!['user','assistant'].includes(m.role))throw Error('此条消息已变更，请重新选择。');
-        const start=Number(q.get('start')||0),end=Number(q.get('end')||[...m.text].length);
-        if(!Number.isInteger(start)||!Number.isInteger(end)||start<0||end<=start||end>[...m.text].length)throw Error('所选范围已失效。');
-        setOrigin({kind:'message',chat_id,channel,message_id:m.id,revision:m.revision,text_sha256:m.text_sha256});
-        setBody([...m.text].slice(start,end).join(''));
+        const selected=q.has('start')||q.has('end');
+        const points=[...m.text];
+        const start=selected?Number(q.get('start')):0,end=selected?Number(q.get('end')):points.length;
+        if(selected&&(!q.get('start')||!q.get('end')||q.get('text_sha256')!==m.text_sha256||
+          !Number.isInteger(start)||!Number.isInteger(end)||start<0||end<=start||end>points.length))
+          throw Error('所选范围已失效，请从原会话重新选择。');
+        setOrigin({kind:'message',chat_id,channel,message_id:m.id,revision:m.revision,text_sha256:m.text_sha256,
+          ...(selected?{start,end}:{})});
+        setBody(points.slice(start,end).join(''));
         setCategory(m.role==='user'?'长期共识':'专业知识');
       }
       if(!ctl.signal.aborted)setReady(true);

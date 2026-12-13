@@ -136,7 +136,8 @@ function MessageCard({message,view,selected,focused,sourceSelection,onCompare,on
   const author=messageAuthor(message);
   const mine=message.role==='user';
   let original:React.ReactNode=message.text;
-  if(focused&&sourceSelection?.revision===message.revision){
+  if(focused&&sourceSelection?.revision===message.revision&&
+    (!sourceSelection.text_sha256||sourceSelection.text_sha256===message.text_sha256)){
     const {start,end}=sourceSelection;
     const points=[...message.text];
     if(start<end&&start>=0&&end<=points.length)original=<>{points.slice(0,start).join('')}<mark>{points.slice(start,end).join('')}</mark>{points.slice(end).join('')}</>;
@@ -170,7 +171,7 @@ function MessageCard({message,view,selected,focused,sourceSelection,onCompare,on
             label={selection?'选段收录到知识库':'收录到知识库'} onClick={()=>{
               location.hash='#resources/knowledge?'+new URLSearchParams({
                 chat_id:view.chatId,channel:view.channel,message_id:message.id,revision:String(message.revision),
-                ...(selection?{start:String(selection.start),end:String(selection.end)}:{}),
+                ...(selection?{start:String(selection.start),end:String(selection.end),text_sha256:selection.text_sha256}:{}),
               });
             }}><BookOpen/></IconButton>}
           {onDecision&&messageSide==='chat'&&message.text_sha256&&['user','assistant'].includes(message.role)&&<button type="button" className="chip" onClick={()=>onDecision({
@@ -423,7 +424,7 @@ export function WorkspaceChatPage({view}:{view:View}) {
   useLayoutEffect(()=>{
     const node=view.messageId?document.getElementById('workspace-message-'+view.messageId):undefined;
     if(node){
-      node.scrollIntoView({block:'nearest',behavior:'instant'});
+      (node.querySelector('.wd-chat-message-text mark')||node).scrollIntoView({block:'nearest',behavior:'instant'});
       const target=viewport.current[view.side];
       if(target)scrollPositions.current[sideKey(view.side)]={top:target.scrollTop,bottom:false};
     }
@@ -433,7 +434,7 @@ export function WorkspaceChatPage({view}:{view:View}) {
       const position=scrollPositions.current[sideKey(side)];
       element.scrollTo({top:position?.bottom===false?position.top:element.scrollHeight,behavior:'instant'});
     }
-  },[key,view.side,view.taskId,view.messageId,split,showFiles,comparisonOpen,messages.length,workMessages.length,receipts.length,work.tasks.length,
+  },[key,view.side,view.taskId,view.messageId,view.selection?.start,view.selection?.end,split,showFiles,comparisonOpen,messages.length,workMessages.length,receipts.length,work.tasks.length,
       channelTeams.map(team=>team.id+team.state+team.turns?.map(turn=>turn.id+turn.state).join()).join()]);
 
   function changeDraft(update:Partial<Draft>|((previous:Draft)=>Partial<Draft>),side:Side=view.side) {

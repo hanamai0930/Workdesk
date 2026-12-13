@@ -21,9 +21,15 @@ type Item = {
   id: string; title: string; kind: Kind; category: Category; revision: number; note?: string; tags?: string[];
   collection_id?: string | null; updated: number; trashed: boolean; trashed_at?: number | null;
   body?: string; url?: string; filename?: string; bytes?: number; sha256?: string; preview?: 'image' | 'pdf' | 'text' | null;
-  knowledge_origin?: {kind:'message'|'memory';href:string};
+  knowledge_origin?: {kind:'message'|'memory';href:string;revision?:number;text_sha256?:string;start?:number;end?:number};
   source_workspace?: { project_id: string; project_name: string; file: string };
 };
+function knowledgeHref(origin: NonNullable<Item['knowledge_origin']>) {
+  const {kind,href,revision,text_sha256,start,end}=origin;
+  if(kind!=='message'||!revision||!text_sha256||!/^[a-f0-9]{64}$/.test(text_sha256)||
+    start===undefined||end===undefined||!Number.isSafeInteger(start)||!Number.isSafeInteger(end)||start<0||start>=end)return href;
+  return href+'/'+[revision,start,end,text_sha256].join('/');
+}
 type Catalog = { items: Item[]; collections: Collection[] };
 type StoredFile = { name: string; mime: string; data: string; sha256: string; preview?: Item['preview'] };
 type EditorState = { kind: Kind | 'collection'; item?: Item; storageKey?: string };
@@ -572,7 +578,7 @@ function ResourceCatalog({ routeKey, onNewPresentation }: { routeKey?: string; o
       {!busy && !error && showingItem && item && <div className="wd-resource-detail">
         <div className="wd-resource-item-info"><span>{categories[item.category]?.label || '文件'}</span><time dateTime={new Date(item.updated * 1000).toISOString()}>更新于 {dateLabel(item.updated)}</time>{item.trashed && <span>回收站</span>}</div>
         {item.collection_id&&collectionTitles.has(item.collection_id)&&<a className="wd-resource-back" href={href('knowledge',item.collection_id)}><BookOpen size={15}/>{collectionTitles.get(item.collection_id)}</a>}
-        {item.knowledge_origin&&<a className="wd-resource-back" href={item.knowledge_origin.href}>回查{item.knowledge_origin.kind==='memory'?'项目记忆':'会话原文'}<ArrowUpRight size={15}/></a>}
+        {item.knowledge_origin&&<a className="wd-resource-back" href={knowledgeHref(item.knowledge_origin)}>回查{item.knowledge_origin.kind==='memory'?'项目记忆':'会话原文'}<ArrowUpRight size={15}/></a>}
         {item.source_workspace && <p className="wd-resource-item-note">来源工作区 · {item.source_workspace.project_name} / {item.source_workspace.file}</p>}
         {item.note && <p className="wd-resource-item-note">{item.note}</p>}
         {item.tags?.length ? <div className="wd-resource-tags">{item.tags.map(tag => <span key={tag}>{tag}</span>)}</div> : null}
