@@ -5,6 +5,15 @@ const names: Record<string, string> = {
 
 export const partnerIds = Object.keys(names);
 
+// API credentials belong to the billing provider, not to a native Agent.
+export const chatApiNames = {
+  deepseek: 'DeepSeek', qwen: 'Qwen', openai: 'OpenAI / GPT', anthropic: 'Anthropic / Claude',
+  xai: 'xAI / Grok', gemini: 'Google / Gemini', kimi: 'Kimi（国际开放平台）', glm: 'GLM / 智谱',
+};
+export function chatApiName(provider: string) {
+  return Object.hasOwn(chatApiNames, provider) ? chatApiNames[provider as keyof typeof chatApiNames] : provider;
+}
+
 export function partnerName(provider: string) {
   return names[provider.toLowerCase()] || provider;
 }

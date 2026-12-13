@@ -111,7 +111,7 @@ window.WorkdeskReact = {
   conversation(host:HTMLElement, props:any) {
     renderInto(host,<Conversation key={`${props.v.mode}:${props.v.activeChat||props.v.detail?.task.id||props.v.dialogue?.id||'home'}`} {...props}/>);
   },
-  chat(host:HTMLElement, props:any) {renderInto(host,props.v.chatRoute==='api'?<ApiChat key={props.v.activeChat||'home'} {...props}/>:<OfficialChat key={props.v.activeChat||'home'} {...props}/>);},
+  chat(host:HTMLElement, props:any) {renderInto(host,props.v.chatRoute==='api'?<ApiChat key={props.v.activeChat||props.v.chatApiProvider||'home'} {...props}/>:<OfficialChat key={props.v.activeChat||'home'} {...props}/>);},
   settings(host:HTMLElement, props:any) { renderInto(host,<SettingsPage {...props}/>); },
   partnerWork(host:HTMLElement, props:{runId?:string}) { renderInto(host,<PartnerWork key={props.runId||'new'} {...props}/>); },
   turnActivity(host:HTMLElement, props:ComponentProps<typeof TurnActivity>) {

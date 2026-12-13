@@ -13,14 +13,21 @@ from .chat_files import ChatFiles, metadata, user_content
 from .chat_context import CONTEXT_WINDOW, MAX_OUTPUT, count, status, text_tokens
 from .model_catalog import ENDPOINTS
 from .network_time import pricing_now
-from .chat_api_credentials import resolve as resolve_credential
+from .chat_api_credentials import PROVIDERS, resolve as resolve_credential
+from .partners.providers import provider_for
 from . import memory_runtime
 from .official_model_catalog import chat_model_ids
 
 MODELS=('deepseek-flash','deepseek-v4-pro')
-API_MODELS={'deepseek':MODELS,'qwen':('qwen3.8-flash','qwen3.8-max','qwen3.8-max-0902')}
-API_NAMES={'deepseek':'DeepSeek','qwen':'Qwen'}
-CONTEXT_WINDOWS={'deepseek':CONTEXT_WINDOW,'qwen':1_000_000}
+# Catalog identity is the API issuer. The partner ID identifies the speaker,
+# including where it differs from the issuer (ChatGPT, Claude and Grok).
+API_MODELS={p:tuple(m['id'] for m in provider_for(p)['models']) for p in PROVIDERS}
+API_MODELS.update(deepseek=MODELS,qwen=('qwen3.8-flash','qwen3.8-max','qwen3.8-max-0902'))
+API_NAMES={'deepseek':'DeepSeek','qwen':'Qwen','openai':'ChatGPT · OpenAI',
+           'anthropic':'Claude · Anthropic','xai':'Grok · xAI','gemini':'Gemini',
+           'kimi':'Kimi · 国际开放平台','glm':'GLM · 智谱'}
+CONTEXT_WINDOWS={p:provider_for(p)['models'][0]['context_tokens'] for p in PROVIDERS}
+THINKING_SWITCH={'deepseek','qwen'}
 ENDPOINT='https://api.deepseek.com/chat/completions'
 
 
@@ -94,17 +101,24 @@ class ChatAPI:
     def secret(self,provider='deepseek',db=None):
         return resolve_credential(self.s,provider,db)[0]
 
-    def describe(self,provider='deepseek'):
-        error=None; source=None; binding=secret=None
-        try: secret, binding=resolve_credential(self.s,provider);ready=True;source=binding['source']
-        except (OSError,ValueError):ready=False;error='请先配置 '+API_NAMES[provider]+' API 凭据。'
+    def describe_all(self):
         with self.s.store.read() as db:
-            models=chat_model_ids(db,provider,binding,API_MODELS[provider],secret)
+            return [self.describe(p, db) for p in PROVIDERS]
+
+    def describe(self,provider='deepseek',db=None):
+        if db is None:
+            with self.s.store.read() as conn:
+                return self.describe(provider, conn)
+        error=None; source=None; binding=secret=None
+        try: secret, binding=resolve_credential(self.s,provider,db);ready=True;source=binding['source']
+        except (OSError,ValueError):ready=False;error='请先配置 '+API_NAMES[provider]+' API 凭据。'
+        models=chat_model_ids(db,provider,binding,API_MODELS[provider],secret)
         if not models:
             ready=False;error='当前连接的目录没有可用于对话的型号。'
         return {'provider':provider,'name':API_NAMES[provider],'models':list(models),'default_model':next(iter(models),''),
                 'ready':ready,'key_source':source,'error':error,'agent_dispatch':False,'api_billing':True,'streaming':True,
-                'context_window':CONTEXT_WINDOWS[provider],'max_output_tokens':MAX_OUTPUT if provider=='deepseek' else 131072,
+                'partner_id':provider_for(provider)['partner_id'],'supports_thinking':provider in THINKING_SWITCH,
+                'context_window':CONTEXT_WINDOWS[provider],'max_output_tokens':{'deepseek':MAX_OUTPUT,'qwen':131072}.get(provider,8192),
                 'context_warnings':[80,95],'search':provider=='deepseek',
                 'search_mode':'one_official_search_per_message' if provider=='deepseek' else None,
                 'images_models':['deepseek-flash'] if provider=='deepseek' else [],
@@ -127,7 +141,8 @@ class ChatAPI:
         model=p.get('model',row['config']['model']);thinking=p.get('thinking',False)
         if model not in chat_model_ids(db,provider,key_binding,API_MODELS[provider],key,retained=row['config']['model']):
             raise ValueError('当前凭据的可用目录中没有所选型号，请选择可用型号或新建聊天。')
-        if type(thinking) is not bool:raise ValueError('所选 API 思考模式无效。')
+        if type(thinking) is not bool or thinking and provider not in THINKING_SWITCH:
+            raise ValueError('当前 API 直聊使用厂商默认思考设置，未发送。')
         if row['messages'] and model!=row['config']['model']:
             raise ValueError('此聊天的模型配置已固定，请新建聊天后调整。')
         files=self.files.resolve(db,p.get('attachments',[]),row['id'],model)
@@ -148,7 +163,9 @@ class ChatAPI:
         selected = memory_runtime.context(db, memory_scope, topic)
         candidate = messages_with_memory(messages, selected)
         tokens=count(candidate)
-        input_limit=CONTEXT_WINDOW-128 if provider=='deepseek' else 983616 if thinking else 991808
+        input_limit=CONTEXT_WINDOWS[provider]-128
+        if provider=='qwen':
+            input_limit=983616 if thinking else 991808
         if tokens>=input_limit or len(canonical(candidate).encode())>47*1024*1024:
             # The original input retains priority near the model's limit.
             selected = {'memories': []}
@@ -174,7 +191,7 @@ class ChatAPI:
 
     def memory_scope(self, db, row):
         return {'project_id': self.s.ui_features.chats.project_scope(db, row['id']),
-                'provider': row['provider'], 'dialogue_id': row['id']}
+                'provider': provider_for(row['provider'])['partner_id'], 'dialogue_id': row['id']}
 
     def request_memory(self, turn):
         """Re-read only the reserved references against the current scope and policy."""
@@ -281,14 +298,22 @@ class ChatAPI:
                 messages = turn['messages']
             remaining=CONTEXT_WINDOWS[provider]-count(messages)
             if remaining<128:raise ValueError('加入搜索资料后上下文已满，请新建聊天；未发送模型请求。')
-            body={'model':turn['config']['model'],'messages':messages,'stream':True,
-                  'stream_options':{'include_usage':True},
+            body={'model':turn['config']['model'],'messages':messages,
                   'max_tokens':min(65536 if turn['config']['thinking'] else 8192,remaining)}
-            if provider=='deepseek':body['thinking']={'type':'enabled' if turn['config']['thinking'] else 'disabled'}
-            else:body['enable_thinking']=turn['config']['thinking']
+            if provider in ('deepseek','qwen'):
+                body.update(stream=True,stream_options={'include_usage':True})
+                if provider=='deepseek':
+                    body['thinking']={'type':'enabled' if turn['config']['thinking'] else 'disabled'}
+                    transport=self.transport
+                else:
+                    body['enable_thinking']=turn['config']['thinking']
+                    transport=self.qwen_transport
+            else:
+                from functools import partial
+                from .chat_api_transport import stream
+                transport=partial(stream,provider)
             if worker['stop'].is_set():state='INTERRUPTED';return
             self.publish(identity,'SEND_INTENT',text,reasoning,usage,None,memory_used=memory_refs(selected['memories']));sent=True
-            transport=self.transport if provider=='deepseek' else self.qwen_transport
             for chunk in transport(secret,body,worker['stop'],opened):
                 if worker['stop'].is_set():break
                 if time.monotonic()-started>1800:raise TimeoutError('API请求超过30分钟，未自动重发。')

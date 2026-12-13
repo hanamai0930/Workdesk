@@ -27,6 +27,15 @@ import {WorkspaceTurnConfig,TurnSettingsLabel,workSlot,type TurnScope} from './w
 import {ComputerWindowPicker,type ComputerWindow} from './computer-window-picker';
 import './workspace-chat.css';
 
+function DirectChatLink({channel='group'}:{channel?:string}) {
+  const partner=channel==='group'?'':channel;
+  const title=partner?'与 '+partnerName(partner)+' API 直聊':'API 直聊';
+  return <a className="wd-direct-chat" href={'#chat/api'+(partner?'/'+encodeURIComponent(partner):'')} aria-label={title}
+    title={title+' · 独立会话，按 API 用量计费'} onClick={()=>{
+      try {sessionStorage.setItem('workdesk.api-chat.return',location.hash);} catch { /* The workspace home still works. */ }
+    }}><MessageSquare aria-hidden="true" size={16}/><span>API 直聊</span></a>;
+}
+
 type ReplyMode='parallel'|'relay'|'discussion';
 type Draft = {selectPrior?:number;team?:TeamWork; text:string; title?:string; quotes:CapturedQuote[]; objects:WorkspaceObjectReference[]; method?:WorkspaceMethod; mode:ReplyMode; discussionRounds?:number; recipients:string[]; configurations:TurnSelections; files:string[]; fullConfirmation?:string; computerWindow?:ComputerWindow; windowOnly?:boolean; followup:string; basedOn?:string; currentBase?:FileTarget; deliver:boolean; handoff:boolean};
 const emptyDraft:Draft={text:'',quotes:[],objects:[],mode:'parallel',recipients:[],configurations:{},files:[],followup:'',deliver:true,handoff:false};
@@ -1337,6 +1346,7 @@ export function WorkspaceChatPage({view}:{view:View}) {
       {uncertain.filter(item=>item.kind==='workspace-chat.create').map(item=><button key={item.id} type="button"
         disabled={busy} onClick={()=>void check(item.id)}>核对新聊天创建结果</button>)}
       {data&&<button className="primary" disabled={blocked} onClick={()=>openNew()}>新聊天</button>}
+      <DirectChatLink/>
     </section>:<>
       <header className="mainhead">
         <div className="crumb">{pure?<LibraryBig/>:<FolderClosed/>}<span className="cut">{pure?'资料空间':data?.projects.find(item=>item.id===chat.workspace_owner_id)?.name||project?.name}</span><ChevronRight/><h1 className="cut">{chat.title}</h1></div>
@@ -1536,7 +1546,7 @@ export function WorkspaceChatPage({view}:{view:View}) {
                 </a></PartnerQuota></Fragment>;
             })}
           </div>
-          <div className="partnerfoot"><details className="wd-chat-official"><summary><Globe2/><span>官方网页聊天</span></summary>
+          <div className="partnerfoot"><DirectChatLink channel={view.channel}/><details className="wd-chat-official"><summary><Globe2/><span>官方网页聊天</span></summary>
             {['codex','deepseek','qwen'].map(provider=><button type="button" className="chip" key={provider} onClick={()=>openOfficial(provider)}>{partnerName(provider)}</button>)}
           </details></div>
         </nav>

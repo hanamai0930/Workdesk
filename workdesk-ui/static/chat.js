@@ -7,9 +7,9 @@ window.WorkdeskChat=function(B){
   const chat=()=>v.chats.find(c=>c.id===v.activeChat);
   function service(){return B.services().find(s=>s.provider===v.chatProvider);}
   function presentation(){
-    const saved=chat(),services=B.apiServices(),apiServices=services.filter(row=>row.ready);
+    const saved=chat(),apiServices=B.apiServices();
     const provider=saved?.route==='api'?saved.provider:v.chatApiProvider;
-    const api=provider?(saved?services:apiServices).find(row=>row.provider===provider):apiServices[0];
+    const api=provider?apiServices.find(row=>row.provider===provider):apiServices.find(row=>row.ready)||apiServices[0];
     if(api&&!saved){
       v.chatApiProvider=api.provider;
       if(!v.chatApiModel)v.chatApiModel=api.default_model||api.models[0];
@@ -20,15 +20,24 @@ window.WorkdeskChat=function(B){
     if(id==='wb-api-model'){if(!chat()?.messages?.length)v.chatApiModel=value;draw();return true;}
     if(id==='wb-api-provider'){
       const next=B.apiServices().find(row=>row.provider===value);
-      if(next?.ready&&!chat()?.messages?.length){
-        if(chat()?.provider!==value&&chat()){
-          v.activeChat=null;B.adopt('home');window.history.replaceState(null,'','#chat');state.route='chat';
-        }
-        v.chatApiProvider=value;v.chatApiModel=next.default_model||next.models[0];v.chatSearch=false;v.chatSearchQuery='';
+      if(next&&!chat()?.messages?.length){
+        B.saveDraftNow()?.catch(()=>{});
+        v.activeChat=null;
+        B.restoreApi(next);
+        const route='chat/api/'+encodeURIComponent(next.partner_id||next.provider);
+        window.history.replaceState(null,'','#'+route);state.route=route;
       }
       draw();return true;
     }
-    if(id==='wb-chat-route'){apiChat.leave();v.chatRoute=value;v.chatEmbedded=false;v.activeChat=null;B.adopt('home');window.history.replaceState(null,'','#chat');state.route='chat';v.chatInput='';draw();return true;}
+    if(id==='wb-chat-route'){
+      apiChat.leave();B.saveDraftNow()?.catch(()=>{});
+      v.chatRoute=value;v.chatEmbedded=false;v.activeChat=null;
+      const next=value==='api'&&B.apiServices().find(s=>(s.partner_id||s.provider)===v.chatProvider);
+      if(next)B.restoreApi(next);
+      else{B.adopt('home');v.chatInput='';v.chatFiles=[];v.chatSearchQuery='';v.chatSearch=false;v.chatThinking=false;}
+      const route=next?'chat/api/'+encodeURIComponent(v.chatProvider):'chat';
+      window.history.replaceState(null,'','#'+route);state.route=route;draw();return true;
+    }
     if(id!=='wb-chat-provider')return false;if(chat()?.provider!==value){v.activeChat=null;B.adopt('home');window.history.replaceState(null,'','#chat');state.route='chat';}v.chatProvider=value;setLocal('chat-provider',value);draw();return true;
   }
   async function open(provider,url){await api('open-chat',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({provider,...(url?{url}:{})})});}

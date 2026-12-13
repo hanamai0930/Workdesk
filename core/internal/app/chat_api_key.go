@@ -9,7 +9,6 @@ import (
 	"sort"
 	"strings"
 	"time"
-	"unicode"
 	"workdesk/core/internal/storage"
 )
 
@@ -17,8 +16,6 @@ import (
 // command ledger contain references only. Never emit key text or a key hash.
 const chatKeyKind = "chat-api-key"
 const chatKeySaveProof = "chat-api-key-save-proof"
-
-func chatAPIProvider(id string) bool { return id == "deepseek" || id == "qwen" }
 
 func chatKeyAccounts(provider string, rows []map[string]any) []map[string]any {
 	out := []map[string]any{}
@@ -83,13 +80,18 @@ func (a *App) chatAPIKeyMutation(ctx context.Context, action string, in map[stri
 
 func (a *App) mutateChatAPIKey(ctx context.Context, action string, in map[string]any, call func(context.Context, string, any, any) error) (map[string]any, error) {
 	provider, id := str(in["provider"]), strings.ToLower(str(in["id"]))
-	if !chatAPIProvider(provider) || !uuidPattern.MatchString(id) || len(in) != 3 {
+	if !uuidPattern.MatchString(id) || len(in) != 3 {
 		return nil, errors.New("请选择普通 Chat 的 API 厂商和有效操作身份")
+	}
+	// Match the frozen Work API catalog by upstream service (e.g. openai),
+	// never by the identity of an Agent (e.g. codex) or a login account.
+	if _, _, err := a.partnerAPIProvider(provider); err != nil {
+		return nil, err
 	}
 	var subject, providedKey string
 	if action == "save" {
 		providedKey = strings.TrimSpace(str(in["key"]))
-		if providedKey == "" || len(providedKey) > 8192 || (strings.ContainsRune(providedKey, 0) || strings.ContainsFunc(providedKey, unicode.IsSpace)) ||
+		if providedKey == "" || len(providedKey) > 8192 || strings.ContainsFunc(providedKey, func(r rune) bool { return r < 33 || r > 126 }) ||
 			(provider == "qwen" && (!strings.HasPrefix(providedKey, "sk-") || strings.HasPrefix(providedKey, "sk-sp-"))) {
 			return nil, errors.New("请输入此厂商有效的通用 API Key")
 		}

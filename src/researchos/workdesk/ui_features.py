@@ -67,9 +67,13 @@ class UIFeatures:
         existing=db.execute('SELECT kind FROM collaboration WHERE id=?',(identity,)).fetchone()
         if existing and existing['kind']!='ui_draft':raise ValueError('该身份已被另一类记录使用。')
         value = p.get('value')
-        maximum=24000000 if identity.startswith('composer:chat:') else 80000
+        if identity.startswith('composer:chat-api:'):
+            from .chat_api import API_MODELS
+            if identity.removeprefix('composer:chat-api:') not in API_MODELS:
+                raise ValueError('直聊草稿的 API 服务商无效。')
+        maximum=24000000 if identity.startswith(('composer:chat:', 'composer:chat-api:')) else 80000
         if not isinstance(value, dict) or len(canonical(value)) > maximum:
-            raise ValueError('草稿须为最多80000字符的配置对象。')
+            raise ValueError(f'草稿须为最多{maximum}字符的配置对象。')
         old = next((r for r in self.c.all(db, 'ui_draft') if r['id'] == identity), None)
         if old and p.get('revision') != old['revision']:
             raise ValueError('草稿在另一窗口已更新，请先刷新草稿箱；本窗口内容仍保留。')

@@ -7,6 +7,7 @@ import json
 
 from .deepseek_pricing import LOCAL, RATE_BASIS, estimate
 from .partner_usage import DEEPSEEK_HARNESS, catalog as partner_catalog
+from .partners.providers import provider_for
 
 PROVIDERS = tuple(dict.fromkeys(row['id'] for group in partner_catalog() for row in group))
 TOKEN_KEYS = ('input', 'cache_hit', 'cache_miss', 'output', 'tokens')
@@ -96,7 +97,11 @@ def chat_records(db, start, end):
         if row['sent'] is not None or row['official_at'] is not None or any(numbers[key] is not None for key in TOKEN_KEYS):
             at = row['official_at'] or row['sent'] or row['created']
             basis = 'provider_created' if row['official_at'] else 'request_sent' if row['sent'] else 'turn_created'
-            yield record(provider,row['model'],'api_chat',at,row['state'],numbers,id=row['id'],time_basis=basis)
+            try:
+                partner = provider_for(provider)['partner_id']
+            except ValueError:
+                partner = provider
+            yield record(provider,row['model'],'api_chat',at,row['state'],numbers,id=row['id'],time_basis=basis,partner_id=partner)
         if row['searched'] is not None or row['search_state'] in ('REQUEST_INTENT','EMPTY','COMPLETED'):
             settled = row['search_state'] in ('EMPTY','COMPLETED')
             yield record('deepseek','联网搜索','search',row['searched'] or row['created'],

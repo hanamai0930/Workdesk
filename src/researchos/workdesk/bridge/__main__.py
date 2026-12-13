@@ -195,28 +195,26 @@ class Legacy:
             return process_identity(pid)
         if method in {'partner.secret.same', 'partner.secret.valid-chat', 'partner.secret.legacy-ready'}:
             import hmac
-            from ..chat_api_credentials import read_key
-            from ..paths import legacy
+            from ..chat_api_credentials import PROVIDERS, legacy_secret, read_key, vault_secret
             provider = params.get('provider')
-            if provider not in ('deepseek','qwen'):
+            if provider not in PROVIDERS:
                 raise ValueError('所选普通 Chat API 厂商无效。')
             if method == 'partner.secret.legacy-ready':
-                secret = self.service.profiles.credentials().get(provider)
-                return {'available': bool(secret and (provider != 'qwen' or secret.billing_kind == 'general_api'))}
+                return {'available': legacy_secret(self.service, provider) is not None}
             raw = read_key(self.service.locations, params['account_id'], params['version'])
             if method == 'partner.secret.same':
                 source = read_key(self.service.locations, params['source_account_id'], params['source_version'])
                 return {'matches': hmac.compare_digest(raw, source)}
-            key = raw.decode('utf-8')
-            reader = legacy(self.service.locations, 'provider-harness', 'credentials')
-            secret = reader.credential(provider, reader.KEY_NAMES[provider][0], key)
-            return {'available': bool(key and not any(c.isspace() for c in key) and (provider != 'qwen' or secret.billing_kind == 'general_api'))}
+            try:
+                vault_secret(self.service.locations, provider, raw)
+            except ValueError:
+                return {'available': False}
+            return {'available': True}
         if method == 'partner.secret.reuse-legacy':
+            from ..chat_api_credentials import legacy_secret
             provider = params.get('provider')
-            if provider not in ('deepseek','qwen'):
-                raise ValueError('所选普通 Chat API 厂商无效。')
-            secret = self.service.profiles.credentials().get(provider)
-            if secret is None or (provider == 'qwen' and secret.billing_kind != 'general_api'):
+            secret = legacy_secret(self.service, provider)
+            if secret is None:
                 raise ValueError('尚未配置此厂商普通 Chat API Key。')
             return self.dispatch('partner.secret.store', {'account_id':params['account_id'], 'version':params['version'],
                                                            'key':secret.reveal_for_provider()})

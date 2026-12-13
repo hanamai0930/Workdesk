@@ -8,7 +8,7 @@ window.WorkdeskFeatures = function(B) {
   const chat=()=>v.chats.find(c=>c.id===v.activeChat);
   const target=()=>v.activeChat?{kind:'chat',id:v.activeChat}:v.dialogue?{kind:'dialogue',id:v.dialogue.id}:v.detail?{kind:'task',id:v.detail.task.id}:null;
   const activeStates=new Set(['RESERVED','SEND_INTENT','RUNNING','WAITING_APPROVAL','WAITING_INPUT','STOP_REQUESTED']);
-  const chatModule=window.WorkdeskChat({...B,refresh,persist:queueSave,captured,chatMessages,stopTask,saveDraftNow:()=>autosave(true),
+  const chatModule=window.WorkdeskChat({...B,restoreApi,refresh,persist:queueSave,captured,chatMessages,stopTask,saveDraftNow:()=>autosave(true),
     services:()=>data.chat_services?.services||[],
     apiServices:()=>data.chat_services?.api_services||[data.chat_services?.api].filter(Boolean),
     adopt:id=>{currentKey='composer:chat:'+id;}});
@@ -60,14 +60,28 @@ window.WorkdeskFeatures = function(B) {
     if(key&&ids.includes(key.replace(/^composer:work:/,'')))currentKey=null;
     return ()=>{if(!currentKey&&key==='composer:work:'+(v.dialogue?.id||v.detail?.task.id))currentKey=key;};
   }
-  function restore(mode,id){
-    currentKey='composer:'+mode+':'+(id||'home');
+  function restoreApi(service,savedDraft) {
+    const provider=service.provider;
+    const fallback=window.WorkdeskSettingsPreferences?.get()?.chatDefaults;
+    const model=fallback?.apiProvider===provider&&service.models.includes(fallback.model)?fallback.model:service.default_model;
+    Object.assign(v,{chatRoute:'api',chatEmbedded:false,chatProvider:service.partner_id||provider,
+      chatApiProvider:provider,chatApiModel:model,chatThinking:false,chatSearch:false});
+    restore('chat',null,provider,savedDraft);
+    if(!service.models.includes(v.chatApiModel))v.chatApiModel=model;
+    if(service.supports_thinking===false)v.chatThinking=false;
+    if(!service.search){v.chatSearch=false;v.chatSearchQuery='';}
+  }
+  function restore(mode,id,apiProvider,savedDraft){
+    currentKey=apiProvider?'composer:chat-api:'+apiProvider:'composer:'+mode+':'+(id||'home');
     const saved=data.drafts.find(d=>d.id===currentKey)?.value;
-    const backup=getLocal(localKey(currentKey),null),value=backup||saved;
+    const backup=getLocal(localKey(currentKey),null),value=savedDraft||backup||saved;
     v.input='';v.chatInput='';v.chatFiles=[];v.chatSearchQuery='';
     if(mode==='work')v.workPlanOnly=value?.workPlanOnly??!!v.detail?.task.spec.plan_only;
     if(value){
-      if(!id){for(const k of draftFields)if(value[k]!==undefined)v[k]=structuredClone(value[k]);}
+      if(apiProvider) {
+        if(value.chatApiProvider!==apiProvider)return false;
+        for(const k of ['chatApiModel','chatThinking','chatSearch','chatSearchQuery','chatInput','chatFiles'])if(value[k]!==undefined)v[k]=structuredClone(value[k]);
+      }else if(!id){for(const k of draftFields)if(value[k]!==undefined)v[k]=structuredClone(value[k]);}
       else {v.input=value.input||'';v.chatInput=value.chatInput||'';v.chatFiles=value.chatFiles||[];v.chatSearch=!!value.chatSearch;v.chatSearchQuery=value.chatSearchQuery||'';if(value.chatThinking!==undefined)v.chatThinking=value.chatThinking;}
     }
     if(backup)autosave();
@@ -76,10 +90,18 @@ window.WorkdeskFeatures = function(B) {
   async function reset(){
     clearTimeout(saveTimer);
     await queueSave(captured());
+    const direct=v.mode==='chat'&&v.chatRoute==='api'&&v.chatApiProvider;
+    if(direct&&v.activeChat)return; // The existing conversation already owns this draft.
     const input=v.mode==='chat'?v.chatInput:v.input;
     if(input.trim()){
-      const row=(await command('draft.save',{id:'saved-'+crypto.randomUUID(),value:captured()?.value||{...readDraft(),mode:v.mode}})).draft;
+      const value=captured()?.value||{...readDraft(),mode:v.mode};
+      if(direct)value.chatRoute='api';
+      const row=(await command('draft.save',{id:'saved-'+crypto.randomUUID(),value})).draft;
       data.drafts.unshift(row);
+    }
+    if(direct){
+      v.chatInput='';v.chatFiles=[];v.chatSearchQuery='';
+      await queueSave(captured());return;
     }
     currentKey='composer:'+v.mode+':home';v.input='';v.chatInput='';
     if(v.mode==='work'){v.files='';v.attachments=[];v.formDraft={};v.workPlanOnly=false;v.workAccess=window.WorkdeskSettingsPreferences?.get().workAccess[v.provider]||'workspace';}
@@ -88,7 +110,7 @@ window.WorkdeskFeatures = function(B) {
   function special(){
     const root=location.hash.slice(1).split('/')[0];
     if(location.hash==='#chat/records'){
-      currentKey=null;$('#main').innerHTML=`<section class="wk-content"><h2>聊天记录</h2>${v.chats.filter(c=>!c.archived&&!c.list_project).map(c=>`<a class="wk-list-row" href="#chat/${c.id}"><span>${h(c.title)}<small>${h(B.names[c.provider])} · ${c.route==='web'?'官方网页入口':'工作端文本对话'}</small></span></a>`).join('')||'<p class="wk-note">暂无聊天记录</p>'}</section>`;renderSidebar();return true;
+      currentKey=null;$('#main').innerHTML=`<section class="wk-content"><h2>聊天记录</h2>${v.chats.filter(c=>!c.archived&&!c.list_project).map(c=>`<a class="wk-list-row" href="#chat/${c.id}"><span>${h(c.title)}<small>${h(B.names[c.provider]||c.provider)} · ${c.route==='api'?'API 直聊':c.route==='web'?'官方网页入口':'工作端文本对话'}</small></span></a>`).join('')||'<p class="wk-note">暂无聊天记录</p>'}</section>`;renderSidebar();return true;
     }
     if(root==='drafts'){
       currentKey=null;
@@ -106,6 +128,12 @@ window.WorkdeskFeatures = function(B) {
   }
   async function applyDraft(id){
     const d=data.drafts.find(d=>d.id===id);if(!d)throw Error('草稿不存在。');
+    const apiHome=d.id.startsWith('composer:chat-api:');
+    if(apiHome||d.value.chatRoute==='api'){
+      const service=chatModule.presentation().apiServices.find(p=>p.provider===d.value.chatApiProvider);
+      if(!service||(apiHome&&d.id!=='composer:chat-api:'+service.provider))throw Error('当前无法读取草稿原有的 API 厂商。');
+      restoreApi(service,apiHome?null:d.value);return;
+    }
     if(d.value.mode==='chat'){
       v.chatProvider=d.value.chatProvider||d.value.provider||'codex';v.chatInput=d.value.chatInput||d.value.input||'';
     }else{
@@ -518,7 +546,9 @@ window.WorkdeskFeatures = function(B) {
     if(action==='unarchive-record'){await command(el.dataset.kind==='chat'?'chat.record':'work.record',{id:el.dataset.id,kind:el.dataset.kind,archived:false});await load();special();return true;}
     if(action==='unarchive'){await B.saveRecord({archived:false});draw();return true;}
     if(action==='restore-draft'){
-      const d=data.drafts.find(d=>d.id===el.dataset.id);go(d.value.mode==='chat'?'#chat/draft/'+d.id:'#work/draft/'+d.id);return true;
+      const d=data.drafts.find(d=>d.id===el.dataset.id);
+      const conversation=d.id.startsWith('composer:chat:')&&v.chats.find(c=>'composer:chat:'+c.id===d.id);
+      go(conversation?'#chat/'+conversation.id:d.value.mode==='chat'?'#chat/draft/'+d.id:'#work/draft/'+d.id);return true;
     }
     if(action==='copy-draft'){const d=data.drafts.find(d=>d.id===el.dataset.id);await copyText(d.value.input||d.value.chatInput||'');return true;}
     if(action==='delete-draft'){const d=data.drafts.find(d=>d.id===el.dataset.id);await command('draft.delete',{id:d.id,revision:d.revision});await refresh();special();return true;}
@@ -615,5 +645,5 @@ window.WorkdeskFeatures = function(B) {
   document.addEventListener('drop',e=>{if(e.target.closest('#wb-dialog')&&$('#wb-upload-files')){e.preventDefault();uploadFiles(e.dataTransfer.files).catch(B.error);}});
   window.addEventListener('hashchange',()=>{if(side&&side.scope!==sideScope())closeSide();});
   window.addEventListener('pagehide',()=>{const item=captured();if(item)setLocal(localKey(item.key),item.value);});
-  return {composerUpload,resumeFiles,saveResumeFiles,recoverDraftFiles,chatPresentation:chatModule.presentation,chatSelection:chatModule.selection,chatFiles:chatModule.upload,refresh,beforeRender,suspendChatDrafts,suspendWorkDrafts,restore,autosave,special,applyDraft,chatPage,submitChat,pollChat,leave,act,submit,isSideAction,submitSide,sideConversation,searchResults,saveChat,runtimeControls};
+  return {restoreApi,composerUpload,resumeFiles,saveResumeFiles,recoverDraftFiles,chatPresentation:chatModule.presentation,chatSelection:chatModule.selection,chatFiles:chatModule.upload,refresh,beforeRender,suspendChatDrafts,suspendWorkDrafts,restore,autosave,special,applyDraft,chatPage,submitChat,pollChat,leave,act,submit,isSideAction,submitSide,sideConversation,searchResults,saveChat,runtimeControls};
 };

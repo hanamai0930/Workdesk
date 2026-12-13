@@ -39,13 +39,14 @@ class ChatService:
                 'cny_per_turn':0 if provider=='codex' else 8 if provider=='deepseek' else 2}
 
     def catalog(self):
+        direct=self.api.describe_all()
         return {'services':[{'provider':key,**item,'default_route':'web',
                              'greeting':item['name'], 'placeholder':'输入消息',
                              'brand_opacity':0.05,'view_mode':'DESKTOP_OFFICIAL_CHAT',
                              'context_mode':'OFFICIAL_WEBSITE','models_managed_by_website':True,
                              'agent_dispatch':False,'api_billing':False,'free_quota':'MANAGED_BY_OFFICIAL_ACCOUNT'}
-                            for key,item in WEB_PROVIDERS.items()], 'api':self.api.describe(),
-                'api_services':[self.api.describe(provider) for provider in ('deepseek','qwen')],
+                            for key,item in WEB_PROVIDERS.items()], 'api':next(s for s in direct if s['provider']=='deepseek'),
+                'api_services':direct,
                 'default_route':'api','no_dispatch':True}
 
     def chat_view(self, db, row):
@@ -76,11 +77,10 @@ class ChatService:
 
     def chat_create(self, db, p):
         provider=p.get('provider','codex')
-        if provider not in WEB_PROVIDERS:raise ValueError('未知聊天工作端。')
         route=p.get('route','web')
         from .chat_api import API_MODELS
-        if route not in {'web','api'} or route=='api' and provider not in API_MODELS:raise ValueError('当前仅接入 DeepSeek 和 Qwen API 聊天。')
-        if route=='api' and provider=='qwen':self.api.secret(provider,db)
+        if route not in {'web','api'} or provider not in (API_MODELS if route=='api' else WEB_PROVIDERS):
+            raise ValueError('所选聊天渠道不支持该服务商。')
         row=self.new_record(provider,route,bounded_text(p.get('title') or '新聊天','名称',160))
         if route=='api':
             from .chat_api_credentials import resolve
@@ -88,6 +88,8 @@ class ChatService:
             try:
                 secret, binding=resolve(self.s,provider,db)
             except (ValueError,OSError):
+                if provider!='deepseek':
+                    raise ValueError('请先配置所选服务商的通用 API Key。') from None
                 secret=binding=None
             models=chat_model_ids(db,provider,binding,API_MODELS[provider],secret)
             if not models:

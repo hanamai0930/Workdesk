@@ -119,4 +119,33 @@ func TestChatAPIKeyExactSharingAndRotation(t *testing.T) {
 	if _, e = a.mutateChatAPIKey(context.Background(), "reuse", map[string]any{"id": ID(), "provider": "deepseek", "account_id": independent}, call); e == nil {
 		t.Fatal("reuse overwrote independent Work key")
 	}
+
+	for _, provider := range []string{"openai", "anthropic", "xai", "gemini", "kimi", "glm"} {
+		t.Run(provider, func(t *testing.T) {
+			// The Work harness can differ from the API vendor.
+			apiAccount := newGenericPartnerAPIAccount(t, a, "codex", provider)
+			secret := "fixture-" + provider
+			saved, version := mutate("save", provider, "key", secret)
+			if saved["provider"] != provider || number(saved["accounts_updated"]) != 0 {
+				t.Fatal("standalone Chat key changed a Work account")
+			}
+			for _, wrong := range []string{qwen, newPartnerAccount(t, a, "codex", "official_login", "login")} {
+				for action, field := range map[string]string{"select": "source_account_id", "reuse": "account_id"} {
+					if _, err := a.mutateChatAPIKey(context.Background(), action, map[string]any{"id": ID(), "provider": provider, field: wrong}, call); err == nil {
+						t.Fatalf("%s accepted a different provider or a login", action)
+					}
+				}
+			}
+			mutate("reuse", provider, "account_id", apiAccount)
+			mutate("select", provider, "source_account_id", apiAccount)
+			if vault[apiAccount+":"+version] != secret || readPartnerObject(t, a, chatKeyKind, provider)["account_id"] != apiAccount {
+				t.Fatal("exact same-vendor reference lost")
+			}
+		})
+	}
+	for _, id := range []string{"codex", "claude", "grok", "unregistered"} {
+		if _, err := a.mutateChatAPIKey(context.Background(), "save", map[string]any{"id": ID(), "provider": id, "key": "fixture"}, call); err == nil {
+			t.Fatalf("unregistered API identity %q accepted", id)
+		}
+	}
 }

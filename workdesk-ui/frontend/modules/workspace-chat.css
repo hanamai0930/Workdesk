@@ -1629,6 +1629,8 @@
   }
   .workspace-frame .wd-chat-home h1 { font-size:18px; font-weight:600; }
   .workspace-frame .wd-chat-home p { color:var(--muted); }
+  .workspace-frame .wd-chat-home .wd-direct-chat { display:inline-flex; align-items:center; gap:6px; padding:6px 12px; font-size:13px; color:var(--muted); }
+  .workspace-frame .wd-chat-home .wd-direct-chat:hover { color:var(--accent); }
 
   /* Data entry and version checks added when the mockup was wired to the core. */
   .workspace-frame .wd-chat-error { margin:0 12px 6px; color:light-dark(#983d36,#f4a5a5); font-size:12px; }

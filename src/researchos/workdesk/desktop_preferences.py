@@ -85,12 +85,13 @@ def _checked(key, value):
             resolve_permission(provider, mode)
     elif key == 'chatDefaults':
         from .chat import web_providers
+        partners = {row['id'] for row in web_providers()}
         if isinstance(value, dict) and value.get('model') == 'deepseek-pro':
             value = {**value, 'model': 'deepseek-v4-pro'}
         if value is not None and (not isinstance(value, dict) or set(value) not in ({'route','model','provider'}, {'route','model','provider','apiProvider'})
                 or value.get('route') not in ('api','web') or value.get('apiProvider', 'deepseek') not in API_MODELS
                 or not isinstance(value.get('model'), str) or not re.fullmatch(r'[^\s\x00-\x1f\x7f]{1,200}',value['model'])
-                or value.get('provider') not in ({row['id'] for row in web_providers()} if value.get('route') == 'web' else {'codex','deepseek','qwen'})):
+                or value.get('provider') not in (partners if value.get('route') == 'web' else partners | API_MODELS.keys())):
             raise ValueError('请选择支持的 Chat 渠道与模型。')
     elif key == 'lastLocation':
         if not isinstance(value, str) or len(value) > 280 or not _ROUTE.fullmatch(value):

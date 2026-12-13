@@ -213,7 +213,7 @@
         const id=location.hash.slice(1).split('/')[1];v.activeChat=id?(v.chats.find(c=>c.id===id||c.legacy_id===id)?.id||null):null;
         if(v.activeChat){
           const c=v.chats.find(row=>row.id===v.activeChat);
-          v.chatProvider=c.provider;v.chatModel=c.config?.model||'';v.chatRoute=c.route==='api'?'api':'web';
+          v.chatProvider=c.route==='api'?(features.chatPresentation().api?.partner_id||c.provider):c.provider;v.chatModel=c.config?.model||'';v.chatRoute=c.route==='api'?'api':'web';
           if(c.route==='api'){v.chatApiProvider=c.provider;v.chatApiModel=c.config.model;v.chatThinking=!!c.config.thinking;}
           if(c.id!==previousChat&&c.forked_from&&c.route==='web'&&!c.web_url)v.chatEmbedded=false;
         }
@@ -221,14 +221,25 @@
           await load({refresh:false,generation});
           if(generation!==v.generation)return;
         }
-        features.restore('chat',v.activeChat);
-        if(v.activeChat&&!v.chatInput)v.chatInput=v.chats.find(c=>c.id===v.activeChat)?.prompt||'';
-        if(!v.activeChat){
-          if(!v.chatInput)Object.assign(v,chatDefaults());
-          if(chatEntry?.route==='web')Object.assign(v,{chatRoute:'web',chatProvider:chatEntry.provider,chatEmbedded:false});
+        // Direct Chat has its own draft per API provider, separate from Work
+        // and from the website's local opening message.
+        if(!v.activeChat&&(chatEntry?.route==='api'||parts[0]==='api')){
+          const services=features.chatPresentation().apiServices,defaults=chatDefaults();
+          const next=chatEntry?.route==='api'?services.find(row=>row.provider===chatEntry.provider):
+            parts[1]?services.find(row=>(row.partner_id||row.provider)===parts[1]):
+            services.find(row=>row.ready&&row.provider===defaults?.chatApiProvider)||services.find(row=>row.ready)||services[0];
+          if(!next)throw Error('暂时无法读取这位伙伴的 API 直聊配置。');
+          features.restoreApi(next);
           if(chatEntry?.route==='api'){
-            const apiService=features.chatPresentation().apiServices.find(row=>row.provider===chatEntry.provider);
-            if(apiService)Object.assign(v,{chatRoute:'api',chatApiProvider:apiService.provider,chatApiModel:v.chatApiProvider===apiService.provider&&v.chatApiModel?v.chatApiModel:apiService.default_model,chatEmbedded:false});
+            const route='chat/api/'+encodeURIComponent(next.partner_id||next.provider);
+            window.history.replaceState(null,'','#'+route);state.route=route;
+          }
+        }else{
+          features.restore('chat',v.activeChat);
+          if(v.activeChat&&!v.chatInput)v.chatInput=v.chats.find(c=>c.id===v.activeChat)?.prompt||'';
+          if(!v.activeChat){
+            if(!v.chatInput)Object.assign(v,chatDefaults());
+            if(chatEntry?.route==='web')Object.assign(v,{chatRoute:'web',chatProvider:chatEntry.provider,chatEmbedded:false});
           }
         }
         draw();features.pollChat();return;
@@ -1063,6 +1074,10 @@
     if(action==='new'&&v.mode==='chat'){
       const parent=v.chats.find(c=>c.id===v.activeChat);
       if(parent?.list_project){const r=await command('work-item.chat-create',{project_id:parent.list_project,provider:parent.provider,route:parent.route});await features.refresh();await go('#chat/'+r.chat.id);return;}
+      if(v.chatRoute==='api'&&v.chatApiProvider){
+        const service=features.chatPresentation().api;
+        await go('#chat/api/'+encodeURIComponent(service?.partner_id||v.chatApiProvider));return;
+      }
     }
     if(action==='clear-resource'){delete v.formDraft.resourceSelection;delete v.formDraft.resourceName;features.autosave();draw();return;}
     if(action==='new'){const selected=v.mode==='chat'?{chatProvider:v.chatProvider,chatRoute:v.chatRoute,chatApiProvider:v.chatApiProvider,chatApiModel:v.chatApiModel,chatThinking:v.chatThinking,chatSearch:v.chatSearch}:null;v.input='';v.chatInput='';v.detail=null;v.dialogue=null;v.activeChat=null;if(v.mode==='chat'){v.chatEmbedded=false;v.chatFiles=[];v.chatSearchQuery='';}await go(v.mode==='work'?'#work':'#chat',v.mode==='work');if(selected){Object.assign(v,selected,chatDefaults());v.chatInput='';draw();}return;}

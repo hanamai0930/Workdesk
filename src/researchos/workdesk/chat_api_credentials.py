@@ -9,7 +9,30 @@ from .credential_vault import decode, PREFIX
 from .paths import legacy
 from .workspace import plain
 
-PROVIDERS=('deepseek','qwen')
+LEGACY_PROVIDERS = ('deepseek', 'qwen')
+PROVIDERS = (*LEGACY_PROVIDERS, 'openai', 'anthropic', 'xai', 'gemini', 'kimi', 'glm')
+
+
+def legacy_secret(service, provider):
+    # Only the two original services have user-selected legacy .env bindings.
+    if provider in LEGACY_PROVIDERS:
+        found = service.profiles.credentials().get(provider)
+        if found and (provider != 'qwen' or found.billing_kind == 'general_api'):
+            return found
+    return None
+
+
+def vault_secret(locations, provider, raw):
+    """Wrap the exact selected API secret without adding new .env readers."""
+    key = raw.decode('utf-8')
+    if provider not in PROVIDERS or not key or len(key) > 8192 or any(not '!' <= char <= '~' for char in key):
+        raise ValueError('未配置通用 API Key。')
+    reader = legacy(locations, 'provider-harness', 'credentials')
+    name = reader.KEY_NAMES[provider][0] if provider in LEGACY_PROVIDERS else 'vault:' + provider
+    secret = reader.credential(provider, name, key)
+    if provider == 'qwen' and secret.billing_kind != 'general_api':
+        raise ValueError('未配置通用 API Key。')
+    return secret
 
 
 def canonical_uuid(value):
@@ -80,19 +103,14 @@ def resolve(service, provider, db=None):
         if schema and schema[0] == '3':
             reference, explicit = shared_reference(db, provider, service.locations)
     if not explicit:
-        credentials = service.profiles.credentials()
-        found = credentials.get(provider)
-        if found and (provider != 'qwen' or found.billing_kind == 'general_api'):
+        found = legacy_secret(service, provider)
+        if found:
             return found, {'source':'legacy','revision':service.locations.credential_revision}
     if reference:
         source, owner, version = reference
         if canonical_uuid(owner) and canonical_uuid(version):
             try:
-                key = read_key(service.locations, owner, version).decode('utf-8')
-                reader = legacy(service.locations, 'provider-harness', 'credentials')
-                found = reader.credential(provider, reader.KEY_NAMES[provider][0], key)
-                if not key or any(char.isspace() for char in key) or provider == 'qwen' and found.billing_kind != 'general_api':
-                    raise ValueError('未配置通用 API Key。')
+                found = vault_secret(service.locations, provider, read_key(service.locations, owner, version))
                 return found, {'source':source,'account_id':owner,'version':version}
             except (OSError, ValueError):
                 raise ValueError('所选普通 Chat API 凭据不可读或不适用，请重新选择。') from None

@@ -1,4 +1,4 @@
-/* Direct DeepSeek API Chat controller; website chat remains a separate route. */
+/* Direct API Chat controller; website chat remains a separate route. */
 window.WorkdeskChatAPI=function(B){
   'use strict';
   const $=window.WorkdeskModules.dom('workbench');
@@ -22,10 +22,11 @@ window.WorkdeskChatAPI=function(B){
   }
   async function send(){
     const content=v.chatInput,generation=v.generation,model=v.chatApiModel,thinking=v.chatThinking,provider=v.chatApiProvider;let origin=location.hash;
-    const attachments=[...(v.chatFiles||[])],search=provider==='deepseek'&&!!v.chatSearch,search_query=v.chatSearchQuery||'';
+    const attachments=[...(v.chatFiles||[])],search=provider==='deepseek'&&!!v.chatSearch,search_query=search?v.chatSearchQuery||'':'';
     if(!content.trim()&&!attachments.length)return;
     const service=B.apiServices().find(row=>row.provider===provider&&row.ready);
     if(!service)throw Error('请先配置并选择可用的聊天 API。');
+    const useThinking=service.supports_thinking!==false&&!!thinking;
     if(!service.models.includes(model))throw Error('当前凭据的可用目录中没有所选型号，请重新选择或新建聊天。');
     let row=chat();
     const created=!row||row.route!=='api';
@@ -38,7 +39,7 @@ window.WorkdeskChatAPI=function(B){
       v.activeChat=row.id;B.adopt(row.id);window.history.replaceState(null,'','#chat/'+row.id);state.route='chat/'+row.id;origin=location.hash;
       await persist(captured());await refresh();if(location.hash!==origin||v.generation!==generation)return;draw();
     }
-    const result=await command('chat.api-send',{id:row.id,revision:row.revision,content,model,thinking,search,search_query,attachments:attachments.map(f=>f.id),billing:'official_api'});
+    const result=await command('chat.api-send',{id:row.id,revision:row.revision,content,model,thinking:useThinking,search,search_query,attachments:attachments.map(f=>f.id),billing:'official_api'});
     if(location.hash!==origin||v.generation!==generation||v.chatRoute!=='api')return;
     // Use the saved send receipt immediately, including its pending turn ID.
     v.chats=v.chats.map(c=>c.id===row.id&&c.revision<=result.chat.revision?result.chat:c);

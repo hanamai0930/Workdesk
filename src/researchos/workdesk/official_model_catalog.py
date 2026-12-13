@@ -67,6 +67,15 @@ def chat_model_ids(db, provider, binding, baseline, secret, *, retained=None):
     if not saved:
         return list(baseline)
     ids = [model['id'] for model in conversation_models(saved['models'], provider, {*baseline, retained})]
+    # A provider account can also list speech, embedding, image-generation,
+    # live, and Responses-only models. A plain Chat turn can't use those.
+    if provider not in ('deepseek', 'qwen'):
+        ids = [model for model in ids if model in baseline or (
+            not re.search(r'(?:^|[-_/.])(embeddings?|image|imagine|audio|tts|live|'
+                          r'transcribe|realtime|moderation|whisper|video|imagen|sora|dall-e|codex|'
+                          r'deep-research|computer-use|search-preview)(?:$|[-_/.])', model, re.I)
+            and not (provider=='openai' and re.match(r'^(?:o\d+|gpt-\d+(?:\.\d+)?)-pro(?:-|$)',model,re.I))
+        )]
     return [m for m in baseline if m in ids] + [m for m in ids if m not in baseline]
 
 

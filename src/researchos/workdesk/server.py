@@ -129,7 +129,7 @@ class Handler(BaseHTTPRequestHandler):
                 with self.server.service.store.read() as db:value=self.server.service.scenes.catalog(db)
             elif parsed.path=='/api/v1/chat-api-models':
                 api=self.server.service.ui_features.chats.api
-                value={provider:api.describe(provider)['models'] for provider in ('deepseek','qwen')}
+                value={item['provider']:item['models'] for item in api.describe_all()}
             elif parsed.path=='/api/v1/ui-state':value=self.server.service.ui_features.catalog()
             elif parsed.path=='/api/v1/record-catalog':
                 from .record_catalog import catalog
