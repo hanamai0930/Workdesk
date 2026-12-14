@@ -26,6 +26,7 @@ from .launch import ANTIGRAVITY_DEEPSEEK_ALIASES, antigravity_deepseek, build_la
 from .native_inventory import codex_inventory, claude_inventory
 from .permissions import checked as checked_permission, apply_acp, validate_codex_receipt
 from .auth import LoginOutput, redact_login_chunk
+from .codex_reply import CodexTurnReply
 from .deepseek_reply import DeepSeekTurnReply
 from .providers import validate_binding
 
@@ -170,6 +171,7 @@ class PartnerWorker:
         self.login_request = None
         self.login_output_suppressed = False
         self.stderr_thread = None
+        self.codex_reply = CodexTurnReply()
         self.codex_login_id = None
         self.codex_login_receipt = None
         self.codex_login_ready = threading.Event()
@@ -1096,15 +1098,20 @@ class PartnerWorker:
                     self._finish(native=message)
                 self.done.set()
         elif protocol == "codex":
-            if method == "item/agentMessage/delta":
-                self.last_text.append(params.get("delta", ""))
+            if self.thread_id and params.get("threadId", self.thread_id) != self.thread_id:
+                return
+            if self.turn_id and params.get("turnId", self.turn_id) != self.turn_id:
+                return
+            self.codex_reply.observe(method, params)
             if method == "thread/tokenUsage/updated":
                 self.native_usage = params.get("tokenUsage")
             if method == "turn/completed":
                 turn = params.get("turn", {})
-                if self.thread_id and params.get("threadId") != self.thread_id:
+                if ((self.thread_id and params.get("threadId") != self.thread_id)
+                        or (self.turn_id and turn.get("id", self.turn_id) != self.turn_id)):
                     return
                 if turn.get("status") == "completed":
+                    self.last_text = [self.codex_reply.completed_text(turn)]
                     self._finish(native=turn)
                 elif turn.get("status") == "interrupted":
                     self.emit(type="stopped", native=turn)

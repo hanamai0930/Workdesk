@@ -23,6 +23,19 @@ CONTINUE = 'workspace-chat.continue'
 CHANNELS = ('group', *ALIASES)
 WORK_IN_CHAT = re.compile(r'^(?:请\s*)?(?:帮我\s*)?(?:把|将)\s*(?:刚才选中的|原文中的|刚才引用的)?(?:这段|这一段|这句|这一句|所选(?:的)?(?:段落|文字|内容)|选中(?:的)?(?:段落|文字|内容))\s*(?:再\s*)?(?:收短|缩短|精简|改写|改成|改为|润色|重写|简化|压缩)')
 SEND_TO_WORK = re.compile(r'^(?:请\s*)?(?:帮我\s*)?(?:直接\s*)?(?:(?:交给|转到|转给|用)\s*Work\s*[:：，,]?\s*|(?:批量|逐个|逐份|逐张)\s*(?:处理|修改|转换|生成|绘制|导出))', re.IGNORECASE)
+# Definite implementation requests. Questions, quoted ideas and one-off examples
+# should still reach the chosen partner as ordinary conversation.
+BUILD_PROGRAM = re.compile(
+    r'^(?:好[，,。]?|那就)?\s*(?:请|麻烦)?(?:你帮我|你|帮我)?\s*'
+    r'(?:(?:按(?:照)?|根据|照着)[^。！？，,?]{0,24}?(?:思路|要求|约定|分工|方案|计划|建议)[，,]?\s*)?'
+    r'(?P<action>(?:现在|直接|开始|先|从零|动手|正式|实际|\s)*'
+    r'(?:开发|编写|写出|写|实现|搭建|完成|重构|构建|制作)'
+    r'(?=[^。！？?，,\n]{0,60}(?:程序|工具|应用|客户端|服务端|软件|脚本|算法|可执行文件|求解器|插件|代码|源码|[.](?:cpp|py|ts|go)\b))'
+    r'[^，,。；;！!\n]{1,100})', re.I)
+SMALL_OR_PROPOSED = re.compile(
+    r'举例|示例|伪代码|片段|一小段|一段|几行|一行|小函数|演示|思路|可行性|建议|方案|优缺点|难点|风险|步骤|'
+    r'只(?:给|写|说|看|讨论)|解释|不(?:用|要|必|执行|写|动手)|等(?:我|确认)|暂时|假设|如果|先聊|讨论|讲讲|'
+    r'文档|论文|写作|说明|计划|清单|教程|[「」“”]|^翻译')
 LONG_EDIT = re.compile(r'^(?:那就?|好[，,]?)?\s*(?:请|麻烦)?(?:你|帮我)?\s*(?:按(?:照)?(?:刚才|前面|我们)?(?:讨论|确定|商量)?的?(?:方案|要求|思路|约定)[，,]?\s*)?(?:把|将)\s*(?:整个|整篇|整份|全部|所有|全文|全篇)[^，。！？,!?]{0,24}?(?:重新整理|重写|整理|润色|改写|修订|翻译|统一格式|批量处理)')
 CONTINUE_EDIT = re.compile(r'^(?:请\s*)?(?:把[^，,。]{1,40}保留[，,]|[^，,。]{1,32}保留[，,]|保留[^，,。]{1,32}[，,])?\s*(?:再|继续|接着)\s*(?:收短|缩短|短点|短一点|精简|改写|改成|改为|润色|重写|修改|简化|压缩|调整|补上|加上)')
 
@@ -104,6 +117,11 @@ def requested_work(text, references, continuation, *, provider=None, user_root=N
         return None
     if re.search(r'先不|暂缓|先别|先等等|不动|只想|不做|不改|不需要|取消|等我|先说说|只要建议|先看看|能不能|是否|的话|[吗呢么][。！!]*$', instruction):
         return None
+    program = BUILD_PROGRAM.match(instruction)
+    if program and not references and not SMALL_OR_PROPOSED.search(instruction[program.start('action'):]):
+        evidence = program['action'].strip()
+        if execution_requested(text, {'explicit': True, 'evidence': evidence}):
+            return 'work'
     full = LONG_EDIT.match(instruction)
     if full and execution_requested(text, {'explicit': True, 'evidence': re.split(r'[，,]', full[0])[-1].strip()}):
         if not references:
@@ -366,6 +384,7 @@ class WorkspaceChats:
                'location':{**room['location'], 'side': side},'mentions':mentions,'mode':mode}
         if delegation:
             msg['delegation'] = delegation
+            msg['execution_side'] = 'work'
         if choice_reply:
             choice_reply['choice']['answer_id'] = msg['id']
             msg['choice_reply'] = choice_reply['id']
@@ -614,6 +633,7 @@ class WorkspaceChats:
                 message['text_sha256'] = text_hash(message['text'])
             self.s.discussion_rooms.enrich_pending(db, room)
             self.replies.enrich(db,room)
+            room['work_delegations'] = workspace_delegation.work_records(room)
             from .workspace_compaction import observations, room_attempts
             room['compactions'] = [event for observed in observations(db, room_attempts(room)).values()
                                    for event in observed['events']]

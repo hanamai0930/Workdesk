@@ -5,7 +5,7 @@ import json
 from pathlib import Path, PureWindowsPath
 import time
 
-from . import workspace, workspace_supplements as supplements
+from . import workspace, workspace_delegation, workspace_supplements as supplements
 from . import workspace_delivery_validation as delivery_validation
 from .contracts import bounded_text
 from .discussion_references import workspace_message_href
@@ -37,7 +37,10 @@ def execution_side(db, work, run_id):
             AND json_array_length(data,'$.native.params.plan')>1)
           OR (json_extract(data,'$.native.method')='session/update'
             AND json_extract(data,'$.native.params.update.sessionUpdate')='plan'
-            AND json_array_length(data,'$.native.params.update.entries')>1)) LIMIT 1""", (run_id,)).fetchone()
+            AND json_array_length(data,'$.native.params.update.entries')>1)
+          OR (json_extract(data,'$.native.method')='session.event'
+            AND json_extract(data,'$.native.params.event.type')='todo/write'
+            AND json_array_length(data,'$.native.params.event.data.todos')>1)) LIMIT 1""", (run_id,)).fetchone()
     return 'work' if planned else side
 
 
@@ -560,7 +563,7 @@ class WorkspaceWork:
     def export(self, chat_id, channel):
         from .workspace_collaboration import catalog_records
         with self.s.store.read() as db:
-            self.s.workspace_chats.room(db, chat_id, channel)
+            room = self.s.workspace_chats.room(db, chat_id, channel)
             teams = catalog_records(self.s, db, chat_id, channel, full_answers=True)
             tasks = []
             rows = db.execute("""SELECT data FROM collaboration WHERE kind=?
@@ -581,7 +584,8 @@ class WorkspaceWork:
                                    'source': instruction.get('source_collaboration')})
                 tasks.append({**{k: work[k] for k in ('id', 'title', 'created', 'partner_id')},
                               'files': work_files(work), 'rounds': rounds})
-            return {'tasks': tasks, 'collaborations': teams}
+            return {'tasks': tasks, 'collaborations': teams,
+                    'delegations': workspace_delegation.work_records(room)}
 
     def catalog(self, chat_id=None, identity=None):
         with self.s.store.read() as db:
@@ -627,8 +631,13 @@ class WorkspaceWork:
                 if supplements.available(attempt):
                     row['active_attempt_id'] = attempt['id']
                 if run and supplements.available(attempt):
-                    row.update(steer_state=run.get('workspace_steer_state'), run_id=run['id'],
+                    row.update(steer_state=run.get('workspace_steer_state'),
                                can_steer=supports_current_supplement(run))
+                # Retain the native activity link after the turn, without also
+                # retaining the ability to steer or cancel that attempt.
+                recorded_run = run['id'] if run else (attempt['result'] or {}).get('partner_run_id')
+                if recorded_run and (run or attempt['state'] not in ACTIVE | UNKNOWN):
+                    row['run_id'] = recorded_run
                 if not current_chat:
                     followups.append(row)
                     continue
@@ -661,7 +670,8 @@ class WorkspaceWork:
             from .workspace_collaboration import catalog_records, delivery_receipts
             receipts.extend(delivery_receipts(self.s, db, chat_id))
             return {'tasks': tasks, 'followups': followups, 'receipts': sorted(receipts, key=lambda item: (item['at'], item['id'])),
-                    'collaborations': catalog_records(self.s, db, chat_id)}
+                    'collaborations': catalog_records(self.s, db, chat_id),
+                    'delegations': workspace_delegation.catalog_records(db, chat_id)}
 
     def round_state(self, work, instruction, attempt):
         state = attempt['state']

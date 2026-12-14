@@ -181,6 +181,10 @@ class WorkspaceReplies:
             entry.update(status='completed',reply_id=message['id'],ended_at=message['at'])
             if request.get('stage'):
                 workspace_delegation.finish(self.s, db, row, request, task, attempt, message, entry)
+                # The instruction and final reply stay addressable in Chat. Intermediate
+                # handoffs live in Work, with the same run and authorization throughout.
+                if question.get('execution_side') == 'work' and message['handoff']['status'] == 'handoff' and not choice:
+                    message['location'] = {**message['location'], 'side': 'work'}
         else:
             entry.update(status='stopped' if attempt.get('stop_requested') else 'failed',
                          problem='本轮未保存完整回复。可打开原运行核对。',ended_at=time.time())

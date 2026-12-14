@@ -1763,6 +1763,19 @@
   }
   .workspace-frame .wd-delegation-preview { margin:0 0 5px; justify-content:space-between; color:var(--accent); }
   .workspace-frame .wd-delegation-history span { user-select:text; }
+  .workspace-frame .wd-open-handoff { vertical-align:middle; gap:4px; padding:1px 4px; }
+  .workspace-frame .wd-work-origin {
+    display:flex; align-items:center; gap:7px; margin:16px 0 6px; font-size:12px; font-weight:600; color:var(--ink);
+  }
+  .workspace-frame .wd-work-origin > svg { width:15px; height:15px; color:var(--accent); }
+  .workspace-frame .wd-work-origin .receipt-link { margin-inline-start:auto; font-weight:400; }
+  .workspace-frame .wd-work-message { min-width:0; }
+  .workspace-frame .task-receipt > .wd-turn-activity { flex:0 0 100%; }
+  .workspace-frame .msg .actions .wd-turn-activity[open] { flex:0 0 100%; margin-inline:0; }
+  .workspace-frame .wd-delegated-work { flex-wrap:wrap; overflow-wrap:anywhere; }
+  .workspace-frame .composebar .wd-carried-recipient {
+    color:var(--accent); background:var(--pale); border-radius:6px; padding:2px 6px;
+  }
   .workspace-frame .wd-chat-metered { display:block; margin:2px 6px 0; color:var(--muted); font-size:12px; overflow-wrap:anywhere; }
   .workspace-frame .wd-chat-hash { font-size:11px; overflow-wrap:anywhere; }
   .workspace-frame .wd-chat-version pre,

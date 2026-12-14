@@ -652,6 +652,57 @@ sys.exit(7)
         finally:
             gateway.close();server.shutdown();server.server_close()
 
+    def test_codex_progress_stays_in_events_and_final_text_keeps_handoff(self):
+        from types import SimpleNamespace
+        from researchos.workdesk.partners.worker import PartnerWorker
+        from researchos.workdesk.workspace_delegation import SIGNAL
+        events=[]
+        worker=PartnerWorker({'partner_id':'codex'},events.append)
+        worker.spec=SimpleNamespace(protocol='codex')
+        worker.thread_id='root'
+        def send(method,**fields):
+            worker._native_message({'method':method,'params':{'threadId':'root','turnId':'current',**fields}})
+        send('item/agentMessage/delta',itemId='late',turnId='previous',delta='previous')
+        worker.turn_id='current'
+        send('item/started',item={'type':'agentMessage','id':'p','phase':'commentary','text':''})
+        send('item/agentMessage/delta',itemId='p',delta='progress')
+        send('item/completed',item={'type':'agentMessage','id':'p','phase':'commentary','text':'progress'})
+        send('item/completed',item={'type':'agentMessage','id':'s','phase':'partial_answer','text':'partial'})
+        send('item/agentMessage/delta',itemId='f',delta='streamed')
+        send('item/completed',item={'type':'agentMessage','id':'f','phase':'final_answer',
+                                    'text':'Final reply\n[[workdesk:handoff]]'})
+        send('item/completed',threadId='child',item={'type':'agentMessage','id':'child','phase':'final_answer','text':'child'})
+        send('turn/completed',turn={'id':'previous','status':'completed'})
+        self.assertFalse(worker.done.is_set())
+        send('thread/tokenUsage/updated',tokenUsage={'total':17})
+        send('turn/completed',turn={'id':'current','status':'completed'})
+        [result]=[e for e in events if e['type']=='result']
+        self.assertEqual(result['text'],'Final reply\n[[workdesk:handoff]]')
+        self.assertEqual(SIGNAL.search(result['text'])[1],'handoff')
+        self.assertEqual(result['usage'],{'total':17})
+        self.assertEqual([e['native']['params']['delta'] for e in events if e.get('kind')=='native_event'
+                          and e['native']['method']=='item/agentMessage/delta'],['previous','progress','streamed'])
+
+    def test_codex_turn_snapshots_and_legacy_streams(self):
+        from researchos.workdesk.partners.codex_reply import CodexTurnReply
+        turn={'id':'current'}
+        progress={'type':'agentMessage','id':'p','phase':'commentary','text':'working'}
+        final={'type':'agentMessage','id':'f','phase':'final_answer','text':'answer'}
+        reply=CodexTurnReply()
+        reply.observe('item/completed',{'turnId':'current','item':progress})
+        self.assertEqual(reply.completed_text(turn),'')
+        reply.observe('item/completed',{'turnId':'current','item':{**progress,'id':'s','phase':'partial_answer','text':'partial'}})
+        self.assertEqual(reply.completed_text(turn),'partial')
+        reply.observe('item/started',{'turnId':'current','item':final})
+        reply.observe('item/agentMessage/delta',{'turnId':'current','itemId':'f','delta':'answer'})
+        self.assertEqual(reply.completed_text(turn),'answer')
+        self.assertEqual(reply.completed_text({**turn,'items':[progress,final]}),'answer')
+        legacy=CodexTurnReply()
+        for delta in ('old',' answer'):
+            legacy.observe('item/agentMessage/delta',{'delta':delta})
+        self.assertEqual(legacy.completed_text(turn),'old answer')
+        self.assertEqual(legacy.completed_text({**turn,'items':[{**final,'phase':None}]}),'answer')
+
     def test_worker_official_rpc_chain(self):
         with tempfile.TemporaryDirectory() as tmp:
             root=Path(tmp);fake=root/'fake.py';fake.write_text(FAKE,encoding='utf8')
@@ -669,6 +720,8 @@ sys.exit(7)
                 code=process.wait(timeout=10)
                 self.assertEqual(code,0,(partner,events,process.stderr.read()))
                 self.assertEqual(len([e for e in events if e['type']=='result']),1,(partner,events))
+                if partner == 'codex':
+                    self.assertEqual(next(e['text'] for e in events if e['type']=='result'), 'native-result')
                 if partner == 'deepseek':
                     self.assertEqual(next(e['text'] for e in events if e['type']=='result'), 'public reply')
                 self.assertFalse([e for e in events if e['type']=='error'],events)

@@ -22,16 +22,35 @@ func workspaceAction(event map[string]any) string {
 	}
 	native := activityObject(event["native"])
 	params := activityObject(native["params"])
+	if session := activityString(params, "sessionId", "threadId"); session != "" && str(event["session_id"]) != "" && session != event["session_id"] {
+		return ""
+	}
 	switch str(native["method"]) {
+	case "warning":
+		if transportSwitch(params) {
+			return "从 WebSockets 切换到 HTTPS"
+		}
 	case "error":
 		if params["willRetry"] == true {
-			return "工作端遇到错误，正在重试"
+			return retryLabel(params) + "，正在重试"
 		}
 		return "工作端报告错误，等待运行结果"
 	case "turn/plan/updated":
 		return workspacePlan(params["plan"])
 	case "item/started", "item/completed":
 		item := activityObject(params["item"])
+		switch item["type"] {
+		case "agentMessage":
+			if item["phase"] == "commentary" {
+				return "工作端正在报告进度"
+			}
+		case "reasoning":
+			if activitySummary(item["summary"]) != "" {
+				return "工作端已更新思考摘要"
+			}
+		case "plan":
+			return "工作端正在制定计划"
+		}
 		if _, ok := activityToolNames[str(item["type"])]; !ok {
 			return ""
 		}
@@ -81,6 +100,13 @@ func workspaceAction(event map[string]any) string {
 		switch e["type"] {
 		case "turn/start":
 			return "工作端已接收任务"
+		case "error", "turn/error", "assistant/error":
+			if d["willRetry"] == true {
+				return retryLabel(d) + "，正在重试"
+			}
+			return "工作端报告错误，等待运行结果"
+		case "plan/updated":
+			return workspacePlan(d["plan"])
 		case "tool/call":
 			call := activityObject(d["call"])
 			if call == nil {

@@ -206,9 +206,9 @@ function ImportWorkspaceFile({project,file}:{project:string;file:WorkspaceFilePr
   </>;
 }
 
-export function WorkspaceFileSidebar({project,onClose,onReference,onTarget}:{project:string;onClose:()=>void;
+export function WorkspaceFileSidebar({project,initialFolder='',onClose,onReference,onTarget}:{project:string;initialFolder?:string;onClose:()=>void;
   onReference?:(reference:WorkspaceObjectReference)=>void;onTarget?:(file:string,sha256:string)=>void}) {
-  const [folder,setFolder]=useState('');
+  const [folder,setFolder]=useState(initialFolder);
   const [file,setFile]=useState('');
   const [entries,setEntries]=useState<Entry[]>();
   const [preview,setPreview]=useState<WorkspaceFilePreview>();

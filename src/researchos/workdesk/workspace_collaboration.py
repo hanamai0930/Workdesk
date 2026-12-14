@@ -523,8 +523,12 @@ def partner_turns(service, db, item, *, full_answers=False):
         if attempt['state'] in ACTIVE | UNKNOWN:
             identity = {'task_id': task['id'], 'partner_id': task['spec']['provider']}
             native, approvals = service.workspace_work.observed_run(db, identity, attempt)
+            if native:
+                turn['partner_run_id'] = native['id']
             if not approvals:
                 turn['progress'] = service.workspace_work.progress(native, attempt, run['created'])
+        elif result.get('partner_run_id'):
+            turn['partner_run_id'] = result['partner_run_id']
         if run['unit_key'] in ('draft', 'deliver'):
             file = item.get('candidate' if run['unit_key'] == 'draft' else 'output')
             artifact = service.work_artifacts.current(db, run['id']) if file else None

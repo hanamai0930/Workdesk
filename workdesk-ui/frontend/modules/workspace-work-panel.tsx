@@ -1,12 +1,11 @@
 import {verificationLabels} from './workspace-delivery-receipt';
-import {ProgressLine} from './workspace-progress';
+import {ProgressLine,WorkActivity} from './workspace-progress';
 import {useEffect, useRef, useState} from 'react';
 import {ArrowLeft, ClipboardList, Download, FileText, GitPullRequest, PanelRight, Quote, X} from 'lucide-react';
 import {Button} from '../components/ui/button';
 import {SafeMarkdown} from '../components/safe-markdown';
 import {coreClient,CoreRequestError} from '../core/client';
 import {modelName,partnerDisplayName as partnerName} from '../lib/partner-labels';
-import {TurnActivity} from './turn-activity';
 import {WorkspaceRunSupplement,SupplementQueue} from './workspace-run-supplement';
 import {WorkspaceApprovals} from './workspace-collaboration';
 import {WorkspaceAvatar} from './workspace-avatar';
@@ -278,7 +277,7 @@ export function workSubject(work:Work){
   return (excerpt.replace(/[a-zA-Z0-9_-]+$/,'').trimEnd()||excerpt)+'…';
 }
 
-export function WorkCard({work,chatId,disabled,onRefresh}: {work:Work;chatId:string;disabled?:boolean;onRefresh?:()=>void}) {
+export function WorkCard({work,chatId,disabled,onRefresh,inspected}: {inspected?:boolean;work:Work;chatId:string;disabled?:boolean;onRefresh?:()=>void}) {
   const files=workFiles(work);
   const delivery=work.delivery;
   const delivered=delivery?(delivery.file_order??(delivery.manifest?Object.keys(delivery.manifest):files)):[];
@@ -302,6 +301,7 @@ export function WorkCard({work,chatId,disabled,onRefresh}: {work:Work;chatId:str
         files={delivered.map(file=>({work:work.id,attempt:delivery.attempt_id,
         file,sha256:delivery.manifest?.[file]?.sha256||(delivered.length===1?delivery.sha256:undefined)}))}/>}
       {delivery&&work.unarchived_files&&<UnarchivedFiles work={work.id} attempt={delivery.attempt_id} files={work.unarchived_files}/>}
+      {!inspected&&<WorkActivity runId={work.run_id} state={work.state}/>}
       <SupplementQueue work={work} disabled={disabled} onRefresh={onRefresh}/>
       <WorkspaceApprovals approvals={work.approvals} disabled={disabled} onRefresh={onRefresh}/>
     </div>
@@ -453,6 +453,7 @@ export function WorkInspector({id,view,onDelivered,onClose,onFollowup,onRefresh,
         </section>
         <section className="detailbox">
           <h4>分工与时间</h4>
+          <WorkActivity runId={work.rounds.at(-1)?.run_id} state={work.state}/>
           <p>{partnerName(work.partner_id)} 执行</p>
           <p><span className="worktag">{workState(work.state)}</span>　委托 <time>{stamp.format(work.created*1000)}</time>
             {work.delivery&&<>　交付 <time>{stamp.format(work.delivery.at*1000)}</time></>}</p>
@@ -524,7 +525,7 @@ export function WorkInspector({id,view,onDelivered,onClose,onFollowup,onRefresh,
           {round.problem&&<p role="status">{round.problem}</p>}
           {round.run_id&&<>
              <a className="chip" href={'#work/partners/run/'+encodeURIComponent(round.run_id)}>打开原生运行与审批</a>
-            <TurnActivity key={round.run_id} runId={round.run_id} active={round.state.toLowerCase()==='running'} deferred/>
+            <WorkActivity runId={round.run_id} state={round.state}/>
             <WorkspaceApprovals approvals={round.approvals} onRefresh={onRefresh}/>
             <WorkspaceRunSupplement runId={round.run_id} attemptId={round.attempt_id} enabled={round.can_steer}
               label="补充当前执行" onRefresh={onRefresh}/>

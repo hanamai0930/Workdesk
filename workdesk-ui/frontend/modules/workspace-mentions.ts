@@ -68,6 +68,13 @@ export function retainWorkspaceMentions(text:string,recipients:string[]){
   return kept+text.slice(cursor);
 }
 
+// Only a human address in this channel can be carried forward. An unaddressed
+// note, new chapter, or a discussion with peers has no implicit addressee.
+export function continuingPartner(previous?:{role:string;mentions?:{provider:string}[];delegation?:{lead:string};choice_reply?:string}) {
+  if(!previous||previous.role!=='user'||previous.choice_reply)return;
+  return previous.delegation?.lead||(previous.mentions?.length===1?previous.mentions[0].provider:undefined);
+}
+
 export type Delegation={lead:string;helper:string;optional:boolean;review:boolean};
 export const stageLabel:Record<string,string>={
   assign:'分工',execute:'协作执行',integrate:'接手整合',review:'共同核对',deliver:'汇总交付',

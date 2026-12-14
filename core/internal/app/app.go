@@ -42,6 +42,7 @@ type App struct {
 	recentExits                     []string
 	jobs                            map[string]*runningJob
 	partnerProcesses                map[string]*partnerProcess
+	activityPages                   map[activityCursor]activityState
 	Stop                            chan struct{}
 	stopOnce                        sync.Once
 	Log                             io.Writer

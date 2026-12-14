@@ -1,6 +1,10 @@
 """Read-only business projection of the versioned official partner connections."""
 from collections import Counter
+from contextlib import contextmanager
+from contextvars import ContextVar
 from copy import deepcopy
+from dataclasses import dataclass
+from threading import get_ident
 import json
 from pathlib import Path
 
@@ -167,7 +171,55 @@ def connection_status(row, account, policies, apis):
     return api, available, reason
 
 
+@dataclass
+class _Dispatch:
+    db: object
+    locations: object
+    thread: int
+    current: dict | None = None
+
+
+_dispatch = ContextVar('workspace_dispatch_connections', default=None)
+
+
+@contextmanager
+def dispatch_snapshot(db, locations):
+    """Share the connection catalog only while reserving one workspace command.
+
+    These handlers may create members and tasks, but do not edit the connection
+    registry. Member, quota, permission and frozen-binding checks still run.
+    """
+    state = _Dispatch(db, locations, get_ident())
+    token = _dispatch.set(state)
+    try:
+        yield
+    finally:
+        state.current = None
+        state.db = None  # Also invalidate copies of the context.
+        _dispatch.reset(token)
+
+
+def in_dispatch(db, locations):
+    scope = _dispatch.get()
+    return (scope is not None and scope.db is db and scope.locations is locations
+            and scope.thread == get_ident() and db.in_transaction)
+
+
 def projection(db, locations=None, *, historical_connection=None):
+    if not in_dispatch(db, locations):
+        return _projection(db, locations, historical_connection=historical_connection)
+    scope = _dispatch.get()
+    if scope.current is None:
+        scope.current = _projection(db, locations)
+    current = scope.current
+    if historical_connection is not None and not any(row['id'] == historical_connection
+                                                      for row in current['connections']):
+        # Never mix an explicitly requested superseded binding into the active catalog.
+        return _projection(db, locations, historical_connection=historical_connection)
+    return deepcopy(current)
+
+
+def _projection(db, locations=None, *, historical_connection=None):
     partners, providers = catalog()
     from .partners.permissions import catalog as permission_catalog
     permission_rows = {row['partner_id']: row for row in permission_catalog()}

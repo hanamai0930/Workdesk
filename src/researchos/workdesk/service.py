@@ -376,7 +376,11 @@ class Service(TaskDraftCommands, TaskExecutionCommands):
                     if routed in {'task.start','task.resume','independent.send','native.control','native.access'}:self.monitor.guard(db,effective,allow_driver=workspace_configuration)
                     effective,work_ref=(effective,None) if routed in workspace_work_commands else self.dispatch.before(db,effective)
                     effective,resource_ref=self.resources.before(db,routed,effective)
-                    receipt=handlers[routed](db,effective)
+                    from .partner_connections import dispatch_snapshot
+                    with (dispatch_snapshot(db,self.locations) if routed in {
+                            workspace_chat_message,workspace_chat_settle,workspace_chat_stop,workspace_chat_adopt
+                    } else nullcontext()):
+                        receipt=handlers[routed](db,effective)
                     if '_coord_dispatch' in payload:
                         from .project_dispatch import bind
                         bind(self,db,payload['_coord_dispatch'],receipt)

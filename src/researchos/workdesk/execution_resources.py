@@ -154,11 +154,7 @@ class ExecutionResources:
         result.extend(projection(db,self.s.locations,historical_connection=historical_connection)['connections'])
         return result
 
-    def catalog(self,db=None,profiles=None,*,pdca_members=True,historical_connection=None):
-        from .native_permissions import catalog as access_catalog
-        if db is None:
-            with self.s.store.read() as own:return self.catalog(own,profiles,pdca_members=pdca_members,historical_connection=historical_connection)
-        profiles=self.s.profiles.list(db) if profiles is None else profiles
+    def _member_catalog(self,db,profiles,*,pdca_members=True,historical_connection=None):
         connections=self.connections(db,profiles,historical_connection=historical_connection);quotas={q['id']:q for q in self.rows(db,'quota')}
         for c in connections:
             if c['quota_id'] not in quotas:
@@ -166,8 +162,9 @@ class ExecutionResources:
                     'kind':'subscription' if c['provider']=='codex' else 'cash','remaining':None,
                     'unit':'UNKNOWN','source':'UNKNOWN','observed_at':None}
         for q in quotas.values():q['official_observations']=[]
+        observations=self.rows(db,'quota_observation')
         for c in connections:
-            observation=next((o for o in self.rows(db,'quota_observation') if o['connection_id']==c['id']),None)
+            observation=next((o for o in observations if o['connection_id']==c['id']),None)
             if observation:
                 quotas[c['quota_id']]['official_observations'].append({**observation,
                     'binding_status':'MATCH' if observation['connection_revision']==c['revision'] else 'REFERENCE_CHANGED'})
@@ -181,6 +178,14 @@ class ExecutionResources:
             m['available']=bool(m['enabled'] and c and c['available'])
             if m.get('managed') == 'pdca_model':
                 m['available'] = m['available'] and c['revision'] == m['connection_revision']
+        return {'members':members,'connections':connections,'quota_sources':list(quotas.values())}
+
+    def catalog(self,db=None,profiles=None,*,pdca_members=True,historical_connection=None):
+        from .native_permissions import catalog as access_catalog
+        if db is None:
+            with self.s.store.read() as own:return self.catalog(own,profiles,pdca_members=pdca_members,historical_connection=historical_connection)
+        profiles=self.s.profiles.list(db) if profiles is None else profiles
+        data=self._member_catalog(db,profiles,pdca_members=pdca_members,historical_connection=historical_connection)
         endpoints=[{'id':p['id'],'name':p['harness'],'execution_route':p['id']+'_native',
                     'runtime_present':p['runtime_present'],'resume':p['resume'],'interrupt':p['interrupt'],
                     'access_modes':access_catalog(p['id']),'model_catalog':p['model_catalog']} for p in profiles]
@@ -196,7 +201,7 @@ class ExecutionResources:
                               'runtime_present':any(c['available'] for c in own),'resume':False,
                               'interrupt':'EXACT_PARTNER_RUN','access_modes':access_catalog(partner['id']),
                               'model_catalog':{'models':list(models.values())}})
-        return {'members':members,'connections':connections,'quota_sources':list(quotas.values()),
+        return {**data,
             'endpoints':endpoints,'preferred_routes':view['preferred_routes'],
             'quota_policy':'INFORMATION_ONLY; UNKNOWN_IS_NOT_ZERO; SHARED_SOURCE_LISTED_ONCE',
             'routing':'EXPLICIT_OFFICIAL_CONNECTIONS; LEGACY_SCOPED_SELECTION_UNSUPPORTED','no_dispatch':True}
@@ -479,7 +484,11 @@ class ExecutionResources:
             'name':bounded_text(p.get('name'),'连接名称',160),'quota_id':p['quota_id'],'enabled':p.get('enabled',True)})
 
     def selection(self,db,member_id):
-        data=self.catalog(db);m=next((m for m in data['members'] if m['id']==member_id),None)
+        from .partner_connections import in_dispatch
+        # Skip assembling unrelated UI menus inside the chat writer. Always
+        # load current members, including any just registered by pdca_model().
+        data=self._member_catalog(db,self.s.profiles.list(db)) if in_dispatch(db,self.s.locations) else self.catalog(db)
+        m=next((m for m in data['members'] if m['id']==member_id),None)
         # Saved cooperation plans resolve their explicit member ID. Keep their
         # original quota reference and version available after a component update.
         if not m or not m['available']:

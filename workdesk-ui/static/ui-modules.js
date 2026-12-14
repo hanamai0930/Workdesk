@@ -104,7 +104,7 @@
         '../frontend/core/client.ts','../frontend/core/project-context.ts','../frontend/core/legacy-loader.ts','../frontend/core/workspace.tsx','../frontend/core/workspace.css','../frontend/core/partner-runtime.tsx',
         '../frontend/modules/shell.tsx','../frontend/components/template.tsx','../frontend/components/partner-model-select.tsx','../frontend/lib/format.ts','../frontend/lib/partner-labels.ts',
         '../frontend/modules/conversation-scroll.tsx',
-        '../frontend/components/safe-markdown.tsx','../frontend/components/safe-markdown.css',
+        '../frontend/components/safe-markdown.tsx','../frontend/components/safe-markdown.css','../frontend/modules/turn-activity.css',
         '../frontend/components/output-images.tsx','../frontend/components/output-images.css',
         ...['quick-workspace.tsx','quick-workspace.css','quick-documents.tsx','quick-documents.css','quick-files.tsx','quick-files.css','conversation-summary.tsx','conversation-summary.css'].map(file=>'../frontend/modules/'+file),
         ...['button.tsx','input.tsx','textarea.tsx','native-select.tsx','card.tsx','badge.tsx','separator.tsx','registry-provenance.json','LICENSE.md'].map(file=>'../frontend/components/ui/'+file)],

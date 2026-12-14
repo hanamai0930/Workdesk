@@ -1,6 +1,7 @@
 """User-authorized turn taking in a project chat. A reply can never add a partner."""
 from pathlib import Path
 import re
+import json
 
 from . import workspace
 from .store import canonical, digest
@@ -42,6 +43,37 @@ def stages(plan, members):
         yield 'integrate', lead
         yield 'review', helper
     yield 'deliver', lead
+
+
+def work_records(room):
+    """One Work record per delegation, derived from the original queue. Never enqueue a second task."""
+    messages = {m['id']: m for m in room['messages']}
+    grouped = {}
+    for reply in room.get('replies', []):
+        if reply.get('stage') and reply.get('mode') == 'delegate':
+            grouped.setdefault(reply['message_id'], []).append(reply)
+    records = []
+    for identity, steps in grouped.items():
+        request = messages.get(identity)
+        if not request or not request.get('delegation'):
+            continue
+        current = next((step for step in steps if step['status'] not in ('completed', 'skipped')), None)
+        final = next((messages.get(step.get('reply_id')) for step in reversed(steps)
+                      if step['status'] == 'completed'), None)
+        done = final and final.get('handoff', {}).get('status') == 'done'
+        records.append({'id': identity, 'origin': request['location'], 'created': request['at'],
+                        'state': current['status'] if current else 'completed' if done else 'paused',
+                        'stage': current['stage'] if current else final.get('handoff', {}).get('stage') if final else None,
+                        'reply_ids': [r['reply_id'] for r in steps if r.get('reply_id')],
+                        'result_id': final['id'] if done else None})
+    return records
+
+
+def catalog_records(db, chat_id):
+    # Read through the owning conversation so older handoffs need no migration.
+    rows = db.execute("""SELECT data FROM collaboration WHERE kind='discussion_room'
+        AND data->>'$.location.chat_id'=? AND instr(data, '"delegation"')>0 ORDER BY updated DESC""", (chat_id,))
+    return [item for raw, in rows for item in work_records(json.loads(raw))]
 
 
 def directory(message_id, step, provider):
