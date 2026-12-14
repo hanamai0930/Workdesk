@@ -27,6 +27,51 @@ LONG_EDIT = re.compile(r'^(?:那就?|好[，,]?)?\s*(?:请|麻烦)?(?:你|帮我
 CONTINUE_EDIT = re.compile(r'^(?:请\s*)?(?:把[^，,。]{1,40}保留[，,]|[^，,。]{1,32}保留[，,]|保留[^，,。]{1,32}[，,])?\s*(?:再|继续|接着)\s*(?:收短|缩短|短点|短一点|精简|改写|改成|改为|润色|重写|修改|简化|压缩|调整|补上|加上)')
 
 
+def message_permissions(payload, mentions, bindings, display_side, *, answer_to=None):
+    """Resolve each selected connection once, before a group can start or queue any turns."""
+    choices = payload.get('partner_access', {})
+    if set(choices) - {member['provider'] for member in mentions}:
+        raise ValueError('权限设置与本次点名的伙伴不符，请重新选择。')
+    result = {}
+    for member in mentions:
+        if member.get('api_reason'):
+            continue  # The text-only fallback cannot receive native execution privileges.
+        partner = member['provider']
+        connection = bindings.get(member['connection_id'], {})
+        default = connection.get('work_access', 'workspace')
+        option = choices.get(partner, {'access': default})
+        if answer_to is not None:
+            # Answering a choice never widens a prior restriction or repeats a one-off grant.
+            previous = answer_to.get('partner_access', {}).get(partner, 'workspace')
+            if previous == 'workspace' or previous == 'auto' and default == 'full':
+                option = {'access': previous}
+        if 'work_access' in payload:
+            # Older clients sent this field for single-partner assignments only.
+            option = {'access': payload['work_access']}
+            if payload.get('confirm_full_access') is True:
+                option['confirm_full_access'] = True
+            elif not display_side and option['access'] == 'full':
+                option['access'] = default
+        if (not isinstance(option, dict) or set(option) - {'access', 'inherited', 'confirm_full_access'}
+                or option.get('access') not in ('workspace', 'auto', 'full')
+                or 'inherited' in option and (option['inherited'] is not True or 'confirm_full_access' in option)
+                or 'confirm_full_access' in option and
+                (option['access'] != 'full' or option['confirm_full_access'] is not True)):
+            raise ValueError('请核对每位伙伴的操作权限和本轮确认。')
+        access = option['access']
+        if option.get('inherited') and access != default:
+            raise ValueError('伙伴默认权限已变化，请刷新后核对本轮权限。')
+        modes = connection.get('permission_modes', ())
+        if (access != 'workspace' or modes) and not any(
+                mode.get('id') == access and mode.get('supported') is True
+                and not mode.get('requires_computer_window') for mode in modes):
+            raise ValueError('当前工作端不支持为这位伙伴选择的权限。')
+        if access == 'full' and default != 'full' and option.get('confirm_full_access') is not True:
+            raise ValueError('请在 Chat 配置中为对应伙伴确认完全访问权限。')
+        result[partner] = access
+    return result
+
+
 def requested_work(text, references, continuation, *, provider=None, user_root=None):
     """Route direct commands with exact targets without intercepting a discussion."""
     from .discussion_actions import execution_requested
@@ -238,18 +283,22 @@ class WorkspaceChats:
             creation = {'project_id': payload.pop('project_id'), 'channel': payload.get('channel')}
             payload['chat_id'] = self.create(db, creation)['id']
         required = {'chat_id', 'channel', 'revision', 'text', 'mentions'}
-        if not required <= set(payload) <= required | {'references','quotes','mode','discussion_rounds','object_references','method','side','choice','work_access','confirm_full_access'}:
+        if not required <= set(payload) <= required | {'references','quotes','mode','discussion_rounds','object_references','method','side','choice','work_access','confirm_full_access','partner_access'}:
             raise ValueError('聊天消息字段无效。')
         room = self.room(db, payload['chat_id'], payload['channel'])
         if type(payload['revision']) is not int or payload['revision'] != room['revision']:
             raise ValueError('聊天已更新，请刷新后核对。')
         raw = payload['mentions']
         side = payload.get('side', 'chat')
-        if side not in ('chat', 'work') or side == 'work' and self.locations.kind(db, room['project_id']) == 'pure':
+        pure = self.locations.kind(db, room['project_id']) == 'pure'
+        if side not in ('chat', 'work') or side == 'work' and pure:
             raise ValueError('请选择可用的会话位置。')
+        if 'partner_access' in payload and (pure or not raw
+                or not isinstance(payload['partner_access'], dict)):
+            raise ValueError('仅可为项目内已点名的伙伴设置操作权限。')
         if 'work_access' in payload or 'confirm_full_access' in payload:
             if (side != 'chat' or not isinstance(raw, list) or len(raw) != 1
-                    or self.locations.kind(db, room['project_id']) == 'pure'
+                    or pure or 'partner_access' in payload
                     or payload.get('work_access') not in ('workspace','auto','full')
                     or 'confirm_full_access' in payload and
                     (payload['work_access'] != 'full' or payload['confirm_full_access'] is not True)):
@@ -293,7 +342,8 @@ class WorkspaceChats:
             raw = [member.get('reference', member) for member in previous.get('mentions', [])]
         if not isinstance(raw, list):
             raise ValueError('请选择本条消息点名的伙伴。')
-        mentions = workspace_chat_api.resolve_members(self.s, db, raw, side) if raw else []
+        bindings = {}
+        mentions = workspace_chat_api.resolve_members(self.s, db, raw, side, bindings=bindings) if raw else []
         providers = [member['provider'] for member in mentions]
         if len(set(providers)) != len(providers) or any(provider not in room['members'] for provider in providers):
             raise ValueError('请为每位接话伙伴选择一个连接，并核对此聊天入口。')
@@ -329,8 +379,7 @@ class WorkspaceChats:
             item['provider'] == mentions[0]['provider'] for item in previous.get('mentions', [])) else None
         display_side = (requested_work(text, msg.get('object_references', []), previous_work,
                                        provider=providers[0], user_root=self.s.locations.user)
-                        if side == 'chat' and not choice_reply and len(mentions) == 1 and
-                        self.locations.kind(db, room['project_id']) != 'pure' else None)
+                        if side == 'chat' and not choice_reply and len(mentions) == 1 and not pure else None)
         if side == 'chat':
             mentions = [workspace_chat_api.route(self.s, db, member, execution=bool(display_side))
                         for member in mentions]
@@ -338,6 +387,14 @@ class WorkspaceChats:
                 mentions[0]['api_reason'] += '，本轮只讨论，尚未执行'
                 display_side = None
             msg['mentions'] = mentions
+        if not pure and display_side not in ('continue', 'extend'):
+            original = None
+            if choice_reply:
+                source_id = choice_reply['source']['in_reply_to']
+                original = next((item for item in room['messages'] if item['id'] == source_id), {})
+            permissions = message_permissions(payload, mentions, bindings, display_side, answer_to=original)
+            if permissions:
+                msg['partner_access'] = permissions
         known = {member['reference']['connection_id'] for member in room['participants']}
         room['participants'].extend(member for member in mentions if member['reference']['connection_id'] not in known)
         if display_side:
@@ -369,13 +426,12 @@ class WorkspaceChats:
                     'based_on_attempt_id': work['delivery']['attempt_id'],
                     'targets': [{'file': file, 'sha256': manifest[file]['sha256']} for file in work_files(work)]})
             else:
-                if payload.get('work_access') == 'full' and payload.get('confirm_full_access') is not True:
-                    raise ValueError('请在 Chat 配置的“仅本轮”中确认完全访问权限，再发送这项新委托。')
+                selected = payload.get('partner_access', {}).get(member['provider'], payload)
                 receipt = self.s.workspace_work.send(db, {**request, 'display_side': display_side,
                     'partner_id': member['provider'], **{key: member[key] for key in
                         ('connection_id', 'connection_revision', 'model', 'effort')},
-                    'work_access': payload.get('work_access', 'workspace'),
-                    **({'confirm_full_access': True} if payload.get('confirm_full_access') is True else {}),
+                    'work_access': msg['partner_access'][member['provider']],
+                    **({'confirm_full_access': True} if selected.get('confirm_full_access') is True else {}),
                     'targets': [{key: item[key] for key in ('file', 'sha256')} for item in picked],
                     **({'method': payload['method']} if 'method' in payload else {})})
             msg['work_id'] = receipt['id']

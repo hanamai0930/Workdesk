@@ -625,7 +625,7 @@ export function SettingsPage(props: SettingsProps) {
     }
     case 'access':
       content = preferences ? <>
-        <Group title="新工作默认权限">
+        <Group title="项目内 Chat 与 Work 的默认权限">
           <Row label="工作端"><NativeSelect aria-label="权限偏好工作端" value={selectedAccess?.partner_id || ''}
             disabled={!accessOptions.length} onChange={event => setProvider(event.currentTarget.value)}>
             {!accessOptions.length && <option value="">暂无可用工作端</option>}

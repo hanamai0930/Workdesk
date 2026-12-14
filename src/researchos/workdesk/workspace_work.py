@@ -333,7 +333,7 @@ class WorkspaceWork:
                 raise ValueError('仅操作选定窗口的委托不使用项目文件或文件对象。')
             if payload.get('computer_window') is not None:
                 effective['computer_window'] = payload['computer_window']
-            if access=='full' and payload.get('confirm_full_access') is not True:
+            if access=='full' and binding.get('work_access')!='full' and payload.get('confirm_full_access') is not True:
                 raise ValueError('请确认本轮的完全访问权限。')
             effective['access']=access
         if payload.get('method') is not None:

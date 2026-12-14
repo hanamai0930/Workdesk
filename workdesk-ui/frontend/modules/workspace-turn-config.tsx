@@ -3,7 +3,7 @@ import {Settings2,X} from 'lucide-react';
 import {connectionName,partnerDisplayName as partnerName} from '../lib/partner-labels';
 import {PartnerModelSelect} from '../components/partner-model-select';
 import {WorkspaceAvatar} from './workspace-avatar';
-import {availablePermissions,effortLabel,effortLevels,effectiveTurn,selectionFor,selectionStamp,type Choice,type Side,type TurnSelection,type TurnSelections} from './workspace-chat-data';
+import {availablePermissions,confirmedAccess,effortLabel,effortLevels,effectiveTurn,selectedTurn,selectionFor,selectionStamp,type AccessConfirmations,type Choice,type Side,type TurnSelection,type TurnSelections} from './workspace-chat-data';
 import './workspace-turn-config.css';
 
 export type TurnScope='turn'|'session';
@@ -12,10 +12,10 @@ type Changes=Record<string,TurnSelection|null>;
 type Props={
   chatApi?:import('./workspace-chat-data').ChatApiOptions;
   side:Side; pureChat:boolean; grouped:boolean; partners:string[]; initialScope:TurnScope; focusPermission?:boolean; current?:string; recipients:string[];
-  choices:Choice[]; turn:TurnSelections; session:TurnSelections; confirmation?:string;
+  choices:Choice[]; turn:TurnSelections; session:TurnSelections; handoff?:TurnSelection; confirmation?:AccessConfirmations; apiReplies:string[];
   defaultChoice:(id:string)=>Choice|undefined;
   onCancel:()=>void;
-  onSave:(scope:TurnScope,changes:Changes,recipients:string[],confirmation?:string)=>void;
+  onSave:(scope:TurnScope,changes:Changes,recipients:string[],confirmation?:AccessConfirmations)=>void;
 };
 const purpose={turn:'仅本轮',session:'本会话'};
 const strings={chat:'Chat 配置',work:'Work 配置'};
@@ -23,14 +23,14 @@ function connectionLabel(choice:Choice) {
   return connectionName(choice.connection);
 }
 
-export function WorkspaceTurnConfig({side,pureChat,grouped,partners,initialScope,focusPermission,current,recipients,choices,turn,session,confirmation,defaultChoice,onCancel,onSave,chatApi}:Props) {
+export function WorkspaceTurnConfig({side,pureChat,grouped,partners,initialScope,focusPermission,current,recipients,choices,turn,session,handoff,confirmation,defaultChoice,onCancel,onSave,chatApi,apiReplies}:Props) {
   const dialog=useRef<HTMLDialogElement>(null);
   const permissionField=useRef<HTMLSelectElement>(null);
   const [scope,setScope]=useState(initialScope);
   const [active,setActive]=useState(current||recipients[0]||partners.find(id=>choices.some(item=>item.member.provider===id))||partners[0]);
   const [selected,setSelected]=useState(recipients);
   const [changes,setChanges]=useState<Record<TurnScope,Changes>>({turn:{},session:{}});
-  const [accepted,setAccepted]=useState(confirmation);
+  const [accepted,setAccepted]=useState<AccessConfirmations>(confirmation||{});
   useLayoutEffect(()=>{
     const node=dialog.current;
     node?.showModal();
@@ -40,12 +40,18 @@ export function WorkspaceTurnConfig({side,pureChat,grouped,partners,initialScope
 
   const own=choices.filter(item=>item.member.provider===active);
   const api=chatApi?.[active];
-  const reason=api?.unavailable||api?.preferred;
+  const reason=api?.unavailable||api?.preferred||(side==='chat'&&apiReplies.includes(active)?'工作端额度已用尽':undefined);
   const slot=side==='work'?workSlot:active;
   const existing=scope==='turn'?turn:session;
-  const inherited=scope==='turn'?session[slot]:undefined;
+  const inheritedFor=(id:string)=>scope==='turn'?(id===workSlot&&handoff?handoff:session[id]):undefined;
+  const inherited=inheritedFor(slot);
   const edited=changes[scope][slot];
-  const explicit=(edited===null?undefined:edited||existing[slot])||inherited;
+  function resolveSlot(id:string){
+    const update=changes[scope][id];
+    const next=update===null?undefined:update||existing[id];
+    return selectedTurn(next,inheritedFor(id));
+  }
+  const explicit=resolveSlot(slot);
   const explicitChoice=explicit&&choices.find(item=>item.connection.id===explicit.id);
   const anotherPartner=side==='work'&&!!explicitChoice&&explicitChoice.member.provider!==active;
   const staleWork=side==='work'&&!!explicit&&!explicitChoice;
@@ -56,26 +62,28 @@ export function WorkspaceTurnConfig({side,pureChat,grouped,partners,initialScope
   const modes=selectedChoice?availablePermissions(selectedChoice):[];
   const workValue=side==='work'&&(edited||existing[slot]||inherited);
   const pickedWork=workValue?choices.find(item=>item.connection.id===workValue.id)?.member.provider:(!grouped?active:undefined);
-  const source=edited?'待保存':edited!==null&&existing[slot]&&!anotherPartner?purpose[scope]:inherited&&!anotherPartner?'本会话':'伙伴默认';
+  const source=edited?'待保存':edited!==null&&existing[slot]&&!anotherPartner?purpose[scope]:inherited&&!anotherPartner?(handoff?'Chat 配置':'本会话'):'伙伴默认';
   const effort=effortLevels(options.find(model=>model.id===value?.member.model)?.efforts);
-  const fullValue=side==='work'?effectiveTurn(choices,side,
-    changes[scope][workSlot]===null?(scope==='turn'?session[workSlot]:undefined):
-    changes[scope][workSlot]||(scope==='turn'?turn[workSlot]||session[workSlot]:session[workSlot]),
-    !grouped?defaultChoice(partners[0]):undefined):pureChat?undefined:value;
-  const requireAck=fullValue?.value.access==='full';
-  const isConfirmed=requireAck&&accepted===selectionStamp(fullValue.value);
+  const workTurn=side==='work'?effectiveTurn(choices,side,resolveSlot(workSlot),!grouped?defaultChoice(partners[0]):undefined):undefined;
+  const approvals=side==='work'?(workTurn?.requiresConfirmation?[workTurn]:[]):pureChat?[]:
+    selected.flatMap(id=>{
+      if(apiReplies.includes(id))return [];
+      const item=effectiveTurn(choices.filter(choice=>choice.member.provider===id),'chat',resolveSlot(id),defaultChoice(id));
+      return item?.requiresConfirmation?[item]:[];
+    });
+  const confirmed=approvals.every(item=>confirmedAccess(item,accepted));
   const editsValid=Object.values(changes[scope]).every(value=>!value||!!effectiveTurn(choices,side,value));
-  const canApply=editsValid&&(!requireAck||isConfirmed)&&(
+  const canApply=editsValid&&confirmed&&(
     Object.keys(changes[scope]).length>0||side==='chat'&&grouped||
-    !!(side==='work'?fullValue:value)
+    !!(side==='work'?workTurn:value)
   );
 
   function change(next:TurnSelection|null) {
     setChanges(previous=>({...previous,[scope]:{...previous[scope],[slot]:next}}));
+    setAccepted(previous=>({...previous,[active]:undefined}));
   }
   function choose(choice:Choice,update?:Partial<TurnSelection>) {
     change(selectionFor(choice,side,update));
-    setAccepted(undefined);
   }
 
   return <dialog className="wd-turn-dialog" aria-label={strings[side]} ref={dialog} onCancel={event=>{event.preventDefault();onCancel();}}>
@@ -101,7 +109,7 @@ export function WorkspaceTurnConfig({side,pureChat,grouped,partners,initialScope
           {grouped&&side==='chat'&&(own.length>0||!!api?.unavailable)&&<button className="chip" type="button" aria-pressed={selected.includes(active)}
             onClick={()=>setSelected(previous=>previous.includes(active)?previous.filter(id=>id!==active):[...previous,active])}>
             {selected.includes(active)?'移除点名':'加入本轮'}</button>}
-          {grouped&&side==='work'&&value&&pickedWork!==active&&<button className="chip" type="button" onClick={()=>choose(value,value.value)}>设为执行伙伴</button>}
+          {grouped&&side==='work'&&value&&pickedWork!==active&&<button className="chip" type="button" onClick={()=>choose(value,value.settings)}>设为执行伙伴</button>}
         </div>
         {reason&&<p className="sub">{reason}。API 回复按用量计费。{own.length>0&&'下方配置适用于工作端。'}</p>}
         {own.length>0?<div className="wd-turn-fields">
@@ -118,37 +126,45 @@ export function WorkspaceTurnConfig({side,pureChat,grouped,partners,initialScope
           </select></label>
           <div className="wd-turn-model-row">
             <div className="wd-model-field">模型型号<PartnerModelSelect key={value?.connection.id} label="模型型号" models={options} value={value?.member.model||''} disabled={!value}
-              onChange={model=>value&&choose(value,{model,access:value.value.access})}/></div>
+              onChange={model=>value&&choose(value,{model,access:value.settings.access})}/></div>
             <label>思考强度<select aria-label="思考强度" value={value?.member.effort||'default'} disabled={!value||!effort.length}
-              onChange={event=>value&&choose(value,{...value.value,effort:event.target.value})}>
+              onChange={event=>value&&choose(value,{...value.settings,effort:event.target.value})}>
               <option value="default">工作端默认</option>{effort.map(level=><option key={level} value={level}>{effortLabel(level)}</option>)}
             </select></label>
           </div>
           <div className="wd-turn-permission">
             {!pureChat?<>
               <label>操作权限<select ref={permissionField} aria-label="操作权限" value={value?.value.access||''} disabled={!value||!modes.length}
-                onChange={event=>value&&choose(value,{...value.value,access:event.target.value})}>
+                onChange={event=>{
+                  if(!value)return;
+                  const access=event.target.value;
+                  const inherit=access===(value.connection.work_access||'workspace')&&!(inherited?.id===value.settings.id&&inherited.access);
+                  choose(value,{...value.settings,access:inherit?undefined:access});
+                }}>
                 {!value&&<option value="">请选择连接</option>}
                 {!modes.length&&value&&<option value="workspace">工作端默认审批</option>}
-                {modes.map(mode=><option key={mode.id} value={mode.id}>{mode.name}</option>)}
+                {modes.map(mode=><option key={mode.id} value={mode.id}>{mode.name}{mode.id===(value?.connection.work_access||'workspace')?'（连接默认）':''}</option>)}
               </select></label>
-              <small>{side==='chat'&&'用于这位伙伴从 Chat 发起的新委托。普通回复沿用讨论配置。'}{modes.find(mode=>mode.id===value?.value.access)?.description}</small>
+              <small>{value&&!value.settings.access&&'沿用连接默认权限。'}{modes.find(mode=>mode.id===value?.value.access)?.description}</small>
             </>:<p>纯聊天保存对话。转为正式工作区后可设置委托权限。</p>}
           </div>
         </div>:!reason&&<div className="wd-turn-unavailable"><p>请先连接 {partnerName(active)}。</p><a href={'#settings/partners/'+encodeURIComponent(active)} onClick={onCancel}>查看伙伴连接</a></div>}
-        {requireAck&&<label className="wd-turn-confirm">
-          <input type="checkbox" checked={!!isConfirmed} onChange={event=>setAccepted(event.target.checked?selectionStamp(fullValue.value):undefined)}/>
-          我确认本轮对 {partnerName(fullValue.member.provider)} 使用完全访问权限
-        </label>}
+        {approvals.map(item=><label className="wd-turn-confirm" key={item.member.provider}>
+          <input type="checkbox" checked={confirmedAccess(item,accepted)} onChange={event=>{
+            const stamp=event.target.checked?selectionStamp(item.value):undefined;
+            setAccepted(previous=>({...previous,[item.member.provider]:stamp}));
+          }}/>
+          我确认本轮对 {partnerName(item.member.provider)} 使用完全访问权限
+        </label>)}
       </section>
     </div>
     <footer className="wd-turn-footer">
       {!editsValid&&<small role="status">连接有变化，请重新选择。</small>}
       <a href={'#settings/models/'+encodeURIComponent(active)+'/'+side+(selectedChoice?'~'+encodeURIComponent(selectedChoice.connection.id):'')} onClick={onCancel}>伙伴默认</a>
-      {(existing[slot]||edited)&&<button type="button" className="trace" onClick={()=>{change(null);setAccepted(undefined);}}>恢复继承</button>}
+      {(existing[slot]||edited)&&<button type="button" className="trace" onClick={()=>change(null)}>恢复继承</button>}
       <span className="spacer"/>
       <button type="button" className="secondary" onClick={onCancel}>取消</button>
-      <button type="button" className="primary" disabled={!canApply} onClick={()=>onSave(scope,changes[scope],selected,isConfirmed?accepted:undefined)}>
+      <button type="button" className="primary" disabled={!canApply} onClick={()=>onSave(scope,changes[scope],selected,Object.fromEntries(approvals.map(item=>[item.member.provider,accepted[item.member.provider]])))}>
         {scope==='turn'?'应用到本轮':'保存会话设置'}
       </button>
     </footer>

@@ -105,7 +105,7 @@ def destination_member(service, db, payload, model, effort):
 
 def execute(service, db, payload):
     required = {'chat_id', 'channel', 'revision', 'side', 'text'}
-    optional = {'work_id', 'connection_id', 'connection_revision', 'quotes', 'object_references', 'targets', 'method'}
+    optional = {'work_id', 'connection_id', 'connection_revision', 'quotes', 'object_references', 'targets', 'method', 'partner_access'}
     if (not required <= set(payload) <= required | optional or payload['side'] not in ('chat', 'work')
             or ('connection_id' in payload) != ('connection_revision' in payload)):
         raise ValueError('请核对新聊天指令的来源和所选连接。')
@@ -118,6 +118,9 @@ def execute(service, db, payload):
         raise ValueError('来源聊天已更新，请刷新后核对。')
     project_id = original['project_id']
     work_id = payload.get('work_id')
+    if 'partner_access' in payload and (not payload.get('connection_id') or work_id
+            or not isinstance(payload['partner_access'], dict) or chats.locations.kind(db, project_id) == 'pure'):
+        raise ValueError('请为新聊天选择明确的工作端后再设置权限。')
     context_room = room
     selection_side = payload['side']
     linked = False
@@ -188,13 +191,25 @@ def execute(service, db, payload):
                 'references': payload.get('quotes', []), 'deliver': True,
                 'targets': payload.get('targets', [])})
         elif dispatch_side == 'work':
+            permissions = {}
+            if 'partner_access' in payload:
+                from .partner_connections import selected as selected_connection
+                from .workspace_chats import message_permissions
+
+                binding = selected_connection(db, member['connection_id'], member['connection_revision'], service.locations)
+                access = message_permissions(payload, [member], {binding['id']: binding}, 'work')
+                permissions['work_access'] = access[member['provider']]
+                if payload['partner_access'].get(member['provider'], {}).get('confirm_full_access') is True:
+                    permissions['confirm_full_access'] = True
             dispatch = service.workspace_work.send(db, {**arguments, 'side': 'work',
                 'targets': payload.get('targets', []), 'references': payload.get('quotes', []), 'deliver': True,
                 'partner_id': member['provider'], 'model': member['model'], 'effort': member['effort'],
                 'connection_id': member['connection_id'], 'connection_revision': member['connection_revision'],
-                'work_access': 'workspace'})
+                **permissions})
             detail['href'] = href + '/task/' + quote(dispatch['id'], safe='')
         else:
+            if 'partner_access' in payload:
+                arguments['partner_access'] = payload['partner_access']
             dispatch = chats.message(db, {**arguments, 'revision': 0, 'mentions': [member], 'quotes': payload.get('quotes', [])})
             if not dispatch.get('launch_attempt'):
                 raise ValueError('新聊天的首轮没有成功登记，请核对所选伙伴。')

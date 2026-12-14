@@ -45,6 +45,9 @@ class WorkspaceReplies:
             request = {'id':uid(), 'kind':'message', 'member':member, 'message_ids':[message['id']],
                        'at':message['at'], 'mode':mode, 'order':index, 'instance':self.s.instance, 'status':'queued',
                        'round':cycle,'rounds':rounds,'after':previous if mode!='parallel' else None}
+            # The queue can outlive a change to either the partner or the connection default.
+            if member['provider'] in message.get('partner_access', {}):
+                request['access'] = message['partner_access'][member['provider']]
             turns.append(request)
             history.append({'id':request['id'], 'member':member, 'message_id':message['id'], 'at':message['at'], 'status':'queued',
                             'round':cycle,'rounds':rounds,'mode':mode})

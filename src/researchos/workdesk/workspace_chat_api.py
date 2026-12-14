@@ -60,11 +60,11 @@ def direct(member, reason):
             'api_reason': reason}
 
 
-def resolve_members(service, db, values, side):
+def resolve_members(service, db, values, side, *, bindings=None):
     if side != 'chat':
         if any(isinstance(v, dict) and str(v.get('connection_id','')).startswith(PREFIX) for v in values):
             raise ValueError('API 补位仅用于 Chat，不能作为 Work 连接。')
-        return service.discussion_rooms.members(db, values)
+        return service.discussion_rooms.members(db, values, bindings=bindings)
     if len(values) > 8:
         raise ValueError('请选择最多 8 位接话伙伴。')
     resolved = []
@@ -74,7 +74,7 @@ def resolve_members(service, db, values, side):
             raise ValueError('请选择接话伙伴。')
         if not str(value.get('connection_id', '')).startswith(PREFIX):
             try:
-                resolved.extend(service.discussion_rooms.members(db, [value]))
+                resolved.extend(service.discussion_rooms.members(db, [value], bindings=bindings))
             except ValueError:
                 # The login may expire between rendering and sending. Only an
                 # actually unavailable connection of this exact partner qualifies.

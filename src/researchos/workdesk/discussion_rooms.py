@@ -238,12 +238,16 @@ class DiscussionRooms:
                 pass
         return work_pdca.member(self.s,db,{k:value[k] for k in PDCA_MODEL_FIELDS} if PDCA_MODEL_FIELDS<=set(value) else value)
 
-    def members(self,db,values):
+    def members(self,db,values,*,bindings=None):
         if not isinstance(values,list) or not 1<=len(values)<=8:
             raise ValueError('请选择 1 至 8 位本次接话的伙伴。')
         resolved=[self.member(db,v) for v in values]
         if len({digest(m['reference']) for m in resolved})!=len(resolved):
             raise ValueError('同一伙伴连接和型号只需选择一次。')
+        if bindings is not None:
+            # Retain only in the command transaction. Never serialize account bindings into chat.
+            bindings.update({m['reference']['connection_id']:m['partner_connection']
+                             for m in resolved if m.get('partner_connection')})
         return [choice(m) for m in resolved]
 
     def create(self,db,p):
@@ -557,8 +561,11 @@ class DiscussionRooms:
         if project is None and not row.get('location'):
             from .workbench import scratch
             project=scratch(self.s,db,{})['project_id']
+        # Only workspace messages can carry a choice validated when they were sent.
+        # Standalone discussions and older queued requests keep their original scope.
+        access=request.get('access','workspace') if row.get('location') else 'workspace'
         payload={**{k:member[k] for k in ('provider','model','effort','tier')},'project_id':project,
-                 'resource_selection':member['reference'],'goal':self.prompt(db,row,request),'access':'workspace'}
+                 'resource_selection':member['reference'],'goal':self.prompt(db,row,request),'access':access}
         if request['kind']=='organize':
             payload['plan_only']=True
         selected_preset=None

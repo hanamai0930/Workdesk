@@ -107,7 +107,10 @@ export function choices(catalog?:Catalog) {
 }
 
 export type Choice = ReturnType<typeof choices>[number];
+// Persist only explicit access overrides. A model or effort selection must
+// continue to follow the selected connection's current permission default.
 export type TurnSelection = {id:string; revision:string; model?:string; effort?:string; access?:string};
+export type AccessConfirmations = Record<string,string|undefined>;
 export type TurnSelections = Record<string,TurnSelection|undefined>;
 export const effortLevels=reasoningLevels;
 export const availablePermissions=(choice:Choice)=>choice.connection.permission_modes?.filter(mode=>mode.supported===true&&!mode.requires_computer_window&&mode.id!=='computer_only')||[];
@@ -121,21 +124,43 @@ export function selectionFor(choice:Choice,side:Side,change?:Partial<TurnSelecti
     (model.id===choice.member.model?choice.member.effort:model.default_effort)||'default';
   return {id:choice.connection.id,revision:choice.member.connection_revision,model:model.id,
     effort:effortLevels(model.efforts).includes(effort)?effort:'default',
-    access:change?.access||(side==='work'?choice.connection.work_access:undefined)||'workspace'};
+    ...(change?.access?{access:change.access}:{})};
+}
+
+// A per-turn model-only edit keeps a session restriction for this connection.
+export function selectedTurn(turn?:TurnSelection,session?:TurnSelection) {
+  return session&&turn&&turn.id===session.id&&turn.revision===session.revision?
+    {...session,...turn}:turn||session;
 }
 
 export function effectiveTurn(options:Choice[],side:Side,selection?:TurnSelection,fallback?:Choice) {
   const choice=selection?options.find(item=>item.connection.id===selection.id&&item.member.connection_revision===selection.revision):fallback;
   if(!choice)return undefined;
-  const value=selectionFor(choice,side,selection);
+  const settings=selectionFor(choice,side,selection);
+  const defaultAccess=choice.connection.work_access||'workspace';
+  const value={...settings,access:settings.access||defaultAccess};
   if(selection?.model&&selection.model!==value.model||selection?.effort&&selection.effort!==value.effort)return undefined;
   if(value.access!=='workspace'&&!availablePermissions(choice).some(mode=>mode.id===value.access))return undefined;
   const model=choice.models.find(item=>item.id===value.model)!;
   const member={...choice.member,model:model.id,effort:value.effort!,tier:model.tiers?.includes('standard')||!model.tiers?.length?'standard':model.tiers[0]};
-  return {...choice,value,member};
+  const requiresConfirmation=value.access==='full'&&defaultAccess!=='full';
+  return {...choice,value,settings,member,requiresConfirmation};
 }
 
 export const selectionStamp=(value:TurnSelection)=>JSON.stringify([value.id,value.revision,value.model,value.effort,value.access]);
+
+export type EffectiveTurn = NonNullable<ReturnType<typeof effectiveTurn>>;
+export const confirmedAccess=(turn:EffectiveTurn,confirmed?:AccessConfirmations)=>
+  !turn.requiresConfirmation||confirmed?.[turn.member.provider]===selectionStamp(turn.value);
+
+export function partnerAccess(turns:EffectiveTurn[],confirmed?:AccessConfirmations) {
+  return Object.fromEntries(turns.map(turn=>{
+    if(!confirmedAccess(turn,confirmed))throw Error('请先确认 '+partnerName(turn.member.provider)+' 本轮的完全访问权限。');
+    return [turn.member.provider,{access:turn.value.access,
+      ...(!turn.settings.access?{inherited:true}:{}),
+      ...(turn.requiresConfirmation?{confirm_full_access:true}:{})}];
+  }));
+}
 
 export function readSessionTurn(key:string):TurnSelections {
   if(!key)return {};
@@ -143,8 +168,11 @@ export function readSessionTurn(key:string):TurnSelections {
     const entries=JSON.parse(localStorage.getItem(key)||'{}');
     return Object.fromEntries(Object.entries(entries||{}).flatMap(([id,item])=>{
       const value=item as Partial<TurnSelection>|null;
-      return value&&typeof value.id==='string'&&typeof value.revision==='string'&&typeof value.model==='string'&&typeof value.effort==='string'&&
-        (value.access===undefined||typeof value.access==='string')?[[id,{id:value.id,revision:value.revision,model:value.model,effort:value.effort,access:value.access}]]:[];
+      if(!value||typeof value.id!=='string'||typeof value.revision!=='string'||typeof value.model!=='string'||typeof value.effort!=='string')return [];
+      // Old Chat records cannot distinguish explicit workspace restrictions
+      // from past implicit values. Keep them until the user restores inheritance.
+      return [[id,{id:value.id,revision:value.revision,model:value.model,effort:value.effort,
+        ...(typeof value.access==='string'?{access:value.access}:{})}]];
     }));
   } catch {return {};}
 }
