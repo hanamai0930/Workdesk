@@ -27,11 +27,34 @@ LONG_EDIT = re.compile(r'^(?:那就?|好[，,]?)?\s*(?:请|麻烦)?(?:你|帮我
 CONTINUE_EDIT = re.compile(r'^(?:请\s*)?(?:把[^，,。]{1,40}保留[，,]|[^，,。]{1,32}保留[，,]|保留[^，,。]{1,32}[，,])?\s*(?:再|继续|接着)\s*(?:收短|缩短|短点|短一点|精简|改写|改成|改为|润色|重写|修改|简化|压缩|调整|补上|加上)')
 
 
-def requested_work(text, references, continuation):
+def requested_work(text, references, continuation, *, provider=None, user_root=None):
     """Route direct commands with exact targets without intercepting a discussion."""
     from .discussion_actions import execution_requested
 
-    instruction = re.sub(r'^\s*@[^\s，,：:]+[\s，,：:]+', '', text).strip()
+    instruction = text.strip()
+    if instruction.startswith(('@', '＠')):
+        from unicodedata import normalize
+        from .desktop_preferences import read
+
+        # The first clause can start immediately after the name. Never discard
+        # the clause (including a refusal) just to reach the first comma.
+        try:
+            nicknames = read(user_root)['assistantNicknames'] if user_root else {}
+        except (OSError, ValueError):
+            return None
+        alternate = {'codex': ('chatgpt', 'openai'), 'claude': ('anthropic',), 'grok': ('xai',)}
+        names = [(name, owner) for owner, aliases in ALIASES.items()
+                 for name in (*aliases, *alternate.get(owner, ()), nicknames.get(owner)) if name]
+        names.sort(key=lambda pair: len(pair[0]), reverse=True)
+        while instruction.startswith(('@', '＠')):
+            for name, owner in names:
+                if normalize('NFKC', instruction[1:1+len(name)]).casefold() == normalize('NFKC', name).casefold():
+                    if provider and provider != owner:
+                        return None
+                    instruction = re.sub(r'^[\s，,：:]+', '', instruction[1+len(name):])
+                    break
+            else:
+                return None
     if not instruction or re.search(r'[？?]|(?:怎么|如何|是不是|可不可以|行不行|怎么样|试试看怎么)', instruction):
         return None
     if re.search(r'先不|暂缓|先别|先等等|不动|只想|不做|不改|不需要|取消|等我|先说说|只要建议|先看看|能不能|是否|的话|[吗呢么][。！!]*$', instruction):
@@ -263,7 +286,9 @@ class WorkspaceChats:
                     and refs[0]['kind'] == 'text' and not refs[0].get('version')):
                 payload = {**payload, 'object_references': [{k: refs[0][k] for k in ('kind', 'file', 'sha256', 'start', 'end')}]}
         previous_work = previous.get('work_id') if previous and previous.get('role') == 'user' else None
+        # An unresolved mention must not inherit the previous Work recipient.
         if (raw == [] and side == 'chat' and not choice_reply and not payload.get('object_references') and
+                not re.search(r'(?<![a-zA-Z0-9_.+/-])[@＠]', text) and
                 requested_work(text, [], previous_work) in ('continue', 'extend')):
             raw = [member.get('reference', member) for member in previous.get('mentions', [])]
         if not isinstance(raw, list):
@@ -302,7 +327,8 @@ class WorkspaceChats:
         room['messages'].append(msg)
         previous_work = previous_work if previous_work and len(mentions) == 1 and any(
             item['provider'] == mentions[0]['provider'] for item in previous.get('mentions', [])) else None
-        display_side = (requested_work(text, msg.get('object_references', []), previous_work)
+        display_side = (requested_work(text, msg.get('object_references', []), previous_work,
+                                       provider=providers[0], user_root=self.s.locations.user)
                         if side == 'chat' and not choice_reply and len(mentions) == 1 and
                         self.locations.kind(db, room['project_id']) != 'pure' else None)
         if side == 'chat':

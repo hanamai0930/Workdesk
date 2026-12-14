@@ -1,0 +1,17 @@
+@scope ([data-ui-module="workspace-chat"]) {
+  .workspace-frame .msg .wd-chat-message-text.wd-safe-markdown {
+    max-width:100%;min-width:0;white-space:normal;line-height:1.78;font-size:14px;
+    margin:3px 0 5px;
+  }
+  .workspace-frame .msg .wd-safe-markdown p { margin:.55em 0;line-height:inherit;font-size:inherit;white-space:pre-line; }
+  .workspace-frame .msg .wd-safe-markdown :is(h1,h2,h3,h4,h5,h6) { font-weight:650;line-height:1.45; }
+  .workspace-frame .msg .wd-safe-markdown strong { font-weight:650; }
+  .workspace-frame .msg .wd-safe-markdown em { font-style:italic; }
+  .workspace-frame .msg .wd-safe-markdown .wd-markdown-table { max-width:100%;overflow-x:auto; }
+  .workspace-frame .msg .wd-safe-markdown .wd-markdown-code pre { max-width:100%;overflow:auto; }
+  .workspace-frame .msg .wd-safe-markdown > :first-child { margin-top:0; }
+  .workspace-frame .msg .wd-safe-markdown > :last-child { margin-bottom:0; }
+  @media(max-width:680px){
+    .workspace-frame .msg .wd-chat-message-text.wd-safe-markdown { font-size:13px; }
+  }
+}

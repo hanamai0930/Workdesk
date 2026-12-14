@@ -225,4 +225,4 @@ class WorkspaceReplies:
                 continue
             self.rooms.enrich_run(db,request)
             entries[request['id']].update(source=request['source'],state=request['state'],started_at=request['started_at'],
-                                          can_steer=request.get('can_steer',False))
+                                          can_steer=request.get('can_steer',False),approvals=request.get('approvals',[]))

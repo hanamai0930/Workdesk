@@ -37,10 +37,11 @@ export type HandoffReceipt = {id:string;href:string;title:string;side:Side;at:nu
 export const isOpenChatRequest = (text:string)=>/^(?:(?:下面|接下来|现在|请|先|帮我|给我)\s*){0,5}(?:另开|转个|切到|开个|开一条|新开|新建|开|转)\s*(?:一个|一条|个)?\s*(?:新聊天|新聊|另一条聊天|一条聊|条聊|聊天)(?![记史])/.test(text.trim());
 export type Message = {id:string; revision:number; text_sha256:string; role:string; text:string; at:number; href?:string; command_id?:string; work_id?:string; member?:Member; mentions?:Member[]; location?:Origin; choice?:{question:string;options:{label:string;detail:string}[];answer_id?:string}; choice_reply?:string; quotes?:CapturedQuote[]; object_references?:import('./workspace-file-sidebar').FrozenWorkspaceObject[]; source?:{run_id?:string;in_reply_to?:string;context_sources?:Original[];decision_refs?:DecisionProof[];discussion_round?:number}; output_images?:import('../components/output-images').OutputImage[]};
 export type Compaction = {id:string;provider:string;at:number;number:number};
-export type Room = {id:string; revision:number; messages:Message[]; can_continue?:boolean; problem?:string; pending?:{member:Member; run_id?:string; source?:{run_id?:string}}; chapters?:{id:string;title:string;at:number;previous_message_id:string;number:number;handoff?:Original[];handoff_note?:string;work_id?:string;
+export type ReplyActivity = {member:Member;state?:string;approvals?:WorkspaceApproval[];source?:{run_id?:string;attempt_id?:string}};
+export type Room = {id:string; revision:number; messages:Message[]; can_continue?:boolean; problem?:string; pending?:ReplyActivity & {run_id?:string}; chapters?:{id:string;title:string;at:number;previous_message_id:string;number:number;handoff?:Original[];handoff_note?:string;work_id?:string;
   decision_refs?:DecisionProof[];pending_work?:ChapterTask[]}[];
   handoff_receipts?:HandoffReceipt[]; compactions?:Compaction[];
-  replies?:{id:string;member:Member;message_id:string;status:string;at:number;started_at?:number;state?:string;problem?:string;partial?:string;can_steer?:boolean;round?:number;mode?:string;source?:{run_id?:string;attempt_id:string}}[]};
+  replies?:(ReplyActivity & {id:string;message_id:string;status:string;at:number;started_at?:number;problem?:string;partial?:string;can_steer?:boolean;round?:number;mode?:string;source?:{run_id?:string;attempt_id:string}})[]};
 export type ChatRead = {chat_api?:ChatApiOptions;sections?:string[];projects:Project[]; chats:WorkspaceChat[]; connections:Catalog; records_bytes?:number|null;space?:WorkspaceSpaceRead; chat?:WorkspaceChat; room?:Room};
 type Origin = {chat_id:string; channel:string; side:Side};
 type FileFingerprint = {sha256:string; bytes:number};

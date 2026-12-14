@@ -47,6 +47,9 @@
   definitions.workbench.styles.push('../frontend/modules/work-model-picker.css');
   const chatModule = definitions['workspace-chat'];
   chatModule.routes.push('official-chat');
+  chatModule.sources.push('../frontend/modules/workspace-mentions.ts', '../frontend/modules/workspace-chat-send.tsx',
+    '../frontend/modules/workspace-reply-markdown.tsx');
+  chatModule.styles.push('../frontend/modules/workspace-reply-markdown.css');
   chatModule.sources.push('../frontend/modules/official-chat.tsx');
   chatModule.styles.push('../frontend/modules/official-chat.css');
   for (const name of ['delivery-preview', 'delivery-receipt', 'partner-stream', 'quota']) {

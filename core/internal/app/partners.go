@@ -1218,8 +1218,26 @@ func (a *App) partnerCommandWithParent(command map[string]any, parent map[string
 						if kind == "account.login-input" && q["sensitive"] != true {
 							return errors.New("此请求不接受敏感登录回填")
 						}
-						if kind != "account.login-input" && q["sensitive"] == true {
+						if kind != "account.login-input" && (q["sensitive"] == true || str(q["input_type"]) == "password") {
 							return errors.New("敏感登录内容须使用专用回填入口")
+						}
+						// Reject an unsupported decision before removing its request or
+						// recording a receipt. Never substitute a session or policy grant.
+						if kind == "partner.approve" && run["partner_id"] == "codex" {
+							details, _ := q["details"].(map[string]any)
+							if options, _ := details["availableDecisions"].([]any); len(options) > 0 {
+								supported := false
+								for _, option := range options {
+									if (p["decision"] == "allow" && option == "accept") ||
+										(p["decision"] == "deny" && (option == "decline" || option == "cancel")) {
+										supported = true
+										break
+									}
+								}
+								if !supported {
+									return errors.New("工作端未提供此审批选项，请查看本次请求")
+								}
+							}
 						}
 						found = true
 					} else {

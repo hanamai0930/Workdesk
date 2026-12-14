@@ -338,6 +338,31 @@ func TestPartnerApprovalHistoryAndWaitingState(t *testing.T) {
 	}
 }
 
+func TestPartnerApprovalRejectsSessionOnlyGrant(t *testing.T) {
+	a := partnerFixture(t)
+	rid := ID()
+	putPartnerFixture(t, a, "run", map[string]any{"id": rid, "partner_id": "codex", "mode": "run", "state": "RUNNING"})
+	input := &loginInputBuffer{}
+	a.partnerProcesses[rid] = &partnerProcess{input: input}
+	defer delete(a.partnerProcesses, rid)
+	event := map[string]any{"type": "approval", "request_id": "0", "native": map[string]any{
+		"availableDecisions": []any{"acceptForSession", map[string]any{"acceptWithExecpolicyAmendment": map[string]any{}}, "cancel"},
+	}}
+	if err := a.partnerEvent(rid, event); err != nil {
+		t.Fatal(err)
+	}
+	payload := map[string]any{"run_id": rid, "request_id": "0", "decision": "allow"}
+	_, err := a.partnerCommand(map[string]any{"id": ID(), "kind": "partner.approve", "payload": payload})
+	if err == nil || input.Len() != 0 || readPartnerObject(t, a, "run", rid)["request_id"] != "0" {
+		t.Fatalf("unsupported decision must preserve request 0: %v", err)
+	}
+	payload["decision"] = "deny"
+	partnerCommandReceipt(t, a, ID(), "partner.approve", payload)
+	if input.Len() == 0 || readPartnerObject(t, a, "run", rid)["state"] != "RUNNING" {
+		t.Fatal("could not use the remaining cancellation choice")
+	}
+}
+
 func TestPartnerApprovalRejectsStoppedOrTerminalRun(t *testing.T) {
 	a := partnerFixture(t)
 	for _, test := range []struct {

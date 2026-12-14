@@ -1719,6 +1719,44 @@
   .workspace-frame .wd-chat-quotes blockquote p { margin:3px 0; padding:0; font-size:inherit; border:0; background:transparent; }
   .workspace-frame .wd-chat-message-text { white-space:pre-wrap; overflow-wrap:anywhere; }
   .workspace-frame .wd-chat-pending { padding:8px 0; color:var(--muted); }
+  .workspace-frame .wd-chat-pending[data-waiting="true"] { padding:5px 0; }
+  .workspace-frame .wd-chat-pending[data-waiting="true"] .wd-reply-heading {
+    display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:4px;
+  }
+  .workspace-frame .wd-chat-pending[data-waiting="true"] > [role="status"],
+  .workspace-frame .wd-chat-pending[data-waiting="true"] .wd-reply-heading > [role="status"] {
+    color:light-dark(#90530b,#f6c579); font-weight:600; margin-bottom:6px;
+  }
+  .workspace-frame .wd-reply-attention {
+    display:flex; gap:6px; width:min(800px,calc(100% - 32px)); margin:6px auto 0;
+    min-height:32px; flex:none; align-items:center; overflow-x:auto; scrollbar-width:thin;
+  }
+  .workspace-frame .wd-reply-attention .chip {
+    color:light-dark(#845012,#f6c579); border-color:light-dark(#eed6af,#655335);
+    background:light-dark(#fffbf3,#393120); flex:none;
+  }
+  .workspace-frame .wd-approval-card {
+    flex:1 0 100%; width:100%; min-width:0; max-width:100%; color:var(--ink);
+    overflow-wrap:anywhere; font-size:13px; line-height:1.55;
+  }
+  .workspace-frame .wd-chat-pending .wd-approval-card { padding:9px 12px; margin:0 0 4px; }
+  .workspace-frame .wd-chat-pending .wd-approval-card p { margin:0 0 4px; }
+  .workspace-frame .wd-approval-card .wd-approval-operation,
+  .workspace-frame .wd-approval-card pre {
+    padding:7px 9px; border-radius:6px; background:var(--workspace-bg); color:var(--ink);
+    white-space:pre-wrap; overflow-wrap:anywhere; font:12px/1.55 Consolas,monospace;
+  }
+  .workspace-frame .wd-approval-card pre { max-height:35vh; overflow:auto; }
+  .workspace-frame .wd-approval-card details { margin:4px 0 7px; color:var(--muted); }
+  .workspace-frame .wd-approval-card:not(:has(details[open])) details { float:right; margin:4px 0 4px 8px; }
+  .workspace-frame .wd-approval-card { display:flow-root; }
+  .workspace-frame .wd-chat-pending[data-waiting="true"] { container-type:inline-size; }
+  @container (max-width:470px) {
+    .workspace-frame .wd-chat-pending .wd-approval-card:not(:has(details[open])) details { float:none; margin:4px 0; }
+  }
+  .workspace-frame .wd-approval-card summary { cursor:pointer; }
+  .workspace-frame .wd-approval-card .tabline .chip { padding:5px 10px; }
+  .workspace-frame .wd-approval-card .tabline .chip:hover:not(:disabled) { color:var(--accent); background:var(--pale); }
   .workspace-frame .wd-chat-metered { display:block; margin:2px 6px 0; color:var(--muted); font-size:12px; overflow-wrap:anywhere; }
   .workspace-frame .wd-chat-hash { font-size:11px; overflow-wrap:anywhere; }
   .workspace-frame .wd-chat-version pre,

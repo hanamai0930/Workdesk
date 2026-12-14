@@ -1278,11 +1278,20 @@ class PartnerWorker:
                     raise NativeRejected("Each official question needs a named answer")
                 result = {"answers": answers} if answers else {"cancelled": True}
                 self.rpc.send({"id": message["id"], "result": result})
-            elif (self.config.get('parallel_expert') is True and self.spec.protocol == "codex"
-                  and message.get("method") == "item/permissions/requestApproval"):
-                self.rpc.send({"id": message["id"], "result": {"permissions": {}, "scope": "turn"}})
+            elif self.spec.protocol == "codex" and message.get("method") == "item/permissions/requestApproval":
+                grant = accepted and self.config.get("parallel_expert") is not True
+                permissions = params.get("permissions", {}) if grant else {}
+                self.rpc.send({"id": message["id"], "result": {"permissions": permissions, "scope": "turn"}})
             elif self.spec.protocol == "codex" and "requestApproval" in message.get("method", ""):
-                self.rpc.send({"id": message["id"], "result": {"decision": "accept" if accepted else "decline"}})
+                decisions = params.get("availableDecisions")
+                decision = "accept" if accepted else "decline"
+                if isinstance(decisions, list) and decisions and decision not in decisions:
+                    if not accepted and "cancel" in decisions:
+                        decision = "cancel"
+                    else:
+                        self.requests[ident] = message
+                        raise NativeRejected("The native request does not offer this decision")
+                self.rpc.send({"id": message["id"], "result": {"decision": decision}})
             elif self.spec.protocol == "codex" and "requestUserInput" in message.get("method", ""):
                 answers = command.get("answers")
                 questions = params.get("questions") or []

@@ -389,29 +389,33 @@ export function WorkspaceCollaboration({ref,currentProvider,currentConnection,se
 export type WorkspaceApproval = {
   run_id:string; attempt_id:string; request_id:string; provider:string;
   role?:string|null; operation?:string|null; target?:string|null; can_allow:boolean;
+  reason?:string; requires_details?:boolean; can_deny?:boolean; cancel_on_deny?:boolean; turn_permissions?:boolean;
 };
 
-function WorkspaceApprovalCard({approval,disabled,onRefresh}:{approval:WorkspaceApproval;disabled?:boolean;onRefresh?:()=>void}) {
+function WorkspaceApprovalCard({approval,disabled,onRefresh,inline}:{approval:WorkspaceApproval;disabled?:boolean;onRefresh?:()=>void;inline?:boolean}) {
   const owner=`workspace-approval:${approval.run_id}:${approval.request_id}`;
   const lock=useRef(false);
   const [busy,setBusy]=useState(false), [handled,setHandled]=useState(false);
   const [details,setDetails]=useState<string>(), [problem,setProblem]=useState('');
-  const [pending,setPending]=useState(()=>coreClient.uncertainCommands(owner).find(item=>item.kind==='partner.approve')?.id);
+  const [pending,setPending]=useState(()=>coreClient.uncertainCommands(owner).find(item=>item.kind==='partner.approve'&&item.owner===owner)?.id);
+  const needsDetails=!!approval.requires_details||!(approval.operation||approval.reason);
   const label=partnerName(approval.provider)+(approval.role?' · '+approval.role:'');
   const fullRun='#work/partners/run/'+encodeURIComponent(approval.run_id);
   async function readDetails() {
     try {
-      const {run}=await coreClient.request<{run:{id:string;parent_attempt_id:string;state:string;stop_requested?:boolean;
-        pending_requests?:{id:string;kind:string;sensitive?:boolean;details?:unknown}[]}}>('v2/partner-runs/'+encodeURIComponent(approval.run_id));
-      const request=run.pending_requests?.find(item=>item.kind==='approval'&&!item.sensitive&&item.id===approval.request_id);
-      if(run.id!==approval.run_id||run.parent_attempt_id!==approval.attempt_id||run.state!=='WAITING_APPROVAL'||run.stop_requested||!request){
+      const {run}=await coreClient.request<{run:{id:string;parent_attempt_id:string;partner_id:string;state:string;stop_requested?:boolean;
+        pending_requests?:{id:string;kind:string;sensitive?:boolean;input_type?:string;details?:unknown}[]}}>('v2/partner-runs/'+encodeURIComponent(approval.run_id));
+      const request=run.pending_requests?.find(item=>item.kind==='approval'&&!item.sensitive&&item.input_type!=='password'&&item.id===approval.request_id);
+      if(run.id!==approval.run_id||run.parent_attempt_id!==approval.attempt_id||run.partner_id!==approval.provider||!['WAITING_APPROVAL','WAITING_INPUT'].includes(run.state)||run.stop_requested||!request){
         setProblem('原生请求已变化，正在核对当前状态。');onRefresh?.();return;
       }
-      setDetails(request.details==null?'工作端未提供详细参数。':JSON.stringify(request.details,null,2));
+      if(request.details==null){setProblem('工作端未提供详细参数。');return;}
+      setDetails(JSON.stringify(request.details,null,2));
     } catch(error){setProblem(error instanceof Error?error.message:'无法读取本次操作。');}
   }
   async function respond(decision:'allow'|'deny') {
-    if(lock.current||disabled||pending||handled||decision==='allow'&&(!approval.can_allow||(!approval.operation&&!details)))return;
+    if(lock.current||disabled||pending||handled||decision==='allow'&&(!approval.can_allow||needsDetails&&!details)
+      ||decision==='deny'&&approval.can_deny===false)return;
     const id=crypto.randomUUID();
     lock.current=true;setBusy(true);setProblem('');
     try {
@@ -432,9 +436,12 @@ function WorkspaceApprovalCard({approval,disabled,onRefresh}:{approval:Workspace
     } catch(error){setProblem(error instanceof Error?error.message:'无法读取原审批回执。');}
     finally{lock.current=false;setBusy(false);onRefresh?.();}
   }
-  return <section className="detailbox" aria-label={label+'等待审批'}>
-    <strong>{label} · 等待审批</strong>
-    <p>{approval.operation||'工作端请求批准本次操作。'}{approval.target&&<> · <code>{approval.target}</code></>}</p>
+  return <section className="detailbox wd-approval-card" aria-label={label+'等待审批'}>
+    {!inline&&<strong>{label} · 等待审批</strong>}
+    {approval.operation&&<p className="wd-approval-operation">{approval.operation}</p>}
+    {approval.target&&<p>位置 · <code>{approval.target}</code></p>}
+    {approval.reason&&<p>工作端说明 · {approval.reason}</p>}
+    {approval.can_allow&&needsDetails&&!details&&<p>请先展开查看完整操作，再决定是否允许。</p>}
     <details onToggle={event=>{if(event.currentTarget.open&&!details)void readDetails();}}>
       <summary>本次操作内容</summary>
       {details?<pre className="wd-chat-message-text">{details}</pre>:<p>正在读取原生请求…</p>}
@@ -442,8 +449,8 @@ function WorkspaceApprovalCard({approval,disabled,onRefresh}:{approval:Workspace
     <div className="tabline">
       {pending?<button className="chip" type="button" disabled={busy} onClick={()=>void checkReceipt()}>核对原审批回执</button>:handled?
         <span role="status">审批已提交，等待工作端处理。</span>:<>
-          {approval.can_allow&&<button className="chip" type="button" disabled={disabled||busy||(!approval.operation&&!details)} onClick={()=>void respond('allow')}>允许本次操作</button>}
-          <button className="chip" type="button" disabled={disabled||busy} onClick={()=>void respond('deny')}>拒绝本次操作</button>
+          {approval.can_allow&&<button className="chip" type="button" disabled={disabled||busy||needsDetails&&!details} onClick={()=>void respond('allow')}>{approval.turn_permissions?'允许本轮使用所列权限':'允许本次操作'}</button>}
+          {approval.can_deny!==false&&<button className="chip" type="button" disabled={disabled||busy} onClick={()=>void respond('deny')}>{approval.cancel_on_deny?'拒绝并取消本轮':'拒绝本次操作'}</button>}
         </>}
       <a className="chip" href={fullRun}>查看原运行</a>
     </div>
@@ -451,7 +458,7 @@ function WorkspaceApprovalCard({approval,disabled,onRefresh}:{approval:Workspace
   </section>;
 }
 
-export function WorkspaceApprovals({approvals,disabled,onRefresh}:{approvals?:WorkspaceApproval[];disabled?:boolean;onRefresh?:()=>void}) {
+export function WorkspaceApprovals({approvals,disabled,onRefresh,inline}:{approvals?:WorkspaceApproval[];disabled?:boolean;onRefresh?:()=>void;inline?:boolean}) {
   return <>{approvals?.map(approval=><WorkspaceApprovalCard key={approval.run_id+':'+approval.request_id}
-    approval={approval} disabled={disabled} onRefresh={onRefresh}/>)}</>;
+    approval={approval} disabled={disabled} onRefresh={onRefresh} inline={inline}/>)}</>;
 }

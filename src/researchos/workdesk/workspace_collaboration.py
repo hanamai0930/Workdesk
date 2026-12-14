@@ -387,15 +387,15 @@ def delivery_receipts(service, db, chat_id):
 def approvals_for_run(run, *, role=None):
     """Project actionable requests from the already matched native run."""
     pending = run.get('pending_requests')
-    if (run.get('state') != 'WAITING_APPROVAL' or run.get('stop_requested') or
+    if (run.get('state') not in ('WAITING_APPROVAL', 'WAITING_INPUT') or run.get('stop_requested') or
             not isinstance(pending, list) or
             not all(isinstance(run.get(key), str) and run[key] for key in ('id', 'parent_attempt_id', 'partner_id'))):
         return []
     result = []
     contract = run.get('workspace_collaboration') or {}
     for request in pending:
-        if (not isinstance(request, dict) or request.get('kind') != 'approval' or request.get('sensitive') or
-                not isinstance(request.get('id'), str) or not request['id']):
+        if (not isinstance(request, dict) or request.get('kind') != 'approval' or request.get('sensitive')
+                or request.get('input_type') == 'password' or not isinstance(request.get('id'), str) or not request['id']):
             continue
         details = request.get('details')
         details = details if isinstance(details, dict) else {}
@@ -404,7 +404,9 @@ def approvals_for_run(run, *, role=None):
         command = details.get('command') or details.get('commandLine')
         if isinstance(command, list) and all(isinstance(part, str) for part in command):
             command = json.dumps(command, ensure_ascii=False)
-        operation = tool.get('title') or tool.get('name') or details.get('tool_name') or command
+        operation = command or tool.get('title') or tool.get('name') or details.get('tool_name') or details.get('toolName')
+        reason = details.get('reason')
+        reason = reason.strip() if isinstance(reason, str) else ''
         raw_input = tool.get('rawInput')
         tool_name = tool.get('name') or (raw_input.get('tool_name') if isinstance(raw_input, dict) else None)
         if contract and tool_name in ('workdesk_collaboration_role', 'mcp_workdesk_collaboration_workdesk_collaboration_role',
@@ -425,8 +427,25 @@ def approvals_for_run(run, *, role=None):
         if request.get('message') == 'session/request_permission':
             can_allow = can_allow and isinstance(native_options, list) and any(isinstance(option, dict) and option.get('kind') == 'allow_once'
                                           for option in native_options)
+        extra = {}
+        if reason:
+            extra['reason'] = reason[:800]
+        if ((isinstance(operation, str) and len(operation) > 240) or len(target or '') > 512
+                or len(reason) > 800 or request.get('message') == 'item/permissions/requestApproval'):
+            extra['requires_details'] = True
+        if run['partner_id'] == 'codex':
+            if request.get('message') == 'item/permissions/requestApproval':
+                extra['turn_permissions'] = True
+            choices = details.get('availableDecisions')
+            if isinstance(choices, list) and choices:
+                can_allow = can_allow and 'accept' in choices
+                if 'decline' not in choices:
+                    if 'cancel' in choices:
+                        extra['cancel_on_deny'] = True
+                    else:
+                        extra['can_deny'] = False
         result.append({
-            'run_id': run['id'], 'attempt_id': run['parent_attempt_id'], 'request_id': request['id'],
+            **extra, 'run_id': run['id'], 'attempt_id': run['parent_attempt_id'], 'request_id': request['id'],
             'provider': run['partner_id'], 'role': role,
             'operation': operation[:240] if isinstance(operation, str) and operation.strip() else None,
             'target': target[:512] if target else None, 'can_allow': can_allow,

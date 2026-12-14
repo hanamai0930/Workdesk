@@ -820,16 +820,29 @@ class DiscussionRooms:
         task=self.s.store.task(pending['task_id'],db)
         attempt=self.s.store.attempt(pending['attempt_id'],db)
         source={'task_id':task['id'],'attempt_id':attempt['id'],'session_id':attempt.get('session_id')}
+        state=attempt['state']
+        # Read-only projection. Never copy native payloads or decisions into chat history.
+        pending.pop('approvals', None)
+        pending.pop('can_steer', None)
         if db.execute("SELECT 1 FROM sqlite_master WHERE name='core_partner_objects'").fetchone():
-            rows=db.execute("""SELECT data FROM core_partner_objects WHERE kind='run'
+            rows=db.execute("""SELECT id,json_remove(data,'$.prompt','$.result','$.last_event')
+                FROM core_partner_objects WHERE kind='run'
                 AND json_extract(data,'$.parent_task_id')=?
-                AND json_extract(data,'$.parent_attempt_id')=?""",(task['id'],attempt['id']))
-            candidates=[r for raw, in rows for r in [json.loads(raw)]
-                if r.get('parent_spec_hash')==task['spec_hash'] and r.get('partner_id')==task['spec']['provider']]
-            if len(candidates)==1:
-                run=candidates[0]
-                source['run_id']=run['id']
-                from .workspace_replies import supports_current_supplement
-                pending['can_steer']=supports_current_supplement(run)
-        pending.update(source=source,run_id=source.get('run_id'),state=attempt['state'],
+                AND json_extract(data,'$.parent_attempt_id')=?""",(task['id'],attempt['id'])).fetchall()
+            if len(rows)==1:
+                run_id, raw=rows[0]
+                run=json.loads(raw)
+                recorded=(attempt.get('result') or {}).get('partner_run_id')
+                if (run_id and run.get('id')==run_id and (not recorded or recorded==run_id)
+                        and run.get('parent_spec_hash')==task['spec_hash']
+                        and run.get('partner_id')==task['spec']['provider']):
+                    source['run_id']=run_id
+                    if state in ACTIVE and state!='STOP_REQUESTED' and not attempt.get('stop_requested') and not run.get('stop_requested'):
+                        from .workspace_replies import supports_current_supplement
+                        pending['can_steer']=supports_current_supplement(run)
+                        if run.get('state') in ('WAITING_APPROVAL','WAITING_INPUT'):
+                            from .workspace_collaboration import approvals_for_run
+                            pending['approvals']=approvals_for_run(run)
+                            state='WAITING_APPROVAL' if pending['approvals'] else run['state']
+        pending.update(source=source,run_id=source.get('run_id'),state=state,
                        started_at=attempt['started'],provider=task['spec']['provider'],model=task['spec']['model'])
