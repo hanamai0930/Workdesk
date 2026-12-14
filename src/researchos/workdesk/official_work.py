@@ -278,6 +278,9 @@ def send(service, db, payload, *, cooperative=None, workspace_relocated=False,wo
         raise ValueError('当前工作方式不能绑定窗口。')
     cooperation = spec.get('cooperative') or {}
     collaboration = cooperation.get('workspace_collaboration') or {}
+    if cooperation.get('room_delegation'):
+        from .workspace_delegation import prepare_directory
+        root = prepare_directory(service, db, task, root, cooperation['room_delegation'])
     if collaboration.get('parallel_expert'):
         from .workspace_collaboration import expert_workspace
         root = expert_workspace(service, task, collaboration)

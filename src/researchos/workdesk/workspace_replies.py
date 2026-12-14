@@ -4,7 +4,7 @@ import time
 from uuid import NAMESPACE_URL, uuid5
 
 from .discussion_rooms import KIND
-from . import workspace_chat_api
+from . import workspace_chat_api, workspace_delegation
 from .store import ACTIVE, UNKNOWN, digest, uid
 from .workspace import task_snapshot_transaction
 
@@ -29,6 +29,9 @@ class WorkspaceReplies:
         self.s = service
         self.rooms = service.discussion_rooms
 
+    def adopt(self, db, payload):
+        return workspace_delegation.adopt(self, db, payload)
+
     def queue(self,row,message,members,mode,rounds=1):
         turns = row.setdefault('reply_queue',[])
         history = row.setdefault('replies',[])
@@ -40,7 +43,9 @@ class WorkspaceReplies:
                 if entry['id'] in suspended:
                     entry.update(status='paused',problem='用户已接话，后续讨论轮次已暂停。')
         previous = None
-        for index, member in enumerate(members * rounds):
+        schedule = (workspace_delegation.stages(message['delegation'], members) if mode == 'delegate'
+                    else ((None, member) for member in members * rounds))
+        for index, (stage, member) in enumerate(schedule):
             cycle = index//len(members)+1
             request = {'id':uid(), 'kind':'message', 'member':member, 'message_ids':[message['id']],
                        'at':message['at'], 'mode':mode, 'order':index, 'instance':self.s.instance, 'status':'queued',
@@ -48,9 +53,11 @@ class WorkspaceReplies:
             # The queue can outlive a change to either the partner or the connection default.
             if member['provider'] in message.get('partner_access', {}):
                 request['access'] = message['partner_access'][member['provider']]
+            if stage:
+                request['stage'] = stage
             turns.append(request)
             history.append({'id':request['id'], 'member':member, 'message_id':message['id'], 'at':message['at'], 'status':'queued',
-                            'round':cycle,'rounds':rounds,'mode':mode})
+                            'round':cycle,'rounds':rounds,'mode':mode,**({'stage':stage} if stage else {})})
             previous=request['id']
 
     def observation(self,row,request):
@@ -72,8 +79,11 @@ class WorkspaceReplies:
                 predecessor = [item for item in row['replies'] if item['message_id']==entry['message_id']][:request['order']] if request['mode']=='relay' else []
             if request['instance']!=self.s.instance:
                 entry.update(status='paused',problem='原排队请求保留。服务重启后，请重新明确接话伙伴。')
-            elif any(item['status'] in ('failed','stopped','paused') for item in predecessor):
-                entry.update(status='paused',problem='上一位尚未完成交接。')
+            elif any(item['status'] in ('failed','stopped','paused','skipped') for item in predecessor):
+                if request.get('stage'):
+                    entry.update(status='skipped', problem='前序交接未完成。')
+                else:
+                    entry.update(status='paused',problem='上一位尚未完成交接。')
             elif provider(request) in reserved or any(item['status']!='completed' for item in predecessor):
                 continue
             else:
@@ -136,7 +146,7 @@ class WorkspaceReplies:
         answer = result.get('answer')
         if exact and attempt['state']=='FAILED_NO_SEND':
             try:
-                pending = workspace_chat_api.after_no_send(self.s,db,row,request,attempt,result)
+                pending = None if request.get('stage') else workspace_chat_api.after_no_send(self.s,db,row,request,attempt,result)
             except (ValueError,OSError) as error:
                 entry.update(status='failed',problem=str(error),ended_at=time.time())
                 active.remove(request)
@@ -169,6 +179,8 @@ class WorkspaceReplies:
             row['messages'].append(message)
             row['messages'].sort(key=lambda item:item['at'])
             entry.update(status='completed',reply_id=message['id'],ended_at=message['at'])
+            if request.get('stage'):
+                workspace_delegation.finish(self.s, db, row, request, task, attempt, message, entry)
         else:
             entry.update(status='stopped' if attempt.get('stop_requested') else 'failed',
                          problem='本轮未保存完整回复。可打开原运行核对。',ended_at=time.time())
@@ -187,6 +199,13 @@ class WorkspaceReplies:
         if not request:
             raise ValueError('回复已变化，请刷新后核对。')
         self.observation(row,request).update(status='stopped')
+        if request.get('stage'):
+            for entry in row['replies']:
+                if entry['id'] == request.get('after') and entry['status'] == 'handoff_pending':
+                    entry.update(status='stopped', problem='已取消交接。')
+                    for message in row['messages']:
+                        if message['id'] == entry['reply_id']:
+                            message['handoff']['status'] = 'cancelled'
         row['reply_queue'].remove(request)
         return self.advance(db,row)
 

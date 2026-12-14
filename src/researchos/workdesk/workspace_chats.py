@@ -12,7 +12,7 @@ from .discussion_rooms import KIND as ROOM, MESSAGE as DISCUSSION_MESSAGE, text_
 from .store import ACTIVE, UNKNOWN, canonical, uid
 from .workspace_locations import WorkspaceLocations
 from . import workspace_chat_management as management
-from . import workspace_chat_api
+from . import workspace_chat_api, workspace_delegation
 from .workspace_replies import SETTLE, STOP, WorkspaceReplies
 
 
@@ -149,7 +149,8 @@ class WorkspaceChats:
                 OPEN: lambda db, payload: execute(self.s, db, payload),
                 'workspace-decision.save': lambda db, payload: save(db, self.s, payload),
                 'workspace-decision.archive': lambda db, payload: archive(db, self.s, payload),
-                SETTLE: self.replies.settle, STOP: self.replies.stop, **self.locations.handlers()}
+                SETTLE: self.replies.settle, STOP: self.replies.stop,
+                workspace_delegation.ADOPT: self.replies.adopt, **self.locations.handlers()}
 
     def chat(self, db, identity):
         if not isinstance(identity, str):
@@ -283,7 +284,7 @@ class WorkspaceChats:
             creation = {'project_id': payload.pop('project_id'), 'channel': payload.get('channel')}
             payload['chat_id'] = self.create(db, creation)['id']
         required = {'chat_id', 'channel', 'revision', 'text', 'mentions'}
-        if not required <= set(payload) <= required | {'references','quotes','mode','discussion_rounds','object_references','method','side','choice','work_access','confirm_full_access','partner_access'}:
+        if not required <= set(payload) <= required | {'references','quotes','mode','delegation','discussion_rounds','object_references','method','side','choice','work_access','confirm_full_access','partner_access'}:
             raise ValueError('聊天消息字段无效。')
         room = self.room(db, payload['chat_id'], payload['channel'])
         if type(payload['revision']) is not int or payload['revision'] != room['revision']:
@@ -345,10 +346,14 @@ class WorkspaceChats:
         bindings = {}
         mentions = workspace_chat_api.resolve_members(self.s, db, raw, side, bindings=bindings) if raw else []
         providers = [member['provider'] for member in mentions]
-        if len(set(providers)) != len(providers) or any(provider not in room['members'] for provider in providers):
-            raise ValueError('请为每位接话伙伴选择一个连接，并核对此聊天入口。')
         mode = payload.get('mode','parallel')
-        if mode not in ('parallel','relay','discussion'):
+        delegation = None
+        if mode == 'delegate':
+            delegation = workspace_delegation.validate(self.s, db, room, payload, mentions, bindings)
+        elif ('delegation' in payload or len(set(providers)) != len(providers)
+              or any(provider not in room['members'] for provider in providers)):
+            raise ValueError('请为每位接话伙伴选择一个连接，并核对此聊天入口。')
+        if mode not in ('parallel','relay','discussion','delegate'):
             raise ValueError('请选择分别回复、按顺序接力或相互讨论。')
         rounds=payload.get('discussion_rounds',1)
         if mode=='discussion':
@@ -359,6 +364,8 @@ class WorkspaceChats:
         from .discussion_references import resolve
         msg = {'id':uid(),'revision':1,'role':'user','text':text,'at':time.time(),'command_id':self.s.command_identity,
                'location':{**room['location'], 'side': side},'mentions':mentions,'mode':mode}
+        if delegation:
+            msg['delegation'] = delegation
         if choice_reply:
             choice_reply['choice']['answer_id'] = msg['id']
             msg['choice_reply'] = choice_reply['id']
@@ -380,7 +387,7 @@ class WorkspaceChats:
         display_side = (requested_work(text, msg.get('object_references', []), previous_work,
                                        provider=providers[0], user_root=self.s.locations.user)
                         if side == 'chat' and not choice_reply and len(mentions) == 1 and not pure else None)
-        if side == 'chat':
+        if side == 'chat' and not delegation:
             mentions = [workspace_chat_api.route(self.s, db, member, execution=bool(display_side))
                         for member in mentions]
             if display_side and mentions[0].get('api_reason'):

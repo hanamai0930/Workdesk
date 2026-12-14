@@ -58,7 +58,7 @@ def chat_history(row,current_id,budget=28000):
     terms=topic_terms(originals[current_index]['text'])
     def entry(index,full=False):
         original=originals[index]
-        value={k:deepcopy(original[k]) for k in ('id','revision','role','at','source','command_id') if k in original}
+        value={k:deepcopy(original[k]) for k in ('id','revision','role','at','source','command_id','handoff') if k in original}
         if isinstance(value.get('source'), dict):
             value['source'].pop('decision_refs', None)
         if original.get('member'):
@@ -454,7 +454,7 @@ class DiscussionRooms:
             if chapter or historical:
                 history_row = {**row, 'messages': [message for message in row['messages'] if message['id'] == current_id or
                     (message['id'] not in historical and message['at'] >= chapter.get('at', 0))]}
-        if request.get('mode') in ('parallel','relay','discussion'):
+        if request.get('mode') in ('parallel','relay','discussion','delegate'):
             current_at=next(message['at'] for message in row['messages'] if message['id']==current_id)
             history_row={**history_row,'messages':[message for message in history_row['messages'] if message['at']<=current_at or
                 request['mode']!='parallel' and (message.get('source') or {}).get('in_reply_to')==current_id]}
@@ -493,7 +493,7 @@ class DiscussionRooms:
             from .workspace_context import (chapter_pending_prompt, context_for, decision_prompt,
                                             decision_references, follow_on_pending_prompt, handoff_sources, source_receipts)
 
-            if request.get('mode') != 'discussion' and not request['member'].get('api_reason'):
+            if request.get('mode') not in ('discussion', 'delegate') and not request['member'].get('api_reason'):
                 prompt += choice_prompt
             if current.get('location', {}).get('side') == 'work':
                 prompt += '\n这条消息是 Work 里的讨论。回答问题并说明依据，保留原运行和文件，等明确的执行指令后再操作。'
@@ -530,7 +530,8 @@ class DiscussionRooms:
             elif request.get('mode')=='discussion':
                 prompt+=f"\n这是用户安排的第 {request['round']} / {request['rounds']} 轮讨论。请回应已经给出的其他伙伴意见，说明依据、新进展或仍有的分歧，避免复述。用户接话后以新指令为准。"
             elif request.get('mode')=='parallel':
-                prompt+='\n按用户安排独立作答。'
+                if len(current.get('mentions', [])) > 1:
+                    prompt+='\n本轮分别回复，伙伴间未建立自动交接。保留他人的成果和已有文件，不能因文件不属于自己就清理或覆盖。'
             return prompt
         connections=[]
         projects=[]
@@ -564,8 +565,16 @@ class DiscussionRooms:
         # Only workspace messages can carry a choice validated when they were sent.
         # Standalone discussions and older queued requests keep their original scope.
         access=request.get('access','workspace') if row.get('location') else 'workspace'
+        handoff = None
+        guest = request.get('stage') in ('execute', 'review')
+        goal = '' if guest else self.prompt(db,row,request)
+        if request.get('stage'):
+            from . import workspace_delegation
+            handoff = workspace_delegation.prepare(self.s, db, row, request)
+            root = self.s.file_inspector.project(db, project)['root']
+            goal += workspace_delegation.prompt(row, request, root)
         payload={**{k:member[k] for k in ('provider','model','effort','tier')},'project_id':project,
-                 'resource_selection':member['reference'],'goal':self.prompt(db,row,request),'access':access}
+                 'resource_selection':member['reference'],'goal':goal,'access':access}
         if request['kind']=='organize':
             payload['plan_only']=True
         selected_preset=None
@@ -576,10 +585,11 @@ class DiscussionRooms:
         payload,resource=self.s.resources.before(db,'independent.send',payload)
         result=self.s.scenes.send(db,payload,cooperative={'room_id':row['id'],'discussion':'room',
             'room_operation':request['kind'],'source_message_ids':request['message_ids'],
+            **({'room_delegation':handoff} if handoff else {}),
             **{k:request[k] for k in ('knowledge_selection','knowledge_references') if k in request},
             'memory_references':request.get('memory_references',[])},selected_preset=selected_preset,fixed=True)
         result=self.s.resources.complete(db,result,resource)
-        if row.get('location') and (current.get('object_references') or request.get('handoff_originals')):
+        if not guest and row.get('location') and (current.get('object_references') or request.get('handoff_originals')):
             from .workspace_objects import bind_native_inputs
             bind_native_inputs(self.s, db, result, current.get('object_references', ()),
                                handoff=request.get('handoff_originals', ()), room=row['location'])
