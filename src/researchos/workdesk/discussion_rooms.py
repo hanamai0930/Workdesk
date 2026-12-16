@@ -272,10 +272,10 @@ class DiscussionRooms:
 
     def blockers(self,db,row,task,attempt):
         from .execution_constraints import blockers
-        from .partner_task import subscription_rejection
+        from .partner_task import account_preflight_failure, subscription_rejection
         reasons=blockers(self.s,db,task,attempt)
         if ('REMOTE_UNKNOWN' in reasons and (task['spec'].get('cooperative') or {}).get('room_id')==row['id']
-                and subscription_rejection(db,task,attempt)):
+                and (subscription_rejection(db,task,attempt) or account_preflight_failure(db,task,attempt))):
             reasons.remove('REMOTE_UNKNOWN')
         return reasons
 

@@ -213,8 +213,10 @@ class WorkspaceReplies:
             if request['mode'] == 'action':
                 actions.finish(self, db, row, question, request, task, attempt, message, entry)
         else:
+            from .partner_task import account_preflight_failure
+            problem = account_preflight_failure(db,task,attempt) if exact else None
             entry.update(status='stopped' if attempt.get('stop_requested') else 'failed',
-                         problem='本轮未保存完整回复。可打开原运行核对。',ended_at=time.time())
+                         problem=problem or '本轮未保存完整回复。可打开原运行核对。',ended_at=time.time())
         active.remove(request)
         return self.advance(db,row)
 

@@ -28,6 +28,7 @@ from .permissions import checked as checked_permission, apply_acp, validate_code
 from .auth import LoginOutput, redact_login_chunk
 from .codex_reply import CodexTurnReply
 from .deepseek_reply import DeepSeekTurnReply
+from . import deepseek_preflight
 from .providers import validate_binding
 
 MAX_FRAME = 32 * 1024 * 1024
@@ -761,7 +762,7 @@ class PartnerWorker:
                 self.done.set()
                 return
             if not facts.get("authenticated"):
-                raise NativeRejected("DeepSeek官方账号尚未登录，或账号目录当前不可用；请先从官方登录入口连接账号")
+                raise NativeRejected(deepseek_preflight.rejection(facts) or deepseek_preflight.LEGACY)
             models = facts.get("models", [])
             requested = self.config.get("model")
             if requested and requested!="official-default":

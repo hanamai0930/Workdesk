@@ -194,10 +194,9 @@ def _validate_run(run, task, attempt, binding, run_id=None):
     return run
 
 
-def _verified_subscription_rejection(db, run, task, attempt):
-    """Called after _validate_run. A complete run transcript and no host tool receipt are required."""
-    from .partners.kimi_rejection import rejected_model
-    if (run.get('partner_id') != 'kimi' or run.get('state') != 'FAILED'
+def _idle_failure_events(db, run, attempt):
+    """After _validate_run, require a single run and no host tool receipts."""
+    if (run.get('state') != 'FAILED'
             or not db.execute("SELECT 1 FROM sqlite_master WHERE name='core_partner_events'").fetchone()):
         return None
     # A sibling run or an independently saved client tool action also prevents replay.
@@ -217,7 +216,14 @@ def _verified_subscription_rejection(db, run, task, attempt):
                            (attempt['id'],)).fetchone()):
         return None
     rows = db.execute('SELECT data FROM core_partner_events WHERE run_id=? ORDER BY seq', (run['id'],))
-    model = rejected_model(run, (json.loads(row[0]) for row in rows))
+    return (json.loads(row[0]) for row in rows)
+
+
+def _verified_subscription_rejection(db, run, task, attempt):
+    from .partners.kimi_rejection import rejected_model
+    if run.get('partner_id') != 'kimi':
+        return None
+    model = rejected_model(run, _idle_failure_events(db, run, attempt) or ())
     if not model:
         return None
     return {'kind': 'MODEL_SUBSCRIPTION_REJECTED', 'run_id': run['id'], 'session_id': run['session_id'],
@@ -260,6 +266,16 @@ def subscription_rejection(db, task, attempt):
     if not run:
         return None
     return _verified_subscription_rejection(db, run, task, attempt)
+
+
+def account_preflight_failure(db, task, attempt):
+    """Recheck legacy failures without rewriting attempts or authorizing a retry."""
+    if task['spec'].get('provider') != 'deepseek':
+        return None
+    run = _exited_failed_run(db, task, attempt)
+    if run:
+        from .partners.deepseek_preflight import before_initialize
+        return before_initialize(run, _idle_failure_events(db, run, attempt) or ())
 
 
 def codex_workspace_preflight_failed(db, task, attempt):
@@ -333,6 +349,10 @@ def normalize(run, task, attempt, *, stop_requested=False, db=None):
                  if db is not None and not stopped and normalized == 'FAILED' else None)
     if rejection:
         remote = 'failed'
+    if db is not None and run['partner_id'] == 'deepseek' and normalized == 'FAILED' and not stopped:
+        from .partners.deepseek_preflight import before_initialize
+        if before_initialize(run, _idle_failure_events(db, run, attempt) or ()):
+            remote = 'NOT_SENT'
     if normalized=='COMPLETED':remote='completed'
     return {'state': normalized, 'answer': answer, 'task_id': task['id'], 'attempt_id': attempt['id'],
             'owner': attempt['owner'], 'execution': 'partner_native', 'protocol': 'GO_OWNED_OFFICIAL_PARTNER',
