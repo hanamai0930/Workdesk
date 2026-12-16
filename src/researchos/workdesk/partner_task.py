@@ -403,7 +403,7 @@ def inspect(service,task,attempt,db,active):
     return report
 
 
-def _observe(service, task, attempt, run, *, initial=False):
+def _observe(service, task, attempt, run, *, initial=False, known=None):
     """Short ledger transaction only; never call the core while it is open."""
     session = run.get('session_id')
     projected = run.get('state')
@@ -413,17 +413,34 @@ def _observe(service, task, attempt, run, *, initial=False):
              'task_id':task['id'],'attempt_id':attempt['id'],'owner':attempt['owner'],
              'connection_id': run['connection_id'], 'connection_revision': run['connection_revision'],
              'session_id': session, 'usage_source': 'CORE_PARTNER_REQUEST_RECEIPTS'}
+    def unchanged(row):
+        state = 'STOP_REQUESTED' if row['stop_requested'] else projected
+        return ((row.get('result') or {}).get('partner_run_id') == run['id'] and
+                row['state'] == state and (not session or row['session_id'] == session))
+
+    # An unchanged poll need not contend for the writer. Recheck under the
+    # lock before any write, including after an uncertain observation commit.
+    if not initial and known and unchanged(known):
+        return
     with service.store.write() as db:
         current = service.store.attempt(attempt['id'], db)
+        if not initial and unchanged(current):
+            return
         if current['stop_requested']:
             projected = 'STOP_REQUESTED'
-        changed = initial or (current.get('result') or {}).get('partner_run_id') != run['id'] or current['state'] != projected or session and current['session_id'] != session
-        if changed:
-            fields = {'result': {**value, 'state': projected}}
-            if session:
-                fields['session_id'] = session
-            service.store.update_attempt(attempt['id'], projected, db=db, **fields)
-            service.store.event(task['id'], attempt['id'], 'partner_run_bound' if initial else 'partner_run_observed', value, db)
+        fields = {'result': {**value, 'state': projected}}
+        if session:
+            fields['session_id'] = session
+        service.store.update_attempt(attempt['id'], projected, db=db, **fields)
+        service.store.event(task['id'], attempt['id'], 'partner_run_bound' if initial else 'partner_run_observed', value, db)
+
+
+def _poll_delay(error, failures, started, interval):
+    """Bound retries of a known run's observation, never a start or stop."""
+    if (not isinstance(error, TimeoutError) and str(error) != 'context deadline exceeded'
+            or failures >= 5 or time.monotonic() - started >= 120):
+        raise error
+    return min(4.0, interval * 2 ** failures)
 
 
 def record_mcp_configuration(service, task, attempt, run, response):
@@ -506,9 +523,16 @@ def run(service, task, attempt, stop, resume=None, note='', *, rpc=None, poll_in
         record_mcp_configuration(service, task, attempt, current, response)
         cursor = response.get('cursor', 0)
         stop_sent = False
-        retry_read = True
+        failures = 0
+        poll_started = time.monotonic()
         while True:
-            stop_wanted = stop.is_set() or service.store.attempt(attempt['id']).get('stop_requested')
+            try:
+                known = service.store.attempt(attempt['id'])
+            except (TimeoutError, RuntimeError) as error:
+                time.sleep(_poll_delay(error, failures, poll_started, poll_interval))
+                failures += 1
+                continue
+            stop_wanted = stop.is_set() or known.get('stop_requested')
             if stop_wanted and not stop_sent:
                 stop_sent = True
                 response = rpc('partner.task.stop', {**identity, 'run_id': run_id})
@@ -521,19 +545,22 @@ def run(service, task, attempt, stop, resume=None, note='', *, rpc=None, poll_in
                 return result
             # Event.wait returns immediately after stop; use time.sleep then
             # continue polling the same owner until its exit/unknown receipt.
-            time.sleep(poll_interval)
+            if not failures:
+                time.sleep(poll_interval)
             try:
                 response = rpc('partner.task.poll', {**identity, 'run_id': run_id, 'after_seq': cursor})
+                observed = _validate_run(response['run'], task, attempt, binding, run_id)
+                _observe(service, task, attempt, observed, known=known)
             except (TimeoutError, RuntimeError) as error:
-                # The original run and cursor are known. Repeat only this read.
-                if not retry_read or not (isinstance(error, TimeoutError) or str(error) == 'context deadline exceeded'):
-                    raise
-                retry_read = False
+                # Keep both the cursor and the last confirmed state. Recheck
+                # stop requests before each retry. Never replay an MCP event.
+                time.sleep(_poll_delay(error, failures, poll_started, poll_interval))
+                failures += 1
                 continue
-            retry_read = True
-            current = _validate_run(response['run'], task, attempt, binding, run_id)
+            failures = 0
+            poll_started = time.monotonic()
+            current = observed
             cursor = response.get('cursor', cursor)
-            _observe(service, task, attempt, current)
             record_mcp_configuration(service, task, attempt, current, response)
     except Exception as exc:
         stopped = stop.is_set() or attempt.get('stop_requested')
