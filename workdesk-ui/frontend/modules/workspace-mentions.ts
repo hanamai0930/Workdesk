@@ -73,7 +73,7 @@ export function retainWorkspaceMentions(text:string,recipients:string[]){
 // Only a human address in this channel can be carried forward. An unaddressed
 // note, new chapter, or a discussion with peers has no implicit addressee.
 export function continuingPartner(previous?:{role:string;mentions?:{provider:string}[];delegation?:{lead:string};flow?:{lead:string};choice_reply?:string}) {
-  if(!previous||previous.role!=='user'||previous.choice_reply)return;
+  if(!previous||previous.role!=='user'||(previous.choice_reply&&!previous.flow))return;
   return previous.flow?.lead||previous.delegation?.lead||(previous.mentions?.length===1?previous.mentions[0].provider:undefined);
 }
 

@@ -334,6 +334,16 @@ class WorkspaceChats:
             if choice_reply.get('location', {}).get('side', 'chat') != side:
                 raise ValueError('请在原会话位置答复。')
             raw = [choice_reply['member']]
+            # A native partner can ask a clarifying question before deciding on an action.
+            # Bind only the original roster. Do not replay a previous one-turn grant.
+            origin = next((m for m in room['messages'] if m['id'] == choice_reply['source']['in_reply_to']), {})
+            if side == 'chat' and origin.get('flow'):
+                roster = [{'member': person['member']['reference'],
+                           'scope': 'discuss' if person['scope'] == 'discuss' else 'confirm',
+                           'permission': {'access': 'workspace'}}
+                          for name, person in origin['flow']['people'].items()
+                          if name != choice_reply['member']['provider']]
+                payload = {**payload, 'cooperation': roster}
             text = '关于「' + choice_reply['choice']['question'] + '」，我的选择是：' + answer
         else:
             text = bounded_text(payload['text'], '聊天消息', 16000)
@@ -370,7 +380,7 @@ class WorkspaceChats:
         if len(set(providers)) != len(providers) or any(provider not in room['members'] for provider in providers):
             raise ValueError('请为每位接话伙伴选择一个连接，并核对此聊天入口。')
         collaborative = 'cooperation' in payload
-        if collaborative and (mode != 'parallel' or len(mentions) != 1 or choice_reply or side != 'chat'):
+        if collaborative and (mode != 'parallel' or len(mentions) != 1 or side != 'chat'):
             raise ValueError('请选定一位当前接话伙伴发起协作。')
         if mode not in ('parallel','relay','discussion'):
             raise ValueError('请选择分别回复、按顺序接力或相互讨论。')
@@ -416,10 +426,10 @@ class WorkspaceChats:
                 display_side = None
             msg['mentions'] = mentions
         if not pure and display_side not in ('continue', 'extend'):
-            original = None
-            if choice_reply:
-                source_id = choice_reply['source']['in_reply_to']
-                original = next((item for item in room['messages'] if item['id'] == source_id), {})
+            original = origin if choice_reply else None
+            if forwarded:
+                source = next(m for m in room['messages'] if m['id'] == forwarded['target'])
+                original = {'partner_access': {key: person['access'] for key, person in source['flow']['people'].items()}}
             permissions = message_permissions(payload, mentions, bindings, display_side, answer_to=original)
             if permissions:
                 msg['partner_access'] = permissions
@@ -639,6 +649,7 @@ class WorkspaceChats:
                 message['text_sha256'] = text_hash(message['text'])
             self.s.discussion_rooms.enrich_pending(db, room)
             self.replies.enrich(db,room)
+            workspace_actions.enrich_history(db, room)
             room['work_delegations'] = workspace_delegation.work_records(room)
             from .workspace_compaction import observations, room_attempts
             room['compactions'] = [event for observed in observations(db, room_attempts(room)).values()

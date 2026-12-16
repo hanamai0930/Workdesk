@@ -176,12 +176,18 @@ function MessageCard({message,view,selected,focused,sourceSelection,onCompare,on
       {message.handoff&&<small className="wd-delegation-history">
         {message.handoff.status==='done'&&message.handoff.stage==='assign'?'独立完成':stageLabel[message.handoff.stage]} · {
           message.handoff.adopted?'已按你的选择交接':({done:'已提交结果',blocked:'交接暂停',pending:'待交接',cancelled:'已取消',handoff:'已交接'})[message.handoff.status]}
+        {message.handoff.problem&&<span>{message.handoff.problem}</span>}
         {message.handoff.targets&&<span> → {message.handoff.targets.map(partnerName).join('、')}</span>}
         {message.handoff.brief&&<details><summary>查看交接内容</summary>{message.handoff.brief}</details>}
         {message.handoff.directory&&<span title={'版本 '+message.handoff.version}>{message.handoff.count} 个文件 · {
           onFolder?<button type="button" className="receipt-link wd-open-handoff" title={message.handoff.directory}
             onClick={()=>onFolder(message.handoff!.directory!)}><FolderClosed/>{message.handoff.status==='done'?'查看交付目录':'查看本步目录'}</button>:message.handoff.directory}</span>}
       </small>}
+      {!!message.source?.supplements?.length&&<details className="wd-action-request">
+        <summary>本轮工作端已收到的补充 · {message.source.supplements.length}</summary>
+        {message.source.supplements.map(item=><p key={item.id}>{timeElement(item.at)} {item.text}</p>)}
+      </details>}
+      {message.forwarded&&<small className="sub">{message.forwarded==='immediate'?'已请求立即转达，接收情况见原执行过程。':'已转达给群聊负责人。'}</small>}
       {message.member?.api_reason&&<small className="sub">{message.member.api_reason}，本轮由 {author} API 回复，按用量计费。</small>}
       {renderMarkdown?<div className="wd-chat-message-text wd-safe-markdown" data-safe-markdown tabIndex={0}
         aria-label={author+'的原文'} onPointerUp={event=>selectRendered(event.currentTarget)} onKeyUp={event=>selectRendered(event.currentTarget)}>
@@ -1241,6 +1247,8 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
     // One live control surface per run. When both panes are open, Work owns the
     // activity reader and Chat keeps its link to the exact task.
     return room?.replies?.filter(reply=>reply.status!=='completed'&&reply.status!=='skipped'&&
+      !(reply.mode==='action'&&reply.reply_id&&(reply.status==='paused'||reply.status==='stopped')&&
+        room.messages.some(m=>m.id===reply.reply_id&&m.handoff))&&
       (records.has(reply.message_id)?(visibleSides.includes('work')?'work':'chat'):
         room.messages.find(message=>message.id===reply.message_id)?.location?.side||'chat')===side)||[];
   }
@@ -1264,7 +1272,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
         })}>立即补充给 {partnerName(r.member.provider)}</button>)}
         {leader&&question?<button className="chip" type="button" disabled={blocked} onClick={()=>void act(async()=>{
           await coreClient.command('workspace-chat.forward',{id:group.id,revision:group.revision,origin:room!.id,
-            source:message.id,target:question.id},undefined,key);
+            source:message.id,target:question.id},message.id,key);
           setForwardTarget(undefined);setSteerNotice('已转达，交给群聊负责人下一轮处理。');
         })}>下一轮交给 {partnerName(leader)}</button>:<small>群聊还没有可接续的任务。</small>}
         <button type="button" className="chip" onClick={()=>setForwardTarget(undefined)}>取消</button>
