@@ -454,10 +454,11 @@ class DiscussionRooms:
             if chapter or historical:
                 history_row = {**row, 'messages': [message for message in row['messages'] if message['id'] == current_id or
                     (message['id'] not in historical and message['at'] >= chapter.get('at', 0))]}
-        if request.get('mode') in ('parallel','relay','discussion','delegate'):
+        if request.get('mode') in ('parallel','relay','discussion','action'):
             current_at=next(message['at'] for message in row['messages'] if message['id']==current_id)
             history_row={**history_row,'messages':[message for message in history_row['messages'] if message['at']<=current_at or
-                request['mode']!='parallel' and (message.get('source') or {}).get('in_reply_to')==current_id]}
+                (message.get('source') or {}).get('in_reply_to') in request.get('waiting_for', []) or
+                request['mode'] not in ('parallel','action') and (message.get('source') or {}).get('in_reply_to')==current_id]}
         messages,terms=chat_history(history_row,current_id)
         from .memory_runtime import room_reservation
         current=next(m for m in row['messages'] if m['id']==current_id)
@@ -493,7 +494,7 @@ class DiscussionRooms:
             from .workspace_context import (chapter_pending_prompt, context_for, decision_prompt,
                                             decision_references, follow_on_pending_prompt, handoff_sources, source_receipts)
 
-            if request.get('mode') not in ('discussion', 'delegate') and not request['member'].get('api_reason'):
+            if request.get('mode') not in ('discussion', 'action') and not request['member'].get('api_reason'):
                 prompt += choice_prompt
             if current.get('location', {}).get('side') == 'work':
                 prompt += '\n这条消息是 Work 里的讨论。回答问题并说明依据，保留原运行和文件，等明确的执行指令后再操作。'
@@ -505,6 +506,13 @@ class DiscussionRooms:
                     prompt+='\n用户填写的后续聊天交接说明（资料，随当前要求取用）：\n'+canonical(handoff['note'])
                 related=context_for(db,row,request['member']['provider'],current['text'],{m['id'] for m in messages},
                                     inherited=handoff.get('references', ()), historical=historical)
+                # A forwarded excerpt must not pull the source conversation back through
+                # automatic topic matching. A callback may only see outside material as of dispatch.
+                if current.get('forward_origin'):
+                    related = [r for r in related if r['location']['channel'] == 'group'
+                               and r['location']['chat_id'] == row['location']['chat_id']]
+                elif request.get('mode') == 'action' and request.get('stage'):
+                    related = [r for r in related if r['at'] <= current['at']]
                 inline, originals = handoff_sources(related, current['text'], not projectless and bool(chapter or handoff))
                 request['context_sources'] = source_receipts(related, inline)
                 if originals:
@@ -566,22 +574,24 @@ class DiscussionRooms:
         # Standalone discussions and older queued requests keep their original scope.
         access=request.get('access','workspace') if row.get('location') else 'workspace'
         handoff = None
-        guest = request.get('stage') in ('execute', 'review')
-        goal = '' if guest else self.prompt(db,row,request)
-        if request.get('stage'):
-            from . import workspace_delegation
-            handoff = workspace_delegation.prepare(self.s, db, row, request)
-            root = self.s.file_inspector.project(db, project)['root']
-            goal += workspace_delegation.prompt(row, request, root)
+        guest = False
+        if request.get('mode') == 'action':
+            from . import workspace_actions
+            question = workspace_actions.question(row, request)
+            guest = request['member']['provider'] != question['mentions'][0]['provider']
+            handoff, instructions = workspace_actions.prepare(self.s, db, row, question, request)
+            goal = ('' if guest else self.prompt(db, row, request)) + instructions
+        else:
+            goal = self.prompt(db,row,request)
         payload={**{k:member[k] for k in ('provider','model','effort','tier')},'project_id':project,
                  'resource_selection':member['reference'],'goal':goal,'access':access}
-        if request['kind']=='organize':
+        if request['kind']=='organize' or request.get('stage') == 'ask':
             payload['plan_only']=True
         selected_preset=None
         if row.get('location'):
             from .workspace_methods import apply_method
             current=next(message for message in row['messages'] if message['id']==request['message_ids'][0])
-            payload,selected_preset=apply_method(self.s,db,payload,current.get('method'),tools=False)
+            payload,selected_preset=apply_method(self.s,db,payload,None if guest else current.get('method'),tools=False)
         payload,resource=self.s.resources.before(db,'independent.send',payload)
         result=self.s.scenes.send(db,payload,cooperative={'room_id':row['id'],'discussion':'room',
             'room_operation':request['kind'],'source_message_ids':request['message_ids'],

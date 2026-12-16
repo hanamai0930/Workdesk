@@ -222,6 +222,11 @@ class WorkspaceWork:
             from .workspace_team_handoff import prepare
             context, collaboration_source = prepare(self.s, db, payload['source_collaboration'], origin, project_id)
         names, targets = self.targets(db, payload, work, project['root'], project_id)
+        from .workspace_replies import busy_work
+        recipient = work['partner_id'] if work else payload.get('partner_id')
+        if recipient and (any(r['member']['provider'] == recipient for r in room.get('reply_active', []))
+                          or recipient in busy_work(db, room['location'])):
+            raise ValueError('该伙伴在本频道已有运行，请补充当前回合，或在 Chat 排队。')
         if names or payload.get('work_access') != 'computer_only':
             self.s.workspace_chats.locations.space.guard(db, project_id, project['root'],
                 record_growth=sum(value['bytes'] for value in targets.values() if value is not None))

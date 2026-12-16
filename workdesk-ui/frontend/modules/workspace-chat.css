@@ -1757,11 +1757,10 @@
   .workspace-frame .wd-approval-card summary { cursor:pointer; }
   .workspace-frame .wd-approval-card .tabline .chip { padding:5px 10px; }
   .workspace-frame .wd-approval-card .tabline .chip:hover:not(:disabled) { color:var(--accent); background:var(--pale); }
-  .workspace-frame :is(.wd-delegation-preview,.wd-delegation-history) {
+  .workspace-frame .wd-delegation-history {
     display:flex; align-items:center; flex-wrap:wrap; gap:4px 12px; min-width:0; font-size:12px; line-height:1.55;
     color:var(--muted); overflow-wrap:anywhere;
   }
-  .workspace-frame .wd-delegation-preview { margin:0 0 5px; justify-content:space-between; color:var(--accent); }
   .workspace-frame .wd-delegation-history span { user-select:text; }
   .workspace-frame .wd-open-handoff { vertical-align:middle; gap:4px; padding:1px 4px; }
   .workspace-frame .wd-work-origin {

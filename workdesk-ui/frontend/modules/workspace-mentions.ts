@@ -59,8 +59,10 @@ export function parseWorkspaceMentions(text:string){
 }
 
 export function retainWorkspaceMentions(text:string,recipients:string[]){
-  let kept='',cursor=0;
+  let kept='',cursor=0,end=0;
   for(const span of parseWorkspaceMentions(text).spans){
+    if(!/^[\s、，,]*$/u.test(text.slice(end,span.start)))break;
+    end=span.end;
     if(recipients.includes(span.provider))continue;
     kept+=text.slice(cursor,span.start);
     cursor=span.end;
@@ -70,51 +72,30 @@ export function retainWorkspaceMentions(text:string,recipients:string[]){
 
 // Only a human address in this channel can be carried forward. An unaddressed
 // note, new chapter, or a discussion with peers has no implicit addressee.
-export function continuingPartner(previous?:{role:string;mentions?:{provider:string}[];delegation?:{lead:string};choice_reply?:string}) {
+export function continuingPartner(previous?:{role:string;mentions?:{provider:string}[];delegation?:{lead:string};flow?:{lead:string};choice_reply?:string}) {
   if(!previous||previous.role!=='user'||previous.choice_reply)return;
-  return previous.delegation?.lead||(previous.mentions?.length===1?previous.mentions[0].provider:undefined);
+  return previous.flow?.lead||previous.delegation?.lead||(previous.mentions?.length===1?previous.mentions[0].provider:undefined);
 }
 
 export type Delegation={lead:string;helper:string;optional:boolean;review:boolean};
 export const stageLabel:Record<string,string>={
+  host:'主持讨论',ask:'受邀讨论',resume:'接手核对',delegate:'委托执行',transfer:'移交负责',rework:'返工',work:'自主执行',
   assign:'分工',execute:'协作执行',integrate:'接手整合',review:'共同核对',deliver:'汇总交付',
 };
 
-// Only the human's composer can authorize a second native connection. Quoted examples,
-// questions, opinions and an assistant's @mention must never start a delegation.
-export function proposedDelegation(text:string,channel:string,selected:string[]):Delegation|undefined {
-  const raw=fold(text.trim()).replace(/\s+/g,'');
-  if(!raw||/[?？「」『』“”"'`]|(?:举例|比如|假设|示例语句|举个例|假如|如果不是|如果我|翻译|转述|改写这句|这句话|讨论一下|讨论怎么|怎么分工|如何分工|是否分工|不要|别执行|别找|别请|别叫|无需|不必|不应该|不可以|暂缓|不要动手|能不能|有没有|可以吗|是否|能否|要不要|建议吗|会不会|想问|先聊|先讨论|只讨论|仅讨论|只想|只说|不执行|不派|不找|别让|不要让|暂不|暂时不|请勿|不用|先别|先不|不需要|不要派|别派|禁止|等我|等确认|还没|不想|取消|停止|不让|没让|再说|怎么做)|(?:吗|呢|如何|怎么样)[。！!]*$/.test(raw))return;
-  const mentioned=parseWorkspaceMentions(text);
-  if(mentioned.unknown.length)return;
-  const group=channel==='group';
-  if(group&&selected.length!==2)return;
-  const clean=raw;
-  const identified=mentionNames().filter(([name,provider])=>name.length>0&&provider&&
-    (group?selected.includes(provider):provider!==channel));
-  const requested=new Set<string>();
-  let optional=false;
-  for(const match of clean.matchAll(/(?:让|找|请|安排|委托|交给|叫|派给|邀请|通知|派|交由|指派|分给)@?/g)){
-    const prefix=clean.slice(0,match.index);
-    if(prefix&&!/(?:[,。;!:]|请你|请|你|再|并|也|就|先|然后|接着|负责|安排|需要|必要时|帮我|可以|按需|酌情|需要时|需要的话)$/.test(prefix))continue;
-    const rest=clean.slice(match.index!+match[0].length);
-    const person=identified.find(([name])=>rest.startsWith(name));
-    if(!person)continue;
-    const tail=rest.slice(person[0].length);
-    if(!/^(?:(?:来|去|先|负责|帮忙|协助|参与|一起|独立|帮你|帮我|做一下|直接|开始|实际|进行|把|按|接手|配合|处理|完成|开发|复核|核对|执行|编写|写|做|验证|实现|检查|测试|跑|审阅|分析|整理|修改|看|算)|$|[,。;!])/.test(tail))continue;
-    if(/(?:不要|不必|别|不用|不|先别|无需|禁止)(?:再|去|你|请你)?(?:让|找|请|委托|交给|派|安排|叫|通知)@?$/.test(clean.slice(0,match.index!+match[0].length)))return;
-    requested.add(person[1]);
-    optional=/(?:有需要|需要时|必要时|需要的话|如有必要|酌情|视情况|按需|有必要|如果需要|可以找|可找|自行决定)/.test(clean);
+// Only the opening address changes the audience. Keep all inline references in the body.
+export function chatAddresses(text:string,prior?:string,selected:string[]=[],noteOnly=false) {
+  const {spans,unknown}=parseWorkspaceMentions(text);
+  const prefix:string[]=[];
+  let end=0;
+  for(const span of spans){
+    if(!/^[\s、，,]*$/u.test(text.slice(end,span.start)))break;
+    prefix.push(span.provider);
+    end=span.end;
   }
-  if(requested.size>1)return;
-  const review=/(?:共同|一起|双方|相互|互相|你们|两人|联合|最后再|最终再|交叉)(?:再|进行|完成|最终|独立)*(?:核对|复核|验证|对拍|校验|比对)|交叉验证|对拍结果/.test(clean);
-  const joint=group&&/(?:分工|分一下工|分下工|分配任务|共同完成|协作完成|合作完成|各自完成|互相配合|分别开始|分头)/.test(clean)&&
-    /(?:开始|编写|写|开发|实现|制作|执行|验证|提交|完成|交付|动手|核对|处理|生成)/.test(clean);
-  if(!joint&&!requested.size)return;
-  const helper=[...requested][0]||selected[1];
-  const lead=group?selected.find(id=>id!==helper):channel;
-  if(!lead||lead===helper||mentioned.providers.some(id=>id!==helper&&id!==lead))return;
-  return {lead,helper,optional,review};
+  const explicit=[...new Set([...prefix,...selected])];
+  const inherited=!explicit.length&&!unknown.length&&!noteOnly?prior:undefined;
+  return {explicit,inherited,requested:inherited?[inherited]:explicit};
 }
 
 export function delegationLabel(plan:Delegation) {

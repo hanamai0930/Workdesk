@@ -1,4 +1,9 @@
 @scope ([data-ui-module="workspace-chat"]) {
+  .wd-invites {grid-column:1/-1;font-size:13px;overflow-wrap:anywhere;}
+  .wd-invites summary {cursor:pointer;color:var(--accent);padding:4px 0;}
+  .wd-invites label {display:grid;gap:4px;margin:6px 0;}
+  .wd-invites textarea {width:100%;max-width:100%;resize:vertical;border:1px solid var(--border);border-radius:6px;padding:6px;}
+  .wd-action-request {border-left:3px solid var(--accent);padding:6px 10px;overflow-wrap:anywhere;}
   .wd-model-field {display:grid;align-content:start;min-width:0;gap:4px;font-weight:550;font-size:13px;}
   .wd-model-field:has(.wd-model-search,select[data-long]) {grid-column:1/-1;}
   .wd-model-search {display:grid;min-width:0;gap:4px;text-align:left;font-weight:400;font-size:13px;}

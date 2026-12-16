@@ -305,8 +305,9 @@ class Service(TaskDraftCommands, TaskExecutionCommands):
         handlers.update(self.discussion_rooms.handlers())
         from .workspace_chats import MESSAGE as workspace_chat_message, SETTLE as workspace_chat_settle, STOP as workspace_chat_stop
         from .workspace_handoff import OPEN as workspace_chat_open
-        from .workspace_delegation import ADOPT as workspace_chat_adopt
-        workspace_chat_dispatches={workspace_chat_message,workspace_chat_settle,workspace_chat_stop,workspace_chat_open,workspace_chat_adopt}
+        from .workspace_replies import WAKE as workspace_chat_wake
+        from .workspace_actions import DECIDE as workspace_chat_decide, FORWARD as workspace_chat_forward
+        workspace_chat_dispatches={workspace_chat_message,workspace_chat_settle,workspace_chat_stop,workspace_chat_open,workspace_chat_decide,workspace_chat_forward,workspace_chat_wake}
         handlers.update(self.workspace_chats.handlers())
         handlers.update(self.host_experts.handlers())
         handlers.update(self.leader_revisions.handlers())
@@ -378,7 +379,7 @@ class Service(TaskDraftCommands, TaskExecutionCommands):
                     effective,resource_ref=self.resources.before(db,routed,effective)
                     from .partner_connections import dispatch_snapshot
                     with (dispatch_snapshot(db,self.locations) if routed in {
-                            workspace_chat_message,workspace_chat_settle,workspace_chat_stop,workspace_chat_adopt
+                            workspace_chat_message,workspace_chat_settle,workspace_chat_stop,workspace_chat_decide,workspace_chat_forward,workspace_chat_wake
                     } else nullcontext()):
                         receipt=handlers[routed](db,effective)
                     if '_coord_dispatch' in payload:

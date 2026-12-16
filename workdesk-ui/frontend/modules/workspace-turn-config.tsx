@@ -1,4 +1,5 @@
 import {useLayoutEffect,useRef,useState} from 'react';
+import {coreClient} from '../core/client';
 import {Settings2,X} from 'lucide-react';
 import {connectionName,partnerDisplayName as partnerName} from '../lib/partner-labels';
 import {PartnerModelSelect} from '../components/partner-model-select';
@@ -10,6 +11,7 @@ export type TurnScope='turn'|'session';
 export const workSlot='work';
 type Changes=Record<string,TurnSelection|null>;
 type Props={
+  profiles?:Record<string,import('./workspace-chat-data').PartnerProfile>; onProfile:()=>void;
   chatApi?:import('./workspace-chat-data').ChatApiOptions;
   side:Side; pureChat:boolean; grouped:boolean; partners:string[]; initialScope:TurnScope; focusPermission?:boolean; current?:string; recipients:string[];
   choices:Choice[]; turn:TurnSelections; session:TurnSelections; handoff?:TurnSelection; confirmation?:AccessConfirmations; apiReplies:string[];
@@ -23,7 +25,7 @@ function connectionLabel(choice:Choice) {
   return connectionName(choice.connection);
 }
 
-export function WorkspaceTurnConfig({side,pureChat,grouped,partners,initialScope,focusPermission,current,recipients,choices,turn,session,handoff,confirmation,defaultChoice,onCancel,onSave,chatApi,apiReplies}:Props) {
+export function WorkspaceTurnConfig({side,pureChat,grouped,partners,initialScope,focusPermission,current,recipients,choices,turn,session,handoff,confirmation,defaultChoice,onCancel,onSave,chatApi,apiReplies,profiles,onProfile}:Props) {
   const dialog=useRef<HTMLDialogElement>(null);
   const permissionField=useRef<HTMLSelectElement>(null);
   const [scope,setScope]=useState(initialScope);
@@ -65,8 +67,13 @@ export function WorkspaceTurnConfig({side,pureChat,grouped,partners,initialScope
   const source=edited?'待保存':edited!==null&&existing[slot]&&!anotherPartner?purpose[scope]:inherited&&!anotherPartner?(handoff?'Chat 配置':'本会话'):'伙伴默认';
   const effort=effortLevels(options.find(model=>model.id===value?.member.model)?.efforts);
   const workTurn=side==='work'?effectiveTurn(choices,side,resolveSlot(workSlot),!grouped?defaultChoice(partners[0]):undefined):undefined;
+  const cardKey=active+'/'+value?.member.model;
+  const card=profiles?.[cardKey];
+  const [profileStatus,setProfileStatus]=useState('');
+  const [saving,setSaving]=useState(false);
+  const allowed=partners.filter(id=>['discuss','execute'].includes(resolveSlot(id)?.invitation||''));
   const approvals=side==='work'?(workTurn?.requiresConfirmation?[workTurn]:[]):pureChat?[]:
-    selected.flatMap(id=>{
+    [...new Set([...selected,...allowed])].flatMap(id=>{
       if(apiReplies.includes(id))return [];
       const item=effectiveTurn(choices.filter(choice=>choice.member.provider===id),'chat',resolveSlot(id),defaultChoice(id));
       return item?.requiresConfirmation?[item]:[];
@@ -83,7 +90,7 @@ export function WorkspaceTurnConfig({side,pureChat,grouped,partners,initialScope
     setAccepted(previous=>({...previous,[active]:undefined}));
   }
   function choose(choice:Choice,update?:Partial<TurnSelection>) {
-    change(selectionFor(choice,side,update));
+    change(selectionFor(choice,side,{invitation:explicit?.invitation,...update}));
   }
 
   return <dialog className="wd-turn-dialog" aria-label={strings[side]} ref={dialog} onCancel={event=>{event.preventDefault();onCancel();}}>
@@ -94,8 +101,8 @@ export function WorkspaceTurnConfig({side,pureChat,grouped,partners,initialScope
       </div>
       <small>{scope==='turn'?'设置随下一次发送生效。':side==='work'?'用于此会话的新委托。':'此会话后续发送时使用。'}</small>
     </div>
-    <div className={'wd-turn-layout'+(grouped?' grouped':'')}>
-      {grouped&&<aside className="wd-turn-people" aria-label="选择伙伴">{partners.map(id=>{
+    <div className={'wd-turn-layout'+(partners.length>1?' grouped':'')}>
+      {partners.length>1&&<aside className="wd-turn-people" aria-label="选择伙伴">{partners.map(id=>{
         const available=choices.some(item=>item.member.provider===id)||chatApi?.[id]?.unavailable;
         return <button type="button" key={id} aria-pressed={id===active} onClick={()=>setActive(id)}>
           <WorkspaceAvatar provider={id}/><span className="cut">{partnerName(id)}</span>
@@ -132,6 +139,27 @@ export function WorkspaceTurnConfig({side,pureChat,grouped,partners,initialScope
               <option value="default">工作端默认</option>{effort.map(level=><option key={level} value={level}>{effortLabel(level)}</option>)}
             </select></label>
           </div>
+          {side==='chat'&&value&&<details className="wd-invites" key={cardKey}>
+            <summary>协作邀请与能力简介</summary>
+            <label>其他伙伴可邀请 {partnerName(active)}
+              <select aria-label="协作邀请范围" value={value.settings.invitation||'confirm'}
+                onChange={event=>choose(value,{...value.settings,invitation:event.target.value as TurnSelection['invitation']})}>
+                <option value="confirm">发出邀请时问我</option><option value="discuss">允许讨论</option>
+                {!pureChat&&<option value="execute">允许讨论与执行</option>}<option value="off">不允许邀请</option>
+              </select>
+            </label>
+            <small>只在伙伴决定邀请时调用。执行沿用此处的型号、思考强度和操作权限。</small>
+            {card?.self&&<p>伙伴自荐 · {card.self}</p>}
+            <label>本型号能力简介<textarea aria-label="本型号能力简介" rows={2} maxLength={400} defaultValue={card?.user||''}/></label>
+            <button type="button" className="chip" disabled={saving} onClick={async event=>{
+              const text=event.currentTarget.parentElement!.querySelector('textarea')!.value;
+              setSaving(true);
+              try{await coreClient.command('workspace-chat.profile',{member:value.member,revision:card?.revision||0,text});
+                setProfileStatus('已保存 '+partnerName(active)+' 的型号简介');onProfile();}
+              catch(e){setProfileStatus(e instanceof Error?e.message:String(e));}
+              finally{setSaving(false);}
+            }}>保存型号简介</button><small role="status">{profileStatus}</small>
+          </details>}
           <div className="wd-turn-permission">
             {!pureChat?<>
               <label>操作权限<select ref={permissionField} aria-label="操作权限" value={value?.value.access||''} disabled={!value||!modes.length}

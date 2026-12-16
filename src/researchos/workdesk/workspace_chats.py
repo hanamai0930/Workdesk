@@ -12,8 +12,8 @@ from .discussion_rooms import KIND as ROOM, MESSAGE as DISCUSSION_MESSAGE, text_
 from .store import ACTIVE, UNKNOWN, canonical, uid
 from .workspace_locations import WorkspaceLocations
 from . import workspace_chat_management as management
-from . import workspace_chat_api, workspace_delegation
-from .workspace_replies import SETTLE, STOP, WorkspaceReplies
+from . import workspace_chat_api, workspace_delegation, workspace_actions
+from .workspace_replies import SETTLE, STOP, WAKE, WorkspaceReplies
 
 
 KIND = 'workspace_chat'
@@ -167,8 +167,10 @@ class WorkspaceChats:
                 OPEN: lambda db, payload: execute(self.s, db, payload),
                 'workspace-decision.save': lambda db, payload: save(db, self.s, payload),
                 'workspace-decision.archive': lambda db, payload: archive(db, self.s, payload),
-                SETTLE: self.replies.settle, STOP: self.replies.stop,
-                workspace_delegation.ADOPT: self.replies.adopt, **self.locations.handlers()}
+                SETTLE: self.replies.settle, WAKE: self.replies.wake, STOP: self.replies.stop,
+                workspace_actions.FORWARD: lambda db, p: workspace_actions.forward(self.replies, db, p),
+                workspace_actions.DECIDE: lambda db, p: workspace_actions.decide(self.replies, db, p),
+                workspace_actions.PROFILE: lambda db, p: workspace_actions.save_profile(self.s, db, p), **self.locations.handlers()}
 
     def chat(self, db, identity):
         if not isinstance(identity, str):
@@ -294,7 +296,7 @@ class WorkspaceChats:
         if room['revision']:
             self.s.discussion_rooms.prepare_context(DISCUSSION_MESSAGE, {**payload, 'id': room['id']})
 
-    def message(self, db, payload):
+    def message(self, db, payload, *, forwarded=None):
         # A first send owns both records and one command receipt. Never change the
         # caller's payload: its original digest identifies retries of this send.
         if 'chat_id' not in payload and 'project_id' in payload:
@@ -302,7 +304,7 @@ class WorkspaceChats:
             creation = {'project_id': payload.pop('project_id'), 'channel': payload.get('channel')}
             payload['chat_id'] = self.create(db, creation)['id']
         required = {'chat_id', 'channel', 'revision', 'text', 'mentions'}
-        if not required <= set(payload) <= required | {'references','quotes','mode','delegation','discussion_rounds','object_references','method','side','choice','work_access','confirm_full_access','partner_access'}:
+        if not required <= set(payload) <= required | {'references','quotes','mode','cooperation','discussion_rounds','object_references','method','side','choice','work_access','confirm_full_access','partner_access'}:
             raise ValueError('聊天消息字段无效。')
         room = self.room(db, payload['chat_id'], payload['channel'])
         if type(payload['revision']) is not int or payload['revision'] != room['revision']:
@@ -362,16 +364,15 @@ class WorkspaceChats:
         if not isinstance(raw, list):
             raise ValueError('请选择本条消息点名的伙伴。')
         bindings = {}
-        mentions = workspace_chat_api.resolve_members(self.s, db, raw, side, bindings=bindings) if raw else []
+        mentions = workspace_chat_api.resolve_members(self.s, db, raw, 'work' if 'cooperation' in payload else side, bindings=bindings) if raw else []
         providers = [member['provider'] for member in mentions]
         mode = payload.get('mode','parallel')
-        delegation = None
-        if mode == 'delegate':
-            delegation = workspace_delegation.validate(self.s, db, room, payload, mentions, bindings)
-        elif ('delegation' in payload or len(set(providers)) != len(providers)
-              or any(provider not in room['members'] for provider in providers)):
+        if len(set(providers)) != len(providers) or any(provider not in room['members'] for provider in providers):
             raise ValueError('请为每位接话伙伴选择一个连接，并核对此聊天入口。')
-        if mode not in ('parallel','relay','discussion','delegate'):
+        collaborative = 'cooperation' in payload
+        if collaborative and (mode != 'parallel' or len(mentions) != 1 or choice_reply or side != 'chat'):
+            raise ValueError('请选定一位当前接话伙伴发起协作。')
+        if mode not in ('parallel','relay','discussion'):
             raise ValueError('请选择分别回复、按顺序接力或相互讨论。')
         rounds=payload.get('discussion_rounds',1)
         if mode=='discussion':
@@ -382,9 +383,6 @@ class WorkspaceChats:
         from .discussion_references import resolve
         msg = {'id':uid(),'revision':1,'role':'user','text':text,'at':time.time(),'command_id':self.s.command_identity,
                'location':{**room['location'], 'side': side},'mentions':mentions,'mode':mode}
-        if delegation:
-            msg['delegation'] = delegation
-            msg['execution_side'] = 'work'
         if choice_reply:
             choice_reply['choice']['answer_id'] = msg['id']
             msg['choice_reply'] = choice_reply['id']
@@ -400,13 +398,17 @@ class WorkspaceChats:
             from .workspace_methods import apply_method
             apply_method(self.s,db,{},payload['method'],tools=False)
             msg['method'] = payload['method']
+        if forwarded:
+            msg['forward_origin'] = forwarded
         room['messages'].append(msg)
         previous_work = previous_work if previous_work and len(mentions) == 1 and any(
             item['provider'] == mentions[0]['provider'] for item in previous.get('mentions', [])) else None
         display_side = (requested_work(text, msg.get('object_references', []), previous_work,
                                        provider=providers[0], user_root=self.s.locations.user)
                         if side == 'chat' and not choice_reply and len(mentions) == 1 and not pure else None)
-        if side == 'chat' and not delegation:
+        if collaborative and not (previous_work or msg.get('object_references')):
+            display_side = None
+        if side == 'chat' and not collaborative:
             mentions = [workspace_chat_api.route(self.s, db, member, execution=bool(display_side))
                         for member in mentions]
             if display_side and mentions[0].get('api_reason'):
@@ -421,6 +423,8 @@ class WorkspaceChats:
             permissions = message_permissions(payload, mentions, bindings, display_side, answer_to=original)
             if permissions:
                 msg['partner_access'] = permissions
+        if collaborative and not display_side:
+            workspace_actions.initialize(self.s, db, room, msg, payload['cooperation'], pure, bindings)
         known = {member['reference']['connection_id'] for member in room['participants']}
         room['participants'].extend(member for member in mentions if member['reference']['connection_id'] not in known)
         if display_side:
@@ -505,7 +509,8 @@ class WorkspaceChats:
         return frozen
 
     def chapter_anchor(self, db, room):
-        if room.get('pending') or room.get('reply_active') or room.get('reply_queue'):
+        if room.get('pending') or room.get('reply_active') or room.get('reply_queue') or any(
+                r['status'] == 'action_pending' for r in room.get('replies', [])):
             return None
         place = room['location']
         newest = max(room['messages'], key=lambda message: message['at'], default=None)
@@ -624,6 +629,7 @@ class WorkspaceChats:
                      'chats': self.catalog_chats(db, visible),
                      'space': self.locations.space.status(db, records_bytes),
                      'connections': self.s.resources.public_catalog(db), 'records_bytes': records_bytes, 'no_dispatch': True}
+            value['partner_profiles'] = workspace_actions.profiles(db)
             value['chat_api'] = workspace_chat_api.catalog(self.s, db, value['connections'])
             if identity is None:
                 return value
