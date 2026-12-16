@@ -92,6 +92,37 @@ def bases(row, current, waiting=()):
             and m.get('handoff', {}).get('status') == 'done' and m['handoff'].get('count')][-5:]
 
 
+def offer_bases(row, current, request):
+    """Freeze short selectors for this turn. A later delivery must not renumber them."""
+    choices = {}
+    prior = []
+    for i, message in enumerate(reversed(bases(row, current, request.get('waiting_for', []))), 1):
+        h = message['handoff']
+        binding = {'id':message['id'], 'version':h['version'], 'directory':h['directory']}
+        code = f"B{i}-" + digest([request['id'], binding])[:5]
+        choices[code] = binding
+        prior.append({'base':code, 'directory':h['directory'], 'version':h['version'],
+                      'result':message['text'][:220]})
+    request['base_choices'] = choices
+    return prior
+
+
+def resolve_base(row, current, request, value):
+    if not isinstance(value, str):
+        return None
+    choices = request.get('base_choices')
+    for message in bases(row, current, request.get('waiting_for', [])):
+        if choices is None:  # Pre-upgrade requests only offered full message IDs.
+            if message['id'] == value:
+                return message
+            continue
+        h = message['handoff']
+        binding = {'id':message['id'], 'version':h['version'], 'directory':h['directory']}
+        if choices.get(value) == binding or (value == message['id'] and binding in choices.values()):
+            return message
+    return None
+
+
 def prepare(service, db, row, current, request):
     flow = current['flow']
     validate(service, db, flow)
@@ -154,10 +185,11 @@ def prepare(service, db, row, current, request):
                           '交接时用 Markdown 链接标出主要成果和入口文件的相对路径，说明已做的核对和剩余问题。'
                           '界面类成果如有最终版实测截图，用图片链接展示，勿用旧版截图冒充。复核目录的修改不会并入正式成果。')
         if not stage:
-            prior = [{'id': m['id'], 'directory': m['handoff']['directory'], 'version': m['handoff']['version'],
-                      'result': m['text'][:220]} for m in bases(row, current, request.get('waiting_for', []))]
+            prior = offer_bases(row, current, request)
             if prior:
-                prompt.append('若沿用某次成果，在动作里加 base 字段填对应完整 id。可接续版本 ' + canonical(prior))
+                prompt.append('若沿用某次成果，按目录和版本核对后，在动作里加 base 字段，原样填写该项的短编号。'
+                              '短编号仅限本轮，不能沿用历史编号。最近交付在前。可接续版本 ' + canonical(prior))
+        prompt.append('如需发动作，本轮标识为 ' + marker + '。只在回复末行按前述格式发一次，勿加额外标签或代码围栏。')
     if request.get('stack'):
         prompt.append('完成后正文交回真实结果，最后一行写 ' + marker + ' {"action":"return"}。受阻用 pause。')
     elif flow.get('work'):
@@ -170,9 +202,18 @@ def split(text, request):
     lines = text.rstrip().splitlines()
     matched = [i for i, line in enumerate(lines) if line.strip().startswith(marker + ' ')]
     if not matched:
+        if len(lines) == 1 and text.strip().startswith('WD/') and ' ' in text.strip():
+            try:
+                candidate = json.loads(text.strip().split(' ', 1)[1])
+            except (ValueError, RecursionError):
+                candidate = None
+            if isinstance(candidate, dict) and isinstance(candidate.get('action'), str) and candidate['action'] in LABELS:
+                raise ValueError('伙伴返回的动作标识不属于本轮，未派发。可请伙伴重新安排。')
         return text, None
+    if len(matched) > 1:
+        raise ValueError('伙伴一次返回了多个协作动作，均未派发。可请伙伴只安排一步。')
     if matched != [len(lines) - 1] or sum(line.strip().startswith(chr(96)*3) for line in lines[:-1]) % 2:
-        raise ValueError('协作动作重复或出现在示例中，未派发。')
+        raise ValueError('协作动作未独占末行或位于示例中，未派发。')
     try:
         action = json.loads(lines[-1].strip()[len(marker):])
     except (ValueError, RecursionError):
@@ -428,9 +469,10 @@ def finish(replies, db, row, current, request, task, attempt, message, entry):
         if kind != 'ask' and any(flow['people'][t]['scope'] == 'discuss' for t in targets):
             raise ValueError('只获准邀请讨论，未派发执行。')
         if 'base' in action:
-            base = next((m for m in bases(row, current, request.get('waiting_for', [])) if m['id'] == action['base']), None)
+            base = resolve_base(row, current, request, action['base'])
             if stage or not base or flow['previous']:
                 raise ValueError('指定的原始版本不可用，未派发。')
+            action['base'] = base['id']
             flow.update(previous=[base['id']], base_message_id=base['source']['in_reply_to'])
         fingerprint = digest([sender, action, meta.get('version')])
         if fingerprint in flow['events'] or flow['sequence'] + len(targets) + len(stack) + 1 > LIMIT:
