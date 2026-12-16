@@ -268,6 +268,9 @@ func (a *App) api(w http.ResponseWriter, r *http.Request, path string) {
 	if status == 0 {
 		status = 500
 	}
+	if path == handoffAPI && status == http.StatusOK && r.Method == http.MethodGet {
+		a.addHandoffPage(r.URL.Query(), value)
+	}
 	response(w, status, value)
 }
 func querySuffix(u *url.URL) string {
@@ -568,6 +571,10 @@ func (a *App) UIHandler(w http.ResponseWriter, r *http.Request) {
 		value["instance"] = a.Process
 		value["revision"] = a.Implementation
 		response(w, 200, value)
+		return
+	}
+	if strings.HasPrefix(r.URL.Path, handoffPrefix) {
+		a.serveHandoffPage(w, r)
 		return
 	}
 	prefix := "/s/" + a.UIToken + "/"

@@ -1,3 +1,4 @@
+import {HandoffLink,useHandoff} from './workspace-handoff';
 import { memo, type ComponentProps } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -56,9 +57,52 @@ const components={
   pre:({children}:ComponentProps<'pre'>)=><div className="wd-markdown-code"><pre tabIndex={0}>{children}</pre></div>,
 };
 
+// Source offsets remain mapped to the literal text even when the link gets an icon.
+function resultLinks(access:NonNullable<ReturnType<typeof useHandoff>>) {
+  return ()=>(tree:Node)=>{
+    function walk(node:Node){
+      if(node.tagName==='pre')return;
+      if(node.tagName==='a'||node.tagName==='img'){
+        const props=node.properties||{};
+        const entry=access.lookup(String(props.href||props.src||''));
+        if(!entry)return;
+        if(node.tagName==='img')node.children=[{type:'text',value:String(props.alt||entry.file)}];
+        node.tagName='a';
+        node.properties={'data-result-file':entry.file};
+        return;
+      }
+      const start=node.properties?.['data-md-start'];
+      const value=node.children?.length===1?node.children[0].value:undefined;
+      if(node.tagName!=='span'||typeof start!=='number'||!value){node.children?.forEach(walk);return;}
+      const pieces:Node[]=[];
+      const part=(i:number,j:number):Node=>({type:'element',tagName:'span',properties:{
+        'data-md-start':start+i,'data-md-length':j-i},children:[{type:'text',value:value.slice(i,j)}]});
+      let offset=0;
+      for(const match of access.scan(value)){
+        const i=match.index!,end=i+match[0].length;
+        const entry=access.lookup(match[0]);
+        if(!entry)continue;
+        if(offset<i)pieces.push(part(offset,i));
+        pieces.push({type:'element',tagName:'a',properties:{'data-result-file':entry.file},children:[part(i,end)]});
+        offset=end;
+      }
+      if(!offset)return;
+      if(offset<value.length)pieces.push(part(offset,value.length));
+      node.properties={};
+      node.children=pieces;
+    }
+    walk(tree);
+  };
+}
+
 export const WorkspaceReplyMarkdown=memo(function WorkspaceReplyMarkdown({text}:{text:string}){
-  return <ReactMarkdown skipHtml remarkPlugins={[remarkGfm]} rehypePlugins={[sourceRuns]} components={components}
-    urlTransform={(url,key)=>key==='href'?safeMarkdownLink(url)||'':''}>{text}</ReactMarkdown>;
+  const access=useHandoff();
+  return <ReactMarkdown skipHtml remarkPlugins={[remarkGfm]} rehypePlugins={access?[sourceRuns,resultLinks(access)]:[sourceRuns]}
+    components={!access?components:{...components,a:({node,href,children})=>{
+      const name=node?.properties['data-result-file'];
+      const entry=typeof name==='string'?access.files.find(f=>f.file===name):undefined;
+      return entry?<HandoffLink entry={entry}>{children}</HandoffLink>:<components.a href={href}>{children}</components.a>;
+    }}} urlTransform={(url,key)=>key==='href'?safeMarkdownLink(url)||'':''}>{text}</ReactMarkdown>;
 });
 
 // When a selection crosses formatting, preserve the intervening Markdown in

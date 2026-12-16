@@ -1,3 +1,4 @@
+import {Handoff} from './workspace-handoff';
 import {TeamActions,TeamReply,TeamRequest} from './workspace-partner-stream';
 import {useReceiptStyle} from './workspace-receipt-preference';
 import {DeliveryReceipt} from './workspace-delivery-receipt';
@@ -157,7 +158,8 @@ function MessageCard({message,view,selected,focused,sourceSelection,onCompare,on
     const points=[...message.text];
     if(start<end&&start>=0&&end<=points.length)original=<>{points.slice(0,start).join('')}<mark>{points.slice(start,end).join('')}</mark>{points.slice(end).join('')}</>;
   }
-  const formatted=message.role==='assistant'&&hasReplyMarkdown(message.text);
+  const linked=!!(message.handoff?.version&&message.handoff.directory&&message.location?.chat_id);
+  const formatted=message.role==='assistant'&&(linked||hasReplyMarkdown(message.text));
   const renderMarkdown=formatted&&!showSource&&original===message.text;
   function selectRendered(element:HTMLElement){
     const quote=replySelection(element,message);
@@ -165,6 +167,10 @@ function MessageCard({message,view,selected,focused,sourceSelection,onCompare,on
     setInvalidSelection(!quote&&!!window.getSelection()?.toString().trim());
     setCopyStatus('');
   }
+  const body=renderMarkdown?<div className="wd-chat-message-text wd-safe-markdown" data-safe-markdown tabIndex={0}
+        aria-label={author+'的原文'} onPointerUp={event=>selectRendered(event.currentTarget)} onKeyUp={event=>selectRendered(event.currentTarget)}>
+        <WorkspaceReplyMarkdown text={message.text}/>
+      </div>:<p ref={content} className="wd-chat-message-text" tabIndex={0} aria-label={author+'的原文'} onPointerUp={updateSelection} onKeyUp={updateSelection}>{original}</p>;
   return <article id={detached?undefined:'workspace-message-'+message.id} className={'msg'+(mine?' mine':'')+(selected?' sel':'')} data-role={message.role} data-focused={focused||undefined}>
     {!mine&&<WorkspaceAvatar provider={message.member?.provider||''}/>}
     <div className="body">
@@ -189,10 +195,7 @@ function MessageCard({message,view,selected,focused,sourceSelection,onCompare,on
       </details>}
       {message.forwarded&&<small className="sub">{message.forwarded==='immediate'?'已请求立即转达，接收情况见原执行过程。':'已转达给群聊负责人。'}</small>}
       {message.member?.api_reason&&<small className="sub">{message.member.api_reason}，本轮由 {author} API 回复，按用量计费。</small>}
-      {renderMarkdown?<div className="wd-chat-message-text wd-safe-markdown" data-safe-markdown tabIndex={0}
-        aria-label={author+'的原文'} onPointerUp={event=>selectRendered(event.currentTarget)} onKeyUp={event=>selectRendered(event.currentTarget)}>
-        <WorkspaceReplyMarkdown text={message.text}/>
-      </div>:<p ref={content} className="wd-chat-message-text" tabIndex={0} aria-label={author+'的原文'} onPointerUp={updateSelection} onKeyUp={updateSelection}>{original}</p>}
+      {linked?<Handoff key={message.id+message.handoff!.version} message={message}>{body}</Handoff>:body}
       {message.choice&&<section className="detailbox" aria-label="需要你决定">
         {message.choice.question!==message.text&&<p><strong>{message.choice.question}</strong></p>}
         {message.choice.answer_id?<a href={workspaceHref(view.chatId,view.channel,messageSide,{kind:'message',id:message.choice.answer_id})}>查看已作出的选择</a>:

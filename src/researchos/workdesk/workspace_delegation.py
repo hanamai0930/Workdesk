@@ -100,3 +100,100 @@ def capture(service, db, row, attempt, info, reply_id):
     service.collaboration.put(db, FILES, {'id': FILES + ':' + reply_id, 'project_id': row['project_id'],
         'message_id': info['message_id'], 'stage': info['stage'], 'baseline': baseline})
     return {'directory': info['directory'], 'count': len(names), 'version': baseline['version']}, manifest
+
+
+def preview_directory(user, reply_id, version):
+    from .store import digest
+    key = digest([reply_id, version])
+    return workspace.plain(Path(user) / 'cache' / 'handoff-previews' / key, user, missing=True)
+
+
+def preview_images(user, reply_id, version):
+    """Optional local acceptance screenshots. Never part of the handoff, website or ZIP."""
+    from .attachments import verify_format
+    if not user:
+        return
+    try:
+        root = preview_directory(user, reply_id, version)
+        if not root.is_dir():
+            return
+        names = sorted(p.name for p in root.iterdir() if p.suffix.lower() == '.png')[:3]
+    except (ValueError, OSError):
+        return
+    for name in names:
+        try:
+            image = workspace.read_blob(root, name)
+            verify_format({'file':name, 'kind':'image', 'mime':'image/png'}, image['raw'])
+        except (ValueError, OSError):
+            continue
+        yield image
+
+
+def handoff_view(service, chat_id, channel, reply_id, version, *, file=None, sha256=None, sheet=None, mode=None):
+    """Read one reply's frozen files, never a model-supplied path in the live project."""
+    from .store import digest
+    from .workspace_objects import checked_blob, present_blob
+
+    with service.store.read() as db:
+        room = service.workspace_chats.room(db, chat_id, channel)
+        message = next((m for m in room['messages'] if m['id'] == reply_id and m['role'] == 'assistant'), None)
+        meta = (message or {}).get('handoff') or {}
+        if not version or meta.get('version') != version or not meta.get('directory'):
+            raise ValueError('这条回复没有对应的交付版本。')
+        source = message['source']
+        service.work_records.guard(db, 'task', source['task_id'])
+        saved = service.collaboration.get(db, FILES, FILES + ':' + reply_id)
+        baseline = saved['baseline']
+        manifest = baseline['manifest']
+        if (saved['project_id'] != room['project_id'] or saved['message_id'] != source['in_reply_to']
+                or baseline['version'] != version or version != digest({k:v for k,v in baseline.items() if k != 'version'})
+                or meta.get('count') != len(manifest)
+                or not any(r.get('reply_id') == reply_id and r['message_id'] == saved['message_id']
+                           and r.get('attempt_id') == source['attempt_id'] for r in room.get('replies', []))):
+            raise ValueError('交付版本与原任务不一致。')
+        folder = service.work_file_rework_applications.folder(baseline)
+        if not mode and file is None:
+            # An earlier screenshot copied through unchanged should not be presented
+            # as a new rendering of the final interface.
+            previous = {}
+            for item in room['messages']:
+                if item['id'] == reply_id:
+                    break
+                if ((item.get('source') or {}).get('in_reply_to') == saved['message_id']
+                        and item.get('handoff', {}).get('version') and item['handoff'].get('stage') != 'review'):
+                    record = db.execute('SELECT data FROM collaboration WHERE kind=? AND id=?',
+                                        (FILES, FILES + ':' + item['id'])).fetchone()
+                    if record:
+                        previous = json.loads(record[0])['baseline']['manifest']
+            images = [{k:v for k,v in image.items() if k != 'raw'}
+                      for image in preview_images(service.locations.user, reply_id, version)]
+            return {'version':version, 'root':baseline['root'], 'previews':images,
+                    'files':[{'file':name, **details, 'inherited':previous.get(name) == details}
+                             for name, details in sorted(manifest.items())]}
+
+    if mode == 'preview':
+        for image in preview_images(service.locations.user, reply_id, version):
+            if file == image['file'] and sha256 == image['sha256']:
+                return present_blob(image, objects=True)
+        raise ValueError('该版本的实测预览已变化或不可用。')
+    if mode == 'zip' and file is None:
+        from io import BytesIO
+        from zipfile import ZIP_DEFLATED, ZipFile
+        import base64
+        payload = BytesIO()
+        with ZipFile(payload, 'w', compression=ZIP_DEFLATED, compresslevel=3) as package:
+            for name, expected in sorted(manifest.items()):
+                package.writestr(name, checked_blob(folder, name, expected)['raw'])
+        return {'file':'交付文件-' + version[:8] + '.zip', 'kind':'binary', 'version':version,
+                'mime':'application/zip', 'data':base64.b64encode(payload.getvalue()).decode('ascii')}
+    name = workspace.relative(file)
+    expected = manifest.get(name)
+    if not expected or (mode != 'web' and sha256 != expected['sha256']):
+        raise ValueError('文件不属于此交付版本。')
+    blob = checked_blob(folder, name, expected)
+    if mode == 'web':
+        import base64
+        return {'file':name, 'version':version, 'data':base64.b64encode(blob['raw']).decode('ascii')}
+    if mode:
+        raise ValueError('不支持此读取方式。')
+    return present_blob(blob, objects=True, sheet=sheet)

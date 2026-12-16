@@ -158,6 +158,11 @@ class Handler(BaseHTTPRequestHandler):
             elif parsed.path=='/api/v1/workspace-delivery-current':
                 from .workspace_delivery_receipt import current_file
                 value=current_file(self.server.service,*(args.get(k,[''])[0] for k in ('work_id','attempt_id','file')))
+            elif parsed.path=='/api/v1/workspace-work-handoff':
+                from .workspace_delegation import handoff_view
+                value = handoff_view(self.server.service,
+                    *(args.get(k, [''])[0] for k in ('chat_id','channel','reply_id','version')),
+                    **{k: args[k][0] for k in ('file','sha256','sheet','mode') if k in args})
             elif parsed.path=='/api/v1/workspace-work-artifact':
                 value=self.server.service.work_artifacts.workspace_preview(*(args.get(k,[''])[0] for k in ('item','run','file','sha256')),sheet=args.get('sheet',[None])[0])
             elif parsed.path=='/api/v1/workspace-work-version':

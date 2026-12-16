@@ -151,7 +151,8 @@ def prepare(service, db, row, current, request):
             root = service.file_inspector.project(db, row['project_id'])['root']
             prompt.append('本步直接使用官方工具执行。项目资料根 ' + canonical(str(root)) +
                           '。当前目录已带入前序工作版本，只在当前目录内创建、修改、运行和测试。禁止改动或清理其他目录。'
-                          '交接时说明相对路径、已做的核对和剩余问题。复核目录的修改不会并入正式成果。')
+                          '交接时用 Markdown 链接标出主要成果和入口文件的相对路径，说明已做的核对和剩余问题。'
+                          '界面类成果如有最终版实测截图，用图片链接展示，勿用旧版截图冒充。复核目录的修改不会并入正式成果。')
         if not stage:
             prior = [{'id': m['id'], 'directory': m['handoff']['directory'], 'version': m['handoff']['version'],
                       'result': m['text'][:220]} for m in bases(row, current, request.get('waiting_for', []))]
