@@ -151,9 +151,10 @@ func memoryChatProject(s *storage.Session, id string, chat map[string]any) strin
 	return str(chat["project"])
 }
 func resolveLocalMemorySource(s *storage.Session, project string, ref memorySource) (memorySource, error) {
-	return resolveLocalMemorySourceDepth(s, project, ref, 0)
+	return newMemoryWalk(s).resolve(project, ref, 0)
 }
-func resolveLocalMemorySourceDepth(s *storage.Session, project string, ref memorySource, depth int) (memorySource, error) {
+func (walk *memoryWalk) resolve(project string, ref memorySource, depth int) (memorySource, error) {
+	s := walk.session
 	if depth > 16 {
 		return ref, errors.New("来源血缘过深，停止自动提炼")
 	}
@@ -162,60 +163,49 @@ func resolveLocalMemorySourceDepth(s *storage.Session, project string, ref memor
 	var revision int64 = 1
 	switch ref.Kind {
 	case "discussion_message":
-		room, e := memoryJSON(s, "discussion_room", ref.Room)
+		room, e := walk.discussion(ref.Room)
 		if e != nil {
 			return ref, e
 		}
-		if str(room["state"]) == "DELETED" || room["deleted"] == true {
+		if room.deleted {
 			return ref, errors.New("讨论来源已删除")
 		}
-		if project != "" && str(room["project_id"]) != project {
+		if project != "" && room.project != project {
 			return ref, errors.New("讨论来源不属于当前项目")
 		}
-		found := false
-		for _, m := range anyRows(room["messages"]) {
-			if str(m["id"]) == ref.ID {
-				text = str(m["text"])
-				role = str(m["role"])
-				if role == "assistant" {
-					if source, ok := m["source"].(map[string]any); ok {
-						if e := memoryReferencesAvailable(s, append(anyRows(source["memory_references"]), anyRows(source["knowledge_references"])...), depth+1); e != nil {
-							return ref, e
-						}
-						if str(source["task_id"]) != "" {
-							if e := memoryDerivedAncestry(s, str(source["task_id"]), str(source["attempt_id"]), depth+1); e != nil {
-								return ref, e
-							}
-						}
-					}
-				}
-				member, _ := m["member"].(map[string]any)
-				ref.Partner = str(member["provider"])
-				revision = number(m["revision"])
-				if revision < 1 {
-					revision = 1
-				}
-				at, _ = m["at"].(float64)
-				found = true
-				break
-			}
-		}
+		m, found := room.messages[ref.ID]
 		if !found {
 			return ref, errors.New("讨论消息已不存在")
 		}
-		title = str(room["title"])
-		href = "#discussion/" + url.PathEscape(ref.Room)
-		if location, ok := room["location"].(map[string]any); ok && str(location["chat_id"]) != "" {
-			side := "chat"
-			for _, message := range anyRows(room["messages"]) {
-				if str(message["id"]) == ref.ID {
-					if loc, ok := message["location"].(map[string]any); ok && str(loc["side"]) == "work" {
-						side = "work"
+		text = str(m["text"])
+		role = str(m["role"])
+		if role == "assistant" {
+			if source, ok := m["source"].(map[string]any); ok {
+				if e := walk.references(append(anyRows(source["memory_references"]), anyRows(source["knowledge_references"])...), depth+1); e != nil {
+					return ref, e
+				}
+				if str(source["task_id"]) != "" {
+					if e := walk.derived(str(source["task_id"]), str(source["attempt_id"]), depth+1); e != nil {
+						return ref, e
 					}
-					break
 				}
 			}
-			href = "#workspace/" + url.PathEscape(str(location["chat_id"])) + "/" + url.PathEscape(str(location["channel"])) + "/" + side + "/message/" + url.PathEscape(ref.ID)
+		}
+		member, _ := m["member"].(map[string]any)
+		ref.Partner = str(member["provider"])
+		revision = number(m["revision"])
+		if revision < 1 {
+			revision = 1
+		}
+		at, _ = m["at"].(float64)
+		title = room.title
+		href = "#discussion/" + url.PathEscape(ref.Room)
+		if room.path != "" {
+			side := "chat"
+			if loc, ok := m["location"].(map[string]any); ok && str(loc["side"]) == "work" {
+				side = "work"
+			}
+			href = room.path + side + "/message/" + url.PathEscape(ref.ID)
 		}
 	case "chat_message", "dialogue_message":
 		kind := "ui_chat"
@@ -261,7 +251,7 @@ func resolveLocalMemorySourceDepth(s *storage.Session, project string, ref memor
 						if str(prior["role"]) != "assistant" {
 							continue
 						}
-						if e := memoryReferencesAvailable(s, anyRows(prior["memory_references"]), depth+1); e != nil {
+						if e := walk.references(anyRows(prior["memory_references"]), depth+1); e != nil {
 							return ref, e
 						}
 					}
@@ -304,7 +294,7 @@ func resolveLocalMemorySourceDepth(s *storage.Session, project string, ref memor
 			_ = json.Unmarshal([]byte(str(rows.Rows[0][2])), &spec)
 			text = str(spec["goal"])
 		} else {
-			if e := memoryDerivedAncestry(s, ref.Room, ref.ID, depth+1); e != nil {
+			if e := walk.derived(ref.Room, ref.ID, depth+1); e != nil {
 				return ref, e
 			}
 			r, e := s.Execute("SELECT result,started FROM attempts WHERE id=? AND task_id=?", []any{ref.ID, ref.Room})
@@ -396,6 +386,10 @@ func resolveLocalMemorySourceDepth(s *storage.Session, project string, ref memor
 	return ref, nil
 }
 func liveMemory(s *storage.Session, row memoryRecord, depth int) bool {
+	return newMemoryWalk(s).live(row, depth)
+}
+func (walk *memoryWalk) live(row memoryRecord, depth int) bool {
+	s := walk.session
 	if row.State == "DELETED" || depth > 12 {
 		return false
 	}
@@ -405,11 +399,11 @@ func liveMemory(s *storage.Session, row memoryRecord, depth int) bool {
 		}
 		if ref.Kind == "memory" {
 			source, e := getMemory(s, row.Project, ref.ID, ref.Revision, true)
-			if e != nil || !liveMemory(s, source, depth+1) {
+			if e != nil || !walk.checkSaved(source, depth+1, true) {
 				return false
 			}
 		} else if ref.Kind == "discussion_message" || ref.Kind == "chat_message" || ref.Kind == "dialogue_message" || ref.Kind == "task_prompt" || ref.Kind == "task_reply" || ref.Kind == "user_input" || ref.Kind == "project_snapshot" || ref.Kind == "work_item_snapshot" {
-			if _, e := resolveLocalMemorySourceDepth(s, row.Project, ref, depth+1); e != nil {
+			if _, e := walk.resolve(row.Project, ref, depth+1); e != nil {
 				return false
 			}
 		} else {
@@ -424,6 +418,10 @@ func liveMemory(s *storage.Session, row memoryRecord, depth int) bool {
 // A result may repeat text received before a withdrawal. Only persisted exact
 // references establish ancestry; original task and room transcripts stay intact.
 func memoryDerivedAncestry(s *storage.Session, task, attempt string, depth int) error {
+	return newMemoryWalk(s).derived(task, attempt, depth)
+}
+func (walk *memoryWalk) derived(task, attempt string, depth int) error {
+	s := walk.session
 	if depth > 16 {
 		return errors.New("记忆来源血缘过深，停止自动提炼")
 	}
@@ -474,9 +472,13 @@ func memoryDerivedAncestry(s *storage.Session, task, attempt string, depth int) 
 		refs = append(refs, anyRows(context["knowledge"])...)
 		refs = append(refs, anyRows(cooperative["knowledge_references"])...)
 	}
-	return memoryReferencesAvailable(s, refs, depth)
+	return walk.references(refs, depth)
 }
 func memoryReferencesAvailable(s *storage.Session, refs []map[string]any, depth int) error {
+	return newMemoryWalk(s).references(refs, depth)
+}
+func (walk *memoryWalk) references(refs []map[string]any, depth int) error {
+	s := walk.session
 	for _, ref := range refs {
 		id, revision := str(ref["id"]), number(ref["revision"])
 		if id == "" || revision < 1 {
@@ -497,7 +499,7 @@ func memoryReferencesAvailable(s *storage.Session, refs []map[string]any, depth 
 		if json.Unmarshal(b, &memory) != nil {
 			return errors.New("派生记忆无法核对")
 		}
-		if memory.State == "DELETED" || memory.Revision != revision || blockedMemorySource(s, memorySource{Kind: "memory", ID: id}) || !liveMemory(s, memory, depth+1) {
+		if memory.State == "DELETED" || memory.Revision != revision || blockedMemorySource(s, memorySource{Kind: "memory", ID: id}) || !walk.checkSaved(memory, depth+1, false) {
 			return errors.New("派生回复引用的记忆已撤回或变更，不能重新提炼")
 		}
 		if project, ok := ref["project_id"]; ok && str(project) != memory.Project {
@@ -927,6 +929,7 @@ func memoryContext(s *storage.Session, q url.Values, policy memoryPolicy) (map[s
 	}
 	hits := []hit{}
 	globalCount := 0
+	walk := newMemoryWalk(s)
 	parsed, superseded := memoryTimeline(rows.Rows)
 	for _, row := range parsed {
 		if len(frozen) > 0 && !frozen[memoryKey(row.ID, row.Revision)] {
@@ -935,7 +938,7 @@ func memoryContext(s *storage.Session, q url.Values, policy memoryPolicy) (map[s
 		if memoryHistoryOnly(row) || !memoryApplies(row, project, partner, room, dialogue) {
 			continue
 		}
-		if row.State != "ACTIVE" || superseded[row.ID] || !liveMemory(s, row, 0) {
+		if row.State != "ACTIVE" || superseded[row.ID] || !walk.live(row, 0) {
 			continue
 		}
 		globalInstruction := row.RecordType == "user_instruction" && row.Formation == "explicit" && row.Project == ""
@@ -1266,6 +1269,7 @@ func explicitMemoryRequest(ref memorySource) bool {
 }
 
 func localMemorySources(s *storage.Session, project, room string) ([]memorySource, error) {
+	walk := newMemoryWalk(s)
 	refs := []memorySource{}
 	kinds := []string{"discussion_room", "ui_chat", "dialogue"}
 	for _, kind := range kinds {
@@ -1321,7 +1325,7 @@ func localMemorySources(s *storage.Session, project, room string) ([]memorySourc
 				if blockedMemorySource(s, ref) {
 					continue
 				}
-				resolved, e := resolveLocalMemorySource(s, project, ref)
+				resolved, e := walk.resolve(project, ref, 0)
 				if e == nil {
 					refs = append(refs, resolved)
 				}
@@ -1352,7 +1356,7 @@ func localMemorySources(s *storage.Session, project, room string) ([]memorySourc
 				if prompt != "" {
 					ref := memorySource{Kind: "task_prompt", ID: id, Room: id, Revision: 1, Hash: textMemoryHash(prompt)}
 					if !blockedMemorySource(s, ref) {
-						if source, e := resolveLocalMemorySource(s, project, ref); e == nil {
+						if source, e := walk.resolve(project, ref, 0); e == nil {
 							refs = append(refs, source)
 						}
 					}
@@ -1379,7 +1383,7 @@ func localMemorySources(s *storage.Session, project, room string) ([]memorySourc
 					}
 					ref := memorySource{Kind: "task_reply", ID: str(attempt[0]), Room: id, Revision: 1, Hash: textMemoryHash(answer)}
 					if !blockedMemorySource(s, ref) {
-						if source, e := resolveLocalMemorySource(s, project, ref); e == nil {
+						if source, e := walk.resolve(project, ref, 0); e == nil {
 							refs = append(refs, source)
 						}
 					}
