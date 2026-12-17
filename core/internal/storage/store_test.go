@@ -6,6 +6,7 @@ import (
 	"errors"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func initializedStore(t *testing.T) *Store {
@@ -32,6 +33,47 @@ func initializedStore(t *testing.T) *Store {
 		t.Fatal(err)
 	}
 	return s
+}
+
+func TestBlockedCommitKeepsSameTransactionOrRollsBack(t *testing.T) {
+	for _, release := range []bool{true, false} {
+		s := initializedStore(t)
+		reader, err := s.OpenSession(false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = reader.Execute("SELECT * FROM records", nil); err != nil {
+			t.Fatal(err)
+		}
+		writer, err := s.OpenSession(true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = writer.Execute("PRAGMA busy_timeout=120", nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, err = writer.Execute("INSERT INTO records(title) VALUES('once')", nil); err != nil {
+			t.Fatal(err)
+		}
+		if release {
+			time.AfterFunc(180*time.Millisecond, func() { _ = reader.Close() })
+		}
+		err = writer.Commit()
+		_ = reader.Close()
+		var db *DBError
+		if release && err != nil || !release && (!errors.As(err, &db) || db.Code != 5) {
+			t.Fatalf("released %v, commit %v", release, err)
+		}
+		next, err := s.OpenSession(true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		rows, err := next.Execute("SELECT title FROM records", nil)
+		_ = next.Close()
+		if err != nil || release && len(rows.Rows) != 1 || !release && len(rows.Rows) != 0 {
+			t.Fatalf("released %v, leaked or replayed writes %v %v", release, rows, err)
+		}
+	}
 }
 
 func TestSessionsPreserveValuesAndTransactions(t *testing.T) {

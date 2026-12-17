@@ -1458,6 +1458,7 @@ func (a *App) partnerCommandWithParent(command map[string]any, parent map[string
 	}
 	return map[string]any{"receipt": receipt, "command_id": id, "replayed": !fresh}, nil
 }
+
 var errPartnerAccountBusy = errors.New("该账号仍有在途或未知运行，请先核对")
 
 func (a *App) protectAccount(s *storage.Session, id string) error {
@@ -1887,9 +1888,13 @@ func (p *partnerDiagnostic) Write(b []byte) (int, error) {
 	_ = p.a.partnerEvent(p.id, map[string]any{"type": "diagnostic", "text": text})
 	return len(b), nil
 }
+
 // Preserve the cause of a local cancellation without logging event payloads,
 // credentials or raw SQL diagnostics alongside a worker exit code.
 func partnerEventFailure(err error) error {
+	if errors.Is(err, context.DeadlineExceeded) {
+		return errors.New("工作端事件保存超时，已停止本地工作端")
+	}
 	var db *storage.DBError
 	if errors.As(err, &db) {
 		return fmt.Errorf("工作端事件保存失败（数据库代码 %d），已停止本地工作端", db.Code)

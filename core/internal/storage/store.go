@@ -5,6 +5,7 @@ package storage
 import (
 	"context"
 	"database/sql"
+	"database/sql/driver"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -477,6 +478,33 @@ func (tx *Session) Execute(query string, args []any) (Result, error) {
 	return result, nil
 }
 
+// In rollback-journal mode a reader can outlive the 5 s busy handler.
+// COMMIT returning SQLITE_BUSY leaves the transaction open. Retry only
+// COMMIT on this connection, never the caller's writes or launch actions.
+func (tx *Session) commitTransaction() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 18*time.Second)
+	defer cancel()
+	for attempt := 1; ; attempt++ {
+		_, err := tx.conn.ExecContext(ctx, "COMMIT")
+		var busy *sqlite.Error
+		if attempt >= 3 || !tx.write || !errors.As(err, &busy) || busy.Code() != 5 || ctx.Err() != nil {
+			return err
+		}
+	}
+}
+
+func (tx *Session) rollbackTransaction() error {
+	// A failed COMMIT may have exhausted its context. Give cleanup its own
+	// deadline and never return a possibly open transaction to the pool.
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, err := tx.conn.ExecContext(ctx, "ROLLBACK")
+	if err != nil {
+		_ = tx.conn.Raw(func(any) error { return driver.ErrBadConn })
+	}
+	return err
+}
+
 func (tx *Session) finish(commit bool) error {
 	tx.mu.Lock()
 	if tx.closed {
@@ -485,16 +513,14 @@ func (tx *Session) finish(commit bool) error {
 	}
 	var err error
 	if tx.transaction {
-		query := "ROLLBACK"
 		if commit {
-			query = "COMMIT"
+			err = tx.commitTransaction()
+			if err != nil {
+				_ = tx.rollbackTransaction()
+			}
+		} else {
+			err = tx.rollbackTransaction()
 		}
-		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
-		_, err = tx.conn.ExecContext(ctx, query)
-		if err != nil && commit {
-			tx.conn.ExecContext(ctx, "ROLLBACK")
-		}
-		cancel()
 	}
 	tx.transaction = false
 	tx.closed = true
