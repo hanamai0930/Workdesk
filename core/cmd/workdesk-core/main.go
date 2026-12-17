@@ -77,6 +77,9 @@ func run() error {
 	if *implementation == "" {
 		return errors.New("缺少准确实现清单，未启动核心")
 	}
+	if err = db.ConfigureLocalJournal(); err != nil {
+		return fmt.Errorf("准备本地资料库并发读取失败: %w", err)
+	}
 	logRoot := filepath.Join(p.UserRoot, "runtime")
 	if err = os.MkdirAll(logRoot, 0700); err != nil {
 		return err
