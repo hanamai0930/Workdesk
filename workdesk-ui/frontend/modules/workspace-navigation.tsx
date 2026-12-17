@@ -4,12 +4,14 @@ import {coreClient} from '../core/client';
 import {workspaceHref,type ChatRead,type Project,type View,type WorkspaceChat} from './workspace-chat-data';
 import {WorkspaceChatActions,type SidebarChatAction} from './workspace-chat-actions';
 import {ProjectDirectory} from './workspace-directory';
+import {hasOverview} from './workspace-project-overview';
 import {localSpace,type LocationDialog} from './workspace-location-dialogs';
 
 type Target={project:Project;chat?:never}|{project?:Project;chat:WorkspaceChat};
 type Menu=Target&{x:number;y:number;trigger:HTMLElement};
 type Edit={title:string}|{pinned:boolean}|{unread:boolean}|{archived:boolean};
 type Props={data:ChatRead;view:View;busy:boolean;onNew:(id:string)=>void;onLocation:(action:LocationDialog)=>void;
+  onOverview:(id:string)=>void;
   onRelease:(project:Project)=>void;onOrganized:(chat:WorkspaceChat)=>void;onDeleted:(id:string)=>void;refresh:()=>void};
 
 function RowMenu({menu,close,children}:{menu:Menu;close:()=>void;children:ReactNode}){
@@ -42,7 +44,7 @@ function RowMenu({menu,close,children}:{menu:Menu;close:()=>void;children:ReactN
     onKeyDown={handleKey} onToggle={e=>{if(e.newState==='closed')close();}}>{children}</div>;
 }
 
-export function WorkspaceNavigation({data,view,busy,onNew,onLocation,onRelease,onOrganized,onDeleted,refresh}:Props){
+export function WorkspaceNavigation({data,view,busy,onNew,onLocation,onOverview,onRelease,onOrganized,onDeleted,refresh}:Props){
   const [collapsed,setCollapsed]=useState<string[]>([]);
   const [menu,setMenu]=useState<Menu>();
   const [chatAction,setChatAction]=useState<{action:SidebarChatAction;chat:WorkspaceChat;channel:string;side:View['side']}>();
@@ -162,6 +164,7 @@ export function WorkspaceNavigation({data,view,busy,onNew,onLocation,onRelease,o
         })}
       </>:<>
         {action('在这里新建聊天',<Plus/>,()=>onNew(menu.project.id),disabled)}
+        {hasOverview(menu.project)&&action('项目总览',<ListTree/>,()=>onOverview(menu.project.id))}
         {action('查看工作区',<FolderOpen/>,()=>setDirectoryId(menu.project.id))}
         {action('文件与版本',<LibraryBig/>,()=>{location.hash='#files/'+encodeURIComponent(menu.project.id);})}
       </>}

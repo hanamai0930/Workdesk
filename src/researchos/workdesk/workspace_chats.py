@@ -170,6 +170,7 @@ class WorkspaceChats:
                 SETTLE: self.replies.settle, WAKE: self.replies.wake, STOP: self.replies.stop,
                 workspace_actions.FORWARD: lambda db, p: workspace_actions.forward(self.replies, db, p),
                 workspace_actions.DECIDE: lambda db, p: workspace_actions.decide(self.replies, db, p),
+                workspace_actions.RETRY: lambda db, p: workspace_actions.retry_arrangement(self.replies, db, p),
                 workspace_actions.PROFILE: lambda db, p: workspace_actions.save_profile(self.s, db, p), **self.locations.handlers()}
 
     def chat(self, db, identity):
@@ -304,7 +305,7 @@ class WorkspaceChats:
             creation = {'project_id': payload.pop('project_id'), 'channel': payload.get('channel')}
             payload['chat_id'] = self.create(db, creation)['id']
         required = {'chat_id', 'channel', 'revision', 'text', 'mentions'}
-        if not required <= set(payload) <= required | {'references','quotes','mode','cooperation','discussion_rounds','object_references','method','side','choice','work_access','confirm_full_access','partner_access'}:
+        if not required <= set(payload) <= required | {'references','quotes','mode','cooperation','retry_arrangement_once','discussion_rounds','object_references','method','side','choice','work_access','confirm_full_access','partner_access'}:
             raise ValueError('聊天消息字段无效。')
         room = self.room(db, payload['chat_id'], payload['channel'])
         if type(payload['revision']) is not int or payload['revision'] != room['revision']:
@@ -380,6 +381,8 @@ class WorkspaceChats:
         if len(set(providers)) != len(providers) or any(provider not in room['members'] for provider in providers):
             raise ValueError('请为每位接话伙伴选择一个连接，并核对此聊天入口。')
         collaborative = 'cooperation' in payload
+        if 'retry_arrangement_once' in payload and (not collaborative or type(payload['retry_arrangement_once']) is not bool):
+            raise ValueError('请核对本轮安排的重试设置。')
         if collaborative and (mode != 'parallel' or len(mentions) != 1 or side != 'chat'):
             raise ValueError('请选定一位当前接话伙伴发起协作。')
         if mode not in ('parallel','relay','discussion'):
@@ -435,6 +438,8 @@ class WorkspaceChats:
                 msg['partner_access'] = permissions
         if collaborative and not display_side:
             workspace_actions.initialize(self.s, db, room, msg, payload['cooperation'], pure, bindings)
+            if msg.get('flow') and payload.get('retry_arrangement_once') and not pure:
+                msg['flow']['retry_arrangement_once'] = True
         known = {member['reference']['connection_id'] for member in room['participants']}
         room['participants'].extend(member for member in mentions if member['reference']['connection_id'] not in known)
         if display_side:

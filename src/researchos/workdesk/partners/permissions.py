@@ -104,7 +104,7 @@ def validate_codex_receipt(receipt, permission):
     if permission.get('value') == 'coordination_readonly':
         if (receipt.get('approvalPolicy') != 'never' or not isinstance(sandbox, dict)
                 or sandbox.get('type') != 'readOnly' or sandbox.get('networkAccess') is not False):
-            raise ValueError('官方工作端未确认只读文件权限与禁止提权，未启动并行任务。')
+            raise ValueError('官方工作端未确认只读文件权限与禁止提权，未启动只读回合。')
     if expected.get('sandbox') == 'workspace-write' and (
             not isinstance(sandbox, dict) or sandbox.get('type') != 'workspaceWrite'
             or (receipt.get('activePermissionProfile') or {}).get('id') != ':workspace'

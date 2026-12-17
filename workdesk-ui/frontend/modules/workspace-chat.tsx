@@ -12,7 +12,7 @@ import {coreClient} from '../core/client';
 import {draftHref,isOpenChatRequest,type WorkspaceChat,type Room,type ReplyActivity,type HandoffReceipt} from './workspace-chat-data';
 import {useWorkspaceQuota,PartnerQuota,QuotaHint} from './workspace-quota';
 import {connectionName,modelName,partnerIds,partnerName as officialName,partnerDisplayName as partnerName} from '../lib/partner-labels';
-import {chatAddresses,continuingPartner,delegationLabel,parseWorkspaceMentions,retainWorkspaceMentions,stageLabel} from './workspace-mentions';
+import {chatAddresses,continuingPartner,delegationLabel,deliverySourceLine,parseWorkspaceMentions,retainWorkspaceMentions,stageLabel} from './workspace-mentions';
 import {TurnActivity} from './turn-activity';
 import {WorkActivity} from './workspace-progress';
 import {availablePermissions, choices, confirmedAccess, effectiveTurn, effortLabel, messageAuthor, quoteFromSelection, quoteKey, quoteRange, quoteWire, readSessionTurn, roomName, selectedTurn, selectionFor, partnerAccess, workspaceHref, workState, type AccessConfirmations, type Choice, type CapturedQuote, type ChatRead, type DecisionProof, type DecisionRead, type DecisionScope, type DecisionSource, type Message, type Project, type Side, type TurnSelections, type View, type Work, type WorkDetail, type TeamWork, type WorkRead, type WorkspaceDecision} from './workspace-chat-data';
@@ -20,6 +20,7 @@ import {WorkspaceWorkTargets, QuoteList, WorkCard, WorkInspector, workSubject,ty
 import {WorkspaceAvatar} from './workspace-avatar';
 import {WorkspaceProjectPicker} from './workspace-project-picker';
 import {WorkspaceNavigation} from './workspace-navigation';
+import {hasOverview,WorkspaceProjectOverview} from './workspace-project-overview';
 import {WorkspaceFrame,WorkspacePaneBoundary} from './workspace-frame';
 import {WorkspaceLocationDialog,type ChatCreation,type LocationDialog,type LocationInput,type MigrationInput} from './workspace-location-dialogs';
 import {WorkspaceFileSidebar,WorkspaceObjectSource,type WorkspaceObjectReference} from './workspace-file-sidebar';
@@ -189,6 +190,10 @@ function MessageCard({message,view,selected,focused,sourceSelection,onCompare,on
           onFolder?<button type="button" className="receipt-link wd-open-handoff" title={message.handoff.directory}
             onClick={()=>onFolder(message.handoff!.directory!)}><FolderClosed/>{message.handoff.status==='done'?'查看交付目录':'查看本步目录'}</button>:message.handoff.directory}</span>}
       </small>}
+      {message.receipt_recovered&&<small role="status">已找回原工作端的完成回执，未重复发送。</small>}
+      {message.arrangement_retry&&<small role="status">{message.arrangement_retry==='automatic'?'按授权自动重试':'按你的要求重新安排'} · 仅一次</small>}
+      {message.boundary_warning&&message.boundary_warning!==message.handoff?.problem&&
+        <p className="wd-action-request" role="note">{message.boundary_warning}</p>}
       {!!message.source?.supplements?.length&&<details className="wd-action-request">
         <summary>本轮工作端已收到的补充 · {message.source.supplements.length}</summary>
         {message.source.supplements.map(item=><p key={item.id}>{timeElement(item.at)} {item.text}</p>)}
@@ -270,6 +275,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
   const [workRevision,setWorkRevision]=useState(0);
   const [newChatVersion,setNewChatVersion]=useState(0);
   const [intendedProject,setIntendedProject]=useState<string|null>(null);
+  const [overviewId,setOverviewId]=useState('');
   const [drafts,setDrafts]=useState<Record<string,Draft>>({});
   const [answerDrafts,setAnswerDrafts]=useState<Record<string,{id:string;text:string}|undefined>>({});
   const [baselines,setBaselines]=useState<Record<string,FileTarget[]>>({});
@@ -356,6 +362,12 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
     }
   },[chat?.id,room?.id,workData?.chatId,workError]);
   const project=data?.projects.find(value=>value.id===chat?.project_id);
+  const ownerProject=data?.projects.find(value=>value.id===chat?.workspace_owner_id)||project;
+  const overview=data?.projects.find(value=>value.id===overviewId);
+  const newDraft=drafts[draftKey({chatId:'',channel:'group',side:'chat'})];
+  const draftOccupied=!!newDraft&&!!(newDraft.text||newDraft.quotes.length||newDraft.objects.length||
+    newDraft.files.some(Boolean)||newDraft.recipients.length||newDraft.followup||newDraft.title||newDraft.method||
+    newDraft.handoff||newDraft.team||newDraft.windowOnly||newDraft.fullConfirmation||Object.values(newDraft.configurations).some(Boolean));
   const pure=chat?.project_id===null||project?.kind==='pure';
   const chatOnly=pure||starting;
   const work=workData?.chatId===view.chatId?workData.value:noWork;
@@ -379,7 +391,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
   const handoffs=new Map(delegated.flatMap(item=>item.reply_ids.map(id=>[id,item] as const)));
   const messages=(room?.messages||[]).filter(message=>message.location?.side!=='work'&&(
     !handoffs.has(message.id)||message.handoff?.targets||message.handoff?.stage==='ask'||handoffs.get(message.id)?.result_id===message.id||message.choice||
-    message.handoff?.status==='pending'||message.handoff?.status==='blocked'||
+    message.handoff?.status==='pending'||message.handoff?.status==='blocked'||message.boundary_warning||
     (view.side==='chat'&&view.messageId===message.id)));
   const latestWorkMessage=new Map(messages.filter(row=>row.work_id).map(row=>[row.work_id,row.id]));
   const workMessages=(room?.messages||[]).filter(message=>message.location?.side==='work'||records.has(message.id)||handoffs.has(message.id));
@@ -491,7 +503,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
       view.side==='work'?'work':recentTarget.last_side;
     location.replace(workspaceHref(recentTarget.id,recentTarget.last_channel||'group',side));
   },[recentTarget,view.side,data]);
-  useEffect(()=>{setActionError('');setSteerNotice('');setOptionsFor(undefined);setPickingFor(undefined);setToolsFor(undefined);setConfiguration(undefined);setShowFiles(false);setShowEarlier(false);},[key,view.taskId]);
+  useEffect(()=>{setActionError('');setSteerNotice('');setOptionsFor(undefined);setPickingFor(undefined);setToolsFor(undefined);setConfiguration(undefined);setOverviewId('');setShowFiles(false);setShowEarlier(false);},[key,view.taskId]);
   useEffect(()=>{decisionsDialog.current?.close();continueDialog.current?.close();setChapterTitle('');setChapterNote('');},[key,view.taskId]);
   useEffect(()=>{
     if(!decisionsOpen||!view.chatId)return;
@@ -589,18 +601,27 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
   function toggleCompare(id:string) {
     setComparison({key,ids:selected.includes(id)?selected.filter(value=>value!==id):[...selected,id],open:!!comparisonOpen});
   }
-  function openNew(projectId:string|null=null) {
-    if(blocked)return;
+  function openNew(projectId:string|null=null,fromOverview?:{source:string}) {
+    if(blocked||fromOverview&&(draftOccupied||chatSend.sending||chatSend.syncing))return;
+    const channel=fromOverview?'group':view.channel;
+    const initial=fromOverview?.source?{...emptyDraft,text:'\n\n'+fromOverview.source}:emptyDraft;
+    setOverviewId('');
     setNewChatVersion(value=>value+1);
     setIntendedProject(projectId);
-    setDrafts(previous=>({...previous,[draftKey({chatId:'',channel:view.channel,side:'chat'})]:emptyDraft}));
+    setDrafts(previous=>({...previous,[draftKey({chatId:'',channel,side:'chat'})]:initial}));
     setSessionOverrides(previous=>Object.fromEntries(Object.entries(previous).filter(([name])=>!name.startsWith('draft:'))));
     setActionError('');setSplit(false);setShowFiles(false);setToolsFor(undefined);
     focusNewChat.current='';
-    const next=draftHref(view.channel);
+    const next=draftHref(channel);
     if(location.hash!==next)location.hash=next;
     if(starting)inputs.current.chat?.focus();
   }
+  useLayoutEffect(()=>{
+    const input=inputs.current.chat;
+    if(starting&&view.channel==='group'&&input?.value.startsWith('\n\n交付来源 ')){
+      input.focus();input.setSelectionRange(0,0);
+    }
+  },[starting,newChatVersion,view.channel]);
   function enteredChat(chatId:string,channel:string){
     const target={chatId,channel,side:'chat' as const};
     chatSend.transfer(sideKey('chat'),draftKey(target),roomOwner(target));
@@ -964,6 +985,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
         }):undefined;
         const payload={...address,revision:room.revision,side:'chat',text,mentions,quotes:references,mode,
           ...(Object.keys(access).length?{partner_access:access}:{}),...(cooperation?{cooperation}:{}),
+          ...(cooperation&&!pure&&chatChoices[0]?.settings.retryOnce?{retry_arrangement_once:true}:{}),
           ...(mode==='discussion'?{discussion_rounds:entry.discussionRounds}:{}),...additions};
         const commandId=chatSend.begin(destination,entry);
         scrollPositions.current[destination]={top:0,bottom:true};
@@ -1052,6 +1074,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
 
   const projectRows=data?.projects||[];
   const navigation=data&&<WorkspaceNavigation data={data} view={view} busy={blocked} onNew={openNew}
+    onOverview={setOverviewId}
     onOrganized={row=>setData(current=>{
       if(!current)return current;
       const chats=current.chats.map(item=>item.id===row.id&&(item.organize_revision??0)<=(row.organize_revision??0)
@@ -1246,11 +1269,17 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
       {reply.state==='WAITING_INPUT'?'补充信息':'查看审批请求'}<ArrowUpRight/></a>;
     return <p>暂未匹配到这次运行。<a href="#monitor">查看待处理请求</a></p>;
   }
+  function shownReply(id?:string) {
+    if(!id)return;
+    return (visibleSides.includes('work')?displayedWork.find(row=>row.message?.id===id)?.message:undefined)||
+      (visibleSides.includes('chat')?visibleTimeline.find(row=>row.message?.id===id)?.message:undefined);
+  }
   function paneReplies(side:Side) {
     // One live control surface per run. When both panes are open, Work owns the
     // activity reader and Chat keeps its link to the exact task.
-    return room?.replies?.filter(reply=>reply.status!=='completed'&&reply.status!=='skipped'&&
-      !(reply.mode==='action'&&reply.reply_id&&(reply.status==='paused'||reply.status==='stopped')&&
+    return room?.replies?.filter(reply=>!reply.retried_by&&reply.status!=='completed'&&reply.status!=='skipped'&&
+      !(!reply.recovery&&reply.mode==='action'&&reply.reply_id&&(reply.status==='paused'||reply.status==='stopped')&&
+        (!reply.boundary_warning||shownReply(reply.reply_id)?.boundary_warning===reply.boundary_warning)&&
         room.messages.some(m=>m.id===reply.reply_id&&m.handoff))&&
       (records.has(reply.message_id)?(visibleSides.includes('work')?'work':'chat'):
         room.messages.find(message=>message.id===reply.message_id)?.location?.side||'chat')===side)||[];
@@ -1304,6 +1333,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
         shownQueues.add(reply.message_id);
       }
       const name=partnerName(reply.member.provider);
+      const shown=shownReply(reply.reply_id);
       const pending=reply.status==='running'||reply.status==='queued';
       const label=reply.status==='queued'?(reply.stage?'等待前一步':'排队中'):reply.status==='running'?
         (reply.stage&&replyStatus(reply)==='正在回复'?'执行中':replyStatus(reply)):
@@ -1314,7 +1344,20 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
         id={'workspace-reply-'+reply.id} tabIndex={-1} key={reply.id}>
         <div className="wd-reply-heading"><p role="status">{name} · {reply.stage?stageLabel[reply.stage]+' · ':''}{reply.mode==='discussion'?'第 '+reply.round+' 轮 · ':''}{label} {timeElement(reply.started_at||reply.at)}
           {reply.status==='running'&&<ReplyElapsed since={reply.started_at||reply.at}/>}</p>{needsAction&&stop}</div>
-        {reply.problem&&<p>{reply.problem}</p>}
+        {reply.problem&&reply.problem!==shown?.handoff?.problem&&reply.problem!==shown?.boundary_warning&&<p>{reply.problem}</p>}
+        {reply.retry_of&&<p>{reply.automatic_retry?'按授权自动重试':'已重新提交安排'} · 仅一次</p>}
+        {reply.boundary_warning&&reply.boundary_warning!==reply.problem&&reply.boundary_warning!==shown?.boundary_warning&&
+          reply.boundary_warning!==shown?.handoff?.problem&&
+          <p role="note">{reply.boundary_warning}</p>}
+        {reply.status==='unknown'&&!reply.recovery&&<p>请先核对原运行，避免重复提交。
+          {reply.source?.run_id&&<a className="chip" href={'#work/partners/run/'+encodeURIComponent(reply.source.run_id)}>查看原运行</a>}
+        </p>}
+        {room&&(reply.recovery==='correct'||reply.recovery==='unsent')&&<div className="wd-action-request">
+          <p>会向 {name} 发起新一轮调用，可能消耗用量。仅可重试一次。</p>
+          <button className="chip" type="button" disabled={blocked} onClick={()=>void act(async()=>{
+            await coreClient.command('workspace-chat.retry-arrangement',{id:room.id,revision:room.revision,request_id:reply.id},undefined,key);
+          })}>{reply.recovery==='correct'?'请原伙伴纠正一次':'重新提交未发请求'}</button>
+        </div>}
         {reply.brief&&pending&&<p className="sub">{reply.brief}</p>}
         {reply.status==='action_pending'&&reply.proposal&&room&&<div className="wd-action-request">
           <b>{reply.proposal.label} · {reply.proposal.people.map(({member,access})=>
@@ -1330,7 +1373,8 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
         {reply.member.api_reason&&pending&&<small>{reply.member.api_reason}，本轮使用 {name} API，按用量计费。</small>}
         {reply.partial&&<p className="wd-chat-message-text">{reply.partial}</p>}
         {reply.status==='running'&&approvalEntry(reply)}
-        {reply.source?.run_id&&<TurnActivity runId={reply.source.run_id} active={reply.status==='running'} deferred/>}
+        {reply.source?.run_id&&(pending||reply.source.run_id!==shown?.source?.run_id)&&
+          <TurnActivity runId={reply.source.run_id} active={reply.status==='running'} deferred/>}
         {reply.source?.run_id&&<WorkspaceRunSupplement key={reply.source.run_id} runId={reply.source.run_id} attemptId={reply.source.attempt_id}
           enabled={reply.can_steer} label={'补充当前回复 · '+name} disabled={blocked} onRefresh={reload}/>}
         {!needsAction&&stop}
@@ -1474,6 +1518,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
               {chatSend.cards}
               {room?.pending&&<section id="workspace-reply-current" className="wd-chat-pending" data-waiting={waiting(room.pending)} tabIndex={-1}>
                 <p role="status">{partnerName(room.pending.member.provider)} · {replyStatus(room.pending)}</p>
+                {room.pending.boundary_warning&&<p role="note">{room.pending.boundary_warning}</p>}
                 {approvalEntry(room.pending)}
                 {activity&&<TurnActivity key={activity} runId={activity} active deferred/>}
                 <button className="chip" type="button" disabled={blocked} onClick={()=>stopReply()}>停止本轮回复</button></section>}
@@ -1666,6 +1711,8 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
           title={metered.map(m=>partnerName(m.provider)+' · '+m.reason).join('，')}>{metered.map(m=>partnerName(m.provider)).join('、')} 使用 API 回复，按用量计费。</small>}
         {!usesTeam&&!supplement&&!isWork&&!onWork&&!!typedMentions.unknown.length&&
           <p className="sub" role="status">有未识别的点名。{requestedPartners.length?'仅已选中的伙伴会回复。':'直接发送只会记在群里。'}可点「@」选择伙伴。</p>}
+        {starting&&!onWork&&view.channel==='group'&&deliverySourceLine.test(entry.text)&&
+          <p className="sub" role="status">交付来源已填入。请在来源上方补充要求，删除末行可取消引用。</p>}
         {!usesTeam&&discussionMentions&&(discussionMentions.unknown.length>0||discussionMentions.providers.length>1)&&
           <p className="sub" role="status">{discussionMentions.unknown.length?'有未识别的点名。':''}
             {discussionMentions.providers.length?'Work 讨论仅请 '+partnerName(discussionMentions.providers[0])+' 回复。':'请检查伙伴名称后再发送。'}</p>}
@@ -1683,6 +1730,9 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
     onSpaceMigrate={id=>{const selected=projectRows.find(value=>value.id===id);
       if(selected)openLocation({kind:'migrate',project:selected});}}
     onNewChat={()=>openNew()} newChatVersion={newChatVersion} onRegisterWorkspace={()=>openLocation({kind:'create'})}>
+    {hasOverview(overview)&&<WorkspaceProjectOverview key={overview.id} project={overview}
+      busy={blocked||chatSend.sending||chatSend.syncing} draftOccupied={draftOccupied}
+      onClose={()=>setOverviewId('')} onStart={source=>openNew(overview.id,{source})}/>}
     {configuration&&<WorkspaceTurnConfig apiReplies={apiReplies} pureChat={pure} side={configuration.logical} grouped={view.channel==='group'} profiles={data?.partner_profiles} onProfile={reload}
       partners={view.channel==='group'||configuration.logical==='chat'?partnerIds:[view.channel]} initialScope={configuration.scope} focusPermission={configuration.focusPermission}
       current={configuringWork?configuringWork.connection?.member.provider||configuringWork.discussionMention:configuration.focusPermission?(awaitingConfirmation[0]||nativeTurns[0])?.member.provider:undefined}
@@ -1733,6 +1783,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
                 setActionError('');setChapterWork(work.tasks.some(item=>item.id===candidate)?candidate:'');continueDialog.current?.showModal();
               }}>开启续篇</button>
               <button type="button" className="chip" disabled={blocked||!room} onClick={openFollowOn}>交接到新聊天</button>
+              {hasOverview(ownerProject)&&<button type="button" className="chip" onClick={()=>setOverviewId(ownerProject.id)}>项目总览</button>}
               <a href="#records">工作与记录</a>
               {!pure&&chat.project_id&&<a href={'#files/'+encodeURIComponent(chat.project_id)}>查看工作区文件</a>}
               {project?.kind==='temporary'&&<button type="button" onClick={()=>openLocation({kind:'migrate',project,chat})}>将当前聊天转入正式工作区</button>}

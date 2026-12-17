@@ -1072,6 +1072,14 @@ func (a *App) partnerCommandWithParent(command map[string]any, parent map[string
 				}
 				run["resolved_permission"], run["permission_source"] = permission, source
 				if parent != nil {
+					if root := str(parent["discussion_read_root"]); root != "" {
+						if project == "" || !samePartnerWorkspace(root, workspace) {
+							return errors.New("讨论所引用的项目目录已变化，未启动")
+						}
+						if account["partner_id"] == "deepseek" && permission["value"] == "workspace" {
+							run["discussion_read_root"] = workspace
+						}
+					}
 					for _, key := range []string{"parent_task_id", "parent_attempt_id", "parent_spec_hash", "parent_prompt_sha256", "workspace"} {
 						run[key] = parent[key]
 					}
@@ -1659,6 +1667,9 @@ func (a *App) runPartner(run map[string]any) {
 		config["computer_window"] = run["computer_window"]
 	}
 	config["resolved_permission"], config["permission_source"] = run["resolved_permission"], run["permission_source"]
+	if root := str(run["discussion_read_root"]); root != "" {
+		config["discussion_read_root"] = root
+	}
 	config["report_native_capabilities"] = run["mode"] == "run"
 	config["release_version"] = release["version"]
 	if str(connection["route"]) == "api" {

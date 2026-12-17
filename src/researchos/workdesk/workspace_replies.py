@@ -4,7 +4,7 @@ import time
 from uuid import NAMESPACE_URL, uuid5
 
 from .discussion_rooms import KIND
-from . import workspace_chat_api, workspace_actions as actions
+from . import workspace_chat_api, workspace_actions as actions, workspace_receipt_recovery as recovery
 from .store import ACTIVE, UNKNOWN, digest, uid
 from .workspace import task_snapshot_transaction
 
@@ -38,6 +38,9 @@ class WorkspaceReplies:
     def __init__(self,service):
         self.s = service
         self.rooms = service.discussion_rooms
+        self._recheck_after = {}
+        self._work_check = 0
+        self._queue_instance = None
 
     def queue(self,row,message,members,mode,rounds=1):
         turns = row.setdefault('reply_queue',[])
@@ -74,7 +77,20 @@ class WorkspaceReplies:
     def observation(self,row,request):
         return next(item for item in row['replies'] if item['id']==request['id'])
 
+    def pause_old_queue(self, row):
+        paused = False
+        for request in list(row.get('reply_queue', ())):
+            if request.get('instance') == self.s.instance:
+                continue
+            self.observation(row, request).update(status='paused', problem='服务已重启，原排队内容未发送。请核对后重新接话。')
+            if request['mode'] == 'action':
+                actions.question(row, request).get('flow', {}).pop('join', None)
+            row['reply_queue'].remove(request)
+            paused = True
+        return paused
+
     def advance(self,db,row):
+        self.pause_old_queue(row)
         launches = []
         api_turns = []
         active = row.setdefault('reply_active',[])
@@ -97,9 +113,7 @@ class WorkspaceReplies:
                 predecessor = [observed[request['after']]] if request['after'] else []
             else:
                 predecessor = [item for item in row['replies'] if item['message_id']==entry['message_id']][:request['order']] if request['mode']=='relay' else []
-            if request['instance']!=self.s.instance:
-                entry.update(status='paused',problem='原排队请求保留。服务重启后，请重新明确接话伙伴。')
-            elif any(item['status'] in ('failed','stopped','paused','skipped') for item in predecessor):
+            if any(item['status'] in ('failed','stopped','paused','skipped') for item in predecessor):
                 if request.get('stage'):
                     entry.update(status='skipped', problem='前序交接未完成。')
                 else:
@@ -156,6 +170,8 @@ class WorkspaceReplies:
     def settle(self,db,payload):
         if set(payload)!={'id','attempt_id'}:
             raise ValueError('回复回执身份无效。')
+        if isinstance(payload['id'], str) and payload['id'].startswith('workspace-work:'):
+            return recovery.settle_work(self.s, db, payload)
         row = self.rooms.row(db,payload['id'])
         active = row.get('reply_active',[])
         request = next((item for item in active if (item.get('api_turn_id') or item.get('attempt_id'))==payload['attempt_id']),None)
@@ -168,14 +184,29 @@ class WorkspaceReplies:
         if attempt['state'] in ACTIVE or self.rooms.active(attempt['id']):
             return {'no_dispatch':True}
         entry = self.observation(row,request)
-        if attempt['state'] in UNKNOWN or self.rooms.blockers(db,row,task,attempt):
-            entry.update(status='unknown',problem='原执行或退出回执待核对。')
-            self.rooms.save(db,row)
+        if attempt['state'] in UNKNOWN:
+            recovered = recovery.reconcile(self.s, db, task, attempt, row, request)
+            if recovered:
+                task, attempt = recovered
+                entry['receipt_recovered'] = True
+        blockers = self.rooms.blockers(db,row,task,attempt)
+        if attempt['state'] in UNKNOWN or blockers:
+            problem = recovery.pending_reason(attempt, blockers)
+            if entry.get('status') != 'unknown' or entry.get('problem') != problem:
+                entry.update(status='unknown',problem=problem)
+                self.rooms.save(db,row)
             return {'no_dispatch':True,'needs_reconciliation':True}
+        from .workspace_boundary import observe
+        observe(self.s, db, task, attempt, entry)
+        entry.pop('problem', None)
+        current = request.get('instance') == self.s.instance
+        if not current and request['mode'] == 'action':
+            actions.question(row, request).get('flow', {}).pop('join', None)
         result = attempt.get('result') or {}
         exact = all(result.get(k)==v for k,v in (('task_id',task['id']),('attempt_id',attempt['id']),('owner',attempt['owner'])))
         answer = result.get('answer')
-        if exact and attempt['state']=='FAILED_NO_SEND':
+        problem = None
+        if exact and current and attempt['state']=='FAILED_NO_SEND':
             try:
                 pending = None if request['mode'] in ('action', 'delegate') else workspace_chat_api.after_no_send(self.s,db,row,request,attempt,result)
             except (ValueError,OSError) as error:
@@ -207,6 +238,12 @@ class WorkspaceReplies:
                        'location':question.get('location', row['location'])}
             if choice:
                 message['choice'] = choice
+            if entry.get('boundary_warning'):
+                message['boundary_warning'] = entry['boundary_warning']
+            if entry.get('receipt_recovered'):
+                message['receipt_recovered'] = True
+            if entry.get('retry_of'):
+                message['arrangement_retry'] = 'automatic' if entry.get('automatic_retry') else 'manual'
             row['messages'].append(message)
             row['messages'].sort(key=lambda item:item['at'])
             entry.update(status='completed',reply_id=message['id'],ended_at=message['at'])
@@ -215,9 +252,23 @@ class WorkspaceReplies:
         else:
             from .partner_task import account_preflight_failure
             problem = account_preflight_failure(db,task,attempt) if exact else None
-            entry.update(status='stopped' if attempt.get('stop_requested') else 'failed',
-                         problem=problem or '本轮未保存完整回复。可打开原运行核对。',ended_at=time.time())
+            stopped = attempt.get('stop_requested') or result.get('stop_requested')
+            unsent = problem or (exact and attempt['state']=='FAILED_NO_SEND' and not result.get('answer')
+                                and result.get('remote_model_state')=='NOT_SENT' and result.get('known_tools_exited') is True
+                                and (result.get('owned_job') or {}).get('active_processes') == 0)
+            reason = ('本轮已停止，未继续执行。' if stopped else problem or
+                      ('工作端未发出本轮请求。' if unsent else '本轮未保存完整回复。可打开原运行核对。'))
+            entry.update(status='stopped' if stopped else 'failed', problem=reason, ended_at=time.time())
+            if (current and unsent and not stopped and request['mode']=='action' and not request.get('stage')):
+                actions.offer_recovery(row, request, entry, 'unsent')
         active.remove(request)
+        if (entry.get('recovery') and actions.question(row,request)['flow'].get('retry_arrangement_once')
+                and (entry['recovery']=='correct' or not problem)):
+            try:
+                actions.queue_retry(self,db,row,entry,automatic=True)
+            except ValueError:
+                # New user input or changed authority always wins over an earlier opt-in.
+                entry.pop('recovery',None)
         return self.advance(db,row)
 
     def stop(self,db,payload):
@@ -243,6 +294,11 @@ class WorkspaceReplies:
 
     def wake(self, db, payload):
         row = self.rooms.row(db, payload['id'])
+        if payload['attempt_id'] is None:
+            expired = recovery.expire_actions(row, self.s.instance)
+            if self.pause_old_queue(row) or expired:
+                self.rooms.save(db, row)
+            return {'no_dispatch': True}
         if not any(q.get('wait_work') == payload['attempt_id'] for q in row.get('reply_queue', [])):
             return {'no_dispatch':True}
         return self.advance(db, row)
@@ -250,9 +306,30 @@ class WorkspaceReplies:
     def tick(self):
         if self.s.retiring:
             return
+        now = time.monotonic()
+        if self._queue_instance != self.s.instance:
+            self._recheck_after.clear()
+            self._work_check = 0
+            with self.s.store.read() as db:
+                stale = db.execute("""SELECT r.id FROM collaboration r WHERE r.kind=? AND (
+                    EXISTS (SELECT 1 FROM json_each(r.data,'$.reply_queue') q WHERE q.value->>'$.instance' IS NOT ?)
+                    OR EXISTS (SELECT 1 FROM json_each(r.data,'$.replies') e WHERE e.value->>'$.status'='action_pending'
+                      OR (e.value->>'$.recovery' IS NOT NULL AND e.value->>'$.recovery_instance' IS NOT ?)))""",
+                    (KIND, self.s.instance, self.s.instance)).fetchall()
+            for identity, in stale:
+                command = str(uuid5(NAMESPACE_URL, f'workspace-pause-queue:{identity}:{self.s.instance}'))
+                self.s.command(WAKE, {'id':identity,'attempt_id':None}, command)
+            self._queue_instance = self.s.instance
+        if now >= self._work_check:
+            self._work_check = now + 5
+            with self.s.store.read() as db:
+                receipts = list(recovery.pending_work(self.s, db))
+            for identity, attempt_id, fingerprint in receipts:
+                command = str(uuid5(NAMESPACE_URL, f'workspace-work-receipt:{attempt_id}:{fingerprint}'))
+                self.s.command(SETTLE, {'id':identity,'attempt_id':attempt_id}, command)
         with self.s.store.read() as db:
-            rows = db.execute("""SELECT r.id, a.value FROM collaboration r, json_each(r.data,'$.reply_active') a
-                WHERE r.kind=?""",(KIND,)).fetchall()
+            rows = db.execute("""SELECT r.id, a.value, t.state FROM collaboration r, json_each(r.data,'$.reply_active') a
+                LEFT JOIN attempts t ON t.id=a.value->>'$.attempt_id' WHERE r.kind=?""",(KIND,)).fetchall()
             waiting = db.execute("""SELECT DISTINCT r.id, a.id, a.state, r.data->>'$.revision'
                 FROM collaboration r, json_each(r.data,'$.reply_queue') q
                 JOIN attempts a ON a.id=q.value->>'$.wait_work'
@@ -261,7 +338,8 @@ class WorkspaceReplies:
             if state not in ACTIVE and state not in UNKNOWN and not self.rooms.active(attempt_id):
                 command = str(uuid5(NAMESPACE_URL, f'workspace-wake:{identity}:{attempt_id}:{revision}'))
                 self.s.command(WAKE, {'id':identity,'attempt_id':attempt_id}, command)
-        for identity,raw in rows:
+        self._recheck_after = {k:v for k,v in self._recheck_after.items() if v[1] > now}
+        for identity,raw,state in rows:
             request = json.loads(raw)
             if request.get('api_turn_id'):
                 turn_id = request['api_turn_id']
@@ -272,19 +350,34 @@ class WorkspaceReplies:
                     self.s.command(SETTLE,{'id':identity,'attempt_id':turn_id},command)
                 continue
             attempt_id = request['attempt_id']
-            if self.rooms.active(attempt_id):
+            if (state in ACTIVE or self.rooms.active(attempt_id)
+                    or attempt_id in self._recheck_after and self._recheck_after[attempt_id][0] == state):
                 continue
             with self.s.store.read() as db:
                 attempt = self.s.store.attempt(attempt_id,db)
                 if attempt['state'] in ACTIVE:
                     continue
                 row = self.rooms.row(db,identity)
-                blockers = self.rooms.blockers(db,row,self.s.store.task(request['task_id'],db),attempt)
-            observation = {'state':attempt['state'],'result':attempt.get('result'),'blockers':blockers}
+                task = self.s.store.task(request['task_id'],db)
+                blockers = self.rooms.blockers(db,row,task,attempt)
+                fingerprint = recovery.proof(self.s, db, task, attempt, row, request) if attempt['state'] in UNKNOWN else None
+                if not fingerprint and (attempt['state'] in UNKNOWN or blockers):
+                    entry = self.observation(row, request)
+                    if entry['status'] == 'unknown' and entry.get('problem') == recovery.pending_reason(attempt, blockers):
+                        self._recheck_after[attempt_id] = (attempt['state'], now + 5)
+                        continue
+            observation = {'state':attempt['state'],'result':attempt.get('result'),'blockers':blockers,
+                           'revision':row['revision'], 'late_receipt':fingerprint}
             command = str(uuid5(NAMESPACE_URL,'workspace-room-settle:'+attempt_id+':'+digest(observation)))
             self.s.command(SETTLE,{'id':identity,'attempt_id':attempt_id},command)
 
     def enrich(self,db,room):
+        latest = next((m for m in reversed(room['messages']) if m['role']=='user'),None)
+        for past in room.get('replies',()):
+            if past.get('recovery') and (not latest or latest['id']!=past['message_id']
+                    or latest['at'] <= (room.get('chapters') or [{}])[-1].get('at',0)
+                    or past.get('recovery_instance')!=self.s.instance or room.get('reply_active') or room.get('reply_queue')):
+                past.pop('recovery',None)
         entries = {item['id']:item for item in room.get('replies',[])}
         for request in room.get('reply_active',[]):
             if request.get('api_turn_id'):

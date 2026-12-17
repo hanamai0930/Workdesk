@@ -219,6 +219,8 @@ def send(service, db, payload, *, cooperative=None, workspace_relocated=False,wo
             spec['cooperative']=cooperative
             spec['independent_service']['scope']='COOPERATIVE_UNIT'
         spec['access']=work_access(payload.get('access'),binding,spec)
+        if not partner and (cooperative or {}).get('room_reading'):
+            spec['access']='workspace'
         if spec['access']=='computer_only' and (payload.get('files') or payload.get('attachments')):
             raise ValueError('仅操作选定窗口无法读取项目材料。')
         identity=uid()
@@ -278,9 +280,13 @@ def send(service, db, payload, *, cooperative=None, workspace_relocated=False,wo
         raise ValueError('当前工作方式不能绑定窗口。')
     cooperation = spec.get('cooperative') or {}
     collaboration = cooperation.get('workspace_collaboration') or {}
+    if cooperation.get('room_reading') or cooperation.get('room_delegation'):
+        from .workspace_boundary import prepare
+        root, baseline['room_boundary'] = prepare(service, task, root)
     if cooperation.get('room_delegation'):
         from .workspace_delegation import prepare_directory
         root = prepare_directory(service, db, task, root, cooperation['room_delegation'])
+        baseline['room_boundary']['workspace'] = str(root)
     if collaboration.get('parallel_expert'):
         from .workspace_collaboration import expert_workspace
         root = expert_workspace(service, task, collaboration)
@@ -302,6 +308,7 @@ def send(service, db, payload, *, cooperative=None, workspace_relocated=False,wo
     service.store.event(task['id'],identity,'execution_reserved',{'owner':owner,'runtime_mode':'official','human_note':note if prior or fork else '',**({'partner_resume':partner_resume} if partner_resume else {}),
         'implementation_revision':service.implementation,'resume_mode':resume_mode,
         'configuration_snapshot':{**{k:task['spec'][k] for k in ('provider','model','effort','tier')},'access':task['spec'].get('access','inherit'),'configuration':'FROZEN_PARTNER_CONNECTION' if partner else 'VENDOR_DEFAULTS',
+                                  **({'preparation_access':baseline['room_boundary']['permission']} if cooperation.get('room_reading') else {}),
                                   **({'qwen_runtime':task['spec'].get('qwen_runtime','query')} if task['spec']['provider']=='qwen' else {})},
         'credential_selection_revision':(binding.get('account_revision') if partner else service.resources.context(task['spec']['execution_connection']).credential_revision),
         'execution_connection':task['spec']['execution_connection'],'extra_task_limits':False},db)

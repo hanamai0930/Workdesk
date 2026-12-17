@@ -460,6 +460,10 @@ func (a *App) partnerTask(method string, p map[string]any) (any, error) {
 			}
 			link["projectless_chat"] = true
 		}
+		value, err = a.roomReading(parent, spec, link, value)
+		if err != nil {
+			return nil, err
+		}
 		command := map[string]any{"id": taskPartnerCommandID("start", str(p["task_id"]), str(p["attempt_id"])), "kind": "partner.run", "payload": map[string]any{"connection_id": binding["id"], "connection_revision": connection["revision"], "project_id": parent["project_id"], "prompt": prompt, "work_access": value, "confirm_full_access": value == "full"}}
 		if _, err = a.partnerCommandWithParent(command, link); err != nil {
 			return nil, err

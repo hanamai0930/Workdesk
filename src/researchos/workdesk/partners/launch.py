@@ -529,6 +529,8 @@ def build_launch(config: dict) -> LaunchSpec:
         native = permission["native"]
         if permission["value"] == "workspace":
             env["WORKDESK_SDK_FILES_RUN"] = uuid.uuid4().hex
+            if config.get('discussion_read_root'):
+                env['WORKDESK_DISCUSSION_READ_ROOT'] = config['discussion_read_root']
             guard = home / ".dsh/.workdesk/workspace-files.patch.yml"
             _write(guard, json.dumps([{"insert": [{"id": "workdesk-workspace-files",
                 "name": _module_uri("deepseek_workspace_files.mjs")}]}]))

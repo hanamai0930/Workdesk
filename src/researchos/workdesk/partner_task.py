@@ -270,6 +270,11 @@ def subscription_rejection(db, task, attempt):
 
 def account_preflight_failure(db, task, attempt):
     """Recheck legacy failures without rewriting attempts or authorizing a retry."""
+    if task['spec'].get('provider') == 'codex' and (task['spec'].get('cooperative') or {}).get('room_reading'):
+        rejected = '当前工作端仍有外部工具或目录未核全，未启动只读回合。'
+        if _codex_preflight(db,task,attempt,(rejected,),('coordination_readonly',),'NativeRejected'):
+            return '此前只读工具清单未获确认，原工作端已退出，未发送模型请求。'
+        return None
     if task['spec'].get('provider') != 'deepseek':
         return None
     run = _exited_failed_run(db, task, attempt)
@@ -282,12 +287,16 @@ def codex_workspace_preflight_failed(db, task, attempt):
     """Require the exact pre-turn rejection and an initialization-only transcript."""
     from .partners.permissions import CODEX_WORKSPACE_REJECTION
     legacy_error = '所选权限需要工作区写入，Codex 此次只确认了只读权限。请核对原生沙箱设置；未发送模型请求。'
+    return _codex_preflight(db, task, attempt, (legacy_error,CODEX_WORKSPACE_REJECTION), ('workspace','auto'), 'ValueError')
+
+
+def _codex_preflight(db, task, attempt, errors, access, error_class):
     if task['spec'].get('provider') != 'codex':
         return False
     run = _exited_failed_run(db, task, attempt)
     if (not run or run.get('mode') != 'run' or run.get('state') != 'FAILED'
-            or run.get('error') not in (legacy_error, CODEX_WORKSPACE_REJECTION)
-            or (run.get('resolved_permission') or {}).get('value') not in ('workspace', 'auto')
+            or run.get('error') not in errors
+            or (run.get('resolved_permission') or {}).get('value') not in access
             or any(run.get(k) for k in ('stop_requested', 'result', 'reported_model', 'usage', 'turn_id', 'remote_state'))
             or attempt.get('turn_id')):
         return False
@@ -309,7 +318,7 @@ def codex_workspace_preflight_failed(db, task, attempt):
         if (event.get('run_id'), event.get('session_id'), event.get('partner_id')) != (run['id'], run['session_id'], 'codex'):
             return False
         if event.get('type') == 'error':
-            if (found or event.get('receipt_unknown') is not False or event.get('error_class') != 'ValueError'
+            if (found or event.get('receipt_unknown') is not False or event.get('error_class') != error_class
                     or event.get('error') != run['error']):
                 return False
             found = True

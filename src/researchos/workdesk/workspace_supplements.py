@@ -69,6 +69,8 @@ def drain(api, db, payload):
     last = work['instructions'][-1]
     identity = last['attempt_id']
     attempt = api.s.store.attempt(identity, db)
+    if attempt['worker_instance'] != api.s.instance:
+        raise ValueError('服务已重启，原补充未发送。请核对原回合结果后再继续。')
     if (any(item['attempt_id'] != identity for item in pending) or attempt['state'] != 'COMPLETED'
             or attempt.get('stop_requested') or api.s.discussion_rooms.active(identity)):
         raise ValueError('原轮次未正常结束，请核对运行记录。')

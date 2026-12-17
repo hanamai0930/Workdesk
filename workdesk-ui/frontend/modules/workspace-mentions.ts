@@ -24,14 +24,18 @@ function mentionNames(){
 type Mention={provider:string;start:number;end:number};
 const before=/[\s\p{Script=Han}，。？！、；：（）【】《》“”‘’,:;!?]/u;
 const after=/^[\s@＠\p{Script=Han}，。？！、；：（）【】《》“”‘’,:;!?…]/u;
+// Keep in sync with workspace_project.offer. Only the final line can select a version.
+export const deliverySourceLine=/(?:^|\n)交付来源 [a-f0-9-]{36} @ [a-f0-9]{64}\s*$/;
 
 export function parseWorkspaceMentions(text:string){
   const spans:Mention[]=[],unknown:string[]=[];
   if(!/[@＠]/.test(text))return {providers:[],unknown,spans};
   const names=mentionNames();
+  const source=deliverySourceLine.exec(text);
   let code='',next=-1;
   for(const token of text.matchAll(/`+|~{3,}|[@＠]/g)){
     const start=token.index!,marker=token[0];
+    if(source&&start>=source.index)break;
     if(code){
       if(marker===code||code.length>=3&&marker.startsWith(code))code='';
       continue;

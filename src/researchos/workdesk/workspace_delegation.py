@@ -63,25 +63,36 @@ def check_prior(service, db, project_id, root, info):
 
 def prepare_directory(service, db, task, root, info):
     # A new working copy for each turn, never an OS sandbox. Never reuse a prior directory.
+    from .workspace_project import check_sources, SOURCE_FOLDER
     target = root / workspace.relative(info['directory'])
     workspace.plain(target, root, missing=True)
+    references = check_sources(service,db,task,info,root)
     prior = check_prior(service, db, task['project_id'], root, info)
     growth = sum(f['bytes'] for f in prior['manifest'].values()) if prior else 0
+    growth += sum(f['bytes'] for ref in references for f in ref['manifest'].values())
     service.workspace_chats.locations.space.guard(db, task['project_id'], root, workspace_growth=growth)
     if prior:
         workspace.copy_manifest(service.work_file_rework_applications.folder(prior), target, prior['manifest'])
     else:
         target.mkdir(parents=True, exist_ok=False)
+    for i,ref in enumerate(references,1):
+        destination = workspace.plain(target / SOURCE_FOLDER / str(i), target, missing=True)
+        workspace.copy_manifest(service.work_file_rework_applications.folder(ref),destination,ref['manifest'])
     return workspace.plain(target, root)
 
 
-def capture(service, db, row, attempt, info, reply_id):
+def capture(service, db, row, task, attempt, info, reply_id):
     checks = service.work_file_rework_applications
     root = Path(checks.root(db, row))
     base = root / info['directory']
     if base != Path(attempt['workspace']):
         raise ValueError('协作目录已变化，交接暂停。')
     workspace.plain(base, root)
+    from .workspace_project import check_sources, SOURCE_FOLDER
+    for i,ref in enumerate(check_sources(service,db,task,info,root),1):
+        directory_root = workspace.plain(base / SOURCE_FOLDER / str(i),base)
+        if workspace.current_manifest(directory_root,ref['paths']) != ref['manifest']:
+            raise ValueError('本轮参考副本被修改，已暂停交接，原始版本仍可核对。')
     check_prior(service, db, row['project_id'], root, info)
     names, _ = workspace.select_files(base, [f.name for f in base.iterdir()
         if f.name.lower() not in workspace.PRIVATE | workspace.SKIP_DIRS and

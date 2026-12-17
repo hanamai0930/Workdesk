@@ -677,7 +677,7 @@ class PartnerWorker:
                 params.update(environments=[], selectedCapabilityRoots=[])
         if parallel_reader:
             if servers or self.config.get('resume'):
-                raise NativeRejected('并行读取任务需要新会话且不装载外部工具。')
+                raise NativeRejected('只读回合需要新会话且不装载外部工具。')
             params['config'] = {'features.apps':False,'features.plugins':False,'features.hooks':False,'web_search':'disabled'}
         params.update(permission["native"]["thread"])
         if params.get('sandbox') == 'workspace-write':
@@ -701,9 +701,15 @@ class PartnerWorker:
                     or rows[0].get('resources') or rows[0].get('resourceTemplates')):
                 raise NativeRejected('原生工作端未确认只有本回合的窗口 MCP 工具；未发送消息。')
         if parallel_reader:
-            inventory = self.rpc.request('mcpServerStatus/list', {'detail':'full'})
+            # The process-wide inventory can include account apps disabled on
+            # this thread. Check the actual thread, as in the window-only path.
+            if not (result.get('thread') or {}).get('id'):
+                raise NativeRejected('无法核对本轮只读线程，未发送消息。')
+            inventory = self.rpc.request('mcpServerStatus/list', {'threadId':result['thread']['id'],'detail':'full'})
             if inventory.get('data') != [] or inventory.get('nextCursor'):
-                raise NativeRejected('当前工作端仍有外部工具或目录未核全，未启动并行成员。')
+                self.emit(type='event',kind='native_diagnostic',scope='readonly_thread_inventory',
+                          servers=len(inventory.get('data') or ()),more=bool(inventory.get('nextCursor')))
+                raise NativeRejected('当前工作端仍有外部工具或目录未核全，未启动只读回合。')
         if self.config.get("resume") and result["thread"]["id"] != self.session_id:
             raise NativeRejected("Codex 恢复回执与原线程不同；未发送消息")
         self.emit(type="event", kind="native_permission_applied", resolved_permission=permission, source="OFFICIAL_THREAD_CONFIGURATION_RECEIPT")
@@ -801,7 +807,8 @@ class PartnerWorker:
         if (self.permission or checked_permission(self.config))["value"] == "workspace":
             if not self.deepseek_files_ready.wait(5):
                 raise NativeRejected("DeepSeek 未确认工作区文件工具范围，未发送模型请求。请检查本机工作端组件。")
-            self.emit(type="event", kind="native_workspace_files_guarded", scope="DEEPSEEK_FILE_TOOLS")
+            scope = "DEEPSEEK_DISCUSSION_READ_TOOLS" if self.config.get("discussion_read_root") else "DEEPSEEK_FILE_TOOLS"
+            self.emit(type="event", kind="native_workspace_files_guarded", scope=scope)
         self.emit(type='event',kind='native_turn_configuration',provider=provider,
                   requested_model=params.get('model'),requested_effort=params.get('reasoningEffort'),
                   confirmed_model=result.get('model'),confirmed_effort=result.get('reasoningEffort'))
@@ -918,6 +925,7 @@ class PartnerWorker:
             run = self.spec.env.get("WORKDESK_SDK_FILES_RUN")
             cwd = params.get("cwd")
             if (run and params.get("run") == run and params.get("version") == 1
+                    and params.get("discussionRoot") == self.config.get("discussion_read_root")
                     and isinstance(cwd, str) and Path(cwd.removeprefix("\\\\?\\")) == Path(self.spec.cwd.removeprefix("\\\\?\\"))):
                 self.deepseek_files_ready.set()
             return True

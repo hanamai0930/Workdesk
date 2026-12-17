@@ -90,6 +90,9 @@ class Handler(BaseHTTPRequestHandler):
                 value=overview(self.server.service, refresh=args.get('refresh')==['1'], connection_ids=list(dict.fromkeys(args.get('id',[])))[:32])
             elif parsed.path=='/api/v1/workspace-chats':
                 value=self.server.service.workspace_chats.catalog(args.get('id',[None])[0],args.get('channel',[None])[0])
+            elif parsed.path=='/api/v1/workspace-project-overview':
+                from .workspace_overview import overview
+                value=overview(self.server.service,args.get('project_id',[''])[0])
             elif parsed.path=='/api/v1/workspace-chats-transcript':
                 from .workspace_transcript import transcript
                 value=transcript(self.server.service,args.get('id',[None])[0])

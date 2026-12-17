@@ -90,7 +90,7 @@ export function WorkspaceTurnConfig({side,pureChat,grouped,partners,initialScope
     setAccepted(previous=>({...previous,[active]:undefined}));
   }
   function choose(choice:Choice,update?:Partial<TurnSelection>) {
-    change(selectionFor(choice,side,{invitation:explicit?.invitation,...update}));
+    change(selectionFor(choice,side,{invitation:explicit?.invitation,retryOnce:explicit?.retryOnce,...update}));
   }
 
   return <dialog className="wd-turn-dialog" aria-label={strings[side]} ref={dialog} onCancel={event=>{event.preventDefault();onCancel();}}>
@@ -149,6 +149,9 @@ export function WorkspaceTurnConfig({side,pureChat,grouped,partners,initialScope
               </select>
             </label>
             <small>只在伙伴决定邀请时调用。执行沿用此处的型号、思考强度和操作权限。</small>
+            {!pureChat&&<label><input type="checkbox" checked={!!value.settings.retryOnce}
+              onChange={event=>choose(value,{...value.settings,retryOnce:event.target.checked})}/>
+              由 {partnerName(active)} 负责时，允许自动重试一次未发出或格式有误的初始安排，可能消耗用量。</label>}
             {card?.self&&<p>伙伴自荐 · {card.self}</p>}
             <label>本型号能力简介<textarea aria-label="本型号能力简介" rows={2} maxLength={400} defaultValue={card?.user||''}/></label>
             <button type="button" className="chip" disabled={saving} onClick={async event=>{

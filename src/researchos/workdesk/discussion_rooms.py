@@ -588,14 +588,20 @@ class DiscussionRooms:
         if request['kind']=='organize' or request.get('stage') == 'ask':
             payload['plan_only']=True
         selected_preset=None
+        reading=None
         if row.get('location'):
+            from . import workspace_boundary
             from .workspace_methods import apply_method
             current=next(message for message in row['messages'] if message['id']==request['message_ids'][0])
+            reading=workspace_boundary.reading(self.s,db,row,request,current)
+            if reading:
+                payload['goal']+=workspace_boundary.guidance(db,project,reading)
             payload,selected_preset=apply_method(self.s,db,payload,None if guest else current.get('method'),tools=False)
         payload,resource=self.s.resources.before(db,'independent.send',payload)
         result=self.s.scenes.send(db,payload,cooperative={'room_id':row['id'],'discussion':'room',
             'room_operation':request['kind'],'source_message_ids':request['message_ids'],
             **({'room_delegation':handoff} if handoff else {}),
+            **({'room_reading':reading} if reading else {}),
             **{k:request[k] for k in ('knowledge_selection','knowledge_references') if k in request},
             'memory_references':request.get('memory_references',[])},selected_preset=selected_preset,fixed=True)
         result=self.s.resources.complete(db,result,resource)

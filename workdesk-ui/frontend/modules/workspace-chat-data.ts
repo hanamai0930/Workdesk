@@ -37,10 +37,12 @@ export type HandoffReceipt = {id:string;href:string;title:string;side:Side;at:nu
 export const isOpenChatRequest = (text:string)=>/^(?:(?:下面|接下来|现在|请|先|帮我|给我)\s*){0,5}(?:另开|转个|切到|开个|开一条|新开|新建|开|转)\s*(?:一个|一条|个)?\s*(?:新聊天|新聊|另一条聊天|一条聊|条聊|聊天)(?![记史])/.test(text.trim());
 export type PartnerProfile={user?:string;self?:string;revision:number};
 export type Message = {flow?:{lead:string;work?:boolean};forward?:string;forwarded?:string;delegation?:import('./workspace-mentions').Delegation;
+  boundary_warning?:string;receipt_recovered?:boolean;arrangement_retry?:'automatic'|'manual';
   handoff?:{stage:string;problem?:string;brief?:string;targets?:string[];status:'done'|'blocked'|'handoff'|'pending'|'cancelled';adopted?:boolean;directory?:string;count?:number;version?:string};
   id:string; revision:number; text_sha256:string; role:string; text:string; at:number; href?:string; command_id?:string; work_id?:string; member?:Member; mentions?:Member[]; location?:Origin; choice?:{question:string;options:{label:string;detail:string}[];answer_id?:string}; choice_reply?:string; quotes?:CapturedQuote[]; object_references?:import('./workspace-file-sidebar').FrozenWorkspaceObject[]; source?:{run_id?:string;supplements?:{id:string;at:number;text:string}[];in_reply_to?:string;context_sources?:Original[];decision_refs?:DecisionProof[];discussion_round?:number}; output_images?:import('../components/output-images').OutputImage[]};
 export type Compaction = {id:string;provider:string;at:number;number:number};
-export type ReplyActivity = {member:Member;state?:string;approvals?:WorkspaceApproval[];source?:{run_id?:string;attempt_id?:string}};
+export type ReplyActivity = {member:Member;state?:string;approvals?:WorkspaceApproval[];source?:{run_id?:string;attempt_id?:string};
+  boundary_warning?:string;recovery?:'correct'|'unsent';retried_by?:string;retry_of?:string;automatic_retry?:boolean};
 export type DelegatedWork = {id:string;active_id?:string;origin:Origin;created:number;stage?:string;state:string;reply_ids:string[];result_id?:string|null};
 export type Room = {work_delegations?:DelegatedWork[];id:string; revision:number; messages:Message[]; can_continue?:boolean; problem?:string; pending?:ReplyActivity & {run_id?:string}; chapters?:{id:string;title:string;at:number;previous_message_id:string;number:number;handoff?:Original[];handoff_note?:string;work_id?:string;
   decision_refs?:DecisionProof[];pending_work?:ChapterTask[]}[];
@@ -113,7 +115,7 @@ export function choices(catalog?:Catalog) {
 export type Choice = ReturnType<typeof choices>[number];
 // Persist only explicit access overrides. A model or effort selection must
 // continue to follow the selected connection's current permission default.
-export type TurnSelection = {id:string; revision:string; model?:string; effort?:string; access?:string; invitation?:'confirm'|'discuss'|'execute'|'off'};
+export type TurnSelection = {id:string; revision:string; model?:string; effort?:string; access?:string; invitation?:'confirm'|'discuss'|'execute'|'off';retryOnce?:boolean};
 export type AccessConfirmations = Record<string,string|undefined>;
 export type TurnSelections = Record<string,TurnSelection|undefined>;
 export const effortLevels=reasoningLevels;
@@ -128,6 +130,7 @@ export function selectionFor(choice:Choice,side:Side,change?:Partial<TurnSelecti
     (model.id===choice.member.model?choice.member.effort:model.default_effort)||'default';
   return {id:choice.connection.id,revision:choice.member.connection_revision,model:model.id,
     effort:effortLevels(model.efforts).includes(effort)?effort:'default',
+    ...(typeof change?.retryOnce==='boolean'?{retryOnce:change.retryOnce}:{}),
     ...(change?.access?{access:change.access}:{}),...(change?.invitation?{invitation:change.invitation}:{})};
 }
 
@@ -176,6 +179,7 @@ export function readSessionTurn(key:string):TurnSelections {
       // Old Chat records cannot distinguish explicit workspace restrictions
       // from past implicit values. Keep them until the user restores inheritance.
       return [[id,{id:value.id,revision:value.revision,model:value.model,effort:value.effort,
+        ...(typeof value.retryOnce==='boolean'?{retryOnce:value.retryOnce}:{}),
         ...(typeof value.access==='string'?{access:value.access}:{}),...(value.invitation?{invitation:value.invitation}:{})}]];
     }));
   } catch {return {};}

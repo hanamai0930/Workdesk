@@ -83,6 +83,9 @@ def build_id(backend_revision=None):
 
 class Server(ThreadingHTTPServer):
     daemon_threads = True
+    # Cold launches request the shared scripts, styles and application chunks
+    # at once. Let the local listener queue that burst even on a busy CPU.
+    request_queue_size = 64
     def __init__(self, address=('127.0.0.1', 0), workspace=None):
         super().__init__(address, Handler)
         self.workspace = workspace or Workspace()
