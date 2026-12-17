@@ -1324,7 +1324,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
         onClick={()=>{setShowFiles(false);setFocusedSide('work');}}>查看协作进展<ArrowUpRight/></a>
     </section>;
   }
-  function activeReplies(replies:NonNullable<Room['replies']>) {
+  function replyCards(replies:NonNullable<Room['replies']>,historical=false) {
     // The request already shows the full route. Keep the active step and a single cancellation for its queue.
     const shownQueues=new Set<string>();
     return replies.map(reply=>{
@@ -1340,9 +1340,9 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
         reply.status==='action_pending'?'等待授权':reply.status==='handoff_pending'?'原交接已归档':reply.status==='unknown'?'回执待核对':reply.status==='stopped'?'已停止':reply.status==='paused'?'等待重新安排':'回复失败';
       const needsAction=reply.status==='running'&&waiting(reply);
       const stop=pending&&<button className="chip" type="button" disabled={blocked} onClick={()=>stopReply(reply.id)}>{reply.status==='queued'?reply.stage?'取消后续协作':'取消排队':'停止回复'} · {name}</button>;
-      return <section className="wd-chat-pending" data-waiting={needsAction}
+      return <section className={historical?'wd-chat-history':'wd-chat-pending'} data-waiting={needsAction}
         id={'workspace-reply-'+reply.id} tabIndex={-1} key={reply.id}>
-        <div className="wd-reply-heading"><p role="status">{name} · {reply.stage?stageLabel[reply.stage]+' · ':''}{reply.mode==='discussion'?'第 '+reply.round+' 轮 · ':''}{label} {timeElement(reply.started_at||reply.at)}
+        <div className="wd-reply-heading"><p role={historical?'note':'status'}>{name} · {reply.stage?stageLabel[reply.stage]+' · ':''}{reply.mode==='discussion'?'第 '+reply.round+' 轮 · ':''}{historical?'当次回复失败':label} {timeElement(reply.started_at||reply.at)}
           {reply.status==='running'&&<ReplyElapsed since={reply.started_at||reply.at}/>}</p>{needsAction&&stop}</div>
         {reply.problem&&reply.problem!==shown?.handoff?.problem&&reply.problem!==shown?.boundary_warning&&<p>{reply.problem}</p>}
         {reply.retry_of&&<p>{reply.automatic_retry?'按授权自动重试':'已重新提交安排'} · 仅一次</p>}
@@ -1385,7 +1385,19 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
   function pane(side:Side) {
     if(!chat)return null;
     const onWork=side==='work';
-    const replies=paneReplies(side);
+    // Keep terminal planning failures with their own request. Recovery actions,
+    // unconfirmed results and boundary warnings still need the live controls.
+    const lastRequest=room?.messages.slice().reverse().find(m=>m.role==='user');
+    const history=new Map<string,NonNullable<Room['replies']>>();
+    const replies=paneReplies(side).filter(reply=>{
+      if(reply.status!=='failed'||reply.mode!=='action'||reply.stage||reply.recovery||reply.boundary_warning||
+        !lastRequest||reply.message_id===lastRequest.id||reply.at>=lastRequest.at)return true;
+      const prior=history.get(reply.message_id)||[];
+      prior.push(reply);
+      history.set(reply.message_id,prior);
+      return false;
+    });
+    const pastReplies=(id:string)=>history.has(id)&&replyCards(history.get(id)!,true);
     const requests:{id:string;reply:ReplyActivity}[]=replies.filter(reply=>reply.status==='running'&&waiting(reply))
       .map(reply=>({id:reply.id,reply}));
     if(!onWork&&room?.pending&&waiting(room.pending))requests.push({id:'current',reply:room.pending});
@@ -1464,12 +1476,12 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
                 <a className="receipt-link" href={workspaceHref(chat.id,view.channel,'chat',{kind:'message',id:message.id})}>回到 Chat<ArrowUpRight/></a></div>}
               <MessageCard message={message} view={view} detached={message.location?.side!=='work'} onFolder={revealFolder}
                 selected={false} focused={view.side==='work'&&view.messageId===message.id} sourceSelection={view.selection} onQuote={quote=>addQuote(quote,'work')}
-                onChoose={blocked?undefined:answer=>chooseAnswer(message,answer)}/></div>:item&&('href' in item?<Fragment key={turn?.id||item.id}>
+                onChoose={blocked?undefined:answer=>chooseAnswer(message,answer)}/>{pastReplies(message.id)}</div>:item&&('href' in item?<Fragment key={turn?.id||item.id}>
               {turn?<TeamReply team={item} turn={turn}/>:<TeamRequest team={item}/>}
               {turn===item.turns?.at(-1)&&<TeamActions team={item} tasks={channelTasks} disabled={blocked}
                 onContinue={()=>continueTeam(item)} onRefresh={reload}/>}
             </Fragment>:<WorkCard key={item.id} work={item} inspected={view.taskId===item.id} chatId={chat.id} disabled={blocked} onRefresh={reload}/>))}
-            {activeReplies(replies)}
+            {replyCards(replies)}
             {!displayedWork.length&&<div className="empty"><ClipboardList/><strong>从一项委托开始</strong>{recentLink}
               <button type="button" className="secondary" onClick={()=>newTask('work')}>新建委托</button></div>}</>:
             <>{!room&&!readError&&<p role="status">正在读取聊天…</p>}
@@ -1502,6 +1514,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
                     <DeliveryReceipt mode={receiptStyle} receipt={item.receipt!} provider={item.receipt?.provider||delivered?.partner_id||finalTurn?.provider}
                       href={receiptHref!}/>}
                   {item.message&&forwardControls(item.message)}
+                  {item.message&&pastReplies(item.message.id)}
                   {item.message&&delegationStatus(item.message)}
                   {linked&&item.message?.id===latestWorkMessage.get(linked.id)&&<section className="task-receipt" aria-label="已关联工作">
                     <span>{linked.display_side==='chat'?'在 Chat 处理':'已交给 Work'} · {workState(linked.state)}</span>
@@ -1527,7 +1540,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
                 <a className="receipt-link" href={item.href}>{item.title}</a>
                 <WorkspaceApprovals approvals={item.approvals} disabled={blocked} onRefresh={reload}/>
               </section>)}
-              {activeReplies(replies)}
+              {replyCards(replies)}
             </>}
         </div>
       </div>

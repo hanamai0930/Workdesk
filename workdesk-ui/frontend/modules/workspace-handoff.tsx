@@ -8,12 +8,13 @@ import './workspace-handoff.css';
 type FileEntry={file:string;sha256:string;bytes:number;inherited?:boolean;preview?:boolean};
 type Listing={version:string;root:string;files:FileEntry[];previews?:FileEntry[]};
 type Preview=WorkspaceFilePreview & {page_path?:string};
-type Index={files:FileEntry[];previews:FileEntry[];lookup:(path:string)=>FileEntry|undefined;scan:(text:string)=>IterableIterator<RegExpMatchArray>};
+type Index={files:FileEntry[];previews:FileEntry[];mentioned:Set<FileEntry>;lookup:(path:string)=>FileEntry|undefined;scan:(text:string)=>IterableIterator<RegExpMatchArray>};
 type Access=Index & {open:(entry:FileEntry)=>void;query:string};
 const Context=createContext<Access|null>(null);
 export const useHandoff=()=>useContext(Context);
 const pictures=/\.(png|jpe?g|webp|gif)$/i;
 const sites=/\.html?$/i;
+const programs=/\.exe$/i;
 const books=/\.(md|markdown|pdf|docx|csv|xlsx|txt)$/i;
 const basename=(file:string)=>file.split('/').at(-1)!;
 const slash=(s:string)=>s.replaceAll('\\','/');
@@ -56,7 +57,13 @@ function index(list:Listing,directory:string,body:string):Index {
   const options=[...literal].filter(k=>names.get(k)).sort((a,b)=>b.length-a.length)
     .map(s=>s.replace(/[.*+?^${}()|[\]\\]/g,'\\$&'));
   const pattern=options.length?new RegExp('(?<![a-z0-9_.:/%@?=+~-])(?:'+options.join('|')+')(?![a-z0-9_:/%@?=+~-]|\\.[a-z0-9_])','gi'):null;
-  return {files:list.files,previews:(list.previews||[]).map(img=>({...img,preview:true})),lookup,scan:text=>slash(text).matchAll(pattern||/(?!)/g)};
+  const scan=(text:string)=>slash(text).matchAll(pattern||/(?!)/g);
+  const mentioned=new Set<FileEntry>();
+  for(const hit of scan(body)){
+    const entry=lookup(hit[0]);
+    if(entry)mentioned.add(entry);
+  }
+  return {files:list.files,previews:(list.previews||[]).map(img=>({...img,preview:true})),mentioned,lookup,scan};
 }
 
 const pending=new Map<string,Promise<Listing>>();
@@ -116,13 +123,17 @@ function PackageLink({query,version}:{query:string;version:string}){
 }
 
 function Links({version}:{version:string}){
-  const {files,previews,query}=useHandoff()!;
+  const {files,previews,query,mentioned}=useHandoff()!;
   const byDepth=[...files].sort((a,b)=>a.file.split('/').length-b.file.split('/').length);
   const home=byDepth.find(f=>/(^|\/)index\.html?$/i.test(f.file))||byDepth.find(f=>sites.test(f.file));
-  const doc=byDepth.find(f=>/(^|\/)readme\.md$/i.test(f.file))||byDepth.find(f=>books.test(f.file)&&!f.file.endsWith('.txt'))||byDepth.find(f=>books.test(f.file));
+  const program=[...mentioned].find(f=>programs.test(f.file)&&!f.inherited);
+  const doc=byDepth.filter(f=>books.test(f.file)).sort((a,b)=>
+    Number(!!a.inherited)-Number(!!b.inherited)||Number(mentioned.has(b))-Number(mentioned.has(a))||
+    a.file.split('/').length-b.file.split('/').length||
+    Number(/(readme|使用指南)\.md$/i.test(b.file))-Number(/(readme|使用指南)\.md$/i.test(a.file)))[0];
   const photos=previews.length?[]:byDepth.filter(f=>pictures.test(f.file)).sort((a,b)=>Number(a.inherited)-Number(b.inherited)).slice(0,3);
   const images=previews.length?previews:photos;
-  const featured=[...new Set([home,doc].filter((x):x is FileEntry=>!!x))];
+  const featured=[...new Set([home,program,doc].filter((x):x is FileEntry=>!!x))];
   if(!featured.length&&!photos.length)featured.push(...byDepth.slice(0,2));
   return <div className="wd-handoff-files" aria-label="本次成果">
     <div className="wd-handoff-row">
@@ -139,8 +150,8 @@ function Links({version}:{version:string}){
   </div>;
 }
 
-function Viewer({entry,onClose}:{entry:FileEntry;onClose:()=>void}){
-  const {query}=useHandoff()!;
+function Viewer({entry,version,onClose}:{entry:FileEntry;version:string;onClose:()=>void}){
+  const {query,files}=useHandoff()!;
   const dialog=useRef<HTMLDialogElement>(null);
   const [data,setData]=useState<Preview>();
   const [sheet,setSheet]=useState<string>();
@@ -169,6 +180,10 @@ function Viewer({entry,onClose}:{entry:FileEntry;onClose:()=>void}){
       <button className="ico" type="button" onClick={onClose} aria-label="关闭文件预览"><X/></button>
     </header>
     <div className="wd-chat-file-preview wd-result-contents" data-web={!!page&&!source}>
+      {programs.test(entry.file)&&files.length>1&&<div>
+        <p>程序可能需要同一版本中的其他文件。建议打包下载，完整解压后再双击 {entry.file}。</p>
+        <PackageLink query={query} version={version}/>
+      </div>}
       {error?<p role="alert">{error} <button type="button" className="trace" onClick={()=>retry(n=>n+1)}>重新读取</button></p>:
         !data?<p role="status">正在读取此版本…</p>:page&&!source?
         <iframe title={'网页预览 '+entry.file} sandbox="allow-scripts" referrerPolicy="no-referrer" src={page}/>:
@@ -208,6 +223,6 @@ export function Handoff({message,children}:{message:Message;children:ReactNode})
       {access&&<Links version={version!}/>}
       {error&&<small role="status">{error} <button type="button" className="trace" onClick={()=>{setError('');retry(n=>n+1);}}>重新读取</button></small>}
     </div>
-    {entry&&access&&<Viewer key={entry.file} entry={entry} onClose={()=>open(undefined)}/>}
+    {entry&&access&&<Viewer key={entry.file} entry={entry} version={version!} onClose={()=>open(undefined)}/>}
   </Context.Provider>;
 }

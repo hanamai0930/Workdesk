@@ -372,7 +372,7 @@ class WorkspaceReplies:
             self.s.command(SETTLE,{'id':identity,'attempt_id':attempt_id},command)
 
     def enrich(self,db,room):
-        latest = next((m for m in reversed(room['messages']) if m['role']=='user'),None)
+        latest = next((m for m in reversed(room.get('messages',())) if m['role']=='user'),None)
         for past in room.get('replies',()):
             if past.get('recovery') and (not latest or latest['id']!=past['message_id']
                     or latest['at'] <= (room.get('chapters') or [{}])[-1].get('at',0)
