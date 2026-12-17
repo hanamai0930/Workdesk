@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"workdesk/core/internal/storage"
 )
@@ -66,6 +67,30 @@ func taskPartnerFixture(t *testing.T) (*App, map[string]any, string) {
 	hash := sha256.Sum256([]byte(str(p["prompt"])))
 	putPartnerFixture(t, a, "run", map[string]any{"id": id, "mode": "run", "partner_id": "codex", "state": "STOP_UNKNOWN", "parent_task_id": p["task_id"], "parent_attempt_id": p["attempt_id"], "parent_spec_hash": p["spec_hash"], "parent_prompt_sha256": hex.EncodeToString(hash[:]), "connection_id": p["connection_id"], "connection_revision": 7})
 	return a, p, id
+}
+
+func TestPartnerAccountRejectionBeforeDispatchAndPrivateEventFailure(t *testing.T) {
+	a, _, id := taskPartnerFixture(t)
+	putPartnerFixture(t, a, "run", map[string]any{"id": ID(), "account_id": "busy", "state": "RUNNING"})
+	if err := a.write(func(s *storage.Session) error {
+		if err := a.protectAccount(s, "other"); err != nil {
+			t.Fatal(err)
+		}
+		return a.protectAccount(s, "busy")
+	}); err != errPartnerAccountBusy {
+		t.Fatalf("ambiguous admission error %v", err)
+	}
+	if err := a.partnerEvent(id, map[string]any{"type": "diagnostic", "text": "one"}); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := a.query("SELECT seq FROM core_partner_events WHERE run_id=?", id)
+	if err != nil || len(rows) != 1 {
+		t.Fatal("expected exactly one event")
+	}
+	diagnostic := partnerEventFailure(&storage.DBError{Code: 5, Message: "sensitive"}).Error()
+	if strings.Contains(diagnostic, "sensitive") || !strings.Contains(diagnostic, "5") {
+		t.Fatal("must keep only the code")
+	}
 }
 
 func TestPartnerTaskResumeRequiresExactCompletedOriginal(t *testing.T) {

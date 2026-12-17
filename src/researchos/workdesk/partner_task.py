@@ -268,6 +268,31 @@ def subscription_rejection(db, task, attempt):
     return _verified_subscription_rejection(db, run, task, attempt)
 
 
+def tracking_closed(db, task, attempt):
+    """Only the explicit local disposition ends chat tracking. Remote billing stays unknown."""
+    result = attempt.get('result') or {}
+    rid = result.get('partner_run_id')
+    if (not rid or task['state'] != 'STOPPED_RUNTIME' or attempt['state'] != 'STOPPED_RUNTIME'
+            or result.get('state') != 'STOPPED_RUNTIME' or result.get('known_tools_exited') is not True
+            or result.get('remote_model_state') != 'UNKNOWN' or result.get('answer')
+            or result.get('attempt_id') != attempt['id'] or result.get('task_id') != task['id']
+            or result.get('owner') != attempt['owner'] or result.get('specification_sha256') != task['spec_hash']
+            or (result.get('owned_job') or {}).get('active_processes') != 0):
+        return False
+    row = db.execute("SELECT data FROM core_partner_objects WHERE kind='run' AND id=?", (rid,)).fetchone()
+    if not row:
+        return False
+    try:
+        run = json.loads(row[0])
+        _validate_run(run, task, attempt, task['spec']['partner_connection'], rid)
+        return (run.get('state') == 'STOPPED_RUNTIME' and run.get('explicit_local_tracking_closed') is True
+                and run.get('result_acceptance') == 'NOT_INFERRED' and run.get('local_exit_confirmed') is True
+                and not run.get('pending_requests') and not run.get('unresolved_requests')
+                and run.get('session_id') == result.get('session_id'))
+    except (KeyError, ValueError, TypeError):
+        return False
+
+
 def account_preflight_failure(db, task, attempt):
     """Recheck legacy failures without rewriting attempts or authorizing a retry."""
     if task['spec'].get('provider') == 'codex' and (task['spec'].get('cooperative') or {}).get('room_reading'):
@@ -378,6 +403,44 @@ def normalize(run, task, attempt, *, stop_requested=False, db=None):
             'stop_requested': stopped, 'ended_at': time.time(), 'specification_sha256':task['spec_hash']}
 
 
+def _account_refused_before_run(db, task, attempt):
+    """Read-only migration for the former Go guard's exact pre-admission rejection."""
+    from hashlib import sha256
+    result = attempt.get('result') or {}
+    binding = task['spec'].get('partner_connection') or {}
+    identity = {'task_id':task['id'], 'attempt_id':attempt['id'], 'owner':attempt['owner']}
+    if (task['state'] != 'SEND_UNKNOWN' or attempt['state'] != 'SEND_UNKNOWN'
+            or attempt['task_id'] != task['id'] or attempt.get('turn_id')
+            or result.get('state') != 'SEND_UNKNOWN' or result.get('execution') != 'partner_native'
+            or result.get('configuration') != 'FROZEN_PARTNER_CONNECTION'
+            or result.get('partner_run_id') or result.get('session_id') or result.get('answer')
+            or result.get('manual_close') or result.get('known_tools_exited') is not False
+            or result.get('errors') != [{'class':'RuntimeError', 'message':'该账号仍有在途或未知运行，请先核对'}]
+            or any(result.get(k) != v for k,v in identity.items()) or not binding.get('account_id')):
+        return False
+    # Same key as taskPartnerCommandID. A receipt, a bound run, or even an
+    # observed run precludes treating an old failure as a rejected reservation.
+    raw = sha256(f"partner-task:start:{task['id']}:{attempt['id']}".encode()).hexdigest()
+    command = f'{raw[:8]}-{raw[8:12]}-4{raw[13:16]}-a{raw[17:20]}-{raw[20:32]}'
+    if (db.execute("SELECT 1 FROM commands WHERE id=?", (command,)).fetchone()
+            or db.execute("SELECT 1 FROM core_partner_objects WHERE kind='run' AND data->>'$.parent_attempt_id'=?",
+                          (attempt['id'],)).fetchone()):
+        return False
+    rows = db.execute("""SELECT kind,payload FROM events WHERE task_id=? AND attempt_id=?
+        AND kind IN ('execution_reserved','partner_dispatch_intent','partner_run_bound','partner_run_observed',
+                     'partner_waiting_account','attempt_result_saved') ORDER BY seq""", (task['id'], attempt['id'])).fetchall()
+    if [k for k,_ in rows] != ['execution_reserved','partner_dispatch_intent','attempt_result_saved']:
+        return False
+    reserved, intent, saved = (json.loads(payload) for _,payload in rows)
+    if (saved != result or reserved.get('owner') != attempt['owner'] or reserved.get('runtime_mode') != 'official'
+            or intent != {'task_id':task['id'],'attempt_id':attempt['id'],'spec_hash':task['spec_hash'],
+                          'connection_id':binding['id'],'connection_revision':binding['revision'],'no_retry_on_unknown':True}):
+        return False
+    return bool(db.execute("""SELECT 1 FROM core_partner_objects WHERE kind='run'
+        AND data->>'$.account_id'=? AND data->>'$.created'<=? AND data->>'$.updated'>=? LIMIT 1""",
+        (binding['account_id'], result.get('ended_at'), attempt['started'])).fetchone())
+
+
 def inspect(service,task,attempt,db,active):
     """Read only the Go owner's saved run; never initialize a native runtime."""
     from .partner_usage import objects
@@ -387,6 +450,14 @@ def inspect(service,task,attempt,db,active):
             'arbitrary_external_processes':'UNKNOWN','protocol_terminal':None,
             'protocol':'GO_OWNED_OFFICIAL_PARTNER','source':'SAVED_CORE_PARTNER_RUN'}
     matches=[r for r in objects(db,'run') if r.get('parent_task_id')==task['id'] and r.get('parent_attempt_id')==attempt['id']]
+    if (not active and not matches and _account_refused_before_run(db, task, attempt)
+            and not service.store.usage(task=task['id'],db=db)['unknown_requests']):
+        exit_proof = {'active_processes':0, 'no_process_started':True}
+        report.update(source='ACCOUNT_ADMISSION_REFUSED', known_local_scopes_exited=True,
+                      remote_model_state='NOT_SENT', runtime_exit=exit_proof,
+                      recovered_frozen_result={**attempt['result'],'state':'FAILED_NO_SEND',
+                          'known_tools_exited':True, 'remote_model_state':'NOT_SENT', 'owned_job':exit_proof})
+        return report
     if len(matches)!=1:
         report['reason']='未找到唯一的原伙伴运行；保留未知，不重新发送。'
         return report
@@ -523,9 +594,37 @@ def run(service, task, attempt, stop, resume=None, note='', *, rpc=None, poll_in
             service.store.update_attempt(attempt['id'],'SEND_INTENT',db=db)
             service.store.event(task['id'],attempt['id'],'partner_dispatch_intent',
                                 {**identity,'connection_id':binding['id'],'connection_revision':binding['revision'],'no_retry_on_unknown':True},db)
-        started = True
-        response = rpc('partner.task.start', {**identity, **previous, 'connection_id': binding['id'],
-            'connection_revision': binding['revision'], 'workspace': str(Path(attempt['workspace'])), 'prompt': text})
+        admission = {**identity, **previous, 'connection_id': binding['id'],
+                     'connection_revision': binding['revision'], 'workspace': str(Path(attempt['workspace'])), 'prompt': text}
+        waiting = False
+        while True:
+            started = True
+            response = rpc('partner.task.start', admission)
+            # Only the exact owner's explicit transaction rejection is retryable.
+            # Never retry a timeout, an exception, a partial or foreign receipt.
+            if response != {**identity, 'no_dispatch': True, 'deferred': 'ACCOUNT_BUSY'}:
+                break
+            started = False
+            if not waiting:
+                with service.store.write() as db:
+                    service.store.event(task['id'], attempt['id'], 'partner_waiting_account', identity, db)
+                waiting = True
+            # Read-only observation while busy. Keep the Go admission gate
+            # authoritative if another task wins the account as it becomes idle.
+            while not stop.wait(1.0):
+                with service.store.read() as db:
+                    latest = service.store.attempt(attempt['id'], db)
+                    if latest['state'] != 'SEND_INTENT' or latest.get('stop_requested') or stop.is_set():
+                        raise ValueError('等待账号期间原请求已停止或变化，未发送请求。')
+                    if db.execute("""SELECT 1 FROM core_partner_objects WHERE kind='run'
+                        AND data->>'$.account_id'=? AND data->>'$.state' NOT IN
+                        ('COMPLETED','FAILED','CANCELLED','STOPPED_RUNTIME','FAILED_NO_SEND') LIMIT 1""",
+                        (binding['account_id'],)).fetchone():
+                        continue
+                    service.workspace_work.check_start(db, task, latest)
+                    break
+            if stop.is_set():
+                raise ValueError('等待账号期间已停止，未发送请求。')
         current = _validate_run(response['run'], task, attempt, binding)
         run_id = current['id']
         _observe(service, task, attempt, current, initial=True)

@@ -1252,6 +1252,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
     else {setFileFolder('');setShowFiles(value=>!value);}
   }
   function replyStatus(reply:ReplyActivity) {
+    if(reply.state==='WAITING_ACCOUNT')return '等待同一账号的其他运行结束或核对 · 尚未派发';
     if(reply.state==='WAITING_APPROVAL')return '等待审批';
     if(reply.state==='WAITING_INPUT')return '等待补充信息';
     if(reply.state==='STOP_REQUESTED')return '正在停止';

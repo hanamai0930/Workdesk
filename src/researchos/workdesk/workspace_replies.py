@@ -250,13 +250,14 @@ class WorkspaceReplies:
             if request['mode'] == 'action':
                 actions.finish(self, db, row, question, request, task, attempt, message, entry)
         else:
-            from .partner_task import account_preflight_failure
+            from .partner_task import account_preflight_failure, tracking_closed
             problem = account_preflight_failure(db,task,attempt) if exact else None
-            stopped = attempt.get('stop_requested') or result.get('stop_requested')
+            closed = exact and tracking_closed(db,task,attempt)
+            stopped = closed or attempt.get('stop_requested') or result.get('stop_requested')
             unsent = problem or (exact and attempt['state']=='FAILED_NO_SEND' and not result.get('answer')
                                 and result.get('remote_model_state')=='NOT_SENT' and result.get('known_tools_exited') is True
                                 and (result.get('owned_job') or {}).get('active_processes') == 0)
-            reason = ('本轮已停止，未继续执行。' if stopped else problem or
+            reason = ('本地追踪已结束，远端结果待核实，未重发。' if closed else '本轮已停止，未继续执行。' if stopped else problem or
                       ('工作端未发出本轮请求。' if unsent else '本轮未保存完整回复。可打开原运行核对。'))
             entry.update(status='stopped' if stopped else 'failed', problem=reason, ended_at=time.time())
             if (current and unsent and not stopped and request['mode']=='action' and not request.get('stage')):

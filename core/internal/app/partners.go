@@ -1458,6 +1458,8 @@ func (a *App) partnerCommandWithParent(command map[string]any, parent map[string
 	}
 	return map[string]any{"receipt": receipt, "command_id": id, "replayed": !fresh}, nil
 }
+var errPartnerAccountBusy = errors.New("该账号仍有在途或未知运行，请先核对")
+
 func (a *App) protectAccount(s *storage.Session, id string) error {
 	r, e := s.Execute(`SELECT data FROM core_partner_objects WHERE kind='run'`, nil)
 	if e != nil {
@@ -1470,7 +1472,7 @@ func (a *App) protectAccount(s *storage.Session, id string) error {
 		active := a.partnerProcesses[str(m["id"])] != nil
 		a.mu.Unlock()
 		if str(m["account_id"]) == id && (active || !terminalPartner(str(m["state"]))) {
-			return errors.New("该账号仍有在途或未知运行，请先核对")
+			return errPartnerAccountBusy
 		}
 	}
 	return nil
@@ -1788,6 +1790,7 @@ func (a *App) runPartner(run map[string]any) {
 	a.admission.Unlock()
 	scanner := bufio.NewScanner(out)
 	scanner.Buffer(make([]byte, 65536), 16*1024*1024)
+	var eventErr error
 	for scanner.Scan() {
 		line := scanner.Text()
 		var event map[string]any
@@ -1796,6 +1799,7 @@ func (a *App) runPartner(run map[string]any) {
 		}
 		event = proc.redactValue(event).(map[string]any)
 		if e = a.partnerEvent(rid, event); e != nil {
+			eventErr = partnerEventFailure(e)
 			cancel()
 			break
 		}
@@ -1816,6 +1820,9 @@ func (a *App) runPartner(run map[string]any) {
 	}
 	if scanner.Err() != nil {
 		waitErr = scanner.Err()
+	}
+	if eventErr != nil {
+		waitErr = errors.Join(eventErr, waitErr)
 	}
 	_ = a.write(func(s *storage.Session) error {
 		m, e := partnerObject(s, "run", rid)
@@ -1880,8 +1887,20 @@ func (p *partnerDiagnostic) Write(b []byte) (int, error) {
 	_ = p.a.partnerEvent(p.id, map[string]any{"type": "diagnostic", "text": text})
 	return len(b), nil
 }
+// Preserve the cause of a local cancellation without logging event payloads,
+// credentials or raw SQL diagnostics alongside a worker exit code.
+func partnerEventFailure(err error) error {
+	var db *storage.DBError
+	if errors.As(err, &db) {
+		return fmt.Errorf("工作端事件保存失败（数据库代码 %d），已停止本地工作端", db.Code)
+	}
+	return errors.New("工作端事件保存失败，已停止本地工作端")
+}
+
 func (a *App) partnerEvent(id string, event map[string]any) error {
-	return a.write(func(s *storage.Session) error {
+	entered := false
+	write := func(s *storage.Session) error {
+		entered = true
 		m, e := partnerObject(s, "run", id)
 		if e != nil {
 			return e
@@ -2011,7 +2030,15 @@ func (a *App) partnerEvent(id string, event map[string]any) error {
 		}
 
 		return a.putPartnerRun(s, m)
-	})
+	}
+	err := a.write(write)
+	// Retry only SQLITE_BUSY before the transaction callback ever ran.
+	// A commit error is ambiguous and must never replay a native event.
+	var db *storage.DBError
+	if !entered && errors.As(err, &db) && db.Code&255 == 5 {
+		return a.write(write)
+	}
+	return err
 }
 
 // Kept separate from the generic UI API so event bodies load only on demand.

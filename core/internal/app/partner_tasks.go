@@ -466,6 +466,12 @@ func (a *App) partnerTask(method string, p map[string]any) (any, error) {
 		}
 		command := map[string]any{"id": taskPartnerCommandID("start", str(p["task_id"]), str(p["attempt_id"])), "kind": "partner.run", "payload": map[string]any{"connection_id": binding["id"], "connection_revision": connection["revision"], "project_id": parent["project_id"], "prompt": prompt, "work_access": value, "confirm_full_access": value == "full"}}
 		if _, err = a.partnerCommandWithParent(command, link); err != nil {
+			// This guard rejects admission inside the transaction, before a
+			// run or launch callback exists. A lost reply remains ambiguous.
+			if errors.Is(err, errPartnerAccountBusy) {
+				return map[string]any{"deferred": "ACCOUNT_BUSY", "no_dispatch": true,
+					"task_id": p["task_id"], "attempt_id": p["attempt_id"], "spec_hash": p["spec_hash"]}, nil
+			}
 			return nil, err
 		}
 		run, err = a.boundPartnerTaskRun(p)

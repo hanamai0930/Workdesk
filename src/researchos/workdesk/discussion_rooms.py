@@ -272,10 +272,11 @@ class DiscussionRooms:
 
     def blockers(self,db,row,task,attempt):
         from .execution_constraints import blockers
-        from .partner_task import account_preflight_failure, subscription_rejection
+        from .partner_task import account_preflight_failure, subscription_rejection, tracking_closed
         reasons=blockers(self.s,db,task,attempt)
         if ('REMOTE_UNKNOWN' in reasons and (task['spec'].get('cooperative') or {}).get('room_id')==row['id']
-                and (subscription_rejection(db,task,attempt) or account_preflight_failure(db,task,attempt))):
+                and (subscription_rejection(db,task,attempt) or account_preflight_failure(db,task,attempt)
+                     or tracking_closed(db,task,attempt))):
             reasons.remove('REMOTE_UNKNOWN')
         return reasons
 
@@ -877,5 +878,9 @@ class DiscussionRooms:
                             from .workspace_collaboration import approvals_for_run
                             pending['approvals']=approvals_for_run(run)
                             state='WAITING_APPROVAL' if pending['approvals'] else run['state']
+        if state == 'SEND_INTENT' and not source.get('run_id') and db.execute(
+                "SELECT 1 FROM events WHERE attempt_id=? AND kind='partner_waiting_account' LIMIT 1",
+                (attempt['id'],)).fetchone():
+            state = 'WAITING_ACCOUNT'
         pending.update(source=source,run_id=source.get('run_id'),state=state,
                        started_at=attempt['started'],provider=task['spec']['provider'],model=task['spec']['model'])
