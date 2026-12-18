@@ -254,7 +254,8 @@ func (a *App) agentUpdateConnections(s *storage.Session, row officialAgentUpdate
 	if number(tables.Rows[0][0]) == 2 {
 		pending, e := s.Execute(`SELECT 1 FROM attempts a JOIN tasks t ON t.id=a.task_id
 			WHERE a.state IN ('RESERVED','SEND_INTENT','RUNNING','STOP_REQUESTED','WAITING_APPROVAL','WAITING_INPUT','SEND_UNKNOWN','STOP_UNKNOWN','ORPHANED_UNKNOWN')
-			AND coalesce(json_extract(t.spec,'$.partner_connection.provider'),json_extract(t.spec,'$.execution_connection.provider'),json_extract(t.spec,'$.provider'))=? LIMIT 1`, []any{row.PartnerID})
+			AND coalesce(json_extract(t.spec,'$.partner_connection.provider'),json_extract(t.spec,'$.execution_connection.provider'),json_extract(t.spec,'$.provider'))=?
+			AND NOT `+queuedCancellationForUpdate+` LIMIT 1`, []any{row.PartnerID, a.Process})
 		if e != nil {
 			return nil, e
 		}

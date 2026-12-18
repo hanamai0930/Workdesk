@@ -84,10 +84,9 @@ func TestOfficialAgentReservedWorkBeforeNativeRun(t *testing.T) {
 	a := partnerFixture(t)
 	if err := a.write(func(s *storage.Session) error {
 		for _, sql := range []string{
-			"CREATE TABLE tasks(id TEXT PRIMARY KEY,spec TEXT)",
-			"CREATE TABLE attempts(task_id TEXT,state TEXT)",
-			`INSERT INTO tasks VALUES('t','{"provider":"qwen"}')`,
-			"INSERT INTO attempts VALUES('t','SEND_INTENT')",
+			updateTestTasks, updateTestAttempts,
+			`INSERT INTO tasks(id,spec) VALUES('t','{"provider":"qwen"}')`,
+			"INSERT INTO attempts(task_id,state) VALUES('t','SEND_INTENT')",
 		} {
 			if _, e := s.Execute(sql, nil); e != nil {
 				return e

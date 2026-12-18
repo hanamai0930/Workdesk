@@ -10,14 +10,16 @@ import (
 	"workdesk/core/internal/storage"
 )
 
+const updateTestTasks = "CREATE TABLE tasks(id TEXT PRIMARY KEY,spec TEXT,spec_hash TEXT)"
+const updateTestAttempts = "CREATE TABLE attempts(id TEXT,task_id TEXT,state TEXT,pid INTEGER,turn_id TEXT,worker_instance TEXT,result TEXT)"
+
 func officialScheduleFixture(t *testing.T) *App {
 	t.Helper()
-	a := toolFixture(t)
+	a := partnerFixture(t)
 	a.startedAt = 2000
 	runScheduleSQL(t, a,
-		"CREATE TABLE attempts(state TEXT)",
-		"CREATE TABLE collaboration(kind TEXT,id TEXT PRIMARY KEY,data TEXT,updated REAL)",
-		"CREATE TABLE core_partner_objects(kind TEXT,data TEXT)")
+		updateTestTasks, updateTestAttempts,
+		"CREATE TABLE collaboration(kind TEXT,id TEXT PRIMARY KEY,data TEXT,updated REAL)")
 	return a
 }
 
@@ -176,7 +178,7 @@ func TestOfficialUpdateScheduleIdle(t *testing.T) {
 	if e != nil || v.NextCheck != 2060 {
 		t.Fatal(e)
 	}
-	runScheduleSQL(t, a, "INSERT INTO attempts VALUES('FAILED')", "INSERT INTO collaboration(kind,id,data) VALUES('native_control','old','{\"state\":\"DELIVERY_UNKNOWN\"}')")
+	runScheduleSQL(t, a, "INSERT INTO attempts(state) VALUES('FAILED')", "INSERT INTO collaboration(kind,id,data) VALUES('native_control','old','{\"state\":\"DELIVERY_UNKNOWN\"}')")
 	tick(2060)
 	if len(jobs) != 0 {
 		t.Fatal("ignored unknown native operation")
@@ -187,7 +189,7 @@ func TestOfficialUpdateScheduleIdle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	runScheduleSQL(t, a, "INSERT INTO core_partner_objects VALUES('run','{\"state\":\"ORPHANED_UNKNOWN\"}')")
+	putPartnerFixture(t, a, "run", map[string]any{"id": "pending", "state": "ORPHANED_UNKNOWN"})
 	tick(2063)
 	if len(jobs) != 1 {
 		t.Fatal("applied during unknown partner work")
@@ -197,7 +199,7 @@ func TestOfficialUpdateScheduleIdle(t *testing.T) {
 	if len(jobs) != 2 || jobs[1].State != "APPLYING" {
 		t.Fatal("idle work not started")
 	}
-	runScheduleSQL(t, a, "INSERT INTO attempts VALUES('RUNNING')")
+	runScheduleSQL(t, a, "INSERT INTO attempts(state) VALUES('RUNNING')")
 	ctx := context.WithValue(context.Background(), officialActivationContext{}, jobs[1])
 	if err := a.write(func(s *storage.Session) error { return a.officialActivationAllowed(ctx, s) }); !errors.Is(err, errOfficialWaitingIdle) {
 		t.Fatalf("activation ignored new work: %v", err)
@@ -221,6 +223,60 @@ func TestOfficialUpdateScheduleIdle(t *testing.T) {
 	tick(2125)
 	if len(jobs) != 3 || jobs[2].State != "CHECKING" {
 		t.Fatal("new policy lost next check")
+	}
+}
+
+func TestOfficialUpdateOldCancelledQueueEntry(t *testing.T) {
+	for _, tc := range []struct {
+		name, change string
+		allowed      bool
+	}{
+		{"cancelled before launch", "", true},
+		{"still queued", `UPDATE core_partner_objects SET data=json_set(data,'$.state','QUEUED')`, false},
+		{"live worker", `UPDATE attempts SET pid=123`, false},
+		{"uncertain remote turn", `UPDATE attempts SET turn_id='turn'`, false},
+		{"not stopped", `UPDATE core_partner_objects SET data=json_remove(data,'$.stop_requested')`, false},
+		{"different connection", `UPDATE core_partner_objects SET data=json_set(data,'$.connection_revision',2)`, false},
+		{"newer task", `UPDATE tasks SET spec_hash='different'`, false},
+		{"missing receipt", `UPDATE attempts SET result=NULL`, false},
+		{"different parent", `UPDATE attempts SET result=json_set(result,'$.attempt_id','wrong')`, false},
+		{"worker emitted events", `INSERT INTO core_partner_events(run_id,at,data) VALUES('r',1,'{}')`, false},
+		{"active process", "", false},
+		{"other unknown work", `INSERT INTO attempts(id,task_id,state) VALUES('b','t','SEND_UNKNOWN')`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			a := officialScheduleFixture(t)
+			a.Process = "current"
+			runScheduleSQL(t, a,
+				`INSERT INTO tasks VALUES('t','{"provider":"codex","partner_connection":{"provider":"codex","partner_id":"codex","id":"connection","revision":"1","account_id":"account","release_id":"release"}}','hash')`,
+				`INSERT INTO attempts(id,task_id,state,worker_instance,result) VALUES('a','t','SEND_UNKNOWN','previous','{"state":"SEND_UNKNOWN","execution":"partner_native","partner_run_id":"r","attempt_id":"a","task_id":"t"}')`)
+			putPartnerFixture(t, a, "run", map[string]any{"id": "r", "state": "CANCELLED", "mode": "run", "stop_requested": true, "partner_id": "codex", "process_instance": "previous", "parent_attempt_id": "a", "parent_task_id": "t", "parent_spec_hash": "hash", "connection_id": "connection", "account_id": "account", "connection_revision": 1, "release_id": "release"})
+			if tc.name == "active process" {
+				a.Process = "previous"
+			} else if tc.change != "" {
+				runScheduleSQL(t, a, tc.change)
+			}
+			started := false
+			if err := a.tickOfficialUpdates(90000, func(j officialUpdateRecord) { started = j.Scheduled && j.State == "CHECKING" }); err != nil {
+				t.Fatal(err)
+			}
+			if started != tc.allowed {
+				t.Fatalf("unexpected check start %v", started)
+			}
+			s, err := a.DB.OpenSession(false)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer s.Rollback()
+			_, err = a.agentUpdateConnections(s, officialAgentUpdate{PartnerID: "codex", Baseline: agentBaseline(nil)})
+			if (err == nil) != tc.allowed {
+				t.Fatalf("activation eligibility: %v", err)
+			}
+			res, err := s.Execute("SELECT state FROM attempts WHERE id='a'", nil)
+			if err != nil || len(res.Rows) != 1 || res.Rows[0][0] != "SEND_UNKNOWN" {
+				t.Fatal("parent request was changed")
+			}
+		})
 	}
 }
 

@@ -254,14 +254,44 @@ func (a *App) tickOfficialUpdates(at int64, start func(officialUpdateRecord)) er
 	return err
 }
 
+// A controller can time out before it sees the receipt for a queued run.
+// partner.stop can then cancel that exact queue entry before any worker starts.
+// This is evidence of local idleness only. Never resolve, replay or rewrite the
+// uncertain parent. Incomplete links, any worker event or a live owner still block.
+const queuedCancellationForUpdate = `EXISTS (
+  SELECT 1 FROM core_partner_objects r
+  WHERE a.state='SEND_UNKNOWN' AND a.pid IS NULL AND a.turn_id IS NULL
+    AND a.worker_instance<>? AND a.worker_instance<>''
+    AND r.kind='run' AND r.id=json_extract(a.result,'$.partner_run_id')
+    AND r.id=json_extract(r.data,'$.id') AND r.id<>''
+    AND json_extract(a.result,'$.state')=a.state AND json_extract(a.result,'$.execution')='partner_native'
+    AND json_extract(a.result,'$.attempt_id')=a.id AND json_extract(a.result,'$.task_id')=a.task_id
+    AND json_extract(r.data,'$.mode')='run' AND json_extract(r.data,'$.state')='CANCELLED'
+    AND json_extract(r.data,'$.stop_requested')=1 AND json_extract(r.data,'$.pid') IS NULL
+    AND json_extract(r.data,'$.process_instance')=a.worker_instance
+    AND json_extract(r.data,'$.parent_attempt_id')=a.id AND json_extract(r.data,'$.parent_task_id')=t.id
+    AND json_extract(r.data,'$.parent_spec_hash')=t.spec_hash
+    AND json_extract(r.data,'$.partner_id')=json_extract(t.spec,'$.partner_connection.partner_id')
+    AND json_extract(r.data,'$.release_id')=json_extract(t.spec,'$.partner_connection.release_id')
+    AND json_extract(r.data,'$.account_id')=json_extract(t.spec,'$.partner_connection.account_id')
+    AND json_extract(r.data,'$.connection_id')=json_extract(t.spec,'$.partner_connection.id')
+    AND CAST(json_extract(r.data,'$.connection_revision') AS TEXT)=CAST(json_extract(t.spec,'$.partner_connection.revision') AS TEXT)
+    AND NOT EXISTS (SELECT 1 FROM core_partner_events e WHERE e.run_id=r.id)
+)`
+
 func (a *App) officialUpdateIdle(s *storage.Session) (bool, error) {
 	if a.retiring.Load() {
 		return false, nil
 	}
 	// Limit each lookup to one record. Never materialize model messages or tool logs.
 	// Historic subscription rejection / usage uncertainty is not an active operation.
+	pending, err := s.Execute(`SELECT 1 FROM attempts a LEFT JOIN tasks t ON t.id=a.task_id
+		WHERE a.state NOT IN ('COMPLETED','FAILED','FAILED_NO_SEND','CANCELLED','INTERRUPTED','STOPPED_RUNTIME')
+		AND NOT `+queuedCancellationForUpdate+` LIMIT 1`, []any{a.Process})
+	if err != nil || len(pending.Rows) != 0 {
+		return false, err
+	}
 	queries := []string{
-		"SELECT 1 FROM attempts WHERE state NOT IN ('COMPLETED','FAILED','FAILED_NO_SEND','CANCELLED','INTERRUPTED','STOPPED_RUNTIME') LIMIT 1",
 		"SELECT 1 FROM core_partner_objects WHERE kind IN ('operation','run') AND json_extract(data,'$.state') NOT IN ('COMPLETED','FAILED','FAILED_NO_SEND','CANCELLED','STOPPED_RUNTIME') LIMIT 1",
 		"SELECT 1 FROM core_tool_jobs WHERE state IN ('QUEUED','RUNNING','STOP_REQUESTED','ORPHANED_UNKNOWN','OUTCOME_UNKNOWN','SEND_UNKNOWN','STOP_UNKNOWN') LIMIT 1",
 		"SELECT 1 FROM collaboration WHERE kind='discussion_room' AND json_extract(data,'$.pending.attempt_id') IS NOT NULL LIMIT 1",

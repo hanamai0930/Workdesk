@@ -10,7 +10,14 @@
     },
     "codex-0.174.0-windows-amd64-347f30bf0aec023d": {
       "partner_id": "codex",
+      "default_skills": {"source": "Codex app-server · skills/list · system", "names": ["create-statusline", "imagegen", "openai-docs", "review-agent", "skill-creator", "skill-installer"]},
       "version": "0.174.0",
+      "resume": {"method": "thread/resume", "routes": ["account"], "permission_modes": ["workspace"], "automatic": true}
+    },
+    "codex-0.179.0-windows-amd64-f99bc9c0f209e016": {
+      "partner_id": "codex",
+      "default_skills": {"source": "Codex app-server · skills/list · system", "names": ["create-statusline", "imagegen", "openai-docs", "review-agent", "skill-creator", "skill-installer"]},
+      "version": "0.179.0",
       "resume": {"method": "thread/resume", "routes": ["account"], "permission_modes": ["workspace"], "automatic": true}
     },
     "deepseek-0.2.2-rc.5-windows-amd64-c4b343ff0602332a": {
