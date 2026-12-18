@@ -93,8 +93,10 @@ def validate_locations(base, data, user, profile=None):
         raise ValueError('开发程序或资料位置越出登记范围；未打开资料库。')
     if _overlap(user, base):
         raise ValueError('开发源码和用户资料须分开保存。')
-    if any(_overlap(candidate, protected) for candidate in (base, user, data)
-           for protected in protected_roots(profile)):
+    # One registry snapshot for this check only. A subsequent validation
+    # must pick up changes to the protected locations.
+    protected = protected_roots(profile)
+    if any(_overlap(candidate, root) for candidate in (base, user, data) for root in protected):
         raise ValueError('开发位置与日用位置重叠；未打开资料库。')
 
 

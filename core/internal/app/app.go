@@ -1,6 +1,7 @@
 package app
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/base64"
@@ -106,21 +107,17 @@ func normalize(v any) any {
 	}
 	return v
 }
-func wire(v any) any {
-	switch x := v.(type) {
-	case []byte:
-		return map[string]any{"$bytes": base64.StdEncoding.EncodeToString(x)}
-	case [][]any:
-		r := make([][]any, len(x))
-		for i, row := range x {
-			r[i] = make([]any, len(row))
-			for j, value := range row {
-				r[i][j] = wire(value)
+
+// Execute gives the caller sole ownership of these scanned SQL values.
+func wire(rows [][]any) [][]any {
+	for _, row := range rows {
+		for j, value := range row {
+			if raw, ok := value.([]byte); ok {
+				row[j] = map[string]any{"$bytes": base64.StdEncoding.EncodeToString(raw)}
 			}
 		}
-		return r
 	}
-	return v
+	return rows
 }
 
 func New(p *instance.Profile, db *storage.Store, implementation, source string, log io.Writer) (*App, error) {
@@ -505,11 +502,23 @@ func (a *App) pythonSources() string {
 	}
 	return path
 }
+
+// Only unmodified raw bodies already validated by the bridge decoder.
+type validatedBody json.RawMessage
+
 func response(w http.ResponseWriter, status int, value any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.WriteHeader(status)
+	if body, ok := value.(validatedBody); ok && len(body) > 0 {
+		var escaped bytes.Buffer
+		escaped.Grow(len(body) + 1)
+		json.HTMLEscape(&escaped, body)
+		escaped.WriteByte('\n')
+		_, _ = escaped.WriteTo(w)
+		return
+	}
 	_ = json.NewEncoder(w).Encode(value)
 }
 func failed(w http.ResponseWriter, err error) {

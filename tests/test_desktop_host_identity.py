@@ -16,6 +16,43 @@ desktop=importlib.util.module_from_spec(SPEC);SPEC.loader.exec_module(desktop)
 
 
 class DesktopHostIdentityTests(unittest.TestCase):
+    def test_prepared_window_binds_only_after_verified_entry(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base=Path(tmp)
+            binary=base/'runtime/workdesk-desktop/versions/test/Workdesk.Desktop.exe'
+            binary.parent.mkdir(parents=True)
+            binary.write_bytes(b'fixture')
+            root=binary.parent.parent.parent
+            pointer=root/'current.json'
+            build={'executable':'versions/test/Workdesk.Desktop.exe'}
+            user=base/'user'
+            profile=dict(user_root=str(user),program_root=str(base),python_executable=sys.executable,
+                         channel='development')
+            identity=user/'runtime/desktop/launch-identity.json'
+            process=Mock(pid=17)
+            process.poll.return_value=None
+            with patch.object(desktop.subprocess,'Popen',return_value=process) as spawn, \
+                 patch.object(paths,'process_identity',return_value={'creation':'12'}):
+                pointer.write_text(json.dumps(build))
+                prepare=lambda:desktop.prepare(base,user,title='Workdesk · 开发',lifecycle_profile=profile)
+                self.assertIsNone(prepare())
+                spawn.assert_not_called()
+                pointer.write_text(json.dumps(dict(build,entry_pipe=1)))
+                pending=prepare()
+                self.assertFalse(identity.exists())
+                command=spawn.call_args.args[0]
+                self.assertIn('--entry-pipe',command)
+                self.assertNotIn('--url',command)
+                token='b'*32
+                process.stdin.write.assert_not_called()
+                pending.attach({'origin':'http://127.0.0.1:18766','state':{'token':token,'instance':'this-run'}})
+                pending.close_input()
+                process.stdin.write.assert_called_once_with(f'http://127.0.0.1:18766/s/{token}/\n'.encode('ascii'))
+                process.stdin.close.assert_called_once()
+                raw=identity.read_text(encoding='utf-8')
+                self.assertNotIn(token,raw+str(command))
+                self.assertEqual(json.loads(raw)['process_instance'],'this-run')
+
     def test_title_and_user_root_follow_only_the_new_process(self):
         with tempfile.TemporaryDirectory(prefix='workdesk-desktop-identity-') as tmp:
             base=Path(tmp);binary=base/'runtime/workdesk-desktop/versions/test/Workdesk.Desktop.exe'

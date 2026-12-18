@@ -8,6 +8,16 @@ import (
 
 func TestOwnedJournalReaderSnapshotBackupAndRestart(t *testing.T) {
 	s := initializedStore(t)
+	// Reopen the populated file so the reader, writer and backup exercise
+	// the same per-connection settings used by an existing desktop library.
+	if err := s.Close(); err != nil {
+		t.Fatal(err)
+	}
+	s, err := Open(s.Path(), false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
 	if err := s.ConfigureLocalJournal(); err != nil {
 		t.Fatal(err)
 	}
@@ -28,6 +38,12 @@ func TestOwnedJournalReaderSnapshotBackupAndRestart(t *testing.T) {
 		return tx
 	}
 	original := session(s, false)
+	if local, _ := fixedDrive(s.Path()); local {
+		info, err := original.Execute("PRAGMA mmap_size", nil)
+		if err != nil || len(info.Rows) != 1 || info.Rows[0][0] != int64(67108864) {
+			t.Fatalf("read mapping limit: %v %v", info.Rows, err)
+		}
+	}
 	count(original, 0)
 	writer := session(s, true)
 	if _, err := writer.Execute("INSERT INTO records(title) VALUES('one')", nil); err != nil {

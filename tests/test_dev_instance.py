@@ -20,6 +20,22 @@ SPEC.loader.exec_module(dev)
 
 
 class DevelopmentToolsTests(unittest.TestCase):
+    def test_prepared_window_never_receives_an_unverified_address(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            profile = self.profile(Path(tmp))
+            with patch.object(dev, 'configure_environment', return_value=profile), \
+                 patch.object(dev, '_prepare_desktop') as prepare, \
+                 patch('researchos.workdesk.client.ensure_ui_core', return_value={}), \
+                 patch.object(dev, 'checked_ui', return_value=None) as checked:
+                with self.assertRaisesRegex(ValueError, '身份未核对'):
+                    dev.start(profile)
+                prepare.return_value.attach.assert_not_called()
+                prepare.return_value.close_input.assert_called_once()
+                prepare.reset_mock()
+                checked.return_value = {'origin':'http://127.0.0.1:18766'}
+                self.assertEqual(dev.start(profile, open_window=False)['state'], 'STARTED')
+                prepare.assert_not_called()
+
     def test_internal_unknown_receipt_is_not_an_explicit_rejection(self):
         address = 'http://127.0.0.1:12345/api/v1/command'
         unknown = HTTPError(address, 503, 'Unavailable', {}, BytesIO(b'{"state":"UNKNOWN","no_resend":true}'))

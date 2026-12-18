@@ -34,6 +34,9 @@ class Collaboration(PlanCommands, CandidateCommands, CollaborationScheduler):
     def put(self,db,kind,value):
         db.execute('INSERT INTO collaboration VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data,updated=excluded.updated',
                    (kind,value['id'],canonical(value),time.time()))
+        if kind=='discussion_room' and (value.get('location') or {}).get('channel')=='group':
+            from .workspace_overview import update_room
+            update_room(db,value)
         if kind in ('workspace_chat','workspace_chat_section','work_project','workspace_location_migration'):
             self.directory_changed(db)
         return value

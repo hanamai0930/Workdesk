@@ -6,9 +6,16 @@ import subprocess
 import threading
 import time
 from urllib.error import HTTPError
-from urllib.request import Request,urlopen
+from urllib.request import HTTPDefaultErrorHandler,HTTPErrorProcessor,HTTPHandler,OpenerDirector,Request
 
 from .paths import Locations,clean_env,implementation_revision,process_identity
+
+# Local control speaks HTTP on loopback only. Avoid loading proxy settings
+# and the system TLS certificate store, and never follow a redirect with a token.
+_loopback = OpenerDirector()
+for _handler in (HTTPHandler, HTTPDefaultErrorHandler, HTTPErrorProcessor):
+    _loopback.add_handler(_handler())
+urlopen = _loopback.open
 
 
 # Existing in-flight work must remain stoppable during a code/root transition.

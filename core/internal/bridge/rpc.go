@@ -3,6 +3,7 @@ package bridge
 
 import (
 	"bufio"
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -32,8 +33,8 @@ type message struct {
 	Error  *RPCError       `json:"error,omitempty"`
 }
 type outbound struct {
-	ctx context.Context
-	msg message
+	ctx   context.Context
+	frame []byte
 }
 type Peer struct {
 	cmd      *exec.Cmd
@@ -95,13 +96,19 @@ func (p *Peer) finish() {
 		}
 	})
 }
-func (p *Peer) send(ctx context.Context, m message) error {
+func (p *Peer) send(ctx context.Context, m any) error {
+	// Encode each complete frame once. In particular a large query result
+	// need not be serialized and then scanned again as a raw JSON field.
+	var frame bytes.Buffer
+	if err := json.NewEncoder(&frame).Encode(m); err != nil {
+		return err
+	}
 	select {
 	case <-p.done:
 		return errors.New("兼容连接已退出；未自动重发")
 	case <-ctx.Done():
 		return ctx.Err()
-	case p.outgoing <- outbound{ctx, m}:
+	case p.outgoing <- outbound{ctx, frame.Bytes()}:
 		return nil
 	}
 }
@@ -109,7 +116,6 @@ func (p *Peer) send(ctx context.Context, m message) error {
 // Only this goroutine can block in an OS pipe write. Callers can still
 // cancel. A partially written frame must finish as one frame or disconnect.
 func (p *Peer) writeFrames() {
-	encoder := json.NewEncoder(p.input)
 	for {
 		select {
 		case <-p.done:
@@ -123,7 +129,7 @@ func (p *Peer) writeFrames() {
 			if item.ctx.Err() != nil {
 				continue
 			}
-			if err := encoder.Encode(item.msg); err != nil {
+			if n, err := p.input.Write(item.frame); err != nil || n != len(item.frame) {
 				p.finish()
 				return
 			}
@@ -142,16 +148,21 @@ func (p *Peer) read(r io.Reader) {
 		if m.Method != "" {
 			go func(m message) {
 				value, err := p.handler(m.Method, m.Params)
-				reply := message{ID: m.ID}
-				if err != nil {
-					var rpc *RPCError
-					if errors.As(err, &rpc) {
-						reply.Error = rpc
-					} else {
-						reply.Error = &RPCError{Message: err.Error(), Type: "RuntimeError"}
+				if err == nil {
+					err = p.send(context.Background(), struct {
+						ID     string `json:"id"`
+						Result any    `json:"result"`
+					}{m.ID, value})
+					if err == nil {
+						return
 					}
+				}
+				reply := message{ID: m.ID}
+				var rpc *RPCError
+				if errors.As(err, &rpc) {
+					reply.Error = rpc
 				} else {
-					reply.Result, _ = json.Marshal(value)
+					reply.Error = &RPCError{Message: err.Error(), Type: "RuntimeError"}
 				}
 				_ = p.send(context.Background(), reply)
 			}(m)

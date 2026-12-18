@@ -87,6 +87,12 @@ func Open(path string, allowMigration bool) (*Store, error) {
 	q.Add("_pragma", "busy_timeout(5000)")
 	q.Add("_pragma", "foreign_keys(1)")
 	q.Add("_pragma", "trusted_schema(0)")
+	// Allow SQLite to map up to 64 MiB of an existing local database on
+	// demand. The OS shares read pages across the pool. Unmapped ranges
+	// still use normal SQLite reads. Do not change migrations or remote files.
+	if local, _ := fixedDrive(abs); local && !allowMigration {
+		q.Add("_pragma", "mmap_size(67108864)")
+	}
 	u.RawQuery = q.Encode()
 	db, err := sql.Open("sqlite", u.String())
 	if err != nil {
@@ -226,6 +232,11 @@ func (s *Store) Schema() (string, error) {
 // partner catalog, quota and session queries on the read side of the bridge.
 func partnerReadIndexes(tx *Session) error {
 	for _, q := range []string{
+		// Startup checks every run and operation, even when its mode or
+		// state is missing. Invalid data must still reach recovery.
+		`CREATE INDEX IF NOT EXISTS core_partner_recovery ON core_partner_objects(
+			kind,id,CASE WHEN json_valid(data) THEN json_extract(data,'$.state') END)
+			WHERE kind IN ('run','operation')`,
 		`CREATE INDEX IF NOT EXISTS core_partner_runs_models ON core_partner_objects(
 			json_extract(data,'$.account_id'), json_extract(data,'$.release_id'), json_extract(data,'$.created') DESC)
 			WHERE kind='run' AND json_valid(data)`,
@@ -242,6 +253,32 @@ func partnerReadIndexes(tx *Session) error {
 			WHERE kind='run' AND json_valid(data)`,
 		`CREATE INDEX IF NOT EXISTS core_partner_runs_attempt ON core_partner_objects(json_extract(data,'$.parent_attempt_id'))
 			WHERE kind='run' AND json_valid(data)`,
+		// Runtime attention checks only need ownership and state until a run
+		// is selected. Keep prompts, responses and approvals out of the index.
+		`CREATE INDEX IF NOT EXISTS core_partner_runs_monitor ON core_partner_objects(
+			id, coalesce(json_extract(data,'$.parent_task_id'),NULL),
+			coalesce(json_extract(data,'$.parent_attempt_id'),NULL),
+			coalesce(json_extract(data,'$.parent_spec_hash'),NULL),
+			coalesce(json_extract(data,'$.state'),NULL))
+			WHERE kind='run' AND json_valid(data) AND json_extract(data,'$.mode')='run'`,
+		// Match partner_usage._usage_runs. Only billing metadata is indexed.
+		// Prompt excerpts are read separately for independent task titles.
+		`CREATE INDEX IF NOT EXISTS core_partner_runs_meter ON core_partner_objects(
+			id, coalesce(json_extract(data,'$.parent_task_id'),''),
+			coalesce(json_object(
+				'id',json_extract(data,'$.id'), 'mode',json_extract(data,'$.mode'),
+				'account_id',json_extract(data,'$.account_id'), 'partner_id',json_extract(data,'$.partner_id'),
+				'connection_id',json_extract(data,'$.connection_id'), 'parent_task_id',json_extract(data,'$.parent_task_id'),
+				'parent_attempt_id',json_extract(data,'$.parent_attempt_id'), 'project_id',json_extract(data,'$.project_id'),
+				'state',json_extract(data,'$.state'), 'created',json_extract(data,'$.created'), 'updated',json_extract(data,'$.updated'),
+				'secret_version',json_extract(data,'$.secret_version'), 'api_provider',json_extract(data,'$.api_provider'),
+				'resolved_model',json_extract(data,'$.resolved_model'), 'local_exit_confirmed',json_extract(data,'$.local_exit_confirmed'),
+				'connection_snapshot',json_object('route',json_extract(data,'$.connection_snapshot.route'),
+					'model',json_extract(data,'$.connection_snapshot.model'),
+					'api_provider',json_extract(data,'$.connection_snapshot.api_provider'),
+					'driver_provider',json_extract(data,'$.connection_snapshot.driver_provider')),
+				'result',json_object('model',json_extract(data,'$.result.model'),'usage',data->'$.result.usage')),NULL))
+			WHERE kind='run' AND json_valid(data) AND json_extract(data,'$.mode')='run'`,
 		`CREATE INDEX IF NOT EXISTS core_partner_events_compaction ON core_partner_events(run_id,seq)
 			WHERE json_valid(data) AND (json_extract(data,'$.native.method')='turn/started'
 			OR (json_extract(data,'$.native.method')='item/completed' AND json_extract(data,'$.native.params.item.type')='contextCompaction')
@@ -509,9 +546,9 @@ func (tx *Session) Execute(query string, args []any) (Result, error) {
 		rows.Close()
 		return result, dbError(err)
 	}
+	pointers := make([]any, len(result.Columns))
 	for rows.Next() {
 		row := make([]any, len(result.Columns))
-		pointers := make([]any, len(row))
 		for i := range row {
 			pointers[i] = &row[i]
 		}

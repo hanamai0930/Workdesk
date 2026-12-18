@@ -1,5 +1,6 @@
 import {useEffect,useMemo,useRef,useState} from 'react';
 import {coreClient} from '../core/client';
+import {takeFirstRead} from '../core/launch';
 import type {ChatRead,WorkspaceChat} from './workspace-chat-data';
 
 type Directory=Pick<ChatRead,'projects'|'chats'|'sections'>;
@@ -9,8 +10,16 @@ type Page={version:string;next?:number|null;chats:WorkspaceChat[];restart?:boole
 type First=Directory&Page&{unchanged?:boolean};
 const empty:Options={connections:{connections:[],endpoints:[]}};
 const errorText=(e:unknown)=>e instanceof Error?e.message:String(e);
-const get=<T>(signal:AbortSignal,fields:Record<string,string>)=>
-  coreClient.request<T>('v1/workspace-chats?'+new URLSearchParams(fields),{signal});
+async function get<T>(signal:AbortSignal,fields:Record<string,string>){
+  const query=new URLSearchParams(fields).toString();
+  const early=takeFirstRead(query);
+  if(early){
+    const value=await early;
+    signal.throwIfAborted();
+    if(value!==undefined)return value as T;
+  }
+  return coreClient.request<T>('v1/workspace-chats?'+query,{signal});
+}
 
 // Directory, account policy and disk usage have independent lifetimes. A route
 // change never cancels the directory or asks for a second copy of it.

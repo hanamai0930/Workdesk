@@ -15,14 +15,14 @@ import sys
 import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
-from urllib.request import Request, urlopen
+from urllib.request import Request
 import uuid
 
 BASE = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(BASE / 'src'))
+from researchos.workdesk.client import urlopen
 from researchos.workdesk.instance import configure_environment, load_profile
 from researchos.workdesk.paths import atomic_json, process_identity
-from researchos.workdesk.persistence import BACKUP_SECONDS, MAX_TOTAL, snapshot_file_limit
 from researchos.workdesk.store import digest
 from researchos.workdesk.workspace import io_path
 
@@ -154,6 +154,7 @@ def checked_ui(profile):
 
 
 def command(profile, backend, kind, payload, *, operation_id=None):
+    from researchos.workdesk.persistence import BACKUP_SECONDS
     identity = operation_id or str(uuid.uuid4())
     record = Path(profile['user_root']) / 'runtime/dev-operations' / (identity + '.json')
     if operation_id and record.exists():
@@ -392,6 +393,24 @@ def activate_window(saved):
     api.EnumWindows(activate, 0)
 
 
+def _desktop_host(profile):
+    from importlib.util import module_from_spec, spec_from_file_location
+    spec = spec_from_file_location('workdesk_desktop_host', Path(profile['program_root']) / 'workdesk-ui/desktop_host.py')
+    host = module_from_spec(spec)
+    spec.loader.exec_module(host)
+    return host
+
+
+def _prepare_desktop(profile):
+    if os.name != 'nt' or not (Path(profile['user_root']) / 'config/core.json').is_file():
+        return None
+    if active_desktop(profile):
+        return None
+    title = 'Workdesk · 开发' if profile['channel'] == 'development' else None
+    return _desktop_host(profile).prepare(profile['program_root'], profile['user_root'], title=title,
+                                          lifecycle_profile=profile)
+
+
 def open_desktop(profile, ui):
     previous = active_desktop(profile)
     if ui and previous:
@@ -403,10 +422,7 @@ def open_desktop(profile, ui):
             raise ValueError('此窗口使用旧版启动记录，请在原窗口完成当前操作并关闭，再打开 Workdesk。')
         if _close_desktop(profile)['state'] == 'CLOSE_REQUESTED':
             raise ValueError('请先关闭原有 Workdesk 窗口。')
-    from importlib.util import module_from_spec, spec_from_file_location
-    spec = spec_from_file_location('workdesk_desktop_host', Path(profile['program_root']) / 'workdesk-ui/desktop_host.py')
-    host = module_from_spec(spec)
-    spec.loader.exec_module(host)
+    host = _desktop_host(profile)
     title = 'Workdesk · 开发' if profile['channel'] == 'development' else None
     if not ui or not host.launch(ui['origin'] + '/s/' + ui['state']['token'] + '/', profile['program_root'], profile['user_root'], title=title, lifecycle_profile=profile):
         raise ValueError('桌面窗口未能打开，请核对 WebView2 运行环境。')
@@ -427,14 +443,24 @@ def start(profile, *, open_window=True):
     configured = configure_environment(profile['program_root'])
     if configured != profile:
         raise ValueError('实例配置已变化，请重新启动。')
-    from researchos.workdesk.client import ensure_ui_core
-    if ensure_ui_core(profile) is not None:
-        ui = checked_ui(profile)
-        if ui is None:
-            raise ValueError('Go核心已连接但界面身份未核对。')
-        if open_window:
-            open_desktop(profile, ui)
-        return {'state': 'STARTED', 'instance_id': profile['instance_id'], 'ui_origin': ui['origin'], 'core_engine': 'go'}
+    # Prepare WebView while verifying the selected build and opening the
+    # library. A failed or cancelled start closes the pipe without publishing
+    # a bearer URL. Existing windows and older hosts keep the reuse path.
+    pending = _prepare_desktop(profile) if open_window else None
+    try:
+        from researchos.workdesk.client import ensure_ui_core
+        if ensure_ui_core(profile) is not None:
+            ui = checked_ui(profile)
+            if ui is None:
+                raise ValueError('Go核心已连接但界面身份未核对。')
+            if pending:
+                pending.attach(ui)
+            elif open_window:
+                open_desktop(profile, ui)
+            return {'state': 'STARTED', 'instance_id': profile['instance_id'], 'ui_origin': ui['origin'], 'core_engine': 'go'}
+    finally:
+        if pending:
+            pending.close_input()
     if profile['channel'] == 'release':
         raise ValueError('安装版核心选择缺失，请重新运行安装程序。')
     python = Path(profile['python_executable'])
@@ -692,6 +718,7 @@ def close_desktop(profile, pid, *, probe=False, pause_running=False):
 
 
 def package_files(root, manifest):
+    from researchos.workdesk.persistence import MAX_TOTAL, snapshot_file_limit
     if manifest.get('schema') != 1 or not isinstance(manifest.get('files'), dict):
         raise ValueError('开发备份清单格式无效。')
     body = {k: v for k, v in manifest.items() if k != 'manifest_hash'}

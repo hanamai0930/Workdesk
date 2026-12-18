@@ -8,22 +8,26 @@ import (
 	"golang.org/x/sys/windows"
 )
 
+func fixedDrive(name string) (bool, error) {
+	path, err := filepath.EvalSymlinks(name)
+	if err != nil {
+		return false, err
+	}
+	file, err := windows.UTF16PtrFromString(path)
+	if err != nil {
+		return false, err
+	}
+	volume := make([]uint16, 32768)
+	return windows.GetVolumePathName(file, &volume[0], uint32(len(volume))) == nil &&
+		windows.GetDriveType(&volume[0]) == windows.DRIVE_FIXED, nil
+}
+
 // ConfigureLocalJournal runs once after validation under the owner's lock,
 // before any bridge sessions exist. Long transcript reads must not hold up
 // commits from the native worker. Keep migrations and network disks untouched.
 func (s *Store) ConfigureLocalJournal() error {
-	path, err := filepath.EvalSymlinks(s.path)
-	if err != nil {
+	if local, err := fixedDrive(s.path); !local {
 		return err
-	}
-	file, err := windows.UTF16PtrFromString(path)
-	if err != nil {
-		return err
-	}
-	volume := make([]uint16, 32768)
-	if windows.GetVolumePathName(file, &volume[0], uint32(len(volume))) != nil ||
-		windows.GetDriveType(&volume[0]) != windows.DRIVE_FIXED {
-		return nil
 	}
 	conn, err := s.db.Conn(s.ctx)
 	if err != nil {

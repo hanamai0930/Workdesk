@@ -23,7 +23,10 @@ internal sealed class ChatView {
 }
 
 internal sealed partial class WorkdeskHost : Form {
-    readonly Uri shellUrl;
+    Uri shellUrl;
+    readonly Stopwatch startup = Stopwatch.StartNew();
+    long browserReady, entryReady, pageReady, editorReady;
+    readonly bool measureEditor;
     readonly string userRoot;
     readonly string reportPath;
     readonly string probeBase;
@@ -54,8 +57,10 @@ internal sealed partial class WorkdeskHost : Form {
     [STAThread] static void Main(string[] args) {
         string url = null, root = null, report = null, probe = null, title = "Workdesk · 工作台";
         string program = null, channel = null, python = null;
+        bool entryPipe=false;
         for (int i=0; i+1<args.Length; i+=2) {
             if (args[i]=="--url") url=args[i+1];
+            else if (args[i]=="--entry-pipe" && args[i+1]=="1") entryPipe=true;
             else if (args[i]=="--user-root") root=args[i+1];
             else if (args[i]=="--report") report=args[i+1];
             else if (args[i]=="--probe-base") probe=args[i+1];
@@ -65,8 +70,10 @@ internal sealed partial class WorkdeskHost : Form {
             else if (args[i]=="--lifecycle-python") python=args[i+1];
             else return;
         }
-        Uri uri;
-        if (!Uri.TryCreate(url, UriKind.Absolute, out uri) || uri.Scheme!="http" || uri.Host!="127.0.0.1" || !String.IsNullOrEmpty(uri.UserInfo) || !uri.AbsolutePath.StartsWith("/s/")) return;
+        Uri uri=null;
+        if (entryPipe) {
+            if(url!=null || channel==null || probe!=null)return;
+        } else if (!Uri.TryCreate(url, UriKind.Absolute, out uri) || uri.Scheme!="http" || uri.Host!="127.0.0.1" || !String.IsNullOrEmpty(uri.UserInfo) || !uri.AbsolutePath.StartsWith("/s/")) return;
         if (String.IsNullOrEmpty(root) || !Path.IsPathRooted(root)) return;
         if (title!="Workdesk · 工作台" && title!="Workdesk · 开发") return;
         if(channel!=null || program!=null || python!=null) {
@@ -96,6 +103,7 @@ internal sealed partial class WorkdeskHost : Form {
                  string program, string channel, string python) {
         shellUrl=url;userRoot=root;reportPath=report;probeBase=probe;
         programRoot=program;lifecycleChannel=channel;lifecyclePython=python;
+        measureEditor=channel=="development" && Environment.GetEnvironmentVariable("WORKDESK_MEASURE_STARTUP")=="1";
         Text=title;AutoScaleMode=AutoScaleMode.None;
         Size=new Size(1440,900);MinimumSize=new Size(780,560);
         StartPosition=FormStartPosition.CenterScreen;
@@ -260,11 +268,47 @@ internal sealed partial class WorkdeskHost : Form {
             closeShortcut=true;
         base.WndProc(ref msg);
     }
+    static Uri ReadEntry() {
+        // The controller owns this anonymous pipe. There is no rendezvous
+        // file or reusable launch URL, and EOF cancels an unverified launch.
+        try {
+            using(var input=Console.OpenStandardInput()) {
+                var line=new StringBuilder();
+                for(int i=0;i<128;i++) {
+                    int ch=input.ReadByte();
+                    if(ch==10) {
+                        string raw=line.ToString();
+                        Uri uri;
+                        if(Regex.IsMatch(raw,@"\Ahttp://127\.0\.0\.1:[1-9][0-9]{0,4}/s/[A-Za-z0-9_-]{32}/\z",RegexOptions.CultureInvariant)
+                            && Uri.TryCreate(raw,UriKind.Absolute,out uri))return uri;
+                        return null;
+                    }
+                    if(ch<32 || ch>126)return null;
+                    line.Append((char)ch);
+                }
+            }
+        } catch(IOException) {}
+        return null;
+    }
     async Task Initialize() {
         try {
+            Task<Uri> entry=null;
+            Label opening=null;
+            if(shellUrl==null) {
+                entry=Task.Run(new Func<Uri>(ReadEntry));
+                opening=new Label{Dock=DockStyle.Fill,BackColor=Color.White,ForeColor=Color.FromArgb(50,65,94),
+                    Text="正在打开 Workdesk…",TextAlign=ContentAlignment.MiddleCenter};
+                Controls.Add(opening);opening.BringToFront();
+            }
             var env=await CoreWebView2Environment.CreateAsync(null,Path.Combine(userRoot,"runtime","desktop","shell"));
             await shell.EnsureCoreWebView2Async(env);
+            browserReady=startup.ElapsedMilliseconds;
             shell.CoreWebView2.Settings.AreHostObjectsAllowed=false;
+            if(entry!=null) {
+                shellUrl=await entry;
+                if(shellUrl==null) {allowClose=true;Close();return;}
+            }
+            entryReady=startup.ElapsedMilliseconds;
             shell.CoreWebView2.NavigationStarting+=(sender,e)=> {
                 Uri target;
                 if (!Uri.TryCreate(e.Uri,UriKind.Absolute,out target) || target.GetLeftPart(UriPartial.Authority)!=shellUrl.GetLeftPart(UriPartial.Authority) || !target.AbsolutePath.StartsWith(shellUrl.AbsolutePath)) e.Cancel=true;
@@ -281,7 +325,11 @@ internal sealed partial class WorkdeskHost : Form {
                     child.Show(this);
                 } else if(target.Scheme=="https")OpenExternal(target);
             };
-            shell.CoreWebView2.NavigationCompleted+=(sender,e)=>{if(probeBase!=null && e.IsSuccess)StartProbe();};
+            shell.CoreWebView2.NavigationCompleted+=(sender,e)=>{
+                if(opening!=null){opening.Dispose();opening=null;}
+                if(pageReady==0 && e.IsSuccess){pageReady=startup.ElapsedMilliseconds;WriteReport();}
+                if(probeBase!=null && e.IsSuccess)StartProbe();
+            };
             shell.CoreWebView2.WebMessageReceived+=async (sender,e)=> {
                 try {
                     Uri source=new Uri(e.Source);
@@ -295,6 +343,10 @@ internal sealed partial class WorkdeskHost : Form {
                             else if(value=="tray"||value=="exit")closePreference=lifecycleChannel!=null?value:"keyboard";
                         } else if(windowAction=="shortcut-close" && m.Count==2) CloseFromShortcut();
                         else if(windowAction=="hide-to-tray" && m.Count==2 && lifecycleChannel!=null) HideToTray();
+                        else if(measureEditor && editorReady==0 && windowAction=="editor-ready" && m.Count==2 && source.AbsolutePath==shellUrl.AbsolutePath) {
+                            editorReady=startup.ElapsedMilliseconds;
+                            WriteReport();
+                        }
                         return;
                     }
                     if (!m.ContainsKey("channel")) return;
@@ -342,10 +394,34 @@ internal sealed partial class WorkdeskHost : Form {
                 "if(!e.isTrusted||e.button!==0||!a||a.dataset.workLoginManaged==='true'||a.protocol!=='http:'||!['127.0.0.1','localhost','[::1]'].includes(a.hostname)||"+
                 "!new RegExp("+json.Serialize("^(?:"+WorkLoginRoute+")$")+").test(location.hash))return;"+
                 "e.preventDefault();chrome.webview.postMessage({channel:'workdesk.work.login',url:a.href});},true);");
+            // Opt-in local timing without enabling the WebView accessibility tree.
+            // Only check the main composer's layout. Never read or set its value.
+            if(measureEditor)await shell.CoreWebView2.AddScriptToExecuteOnDocumentCreatedAsync(
+                "if(window===top && location.origin==="+json.Serialize(shellUrl.GetLeftPart(UriPartial.Authority))+" && location.pathname==="+json.Serialize(shellUrl.AbsolutePath)+@")
+                document.addEventListener('DOMContentLoaded',()=>{
+                    const until=performance.now()+10000;
+                    let last=null;
+                    function check(){
+                        const box=document.querySelector('#workspace-stage textarea:is([aria-label=聊天消息],[aria-label=委托指令]):enabled:not([readonly])');
+                        if(box && !box.closest('[inert]') && document.visibilityState==='visible'){
+                            const r=box.getBoundingClientRect();
+                            if(r.width>165 && r.height>=15 && document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===box){
+                                if(last===box){
+                                    chrome.webview.postMessage({channel:'workdesk.window',action:'editor-ready'});
+                                    return;
+                                }
+                                last=box;
+                            }else last=null;
+                        }else last=null;
+                        if(performance.now()<until)requestAnimationFrame(check);
+                    }
+                    requestAnimationFrame(check);
+                },{once:true});");
             shell.Source=shellUrl;WriteReport();
         } catch(Exception exc) {
             WriteFailure(exc);
             MessageBox.Show("Workdesk桌面视图未能启动。请查看本地桌面诊断记录。","Workdesk",MessageBoxButtons.OK,MessageBoxIcon.Error);
+            allowClose=true;
             Close();
         }
     }
@@ -481,7 +557,7 @@ internal sealed partial class WorkdeskHost : Form {
         try {
             var views=new Dictionary<string,object>();foreach(var pair in chats)views[pair.Key]=new {status=pair.Value.Status,host=pair.Value.Host,visible=pair.Value.View.Visible};
             Directory.CreateDirectory(Path.GetDirectoryName(reportPath));
-            File.WriteAllText(reportPath,json.Serialize(new {engine="WebView2",title=Text,active=selected,chat_visible=wantsChat,views=views,width=ClientSize.Width,height=ClientSize.Height,window_width=Width,window_height=Height,pid=Process.GetCurrentProcess().Id,updated=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()/1000.0,remote_host_objects=false,remote_web_messages=false}));
+            File.WriteAllText(reportPath,json.Serialize(new {engine="WebView2",browser_ready_ms=browserReady,entry_ready_ms=entryReady,page_ready_ms=pageReady,editor_ready_ms=editorReady,title=Text,active=selected,chat_visible=wantsChat,views=views,width=ClientSize.Width,height=ClientSize.Height,window_width=Width,window_height=Height,pid=Process.GetCurrentProcess().Id,updated=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds()/1000.0,remote_host_objects=false,remote_web_messages=false}));
         }catch(IOException) {}
     }
 }

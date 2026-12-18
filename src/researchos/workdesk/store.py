@@ -111,6 +111,10 @@ class Store:
             CREATE INDEX IF NOT EXISTS event_task ON events(task_id,seq);
             CREATE INDEX IF NOT EXISTS event_attempt_kind ON events(attempt_id,kind,seq);
             CREATE INDEX IF NOT EXISTS attempt_task ON attempts(task_id,started);
+            CREATE INDEX IF NOT EXISTS task_usage_fields ON tasks(id,
+                coalesce(json_extract(spec,'$.provider'),NULL),coalesce(json_extract(spec,'$.interaction'),''),
+                coalesce(json_extract(spec,'$.budget.cny'),NULL),coalesce(json_extract(spec,'$.execution'),''),
+                coalesce(json_extract(spec,'$.runtime_mode'),NULL),coalesce(json_extract(spec,'$.qwen_runtime'),NULL));
             CREATE INDEX IF NOT EXISTS task_campaign ON tasks(json_extract(spec,'$.campaign'),id);
             CREATE INDEX IF NOT EXISTS task_cards ON tasks(created DESC,id,project_id,title,state,updated,
                 json_extract(spec,'$.interaction'),json_extract(spec,'$.work_scene'),
@@ -137,6 +141,8 @@ class Store:
                 if statement.strip():db.execute(statement)
             from .workspace_search import ensure_index
             ensure_index(db)
+            from .workspace_overview import ensure_index as ensure_overview_index
+            ensure_overview_index(db)
             prior = db.execute("SELECT value FROM meta WHERE key='schema'").fetchone()
             if prior and prior[0] not in ({'1','2','3'} if self.managed or self.offline_v2 else {'1'}):
                 raise ValueError('不支持的后端数据版本；未覆盖已有库。')

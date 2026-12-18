@@ -75,7 +75,8 @@ class Handler(BaseHTTPRequestHandler):
                 value=report_project(self.server.service.store,args)
             elif parsed.path=='/api/v1/settings-usage':
                 from .settings_usage import overview
-                value=overview(self.server.service,args.get('days',[7])[0])
+                value=overview(self.server.service,args.get('days',[7])[0],
+                               quota_only=args.get('scope',[''])[0]=='quotas')
             elif parsed.path=='/api/v1/settings-token-usage':
                 from .usage_report import report
                 value=report(self.server.service,*(args.get(key,[default])[0] for key,default in

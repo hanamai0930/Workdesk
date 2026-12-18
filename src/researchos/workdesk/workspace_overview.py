@@ -1,6 +1,7 @@
 """Read-only project navigation. Views never schedule, claim acceptance or scan live files."""
 from collections import defaultdict
 from itertools import chain, islice
+import json
 import re
 from urllib.parse import quote
 
@@ -21,6 +22,127 @@ WAIT = {'等待授权','等待审批','等待补充','回执待核对','停止�
 LIVE = {'执行中','已受理','正在提交','排队中','正在停止'}
 RECENT = 32
 LEGACY_SOURCE = re.compile(r'(协作成果/[a-f0-9-]{12}/\d{2}-[\w.-]+)\s*[（(]交付指纹\s*([a-f0-9]{12,64})[）)]')
+
+
+# A discussion needs just its first visible goal and completed respondents.
+# Task, delivery, approval and dependency cases still use module() below.
+# Escaped legacy records also use the original parser for exact references.
+_COMPLEX = r"""json_array_length(r.data,'$.reply_active')>0
+    OR r.data->>'$.location.side' IS NOT 'chat'
+    OR r.data->>'$.messages[0].role' IS NOT 'user'
+    OR coalesce(r.data->>'$.messages[0].location.channel','group')!='group'
+    OR instr(r.data,'"project_base"') OR instr(r.data,'"project_sources"')
+    OR instr(r.data,'交付指纹') OR instr(r.data,'\u')"""
+_PLAIN = """NOT instr(r.data,'"handoff"') AND NOT instr(r.data,'"choice"')
+      AND NOT instr(r.data,'"boundary_warning"')"""
+_DETAIL = f"""CASE WHEN {_COMPLEX} THEN 1
+    WHEN coalesce(json_array_length(r.data,'$.replies'),0)=0 THEN 0
+    WHEN json_array_length(r.data,'$.replies')=1
+      AND r.data->>'$.replies[0].status'='completed'
+      AND r.data->>'$.replies[0].message_id'=r.data->>'$.messages[0].id'
+      AND r.data->>'$.replies[0].member.provider' IS NOT NULL
+      AND NOT coalesce(r.data->>'$.messages[0].flow.work',0)
+      AND {_PLAIN} THEN 0
+    ELSE 1 END"""
+
+
+# Store only the byte range of the rendered goal. A direct slice avoids
+# parsing the entire transcript on each read. Escaped text that isn't present
+# literally in the JSON goes through SQLite's original extraction path.
+_GOAL = "substr(r.data->>'$.messages[0].text',1,420)"
+_OFFSET = f"instr(CAST(r.data AS BLOB),CAST({_GOAL} AS BLOB))"
+_SIZE = f"length(CAST({_GOAL} AS BLOB))"
+
+
+def _completed_rows(condition):
+    # Only store the set of providers and latest reply time. Check every
+    # origin against visible group messages, including after import or edit.
+    # Materialize identifiers, never the bodies of a large batch of rooms.
+    return f"""INSERT INTO overview_completed(room,stamp,providers,latest)
+        WITH rooms AS MATERIALIZED (
+          SELECT r.id FROM collaboration r WHERE {condition} AND r.kind='discussion_room'
+            AND r.data->>'$.location.channel'='group' AND json_array_length(r.data,'$.replies')>1
+            AND NOT coalesce(({_COMPLEX}),0) AND {_PLAIN}
+        ), origins AS MATERIALIZED (
+          SELECT r.id AS room,m.value->>'$.id' AS message FROM rooms ids
+          CROSS JOIN collaboration r ON r.id=ids.id CROSS JOIN json_each(r.data,'$.messages') m
+          WHERE coalesce(m.value->>'$.location.channel','group')='group'
+            AND NOT coalesce(m.value->>'$.flow.work',0)
+        )
+        SELECT r.id,r.updated,json_group_array(DISTINCT p.value->>'$.member.provider'),
+               max(coalesce(nullif(p.value->>'$.ended_at',0),p.value->>'$.at'))
+        FROM rooms ids CROSS JOIN collaboration r ON r.id=ids.id CROSS JOIN json_each(r.data,'$.replies') p
+        LEFT JOIN origins o ON o.room=r.id AND o.message=p.value->>'$.message_id'
+        GROUP BY r.id HAVING min(CASE WHEN o.message IS NOT NULL AND p.value->>'$.status'='completed'
+            AND json_type(p.value,'$.member.provider')='text' THEN 1 ELSE 0 END)=1"""
+
+
+def ensure_index(db):
+    # Metadata and offsets only. Never duplicate titles or message bodies.
+    db.execute(f"""CREATE INDEX IF NOT EXISTS overview_group_rows ON collaboration(
+        json_extract(data,'$.project_id'),updated DESC,id,data->>'$.location.chat_id',
+        data->>'$.updated',data->>'$.replies[0].member.provider',data->>'$.replies[0].ended_at',
+        data->>'$.replies[0].at',{_DETAIL.replace('r.data','data')},
+        {_OFFSET.replace('r.data','data')},{_SIZE.replace('r.data','data')})
+        WHERE kind='discussion_room' AND data->>'$.location.channel'='group'""")
+    # Rebuild existing rooms once. Snapshots permit plain tables and indexes
+    # only. New summaries are maintained by the room writer, in its transaction.
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='overview_completed'").fetchone():
+        return
+    db.execute("""CREATE TABLE overview_completed(
+        room TEXT PRIMARY KEY REFERENCES collaboration(id) ON DELETE CASCADE,
+        stamp REAL NOT NULL,providers TEXT NOT NULL,latest REAL) WITHOUT ROWID""")
+    db.execute(_completed_rows('1'))
+
+
+def update_room(db,room):
+    db.execute("DELETE FROM overview_completed WHERE room=?",(room['id'],))
+    if len(room.get('replies') or ())>1 and not room.get('reply_active'):
+        db.execute(_completed_rows('r.id=?'),(room['id'],))
+
+
+def project_rows(db,pid,work):
+    """Keep original room ordering and visibility without shipping every transcript."""
+    detail = f"({_DETAIL}) AND multi.room IS NULL"
+    params = [pid,pid]
+    if work:
+        # A linked task can change the status, time and pending actions even
+        # for a room with no saved reply. Keep its exact original messages.
+        detail += " OR r.data->>'$.location.chat_id' IN (SELECT value FROM json_each(?1))"
+        params.insert(0,json.dumps(list(work)))
+    sql = f"""SELECT c.data->>'$.title',r.data->>'$.location.chat_id',r.data->>'$.updated',
+        {detail},CASE WHEN ({detail}) THEN r.data
+            WHEN {_OFFSET}>0 THEN CAST(substr(CAST(r.data AS BLOB),{_OFFSET},{_SIZE}) AS TEXT)
+            ELSE {_GOAL} END,
+        r.data->>'$.replies[0].member.provider',r.data->>'$.replies[0].ended_at',r.data->>'$.replies[0].at',
+        multi.providers,multi.latest
+        FROM collaboration r CROSS JOIN collaboration c
+        LEFT JOIN overview_completed multi ON multi.room=r.id AND multi.stamp=r.updated
+        WHERE r.kind='discussion_room' AND r.data->>'$.location.channel'='group'
+          AND json_extract(r.data,'$.project_id')=?
+          AND c.kind='workspace_chat' AND c.id=r.data->>'$.location.chat_id'
+          AND c.data->>'$.project_id'=? AND COALESCE(c.data->>'$.archived',0)=0
+        ORDER BY r.updated DESC,r.id"""
+    groups = {}
+    for title,chat,updated,detailed,value,partner,ended,at,group,latest in db.execute(sql,params):
+        if detailed:
+            yield title,json.loads(value)
+        elif group:
+            if group not in groups:
+                groups[group] = sorted(json.loads(group))
+            yield title,(chat,title,max(updated,latest),value,*groups[group])
+        elif partner:
+            yield title,(chat,title,max(updated,ended or at),value,partner)
+        else:
+            yield title,(chat,title,updated,value)
+
+
+def discussion(row):
+    chat,title,updated,goal,*partners = row
+    place = dict(chat_id=chat,channel='group',side='chat')
+    return dict(id=chat,title=title,goal=goal,updated=updated,partners=partners,
+                state='已回复' if partners else '讨论',problem='',href=workspace_message_href(place),
+                activity=[],pending=[],depends_on=[],deliveries=[],tasks=[])
 
 
 def decision_view(service,db,pid):
@@ -161,15 +283,15 @@ def source_rooms(db,project_id,rooms):
 
 
 def overview(service,project_id,*,scope=None):
-    if scope not in (None,'recent'):
+    if scope not in (None,'recent','compact'):
         raise ValueError('请选择有效的项目总览范围。')
     recent = scope=='recent'
     with service.store.read() as db:
         if not formal(service,db,project_id):
             raise ValueError('请选择可用的正式工作区。')
         name = db.execute('SELECT name FROM projects WHERE id=?',(project_id,)).fetchone()[0]
-        rooms = list(group_rows(db,project_id,limit=RECENT+1 if recent else None))
         work,origins = works(db,project_id)
+        rooms = list(group_rows(db,project_id,limit=RECENT+1) if recent else project_rows(db,project_id,work))
         more = False
         if recent:
             more = len(rooms)>RECENT or len(work)>RECENT
@@ -181,10 +303,14 @@ def overview(service,project_id,*,scope=None):
             work = {key:value for key,value in work.items() if key in shown or key in active}
             rooms.extend(group_rows(db,project_id,chat_ids=active-shown))
         sources = source_rooms(db,project_id,rooms) if more else ()
-        items = public_files(db,project_id,chain(rooms,sources))
+        detailed = ((title,room) for title,room in rooms if isinstance(room,dict))
+        items = public_files(db,project_id,chain(detailed,sources))
         paths = {item['msg']['handoff']['directory']:item for item in items.values()}
         chats = []
         for title,room in rooms:
+            if isinstance(room,tuple):
+                chats.append(room if scope=='compact' else discussion(room))
+                continue
             if room.get('reply_active'):
                 service.workspace_chats.replies.enrich(db,room)
             row = module(title,room,items,paths,work.pop(room['location']['chat_id'],[]))
@@ -195,7 +321,7 @@ def overview(service,project_id,*,scope=None):
             title,updated = origins[chat_id]
             room = dict(location=dict(chat_id=chat_id,channel='group',side='chat'),messages=[],updated=updated)
             chats.append(module(title,room,items,paths,tasks))
-        chats.sort(key=lambda c:c['updated'],reverse=True)
+        chats.sort(key=lambda c:c[2] if isinstance(c,tuple) else c['updated'],reverse=True)
         result = dict(project_id=project_id,name=name,no_dispatch=True,decisions=decision_view(service,db,project_id),
                       chats=chats[:RECENT] if recent else chats)
         if recent:

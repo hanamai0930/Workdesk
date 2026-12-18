@@ -2,7 +2,7 @@
 import json
 import time
 
-from .usage_report import period_records
+from .usage_report import period_records, task_usage_source
 from .partner_usage import _usage_runs, account_overview, catalog as partner_catalog, display_account_label, work_report as partner_work_report
 
 PROVIDERS = {'codex': 'ChatGPT', 'deepseek': 'DeepSeek', 'qwen': 'Qwen'}
@@ -100,14 +100,31 @@ def _partner_quotas(service, resources, rows):
     return rows
 
 
-def overview(service, days=7):
+def overview(service, days=7, *, quota_only=False):
     if days not in (7, 30, '7', '30'):
         raise ValueError('统计周期只能选择近 7 天或近 30 天。')
     days = int(days)
     end = time.time()
     start = end - days * 86400
-    visible = service.work_records.visible('task', 't.id')
     with service.store.read() as db:
+        tasks = task_usage_source(db)
+        runs = _usage_runs(db, titles=not quota_only)
+        receipts = list(period_records(db, start, end, _runs=runs, _tasks=tasks, _quota_only=quota_only))
+        usage = {}
+        for row in receipts:
+            if row.get('run_id') is not None:
+                continue
+            total = usage.setdefault(row['provider'], {'input_tokens': None, 'output_tokens': None})
+            for key, source in (('input_tokens','input'), ('output_tokens','output')):
+                if row[source] is not None:
+                    total[key] = (total[key] or 0) + row[source]
+        resources = service.resources.catalog(db=db)
+        quotas = list(_quotas(service, resources, usage)) + _partner_quotas(service, resources, account_overview(db, receipts))
+        partners, api_providers = partner_catalog()
+        if quota_only:
+            return {'days':days, 'partners':partners, 'api_providers':api_providers, 'quotas':quotas}
+
+        visible = service.work_records.visible('task', 't.id')
         # Read exact request receipts, plus Qwen's final per-attempt tally when
         # the run used its direct SDK and did not write to the request ledger.
         records = db.execute(f"""
@@ -117,34 +134,34 @@ def overview(service, days=7):
                         THEN json_extract(r.usage,'$.prompt_tokens') END AS input_tokens,
                     CASE WHEN json_type(r.usage,'$.completion_tokens')='integer'
                         THEN json_extract(r.usage,'$.completion_tokens') END AS output_tokens
-                FROM requests r WHERE r.created BETWEEN ? AND ?
+                FROM requests r JOIN {tasks} ON t.id=r.task_id
+                WHERE r.created BETWEEN ? AND ? AND coalesce(json_extract(t.spec,'$.interaction'),'')!='chat'
                 UNION ALL
                 SELECT a.task_id, a.started, 1, NULL,
-                    CASE WHEN json_extract(t.spec,'$.provider') = 'qwen'
+                    CASE WHEN coalesce(json_extract(t.spec,'$.provider'),NULL) = 'qwen'
                         AND ledger.attempt_id IS NULL
                         AND json_type(a.result,'$.protocol_result.usage.input_tokens')='integer'
                         THEN json_extract(a.result,'$.protocol_result.usage.input_tokens') END,
-                    CASE WHEN json_extract(t.spec,'$.provider') = 'qwen'
+                    CASE WHEN coalesce(json_extract(t.spec,'$.provider'),NULL) = 'qwen'
                         AND ledger.attempt_id IS NULL
                         AND json_type(a.result,'$.protocol_result.usage.output_tokens')='integer'
                         THEN json_extract(a.result,'$.protocol_result.usage.output_tokens') END
-                FROM attempts a JOIN tasks t ON t.id=a.task_id
+                FROM attempts a JOIN {tasks} ON t.id=a.task_id
                 LEFT JOIN ledger_attempts ledger ON ledger.attempt_id=a.id
-                WHERE a.started BETWEEN ? AND ?
+                WHERE a.started BETWEEN ? AND ? AND coalesce(json_extract(t.spec,'$.interaction'),'')!='chat'
+            ), totals AS (
+                SELECT c.task_id, MAX(c.activity_at) AS activity_at,
+                    SUM(c.attempts) AS attempts, SUM(c.reserved_cny) AS reserved_cny,
+                    SUM(CASE WHEN typeof(c.input_tokens)='integer' AND c.input_tokens>=0 THEN c.input_tokens END) AS input_tokens,
+                    SUM(CASE WHEN typeof(c.output_tokens)='integer' AND c.output_tokens>=0 THEN c.output_tokens END) AS output_tokens
+                FROM coverage c GROUP BY c.task_id
             )
-            SELECT t.id, t.title, json_extract(t.spec,'$.provider') AS provider,
-                {visible} AS visible, MAX(c.activity_at) AS activity_at,
-                SUM(c.attempts) AS attempts, SUM(c.reserved_cny) AS reserved_cny,
-                SUM(CASE WHEN typeof(c.input_tokens)='integer' AND c.input_tokens>=0 THEN c.input_tokens END) AS input_tokens,
-                SUM(CASE WHEN typeof(c.output_tokens)='integer' AND c.output_tokens>=0 THEN c.output_tokens END) AS output_tokens,
-                json_extract(t.spec,'$.budget.cny') AS budget_cny
-            FROM coverage c JOIN tasks t ON t.id=c.task_id
-            WHERE coalesce(json_extract(t.spec,'$.interaction'),'')!='chat'
-            GROUP BY t.id ORDER BY activity_at DESC, t.id
+            SELECT t.id, t.title, coalesce(json_extract(t.spec,'$.provider'),NULL) AS provider, {visible} AS visible,
+                c.activity_at,c.attempts,c.reserved_cny,c.input_tokens,c.output_tokens,
+                coalesce(json_extract(t.spec,'$.budget.cny'),NULL) AS budget_cny
+            FROM totals c JOIN {tasks} ON t.id=c.task_id
+            ORDER BY activity_at DESC, t.id
         """, (start, end, start, end)).fetchall()
-        usage = {}
-        runs = _usage_runs(db)
-        receipts = list(period_records(db, start, end, _runs=runs))
         records=[dict(row) for row in records]
         by_task={row['id']:row for row in records}
         parent_receipts, run_receipts = {}, {}
@@ -155,9 +172,9 @@ def overview(service, days=7):
                 run_receipts.setdefault(row['run_id'],[]).append(row)
         missing = parent_receipts.keys() - by_task.keys()
         if missing:
-            originals = db.execute(f"""SELECT t.id,t.title,json_extract(t.spec,'$.provider') AS provider,
-                {visible} AS visible,json_extract(t.spec,'$.budget.cny') AS budget_cny
-                FROM tasks t WHERE t.id IN (SELECT value FROM json_each(?))""", (json.dumps(list(missing)),))
+            originals = db.execute(f"""SELECT t.id,t.title,coalesce(json_extract(t.spec,'$.provider'),NULL) AS provider,
+                {visible} AS visible,coalesce(json_extract(t.spec,'$.budget.cny'),NULL) AS budget_cny
+                FROM {tasks} WHERE t.id IN (SELECT value FROM json_each(?))""", (json.dumps(list(missing)),))
             by_task.update((row['id'], dict(row)) for row in originals)
         for task_id,observed in parent_receipts.items():
             task=by_task.get(task_id)
@@ -172,15 +189,6 @@ def overview(service, days=7):
                         output_tokens=sum(numbers('output')) if numbers('output') else None,
                         reserved_cny=sum(float(value) for value in priced) if len(priced)==len(observed) else None,
                         partner_run_ids=list(dict.fromkeys(row['run_id'] for row in observed)))
-        for row in receipts:
-            if row.get('run_id') is not None:
-                continue
-            total = usage.setdefault(row['provider'], {'input_tokens': None, 'output_tokens': None})
-            for key, source in (('input_tokens','input'), ('output_tokens','output')):
-                if row[source] is not None:
-                    total[key] = (total[key] or 0) + row[source]
-        resources = service.resources.catalog(db=db)
-        quotas = list(_quotas(service, resources, usage)) + _partner_quotas(service, resources, account_overview(db, receipts))
         partner_tasks = []
         for group in partner_work_report(db, records=receipts, _runs=runs):
             observed = run_receipts.get(group['id'], ())
@@ -200,7 +208,6 @@ def overview(service, days=7):
     # Removed records retain their accounting, without reappearing as links.
     rows = [dict(row) for row in records if row['visible']] + partner_tasks
     rows.sort(key=lambda row: (-row['activity_at'], row['id']))
-    partners, api_providers = partner_catalog()
     return {'days': days, 'partners': partners, 'api_providers': api_providers,
             'model_summaries': model_summaries(receipts, partners, api_providers),
             'totals': totals, 'tasks': rows[:6], 'task_count': len(rows), 'quotas': quotas}

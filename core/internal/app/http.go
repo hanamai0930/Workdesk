@@ -266,8 +266,11 @@ func (a *App) api(w http.ResponseWriter, r *http.Request, path string) {
 	var e error
 	target := path + querySuffix(r.URL)
 	if r.Method == http.MethodGet && (path == "/api/v1/workspace-chats" || path == "/api/v1/workspace-work" ||
-		path == "/api/v1/workspace-project-overview" || path == "/api/v1/workspace" || path == "/api/v1/settings-usage") {
-		status, value, e = legacyPayload[json.RawMessage](a, r.Context(), r.Method, target, body)
+		path == "/api/v1/workspace-project-overview" || path == "/api/v1/workspace" || path == "/api/v1/settings-usage" ||
+		path == "/api/v1/monitor" || path == "/api/v1/planning") {
+		var raw json.RawMessage
+		status, raw, e = legacyPayload[json.RawMessage](a, r.Context(), r.Method, target, body)
+		value = validatedBody(raw)
 	} else {
 		status, value, e = a.legacyRequest(r.Context(), r.Method, target, body)
 	}

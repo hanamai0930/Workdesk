@@ -51,6 +51,47 @@ class CoreRuntimeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, '缺失'):
             core_runtime.selection(self.locations)
 
+    def test_new_snapshot_owns_package_and_old_install_rebuilds_unchanged(self):
+        from researchos.workdesk.workspace import io_path
+        from importlib.machinery import PathFinder
+        package = self.source.parents[1] / '__init__.py'
+        package.write_text('VERSION = 1\n', encoding='utf-8')
+        path, candidate = core_runtime.install_candidate(self.locations, self.manifest['executable'])
+        self.assertIn('src/researchos/__init__.py', candidate['source_files'])
+        revision = candidate['implementation_revision']
+        self.assertNotEqual(self.manifest['implementation_revision'], revision)
+        root = io_path(self.locations.data / 'implementations' / revision)
+        spec = PathFinder.find_spec('researchos', [str(root / 'src'), str(self.locations.base / 'src')])
+        self.assertEqual(Path(spec.origin), root / 'src/researchos/__init__.py')
+        self.assertEqual(core_runtime.install_candidate(self.locations, self.manifest['executable']), (path, candidate))
+        old = core_runtime.freeze(self.locations.base, self.locations.data, self.manifest['executable'],
+                                  source_files=self.manifest['source_files'])
+        self.assertEqual(old, self.manifest)
+        self.assertTrue(core_runtime.snapshot_matches(self.locations, old['implementation_revision']))
+        self.assertTrue(core_runtime.snapshot_matches(self.locations, revision))
+
+    def test_cache_tamper_blocks_launch_and_restored_source_only_is_allowed(self):
+        from researchos.workdesk.workspace import io_path
+        package = self.source.parents[1] / '__init__.py'
+        package.write_text('VERSION = 1\n', encoding='utf-8')
+        with patch.object(sys, 'pycache_prefix', None):
+            path, candidate = core_runtime.install_candidate(self.locations, self.manifest['executable'])
+        atomic_json(self.locations.user / 'config/core.json', {'schema': 1, 'engine': 'go', 'manifest': str(path)})
+        root = io_path(self.locations.data / 'implementations' / candidate['implementation_revision'])
+        cached = root / next(iter(candidate['python_cache']['files']))
+        # PEP 552 hash-based bytecode with check_source set.
+        self.assertEqual(int.from_bytes(cached.read_bytes()[4:8], 'little'), 3)
+        cached.write_bytes(b'changed')
+        with patch.object(core_runtime, 'checkout_revision', return_value=('fixture', False)), \
+             patch.object(core_runtime.subprocess, 'Popen') as spawn:
+            profile = {'channel': 'development', 'config_path': 'fixture'}
+            with self.assertRaisesRegex(ValueError, '缓存内容已变化'):
+                core_runtime.start(self.locations, profile)
+            spawn.assert_not_called()
+            cached.unlink()
+            core_runtime.start(self.locations, profile)
+            spawn.assert_called_once()
+
     def test_launch_and_reconnect_each_verify_the_installed_build_once(self):
         from researchos.workdesk.client import ensure_ui_core
         profile = {'channel': 'development', 'config_path': 'fixture', 'program_root': str(self.locations.base)}
@@ -67,8 +108,11 @@ class CoreRuntimeTests(unittest.TestCase):
                 self.assertEqual(spawn.call_count, int(cold))
         self.source.write_text('VERSION = 2\n', encoding='utf-8')
         for owner in (None, connected):
+            # The read-only Git status can now run alongside source verification.
+            # Isolate it so the spawn assertion covers the selected executable.
             with patch('researchos.workdesk.client.Locations.resolve', return_value=self.locations), \
                     patch('researchos.workdesk.client._Endpoint.discover', return_value=owner), \
+                    patch.object(core_runtime, 'checkout_revision', return_value=('fixture', True)), \
                     patch.object(core_runtime.subprocess, 'Popen') as spawn:
                 with self.assertRaisesRegex(ValueError, '源码已变化'):
                     ensure_ui_core(profile)

@@ -108,6 +108,13 @@ def chat_records(db, start, end):
                          'COMPLETED' if settled else 'SEND_UNKNOWN',usage(None),id=row['id']+':search')
 
 
+def task_usage_source(db):
+    # Offline/older stores may not have the current task projection yet.
+    if db.execute("SELECT 1 FROM sqlite_master WHERE type='index' AND name='task_usage_fields'").fetchone():
+        return 'tasks t INDEXED BY task_usage_fields'
+    return 'tasks t'
+
+
 def gateway_records(db,start,end):
     for row in db.execute("""
         SELECT r.id,r.task_id,r.attempt_id,r.provider,r.created,r.state,r.usage,coalesce(
@@ -123,14 +130,14 @@ def gateway_records(db,start,end):
                      task_id=row['task_id'],attempt_id=row['attempt_id'])
 
 
-def sdk_records(db,start,end):
-    for row in db.execute("""
+def sdk_records(db,start,end, *, _tasks='tasks t'):
+    for row in db.execute(f"""
         SELECT a.id,a.task_id,a.started,a.state,json_extract(a.result,'$.protocol_result.usage') AS usage,
             coalesce((SELECT json_extract(e.payload,'$.configuration_snapshot.model') FROM events e
                       WHERE e.task_id=t.id AND e.attempt_id=a.id AND e.kind='execution_reserved'
                       ORDER BY e.seq LIMIT 1),json_extract(t.spec,'$.model')) AS model
-        FROM attempts a JOIN tasks t ON t.id=a.task_id
-        WHERE a.started>=? AND a.started<? AND json_extract(t.spec,'$.provider')='qwen'
+        FROM attempts a JOIN {_tasks} ON t.id=a.task_id
+        WHERE a.started>=? AND a.started<? AND coalesce(json_extract(t.spec,'$.provider'),NULL)='qwen'
           AND coalesce(json_extract(t.spec,'$.execution'),'')!='partner_native'
           AND json_type(a.result,'$.protocol_result.usage')='object'
           AND NOT EXISTS (SELECT 1 FROM requests WHERE attempt_id=a.id)
@@ -138,15 +145,15 @@ def sdk_records(db,start,end):
         yield record('qwen',row['model'],'qwen_native',row['started'],row['state'],
                      qwen_usage(json.loads(row['usage'])),id=row['id'],task_id=row['task_id'],attempt_id=row['id'])
     seen = set()
-    for row in db.execute("""
+    for row in db.execute(f"""
         SELECT e.seq,e.at,e.task_id,e.attempt_id,json_extract(e.payload,'$.payload.sessionId') AS session,
             json_extract(e.payload,'$.payload.event.data.message.id') AS message,
             json_extract(e.payload,'$.payload.event.data.usage') AS usage,
             json_extract(e.payload,'$.payload.event.data.message.source.model') AS served_model,
             json_extract(t.spec,'$.model') AS model
-        FROM attempts a JOIN tasks t ON t.id=a.task_id
+        FROM attempts a JOIN {_tasks} ON t.id=a.task_id
         JOIN events e ON e.task_id=t.id AND e.attempt_id=a.id
-        WHERE e.at<? AND json_extract(t.spec,'$.provider')='deepseek'
+        WHERE e.at<? AND coalesce(json_extract(t.spec,'$.provider'),NULL)='deepseek'
           AND coalesce(json_extract(t.spec,'$.execution'),'')!='partner_native'
           AND json_extract(t.spec,'$.runtime_mode')='official' AND e.kind='model_event'
           AND json_extract(e.payload,'$.payload.event.type')='assistant/message'
@@ -172,17 +179,17 @@ def codex_vector(value):
     return result if None not in result and result[1] <= result[0] else None
 
 
-def codex_records(db,start,end):
+def codex_records(db,start,end, *, _tasks='tasks t'):
     observations=defaultdict(list)
-    for row in db.execute("""
+    for row in db.execute(f"""
         SELECT a.id,a.task_id,a.session_id,a.started,a.state,e.kind,e.at,
             json_extract(e.payload,'$.total') AS total,json_extract(e.payload,'$.last') AS last,
             coalesce((SELECT json_extract(r.payload,'$.configuration_snapshot.model') FROM events r
                       WHERE r.task_id=t.id AND r.attempt_id=a.id AND r.kind='execution_reserved'
                       ORDER BY r.seq LIMIT 1),json_extract(t.spec,'$.model')) AS model
-        FROM attempts a JOIN tasks t ON t.id=a.task_id
+        FROM attempts a JOIN {_tasks} ON t.id=a.task_id
         JOIN events e ON e.task_id=t.id AND e.attempt_id=a.id
-        WHERE a.started<? AND json_extract(t.spec,'$.provider')='codex' AND a.session_id IS NOT NULL
+        WHERE a.started<? AND coalesce(json_extract(t.spec,'$.provider'),NULL)='codex' AND a.session_id IS NOT NULL
           AND coalesce(json_extract(t.spec,'$.execution'),'')!='partner_native'
           AND e.kind IN ('turn_send_intent','native_token_usage_observation')
         ORDER BY a.started,a.id,e.seq
@@ -263,14 +270,19 @@ def summary(value):
             'price_complete':value['records'] > 0 and value['estimated_records']==value['records']}
 
 
-def period_records(db, start, end, provider='all', partner_id='all', api_provider='all', account_id='all', route='all', *, _runs=None):
+def period_records(db, start, end, provider='all', partner_id='all', api_provider='all', account_id='all', route='all', *, _runs=None, _tasks=None, _quota_only=False):
     readers = [chat_records, gateway_records]
     if provider in ('all', 'deepseek', 'qwen'):
         readers.append(sdk_records)
     if provider in ('all', 'codex'):
         readers.append(codex_records)
     for read in readers:
-        for row in read(db, start, end):
+        if read in (sdk_records, codex_records):
+            _tasks = _tasks or task_usage_source(db)
+            records = read(db, start, end, _tasks=_tasks)
+        else:
+            records = read(db, start, end)
+        for row in records:
             if (row['provider'] in PROVIDERS and (provider == 'all' or row['provider'] == provider)
                     and (partner_id == 'all' or row.get('partner_id') == partner_id)
                     and (api_provider == 'all' or row.get('api_provider') == api_provider)
@@ -279,7 +291,7 @@ def period_records(db, start, end, provider='all', partner_id='all', api_provide
                     and start <= row['at'] < end):
                 yield row
     from .partner_usage import run_records
-    for row in run_records(db,start,end,partner_id=partner_id,api_provider=api_provider,account_id=account_id,route=route,_runs=_runs):
+    for row in run_records(db,start,end,partner_id=partner_id,api_provider=api_provider,account_id=account_id,route=route,_runs=_runs,_quota_only=_quota_only):
         if provider == 'all' or row['provider'] == provider:
             yield row
 

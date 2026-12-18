@@ -39,11 +39,53 @@ def selection(locations):
     return manifest
 
 
+def _windows_source_reader(root):
+    """Check the actual open file, avoiding another open for each junction lookup."""
+    import ctypes
+    from ctypes import wintypes
+    import msvcrt
+    from .workspace import io_path
+
+    kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+    disk_type = kernel.GetFileType
+    disk_type.argtypes = [wintypes.HANDLE]
+    disk_type.restype = wintypes.DWORD
+    final_path = kernel.GetFinalPathNameByHandleW
+    final_path.argtypes = [wintypes.HANDLE, wintypes.LPWSTR, wintypes.DWORD, wintypes.DWORD]
+    final_path.restype = wintypes.DWORD
+    prefix = os.path.normcase(os.fspath(io_path(root)) + os.sep)
+    buf = ctypes.create_unicode_buffer(32768)
+
+    def read(name):
+        if os.path.isabs(name) or '..' in name.replace('\\', '/').split('/'):
+            raise ValueError
+        with open(os.path.join(root, name), 'rb', buffering=0) as stream:
+            handle = msvcrt.get_osfhandle(stream.fileno())
+            if (disk_type(handle) != 1 or not 0 < final_path(handle, buf, len(buf), 0) < len(buf)
+                    or not os.path.normcase(buf.value).startswith(prefix)):
+                raise ValueError
+            return stream.read()
+    return read
+
+
 def _verify_sources(base, sources):
+    root = os.fspath(base)
+    invalid = '源码已变化，请重新构建Go候选；未向旧实现发送新操作。'
+    read = _windows_source_reader(root) if os.name == 'nt' and len(sources) >= 64 else None
     for name, expected in sources:
-        path = (base / name).resolve()
-        if not path.is_relative_to(base) or not path.is_file() or sha256(path.read_bytes()).hexdigest() != expected:
-            raise ValueError('源码已变化，请重新构建Go候选；未向旧实现发送新操作。')
+        try:
+            if read:
+                raw = read(name)
+            else:
+                path = os.path.realpath(os.path.join(root, name), strict=True)
+                if os.path.commonpath((root, path)) != root or not os.path.isfile(path):
+                    raise ValueError(invalid)
+                with open(path, 'rb', buffering=0) as stream:
+                    raw = stream.read()
+            if sha256(raw).hexdigest() != expected:
+                raise ValueError(invalid)
+        except (OSError, ValueError):
+            raise ValueError(invalid) from None
 
 
 def verified_selection(locations):
@@ -51,6 +93,11 @@ def verified_selection(locations):
     current = selection(locations)
     if current is None:
         return None
+    _check_sources(locations, current)
+    return current
+
+
+def _check_sources(locations, current):
     sources = list(current['source_files'].items())
     if os.name == 'nt' and len(sources) >= 128:
         # Overlap Windows path checks and reads, with just one helper and no
@@ -62,7 +109,6 @@ def verified_selection(locations):
             checking.result()
     else:
         _verify_sources(locations.base, sources)
-    return current
 
 
 def expected_implementation(locations):
@@ -96,6 +142,11 @@ def freeze(base, data, executable, *, source_files=None):
     base, data, executable = Path(base).resolve(), Path(data).resolve(), Path(executable).resolve()
     if source_files is None:
         names = []
+        # A namespace-only snapshot loses to a regular researchos package in
+        # an editable Python installation, even with the snapshot first on sys.path.
+        package = base / 'src/researchos/__init__.py'
+        if package.is_file():
+            names.append(package)
         for folder, suffixes in [(base / 'src/researchos/workdesk', {'.py', '.mjs'}),
                                  (base / 'core', {'.go', '.mod', '.sum'}),
                                  (base / 'contracts', {'.json'})]:
@@ -154,17 +205,76 @@ def install_candidate(locations, executable):
     manifest['executable'] = str(target)
     path = target.parent / 'manifest.json'
     from .paths import atomic_json
-    if path.exists() and read_json(path) != manifest:
-        raise ValueError('已登记的不可变候选清单不符，未覆盖。')
-    if not path.exists():atomic_json(path, manifest)
+    if path.exists():
+        saved = read_json(path)
+        if {k: v for k, v in saved.items() if k != 'python_cache'} != manifest:
+            raise ValueError('已登记的不可变候选清单不符，未覆盖。')
+        _verify_python_cache(locations, saved)
+        return path, saved
+    if 'src/researchos/__init__.py' in manifest['source_files']:
+        manifest['python_cache'] = _compile_candidate(locations, manifest)
+    atomic_json(path, manifest)
     return path, manifest
+
+
+def _compile_candidate(locations, manifest):
+    """Compile once at development install. Never trust a pre-existing .pyc."""
+    import importlib.util
+    import py_compile
+    import sys
+    import tempfile
+    from .workspace import io_path
+    revision = manifest['implementation_revision']
+    root = io_path(locations.data / 'implementations' / revision)
+    files = {}
+    if sys.pycache_prefix is None:
+        # Hash only the bytecode produced by the compiler in private staging.
+        # A stale cache can neither supply the expected hash nor be overwritten.
+        with tempfile.TemporaryDirectory() as temp:
+            staged = Path(temp) / 'compiled.pyc'
+            for name in manifest['source_files']:
+                if not name.startswith('src/researchos/') or not name.endswith('.py'):
+                    continue
+                cache = Path(importlib.util.cache_from_source(str(root / name)))
+                if cache.parent.resolve() != cache.parent:
+                    raise ValueError('候选快照缓存位置已变化，未覆盖。')
+                py_compile.compile(str(root / name), cfile=str(staged), dfile=name, doraise=True,
+                                   invalidation_mode=py_compile.PycInvalidationMode.CHECKED_HASH)
+                raw = staged.read_bytes()
+                cache.parent.mkdir(exist_ok=True)
+                if cache.exists():
+                    if cache.read_bytes() != raw:
+                        raise ValueError('候选快照的 Python 缓存内容已变化，未覆盖。')
+                else:
+                    with cache.open('xb') as stream:
+                        stream.write(raw)
+                files[cache.relative_to(root).as_posix()] = sha256(raw).hexdigest()
+    return {'revision': revision, 'files': files}
+
+
+def _verify_python_cache(locations, manifest):
+    # The installed program manifest is the authority, never a checksum
+    # alongside cached code in the library. Older and restored source-only
+    # snapshots can run without bytecode. Maintenance can change the revision.
+    cache = manifest.get('python_cache')
+    if not cache or cache['revision'] != manifest['implementation_revision']:
+        return
+    from .workspace import io_path
+    root = os.fspath(io_path(locations.data / 'implementations' / cache['revision']))
+    for name, expected in cache['files'].items():
+        try:
+            with open(os.path.join(root, name.replace('/', os.sep)), 'rb', buffering=0) as stream:
+                if sha256(stream.read()).hexdigest() != expected:
+                    raise ValueError('候选快照的 Python 缓存内容已变化，未启动。')
+        except FileNotFoundError:
+            continue
 
 
 def start(locations, profile, *, fixture=False, manifest=None):
     if fixture:
         manifest = manifest or selection(locations)
     else:
-        current = verified_selection(locations)
+        current = selection(locations)
         if manifest is not None and manifest != current:
             raise ValueError('核心选择已变化，请重新启动。')
         manifest = current
@@ -174,10 +284,21 @@ def start(locations, profile, *, fixture=False, manifest=None):
         raise ValueError('开发实例已请求停止，请从显式开发启动入口重开。')
     if profile['channel'] == 'release':
         from .instance import release_marker
+        if not fixture:
+            _check_sources(locations, manifest)
         source = release_marker(locations.base)['source_revision']
         dirty = False
     else:
-        source, dirty = checkout_revision(locations.base)
+        # None of these reads depends on another. Require all three proofs
+        # before starting the executable, including when the checkout is dirty.
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            checking = pool.submit(_verify_python_cache, locations, manifest)
+            revision = pool.submit(checkout_revision, locations.base)
+            if not fixture:
+                _check_sources(locations, manifest)
+            checking.result()
+            source, dirty = revision.result()
     args = [manifest['executable'], '--config', profile['config_path'], '--base', str(locations.base),
             '--implementation', manifest['implementation_revision'], '--source', source]
     if fixture:

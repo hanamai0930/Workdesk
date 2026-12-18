@@ -16,7 +16,7 @@ import { ManagementPage } from './modules/management';
 import { ConnectionSetup } from './modules/connection-setup';
 import { renderInto, renderTemplate, ownHost, release } from './lib/render';
 import { coreClient } from './core/client';
-import { initialPreferences } from './core/launch';
+import { initialPreferences, startupScripts } from './core/launch';
 import { projectMemory } from './core/project-context';
 import { partnerIds, partnerName, modelName, partnerModelLabel } from './lib/partner-labels';
 import { loadLegacyModule, loadScript } from './core/legacy-loader';
@@ -112,7 +112,7 @@ const workspaceLaunch=/^#(?:workspace|official-chat)(?:\/|$)/.test(location.hash
 // evaluate in dependency order, after this synchronous module has finished.
 const startup = Promise.all([
   initialPreferences,
-  ...['ui-modules','app','appearance','ui-dialogs','support-common','settings-preferences','chat-api','chat','chat-records','work-records','workbench-features','independent-work','cooperation-intent','workbench'].map(loadScript),
+  ...startupScripts.map(loadScript),
 ]);
 const firstPage=location.hash.slice(1).split('/')[0]||'workspace';
 if(['workspace','resources','discussion','maintenance'].includes(firstPage)){

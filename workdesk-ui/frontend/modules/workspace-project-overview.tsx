@@ -2,7 +2,7 @@ import {useEffect,useLayoutEffect,useMemo,useRef,useState,type ReactNode} from '
 import {X} from 'lucide-react';
 import {coreClient} from '../core/client';
 import {partnerName as officialName,partnerDisplayName as partnerName} from '../lib/partner-labels';
-import {stamp,type Message,type Project} from './workspace-chat-data';
+import {stamp,workspaceHref,type Message,type Project} from './workspace-chat-data';
 import {Handoff} from './workspace-handoff';
 import {deliverySourceLine,stageLabel} from './workspace-mentions';
 
@@ -17,6 +17,8 @@ type Overview={
   project_id:string;name:string;no_dispatch:true;more?:boolean;
   decisions:{title:string;text:string;href:string}[];chats:ModuleChat[];
 };
+type Discussion=[id:string,title:string,updated:number,goal:string,...partners:string[]];
+type OverviewRead=Omit<Overview,'chats'>&{chats:(ModuleChat|Discussion)[]};
 const pageSize=32;
 
 export function hasOverview(project?:Project):project is Project {
@@ -24,12 +26,21 @@ export function hasOverview(project?:Project):project is Project {
 }
 
 const groupLink=(item:{href:string})=>/^#workspace\/[^/]+\/group\/(?:chat|work)(?:\/|$)/.test(item.href);
-function groupOverview(result:Overview):Overview{
-  return {...result,decisions:result.decisions.filter(groupLink),chats:result.chats.filter(groupLink).map(chat=>({
-    ...chat,activity:chat.activity.filter(groupLink),pending:chat.pending.filter(groupLink),depends_on:chat.depends_on.filter(groupLink),tasks:chat.tasks.filter(groupLink),
-    deliveries:chat.deliveries.filter(item=>groupLink(item)&&item.message.location?.channel==='group'&&
-      item.message.location.chat_id===chat.id&&item.message.handoff?.status==='done'),
-  }))};
+function groupOverview(result:OverviewRead):Overview{
+  const chats:ModuleChat[]=[];
+  for(const chat of result.chats){
+    if(Array.isArray(chat)){
+      const [id,title,updated,goal,...partners]=chat;
+      chats.push({id,title,updated,goal,href:workspaceHref(id,'group','chat'),state:partners.length?'已回复':'讨论',problem:'',
+        partners,activity:[],pending:[],depends_on:[],tasks:[],deliveries:[]});
+    }else if(groupLink(chat)){
+      chats.push({...chat,activity:chat.activity.filter(groupLink),pending:chat.pending.filter(groupLink),
+        depends_on:chat.depends_on.filter(groupLink),tasks:chat.tasks.filter(groupLink),
+        deliveries:chat.deliveries.filter(item=>groupLink(item)&&item.message.location?.channel==='group'&&
+          item.message.location.chat_id===chat.id&&item.message.handoff?.status==='done')});
+    }
+  }
+  return {...result,decisions:result.decisions.filter(groupLink),chats};
 }
 function Original({href,children}:{href:string;children:ReactNode}){
   return <a className="chip" href={href}>{children}</a>;
@@ -143,9 +154,8 @@ export function WorkspaceProjectOverview({project,busy,draftOccupied,onStart,onC
   useEffect(()=>{
     const controller=new AbortController();
     setError('');setLoading(true);
-    const query=new URLSearchParams({project_id:project.id});
-    if(!all)query.set('scope','recent');
-    void coreClient.request<Overview>('v1/workspace-project-overview?'+query,{signal:controller.signal})
+    const query=new URLSearchParams({project_id:project.id,scope:all?'compact':'recent'});
+    void coreClient.request<OverviewRead>('v1/workspace-project-overview?'+query,{signal:controller.signal})
       .then(result=>{
         if(controller.signal.aborted)return;
         if(result.project_id!==project.id||result.no_dispatch!==true)throw Error('项目总览与当前项目不符，请重新读取。');

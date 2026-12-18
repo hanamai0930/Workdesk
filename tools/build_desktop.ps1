@@ -16,7 +16,7 @@ if(-not $Probe){
 if($Probe){$destination=Join-Path $taskBase 'build\chat-native-20261020\host'}
 New-Item -ItemType Directory -Path $destination -Force | Out-Null
 if((-not $Probe) -and (Test-Path -LiteralPath (Join-Path $destination 'Workdesk.Desktop.exe'))){
-  @{executable="versions/$version/Workdesk.Desktop.exe"} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $productionRoot 'current.json') -Encoding UTF8
+  @{executable="versions/$version/Workdesk.Desktop.exe";entry_pipe=1} | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $productionRoot 'current.json') -Encoding UTF8
   Write-Output 'Current Workdesk desktop build already published.'
   return
 }
@@ -27,7 +27,7 @@ if($Probe){$sources+=Join-Path $taskBase 'tools\ChatDesktopProbe.cs'}
 if($LASTEXITCODE){throw 'Desktop host build failed.'}
 if(-not $Probe){
   $pointer=Join-Path $productionRoot 'current.json'
-  @{executable="versions/$version/Workdesk.Desktop.exe"} | ConvertTo-Json | Set-Content -LiteralPath "$pointer.tmp" -Encoding UTF8
+  @{executable="versions/$version/Workdesk.Desktop.exe";entry_pipe=1} | ConvertTo-Json | Set-Content -LiteralPath "$pointer.tmp" -Encoding UTF8
   Move-Item -LiteralPath "$pointer.tmp" -Destination $pointer -Force
 }
 Write-Output 'Workdesk WebView2 desktop host built.'

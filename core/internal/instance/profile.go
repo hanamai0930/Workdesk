@@ -265,18 +265,22 @@ func (p *Profile) ValidateLocalMarks() error {
 		}
 		return nil
 	}
-	read := func(key string) (string, error) {
-		cmd := exec.Command("git", "-C", p.ProgramRoot, "config", "--local", "--get", key)
-		hideWindow(cmd)
-		raw, err := cmd.Output()
-		return strings.TrimSpace(string(raw)), err
+	// Read both markers from the same Git invocation. NUL-delimited records
+	// keep newlines inside a value from being interpreted as another setting.
+	cmd := exec.Command("git", "-C", p.ProgramRoot, "config", "--local", "--null", "--get-regexp", `^workdesk\.(channel|instanceconfig)$`)
+	hideWindow(cmd)
+	raw, err := cmd.Output()
+	marks := make(map[string]string)
+	for _, item := range strings.Split(string(raw), "\x00") {
+		if key, value, ok := strings.Cut(item, "\n"); ok {
+			marks[key] = strings.TrimSpace(value)
+		}
 	}
-	channel, err := read("workdesk.channel")
-	if err != nil || channel != p.Channel {
+	if err != nil || marks["workdesk.channel"] != p.Channel {
 		return errors.New("checkout development channel marker is missing or mismatched")
 	}
-	config, err := read("workdesk.instanceconfig")
-	if err != nil {
+	config := marks["workdesk.instanceconfig"]
+	if config == "" {
 		return errors.New("checkout instance configuration marker is missing")
 	}
 	resolved, err := resolvePath(config, "instance_config")

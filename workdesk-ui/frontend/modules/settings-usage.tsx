@@ -247,7 +247,7 @@ export function SettingsUsage() {
   useEffect(() => {
     const controller = new AbortController();
     setError(false);
-    fetch('api/v1/settings-usage?days=7', { signal: controller.signal,cache:'no-store' })
+    fetch('api/v1/settings-usage?days=7&scope=quotas', { signal: controller.signal,cache:'no-store' })
       .then(async response => {
         if (!response.ok) throw new Error('读取用量记录失败');
         return response.json() as Promise<Usage>;

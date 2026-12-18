@@ -36,6 +36,14 @@ def decode(value):
     return value
 
 
+def _decode_object(value):
+    # json.loads invokes hooks from leaves to root. Numeric and text columns
+    # in a large SQL result never need a second Python-level traversal.
+    if len(value) == 1 and '$bytes' in value:
+        return base64.b64decode(value['$bytes'], validate=True)
+    return value
+
+
 def remote_error(value):
     kind = value.get('type', 'RuntimeError')
     types = {'ValueError': ValueError, 'KeyError': KeyError, 'LookupError': LookupError,
@@ -114,7 +122,7 @@ class Peer:
                     break
                 if len(line) > MAX_FRAME or not line.endswith(b'\n'):
                     raise ValueError('兼容协议帧无效。')
-                value = decode(json.loads(line))
+                value = json.loads(line, object_hook=_decode_object)
                 if not isinstance(value, dict) or not isinstance(value.get('id'), str):
                     raise ValueError('兼容协议缺少请求身份。')
                 if 'method' in value:

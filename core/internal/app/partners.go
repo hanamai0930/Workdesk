@@ -418,33 +418,54 @@ func (a *App) partnerBusy() bool {
 	if active {
 		return true
 	}
-	for _, kind := range []string{"operation", "run"} {
-		rows, e := a.partnerObjects(kind)
-		if e != nil {
-			schema, _ := a.DB.Schema()
-			return schema == "3"
-		}
-		for _, r := range rows {
-			if !terminalPartner(str(r["state"])) {
-				return true
-			}
+	s, err := a.DB.OpenSession(false)
+	if err != nil {
+		return true
+	}
+	rows, err := partnerStates(s)
+	s.Rollback()
+	if err != nil {
+		schema, e := a.DB.Schema()
+		return e != nil || schema == "3"
+	}
+	for _, row := range rows.Rows {
+		if !terminalPartner(str(row[2])) {
+			return true
 		}
 	}
 	return false
 }
+
+func partnerStates(s *storage.Session) (storage.Result, error) {
+	return s.Execute(`SELECT kind,id,CASE WHEN json_valid(data) THEN json_extract(data,'$.state') END
+		FROM core_partner_objects INDEXED BY core_partner_recovery WHERE kind IN ('run','operation')`, nil)
+}
+
 func (a *App) recoverPartners() error {
 	schema, e := a.DB.Schema()
 	if e != nil || schema != "3" {
 		return e
 	}
 	return a.write(func(s *storage.Session) error {
-		r, e := s.Execute(`SELECT kind,data FROM core_partner_objects WHERE kind IN ('run','operation')`, nil)
+		r, e := partnerStates(s)
 		if e != nil {
 			return e
 		}
 		for _, row := range r.Rows {
+			if terminalPartner(str(row[2])) {
+				continue
+			}
+			// Only unfinished or ambiguous work needs its native receipt.
+			// Keep selection and recovery in the same write transaction.
+			full, err := s.Execute("SELECT data FROM core_partner_objects WHERE kind=? AND id=?", row[:2])
+			if err != nil {
+				return err
+			}
+			if len(full.Rows) != 1 {
+				return errors.New("恢复时找不到原运行或组件操作")
+			}
 			var m map[string]any
-			if e = json.Unmarshal([]byte(str(row[1])), &m); e != nil {
+			if e = json.Unmarshal([]byte(str(full.Rows[0][0])), &m); e != nil {
 				return e
 			}
 			if !terminalPartner(str(m["state"])) {

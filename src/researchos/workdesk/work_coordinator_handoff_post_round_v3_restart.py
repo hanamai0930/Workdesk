@@ -3,11 +3,6 @@ from copy import deepcopy
 import time
 
 from .store import uid
-from .work_transitions import plan_ref
-from .work_coordinator_handoff_records import versioned, PERMISSIONS
-from .work_coordinator_handoff_adjustment_contracts import closed
-from .work_coordinator_handoff_post_round_candidates import ref
-from . import work_coordinator_handoff_post_round_v3_responsibility_records as r
 
 
 def potential(service, db, driver):
@@ -46,8 +41,12 @@ def reconcile(service):
         for driver in service.collaboration.all(db, 'work_driver'):
             if driver['state'] != 'RESERVED' or not potential(service, db, driver):
                 continue
+            # Load the full reconciliation chain only when a retained driver
+            # needs it. The checks still run before startup can finish.
+            from .work_coordinator_handoff_post_round_candidates import ref
+            from .work_coordinator_handoff_adjustment_contracts import closed
             try:
-                row = _pause(service, db, driver)
+                row = closed(_pause)(service, db, driver)
             except (ValueError, OSError) as exc:
                 report['blocked'].append({'driver_id': driver['id'], 'item_id': driver['item_id'],
                     'reason': str(exc)[:1200]})
@@ -57,8 +56,11 @@ def reconcile(service):
     return report
 
 
-@closed
 def _pause(service, db, driver):
+    from .work_transitions import plan_ref
+    from .work_coordinator_handoff_records import versioned, PERMISSIONS
+    from .work_coordinator_handoff_post_round_candidates import ref
+    from . import work_coordinator_handoff_post_round_v3_responsibility_records as r
     if not db.in_transaction:
         raise ValueError('V3重启暂停须属于独立启动核对事务。')
     db.execute('SAVEPOINT post_round_v3_restart')
