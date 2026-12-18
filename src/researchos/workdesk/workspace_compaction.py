@@ -13,23 +13,33 @@ def room_attempts(room):
     return [entry['attempt_id'] for entry in room.get('replies', ()) if entry.get('attempt_id')]
 
 
-def _session_key(run):
-    return tuple(run.get(k) for k in ('partner_id', 'account_id', 'connection_id', 'session_id'))
-
-
-def _observe_session(db, key):
-    provider, account, connection, session = key
-    rows = db.execute("""SELECT e.run_id,e.at,e.data FROM core_partner_events e JOIN core_partner_objects p
-        ON p.kind='run' AND p.id=e.run_id
-        WHERE json_extract(p.data,'$.partner_id')=? AND json_extract(p.data,'$.account_id') IS ?
-        AND json_extract(p.data,'$.connection_id')=? AND json_extract(p.data,'$.session_id')=?
+def _observe_sessions(db, keys):
+    # A long collaboration can have a separate session for each handoff.
+    # Read their events in one database round trip, preserving per-session order.
+    if not keys:
+        return {}
+    rows = db.execute("""SELECT k.key,e.run_id,e.at,e.data
+        FROM json_each(?) k CROSS JOIN core_partner_objects p JOIN core_partner_events e ON p.id=e.run_id
+        WHERE p.kind='run' AND json_valid(p.data) AND json_valid(e.data)
+        AND json_extract(p.data,'$.partner_id')=json_extract(k.value,'$[0]')
+        AND json_extract(p.data,'$.account_id') IS json_extract(k.value,'$[1]')
+        AND json_extract(p.data,'$.connection_id')=json_extract(k.value,'$[2]')
+        AND json_extract(p.data,'$.session_id')=json_extract(k.value,'$[3]')
         AND json_extract(p.data,'$.parent_attempt_id') IS NOT NULL
-        AND json_extract(e.data,'$.native.method') IN ('turn/started','item/completed','session.event')
-        AND (json_extract(e.data,'$.native.method')!='session.event' OR
-            json_extract(e.data,'$.native.params.event.type') IN ('turn/start','compaction/start','compaction/summary','compaction/end') OR
-            (json_extract(e.data,'$.native.params.event.type')='user/message' AND
-             json_extract(e.data,'$.native.params.event.data.source.kind')='compact-checkpoint'))
-        ORDER BY e.seq""", (provider, account, connection, session))
+        AND (json_extract(e.data,'$.native.method')='turn/started'
+            OR (json_extract(e.data,'$.native.method')='item/completed' AND json_extract(e.data,'$.native.params.item.type')='contextCompaction')
+            OR (json_extract(e.data,'$.native.method')='session.event' AND
+                (json_extract(e.data,'$.native.params.event.type') IN ('turn/start','compaction/start','compaction/summary','compaction/end')
+                 OR json_extract(e.data,'$.native.params.event.data.source.kind')='compact-checkpoint')))
+        ORDER BY k.key,e.seq""", (json.dumps(keys),))
+    events = {key: [] for key in keys}
+    for index, run_id, at, raw in rows:
+        events[keys[index]].append((run_id, at, raw))
+    return {key: _session_counts(key, stream) for key, stream in events.items()}
+
+
+def _session_counts(key, rows):
+    provider, _, _, session = key
     turns, active_turns, seen, notices = set(), {}, set(), []
     brackets, summaries, checkpoints = {}, set(), set()
     for run_id, at, raw in rows:
@@ -86,20 +96,24 @@ def observations(db, attempts):
     if not attempts or db.execute("""SELECT count(*) FROM sqlite_master
             WHERE type='table' AND name IN ('core_partner_objects','core_partner_events')""").fetchone()[0] != 2:
         return {}
-    rows = db.execute("""SELECT id,data FROM core_partner_objects WHERE kind='run'
-        AND json_extract(data,'$.parent_attempt_id') IN (SELECT value FROM json_each(?))""", (json.dumps(attempts),))
-    sessions, result = {}, {}
-    for run_id, raw in rows:
-        run = json.loads(raw)
-        key = _session_key(run)
+    rows = db.execute("""SELECT p.id,json_extract(p.data,'$.parent_attempt_id'),
+            json_extract(p.data,'$.partner_id'),json_extract(p.data,'$.account_id'),
+            json_extract(p.data,'$.connection_id'),json_extract(p.data,'$.session_id')
+        FROM json_each(?) a CROSS JOIN core_partner_objects p
+        WHERE p.kind='run' AND json_valid(p.data) AND json_extract(p.data,'$.parent_attempt_id')=a.value""",
+        (json.dumps(attempts),))
+    matches, result = [], {}
+    for run_id, attempt_id, provider, account, connection, session in rows:
+        key = (provider, account, connection, session)
         if key[0] not in PROVIDERS or not key[2] or not key[3]:
             continue
-        if key not in sessions:
-            sessions[key] = _observe_session(db, key)
+        matches.append((run_id, attempt_id, key))
+    sessions = _observe_sessions(db, list(dict.fromkeys(row[2] for row in matches)))
+    for run_id, attempt_id, key in matches:
         rounds, notices = sessions[key]
         if not rounds:
             continue
-        result[run['parent_attempt_id']] = {'provider': key[0], 'connection': key[2], 'rounds': rounds,
+        result[attempt_id] = {'provider': key[0], 'connection': key[2], 'rounds': rounds,
                                             'count': len(notices), 'last_at': notices[-1]['at'] if notices else None,
                                             'events': [{k: v for k, v in event.items() if k != 'run_id'}
                                                        for event in notices if event['run_id'] == run_id]}

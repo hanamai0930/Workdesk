@@ -7,7 +7,6 @@ import (
 	"errors"
 	"fmt"
 	"html"
-	"mime"
 	"net/http"
 	"net/url"
 	"os"
@@ -152,7 +151,7 @@ func (a *App) api(w http.ResponseWriter, r *http.Request, path string) {
 		return
 	}
 	if path == "/api/v1/connection-setup" && r.Method == "GET" {
-		value, err := a.connectionSetup(r.Context())
+		value, err := a.connectionSetup(r.Context(), r.URL.Query().Get("view") == "ready")
 		if err != nil {
 			failed(w, err)
 		} else {
@@ -260,7 +259,18 @@ func (a *App) api(w http.ResponseWriter, r *http.Request, path string) {
 		response(w, 404, map[string]any{"error": "接口不存在"})
 		return
 	}
-	status, value, e := a.legacyRequest(r.Context(), r.Method, path+querySuffix(r.URL), body)
+	// These reads pass through unchanged. Retain the validated JSON instead
+	// of allocating and sorting every nested message, receipt and reference.
+	var status int
+	var value any
+	var e error
+	target := path + querySuffix(r.URL)
+	if r.Method == http.MethodGet && (path == "/api/v1/workspace-chats" || path == "/api/v1/workspace-work" ||
+		path == "/api/v1/workspace-project-overview" || path == "/api/v1/workspace" || path == "/api/v1/settings-usage") {
+		status, value, e = legacyPayload[json.RawMessage](a, r.Context(), r.Method, target, body)
+	} else {
+		status, value, e = a.legacyRequest(r.Context(), r.Method, target, body)
+	}
 	if e != nil {
 		uncertain(w, e)
 		return
@@ -369,6 +379,9 @@ func (a *App) v2(w http.ResponseWriter, r *http.Request, path string) (any, erro
 	}
 	if path == "/api/v2/native-capabilities" {
 		return a.partnerInventory(q.Get("release"))
+	}
+	if path == "/api/v2/partners" && q.Get("view") == "settings" {
+		return a.partnerSnapshot(path, "settings")
 	}
 	if path == "/api/v2/partners" || path == "/api/v2/components" || path == "/api/v2/accounts" || path == "/api/v2/connections" || path == "/api/v2/component-operations" || path == "/api/v2/partner-runs" {
 		return a.partnersView(path)
@@ -560,6 +573,18 @@ func (a *App) record(identity string) (any, error) {
 	}
 	return nil, errors.New("记录不存在")
 }
+
+// The desktop serves six known asset types. Consulting the OS MIME database on
+// the first page request scans the Windows registry and can vary by machine.
+var uiContentTypes = map[string]string{
+	".js":   "text/javascript; charset=utf-8",
+	".css":  "text/css; charset=utf-8",
+	".html": "text/html; charset=utf-8",
+	".svg":  "image/svg+xml",
+	".png":  "image/png",
+	".ico":  "image/x-icon",
+}
+
 func (a *App) UIHandler(w http.ResponseWriter, r *http.Request) {
 	if r.Host != strings.TrimPrefix(a.UIOrigin, "http://") {
 		response(w, 403, map[string]any{"error": "本地界面地址不符"})
@@ -658,21 +683,22 @@ func (a *App) UIHandler(w http.ResponseWriter, r *http.Request) {
 		response(w, 404, map[string]any{"error": "资源不存在"})
 		return
 	}
+	contentType, supported := uiContentTypes[filepath.Ext(name)]
+	if !supported {
+		response(w, 404, map[string]any{"error": "资源类型不支持"})
+		return
+	}
 	raw, e := os.ReadFile(name)
 	if e != nil {
 		response(w, 404, map[string]any{"error": "资源不存在"})
-		return
-	}
-	ext := filepath.Ext(name)
-	if ext != ".js" && ext != ".css" && ext != ".html" && ext != ".svg" && ext != ".png" && ext != ".ico" {
-		response(w, 404, map[string]any{"error": "资源类型不支持"})
 		return
 	}
 	if route == "" {
 		marker := fmt.Sprintf(`<html data-workdesk-channel="%s" data-workdesk-default-project="%s"`, a.Profile.Channel, html.EscapeString(a.Profile.DefaultProjectID))
 		raw = []byte(strings.Replace(string(raw), "<html", marker, 1))
 	}
-	w.Header().Set("Content-Type", mime.TypeByExtension(ext))
+	w.Header().Set("Content-Type", contentType)
+	w.Header().Set("Content-Length", strconv.Itoa(len(raw)))
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self'; frame-src 'self' blob: https://chatgpt.com https://chat.deepseek.com https://chat.qwen.ai; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'")
 	w.Header().Set("Referrer-Policy", "no-referrer")

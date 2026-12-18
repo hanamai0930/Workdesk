@@ -34,7 +34,14 @@ class Collaboration(PlanCommands, CandidateCommands, CollaborationScheduler):
     def put(self,db,kind,value):
         db.execute('INSERT INTO collaboration VALUES(?,?,?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data,updated=excluded.updated',
                    (kind,value['id'],canonical(value),time.time()))
+        if kind in ('workspace_chat','workspace_chat_section','work_project','workspace_location_migration'):
+            self.directory_changed(db)
         return value
+
+    @staticmethod
+    def directory_changed(db):
+        # A rename, move or delete need not change the latest activity time.
+        db.execute("UPDATE meta SET value=lower(hex(randomblob(16))) WHERE key='workspace_directory'")
 
     def member(self,db,task,chain):
         self.get(db,'chain',chain)

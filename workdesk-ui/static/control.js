@@ -52,7 +52,7 @@
     try{const value=await call('command',{id,kind,payload});if(view.pending===pending)view.pending=null;return value.receipt;}
     catch(error){toast('命令未完成或回执未知：'+error.message+'。命令身份 '+id+'；先刷新核对，不会自动重发。');throw error;}
   }
-  async function catalog(){view.catalog=await call('workspace');return view.catalog;}
+  async function catalog(){view.catalog=await call('workspace?view=control');return view.catalog;}
   const newWorkHref=()=>document.documentElement.dataset.workdeskChannel==='development'?'#workspace//group/work':'#work';
   function actions(){return `<div class="heading-actions">${button('刷新后端','refresh')}<a class="button secondary" href="#control/receipts">操作回执</a><a class="button secondary" href="#control/profiles">工作端配置</a><a class="button primary" href="${newWorkHref()}">新建工作</a></div>`;}
   function index(){

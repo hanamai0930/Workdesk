@@ -471,9 +471,13 @@ func (a *App) Identity() map[string]any {
 	return map[string]any{"schema": 1, "channel": a.Profile.Channel, "instance_id": a.Profile.InstanceID, "process_instance": a.Process, "program_root": a.Profile.ProgramRoot, "user_root": a.Profile.UserRoot, "data_root": a.Profile.DataRoot, "source_revision": a.Source, "source_dirty": a.SourceDirty, "implementation_revision": a.Implementation, "protocol": 2, "core_engine": "go", "storage_schema": schemaNumber, "owner_epoch": a.Epoch, "legacy_bridge_protocol": 1, "default_project_id": a.Profile.DefaultProjectID}
 }
 func (a *App) legacyRequest(ctx context.Context, method, path string, body any) (int, any, error) {
+	return legacyPayload[any](a, ctx, method, path, body)
+}
+
+func legacyPayload[T any](a *App, ctx context.Context, method, path string, body any) (int, T, error) {
 	var result struct {
 		Status   int  `json:"status"`
-		Body     any  `json:"body"`
+		Body     T    `json:"body"`
 		Retiring bool `json:"retiring"`
 	}
 	err := a.Legacy.Call(ctx, "legacy.request", map[string]any{"method": method, "path": path, "body": body}, &result)

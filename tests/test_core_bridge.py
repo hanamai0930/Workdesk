@@ -163,6 +163,20 @@ class BridgeTests(unittest.TestCase):
 
 
 class RpcTests(unittest.TestCase):
+    def test_send_encodes_nested_blobs_without_coercing_other_objects(self):
+        writer = BytesIO()
+        peer = Peer(BytesIO(), writer)
+        try:
+            value = {'rows': [(memoryview(b'ab'), bytearray(b'cd'), '中文', 2**60)]}
+            peer.send(value)
+            self.assertEqual(decode(json.loads(writer.getvalue())), {'rows': [[b'ab', b'cd', '中文', 2**60]]})
+            with self.assertRaises(TypeError):
+                peer.send({'invalid': object()})
+            with self.assertRaises(ValueError):
+                peer.send({'invalid': float('nan')})
+        finally:
+            peer.close()
+
     def test_incoming_request_can_wait_for_outgoing_callback(self):
         left, right = socket.socketpair()
         reader, writer = left.makefile('rb'), left.makefile('wb')

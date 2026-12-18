@@ -25,7 +25,7 @@ export function PartnerWork({runId,detail}: {runId?:string;detail?:TaskDetail}) 
   const refresh=useCallback(async()=>{
     const read=reads.current.begin();
     try {
-      const [snapshot,record,workspace]=await Promise.all([coreClient.request<PartnersSnapshot>('v2/partners',{signal:read.signal}),runId?coreClient.request<{run:PartnerRun}>(`v2/partner-runs/${encodeURIComponent(runId)}`,{signal:read.signal}):Promise.resolve(null),runId?null:coreClient.request<{partner_connections?:{connections:DispatchConnection[]}}>('v1/workspace?view=workbench',{signal:read.signal})]);
+      const [snapshot,record,workspace]=await Promise.all([coreClient.request<PartnersSnapshot>('v2/partners',{signal:read.signal}),runId?coreClient.request<{run:PartnerRun}>(`v2/partner-runs/${encodeURIComponent(runId)}`,{signal:read.signal}):Promise.resolve(null),runId?null:coreClient.request<{partner_connections?:{connections:DispatchConnection[]}}>('v1/workspace?view=connections',{signal:read.signal})]);
       if(!alive.current||!read.isCurrent())return;
       setChoices((workspace?.partner_connections?.connections||[]).filter(row=>row.available));setData(snapshot);setRun(record?.run||null);setError('');
     } catch(e){if(alive.current&&read.isCurrent())setError(errorText(e));}

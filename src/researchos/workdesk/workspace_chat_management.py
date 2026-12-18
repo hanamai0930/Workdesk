@@ -132,4 +132,5 @@ def delete(chats, db, payload):
     db.execute("""DELETE FROM collaboration WHERE kind='workspace_decision' AND data->>'$.scope'='chat'
                   AND data->>'$.scope_id'=?""", (chat['id'],))
     db.execute("DELETE FROM collaboration WHERE kind='workspace_chat' AND id=?",(chat['id'],))
+    chats.s.collaboration.directory_changed(db)
     return {'id':chat['id'],'rooms_removed':len(rooms),'no_dispatch':True}

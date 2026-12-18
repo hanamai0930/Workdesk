@@ -464,6 +464,10 @@ func (a *App) recoverPartners() error {
 	})
 }
 func (a *App) partnersView(path string) (any, error) {
+	return a.partnerSnapshot(path, "")
+}
+
+func (a *App) partnerSnapshot(path, view string) (any, error) {
 	var apiProviders []map[string]any
 	var catalogHash string
 	if path == "/api/v2/partners" {
@@ -500,6 +504,18 @@ func (a *App) partnersView(path string) (any, error) {
 		key := map[string]string{"account": "accounts", "connection": "connections", "operation": "operations", "run": "runs"}[k]
 		return map[string]any{key: rows}, e
 	}
+	if view == "setup" {
+		accounts, err := a.partnerObjects("account")
+		if err != nil {
+			return nil, err
+		}
+		connections, err := a.partnerObjectsWhere("connection", "AND json_extract(data,'$.superseded_by') IS NULL")
+		if err != nil {
+			return nil, err
+		}
+		decoratePartnerConnections(connections, accounts)
+		return map[string]any{"accounts": accounts, "connections": connections, "partners": components.Catalog(), "api_providers": apiProviders}, nil
+	}
 	releases, e := a.componentManager().List()
 	if e != nil {
 		return nil, e
@@ -533,11 +549,19 @@ func (a *App) partnersView(path string) (any, error) {
 	if e != nil {
 		return nil, e
 	}
-	runs, e := a.partnerObjects("run")
-	if e != nil {
-		return nil, e
+	var runs []map[string]any
+	if view == "settings" {
+		runs, e = a.partnerSettingsRuns()
+		if e == nil {
+			e = a.decoratePartnerAccounts(accounts, runs)
+		}
+	} else {
+		runs, e = a.partnerObjects("run")
+		if e == nil {
+			e = a.decoratePartnerRuns(runs, accounts)
+		}
 	}
-	if e = a.decoratePartnerRuns(runs, accounts); e != nil {
+	if e != nil {
 		return nil, e
 	}
 	decoratePartnerConnections(connections, accounts)

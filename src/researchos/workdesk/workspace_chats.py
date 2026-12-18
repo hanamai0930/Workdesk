@@ -9,7 +9,7 @@ from .contracts import bounded_text
 from .cooperation_followup_members import ALIASES
 from .discussion_references import selected_text
 from .discussion_rooms import KIND as ROOM, MESSAGE as DISCUSSION_MESSAGE, text_hash
-from .store import ACTIVE, UNKNOWN, canonical, uid
+from .store import ACTIVE, UNKNOWN, canonical, digest, uid
 from .workspace_locations import WorkspaceLocations
 from . import workspace_chat_management as management
 from . import workspace_chat_api, workspace_delegation, workspace_actions
@@ -222,10 +222,15 @@ class WorkspaceChats:
         chat['organize_revision'] += 1
         # Organizing a row does not count as new conversation activity.
         db.execute('UPDATE collaboration SET data=? WHERE kind=? AND id=?', (canonical(chat), KIND, chat['id']))
+        self.s.collaboration.directory_changed(db)
         return {'id': chat['id'], 'chat': chat, 'no_dispatch': True}
 
     def room(self, db, chat_id, channel):
         chat = self.chat(db, chat_id)
+        return self._room(db, chat, channel)
+
+    def _room(self, db, chat, channel):
+        chat_id = chat['id']
         if channel not in CHANNELS:
             raise ValueError('请选择全员群或伙伴私聊。')
         identity = str(uuid5(NAMESPACE_URL, 'workdesk-workspace-chat:' + chat_id + ':' + channel))
@@ -542,7 +547,7 @@ class WorkspaceChats:
             if newest is None or instruction['at'] > newest['at']:
                 newest = instruction
         from .workspace_collaboration import catalog_records
-        for team in catalog_records(self.s, db, place['chat_id'], place['channel']):
+        for team in catalog_records(self.s, db, place['chat_id'], place['channel'], anchors_only=True):
             attempts = db.execute("""SELECT a.state FROM collaboration u JOIN attempts a
                 ON a.id=json_extract(u.data,'$.attempt_id') WHERE u.kind='work_unit_run'
                 AND json_extract(u.data,'$.item_id')=?""", (team['id'],))
@@ -589,8 +594,10 @@ class WorkspaceChats:
             room = self.room(db,identity,channel or 'group')
             return {'records':search(db,room,str(query or '')[:180]),'no_dispatch':True}
 
-    def catalog_chats(self, db, visible):
-        chats = [self.sidebar_defaults(row) for row in self.s.collaboration.all(db, KIND)
+    def catalog_chats(self, db, visible, rows=None):
+        if rows is None:
+            rows = self.s.collaboration.all(db, KIND)
+        chats = [self.sidebar_defaults(row) for row in rows
                  if row['project_id'] is None or row['project_id'] in visible]
         legacy = {row['id']: row for row in chats if not row.get('last_channel') or not row.get('last_side')}
         if not legacy:
@@ -602,7 +609,8 @@ class WorkspaceChats:
                 SELECT data->>'$.location.chat_id', data->>'$.location.channel',
                        coalesce(data->>'$.messages[#-1].location.side', 'chat'),
                        data->>'$.messages[#-1].at', 1
-                FROM collaboration WHERE kind='discussion_room'
+                FROM collaboration INDEXED BY room_by_chat WHERE kind='discussion_room'
+                AND data->>'$.location.chat_id' IN (SELECT value FROM json_each(?1))
                 UNION ALL
                 SELECT data->>'$.origin.chat_id', data->>'$.origin.channel',
                        coalesce(data->>'$.display_side', 'work'),
@@ -615,7 +623,7 @@ class WorkspaceChats:
                        coalesce(data->>'$.at',data->>'$.created'), 2
                 FROM collaboration WHERE kind IN ('workspace_collaboration','workspace_collaboration_receipt')
             )
-            SELECT chat, channel, side FROM events WHERE at>0 AND chat IN (SELECT value FROM json_each(?))
+            SELECT chat, channel, side FROM events WHERE at>0 AND chat IN (SELECT value FROM json_each(?1))
             ORDER BY at DESC, priority DESC, channel, side
         """, (json.dumps(list(legacy)),))
         for chat_id, channel, side in rows:
@@ -631,25 +639,78 @@ class WorkspaceChats:
             chat.setdefault('last_side','chat')
         return chats
 
-    def catalog(self, identity=None, channel=None):
+    def _directory(self, db, scope, version, offset):
+        # Project registration and path changes also happen outside workspace
+        # commands. Include the visible project revisions in the same snapshot.
+        projects = self.locations.catalog(db, measure=False)
+        stamp = digest([db.execute("SELECT value FROM meta WHERE key='workspace_directory'").fetchone()[0],
+                        [p['revision'] for p in projects]])
+        if scope == 'recent' and version == stamp:
+            return {'unchanged': True, 'version': stamp, 'no_dispatch': True}
+        if scope == 'directory' and version and stamp != version:
+            return {'restart': True, 'no_dispatch': True}
+        if not str(offset).isdecimal() or len(str(offset)) > 9:
+            raise ValueError('聊天目录位置无效。')
+        offset = 0 if scope == 'recent' else int(offset)
+        size = 96 if scope == 'recent' else 768
+        # Keep the first paint bounded. Later pages belong to exactly the same
+        # directory version, including renames/deletions with no timestamp change.
+        visible = {p['id'] for p in projects}
+        rows = list(db.execute("""SELECT data FROM collaboration WHERE kind='workspace_chat'
+            ORDER BY updated DESC,rowid LIMIT ? OFFSET ?""", (size+1, offset)))
+        values = [json.loads(row[0]) for row in rows[:size]]
+        more = len(rows)>size
+        if more and scope == 'recent':
+            # A recent archive or a pure chat must not hide the actual resume target.
+            for work in (False, True):
+                eligible = {p['id'] for p in projects if not work or p['kind'] != 'pure'}
+                if work and not eligible:
+                    continue
+                latest = db.execute("""SELECT data FROM collaboration INDEXED BY chat_by_activity WHERE kind='workspace_chat'
+                    AND coalesce(data->>'$.archived',0)=0 AND
+                    ((?=0 AND data->>'$.project_id' IS NULL) OR data->>'$.project_id' IN (SELECT value FROM json_each(?)))
+                    ORDER BY data->>'$.updated' DESC,updated DESC LIMIT 1""",
+                    (int(work),json.dumps(sorted(eligible)))).fetchone()
+                if latest:
+                    item = json.loads(latest[0])
+                    if not any(c['id']==item['id'] for c in values):
+                        values.append(item)
+        result = {'chats': self.catalog_chats(db, visible, values), 'version': stamp,
+                  'next': offset+size if more else None, 'no_dispatch': True}
+        if scope == 'recent':
+            result.update(projects=projects, sections=sorted(x['name'] for x in self.s.collaboration.all(db,management.SECTION)))
+        return result
+
+    def catalog(self, identity=None, channel=None, *, scope=None, version=None, offset=0):
+        if scope not in (None, 'room', 'recent', 'directory', 'options', 'projects', 'space'):
+            raise ValueError('请选择有效的工作区内容。')
+        if scope == 'room' and not identity:
+            raise ValueError('请选择工作区聊天。')
         try:
             records_bytes = self.s.store.path.stat().st_size
         except OSError:
             records_bytes = None
         with self.s.store.read() as db:
-            projects = self.locations.catalog(db)
-            visible = {project['id'] for project in projects}
-            value = {'projects': projects, 'channels': CHANNELS,
-                     'sections': sorted(x['name'] for x in self.s.collaboration.all(db,management.SECTION)),
-                     'chats': self.catalog_chats(db, visible),
-                     'space': self.locations.space.status(db, records_bytes),
-                     'connections': self.s.resources.public_catalog(db), 'records_bytes': records_bytes, 'no_dispatch': True}
-            value['partner_profiles'] = workspace_actions.profiles(db)
-            value['chat_api'] = workspace_chat_api.catalog(self.s, db, value['connections'])
-            if identity is None:
+            if scope in ('recent', 'directory'):
+                return self._directory(db, scope, version, offset)
+            value = {'no_dispatch': True}
+            if scope == 'projects':
+                return {**value, 'projects': self.locations.catalog(db, measure=False)}
+            if scope is None:
+                projects = self.locations.catalog(db)
+                value.update(projects=projects, channels=CHANNELS,
+                             sections=sorted(x['name'] for x in self.s.collaboration.all(db,management.SECTION)),
+                             chats=self.catalog_chats(db, {p['id'] for p in projects}))
+            if scope in (None, 'space'):
+                value.update(space=self.locations.space.status(db,records_bytes), records_bytes=records_bytes)
+            if scope in (None, 'options'):
+                value['connections'] = self.s.resources.public_catalog(db)
+                value['partner_profiles'] = workspace_actions.profiles(db)
+                value['chat_api'] = workspace_chat_api.catalog(self.s, db, value['connections'])
+            if identity is None or scope not in (None, 'room'):
                 return value
             chat = self.chat(db, identity)
-            room = self.room(db, identity, channel or 'group')
+            room = self._room(db, chat, channel or 'group')
             for message in room['messages']:
                 message['text_sha256'] = text_hash(message['text'])
             self.s.discussion_rooms.enrich_pending(db, room)

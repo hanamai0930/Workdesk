@@ -109,10 +109,34 @@ class Store:
             CREATE INDEX IF NOT EXISTS resource_space_item_list ON resource_space_items(collection_id,trashed_at,updated);
             CREATE INDEX IF NOT EXISTS work_item_project ON work_items(project_id,created);
             CREATE INDEX IF NOT EXISTS event_task ON events(task_id,seq);
+            CREATE INDEX IF NOT EXISTS event_attempt_kind ON events(attempt_id,kind,seq);
             CREATE INDEX IF NOT EXISTS attempt_task ON attempts(task_id,started);
+            CREATE INDEX IF NOT EXISTS task_campaign ON tasks(json_extract(spec,'$.campaign'),id);
+            CREATE INDEX IF NOT EXISTS task_cards ON tasks(created DESC,id,project_id,title,state,updated,
+                json_extract(spec,'$.interaction'),json_extract(spec,'$.work_scene'),
+                json_extract(spec,'$.work_mode'),json_extract(spec,'$.provider'),json_extract(spec,'$.model'));
+            CREATE INDEX IF NOT EXISTS collaboration_by_kind ON collaboration(kind,updated DESC);
+            CREATE INDEX IF NOT EXISTS room_by_chat ON collaboration(data->>'$.location.chat_id',updated DESC)
+                WHERE kind='discussion_room';
+            CREATE INDEX IF NOT EXISTS room_by_project ON collaboration(json_extract(data,'$.project_id'),updated DESC)
+                WHERE kind='discussion_room';
+            CREATE INDEX IF NOT EXISTS room_handoffs ON collaboration(json_extract(data,'$.project_id'),updated DESC,id)
+                WHERE kind='discussion_room' AND instr(data,'"handoff"')>0;
+            CREATE INDEX IF NOT EXISTS room_pending ON collaboration(kind,updated DESC)
+                WHERE json_extract(data,'$.pending.attempt_id') IS NOT NULL AND kind='discussion_room';
+            CREATE INDEX IF NOT EXISTS room_replies ON collaboration(kind,updated DESC)
+                WHERE kind='discussion_room' AND
+                (json_array_length(data,'$.reply_active')>0 OR json_array_length(data,'$.reply_queue')>0);
+            CREATE INDEX IF NOT EXISTS room_recovery ON collaboration(kind)
+                WHERE kind='discussion_room' AND (json_array_length(data,'$.reply_queue')>0
+                OR instr(data,'"action_pending"')>0 OR instr(data,'"recovery"')>0);
+            CREATE INDEX IF NOT EXISTS chat_by_activity ON collaboration(data->>'$.updated' DESC,updated DESC)
+                WHERE kind='workspace_chat' AND coalesce(data->>'$.archived',0)=0;
             '''
             for statement in schema.split(';'):
                 if statement.strip():db.execute(statement)
+            from .workspace_search import ensure_index
+            ensure_index(db)
             prior = db.execute("SELECT value FROM meta WHERE key='schema'").fetchone()
             if prior and prior[0] not in ({'1','2','3'} if self.managed or self.offline_v2 else {'1'}):
                 raise ValueError('不支持的后端数据版本；未覆盖已有库。')
@@ -121,6 +145,7 @@ class Store:
             db.execute("INSERT OR IGNORE INTO meta VALUES('persistence_schema','1')")
             db.execute("INSERT OR IGNORE INTO meta VALUES('store_id',?)",(uid(),))
             db.execute("INSERT OR IGNORE INTO meta VALUES('work_objects_schema','1')")
+            db.execute("INSERT OR IGNORE INTO meta VALUES('workspace_directory',lower(hex(randomblob(16))))")
 
     @contextmanager
     def read(self):
@@ -243,28 +268,37 @@ class Store:
         if attempt:condition,args=' WHERE attempt_id=?',[attempt]
         if campaign:
             condition = ' WHERE task_id IN (SELECT id FROM tasks WHERE json_extract(spec,\'$.campaign\')=?)';args=[campaign]
-        members={r[0] for r in db.execute('SELECT task_id FROM chain_members WHERE chain_id=?',(chain,))} if chain else None
         if chain:condition,args=' WHERE task_id IN (SELECT task_id FROM chain_members WHERE chain_id=?)',[chain]
         rows = db.execute('SELECT * FROM requests'+condition,args).fetchall()
-        attempts = db.execute('SELECT a.*,t.spec FROM attempts a JOIN tasks t ON t.id=a.task_id').fetchall()
-        selected = [a for a in attempts if (not task or a['task_id']==task) and
-                    (not campaign or json.loads(a['spec']).get('campaign')==campaign) and (not attempt or a['id']==attempt) and
-                    (members is None or a['task_id'] in members)]
-        partner_attempts={a['id'] for a in selected if json.loads(a['spec']).get('execution')=='partner_native'}
+        where,params=[],[]
+        for field,value in (('a.task_id',task),('a.id',attempt),("json_extract(t.spec,'$.campaign')",campaign)):
+            if value:
+                where.append(field+'=?')
+                params.append(value)
+        if chain:
+            where.append('a.task_id IN (SELECT task_id FROM chain_members WHERE chain_id=?)')
+            params.append(chain)
+        selected=db.execute("""SELECT a.id,a.task_id,a.started,a.deadline,json_extract(a.result,'$.ended_at') ended,
+            a.result IS NOT NULL AS has_result,json_extract(t.spec,'$.provider') provider,
+            json_extract(t.spec,'$.execution') execution FROM attempts a JOIN tasks t ON t.id=a.task_id"""
+            + (' WHERE '+' AND '.join(where) if where else ''),params).fetchall()
+        partner_attempts={a['id'] for a in selected if a['execution']=='partner_native'}
         partner_tasks={a['task_id'] for a in selected if a['id'] in partner_attempts}
         rows=[r for r in rows if r['task_id'] not in partner_tasks]
         identities={a['id'] for a in selected}
-        tool_count=sum(r['attempt_id'] in identities for r in db.execute('SELECT attempt_id FROM tool_calls'))
+        tool_count=db.execute('SELECT count(*) FROM tool_calls WHERE attempt_id IN (SELECT value FROM json_each(?))',
+                              (json.dumps(list(identities)),)).fetchone()[0] if identities else 0
         usage=[json.loads(r['usage']) if r['usage'] else {} for r in rows]
         token_usage=[u for u in usage if isinstance(u,dict) and type(u.get('prompt_tokens')) is int and type(u.get('completion_tokens')) is int]
-        elapsed=sum(max(0,(json.loads(a['result']).get('ended_at',time.time()) if a['result'] else min(time.time(),a['deadline']) if a['deadline'] else time.time())-a['started']) for a in selected)
+        elapsed=sum(max(0,(a['ended'] if a['ended'] is not None else min(time.time(),a['deadline'])
+                          if not a['has_result'] and a['deadline'] else time.time())-a['started']) for a in selected)
         value={'model_requests':len(rows),'reserved_cny':sum(r['reserved_cny'] for r in rows),
                 'tool_calls':tool_count,'elapsed_observed_seconds':round(elapsed,3),
                 'api_known_input_tokens':sum(u['prompt_tokens'] for u in token_usage),
                 'api_known_output_tokens':sum(u['completion_tokens'] for u in token_usage),
                 'api_requests_without_token_receipt':len(rows)-len(token_usage),
                 'codex_token_accounting':'RAW_NOTIFICATIONS_WHEN_AVAILABLE_OTHERWISE_UNKNOWN',
-                'attempts':len(selected),'codex_turns':sum(json.loads(a['spec'])['provider']=='codex' for a in selected),
+                'attempts':len(selected),'codex_turns':sum(a['provider']=='codex' for a in selected),
                 'unknown_requests':sum(r['state']=='UNKNOWN' for r in rows),
                 'account_charge':'UNKNOWN','subscription_remaining':'UNKNOWN'}
         from .partner_usage import parent_budget_usage

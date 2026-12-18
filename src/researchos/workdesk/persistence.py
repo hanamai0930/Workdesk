@@ -114,9 +114,11 @@ class Persistence:
             db.execute('INSERT INTO core_meta VALUES(?,?)',(revision_key,canonical(plan)))
             db.execute('UPDATE core_meta SET value=? WHERE key=?',(canonical(plan),key))
 
-    def idle(self,db):
+    def idle(self,db,*,selecting_codex=False):
         self.coordination_idle(db)
-        if self.s.account_setup.active():raise ValueError('账号登录仍在等待，请先完成或取消后再备份或恢复。')
+        # The pending login itself has to commit the selected home. Backup,
+        # restore, relocation and unrelated credential changes still wait.
+        if not selecting_codex and self.s.account_setup.active():raise ValueError('账号登录仍在等待，请先完成或取消后再备份或恢复。')
         resources=getattr(self.s,'resources',None)
         if resources and resources.active():raise ValueError('额度查询仍在途，请等待结束再切换凭据、备份或恢复。')
         controls=getattr(self.s,'native_controls',None)

@@ -106,7 +106,8 @@ class LocalStorage:
             intent['reconciled_at']=time.time();atomic_json(path,intent)
 
     def select(self, db, payload):
-        self._require_user();self.s.persistence.idle(db)
+        self._require_user()
+        self.s.persistence.idle(db, selecting_codex=set(payload)=={'codex_home'} and bool(payload['codex_home']))
         if set(payload)-{'codex_home','api_env'}:raise ValueError('仅接受本地账号目录或API凭据文件引用，不接受凭据正文。')
         if not payload:raise ValueError('请选择要更改或断开的认证引用。')
         try:value=self.locations.credential_references() or self._initial_references()

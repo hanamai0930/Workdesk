@@ -91,6 +91,12 @@ class ExecutionResources:
         return {'id':old['id'],'revision':old['revision']+1}
 
     def connections(self,db,profiles,*,historical_connection=None):
+        from .partner_connections import projection
+        result=self._profile_connections(db,profiles)
+        result.extend(projection(db,self.s.locations,historical_connection=historical_connection)['connections'])
+        return result
+
+    def _profile_connections(self,db,profiles):
         result=[]
         try:
             revision=self.s.locations.credential_revision
@@ -150,21 +156,25 @@ class ExecutionResources:
             c['is_default']=defaults.get(c['provider'])==c['id']
             c['parallel_routing']='EXPLICIT_OFFICIAL_CONNECTION'
             c['supported_routes']=['official_independent']
-        from .partner_connections import projection
-        result.extend(projection(db,self.s.locations,historical_connection=historical_connection)['connections'])
         return result
 
-    def _member_catalog(self,db,profiles,*,pdca_members=True,historical_connection=None):
-        connections=self.connections(db,profiles,historical_connection=historical_connection);quotas={q['id']:q for q in self.rows(db,'quota')}
+    def _member_catalog(self,db,profiles,*,pdca_members=True,partner_view=None):
+        if partner_view is None:
+            connections = self.connections(db, profiles)
+        else:
+            connections = self._profile_connections(db, profiles) + partner_view['connections']
+        quotas={q['id']:q for q in self.rows(db,'quota')}
         for c in connections:
             if c['quota_id'] not in quotas:
                 quotas[c['quota_id']]={'id':c['quota_id'],'revision':0,'name':c['name']+' 额度来源',
                     'kind':'subscription' if c['provider']=='codex' else 'cash','remaining':None,
                     'unit':'UNKNOWN','source':'UNKNOWN','observed_at':None}
         for q in quotas.values():q['official_observations']=[]
-        observations=self.rows(db,'quota_observation')
+        observations={}
+        for obs in self.rows(db,'quota_observation'):
+            observations.setdefault(obs['connection_id'], obs)
         for c in connections:
-            observation=next((o for o in observations if o['connection_id']==c['id']),None)
+            observation=observations.get(c['id'])
             if observation:
                 quotas[c['quota_id']]['official_observations'].append({**observation,
                     'binding_status':'MATCH' if observation['connection_revision']==c['revision'] else 'REFERENCE_CHANGED'})
@@ -173,8 +183,9 @@ class ExecutionResources:
         members.extend(model_member(c) for c in connections if c.get('kind') == 'partner_connection')
         if pdca_members:
             members.extend(m for m in self.rows(db,'pdca_member') if pdca_members is True or m['id'] in pdca_members)
+        by_id={c['id']: c for c in reversed(connections)}
         for m in members:
-            c=next((c for c in connections if c['id']==m['connection_id']),None)
+            c=by_id.get(m['connection_id'])
             m['available']=bool(m['enabled'] and c and c['available'])
             if m.get('managed') == 'pdca_model':
                 m['available'] = m['available'] and c['revision'] == m['connection_revision']
@@ -185,16 +196,16 @@ class ExecutionResources:
         if db is None:
             with self.s.store.read() as own:return self.catalog(own,profiles,pdca_members=pdca_members,historical_connection=historical_connection)
         profiles=self.s.profiles.list(db) if profiles is None else profiles
-        data=self._member_catalog(db,profiles,pdca_members=pdca_members,historical_connection=historical_connection)
+        from .partner_connections import projection
+        view=projection(db,self.s.locations,historical_connection=historical_connection)
+        data=self._member_catalog(db,profiles,pdca_members=pdca_members,partner_view=view)
         endpoints=[{'id':p['id'],'name':p['harness'],'execution_route':p['id']+'_native',
                     'runtime_present':p['runtime_present'],'resume':p['resume'],'interrupt':p['interrupt'],
                     'access_modes':access_catalog(p['id']),'model_catalog':p['model_catalog']} for p in profiles]
-        from .partner_connections import projection
-        view=projection(db,self.s.locations)
         for partner in view['partners']:
             if any(endpoint['id']==partner['id'] for endpoint in endpoints):
                 continue
-            own=[c for c in view['connections'] if c['provider']==partner['id']]
+            own=[c for c in view['connections'] if c['provider']==partner['id'] and not c.get('superseded_by')]
             models={c['model']:{'model':c['model'],'display_name':c['model_label'],'runnable':c['available'],
                                'efforts':['default'],'selection_efforts':['default'],'tiers':['standard']} for c in own}
             endpoints.append({'id':partner['id'],'name':partner['name']+' 官方工作端','execution_route':'partner_native',

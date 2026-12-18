@@ -8,7 +8,7 @@ from threading import get_ident
 import json
 from pathlib import Path
 
-from .partner_usage import catalog, display_account_label, objects
+from .partner_usage import catalog, display_account_label
 from .partners.native_features import capabilities
 from .store import digest
 
@@ -92,38 +92,66 @@ def stock_deepseek_efforts(row,locations):
         return False
 
 
-def account_models(db, row, locations=None, inspect_run=None):
-    models=[]
-    if db.execute(
-            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='core_partner_events'").fetchone():
-        record=db.execute("""SELECT e.data FROM core_partner_objects r
-            JOIN core_partner_events e ON r.id=e.run_id WHERE r.kind='run'
-            AND json_extract(r.data,'$.account_id')=? AND json_extract(r.data,'$.release_id')=?
-            AND (? IS NULL OR r.id=?) AND COALESCE(json_extract(r.data,'$.created'),0) >= COALESCE((
-                SELECT json_extract(login.data,'$.created') FROM core_partner_objects a
-                JOIN core_partner_objects login ON login.kind='run' AND login.id=COALESCE(json_extract(a.data,'$.auth_generation'),json_extract(a.data,'$.login_run_id'))
-                WHERE a.kind='account' AND a.id=json_extract(r.data,'$.account_id')),0)
+def _catalog_tables(db):
+    return {row[0] for row in db.execute("""SELECT name FROM sqlite_master WHERE type='table' AND
+        name IN ('core_partner_objects','core_partner_events','meta','collaboration')""")}
+
+
+def _account_receipts(db, rows, tables, inspect_run=None):
+    """Look up the newest matching receipt per binding in one bridge request."""
+    if not rows or 'core_partner_objects' not in tables:
+        return {}
+    pairs = [(row.get('account_id'), row.get('release_id')) for row in rows]
+    params = [json.dumps(pairs)]
+    receipt = 'NULL'
+    if 'core_partner_events' in tables:
+        # The first models predicate matches the partial event index. Only a
+        # real model option may win over an older list, e.g. for ACP sessions.
+        exact = '' if inspect_run is None else 'AND r.id=?'
+        if inspect_run is not None:
+            params.append(inspect_run)
+        receipt = f"""(SELECT e.data FROM core_partner_objects r
+            JOIN core_partner_events e ON r.id=e.run_id
+            WHERE r.kind='run' AND json_valid(r.data) AND json_valid(e.data) {exact}
+            AND json_extract(r.data,'$.account_id')=x.account_id AND json_extract(r.data,'$.release_id')=x.release_id
+            AND COALESCE(json_extract(r.data,'$.created'),0)>=x.login_at
             AND (json_extract(r.data,'$.mode')='inspect' OR json_extract(r.data,'$.connection_snapshot.route')='account')
             AND (json_array_length(e.data,'$.models')>0 OR json_array_length(e.data,'$.native.models.availableModels')>0
-                 OR json_type(e.data,'$.native.configOptions')='array' AND EXISTS (
-                 SELECT 1 FROM json_each(e.data,'$.native.configOptions') WHERE json_extract(value,'$.category')='model'))
-            ORDER BY json_extract(r.data,'$.created') DESC,e.seq DESC LIMIT 1""",
-            (row.get('account_id'),row.get('release_id'),inspect_run,inspect_run)).fetchone()
-        if record:
-            event=json.loads(record[0])
-            from .partners.model_options import acp_catalog
-            models,active,_,_=acp_catalog(event.get('native') or {}) if isinstance(event.get('native'),dict) else ([],None,None,None)
-            models=event.get('models') or models
-            active=event.get('model') or (event.get('selection') or {}).get('model') or active
-            if active:
-                models=sorted(models,key=lambda m:m.get('id')!=active)
+                 OR json_type(e.data,'$.native.configOptions')='array')
+            AND (json_array_length(e.data,'$.models')>0 OR json_array_length(e.data,'$.native.models.availableModels')>0
+                 OR EXISTS (SELECT 1 FROM json_each(e.data,'$.native.configOptions') WHERE json_extract(value,'$.category')='model'))
+            ORDER BY json_extract(r.data,'$.created') DESC,e.seq DESC LIMIT 1)"""
+    found = db.execute(f"""WITH requests AS MATERIALIZED (
+        SELECT w.key, json_extract(w.value,'$[0]') account_id, json_extract(w.value,'$[1]') release_id,
+               coalesce(json_extract(login.data,'$.created'),0) login_at
+        FROM json_each(?) w
+        LEFT JOIN core_partner_objects a ON a.kind='account' AND a.id=json_extract(w.value,'$[0]')
+        LEFT JOIN core_partner_objects login ON login.kind='run'
+            AND login.id=coalesce(json_extract(a.data,'$.auth_generation'),json_extract(a.data,'$.login_run_id')))
+        SELECT x.key, x.login_at, {receipt} FROM requests x""", params)
+    return {rows[index].get('id'): (login_at, raw) for index, login_at, raw in found}
+
+
+def _receipt_models(row, locations, receipt, inspect_run=None):
+    login_at, raw = receipt
+    models = []
+    if raw:
+        event = json.loads(raw)
+        from .partners.model_options import acp_catalog
+        models, active, _, _ = acp_catalog(event['native']) if isinstance(event.get('native'), dict) else ([], None, None, None)
+        models = event.get('models') or models
+        active = event.get('model') or (event.get('selection') or {}).get('model') or active
+        if active:
+            models = sorted(models, key=lambda m: m.get('id') != active)
     if not models and not inspect_run and locations and row.get('partner_id') in ('codex','kimi'):
-        generation=db.execute("""SELECT json_extract(login.data,'$.created') FROM core_partner_objects a
-            JOIN core_partner_objects login ON login.kind='run' AND login.id=COALESCE(json_extract(a.data,'$.auth_generation'),json_extract(a.data,'$.login_run_id'))
-            WHERE a.kind='account' AND a.id=? LIMIT 1""",(row.get('account_id'),)).fetchone()
         reader=codex_account_models if row['partner_id']=='codex' else kimi_account_models
-        models=reader(row,locations,generation[0] if generation else 0)
+        models=reader(row,locations,login_at)
     return models
+
+
+def account_models(db, row, locations=None, inspect_run=None):
+    receipts = _account_receipts(db, [row], _catalog_tables(db), inspect_run)
+    return _receipt_models(row, locations, receipts.get(row.get('id'), (0, None)), inspect_run)
 
 
 def turn_models(db, row, api, default_model, locations=None, saved=None, observed=None):
@@ -206,6 +234,12 @@ def in_dispatch(db, locations):
 
 
 def projection(db, locations=None, *, historical_connection=None):
+    value = _read_catalog(db, locations, historical_connection)
+    return deepcopy(value) if in_dispatch(db, locations) else value
+
+
+def _read_catalog(db, locations, historical_connection):
+    """Borrowed inside a snapshot. Only copy the part the caller will own."""
     if not in_dispatch(db, locations):
         return _projection(db, locations, historical_connection=historical_connection)
     scope = _dispatch.get()
@@ -216,20 +250,40 @@ def projection(db, locations=None, *, historical_connection=None):
                                                       for row in current['connections']):
         # Never mix an explicitly requested superseded binding into the active catalog.
         return _projection(db, locations, historical_connection=historical_connection)
-    return deepcopy(current)
+    return current
 
 
 def _projection(db, locations=None, *, historical_connection=None):
     partners, providers = catalog()
+    from .official_model_catalog import conversation_models, snapshots, work_target
     from .partners.permissions import catalog as permission_catalog
     permission_rows = {row['partner_id']: row for row in permission_catalog()}
     names = {p['id']: p['name'] for p in partners}
     apis = {p['id']: p for p in providers}
-    accounts = {a['id']: a for a in objects(db, 'account')}
-    policies = {p['id']: p for p in objects(db, 'release-policy')}
-    adapters = {a['id']: a for a in objects(db, 'native-adapter')}
+    tables = _catalog_tables(db)
+    accounts, policies, adapters, preferred_routes = {}, {}, {}, {}
+    rows = []
+    if 'core_partner_objects' in tables:
+        for kind, raw in db.execute("""SELECT kind,data FROM core_partner_objects
+                WHERE kind IN ('account','release-policy','native-adapter','preferred-route','connection')"""):
+            item = json.loads(raw)
+            if kind == 'connection':
+                if not item.get('superseded_by') or item['id'] == historical_connection:
+                    rows.append(item)
+            elif kind == 'preferred-route':
+                preferred_routes[item['id']] = item['route']
+            elif kind == 'account':
+                accounts[item['id']] = item
+            elif kind == 'release-policy':
+                policies[item['id']] = item
+            else:
+                adapters[item['id']] = item
+    saved_models = snapshots(db, (work_target(row, accounts.get(row.get('account_id'), {}))
+                                  for row in rows)) if 'meta' in tables else {}
+    unsaved = [row for row in rows if row.get('route') == 'account' and row['id'] not in saved_models]
+    receipts = _account_receipts(db, unsaved, tables)
     defaults = {}
-    if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='collaboration'").fetchone():
+    if 'collaboration' in tables:
         for (data,) in db.execute("SELECT data FROM collaboration WHERE kind='partner_model_defaults'"):
             pref = json.loads(data)
             defaults[(pref.get('scope','work'),pref['connection_id'])] = pref
@@ -239,10 +293,7 @@ def _projection(db, locations=None, *, historical_connection=None):
     except (OSError, ValueError):
         access_defaults = {}
     connections = []
-    for raw in objects(db, 'connection'):
-        if raw.get('superseded_by') and raw['id'] != historical_connection:
-            continue
-        row = deepcopy(raw)
+    for row in rows:
         account = accounts.get(row.get('account_id'), {})
         partner, route = row.get('partner_id'), row.get('route')
         release = row.get('release_snapshot') or {}
@@ -250,9 +301,8 @@ def _projection(db, locations=None, *, historical_connection=None):
         model = row.get('model') if route == 'api' else row.get('model') or 'official-default'
         source = (apis.get(api, {}).get('name', api or '') + ' API') if route == 'api' else '官方账号'
         configured_model=model
-        from .official_model_catalog import conversation_models, snapshot, work_target
-        saved=snapshot(db,work_target(row,account))
-        observed=account_models(db,row,locations) if route=='account' and not saved else []
+        saved=saved_models.get(row['id'])
+        observed=_receipt_models(row, locations, receipts[row['id']]) if row['id'] in receipts else []
         selectable_models=turn_models(db,row,apis.get(api,{}),model,locations,saved,observed)
         if route=='api' and api=='qwen':
             pinned = {configured_model}
@@ -321,18 +371,18 @@ def _projection(db, locations=None, *, historical_connection=None):
     for row in connections:
         if duplicates[row['choice_label']] > 1:
             row['choice_label'] += ' · ' + str(row.get('version') or '') + ' (' + row['id'][-8:] + ')'
-    preferred_routes = {row['id']: row['route'] for row in objects(db, 'preferred-route')}
     return {'partners': partners, 'api_providers': providers, 'connections': connections, 'preferred_routes': preferred_routes,
             'source': 'VERSIONED_PARTNER_RECORDS', 'no_dispatch': True}
 
 
 def selected(db, identity, revision=None, locations=None, *, historical=False):
-    row = next((c for c in projection(db,locations,historical_connection=identity if historical else None)['connections'] if c['id'] == identity), None)
+    view = _read_catalog(db, locations, identity if historical else None)
+    row = next((c for c in view['connections'] if c['id'] == identity), None)
     if not row or revision is not None and str(revision) != row['revision']:
         raise ValueError('伙伴连接已变化，请刷新后重新选择。')
     if not row['available']:
         raise ValueError(row['reason'])
-    return row
+    return deepcopy(row) if in_dispatch(db, locations) else row
 
 
 def check_frozen(db, frozen, locations=None):

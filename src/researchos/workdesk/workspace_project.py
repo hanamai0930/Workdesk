@@ -28,16 +28,34 @@ def file_names(manifest):
     return sorted(manifest, key=rank)[:12]
 
 
-def group_rows(db, project_id):
+def group_rows(db, project_id, *, limit=None, chat_ids=None, deliveries_only=False):
     # Never join a room by project alone. A moved, archived, or private thread
     # cannot supply a title, private-channel goal, or a usable version.
-    for title, data in db.execute("""SELECT c.data->>'$.title',r.data
-        FROM collaboration c JOIN collaboration r ON r.kind='discussion_room'
-          AND r.data->>'$.location.chat_id'=c.id AND r.data->>'$.location.channel'='group'
-          AND r.data->>'$.project_id'=?
-        WHERE c.kind='workspace_chat' AND c.data->>'$.project_id'=?
-          AND COALESCE(c.data->>'$.archived',0)=0
-        ORDER BY r.updated DESC, r.id""", (project_id, project_id)):
+    params = [project_id, project_id]
+    source = 'collaboration r'
+    where = "json_extract(r.data,'$.project_id')=?"
+    if chat_ids is not None:
+        if not chat_ids:
+            return
+        # Match room_by_chat for a few explicitly referenced sources, even in
+        # a project with many unrelated group conversations.
+        source = 'json_each(?) ids CROSS JOIN collaboration r'
+        where = "r.data->>'$.project_id'=? AND r.data->>'$.location.chat_id'=ids.value"
+        params.insert(0,json.dumps(list(chat_ids)))
+    if deliveries_only:
+        # Canonical records retain literal field names. The partial index only
+        # narrows candidates; public_files still validates each message/ledger.
+        where += """ AND instr(r.data,'"handoff"')>0"""
+    sql = f"""SELECT c.data->>'$.title',r.data
+        FROM {source} CROSS JOIN collaboration c
+        WHERE r.kind='discussion_room' AND r.data->>'$.location.channel'='group'
+          AND c.kind='workspace_chat' AND c.id=r.data->>'$.location.chat_id'
+          AND c.data->>'$.project_id'=? AND COALESCE(c.data->>'$.archived',0)=0
+          AND {where} ORDER BY r.updated DESC, r.id"""
+    if limit is not None:
+        sql += ' LIMIT ?'
+        params.append(limit)
+    for title, data in db.execute(sql, params):
         yield title, json.loads(data)
 
 
@@ -58,11 +76,13 @@ def public_files(db, project_id, rooms):
                 wanted[FILES+':'+msg['id']] = (title,room['location']['chat_id'],dict(msg,location=room['location']))
     if not wanted:
         return {}
-    removed = {t[0] for t in db.execute("""SELECT substr(id,14) FROM collaboration
-        WHERE kind='display' AND id LIKE 'display:task:%' AND data->>'$.deleted'""")}
+    tasks = {item[2]['source']['task_id'] for item in wanted.values()}
+    removed = {t[0] for t in db.execute("""SELECT ids.value FROM json_each(?) ids CROSS JOIN collaboration c
+        WHERE c.id='display:task:'||ids.value AND c.kind='display' AND c.data->>'$.deleted'""",
+        (json.dumps(list(tasks)),))}
     found = {}
-    for key,raw in db.execute("""SELECT id,data FROM collaboration WHERE kind=?
-        AND id IN (SELECT value FROM json_each(?))""",(FILES,json.dumps(list(wanted)))):
+    for key,raw in db.execute("""SELECT c.id,c.data FROM json_each(?) ids CROSS JOIN collaboration c
+        WHERE c.id=ids.value AND c.kind=?""",(json.dumps(list(wanted)),FILES)):
         record = json.loads(raw)
         title,chat_id,msg = wanted[key]
         h,b = msg['handoff'],record['baseline']
@@ -91,7 +111,7 @@ def offer(service, db, room, current, request):
     requested = SOURCE_LINE.fullmatch(lines[-1].strip()) if lines else None
     if any(SOURCE_LINE.fullmatch(line.strip()) for line in lines[:-1]):
         raise ValueError('请只保留一个交付来源，并将它放在消息末行。未派发。')
-    entries = public_files(db,pid,list(group_rows(db,pid)))
+    entries = public_files(db,pid,group_rows(db,pid,deliveries_only=True))
     if requested:
         match = entries.get(requested[1])
         if not match or match['msg']['handoff']['version'] != requested[2]:

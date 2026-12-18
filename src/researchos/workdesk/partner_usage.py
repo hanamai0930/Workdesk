@@ -38,6 +38,31 @@ def objects(db, kind):
     return [json.loads(row[0]) for row in db.execute('SELECT data FROM core_partner_objects WHERE kind=?', (kind,))]
 
 
+def _usage_runs(db, attempt_ids=None, run_id=None):
+    # Never transfer full work instructions, files or output over the database
+    # bridge for accounting. Keep the original receipt and credential bindings.
+    if not has_partner_tables(db) or (attempt_ids is not None and not attempt_ids):
+        return []
+    fields=('id','mode','account_id','partner_id','connection_id','parent_task_id','parent_attempt_id',
+            'project_id','state','created','updated','secret_version','api_provider','resolved_model','local_exit_confirmed')
+    pairs=','.join(f"'{key}',json_extract(data,'$.{key}')" for key in fields)
+    sql=f"""SELECT json_object({pairs},'prompt',substr(json_extract(data,'$.prompt'),1,160),
+        'connection_snapshot',json_object('route',json_extract(data,'$.connection_snapshot.route'),
+          'model',json_extract(data,'$.connection_snapshot.model'),
+          'api_provider',json_extract(data,'$.connection_snapshot.api_provider'),
+          'driver_provider',json_extract(data,'$.connection_snapshot.driver_provider')),
+        'result',json_object('model',json_extract(data,'$.result.model'),'usage',data->'$.result.usage'))
+        FROM core_partner_objects WHERE kind='run' AND json_extract(data,'$.mode')='run'"""
+    params=[]
+    if attempt_ids is not None:
+        sql+=" AND json_valid(data) AND json_extract(data,'$.parent_attempt_id') IN (SELECT value FROM json_each(?))"
+        params.append(json.dumps(list(attempt_ids)))
+    if run_id is not None:
+        sql+=" AND id=?"
+        params.append(run_id)
+    return [json.loads(row[0]) for row in db.execute(sql,params)]
+
+
 def count(value):
     return value if type(value) is int and 0 <= value <= 2**53 - 1 else None
 
@@ -155,48 +180,56 @@ def _record(run, account, value, at, source, identity, *, protocol=None, model=N
 
 
 def _usage_events(db, run_ids, end):
-    if not run_ids or not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='core_partner_events'").fetchone():
+    if not run_ids:
         return {}
-    # Keep conversation and tool output on the SQLite side of the Go bridge.
-    # Only these persisted event fields take part in usage reconciliation.
+    schema = {row[0] for row in db.execute("""SELECT name FROM sqlite_master WHERE tbl_name='core_partner_events'
+        AND name IN ('core_partner_events','core_partner_events_meters')""")}
+    if 'core_partner_events' not in schema:
+        return {}
+    index = 'INDEXED BY core_partner_events_meters' if 'core_partner_events_meters' in schema else ''
+    # Match core_partner_events_meters in the Go owner. coalesce(x,NULL)
+    # allows SQLite to take JSON scalars directly from an expression index.
+    # Older offline stores produce the same fields from their original events.
     params = [json.dumps(run_ids)]
     before = '' if end is None else ' AND e.at<?'
     if end is not None:
         params.append(end)
     groups = {}
     for row in db.execute(f"""
-        WITH observed AS (
-            SELECT e.run_id,e.seq,e.at,e.data,
-                json_extract(e.data,'$.kind') AS kind,
-                json_extract(e.data,'$.type') AS event_type,
-                json_extract(e.data,'$.native.params.update.sessionUpdate') AS update_type,
-                json_extract(e.data,'$.native.params.event.type') AS message_type,
-                coalesce(CASE WHEN json_extract(e.data,'$.native.params.update.sessionUpdate') IS NULL
-                                   OR json_extract(e.data,'$.native.params.update.sessionUpdate')='turn_completed'
-                              THEN nullif(nullif(e.data -> '$.native.params.update.usage','null'),'{{}}') END,
-                         nullif(nullif(e.data -> '$.native._meta.usage','null'),'{{}}'),
-                         nullif(e.data -> '$.native.params.tokenUsage','null')) AS cumulative
-            FROM json_each(?) selected JOIN core_partner_events e ON e.run_id=selected.value
-            WHERE 1=1{before}
-        ), meters AS (
-            SELECT *, CASE WHEN message_type='assistant/message' THEN nullif(data -> '$.native.params.event.data.usage','null')
-                            WHEN update_type='agent_message_chunk' THEN nullif(data -> '$.native.params.update._meta.usage','null')
-                       END AS message_usage
-            FROM observed
+        WITH meters AS (
+            SELECT e.run_id,e.seq,e.at,
+                coalesce(json_extract(data,'$.kind'),NULL) AS kind,
+                coalesce(json_extract(data,'$.type'),NULL) AS event_type,
+                CASE WHEN json_extract(data,'$.kind') IN ('model_request_intent','model_usage') THEN json_object(
+                    'request_id',json_extract(data,'$.request_id'), 'binding',json_extract(data,'$.binding'),
+                    'api_provider', CASE WHEN json_type(data,'$.api_provider') IS NOT NULL THEN json_extract(data,'$.api_provider')
+                        ELSE json_extract(data,'$.provider') END,
+                    'provider_reported',coalesce(json_type(data,'$.api_provider'),json_type(data,'$.provider')) IS NOT NULL,
+                    'usage',json_extract(data,'$.usage'), 'usage_incomplete',json_type(data,'$.usage_complete')='false',
+                    'protocol',json_extract(data,'$.protocol'), 'actual_model',coalesce(json_extract(data,'$.actual_model'),json_extract(data,'$.model')))
+                END AS receipt,
+                coalesce(CASE WHEN json_extract(data,'$.native.params.update.sessionUpdate') IS NULL
+                    OR json_extract(data,'$.native.params.update.sessionUpdate')='turn_completed'
+                    THEN nullif(nullif(data -> '$.native.params.update.usage','null'),'{{}}') END,
+                    nullif(nullif(data -> '$.native._meta.usage','null'),'{{}}'),
+                    nullif(data -> '$.native.params.tokenUsage','null')) AS cumulative,
+                CASE WHEN json_extract(data,'$.native.params.event.type')='assistant/message'
+                    THEN nullif(data -> '$.native.params.event.data.usage','null')
+                    WHEN json_extract(data,'$.native.params.update.sessionUpdate')='agent_message_chunk'
+                    THEN nullif(data -> '$.native.params.update._meta.usage','null') END AS message_usage,
+                coalesce(json_extract(data,'$.native.params.event.type'),NULL) AS message_type,
+                CASE WHEN json_extract(data,'$.native.params.event.type')='assistant/message'
+                    THEN json_extract(data,'$.native.params.event.data.message.id')
+                    ELSE coalesce(json_extract(data,'$.native.params.update.messageId'),json_extract(data,'$.native.params.update._meta.message_id')) END AS message_id,
+                coalesce(json_extract(data,'$.native.params.event.data.message.source.model'),NULL) AS model
+            FROM json_each(?) selected JOIN core_partner_events e {index} ON e.run_id=selected.value
+            WHERE json_valid(e.data) AND (json_extract(e.data,'$.kind') IN ('model_request_intent','model_usage')
+                OR json_extract(e.data,'$.type')='result' OR json_type(e.data,'$.native.params.update.usage') IS NOT NULL
+                OR json_type(e.data,'$.native._meta.usage') IS NOT NULL OR json_type(e.data,'$.native.params.tokenUsage') IS NOT NULL
+                OR json_type(e.data,'$.native.params.event.data.usage') IS NOT NULL
+                OR json_type(e.data,'$.native.params.update._meta.usage') IS NOT NULL){before}
         )
-        SELECT run_id,seq,at,kind,event_type,
-            CASE WHEN kind IN ('model_request_intent','model_usage') THEN json_object(
-                'request_id',json_extract(data,'$.request_id'), 'binding',json_extract(data,'$.binding'),
-                'api_provider', CASE WHEN json_type(data,'$.api_provider') IS NOT NULL THEN json_extract(data,'$.api_provider')
-                                    ELSE json_extract(data,'$.provider') END,
-                'provider_reported',coalesce(json_type(data,'$.api_provider'),json_type(data,'$.provider')) IS NOT NULL,
-                'usage',json_extract(data,'$.usage'), 'usage_incomplete',json_type(data,'$.usage_complete')='false',
-                'protocol',json_extract(data,'$.protocol'), 'actual_model',coalesce(json_extract(data,'$.actual_model'),json_extract(data,'$.model')))
-            END AS receipt, cumulative, message_usage, message_type,
-            CASE WHEN message_type='assistant/message' THEN json_extract(data,'$.native.params.event.data.message.id')
-                 ELSE coalesce(json_extract(data,'$.native.params.update.messageId'),json_extract(data,'$.native.params.update._meta.message_id')) END,
-            json_extract(data,'$.native.params.event.data.message.source.model')
-        FROM meters
+        SELECT * FROM meters
         WHERE kind IN ('model_request_intent','model_usage') OR event_type='result'
             OR cumulative IS NOT NULL OR message_usage IS NOT NULL
         ORDER BY seq
@@ -206,7 +239,7 @@ def _usage_events(db, run_ids, end):
 
 
 def run_records(db, start=0, end=None, *, partner_id='all', api_provider='all', account_id='all', route='all',
-                run_id=None, parent_attempt_ids=None, parent_task_ids=None, project_id=None, parent=None):
+                run_id=None, parent_attempt_ids=None, parent_task_ids=None, project_id=None, parent=None, _runs=None):
     if not has_partner_tables(db):
         return
     def inside(at):
@@ -214,7 +247,7 @@ def run_records(db, start=0, end=None, *, partner_id='all', api_provider='all', 
 
     accounts = {row['id']: row for row in objects(db, 'account')}
     runs = []
-    for run in objects(db, 'run'):
+    for run in (_usage_runs(db,parent_attempt_ids,run_id) if _runs is None else _runs):
         if run.get('mode') != 'run' or (run_id is not None and run['id'] != run_id):
             continue
         if project_id is not None and run.get('project_id') != project_id:
@@ -314,21 +347,24 @@ def model_rows(records):
     keys = ('provider', 'partner_id', 'api_provider', 'account_id', 'route', 'model', 'billing_channel')
     for row in records:
         identity = tuple(row.get(key) for key in keys)
-        group = groups.setdefault(identity, empty())
-        add(group, row)
-        info = metadata.setdefault(identity, {'account_label': row.get('account_label'), 'run_ids': []})
-        if row.get('run_id') and row['run_id'] not in info['run_ids']:
-            info['run_ids'].append(row['run_id'])
+        if identity not in groups:
+            groups[identity] = empty()
+            metadata[identity] = {'account_label': row.get('account_label'), 'run_ids': {}}
+        add(groups[identity], row)
+        if row.get('run_id'):
+            metadata[identity]['run_ids'][row['run_id']] = None
+    for info in metadata.values():
+        info['run_ids'] = list(info['run_ids'])
     return [{**dict(zip(keys, identity)), **metadata[identity],
             'run_id': metadata[identity]['run_ids'][0] if len(metadata[identity]['run_ids']) == 1 else None,
              **summary(value)} for identity, value in groups.items()]
 
 
-def work_report(db, identity=None, records=None):
-    runs = {row['id']: row for row in objects(db, 'run') if row.get('mode') == 'run'}
+def work_report(db, identity=None, records=None, *, _runs=None):
+    runs = {row['id']: row for row in (_usage_runs(db,run_id=identity) if _runs is None else _runs)}
     projects = {row['id']: row['name'] for row in db.execute('SELECT id,name FROM projects')}
     bounded = records is not None
-    records = run_records(db, run_id=identity, parent=False if identity is None else None) if records is None else records
+    records = run_records(db, run_id=identity, parent=False if identity is None else None, _runs=runs.values()) if records is None else records
     by_run = {}
     for row in records:
         by_run.setdefault(row.get('run_id'), []).append(row)
@@ -357,6 +393,11 @@ def account_overview(db, records):
     """Quota ownership cannot be borrowed from a legacy default connection."""
     partners, providers = catalog()
     accounts = objects(db, 'account')
+    by_account = {}
+    for record in records:
+        if record.get('run_id') is not None:
+            key = (record.get('account_id'), record.get('partner_id'), record.get('route'), record.get('api_provider'))
+            by_account.setdefault(key, []).append(record)
     rows = []
     for partner in partners:
         for route in ('account', 'api'):
@@ -368,7 +409,7 @@ def account_overview(db, records):
                 selected = [{'id': None, 'api_provider': own if route == 'api' else None, 'state': 'NOT_CONFIGURED'}]
             for account in selected:
                 api = account.get('api_provider') or ('deepseek' if account.get('kind') == 'deepseek_api' else None)
-                observed = [row for row in records if row.get('run_id') is not None and row.get('account_id') == account.get('id') and row.get('partner_id') == partner['id'] and row.get('route') == route and row.get('api_provider') == api]
+                observed = by_account.get((account.get('id'), partner['id'], route, api), ())
                 totals = {'input_tokens': None, 'output_tokens': None}
                 for row in observed:
                     for key, source in (('input_tokens','input'), ('output_tokens','output')):
@@ -386,9 +427,9 @@ def account_overview(db, records):
 
 def parent_budget_usage(db, attempt_ids,task_by_attempt=None):
     """Additive budget view; no mirrored request or usage rows are written."""
-    runs={run['id']:run for run in objects(db,'run') if run.get('mode')=='run' and run.get('parent_attempt_id') in attempt_ids
+    runs={run['id']:run for run in _usage_runs(db,attempt_ids) if run.get('mode')=='run' and run.get('parent_attempt_id') in attempt_ids
           and (task_by_attempt is None or run.get('parent_task_id')==task_by_attempt[run['parent_attempt_id']])}
-    rows=[row for row in run_records(db,parent_attempt_ids=attempt_ids) if row['run_id'] in runs]
+    rows=list(run_records(db,parent_attempt_ids=attempt_ids,_runs=runs.values()))
     rows=[row for row in rows if not (runs[row['run_id']].get('state') in {'FAILED_NO_SEND','CANCELLED'}
           and row.get('request_intents',0)==0 and not row.get('has_request_receipt') and row['tokens'] is None)]
     values=lambda key:[row[key] for row in rows if row[key] is not None]

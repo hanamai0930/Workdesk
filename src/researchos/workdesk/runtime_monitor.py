@@ -1,10 +1,12 @@
 """Read-only runtime summary and explicit, reversible manual control markers."""
 import json
 import time
+from collections import defaultdict
 
 from .store import ACTIVE,UNKNOWN,uid
-from .execution_constraints import blockers,remote_state
-from .partner_usage import objects as partner_objects
+from .execution_constraints import blockers,remote_state,runtime_blockers,request_blockers
+from .partner_usage import objects as partner_objects,has_partner_tables
+from .work_drivers import HELD
 
 _PARTNER_TERMINAL={'COMPLETED','FAILED','FAILED_NO_SEND','CANCELLED','STOPPED_RUNTIME'}
 
@@ -26,6 +28,64 @@ def _partner_row(run,accounts):
             'owned_process':run.get('owned_process'),'error':run.get('error'),'read_only':True}
 
 
+def _partners(db):
+    if not has_partner_tables(db):
+        return []
+    fields=('id','partner_id','account_id','parent_task_id','parent_attempt_id','parent_spec_hash',
+            'resolved_model','state','created','stop_requested','pending_requests','local_exit_confirmed',
+            'owned_process','error')
+    # The JSON operator preserves boolean flags. Do not transfer the potentially
+    # large prompt, answer, transcripts or connection configuration to the UI.
+    pairs=','.join(f"'{key}',data->'$.{key}'" for key in fields)
+    return [json.loads(raw) for raw, in db.execute(f"""SELECT json_object({pairs},
+        'prompt',substr(json_extract(data,'$.prompt'),1,160),
+        'remote_state',CASE WHEN json_type(data,'$.remote_state') IS NULL THEN 'UNKNOWN' ELSE json_extract(data,'$.remote_state') END,
+        'connection_snapshot',json_object('route',json_extract(data,'$.connection_snapshot.route'),
+            'model',json_extract(data,'$.connection_snapshot.model'),'api_provider',json_extract(data,'$.connection_snapshot.api_provider'),
+            'driver_provider',json_extract(data,'$.connection_snapshot.driver_provider')))
+        FROM core_partner_objects WHERE kind='run' AND json_extract(data,'$.mode')='run'""")]
+
+
+def _linked_items(db):
+    items=defaultdict(list)
+    for task,identity,title,control,driver in db.execute("""SELECT r.record_id,w.id,w.title,
+            m.data->>'$.state',d.data->>'$.state' FROM work_items w JOIN work_item_records r ON w.id=r.item_id
+            LEFT JOIN collaboration m ON m.kind='work_item_control' AND m.id='work-item-control:'||w.id
+            LEFT JOIN collaboration d ON d.kind='work_driver' AND d.id='work-driver:'||w.id WHERE r.kind='task'"""):
+        items[task].append({'id':identity,'title':title,'manual':control=='MANUAL','driver_held':driver in HELD})
+    return items
+
+
+def _latest(db):
+    # Project just the evidence needed by exit_proved and remote_state.
+    return db.execute("""SELECT coalesce(d.data->>'$.title',t.title) AS title,t.state AS task_state,t.spec_hash,
+        t.spec->>'$.provider' AS provider,t.spec->>'$.runtime_mode' AS runtime_mode,t.spec->>'$.qwen_runtime' AS qwen_runtime,
+        CASE WHEN a.reconciliation IS NOT NULL THEN t.spec->'$.execution_connection' END AS connection,
+        a.id,a.task_id,a.started,a.owner,a.state,a.session_id,a.turn_id,a.stop_requested,a.reconciliation,
+        json_object('known_tools_exited',a.result->'$.known_tools_exited','remote_model_state',
+            CASE WHEN json_type(a.result,'$.remote_model_state') IS NULL THEN 'UNREPORTED'
+                 ELSE json_extract(a.result,'$.remote_model_state') END,
+            'owned_job',json_object('active_processes',a.result->'$.owned_job.active_processes')) AS result
+        FROM tasks t JOIN attempts a ON a.id=(SELECT id FROM attempts WHERE task_id=t.id ORDER BY started DESC LIMIT 1)
+        LEFT JOIN collaboration d ON d.kind='display' AND d.id='display:task:'||t.id
+        WHERE coalesce(d.data->>'$.deleted',0)=0 AND coalesce(t.spec->>'$.interaction','')!='chat' ORDER BY a.started DESC""")
+
+
+def _protected_tasks(db):
+    # Same direct, dialogue and chain relationships as WorkDrivers.item_ids.
+    # The command handlers still recheck ownership against the live records.
+    return {identity for identity, in db.execute("""WITH held AS (
+        SELECT r.kind,r.record_id FROM work_item_records r JOIN collaboration d ON d.kind='work_driver'
+        AND d.id='work-driver:'||r.item_id AND d.data->>'$.state' IN (SELECT value FROM json_each(?))
+    ), direct AS (
+        SELECT record_id AS task_id FROM held WHERE kind='task'
+        UNION SELECT link.id FROM held JOIN collaboration link ON link.kind='link'
+            AND link.data->>'$.kind'='dialogue' AND link.data->>'$.dialogue_id'=held.record_id WHERE held.kind='dialogue'
+    )
+    SELECT task_id FROM direct UNION SELECT task_id FROM chain_members WHERE chain_id IN (
+        SELECT chain_id FROM chain_members JOIN direct USING(task_id))""",(json.dumps(sorted(HELD)),))}
+
+
 class RuntimeMonitor:
     def __init__(self,service):self.s=service;self.c=service.collaboration
     def handlers(self):return {'monitor.takeover':self.takeover,'monitor.release':self.release}
@@ -34,26 +94,42 @@ class RuntimeMonitor:
         if scope not in {'attention','all'}:raise ValueError('监控筛选无效。')
         rows=[]
         with self.s.store.read() as db:
-            partners=partner_objects(db,'run')
+            partners=_partners(db)
+            by_attempt=defaultdict(list)
+            for run in partners:
+                by_attempt[run.get('parent_task_id'),run.get('parent_attempt_id')].append(run)
             accounts={row['id']:row for row in partner_objects(db,'account')}
             manual={r['task_id']:r for r in self.c.all(db,'manual_control')}
-            for r in db.execute("SELECT coalesce(json_extract(d.data,'$.title'),t.title) AS title,json_extract(t.spec,'$.provider') AS provider,json_extract(t.spec,'$.runtime_mode') AS runtime_mode,a.* FROM tasks t JOIN attempts a ON a.id=(SELECT id FROM attempts WHERE task_id=t.id ORDER BY started DESC LIMIT 1) LEFT JOIN collaboration d ON d.kind='display' AND d.id='display:task:'||t.id WHERE coalesce(json_extract(d.data,'$.deleted'),0)=0 AND coalesce(json_extract(t.spec,'$.interaction'),'')!='chat' ORDER BY a.started DESC"):
-                a=self.s.store.attempt_row(r);task_id=a['task_id'];control=manual.get(task_id)
-                task=self.s.store.task(task_id,db);reasons=blockers(self.s,db,task,a)
-                candidates=[run for run in partners if run.get('mode')=='run' and run.get('parent_task_id')==task_id and run.get('parent_attempt_id')==a['id']]
+            linked_items=_linked_items(db)
+            protected=_protected_tasks(db)
+            pending_counts=defaultdict(int,db.execute("""SELECT attempt_id,count(*) FROM (
+                SELECT attempt_id FROM native_requests WHERE state='PENDING'
+                UNION ALL SELECT attempt_id FROM approvals WHERE state='PENDING') GROUP BY attempt_id"""))
+            reserved={row[0] for row in db.execute("SELECT id FROM collaboration WHERE kind='work_unit_run'")}
+            unknown=defaultdict(int,db.execute("SELECT task_id,count(*) FROM requests WHERE state='UNKNOWN' GROUP BY task_id"))
+            for task_id,raw in db.execute("SELECT id,data FROM usage_offsets WHERE scope='task'"):
+                unknown[task_id]+=json.loads(raw).get('unknown_requests',0)
+            replying={r[0] for r in db.execute("SELECT task_id FROM native_requests WHERE state IN ('READY','REPLY_INTENT')")}
+            operations=defaultdict(list)
+            for op in sorted(self.c.all(db,'native_control'),key=lambda op:op['created'],reverse=True):
+                operations[op['task_id']].append(op)
+            for r in _latest(db):
+                a=dict(r);task_id=a['task_id'];control=manual.get(task_id)
+                a['result']=json.loads(a['result'])
+                a['reconciliation']=json.loads(a['reconciliation']) if a['reconciliation'] else None
+                task={'id':task_id,'state':r['task_state'],'spec_hash':r['spec_hash'],
+                      'spec':{'execution_connection':json.loads(r['connection'] or 'null'),'qwen_runtime':r['qwen_runtime']}}
+                reasons=runtime_blockers(self.s,db,task,a)
+                reasons.extend(request_blockers(unknown[task_id],operations[task_id][:60],task_id in replying))
+                candidates=by_attempt[task_id,a['id']]
                 linked=[run for run in candidates if not run.get('parent_spec_hash') or run['parent_spec_hash']==task.get('spec_hash')]
                 partner=linked[0] if len(linked)==1 else None
                 association_unknown=bool(candidates) and partner is None
-                items=[]
-                for item in db.execute("SELECT w.id,w.title FROM work_items w JOIN work_item_records r ON w.id=r.item_id WHERE r.kind='task' AND r.record_id=?",(task_id,)):
-                    hold=self.s.work_runtime.manual(db,item['id'])
-                    items.append({**dict(item),'manual':bool(hold and hold['state']=='MANUAL'),
-                                  'driver_held':self.s.work_drivers.held(db,item['id'])})
+                items=linked_items[task_id]
                 if scope=='attention' and not reasons and a['state'] not in ACTIVE|UNKNOWN and not (control and control['state']=='MANUAL') and not any(i['manual'] for i in items) and not (partner and partner.get('state') not in _PARTNER_TERMINAL) and not association_unknown:continue
-                worker=self.s.workers.get(a['id']);result=a.get('result') or {}
-                pending=db.execute("SELECT COUNT(*) FROM native_requests WHERE attempt_id=? AND state='PENDING'",(a['id'],)).fetchone()[0]
-                pending+=db.execute("SELECT COUNT(*) FROM approvals WHERE attempt_id=? AND state='PENDING'",(a['id'],)).fetchone()[0]
-                unit=self.s.work_units.reservation(db,a['id'])
+                worker=self.s.workers.get(a['id'])
+                pending=pending_counts[a['id']]
+                unit=self.s.work_units.reservation(db,a['id']) if 'unit-run:'+a['id'] in reserved else None
                 cooperative=None
                 if unit:
                     plan=self.c.get(db,'teamwork_plan',unit['plan_id'])
@@ -67,12 +143,12 @@ class RuntimeMonitor:
                                  'exact_identity':self.s.work_units.evidence(db,unit)['exact_identity']}
                 rows.append({'task_id':task_id,'title':r['title'],'provider':r['provider'],'runtime_mode':r['runtime_mode'],'state':a['state'],
                              'can_steer':r['runtime_mode']=='official' and task['spec'].get('qwen_runtime')!='daemon',
-                             'cooperative':cooperative,'driver_protected':any(self.s.work_drivers.held(db,i) for i in self.s.work_drivers.item_ids(db,task_id)),
+                             'cooperative':cooperative,'driver_protected':task_id in protected,
                              'attempt_id':a['id'],'owner':a['owner'],'session_id':a['session_id'],'turn_id':a['turn_id'],
                              'started':a['started'],'stop_requested':bool(a['stop_requested']),
                              'local_worker_alive':bool(worker and worker['thread'].is_alive()),'known_tools_exited':self.s.operations.exit_proved(a),
                               'remote_state':remote_state(task,a),'block_reasons':reasons,'pending_approvals':pending,
-                             'manual_control':control,'work_items':items,'reconciliation':a.get('reconciliation'),'native_operations':[{k:o.get(k) for k in ('id','attempt_id','operation','state','error','created')} for o in self.s.native_controls.rows(db,task_id)[:3]]})
+                             'manual_control':control,'work_items':items,'reconciliation':a.get('reconciliation'),'native_operations':[{k:o.get(k) for k in ('id','attempt_id','operation','state','error','created')} for o in operations[task_id][:3]]})
                 if partner:
                     core_row=_partner_row(partner,accounts)
                     rows[-1].update(partner_run_id=partner['id'],partner_run_state=partner.get('state'),partner_href='#work/partners/run/'+partner['id'],
@@ -81,7 +157,7 @@ class RuntimeMonitor:
                 elif association_unknown:
                     rows[-1].update(state='ORPHANED_UNKNOWN',can_steer=False,partner_run_ids=[run['id'] for run in candidates],
                                     partner_binding_problem='子运行数量或冻结任务身份不符；保留未知，不推断完成')
-            partner_runs=[_partner_row(run,accounts) for run in partners if run.get('mode')=='run' and not run.get('parent_task_id')
+            partner_runs=[_partner_row(run,accounts) for run in partners if not run.get('parent_task_id')
                           and (scope=='all' or run.get('state') not in _PARTNER_TERMINAL or run.get('pending_requests'))]
             partner_runs.sort(key=lambda row:(-(row['started'] or 0),row['id']))
             api_chats=[];seen=set()

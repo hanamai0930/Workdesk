@@ -66,6 +66,24 @@ class DevelopmentToolsTests(unittest.TestCase):
                     dev.stop(profile)
             self.assertFalse((Path(profile['user_root']) / 'runtime/development-stop.json').exists())
 
+    def test_release_launch_uses_one_verified_ui_and_never_falls_back(self):
+        with tempfile.TemporaryDirectory() as tmp, ExitStack() as mocks:
+            profile = {**self.profile(Path(tmp)), 'channel': 'release'}
+            ui = {'origin': 'http://127.0.0.1:18766'}
+            mocks.enter_context(patch.object(dev, 'configure_environment', return_value=profile))
+            core = mocks.enter_context(patch('researchos.workdesk.client.ensure_ui_core', return_value={'state': 'ready'}))
+            check = mocks.enter_context(patch.object(dev, 'checked_ui', return_value=ui))
+            launch = mocks.enter_context(patch.object(dev, 'open_desktop'))
+            spawn = mocks.enter_context(patch.object(dev.subprocess, 'Popen'))
+            self.assertEqual(dev.start(profile)['core_engine'], 'go')
+            check.assert_called_once_with(profile)
+            launch.assert_called_once_with(profile, ui)
+            core.return_value = None
+            with self.assertRaisesRegex(ValueError, '安装版核心选择缺失'):
+                dev.start(profile)
+            launch.assert_called_once()
+            spawn.assert_not_called()
+
     def test_desktop_close_requires_consent_then_fences_final_dispatch(self):
         with tempfile.TemporaryDirectory() as tmp, ExitStack() as mocks:
             profile = self.profile(Path(tmp))

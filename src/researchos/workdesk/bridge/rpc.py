@@ -20,6 +20,12 @@ def encode(value):
     return value
 
 
+def _binary(value):
+    if isinstance(value, (bytes, bytearray, memoryview)):
+        return encode(value)
+    raise TypeError(f'Object of type {type(value).__name__} is not JSON serializable')
+
+
 def decode(value):
     if isinstance(value, dict):
         if set(value) == {'$bytes'}:
@@ -55,7 +61,9 @@ class Peer:
         self.pool = ThreadPoolExecutor(max_workers=12, thread_name_prefix='core-bridge')
 
     def send(self, value):
-        raw = json.dumps(encode(value), ensure_ascii=False, allow_nan=False,
+        # Let the JSON encoder walk ordinary values once. Only binary leaves
+        # need the bridge-specific envelope, even in deeply nested results.
+        raw = json.dumps(value, default=_binary, ensure_ascii=False, allow_nan=False,
                          separators=(',', ':')).encode('utf-8') + b'\n'
         if len(raw) > MAX_FRAME:
             raise ValueError('兼容协议结果超过单帧上限；请分页读取。')

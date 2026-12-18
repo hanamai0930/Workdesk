@@ -177,7 +177,7 @@ function LocalPreview({file,onBack}:{file:File;onBack:()=>void}){
 }
 
 export function QuickFiles({projectId,initialQuery='',onBack}:QuickFilesProps){
-  const request=useFileRequest<{projects:Project[]}>('api/v1/workspace?view=workbench');
+  const request=useFileRequest<{projects:Project[]}>('api/v1/workspace-chats?scope=projects');
   const projects=request?.value?.projects.filter(row=>!row.removed);
   const [selectedProject,setSelectedProject]=useState('');
   const [workspaceFile,setWorkspaceFile]=useState<{project:string;file:string}|null>(null);

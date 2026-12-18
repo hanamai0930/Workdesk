@@ -1,6 +1,22 @@
 package app
 
-import "testing"
+import (
+	"testing"
+	"workdesk/core/internal/components"
+)
+
+func TestSetupReadyUsesInProcessCatalog(t *testing.T) {
+	partners := components.Catalog()
+	snapshot := map[string]any{
+		"partners": partners,
+		"accounts": []map[string]any{{"kind": "official_login", "partner_id": partners[0].ID, "state": "AUTHENTICATED"}},
+	}
+	got := mergeConnectionSetup(nil, snapshot)
+	flags := got["connections"].(map[string]bool)
+	if got["ready"] != true || !flags[partners[0].ID] || len(flags) != len(partners) {
+		t.Fatal("current catalog missing from setup")
+	}
+}
 
 func TestConnectionSetupSharesVersionedAccountsWithoutWebsiteAuthInference(t *testing.T) {
 	legacy := map[string]any{"ready": false, "work_accounts": map[string]any{"codex": false, "qwen": true}, "chat_accounts": map[string]any{"codex": false}, "connections": map[string]any{}, "api_connections": map[string]any{}}
@@ -20,6 +36,9 @@ func TestConnectionSetupSharesVersionedAccountsWithoutWebsiteAuthInference(t *te
 		{"partner_id": "glm", "route": "api", "account_id": "grok-api", "api_provider": "openai", "state": "VERIFIED"},
 	}}
 	value := mergeConnectionSetup(legacy, snapshot)
+	if mergeConnectionSetup(nil, snapshot)["ready"] != true {
+		t.Fatal("versioned accounts should be sufficient for a route-only readiness check")
+	}
 	work := value["work_accounts"].(map[string]bool)
 	chat := value["chat_accounts"].(map[string]bool)
 	api := value["api_connections"].(map[string]bool)
@@ -28,5 +47,19 @@ func TestConnectionSetupSharesVersionedAccountsWithoutWebsiteAuthInference(t *te
 	}
 	if !api["deepseek"] || !api["openai"] || value["api_connections_by_partner"].(map[string]map[string]bool)["glm"] != nil {
 		t.Fatal("API factory/partner binding was lost")
+	}
+}
+
+func TestRouteReadinessFallsBackForLocalAccounts(t *testing.T) {
+	snapshot := map[string]any{
+		"partners": []map[string]any{{"id": "codex"}},
+		"accounts": []map[string]any{{"kind": "official_login", "partner_id": "codex", "state": "DISCONNECTED", "auth_state": "AUTHENTICATED"}},
+	}
+	if mergeConnectionSetup(nil, snapshot)["ready"] != false {
+		t.Fatal("disconnected account accepted")
+	}
+	legacy := map[string]any{"ready": true, "chat_accounts": map[string]bool{"codex": true}}
+	if mergeConnectionSetup(legacy, snapshot)["ready"] != true {
+		t.Fatal("lost local account")
 	}
 }

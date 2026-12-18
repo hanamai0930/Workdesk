@@ -39,15 +39,35 @@ def selection(locations):
     return manifest
 
 
-def expected_implementation(locations):
+def _verify_sources(base, sources):
+    for name, expected in sources:
+        path = (base / name).resolve()
+        if not path.is_relative_to(base) or not path.is_file() or sha256(path.read_bytes()).hexdigest() != expected:
+            raise ValueError('源码已变化，请重新构建Go候选；未向旧实现发送新操作。')
+
+
+def verified_selection(locations):
+    """Verify one selection and all its sources together, without caching across launches."""
     current = selection(locations)
     if current is None:
         return None
-    for name, expected in current['source_files'].items():
-        path = (locations.base / name).resolve()
-        if not path.is_relative_to(locations.base) or not path.is_file() or sha256(path.read_bytes()).hexdigest() != expected:
-            raise ValueError('源码已变化，请重新构建Go候选；未向旧实现发送新操作。')
-    return current['implementation_revision']
+    sources = list(current['source_files'].items())
+    if os.name == 'nt' and len(sources) >= 128:
+        # Overlap Windows path checks and reads, with just one helper and no
+        # file metadata cache. Both halves must pass before use.
+        from concurrent.futures import ThreadPoolExecutor
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            checking = pool.submit(_verify_sources, locations.base, sources[::2])
+            _verify_sources(locations.base, sources[1::2])
+            checking.result()
+    else:
+        _verify_sources(locations.base, sources)
+    return current
+
+
+def expected_implementation(locations):
+    current = verified_selection(locations)
+    return current['implementation_revision'] if current is not None else None
 
 
 def bound_revision(locations):
@@ -141,10 +161,15 @@ def install_candidate(locations, executable):
 
 
 def start(locations, profile, *, fixture=False, manifest=None):
-    manifest = manifest or selection(locations)
+    if fixture:
+        manifest = manifest or selection(locations)
+    else:
+        current = verified_selection(locations)
+        if manifest is not None and manifest != current:
+            raise ValueError('核心选择已变化，请重新启动。')
+        manifest = current
     if manifest is None:
         raise ValueError('没有选择Go候选。')
-    expected_implementation(locations) if not fixture else None
     if (Path(locations.user) / 'runtime/development-stop.json').exists():
         raise ValueError('开发实例已请求停止，请从显式开发启动入口重开。')
     if profile['channel'] == 'release':
@@ -169,17 +194,21 @@ def start(locations, profile, *, fixture=False, manifest=None):
 
 
 def checkout_revision(base):
-    try:
-        source = subprocess.run(['git', '-C', str(base), 'rev-parse', 'HEAD'],
-                                capture_output=True, text=True, check=True,
-                                creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0).stdout.strip()
-    except (OSError, subprocess.CalledProcessError):
-        source = 'UNKNOWN'
-    dirty = subprocess.run(['git', '-C', str(base), 'status', '--porcelain', '--',
-                            'src', 'core', 'contracts', 'workdesk-ui', 'tools/dev_instance.py'],
-                           capture_output=True, text=True,
-                           creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
-    return source, bool(dirty.returncode or dirty.stdout.strip())
+    status = subprocess.run(['git', '-C', str(base), 'status', '--porcelain=v2', '--branch', '--no-ahead-behind', '--',
+                             'src', 'core', 'contracts', 'workdesk-ui', 'tools/dev_instance.py'],
+                            capture_output=True, text=True,
+                            creationflags=subprocess.CREATE_NO_WINDOW if os.name == 'nt' else 0)
+    source = 'UNKNOWN'
+    if status.returncode:
+        return source, True
+    lines = status.stdout.splitlines()
+    for line in lines:
+        if line.startswith('# branch.oid '):
+            oid = line.split()[-1]
+            if oid != '(initial)':
+                source = oid
+            break
+    return source, any(line and not line.startswith('# ') for line in lines)
 
 
 def prepare_migration(profile, executable, *, fixture=False):

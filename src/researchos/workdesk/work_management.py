@@ -33,7 +33,8 @@ class WorkManagement:
 
     def catalog(self):
         with self.s.store.read() as db:
-            rows = self.s.collaboration.all(db, KIND)
+            rows = [json.loads(row[0]) for row in db.execute(
+                'SELECT data FROM collaboration WHERE kind=? ORDER BY updated DESC LIMIT 100', (KIND,))]
             scenes = self.s.scenes.catalog(db)['presets']
             profiles = self.s.profiles.list(db)
             resources = self.s.resources.public_catalog(db, profiles)
@@ -57,20 +58,29 @@ class WorkManagement:
                             'effort': profile['effort'] if profile['effort'] in efforts else efforts[0],
                             'tier': profile['tier'] if profile['tier'] in tiers else tiers[0],
                             'connection_id': connection['id'], 'connection_revision': connection['revision']}})
+            connections={c['id']:c for c in resources['connections']}
+            quotas={q['id']:q for q in resources['quota_sources']}
             for member in resources['members']:
                 if member.get('kind')!='partner_connection':continue
-                connection=next(c for c in resources['connections'] if c['id']==member['connection_id'])
-                selected=self.s.resources.selection(db,member['id']) if member['available'] else None
+                connection=connections[member['connection_id']]
+                # These generated members already belong to this exact public
+                # catalogue. Submission re-resolves all six fields before use.
+                reference=None
+                if member['available']:
+                    quota=quotas[connection['quota_id']]
+                    reference={'member_id':member['id'],'member_revision':member['revision'],
+                               'connection_id':connection['id'],'connection_revision':connection['revision'],
+                               'quota_id':quota['id'],'quota_revision':quota['revision']}
                 label=connection['name']+' · '+connection.get('model_label',member['model'])
                 parser_models.append({'id':'partner-parser:'+connection['id'],'member_id':member['id'],
                     'provider':member['provider'],'model':member['model'],'name':label,'label':label,
                     'source_label':connection.get('source_label'),'account_label':connection.get('account_label'),
                     'available':member['available'],'reason':connection.get('reason'),
-                    'reference':selected['reference'] if selected else None,
+                    'reference':reference,
                     'selection':{**{k:member[k] for k in ('provider','model','effort','tier')},
                                  'connection_id':connection['id'],'connection_revision':connection['revision']}})
             appearance = getattr(self.s.ui_features, 'appearance', None)
-            return {'requests': rows[:100], 'scenes': scenes,
+            return {'requests': rows, 'scenes': scenes,
                     'members':[{**member,'management_editable':member.get('kind')!='partner_connection',
                                 'management_reason':'此项由伙伴连接生成，请在伙伴连接页调整账号、API、模型或名称。' if member.get('kind')=='partner_connection' else ''}
                                for member in resources['members']], 'connections': resources['connections'],

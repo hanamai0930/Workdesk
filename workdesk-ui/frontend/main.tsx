@@ -16,6 +16,7 @@ import { ManagementPage } from './modules/management';
 import { ConnectionSetup } from './modules/connection-setup';
 import { renderInto, renderTemplate, ownHost, release } from './lib/render';
 import { coreClient } from './core/client';
+import { initialPreferences } from './core/launch';
 import { projectMemory } from './core/project-context';
 import { partnerIds, partnerName, modelName, partnerModelLabel } from './lib/partner-labels';
 import { loadLegacyModule, loadScript } from './core/legacy-loader';
@@ -107,6 +108,17 @@ if(!location.hash&&document.documentElement.dataset.workdeskChannel==='developme
   history.replaceState(history.state,'','#workspace');
 }
 const workspaceLaunch=/^#(?:workspace|official-chat)(?:\/|$)/.test(location.hash);
+// Start independent reads before mounting the shell. Classic scripts still
+// evaluate in dependency order, after this synchronous module has finished.
+const startup = Promise.all([
+  initialPreferences,
+  ...['ui-modules','app','appearance','ui-dialogs','support-common','settings-preferences','chat-api','chat','chat-records','work-records','workbench-features','independent-work','cooperation-intent','workbench'].map(loadScript),
+]);
+const firstPage=location.hash.slice(1).split('/')[0]||'workspace';
+if(['workspace','resources','discussion','maintenance'].includes(firstPage)){
+  // The router still checks the current URL and reports import failures.
+  void window.WorkdeskLegacyModules(firstPage).catch(()=>{});
+}
 workspaceStage.hidden=!workspaceLaunch;
 legacySurface.inert=workspaceLaunch;
 legacySurface.style.display=workspaceLaunch?'none':'';
@@ -183,8 +195,8 @@ for(const id of ['wb-sidebar','wb-header-actions','wb-dialog','wb-overlays','sea
 // Retain audited command/state controllers as classic scripts during the view
 // migration. They cannot render before React and the module boundary exist.
 async function boot() {
-  await Promise.all(['ui-modules','app','appearance','ui-dialogs','support-common','settings-preferences','chat-api','chat','chat-records','work-records','workbench-features','independent-work','cooperation-intent','workbench'].map(loadScript));
-  await window.WorkdeskLegacy.startPreferences();
+  const [preferences]=await startup;
+  await window.WorkdeskLegacy.startPreferences(preferences);
   window.WorkdeskLegacy.start();
   document.documentElement.dataset.uiRuntime=window.WorkdeskReact.version;
 }

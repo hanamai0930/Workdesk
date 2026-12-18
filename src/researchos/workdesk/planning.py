@@ -59,11 +59,16 @@ class Planning:
         return row[0] if row and row[0] else task['title']
 
     def _catalog_tasks(self, db):
-        from .record_catalog import CTE
         # Project only candidate identities and the fields needed to reject a
         # missing round or unsupported version. A positive answer must always
         # pass eligible(), which rechecks controls, exit proofs and bindings.
-        rows = db.execute(CTE + """SELECT t.id,t.title,r.state,json_extract(w.data,'$.title') AS work_title,
+        # Keep the task visibility exclusions of record_catalog without its
+        # union of chat bodies, instructions and unrelated directory records.
+        rows = db.execute("""WITH owned AS (
+            SELECT json_extract(m.value,'$.task_id') AS id FROM collaboration c,json_each(c.data,'$.messages') m
+            WHERE c.kind='dialogue' AND json_extract(m.value,'$.task_id') IS NOT NULL
+            UNION SELECT json_extract(data,'$.pending') FROM collaboration WHERE kind='dialogue'
+        ) SELECT t.id,t.title,t.state,json_extract(w.data,'$.title') AS work_title,
             json_extract(t.spec,'$.execution') AS execution, json_extract(t.spec,'$.access') AS access,
             json_extract(t.spec,'$.partner_connection') AS binding,
             EXISTS(SELECT 1 FROM attempts a WHERE a.task_id=t.id) AS has_round,
@@ -71,12 +76,16 @@ class Planning:
              OR EXISTS(SELECT 1 FROM chain_members WHERE task_id=t.id)
              OR EXISTS(SELECT 1 FROM collaboration WHERE id=t.id AND kind='link')
              OR EXISTS(SELECT 1 FROM collaboration WHERE id='manual:'||t.id AND kind='manual_control')) AS guarded
-            FROM records r JOIN tasks t ON r.id=t.id
+            FROM tasks t
+            LEFT JOIN collaboration d ON d.id='display:task:'||t.id AND d.kind='display'
             LEFT JOIN collaboration w ON w.id='workspace-work:'||t.id AND w.kind='workspace_work'
-            WHERE r.kind='task' AND r.state='COMPLETED'
+            WHERE t.state='COMPLETED'
+            AND coalesce(json_extract(t.spec,'$.interaction'),'')!='chat'
+            AND coalesce(json_extract(d.data,'$.deleted'),0)=0
+            AND NOT EXISTS(SELECT 1 FROM owned WHERE owned.id=t.id)
             AND json_extract(t.spec,'$.runtime_mode')='official'
             AND coalesce(json_extract(t.spec,'$.work_mode'),'')!='cooperative'
-            ORDER BY r.pinned DESC,r.created DESC,r.id""")
+            ORDER BY coalesce(json_extract(d.data,'$.pinned'),0) DESC,t.created DESC,t.id""")
         tasks = []
         for row in rows:
             reason = ''
@@ -95,8 +104,9 @@ class Planning:
         return tasks
 
     def catalog(self):
-        with self.s.store.read() as db:
-            from .partner_connections import projection
+        from .partner_connections import dispatch_snapshot, projection
+        # Binding checks for every task share this read transaction only.
+        with self.s.store.read() as db, dispatch_snapshot(db,self.s.locations):
             partners=projection(db,self.s.locations)
             tasks=self._catalog_tasks(db)
             return {**self.cooperative.catalog(db),'schedules':self.c.all(db,'scheduled_job'),'goals':self.c.all(db,'goal_job'),'legacy':self.c.all(db,'ui_schedule'),

@@ -174,7 +174,7 @@ export function KnowledgeEditor({route,collections,onSaved}:{route:string;collec
         setTitle([...m.title].slice(0,160).join(''));setBody(m.body);
       }else if(q.has('message_id')){
         const chat_id=q.get('chat_id')||'',channel=q.get('channel')||'';
-        const data=await coreClient.request<ChatRead>('v1/workspace-chats?'+new URLSearchParams({id:chat_id,channel}),{signal:ctl.signal});
+        const data=await coreClient.request<ChatRead>('v1/workspace-chats?'+new URLSearchParams({id:chat_id,channel,scope:'room'}),{signal:ctl.signal});
         if(ctl.signal.aborted)return;
         const m=data.room?.messages.find(row=>row.id===q.get('message_id'));
         if(!m||!m.text_sha256||m.revision!==Number(q.get('revision'))||!['user','assistant'].includes(m.role))throw Error('此条消息已变更，请重新选择。');

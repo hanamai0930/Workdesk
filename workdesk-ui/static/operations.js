@@ -69,7 +69,7 @@
     const open=new Set([...$('#main').querySelectorAll('details[data-op-section][open]')].map(el=>el.dataset.opSection));
     try{
       const [workspace,operations,persistence,monitor]=await Promise.all([
-        call('workspace?view=workbench'),call('operations'),call('persistence'),
+        call('workspace?view=operations'),call('operations'),call('persistence'),
         call('monitor?scope=attention').then(value=>({value}),error=>({error}))]);
       if(seq!==v.seq||location.hash.split('/')[0]!=='#operations')return;
       Object.assign(v,{workspace,operations,persistence,monitor:monitor.value,monitorError:monitor.error,handoff:null});

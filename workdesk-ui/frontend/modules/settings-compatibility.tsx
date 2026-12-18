@@ -22,7 +22,7 @@ export function CompatibilityReview(){
  const [data,setData]=useState<Data>();const [busy,setBusy]=useState(false);const [notice,setNotice]=useState('');
  const [detail,setDetail]=useState<Job>();const [target,setTarget]=useState<Target>();
  async function load(){
-  const [partners,extensions,jobs]=await Promise.all([core.request<Partners>('v2/partners'),core.request<Extensions>('v1/extensions'),core.request<{jobs:Job[];has_more:boolean}>('v2/jobs?limit=40')]);
+  const [partners,extensions,jobs]=await Promise.all([core.request<Partners>('v2/partners?view=settings'),core.request<Extensions>('v1/extensions'),core.request<{jobs:Job[];has_more:boolean}>('v2/jobs?limit=40')]);
   setData({partners,extensions,jobs:jobs.jobs,more:jobs.has_more});
  }
  async function act(fn:()=>Promise<void>){setBusy(true);setNotice('');try{await fn();}catch(e){setNotice(e instanceof Error?e.message:'核对未完成，请查看原回执。');}finally{setBusy(false);}}

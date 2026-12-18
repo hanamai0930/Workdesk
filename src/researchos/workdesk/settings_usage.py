@@ -1,8 +1,9 @@
 """Read saved Work usage for the desktop summary."""
+import json
 import time
 
 from .usage_report import period_records
-from .partner_usage import account_overview, catalog as partner_catalog, display_account_label, work_report as partner_work_report
+from .partner_usage import _usage_runs, account_overview, catalog as partner_catalog, display_account_label, work_report as partner_work_report
 
 PROVIDERS = {'codex': 'ChatGPT', 'deepseek': 'DeepSeek', 'qwen': 'Qwen'}
 
@@ -19,12 +20,14 @@ def model_summaries(records, partners, providers):
         # same model. Keep those observations separate until it is reported.
         unknown = row.get('partner_id') if model == '未知型号' else None
         identity = (provider, route, model, unknown)
-        name = names.get(provider, provider)
-        source = name + (' API' if route == 'api' else ' 官方账号' if route == 'account' else ' 历史连接')
-        group = groups.setdefault(identity, {
-            'id': ':'.join(str(value or '') for value in identity), 'provider': provider,
-            'model': model, 'source_label': source, 'tokens': None, 'partial': False,
-        })
+        if identity not in groups:
+            name = names.get(provider, provider)
+            source = name + (' API' if route == 'api' else ' 官方账号' if route == 'account' else ' 历史连接')
+            groups[identity] = {
+                'id': ':'.join(str(value or '') for value in identity), 'provider': provider,
+                'model': model, 'source_label': source, 'tokens': None, 'partial': False,
+            }
+        group = groups[identity]
         if row.get('tokens') is not None:
             group['tokens'] = (group['tokens'] or 0) + row['tokens']
         group['partial'] |= row.get('tokens') is None or row.get('usage_complete') is False
@@ -140,18 +143,28 @@ def overview(service, days=7):
             GROUP BY t.id ORDER BY activity_at DESC, t.id
         """, (start, end, start, end)).fetchall()
         usage = {}
-        receipts = list(period_records(db, start, end))
+        runs = _usage_runs(db)
+        receipts = list(period_records(db, start, end, _runs=runs))
         records=[dict(row) for row in records]
         by_task={row['id']:row for row in records}
-        parent_receipts={}
+        parent_receipts, run_receipts = {}, {}
         for row in receipts:
-            if row.get('parent_task_id'):parent_receipts.setdefault(row['parent_task_id'],[]).append(row)
+            if row.get('parent_task_id'):
+                parent_receipts.setdefault(row['parent_task_id'],[]).append(row)
+            elif row.get('run_id') is not None:
+                run_receipts.setdefault(row['run_id'],[]).append(row)
+        missing = parent_receipts.keys() - by_task.keys()
+        if missing:
+            originals = db.execute(f"""SELECT t.id,t.title,json_extract(t.spec,'$.provider') AS provider,
+                {visible} AS visible,json_extract(t.spec,'$.budget.cny') AS budget_cny
+                FROM tasks t WHERE t.id IN (SELECT value FROM json_each(?))""", (json.dumps(list(missing)),))
+            by_task.update((row['id'], dict(row)) for row in originals)
         for task_id,observed in parent_receipts.items():
             task=by_task.get(task_id)
             if task is None:
-                original=db.execute(f"SELECT t.id,t.title,json_extract(t.spec,'$.provider') AS provider,{visible} AS visible,json_extract(t.spec,'$.budget.cny') AS budget_cny FROM tasks t WHERE t.id=?",(task_id,)).fetchone()
-                if original is None:continue
-                task=dict(original);records.append(task);by_task[task_id]=task
+                continue
+            if task_id in missing:
+                records.append(task)
             numbers=lambda key:[row[key] for row in observed if row[key] is not None]
             priced=[row['estimate']['amount'] for row in observed if row.get('estimate') and row.get('usage_complete')]
             task.update(activity_at=max(row['at'] for row in observed),attempts=len({row['attempt_id'] for row in observed}),
@@ -169,8 +182,8 @@ def overview(service, days=7):
         resources = service.resources.catalog(db=db)
         quotas = list(_quotas(service, resources, usage)) + _partner_quotas(service, resources, account_overview(db, receipts))
         partner_tasks = []
-        for group in partner_work_report(db, records=receipts):
-            observed = [row for row in receipts if row.get('run_id') == group['id']]
+        for group in partner_work_report(db, records=receipts, _runs=runs):
+            observed = run_receipts.get(group['id'], ())
             if not observed:
                 continue
             values = lambda key: [row[key] for row in observed if row[key] is not None]

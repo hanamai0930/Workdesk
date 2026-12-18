@@ -34,15 +34,25 @@ def chat_target(provider, binding, secret):
     return {'connection_id':'chat:'+provider, 'provider':provider, 'route':'chat_api', 'stamp':digest(binding), 'connection_label':'Chat · '+provider}
 
 
+def snapshots(db, targets):
+    """Read only requested model snapshots and validate each binding afresh."""
+    requested = {PREFIX + target['connection_id']: target for target in targets}
+    if not requested:
+        return {}
+    result = {}
+    for key, raw in db.execute('SELECT key,value FROM meta WHERE key IN (SELECT value FROM json_each(?))',
+                               (json.dumps(list(requested)),)):
+        saved = json.loads(raw)
+        target = requested[key]
+        if saved.get('stamp') == target['stamp']:
+            result[target['connection_id']] = saved
+    return result
+
+
 def snapshot(db, target):
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta'").fetchone():
         return None
-    record = db.execute('SELECT value FROM meta WHERE key=?', (PREFIX + target['connection_id'],)).fetchone()
-    if record:
-        saved = json.loads(record[0])
-        if saved.get('stamp') == target['stamp']:
-            return saved
-    return None
+    return snapshots(db, [target]).get(target['connection_id'])
 
 
 def conversation_models(models, provider, explicit=()):

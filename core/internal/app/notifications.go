@@ -50,7 +50,7 @@ const noticeRows = `WITH rounds AS (
    'request_id',json_extract(pe.data,'$.request_id'),'source_kind','partner_request','source_state',json_extract(r.data,'$.state'),
    'at',min(pe.at),'href','#work/partners/run/'||r.id)
  FROM core_partner_events pe JOIN core_partner_objects r ON r.kind='run' AND r.id=pe.run_id
- WHERE json_extract(pe.data,'$.type') IN ('approval','input') AND coalesce(json_extract(pe.data,'$.request_id'),'')!=''
+ WHERE json_valid(pe.data) AND json_extract(pe.data,'$.type') IN ('approval','input') AND coalesce(json_extract(pe.data,'$.request_id'),'')!=''
  GROUP BY r.id,json_extract(pe.data,'$.request_id')
  UNION ALL SELECT json_object('id','notice:item:'||w.id||':'||w.revision,'category','review','title',w.title||' · 等待验收',
    'project_id',w.project_id,'item_id',w.id,'source_kind','work_item','source_state',w.state,'at',w.updated,

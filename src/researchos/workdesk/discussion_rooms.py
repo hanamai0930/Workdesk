@@ -725,8 +725,8 @@ class DiscussionRooms:
         with self.s.store.read() as db:
             pending=db.execute("""SELECT id, json_extract(data,'$.pending.attempt_id'),
                 json_extract(data,'$.pending.task_id') FROM collaboration
-                WHERE kind=? AND json_extract(data,'$.pending.attempt_id') IS NOT NULL
-                ORDER BY updated DESC""",(KIND,)).fetchall()
+                WHERE kind='discussion_room' AND json_extract(data,'$.pending.attempt_id') IS NOT NULL
+                ORDER BY updated DESC""").fetchall()
         for identity,attempt_id,task_id in pending:
             if self.active(attempt_id):
                 continue

@@ -104,17 +104,20 @@ def run_exhausted(db, run_id):
     return bool(row and row[1] in ('FAILED','ERROR_RECEIVED') and any(_denied(row[0],e) for e in _events(db,run_id)))
 
 
-def _native(db,c,now):
+def _native(db,c,now,has_events=None):
     if c.get('route')!='account' or c.get('provider') not in ('codex','kimi') or not c.get('auth_generation'):
         return None
-    if not db.execute("SELECT 1 FROM sqlite_master WHERE name='core_partner_events'").fetchone():
+    if has_events is None:
+        has_events = db.execute("SELECT 1 FROM sqlite_master WHERE name='core_partner_events'").fetchone()
+    if not has_events:
         return None
+    # The quota index treats active and errored runs as having no expiry.
     rows=db.execute("""SELECT r.id,coalesce(json_extract(t.spec,'$.partner_connection'),
          json_extract(t.spec,'$.execution_connection')) FROM core_partner_objects r
-         JOIN tasks t ON t.id=json_extract(r.data,'$.parent_task_id') WHERE r.kind='run'
+         JOIN tasks t ON t.id=json_extract(r.data,'$.parent_task_id') WHERE r.kind='run' AND json_valid(r.data)
          AND json_extract(r.data,'$.connection_id')=? AND json_extract(r.data,'$.account_id')=?
-         AND (json_extract(r.data,'$.state') IN ('RUNNING','ERROR_RECEIVED') OR
-              max(coalesce(json_extract(r.data,'$.updated'),0),coalesce(json_extract(r.data,'$.created'),0))>=?)
+         AND CASE WHEN json_extract(r.data,'$.state') IN ('RUNNING','ERROR_RECEIVED') THEN 9223372036854775807
+              ELSE max(coalesce(json_extract(r.data,'$.updated'),0),coalesce(json_extract(r.data,'$.created'),0)) END>=?
          ORDER BY r.rowid DESC LIMIT 8""",(c['id'],c['account_id'],now-FRESH_SECONDS))
     newest = None
     for rid,raw in rows:
@@ -141,13 +144,16 @@ def _native(db,c,now):
 
 
 def snapshot(service,db,connection):
+    return _snapshot(service,db,connection,_record(db,connection))
+
+
+def _snapshot(service,db,connection,record,has_events=None):
     c=connection
     binding=quota_binding(c)
     now=time.time()
-    record=_record(db,c)
     official=record.get('last_success') if binding and record.get('last_success_account_binding')==binding else None
     official=official or {}
-    recent=_native(db,c,now)
+    recent=_native(db,c,now,has_events)
     if recent and recent['observed_at']>official.get('observed_at',0):
         official=recent
     result=_status(c,official,service.resources.quota_readable(c),now)
@@ -206,14 +212,19 @@ def overview(service,*,refresh=False,connection_ids=None):
         if connection_ids is not None:
             requested=set(connection_ids)
             connections=[c for c in connections if c['id'] in requested]
-        statuses={c['id']:snapshot(service,db,c) for c in connections}
+        keys={'quota-observation:'+c['id']:c['id'] for c in connections}
+        records={keys[key]:json.loads(data) for key,data in db.execute("""
+            SELECT id,data FROM collaboration WHERE kind='resource_quota_observation'
+            AND id IN (SELECT value FROM json_each(?))""", (json.dumps(list(keys)),))} if keys else {}
+        has_events=bool(db.execute("SELECT 1 FROM sqlite_master WHERE name='core_partner_events'").fetchone())
+        statuses={c['id']:_snapshot(service,db,c,records.get(c['id'],{}),has_events) for c in connections}
         if refresh:
             selected=set(connection_ids or ())
             candidates=[]
             for c in connections:
                 if c['id'] not in selected:
                     continue
-                obs=_record(db,c)
+                obs=records.get(c['id'],{})
                 checked=obs.get('checked_at',0) if obs.get('account_binding')==quota_binding(c) else 0
                 if time.time()-checked>=CHECK_INTERVAL:
                     candidates.append((checked,c))

@@ -219,8 +219,8 @@ export function SettingsPartners({initialPartner,initialDefaults,initialMethod,m
   const read=reads.current.begin();
   pendingRead.current=read.signal;
   try{
-   const [value,workspace]=await Promise.all([coreClient.request<PartnersSnapshot>('v2/partners',{signal:read.signal}),
-    coreClient.request<{partner_connections?:{connections:TurnConnection[]}}>('v1/workspace?view=workbench',{signal:read.signal}).catch(()=>null)]);
+   const [value,workspace]=await Promise.all([coreClient.request<PartnersSnapshot>('v2/partners?view=settings',{signal:read.signal}),
+    coreClient.request<{partner_connections?:{connections:TurnConnection[]}}>('v1/workspace?view=connections',{signal:read.signal}).catch(()=>null)]);
    if(mounted.current&&read.isCurrent()){
     setData(value);setCatalogUnavailable(!workspace?.partner_connections);setModelConnections(workspace?.partner_connections?.connections||[]);setLoaded(true);
    }

@@ -393,10 +393,6 @@ def activate_window(saved):
 
 
 def open_desktop(profile, ui):
-    from importlib.util import module_from_spec, spec_from_file_location
-    spec = spec_from_file_location('workdesk_desktop_host', Path(profile['program_root']) / 'workdesk-ui/desktop_host.py')
-    host = module_from_spec(spec)
-    spec.loader.exec_module(host)
     previous = active_desktop(profile)
     if ui and previous:
         if previous.get('process_instance') == ui['state']['instance']:
@@ -407,6 +403,10 @@ def open_desktop(profile, ui):
             raise ValueError('此窗口使用旧版启动记录，请在原窗口完成当前操作并关闭，再打开 Workdesk。')
         if _close_desktop(profile)['state'] == 'CLOSE_REQUESTED':
             raise ValueError('请先关闭原有 Workdesk 窗口。')
+    from importlib.util import module_from_spec, spec_from_file_location
+    spec = spec_from_file_location('workdesk_desktop_host', Path(profile['program_root']) / 'workdesk-ui/desktop_host.py')
+    host = module_from_spec(spec)
+    spec.loader.exec_module(host)
     title = 'Workdesk · 开发' if profile['channel'] == 'development' else None
     if not ui or not host.launch(ui['origin'] + '/s/' + ui['state']['token'] + '/', profile['program_root'], profile['user_root'], title=title, lifecycle_profile=profile):
         raise ValueError('桌面窗口未能打开，请核对 WebView2 运行环境。')
@@ -424,18 +424,19 @@ def start(profile, *, open_window=True):
             raise ValueError('原开发进程仍在退出，请从开发停止入口完成退出后再启动。')
         # A fresh, explicit start is the only operation which clears the fence.
         marker.unlink()
-    configure_environment(profile['program_root'])
-    from researchos.workdesk.client import Client
-    from researchos.workdesk.core_runtime import selection
-    client = Client(profile['program_root'])
-    if selection(client.locations) is not None:
-        client.ensure()
+    configured = configure_environment(profile['program_root'])
+    if configured != profile:
+        raise ValueError('实例配置已变化，请重新启动。')
+    from researchos.workdesk.client import ensure_ui_core
+    if ensure_ui_core(profile) is not None:
         ui = checked_ui(profile)
         if ui is None:
             raise ValueError('Go核心已连接但界面身份未核对。')
         if open_window:
             open_desktop(profile, ui)
         return {'state': 'STARTED', 'instance_id': profile['instance_id'], 'ui_origin': ui['origin'], 'core_engine': 'go'}
+    if profile['channel'] == 'release':
+        raise ValueError('安装版核心选择缺失，请重新运行安装程序。')
     python = Path(profile['python_executable'])
     if not python.is_file():
         raise ValueError('登记的开发 Python 解释器不存在。')

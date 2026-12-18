@@ -355,7 +355,7 @@ class Handler(BaseHTTPRequestHandler):
                 or not isinstance(data.get('directory','primary'),str)):
             raise ValueError('请选择已登记的项目。')
         if os.name!='nt':raise ValueError('当前系统没有 Windows 资源管理器。')
-        projects=self.server.backend.request('workspace-chats')['projects']
+        projects=self.server.backend.request('workspace-chats?scope=projects')['projects']
         project=next((p for p in projects if p['id']==data['project'] and not p.get('removed')),None)
         if not project:raise ValueError('项目登记已变化，请刷新后重试。')
         directory=next((d for d in project['directories'] if d['id']==data.get('directory','primary')),None)

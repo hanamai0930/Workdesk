@@ -327,7 +327,7 @@ def applied_supplements(db, sources):
         WHERE r.data->>'$.parent_attempt_id'=wanted.value->>'$.attempt_id'
           AND r.data->>'$.parent_task_id'=wanted.value->>'$.task_id'
           AND r.data->>'$.workspace_steer_id' IS NOT NULL
-          AND e.data->>'$.kind' IN ('workspace_steer_requested','workspace_steer_receipt')
+          AND json_valid(e.data) AND e.data->>'$.kind' IN ('workspace_steer_requested','workspace_steer_receipt')
         ORDER BY e.seq""", (canonical({key: {field: s[field] for field in ('attempt_id','task_id')}
                                        for key, s in refs.items()}),))
     pending, confirmed = {}, {}

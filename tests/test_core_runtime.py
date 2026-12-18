@@ -4,6 +4,7 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 from researchos.workdesk import core_runtime
@@ -49,6 +50,56 @@ class CoreRuntimeTests(unittest.TestCase):
         Path(self.manifest['executable']).unlink()
         with self.assertRaisesRegex(ValueError, '缺失'):
             core_runtime.selection(self.locations)
+
+    def test_launch_and_reconnect_each_verify_the_installed_build_once(self):
+        from researchos.workdesk.client import ensure_ui_core
+        profile = {'channel': 'development', 'config_path': 'fixture', 'program_root': str(self.locations.base)}
+        connected = {'instance': 'active'}
+        for cold in (True, False):
+            with self.subTest(cold=cold), \
+                    patch('researchos.workdesk.client.Locations.resolve', return_value=self.locations), \
+                    patch('researchos.workdesk.client._Endpoint.discover', side_effect=[None, connected] if cold else [connected]), \
+                    patch.object(core_runtime, 'selection', wraps=core_runtime.selection) as select, \
+                    patch.object(core_runtime, 'checkout_revision', return_value=('fixture', False)), \
+                    patch.object(core_runtime.subprocess, 'Popen') as spawn:
+                self.assertIs(ensure_ui_core(profile), connected)
+                self.assertEqual(select.call_count, 1)
+                self.assertEqual(spawn.call_count, int(cold))
+        self.source.write_text('VERSION = 2\n', encoding='utf-8')
+        for owner in (None, connected):
+            with patch('researchos.workdesk.client.Locations.resolve', return_value=self.locations), \
+                    patch('researchos.workdesk.client._Endpoint.discover', return_value=owner), \
+                    patch.object(core_runtime.subprocess, 'Popen') as spawn:
+                with self.assertRaisesRegex(ValueError, '源码已变化'):
+                    ensure_ui_core(profile)
+                spawn.assert_not_called()
+
+    def test_large_source_set_checks_both_halves_of_the_selection(self):
+        from hashlib import sha256
+        names = [f'file-{i}.py' for i in range(132)]
+        for name in names:
+            (self.locations.base / name).write_bytes(b'one')
+        current = {'source_files': dict.fromkeys(names, sha256(b'one').hexdigest())}
+        with patch.object(core_runtime, 'selection', return_value=current):
+            self.assertIs(core_runtime.verified_selection(self.locations), current)
+            for name in names[-2:]:
+                path = self.locations.base / name
+                path.write_bytes(b'two')
+                with self.assertRaisesRegex(ValueError, '源码已变化'):
+                    core_runtime.verified_selection(self.locations)
+                path.write_bytes(b'one')
+
+    def test_checkout_reads_revision_and_dirty_state_from_one_git_result(self):
+        revision = 'e' * 40
+        clean = '# branch.oid ' + revision + '\n# branch.head main\n# branch.ab +? -?\n'
+        for output, code, expected in [(clean, 0, (revision, False)),
+                                       (clean + '? core/new.go\n', 0, (revision, True)),
+                                       ('# branch.oid (initial)\n', 0, ('UNKNOWN', False)),
+                                       ('', 128, ('UNKNOWN', True))]:
+            status = SimpleNamespace(returncode=code, stdout=output)
+            with patch.object(core_runtime.subprocess, 'run', return_value=status) as run:
+                self.assertEqual(core_runtime.checkout_revision(self.locations.base), expected)
+                run.assert_called_once()
 
     def test_partner_catalogs_are_frozen_and_changes_refuse_new_work(self):
         from researchos.workdesk.workspace import io_path

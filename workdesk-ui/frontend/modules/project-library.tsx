@@ -125,7 +125,7 @@ function Snapshots({project}:{project:string}) {
 export function ProjectLibrary({route}:{route:string}) {
   const params=new URLSearchParams(route.split('?')[1]);
   const [revision,refresh]=useState(0);
-  const catalog=useListing<{projects:Project[]}>('v1/workspace-chats',revision);
+  const catalog=useListing<{projects:Project[]}>('v1/workspace-chats?scope=projects',revision);
   const projects=catalog?.data?.projects.filter(p=>p.kind!=='pure'&&!p.directory_execution_only)||[];
   // An incomplete deep link must never open a same-named file in another project.
   const id=params.get('project_id')??(params.has('file')||params.has('folder')?undefined:projects[0]?.id);

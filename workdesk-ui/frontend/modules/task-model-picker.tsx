@@ -34,7 +34,7 @@ export function TurnModelPicker({run,choice,onChoose,disabled,recover=false,curr
     if(!open)return;
     const ctl=new AbortController();
     setConnection(undefined);setError('');
-    coreClient.request<Catalog>('v1/workspace?view=workbench',{signal:ctl.signal}).then(data=>{
+    coreClient.request<Catalog>('v1/workspace?view=connections',{signal:ctl.signal}).then(data=>{
       if(ctl.signal.aborted)return;
       const current=data.partner_connections.connections.find(row=>row.id===connectionId&&row.partner_id===provider);
       if(current?.available&&String(current.revision)===String(revision))setConnection(current);

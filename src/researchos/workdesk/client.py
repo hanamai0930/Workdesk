@@ -8,7 +8,7 @@ import time
 from urllib.error import HTTPError
 from urllib.request import Request,urlopen
 
-from .paths import Locations,clean_env,implementation_revision
+from .paths import Locations,clean_env,implementation_revision,process_identity
 
 
 # Existing in-flight work must remain stoppable during a code/root transition.
@@ -16,15 +16,21 @@ OWNER_CONTROLS={'service.reload','task.stop','task.pause','task.cancel','task.re
                 'approval.resolve','native.resolve','chat.api-stop'}
 
 
-class Client:
+class _Endpoint:
+    """Discover or launch a local service. This does not grant command access."""
     def __init__(self,base=None,data=None):
-        self.locations=Locations.resolve(base,data);self.lock=threading.Lock();self.dynamic_data=data is None
-        self.expected_implementation=implementation_revision(self.locations)
+        self.locations=Locations.resolve(base,data)
+
     def discover(self):
         try:
             state=json.loads((self.locations.data/'backend.json').read_text(encoding='utf-8'))
             if type(state['port']) is not int or not 1024<=state['port']<=65535:return None
             if not all(isinstance(state.get(k),str) and len(state[k])==43 for k in ('control','viewer')):return None
+            # A clean shutdown can leave the old backend.json in place until
+            # the next owner publishes its address. Never wait on the dead port.
+            pid=state.get('pid')
+            if type(pid) is int and 0<pid<=0x7fffffff and process_identity(pid)['alive'] is False:
+                return None
             with urlopen('http://127.0.0.1:'+str(state['port'])+'/health',timeout=.7) as response:health=json.load(response)
             if health.get('app')=='workdesk-control-v1' and health.get('instance')==state['instance'] and health.get('protocol') in (1,2):
                 from .instance import load_profile
@@ -37,6 +43,44 @@ class Client:
                 return state
         except (OSError,KeyError,TypeError,json.JSONDecodeError):pass
         return None
+
+    def has_core(self):
+        return self.locations.user is not None and (self.locations.user/'config/core.json').exists()
+
+    def start_core(self,profile):
+        from .core_runtime import start
+        backend=start(self.locations,profile)
+        deadline=time.monotonic()+25
+        while time.monotonic()<deadline:
+            state=self.discover()
+            if state:return state
+            if backend.poll() is not None:break
+            time.sleep(.025)
+        raise ConnectionError('Go核心尚未确认启动；保留诊断，未回落旧核心。')
+
+
+def ensure_ui_core(profile):
+    """One-shot desktop startup. Both the cold and reconnect paths verify the selected build."""
+    endpoint=_Endpoint(profile['program_root'])
+    if not endpoint.has_core():return None
+    if (endpoint.locations.user/'runtime/development-stop.json').exists():
+        raise ConnectionError('开发实例正在停止；请从开发启动入口重新打开。')
+    state=endpoint.discover()
+    if state is None:
+        # start_core verifies the binary and every source before executing it.
+        return endpoint.start_core(profile)
+    from .core_runtime import verified_selection
+    if verified_selection(endpoint.locations) is None:
+        raise ValueError('核心选择已变化，请重新启动。')
+    return state
+
+
+class Client(_Endpoint):
+    def __init__(self,base=None,data=None):
+        super().__init__(base,data)
+        self.lock=threading.Lock();self.dynamic_data=data is None
+        self.expected_implementation=implementation_revision(self.locations)
+
     def ensure(self):
         with self.lock:
             if self.dynamic_data:self.locations=Locations.resolve(self.locations.base)
@@ -46,16 +90,7 @@ class Client:
                 raise ConnectionError('开发实例正在停止；请从开发启动入口重新打开。')
             state=self.discover()
             if state:return state
-            from .core_runtime import selection, start as start_core
-            if selection(self.locations) is not None:
-                backend=start_core(self.locations,profile)
-                deadline=time.monotonic()+25
-                while time.monotonic()<deadline:
-                    state=self.discover()
-                    if state:return state
-                    if backend.poll() is not None:break
-                    time.sleep(.1)
-                raise ConnectionError('Go核心尚未确认启动；保留诊断，未回落旧核心。')
+            if self.has_core():return self.start_core(profile)
             if profile and profile['channel'] == 'release':
                 raise ConnectionError('安装版核心尚未就绪，请使用 Workdesk 启动入口。')
             env=clean_env();env['PYTHONPATH']=str(self.locations.base/'src')

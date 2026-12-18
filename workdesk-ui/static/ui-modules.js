@@ -46,6 +46,7 @@
   definitions.workbench.sources.push('../frontend/modules/work-model-picker.tsx');
   definitions.workbench.styles.push('../frontend/modules/work-model-picker.css');
   const chatModule = definitions['workspace-chat'];
+  chatModule.sources.push('../frontend/modules/workspace-catalog.ts');
   chatModule.routes.push('official-chat');
   chatModule.sources.push('../frontend/modules/workspace-mentions.ts', '../frontend/modules/workspace-chat-send.tsx',
     '../frontend/modules/workspace-reply-markdown.tsx', '../frontend/modules/workspace-handoff.tsx');
@@ -101,7 +102,7 @@
     onLeave:(id,leave)=>{if(!leaveHooks.has(id))leaveHooks.set(id,[]);leaveHooks.get(id).push(leave);},
     shared:{scripts:['app.js','appearance.js','ui-modules.js','ui-dialogs.js','support-common.js','settings-preferences.js'],styles:['style.css','workbench.css','appearance.css','management-navigation.css','../frontend/modules/conversation-scroll.css','../frontend/modules/workspace-full-record.css'],
       sources:['../index.html','../package.json','../pnpm-lock.yaml','../pnpm-workspace.yaml','../components.json','../tsconfig.json','../vite.config.ts',
-        '../frontend/main.tsx','../frontend/bridge.d.ts','../frontend/styles.css','../frontend/lib/utils.ts','../frontend/lib/render.tsx',
+        '../frontend/main.tsx','../frontend/core/launch.ts','../frontend/bridge.d.ts','../frontend/styles.css','../frontend/lib/utils.ts','../frontend/lib/render.tsx',
         '../frontend/core/client.ts','../frontend/core/project-context.ts','../frontend/core/legacy-loader.ts','../frontend/core/workspace.tsx','../frontend/core/workspace.css','../frontend/core/partner-runtime.tsx',
         '../frontend/modules/shell.tsx','../frontend/components/template.tsx','../frontend/components/partner-model-select.tsx','../frontend/lib/format.ts','../frontend/lib/partner-labels.ts',
         '../frontend/modules/conversation-scroll.tsx',

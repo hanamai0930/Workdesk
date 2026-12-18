@@ -23,7 +23,7 @@ class WorkRuntime:
     def guard_task(self,db,task_id,allow_driver=False):
         for item_id in self.s.work_drivers.item_ids(db,task_id):self.guard(db,item_id,allow_driver=allow_driver)
 
-    def rows(self,db,item):
+    def rows(self,db,item,*,state_only=False):
         dispatches={r['attempt_id']:r for r in self.s.collaboration.all(db,'work_dispatch') if r['item_id']==item['id']}
         rows=[]
         for ref in db.execute("SELECT record_id FROM work_item_records WHERE item_id=? AND kind='task' ORDER BY created DESC",(item['id'],)):
@@ -41,13 +41,16 @@ class WorkRuntime:
             activation=next(({k:o.get(k) for k in ('id','state','result','error','ended_at')}
                             for o in native_ops if (o.get('params') or {}).get('_workspace_selection')
                             and o['attempt_id']==a['id'] and o['owner']==a['owner']),None)
-            usage=self.s.store.usage(task=task['id'],db=db)
             reasons=blockers(self.s,db,task,a)
             blocked=a['state'] not in TERMINAL or bool(reasons)
             requests=[{'id':r['id'],'kind':'approval','description':r['description'],'state':r['state']} for r in db.execute("SELECT * FROM approvals WHERE attempt_id=? AND state='PENDING' ORDER BY created",(a['id'],))]
             for r in db.execute("SELECT * FROM native_requests WHERE attempt_id=? AND state IN ('PENDING','READY','REPLY_INTENT') ORDER BY created",(a['id'],)):
                 requests.append({'id':r['id'],'kind':'native','method':r['method'],'params':json.loads(r['params']),'state':r['state']})
             blocked=blocked or any(r['kind']=='native' and r['state'] in {'READY','REPLY_INTENT'} for r in requests)
+            if state_only:
+                rows.append({'blocked':bool(blocked),'state':a['state'],'remote_state':remote_state(task,a),
+                             'native_operations':operations,'pending_requests':requests})
+                continue
             control=db.execute("SELECT data FROM collaboration WHERE kind='manual_control' AND id=?",('manual:'+task['id'],)).fetchone()
             control=json.loads(control[0]) if control else None
             available=True
@@ -74,6 +77,20 @@ class WorkRuntime:
                     (task['spec'].get('runtime_mode')!='official' or self.s.independent.describe(task['spec']['provider'])['native_resume']))})
         return rows
 
+    @staticmethod
+    def _state(rows,held):
+        if held:return 'MANUAL'
+        if any(r['state'] in UNKNOWN or r['remote_state']=='UNKNOWN' or any(
+                o['state'] in {'DELIVERY_UNKNOWN','UNKNOWN_AFTER_RESTART'} for o in r['native_operations']) for r in rows):
+            return 'NEEDS_RECONCILIATION'
+        if any(r['pending_requests'] for r in rows):return 'WAITING_INPUT'
+        if any(r['state'] in ACTIVE for r in rows):return 'RUNNING'
+        return 'EXIT_UNPROVED' if any(r['blocked'] for r in rows) else 'IDLE'
+
+    def state(self,db,item):
+        manual=self.manual(db,item['id'])
+        return self._state(self.rows(db,item,state_only=True),manual and manual['state']=='MANUAL')
+
     def view(self,db,item):
         rows=self.rows(db,item);manual=self.manual(db,item['id']);held=bool(manual and manual['state']=='MANUAL')
         blocked=any(r['blocked'] for r in rows);driven=self.s.work_drivers.protected(db,item['id'])
@@ -81,8 +98,7 @@ class WorkRuntime:
             row['can_resume']=row['can_resume'] and not held and not blocked and not driven
             row['can_query_extensions']=row['can_query_extensions'] and not held and not blocked
             row['can_change_extensions']=self.extension_boundary(db,item,row) and not held and not blocked
-        return {'state':'MANUAL' if held else 'NEEDS_RECONCILIATION' if any(r['state'] in UNKNOWN or r['remote_state']=='UNKNOWN' or any(o['state'] in {'DELIVERY_UNKNOWN','UNKNOWN_AFTER_RESTART'} for o in r['native_operations']) for r in rows)
-                else 'WAITING_INPUT' if any(r['pending_requests'] for r in rows) else 'RUNNING' if any(r['state'] in ACTIVE for r in rows) else 'EXIT_UNPROVED' if blocked else 'IDLE',
+        return {'state':self._state(rows,held),
                 'manual_control':manual,'runs':rows,'driver_protected':driven,'can_takeover':not held and not blocked and not driven,'checked_at':time.time(),'no_dispatch':True}
 
     def extension_boundary(self,db,item,row):

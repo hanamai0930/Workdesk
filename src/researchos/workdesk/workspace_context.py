@@ -1,6 +1,7 @@
 """Read original workspace records and preserve their locators in native turns."""
 import json
 import re
+from typing import NamedTuple
 from urllib.parse import quote
 
 from .discussion_references import workspace_message_href
@@ -31,13 +32,33 @@ def originals(db, room, *, include_index=False, inherited=()):
             yield place, message, workspace_message_href(place, message['id'])
     if room['project_id'] is None:
         return
+    for _, place, record, href in work_sources(db, [room['project_id']], include_index=include_index):
+        if isinstance(record, AnswerReference):
+            for answer in attempt_original(db, *record):
+                yield place, answer, href
+        else:
+            yield place, record, href
+
+
+class AnswerReference(NamedTuple):
+    task_id: str
+    attempt_id: str
+
+
+def work_sources(db, projects, *, include_index):
+    """Share task, version and visibility rules with the local search reader."""
+    if not projects:
+        return
+    params = (json.dumps(list(projects)),)
     visible=WorkRecords.visible('task', 't.id')
-    rows = db.execute(f"""SELECT c.data FROM collaboration c JOIN tasks t ON t.id=json_extract(c.data,'$.task_id')
+    rows = db.execute(f"""SELECT json_remove(c.data,'$.source_messages') FROM collaboration c
+        JOIN tasks t ON t.id=json_extract(c.data,'$.task_id')
         LEFT JOIN record_scopes s ON s.kind='task' AND s.record_id=t.id
-        WHERE c.kind='workspace_work' AND json_extract(c.data,'$.project_id')=?
+        WHERE c.kind='workspace_work' AND json_extract(c.data,'$.project_id') IN (SELECT value FROM json_each(?))
         AND EXISTS(SELECT 1 FROM collaboration origin WHERE origin.kind='workspace_chat'
                    AND origin.id=c.data->>'$.origin.chat_id')
-        AND COALESCE(s.project_id,t.project_id)=? AND {visible} ORDER BY c.updated DESC""", (room['project_id'],)*2)
+        AND COALESCE(s.project_id,t.project_id)=json_extract(c.data,'$.project_id')
+        AND {visible} ORDER BY c.updated DESC""", params)
     for raw, in rows:
         work = json.loads(raw)
         # Work messages are located in the task's owning conversation. A later instruction can
@@ -47,40 +68,39 @@ def originals(db, room, *, include_index=False, inherited=()):
         if include_index:
             from .workspace_work import delivery_attempts, delivery_manifest
             place = {**origin, 'side':'work'}
-            yield place, {'role':'task','text':work['title'],'at':work['created']}, href
+            yield work['project_id'], place, {'role':'task','text':work['title'],'at':work['created']}, href
             for number, attempt in enumerate(delivery_attempts(work), 1):
                 version = work['versions'][attempt]
                 names = list(delivery_manifest(work, version))
                 if names:
-                    yield place, {'role':'file','text':'、'.join(names),'at':version['at'],'version':number}, href+'/file/'+quote(attempt,safe='')
+                    yield work['project_id'], place, {'role':'file','text':'、'.join(names),'at':version['at'],'version':number}, href+'/file/'+quote(attempt,safe='')
         for instruction in reversed(work['instructions']):
             place={**instruction['origin'],'side':'work'}
-            yield place, {**instruction,'revision':1,'role':'user','addressed_to':work['partner_id']}, href+'/instruction/'+quote(instruction['id'],safe='')
-            for answer in attempt_original(db,work['task_id'],instruction['attempt_id']):
-                yield {**origin,'side':'work'},answer,href+'/activity/'+quote(instruction['attempt_id'],safe='')
+            yield work['project_id'], place, {**instruction,'revision':1,'role':'user','addressed_to':work['partner_id']}, href+'/instruction/'+quote(instruction['id'],safe='')
+            ref = AnswerReference(work['task_id'],instruction['attempt_id'])
+            yield work['project_id'], {**origin,'side':'work'},ref,href+'/activity/'+quote(instruction['attempt_id'],safe='')
     visible=WorkRecords.visible('item',"json_extract(c.data,'$.item_id')")
-    rows=db.execute(f"""SELECT c.data, json_extract(v.snapshot,'$.goal') AS goal
+    rows=db.execute(f"""SELECT c.data->>'$.project_id', c.data->>'$.origin', c.data->>'$.item_id',
+        c.data->>'$.created', json_extract(v.snapshot,'$.goal') AS goal
         FROM collaboration c JOIN work_item_versions v ON v.item_id=json_extract(c.data,'$.item_id') AND v.revision=1
-        WHERE c.kind='workspace_collaboration' AND json_extract(c.data,'$.project_id')=?
+        WHERE c.kind='workspace_collaboration' AND json_extract(c.data,'$.project_id') IN (SELECT value FROM json_each(?))
         AND EXISTS (SELECT 1 FROM collaboration origin WHERE origin.kind='workspace_chat'
-                    AND origin.id=c.data->>'$.origin.chat_id') AND {visible}""", (room['project_id'],))
-    for stored, goal in rows:
+                    AND origin.id=c.data->>'$.origin.chat_id') AND {visible}""", params)
+    for project, origin, item, created, goal in rows:
         if isinstance(goal, str) and goal.strip():
-            work = json.loads(stored)
-            href = '#work-items/item/' + quote(work['item_id'], safe='') + '/record'
-            yield {**work['origin'],'side':'work'}, {'id':work['item_id'],'revision':1,'role':'user',
-                 'text':goal,'at':work['created']}, href
-    rows=db.execute(f"""SELECT c.data, u.data FROM collaboration c JOIN collaboration u
+            href = '#work-items/item/' + quote(item, safe='') + '/record'
+            yield project, {**json.loads(origin),'side':'work'}, {'id':item,'revision':1,'role':'user',
+                 'text':goal,'at':created}, href
+    rows=db.execute(f"""SELECT c.data->>'$.project_id', c.data->>'$.origin', c.data->>'$.item_id',
+        u.data->>'$.task_id', u.data->>'$.attempt_id' FROM collaboration c JOIN collaboration u
         ON u.kind='work_unit_run' AND json_extract(u.data,'$.item_id')=json_extract(c.data,'$.item_id')
-        WHERE c.kind='workspace_collaboration' AND json_extract(c.data,'$.project_id')=?
+        WHERE c.kind='workspace_collaboration' AND json_extract(c.data,'$.project_id') IN (SELECT value FROM json_each(?))
         AND EXISTS (SELECT 1 FROM collaboration origin WHERE origin.kind='workspace_chat'
                     AND origin.id=c.data->>'$.origin.chat_id') AND {visible}
-        ORDER BY u.updated DESC""", (room['project_id'],))
-    for stored, run in rows:
-        work, unit = json.loads(stored),json.loads(run)
-        if unit.get('task_id') and unit.get('attempt_id'):
-            for answer in attempt_original(db,unit['task_id'],unit['attempt_id']):
-                yield {**work['origin'],'side':'work'},answer,'#work-items/item/'+quote(work['item_id'],safe='')+'/record'
+        ORDER BY u.updated DESC""", params)
+    for project, origin, item, task, attempt in rows:
+        if task and attempt:
+            yield project, {**json.loads(origin),'side':'work'}, AnswerReference(task, attempt), '#work-items/item/'+quote(item,safe='')+'/record'
 
 
 def attempt_original(db,task_id,attempt_id):

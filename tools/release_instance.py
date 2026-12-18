@@ -68,7 +68,6 @@ def prepare_core(profile):
     value = {'schema': 1, 'engine': 'go', 'manifest': str(manifest_path)}
     if not selection_path.is_file() or core_runtime.read_json(selection_path) != value:
         atomic_json(selection_path, value)
-    core_runtime.expected_implementation(locations)
 
 
 def start(profile, open_window):
@@ -93,10 +92,9 @@ def start(profile, open_window):
     if intent.exists():
         raise ValueError('上一次资料导入尚未完成，请从开始菜单再次运行“导入 v1.0.1 资料”。')
     prepare_core(profile)
-    state = dev.start(profile, open_window=False)
-    if open_window:
-        dev.open_desktop(profile, dev.checked_ui(profile))
-    return state
+    # The shared launch path verifies the selected executable and sources on
+    # both startup and reconnect, then passes its verified UI to the window.
+    return dev.start(profile, open_window=open_window)
 
 
 class InstanceRunning(ValueError):

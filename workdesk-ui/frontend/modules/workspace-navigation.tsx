@@ -1,9 +1,10 @@
-import {useEffect,useLayoutEffect,useRef,useState,type KeyboardEvent,type MouseEvent,type ReactNode} from 'react';
+import {useEffect,useLayoutEffect,useMemo,useRef,useState,type KeyboardEvent,type MouseEvent,type ReactNode} from 'react';
 import {ExternalLink,Copy,Share2,GitBranch,FolderInput,ListTree,Trash2,Archive,ArchiveRestore,Check,ChevronDown,ChevronRight,Ellipsis,Eye,FolderClock,FolderClosed,FolderOpen,LibraryBig,MessageSquare,Pencil,Pin,PinOff,Plus,X} from 'lucide-react';
 import {coreClient} from '../core/client';
 import {workspaceHref,type ChatRead,type Project,type View,type WorkspaceChat} from './workspace-chat-data';
 import {WorkspaceChatActions,type SidebarChatAction} from './workspace-chat-actions';
 import {ProjectDirectory} from './workspace-directory';
+import {WorkspaceList} from './workspace-frame';
 import {hasOverview} from './workspace-project-overview';
 import {localSpace,type LocationDialog} from './workspace-location-dialogs';
 
@@ -13,6 +14,85 @@ type Edit={title:string}|{pinned:boolean}|{unread:boolean}|{archived:boolean};
 type Props={data:ChatRead;view:View;busy:boolean;onNew:(id:string)=>void;onLocation:(action:LocationDialog)=>void;
   onOverview:(id:string)=>void;
   onRelease:(project:Project)=>void;onOrganized:(chat:WorkspaceChat)=>void;onDeleted:(id:string)=>void;refresh:()=>void};
+
+type NavRow={key:string;parents:string[];indent:number}&(
+  {kind:'project';project:Project}|{kind:'chat';chat:WorkspaceChat}|{kind:'group';title:string}|{kind:'label'}|{kind:'empty'}
+);
+
+// Build the hierarchy once per catalogue revision. Siblings share their path,
+// so opening a search result can reveal its ancestors without rebuilding the tree.
+function buildNavigation(projects:Project[],chats:WorkspaceChat[]){
+  const byId=new Map(projects.map(p=>[p.id,p]));
+  const owned=new Map<string,WorkspaceChat[]>(),children=new Map<string,Project[]>();
+  const direct=new Set<string>();
+  const standalone:WorkspaceChat[]=[],legacy:WorkspaceChat[]=[];
+  for(const chat of chats){
+    const owner=chat.workspace_owner_id||chat.project_id;
+    if(!owner||!byId.has(owner)){standalone.push(chat);continue;}
+    if(byId.get(owner)?.kind==='pure'){legacy.push(chat);continue;}
+    if(!chat.workspace_owner_id)direct.add(owner);
+    if(!owned.has(owner))owned.set(owner,[]);
+    owned.get(owner)!.push(chat);
+  }
+  const projectsShown=projects.filter(p=>p.kind!=='pure'&&(!p.directory_execution_only||direct.has(p.id)));
+  const visibleIds=new Set(projectsShown.map(p=>p.id));
+  for(const project of projectsShown){
+    const parent=project.parent_id&&visibleIds.has(project.parent_id)?project.parent_id:'';
+    if(!children.has(parent))children.set(parent,[]);
+    children.get(parent)!.push(project);
+  }
+  const rows:NavRow[]=[],initiallyClosed=new Set<string>();
+  const chatRows=new Map<string,NavRow>();
+  function addChats(list:WorkspaceChat[],parents:string[],indent:number){
+    const pinned:WorkspaceChat[]=[],other:WorkspaceChat[]=[],archived:WorkspaceChat[]=[];
+    for(const chat of list)(chat.archived?archived:chat.pinned?pinned:other).push(chat);
+    const sections=new Map<string,WorkspaceChat[]>();
+    function append(items:WorkspaceChat[],path:string[],left:number){
+      for(const chat of items){
+        const item:NavRow={kind:'chat',chat,key:'c:'+chat.id,parents:path,indent:left};
+        chatRows.set(chat.id,item);
+        rows.push(item);
+      }
+    }
+    for(const group of [pinned,other])for(const chat of group){
+      const section=chat.section||'';
+      if(!sections.has(section))sections.set(section,[]);
+      sections.get(section)!.push(chat);
+    }
+    append(sections.get('')||[],parents,indent);
+    for(const [title,items] of sections){
+      if(!title)continue;
+      const key='s:'+JSON.stringify([parents.at(-1),title]);
+      rows.push({kind:'group',key,title,parents,indent});
+      append(items,[...parents,key],indent+16);
+    }
+    if(archived.length){
+      const key='a:'+(parents.at(-1)||'');
+      initiallyClosed.add(key);
+      rows.push({kind:'group',key,title:'已归档（'+archived.length+'）',parents,indent});
+      append(archived,[...parents,key],indent+16);
+    }
+  }
+  function addProjects(parent:string,parents:string[],indent:number){
+    for(const project of children.get(parent)||[]){
+      const key='p:'+project.id;
+      rows.push({kind:'project',key,project,parents,indent});
+      const path=[...parents,key],list=owned.get(project.id);
+      if(list)addChats(list,path,indent);
+      addProjects(project.id,path,indent+10);
+    }
+  }
+  addProjects('',[],0);
+  rows.push({kind:'label',key:'standalone',parents:[],indent:0});
+  if(standalone.length)addChats(standalone,[],0);
+  else rows.push({kind:'empty',key:'empty',parents:[],indent:0});
+  if(legacy.length){
+    initiallyClosed.add('legacy');
+    rows.push({kind:'group',key:'legacy',title:'资料空间历史聊天（'+legacy.length+'）',parents:[],indent:0});
+    addChats(legacy,['legacy'],16);
+  }
+  return {rows,chatRows,initiallyClosed,byId};
+}
 
 function RowMenu({menu,close,children}:{menu:Menu;close:()=>void;children:ReactNode}){
   const ref=useRef<HTMLDivElement>(null);
@@ -45,11 +125,27 @@ function RowMenu({menu,close,children}:{menu:Menu;close:()=>void;children:ReactN
 }
 
 export function WorkspaceNavigation({data,view,busy,onNew,onLocation,onOverview,onRelease,onOrganized,onDeleted,refresh}:Props){
-  const [collapsed,setCollapsed]=useState<string[]>([]);
+  const catalog=useMemo(()=>buildNavigation(data.projects,data.chats),[data.projects,data.chats]);
+  const [expanded,setExpanded]=useState(new Map<string,boolean>());
+  const isOpen=(key:string)=>expanded.get(key)??!catalog.initiallyClosed.has(key);
+  const rows=useMemo(()=>catalog.rows.filter(row=>row.parents.every(isOpen)),[catalog,expanded]);
+  const selected=catalog.chatRows.get(view.chatId);
+  const index=useMemo(()=>selected?rows.indexOf(selected):-1,[selected,rows]);
+  const lastSelection=useRef('');
+  useLayoutEffect(()=>{
+    if(!selected){lastSelection.current='';return;}
+    if(lastSelection.current===selected.key)return;
+    lastSelection.current=selected.key;
+    if(index<0)setExpanded(old=>{
+      const next=new Map(old);
+      for(const parent of selected.parents)next.set(parent,true);
+      return next;
+    });
+  },[selected,index]);
   const [menu,setMenu]=useState<Menu>();
   const [chatAction,setChatAction]=useState<{action:SidebarChatAction;chat:WorkspaceChat;channel:string;side:View['side']}>();
   const [directoryId,setDirectoryId]=useState('');
-  const directory=data.projects.find(project=>project.id===directoryId);
+  const directory=catalog.byId.get(directoryId);
   const [rename,setRename]=useState<Target>();
   const [title,setTitle]=useState('');
   const [error,setError]=useState('');
@@ -109,36 +205,23 @@ export function WorkspaceNavigation({data,view,busy,onNew,onLocation,onOverview,
         {chat.pinned&&<Pin className="wd-row-pin" aria-label="已置顶"/>}{chat.unread&&<i className="wd-unread" aria-label="未读"/>}</a>{more(target)}
     </div>;
   }
-  function chatList(chats:WorkspaceChat[]){
-    const rows=(items:WorkspaceChat[])=>items.map(chat=>{
-      const project=data.projects.find(p=>p.id===chat.project_id);return chatRow(chat,project);
-    });
-    const active=chats.filter(c=>!c.archived).sort((a,b)=>Number(!!b.pinned)-Number(!!a.pinned));
-    const archived=chats.filter(c=>c.archived);
-    const sections=[...new Set(active.flatMap(c=>c.section?[c.section]:[]))];
-    return <>{rows(active.filter(c=>!c.section))}{sections.map(section=><details className="wd-archived" open key={section}>
-      <summary>{section}</summary>{rows(active.filter(c=>c.section===section))}
-    </details>)}{!!archived.length&&<details className="wd-archived"><summary>已归档（{archived.length}）</summary>{rows(archived)}</details>}</>;
-  }
-  function projectRow(project:Project):ReactNode{
-    const temporary=project.kind==='temporary',open=!collapsed.includes(project.id);
-    const children=visibleProjects.filter(p=>p.parent_id===project.id);
-    return <section key={project.id}><div className="wsrow" {...events({project})}><button type="button" aria-expanded={open} title={project.root}
-      onClick={()=>setCollapsed(prev=>open?[...prev,project.id]:prev.filter(id=>id!==project.id))}>
+  function renderRow(row:NavRow){
+    if(row.kind==='label')return <div className="wd-independent-chats"><div className="label">独立聊天</div></div>;
+    if(row.kind==='empty')return <span className="sub wd-independent-empty">暂无独立聊天</span>;
+    if(row.kind==='chat')return <div style={{paddingInlineStart:row.indent}}>{chatRow(row.chat,catalog.byId.get(row.chat.project_id||''))}</div>;
+    const open=isOpen(row.key),toggle=()=>setExpanded(old=>new Map(old).set(row.key,!open));
+    if(row.kind==='group')return <button type="button" className="wd-archived" style={{paddingInlineStart:row.indent}}
+      onClick={toggle} title={row.title} aria-expanded={open}>{open?<ChevronDown/>:<ChevronRight/>}<span className="cut">{row.title}</span></button>;
+    const project=row.project,temporary=project.kind==='temporary';
+    return <div className="wsrow" style={{paddingInlineStart:row.indent}} {...events({project})}><button type="button" aria-expanded={open} title={project.root} onClick={toggle}>
       {open?<ChevronDown/>:<ChevronRight/>}{temporary?<FolderClock/>:<FolderClosed/>}<span className="cut">{project.name}</span>
       {project.pinned&&<Pin className="wd-row-pin" aria-label="已置顶"/>}{temporary&&<small title="临时工作区文件占用">{localSpace(project.local_bytes)}</small>}
-    </button>{more({project})}</div>
-    {open&&chatList(data.chats.filter(c=>(c.workspace_owner_id||c.project_id)===project.id))}
-    {open&&children.length>0&&<div className="workspace-nested-projects">{children.map(projectRow)}</div>}</section>;
+    </button>{more({project})}</div>;
   }
-  const visibleProjects=data.projects.filter(p=>!p.directory_execution_only||data.chats.some(c=>c.project_id===p.id&&!c.workspace_owner_id));
   function chatActionEntry(label:string,icon:ReactNode,kind:SidebarChatAction){
     return action(label,icon,()=>{if(menu?.chat)setChatAction({action:kind,chat:menu.chat,channel:menu.chat.id===view.chatId?view.channel:menu.chat.last_channel||'group',
       side:!menu.project||menu.project.kind==='pure'?'chat':menu.chat.id===view.chatId?view.side:menu.chat.last_side||'chat'});},disabled);
   }
-  const pureIds=new Set(data.projects.filter(p=>p.kind==='pure').map(p=>p.id));
-  const standalone=data.chats.filter(c=>!c.project_id);
-  const legacy=data.chats.filter(c=>c.project_id&&pureIds.has(c.project_id));
   function action(label:string,icon:ReactNode,run:()=>void,unavailable=false){
     return <button type="button" role="menuitem" tabIndex={-1} disabled={unavailable} onClick={()=>{setMenu(undefined);menu?.trigger.focus({preventScroll:true});run();}}>{icon}{label}</button>;
   }
@@ -147,14 +230,7 @@ export function WorkspaceNavigation({data,view,busy,onNew,onLocation,onOverview,
     catch(e){setError(e instanceof Error?e.message:String(e));}
   }}>核对原操作</button>}</>;
   return <>
-    {visibleProjects.filter(p=>p.kind!=='pure'&&!visibleProjects.some(parent=>parent.id===p.parent_id)).map(projectRow)}
-    <section className="wd-independent-chats" aria-label="独立聊天">
-      <div className="label">独立聊天</div>
-      {standalone.length?chatList(standalone):<span className="sub">暂无独立聊天</span>}
-    </section>
-    {!!legacy.length&&<details className="wd-archived wd-history-chats" open={legacy.some(c=>c.id===view.chatId)}>
-      <summary>资料空间历史聊天（{legacy.length}）</summary>{chatList(legacy)}
-    </details>}
+    <WorkspaceList items={rows} height={34} keyOf={row=>row.key} selected={index} render={renderRow}/>
     {!rename&&issue}
     {menu&&<RowMenu menu={menu} close={()=>setMenu(undefined)}>
       {menu.chat? <>

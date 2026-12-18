@@ -91,7 +91,7 @@ function startRouting(){
   return route();
 }
 icons();theme(state.theme);
-window.WorkdeskLegacy={start:startRouting,startPreferences:()=>window.WorkdeskSettingsPreferences?.start(),markdown};
+window.WorkdeskLegacy={start:startRouting,startPreferences:initial=>window.WorkdeskSettingsPreferences?.start(initial),markdown};
 if(!window.WorkdeskReact)window.addEventListener('DOMContentLoaded',startRouting);
 
 function updateSidebar(){
@@ -108,6 +108,9 @@ function showWorkspaceSurface(active){
   legacy.style.display=active?'none':'';
   if(!active)window.WorkdeskReact.release(stage);
 }
+async function loadRouteCode(page){
+  try{await window.WorkdeskLegacyModules?.(page);}catch(error){return error;}
+}
 async function route(){
   const request=++routeRequest;
   const hash=location.hash.slice(1);
@@ -118,9 +121,14 @@ async function route(){
   const localResources=official||/^(?:resources|workspace|discussion|maintenance|chat)(?:\/|$)/.test(requested);
   const partnerAccess=/^settings\/(?:accounts|partners)(?:\/|$)|^work\/partners(?:\/|$)/.test(requested);
   let current=requested,connectionStatus=null,requireSetup=false;
+  // Resolve code alongside the connection check. Only the final authorised
+  // route can attach its host, read its data or update the navigation.
+  const page=requested.split('/')[0];
+  const code=loadRouteCode(page);
   // Only pages whose routing depends on the setup result need this round trip.
   if(!localResources&&!partnerAccess&&window.WorkdeskReact?.connectionSetup){
-    try{connectionStatus=await api('v1/connection-setup');}catch{/* Render the setup retry page. */}
+    const needsAccounts=['connect','chat','work','home','drafts','archives','schedules'].includes(page);
+    try{connectionStatus=await api('v1/connection-setup'+(needsAccounts?'':'?view=ready'));}catch{/* Render the setup retry page. */}
     if(request!==routeRequest||location.hash.slice(1)!==requested)return;
     const channel=document.documentElement.dataset.workdeskChannel;
     const developmentLocal=channel==='development'&&!!connectionStatus;
@@ -129,8 +137,7 @@ async function route(){
     if(requireSetup&&!isConnect(requested))current='connect';
   }
   const parts=current.split('/');
-  let loadError;
-  try{await window.WorkdeskLegacyModules?.(parts[0]);}catch(error){loadError=error;}
+  const loadError=await (parts[0]===page?code:loadRouteCode(parts[0]));
   if(request!==routeRequest||location.hash.slice(1)!==requested)return;
   // Publish the URL, page host and both navigation rails as one render.
   if(current!==requested){

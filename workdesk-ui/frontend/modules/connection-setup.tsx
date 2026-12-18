@@ -97,7 +97,7 @@ export function ConnectionSetup({ initialStatus, initialMode='work', initialChat
   const [apiProviders,setApiProviders]=useState<{id:string;name:string}[]>([]);
   const [workKeyAccounts,setWorkKeyAccounts]=useState<PartnerAccount[]>([]);
   const [partnerReady,setPartnerReady]=useState(false),[partnerRefresh,setPartnerRefresh]=useState(0);
-  useEffect(()=>{const controller=new AbortController();coreClient.request('v2/partners',{signal:controller.signal}).then(value=>{if(!controller.signal.aborted){setPartners(value.partners||[]);setApiProviders(value.api_providers||[]);setWorkKeyAccounts((value.accounts||[]).filter((a:PartnerAccount)=>a.key_ready===true&&a.state!=='DISCONNECTED'));}}).catch(()=>{if(!controller.signal.aborted)setError('暂时无法读取伙伴列表，请刷新。');});return()=>controller.abort();},[partnerRefresh]);
+  useEffect(()=>{const controller=new AbortController();coreClient.request('v2/partners?view=settings',{signal:controller.signal}).then(value=>{if(!controller.signal.aborted){setPartners(value.partners||[]);setApiProviders(value.api_providers||[]);setWorkKeyAccounts((value.accounts||[]).filter((a:PartnerAccount)=>a.key_ready===true&&a.state!=='DISCONNECTED'));}}).catch(()=>{if(!controller.signal.aborted)setError('暂时无法读取伙伴列表，请刷新。');});return()=>controller.abort();},[partnerRefresh]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const preference = bridges().WorkdeskSettingsPreferences;

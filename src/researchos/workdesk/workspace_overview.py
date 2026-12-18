@@ -1,6 +1,6 @@
 """Read-only project navigation. Views never schedule, claim acceptance or scan live files."""
 from collections import defaultdict
-import json
+from itertools import chain, islice
 import re
 from urllib.parse import quote
 
@@ -19,6 +19,8 @@ STATE = {'running':'执行中','queued':'排队中','completed':'已回复','act
          'SEND_UNKNOWN':'回执待核对','STOP_UNKNOWN':'停止待核对','ORPHANED_UNKNOWN':'回执待核对'}
 WAIT = {'等待授权','等待审批','等待补充','回执待核对','停止待核对','未发送','失败','已暂停'}
 LIVE = {'执行中','已受理','正在提交','排队中','正在停止'}
+RECENT = 32
+LEGACY_SOURCE = re.compile(r'(协作成果/[a-f0-9-]{12}/\d{2}-[\w.-]+)\s*[（(]交付指纹\s*([a-f0-9]{12,64})[）)]')
 
 
 def decision_view(service,db,pid):
@@ -32,17 +34,20 @@ def decision_view(service,db,pid):
 def works(db, pid):
     visible = WorkRecords.visible('task','t.id')
     result = defaultdict(list)
-    for raw,state,at in db.execute(f"""SELECT c.data,t.state,t.updated FROM collaboration c
+    origins = {}
+    for key,chat,title,partner,state,at,name,updated in db.execute(f"""SELECT c.id,c.data->>'$.origin.chat_id',
+            c.data->>'$.title',c.data->>'$.partner_id',t.state,t.updated,
+            ch.data->>'$.title',ch.data->>'$.updated' FROM collaboration c
             JOIN tasks t ON t.id=c.data->>'$.task_id'
+            JOIN collaboration ch ON ch.kind='workspace_chat' AND ch.id=c.data->>'$.origin.chat_id'
+                AND ch.data->>'$.project_id'=c.data->>'$.project_id' AND COALESCE(ch.data->>'$.archived',0)=0
             LEFT JOIN record_scopes r ON r.kind='task' AND r.record_id=t.id
             WHERE c.kind='workspace_work' AND c.data->>'$.project_id'=? AND COALESCE(r.project_id,t.project_id)=?
             AND c.data->>'$.origin.channel'='group' AND {visible} ORDER BY t.updated DESC""",(pid,pid)):
-        item = json.loads(raw)
-        chat = item['origin']['chat_id']
-        href = workspace_message_href(dict(chat_id=chat,channel='group',side='work'))+'/task/'+quote(item['id'],safe='')
-        result[chat].append(dict(title=item['title'],state=STATE.get(state,state),
-                                 href=href,partner=item['partner_id'],at=at))
-    return result
+        href = workspace_message_href(dict(chat_id=chat,channel='group',side='work'))+'/task/'+quote(key,safe='')
+        result[chat].append(dict(title=title,state=STATE.get(state,state),href=href,partner=partner,at=at))
+        origins[chat] = (name,updated)
+    return result,origins
 
 
 def delivery(item):
@@ -55,21 +60,30 @@ def delivery(item):
                 href=workspace_message_href(m['location'],m['id']))
 
 
-def dependencies(room,items,paths):
-    picked = {}
+def references(room):
     for m in room['messages']:
-        if m['role']!='user':
+        if m['role']!='user' or m.get('location',room['location'])['channel']!='group':
             continue
         flow = m.get('flow') or {}
         for ref in [flow.get('project_base'),*flow.get('project_sources',())]:
-            if ref and ref['id'] in items and items[ref['id']]['msg']['handoff']['version']==ref['version']:
-                picked[ref['id']]=items[ref['id']]
+            if ref:
+                yield ref
         # Pre-index records may have both an exact directory and a version
         # prefix together in the user's message. Display only, no execution.
-        for path,version in re.findall(r'(协作成果/[a-f0-9-]{12}/\d{2}-[\w.-]+)\s*[（(]交付指纹\s*([a-f0-9]{12,64})[）)]',
-                                       m['text'].replace('\\','/')):
-            source = paths.get(path)
-            if source and source['msg']['handoff']['version'].startswith(version):
+        if '交付指纹' in m['text']:
+            for path,version in LEGACY_SOURCE.findall(m['text'].replace('\\','/')):
+                yield {'path':path,'version':version}
+
+
+def dependencies(room,items,paths):
+    picked = {}
+    for ref in references(room):
+        if 'id' in ref:
+            if ref['id'] in items and items[ref['id']]['msg']['handoff']['version']==ref['version']:
+                picked[ref['id']]=items[ref['id']]
+        else:
+            source = paths.get(ref['path'])
+            if source and source['msg']['handoff']['version'].startswith(ref['version']):
                 picked.setdefault(source['msg']['id'],source)
     return [dict(title=r['title'],href=workspace_message_href(r['msg']['location'],r['msg']['id']),
                  version=r['msg']['handoff']['version'])
@@ -133,15 +147,42 @@ def module(title,room,items,paths,tasks):
                 activity=activity,pending=pending,depends_on=dependencies(room,items,paths),deliveries=handoffs,tasks=tasks)
 
 
-def overview(service,project_id):
+def source_rooms(db,project_id,rooms):
+    seen = {room['location']['chat_id'] for _,room in rooms}
+    needed = set()
+    for _,room in rooms:
+        for ref in references(room):
+            if not ref.get('chat_id'):
+                # Legacy references have only a directory and fingerprint.
+                # Look up candidate deliveries, still applying the full ledger checks.
+                return group_rows(db,project_id,deliveries_only=True)
+            needed.add(ref['chat_id'])
+    return group_rows(db,project_id,chat_ids=needed-seen)
+
+
+def overview(service,project_id,*,scope=None):
+    if scope not in (None,'recent'):
+        raise ValueError('请选择有效的项目总览范围。')
+    recent = scope=='recent'
     with service.store.read() as db:
         if not formal(service,db,project_id):
             raise ValueError('请选择可用的正式工作区。')
         name = db.execute('SELECT name FROM projects WHERE id=?',(project_id,)).fetchone()[0]
-        rooms = list(group_rows(db,project_id))
-        items = public_files(db,project_id,rooms)
+        rooms = list(group_rows(db,project_id,limit=RECENT+1 if recent else None))
+        work,origins = works(db,project_id)
+        more = False
+        if recent:
+            more = len(rooms)>RECENT or len(work)>RECENT
+            rooms = rooms[:RECENT]
+            # A recent Work task can belong to a much older group. Include its
+            # actual discussion and deliveries before ranking the combined list.
+            shown = {room['location']['chat_id'] for _,room in rooms}
+            active = set(islice(work,RECENT))
+            work = {key:value for key,value in work.items() if key in shown or key in active}
+            rooms.extend(group_rows(db,project_id,chat_ids=active-shown))
+        sources = source_rooms(db,project_id,rooms) if more else ()
+        items = public_files(db,project_id,chain(rooms,sources))
         paths = {item['msg']['handoff']['directory']:item for item in items.values()}
-        work = works(db,project_id)
         chats = []
         for title,room in rooms:
             if room.get('reply_active'):
@@ -151,10 +192,12 @@ def overview(service,project_id):
                 chats.append(row)
         # A Work-only chat need not have a saved group room yet.
         for chat_id,tasks in work.items():
-            source = db.execute("""SELECT data FROM collaboration WHERE kind='workspace_chat'
-                        AND id=? AND data->>'$.project_id'=?""",(chat_id,project_id)).fetchone()
-            if source and not (chat:=json.loads(source[0])).get('archived'):
-                room = service.workspace_chats.room(db,chat_id,'group')
-                chats.append(module(chat['title'],room,items,paths,tasks))
-        return dict(project_id=project_id,name=name,no_dispatch=True,decisions=decision_view(service,db,project_id),
-                    chats=sorted(chats,key=lambda c:c['updated'],reverse=True))
+            title,updated = origins[chat_id]
+            room = dict(location=dict(chat_id=chat_id,channel='group',side='chat'),messages=[],updated=updated)
+            chats.append(module(title,room,items,paths,tasks))
+        chats.sort(key=lambda c:c['updated'],reverse=True)
+        result = dict(project_id=project_id,name=name,no_dispatch=True,decisions=decision_view(service,db,project_id),
+                      chats=chats[:RECENT] if recent else chats)
+        if recent:
+            result['more'] = more or len(chats)>RECENT
+        return result

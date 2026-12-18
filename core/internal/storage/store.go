@@ -202,6 +202,9 @@ func (s *Store) InitializeCore() error {
 	if version == "1" {
 		_, err = tx.Execute("UPDATE meta SET value='2' WHERE key='schema'", nil)
 	}
+	if version == "3" {
+		err = partnerReadIndexes(tx)
+	}
 	if err != nil {
 		return err
 	}
@@ -216,6 +219,80 @@ func (s *Store) Schema() (string, error) {
 	var value string
 	err := s.db.QueryRowContext(s.ctx, "SELECT value FROM meta WHERE key='schema'").Scan(&value)
 	return value, dbError(err)
+}
+
+// Only schema 3 owns these tables. Existing installations build the indexes
+// once, under the owner's writer lock. Keep the predicates in sync with the
+// partner catalog, quota and session queries on the read side of the bridge.
+func partnerReadIndexes(tx *Session) error {
+	for _, q := range []string{
+		`CREATE INDEX IF NOT EXISTS core_partner_runs_models ON core_partner_objects(
+			json_extract(data,'$.account_id'), json_extract(data,'$.release_id'), json_extract(data,'$.created') DESC)
+			WHERE kind='run' AND json_valid(data)`,
+		`CREATE INDEX IF NOT EXISTS core_partner_events_models ON core_partner_events(run_id,seq DESC)
+			WHERE json_valid(data) AND (json_array_length(data,'$.models')>0
+			OR json_array_length(data,'$.native.models.availableModels')>0 OR json_type(data,'$.native.configOptions')='array')`,
+		`CREATE INDEX IF NOT EXISTS core_partner_runs_quota ON core_partner_objects(
+			json_extract(data,'$.connection_id'), json_extract(data,'$.account_id'),
+			CASE WHEN json_extract(data,'$.state') IN ('RUNNING','ERROR_RECEIVED') THEN 9223372036854775807
+			ELSE max(coalesce(json_extract(data,'$.updated'),0),coalesce(json_extract(data,'$.created'),0)) END)
+			WHERE kind='run' AND json_valid(data)`,
+		`CREATE INDEX IF NOT EXISTS core_partner_runs_session ON core_partner_objects(
+			json_extract(data,'$.session_id'), json_extract(data,'$.connection_id'))
+			WHERE kind='run' AND json_valid(data)`,
+		`CREATE INDEX IF NOT EXISTS core_partner_runs_attempt ON core_partner_objects(json_extract(data,'$.parent_attempt_id'))
+			WHERE kind='run' AND json_valid(data)`,
+		`CREATE INDEX IF NOT EXISTS core_partner_events_compaction ON core_partner_events(run_id,seq)
+			WHERE json_valid(data) AND (json_extract(data,'$.native.method')='turn/started'
+			OR (json_extract(data,'$.native.method')='item/completed' AND json_extract(data,'$.native.params.item.type')='contextCompaction')
+			OR (json_extract(data,'$.native.method')='session.event' AND
+				(json_extract(data,'$.native.params.event.type') IN ('turn/start','compaction/start','compaction/summary','compaction/end')
+				OR json_extract(data,'$.native.params.event.data.source.kind')='compact-checkpoint')))`,
+		`CREATE INDEX IF NOT EXISTS core_partner_events_intent ON core_partner_events(run_id)
+			WHERE json_valid(data) AND json_extract(data,'$.kind')='model_request_intent'`,
+		`CREATE INDEX IF NOT EXISTS core_partner_events_notice ON core_partner_events(run_id,json_extract(data,'$.request_id'),at)
+			WHERE json_valid(data) AND json_extract(data,'$.type') IN ('approval','input')`,
+		`CREATE INDEX IF NOT EXISTS core_partner_events_steer ON core_partner_events(run_id,seq)
+			WHERE json_valid(data) AND data->>'$.kind' IN ('workspace_steer_requested','workspace_steer_receipt')`,
+		// Cover the fields reconciled in partner_usage._usage_events, without
+		// indexing prompts, messages, tool output or the full native event.
+		`CREATE INDEX IF NOT EXISTS core_partner_events_meters ON core_partner_events(run_id,seq,at,
+			coalesce(json_extract(data,'$.kind'),NULL),
+			coalesce(json_extract(data,'$.type'),NULL),
+			CASE WHEN json_extract(data,'$.kind') IN ('model_request_intent','model_usage') THEN json_object(
+				'request_id',json_extract(data,'$.request_id'), 'binding',json_extract(data,'$.binding'),
+				'api_provider', CASE WHEN json_type(data,'$.api_provider') IS NOT NULL THEN json_extract(data,'$.api_provider')
+					ELSE json_extract(data,'$.provider') END,
+				'provider_reported',coalesce(json_type(data,'$.api_provider'),json_type(data,'$.provider')) IS NOT NULL,
+				'usage',json_extract(data,'$.usage'), 'usage_incomplete',json_type(data,'$.usage_complete')='false',
+				'protocol',json_extract(data,'$.protocol'), 'actual_model',coalesce(json_extract(data,'$.actual_model'),json_extract(data,'$.model')))
+			END,
+			coalesce(CASE WHEN json_extract(data,'$.native.params.update.sessionUpdate') IS NULL
+				OR json_extract(data,'$.native.params.update.sessionUpdate')='turn_completed'
+				THEN nullif(nullif(data -> '$.native.params.update.usage','null'),'{}') END,
+				nullif(nullif(data -> '$.native._meta.usage','null'),'{}'),
+				nullif(data -> '$.native.params.tokenUsage','null')),
+			CASE WHEN json_extract(data,'$.native.params.event.type')='assistant/message'
+				THEN nullif(data -> '$.native.params.event.data.usage','null')
+				WHEN json_extract(data,'$.native.params.update.sessionUpdate')='agent_message_chunk'
+				THEN nullif(data -> '$.native.params.update._meta.usage','null') END,
+			coalesce(json_extract(data,'$.native.params.event.type'),NULL),
+			CASE WHEN json_extract(data,'$.native.params.event.type')='assistant/message'
+				THEN json_extract(data,'$.native.params.event.data.message.id')
+				ELSE coalesce(json_extract(data,'$.native.params.update.messageId'),json_extract(data,'$.native.params.update._meta.message_id')) END,
+			coalesce(json_extract(data,'$.native.params.event.data.message.source.model'),NULL))
+			WHERE json_valid(data) AND (json_extract(data,'$.kind') IN ('model_request_intent','model_usage')
+				OR json_extract(data,'$.type')='result' OR json_type(data,'$.native.params.update.usage') IS NOT NULL
+				OR json_type(data,'$.native._meta.usage') IS NOT NULL OR json_type(data,'$.native.params.tokenUsage') IS NOT NULL
+				OR json_type(data,'$.native.params.event.data.usage') IS NOT NULL
+				OR json_type(data,'$.native.params.update._meta.usage') IS NOT NULL)`,
+		`DROP INDEX IF EXISTS core_partner_events_usage`,
+	} {
+		if _, err := tx.Execute(q, nil); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // MigratePartners is explicitly invoked offline under the existing owner lock.
@@ -243,6 +320,9 @@ func (s *Store) MigratePartners() error {
 		if _, err = tx.Execute(q, nil); err != nil {
 			return err
 		}
+	}
+	if err := partnerReadIndexes(tx); err != nil {
+		return err
 	}
 	return tx.Commit()
 }

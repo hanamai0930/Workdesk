@@ -87,5 +87,17 @@ class InstanceTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError,'归属不符'):client.discover()
             spawn.assert_not_called()
 
+    def test_only_confirmed_dead_process_can_skip_health_probe(self):
+        loc=Locations.resolve(self.repo);loc.data.mkdir(parents=True)
+        state={'port':18767,'pid':12345,'instance':'previous','control':'x'*43,'viewer':'y'*43}
+        (loc.data/'backend.json').write_text(json.dumps(state),encoding='utf-8')
+        client=Client.__new__(Client);client.locations=loc
+        for alive in (False, None, True):
+            with self.subTest(alive=alive), \
+                    patch('researchos.workdesk.client.process_identity',return_value={'alive':alive}), \
+                    patch('researchos.workdesk.client.urlopen',side_effect=OSError('offline')) as probe:
+                self.assertIsNone(client.discover())
+                self.assertEqual(probe.call_count,int(alive is not False))
+
 
 if __name__=='__main__':unittest.main()

@@ -490,7 +490,7 @@ def pause_detail(db, item, flow):
     # blocker still applies, so never turn this display hint into a retry.
     cancelled = db.execute("""SELECT 1 FROM collaboration u
         JOIN tasks t ON t.id=json_extract(u.data,'$.task_id')
-        JOIN core_partner_objects r ON r.kind='run' AND json_extract(r.data,'$.parent_task_id')=t.id
+        CROSS JOIN core_partner_objects r ON r.kind='run' AND json_valid(r.data) AND json_extract(r.data,'$.parent_task_id')=t.id
           AND json_extract(r.data,'$.parent_spec_hash')=t.spec_hash
           AND json_extract(r.data,'$.parent_attempt_id')=json_extract(u.data,'$.attempt_id')
         JOIN core_partner_events e ON e.run_id=r.id
@@ -540,7 +540,7 @@ def partner_turns(service, db, item, *, full_answers=False):
     return sorted(turns, key=lambda turn: turn['at'])
 
 
-def catalog_records(service, db, chat_id, channel=None, *, full_answers=False):
+def catalog_records(service, db, chat_id, channel=None, *, full_answers=False, anchors_only=False):
     rows = db.execute("""SELECT c.data, w.goal, w.state, json_extract(v.snapshot, '$.goal') AS original_goal
         FROM collaboration c JOIN work_items w ON w.id=json_extract(c.data,'$.item_id')
         LEFT JOIN work_item_versions v ON v.item_id=w.id AND v.revision=1
@@ -555,6 +555,9 @@ def catalog_records(service, db, chat_id, channel=None, *, full_answers=False):
             continue
         flow = service.work_flows.current(db, identity) or {}
         state = row['state'] if row['state'] in ('ACCEPTED', 'CANCELLED') else flow.get('state') or row['state']
+        if anchors_only:
+            result.append({'id':identity,'state':state,'created':item['created']})
+            continue
         approvals = collaboration_approvals(service, db, item, flow) if state == 'RUNNING' else []
         reason = pause_detail(db, item, flow) if state == 'PAUSED' else flow.get('reason')
         handoff = None
@@ -564,7 +567,7 @@ def catalog_records(service, db, chat_id, channel=None, *, full_answers=False):
         if (state == 'PAUSED' or waiting) and row['state'] == 'OPEN':
             current = service.work_items.item(db, identity)
             from .workspace_team_handoff import successor
-            runtime_state = service.work_runtime.view(db, current)['state']
+            runtime_state = service.work_runtime.state(db, current)
             if (flow['plan'] == item['plan'] and flow['item_revision'] == current['revision']
                     and runtime_state == 'IDLE' and not successor(db, identity)):
                 handoff = flow['revision']

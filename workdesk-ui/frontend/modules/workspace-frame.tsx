@@ -1,4 +1,4 @@
-import {useEffect, useLayoutEffect, useRef, useState, type ComponentType, type ReactNode} from 'react';
+import {useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactNode} from 'react';
 import {ArrowLeft, ArrowRight, Bell, ClipboardList, Clock3, Ellipsis, FolderPlus, HardDrive, House, LibraryBig, Menu, MessagesSquare, PanelLeft, Plug, Plus, Search, Settings, SquarePen, Shield, X, CircleHelp, type LucideProps} from 'lucide-react';
 import {draftHref,workspaceHref, roomName, stamp, type Side, type Project, type View, type WorkspaceChat, type WorkspaceSpaceRead} from './workspace-chat-data';
 import {isWorkspaceReference,resolveWorkspaceReference} from './workspace-chat-link';
@@ -10,6 +10,63 @@ import {localSpace, WorkspaceSpaceDialog} from './workspace-location-dialogs';
 import {WorkspacePaneBoundary, WorkspacePaneSizing, useWorkspacePaneSizing} from './workspace-pane-resize';
 
 export {WorkspacePaneBoundary};
+
+// The parent is the scroll container. Keep the selected row, keyboard neighbours
+// and both tab entry points mounted even when the user drags the scrollbar.
+export function WorkspaceList<T>({items,height,keyOf,render,selected=-1}:{
+  items:readonly T[];height:number;keyOf:(item:T)=>string;render:(item:T)=>ReactNode;selected?:number;
+}){
+  const list=useRef<HTMLDivElement>(null);
+  const [range,setRange]=useState({start:0,end:36});
+  const [focus,setFocus]=useState(-1);
+  const count=items.length,large=count>64;
+  const key=selected>=0?keyOf(items[selected]):'';
+  const previous=useRef({key:'',index:-1});
+  useLayoutEffect(()=>{
+    const node=list.current!,parent=node.parentElement!;
+    const old=previous.current;
+    previous.current={key,index:selected};
+    // Keep the viewport when the user scrolls away and folds another project.
+    // A later catalogue page can still move a previously visible selection.
+    const moved=old.index!==selected&&large&&Math.abs(old.index*height-parent.scrollTop)<parent.clientHeight;
+    let reveal=!!key&&(key!==old.key||moved);
+    if(!large&&!reveal)return;
+    function update(){
+      const size=parent.clientHeight;
+      if(!size)return;
+      if(reveal){
+        if(!large)node.children[selected]?.scrollIntoView({block:'nearest'});
+        else {
+          const top=node.offsetTop+selected*height;
+          if(top<parent.scrollTop||top+height>parent.scrollTop+size)parent.scrollTop=top-(size-height)/2;
+        }
+        reveal=false;
+      }
+      if(!large)return;
+      const start=Math.max(0,Math.floor((parent.scrollTop-node.offsetTop)/(height*8))*8-8);
+      const end=Math.min(count,start+Math.ceil(size/height)+24);
+      setRange(old=>old.start===start&&old.end===end?old:{start,end});
+    }
+    update();
+    const resize=new ResizeObserver(update);
+    resize.observe(parent);
+    parent.addEventListener('scroll',update);
+    return ()=>{resize.disconnect();parent.removeEventListener('scroll',update);};
+  },[large,count,key,selected,height]);
+  function row(index:number){
+    const item=items[index];
+    return <div key={keyOf(item)} role="listitem" aria-posinset={index+1} aria-setsize={count}
+      onFocusCapture={large?()=>setFocus(index):undefined} style={large?{top:index*height,height}:undefined}>
+      {render(item)}
+    </div>;
+  }
+  if(!large)return <div ref={list} role="list">{items.map((_,index)=>row(index))}</div>;
+  const visible=new Set([0,1,count-3,count-2,count-1,selected,focus-2,focus-1,focus,focus+1,focus+2]);
+  for(let i=range.start;i<range.end;i++)visible.add(i);
+  return <div ref={list} className="workspace-window" role="list" style={{height:count*height}}>
+    {[...visible].filter(i=>i>=0&&i<count).sort((a,b)=>a-b).map(row)}
+  </div>;
+}
 
 type Mode = 'chat' | 'work' | 'split';
 type MenuName = 'file' | 'edit' | 'layout' | 'help' | 'compact' | 'more' | 'account';
@@ -49,9 +106,8 @@ export function WorkspaceFrame({view,navigation,children,folder,chats=[],project
   const [navOpen,setNavOpen]=useState(true);
   const [drawer,setDrawer]=useState(false);
   const [menu,setMenu]=useState<MenuName|null>(null);
-  const [query,setQuery]=useState('');
+  const [searchOpen,setSearchOpen]=useState(false);
   const [spaceOpen,setSpaceOpen]=useState(false);
-  const search=useRef<HTMLDialogElement>(null);
   const paneMode=mode||view.side;
   const groupHref=view.chatId?workspaceHref(view.chatId,'group',chatOnly?'chat':view.side):draftHref('group');
   const {root, resizing, refresh}=useWorkspacePaneSizing();
@@ -77,11 +133,7 @@ export function WorkspaceFrame({view,navigation,children,folder,chats=[],project
     if(window.matchMedia('(max-width:680px)').matches)setDrawer(open=>!open);
     else setNavOpen(open=>!open);
   }
-  function showSearch() {
-    if(!search.current||search.current.open)return;
-    setQuery('');
-    search.current.showModal();
-  }
+  function showSearch() {setSearchOpen(true);}
   function selectMode(next:Mode) {
     if(onModeChange){onModeChange(next);return;}
     if(next!=='split')location.hash=workspaceHref(view.chatId,view.channel,next);
@@ -114,13 +166,8 @@ export function WorkspaceFrame({view,navigation,children,folder,chats=[],project
     more:<><a href="#files">文件与版本</a><a href="#results">成果记录</a><a href="#planning">计划与预约</a></>,
     account:<><a href="#settings/partners">伙伴连接</a><a href="#settings/usage">余额与用量</a><a href="#settings">设置总览</a></>,
   };
-  const localFiles=projects.filter(item=>item.local_bytes!=null);
-  const localUse=localRecordsBytes==null&&!localFiles.length?null:(localRecordsBytes||0)+localFiles.reduce(
-    (total,project)=>total+(project.local_bytes||0),0);
-
-  const reference=isWorkspaceReference(query.trim());
-  const target=reference?resolveWorkspaceReference(query.trim()):undefined;
-  const referencedChat=target&&chats.find(chat=>chat.id===target.id);
+  const localUse=useMemo(()=>space?null:projects.reduce<number|null>((total,p)=>
+    p.local_bytes==null?total:(total||0)+p.local_bytes,localRecordsBytes??null),[projects,localRecordsBytes,!!space]);
 
   function dropdown(name:MenuName) {
     return menu===name&&<div className="workspace-menu-items" onClick={event=>{
@@ -199,23 +246,52 @@ export function WorkspaceFrame({view,navigation,children,folder,chats=[],project
     {spaceOpen&&space&&<WorkspaceSpaceDialog data={space} onClose={()=>setSpaceOpen(false)} onRefresh={onSpaceRefresh}
       onMigrate={onSpaceMigrate?id=>{setSpaceOpen(false);onSpaceMigrate(id);}:undefined}/>}
 
-    <dialog className="workspace-search" ref={search} aria-label="搜索工作区" onClose={()=>setQuery('')}>
-      <header className="dlghead"><h2>搜索工作区</h2><IconButton icon={X} label="关闭搜索" onClick={()=>search.current?.close()}/></header>
+    {searchOpen&&<WorkspaceSearch chats={chats} projects={projects} onClose={()=>setSearchOpen(false)}/>}
+  </div></WorkspacePaneSizing.Provider>;
+}
+
+function WorkspaceSearch({chats,projects,onClose}:{chats:readonly WorkspaceChat[];projects:readonly Project[];onClose:()=>void}){
+  const search=useRef<HTMLDialogElement>(null);
+  const [query,setQuery]=useState('');
+  const keyword=query.trim();
+  const reference=isWorkspaceReference(keyword);
+  const target=reference?resolveWorkspaceReference(keyword):undefined;
+  const referencedChat=target&&chats.find(chat=>chat.id===target.id);
+  const close=()=>search.current?.close();
+  useLayoutEffect(()=>{
+    search.current?.showModal();
+    search.current?.querySelector('input')?.focus();
+  },[]);
+  const projectNames=useMemo(()=>new Map(projects.map(project=>[project.id,project.name])),[projects]);
+  const chatNames=useMemo(()=>new Map(chats.map(chat=>[chat.id,chat.title])),[chats]);
+  const index=useMemo(()=>chats.map(chat=>({
+    chat,title:chat.title.toLocaleLowerCase(),
+    project:chat.project_id?projectNames.get(chat.project_id)?.toLocaleLowerCase():'独立聊天'
+  })),[chats,projectNames]);
+  const matches=useMemo(()=>{
+    if(!keyword||reference)return chats;
+    const term=keyword.toLocaleLowerCase();
+    return index.filter(item=>item.title.includes(term)||item.project?.includes(term)).map(item=>item.chat);
+  },[keyword,reference,chats,index]);
+  return <dialog className="workspace-search" ref={search} aria-label="搜索工作区" onClose={onClose}>
+      <header className="dlghead"><h2>搜索工作区</h2><IconButton icon={X} label="关闭搜索" onClick={close}/></header>
       <div className="dlgbody">
         <input autoFocus type="search" aria-label="搜索聊天、正文、任务和交付文件名" placeholder="聊天、正文、任务或交付文件名" maxLength={200}
-          value={query} onChange={event=>setQuery(event.target.value)}/>
-        {reference?<div className="workspace-search-results">{referencedChat&&target?<a className="entry" href={target.href} onClick={()=>search.current?.close()}>
-          <MessagesSquare aria-hidden="true"/><span>{referencedChat.title}</span></a>:<p role="status">当前实例找不到此聊天引用。</p>}</div>:<SearchResults key={query.trim()} keyword={query.trim()} chats={chats} projects={projects} close={()=>search.current?.close()}/>}
+          onChange={event=>{if(!(event.nativeEvent as InputEvent).isComposing)setQuery(event.target.value);}}
+          onCompositionEnd={event=>setQuery(event.currentTarget.value)}/>
+        {reference?<div className="workspace-search-results">{referencedChat&&target?<a className="entry" href={target.href} onClick={close}>
+          <MessagesSquare aria-hidden="true"/><span>{referencedChat.title}</span></a>:<p role="status">当前实例找不到此聊天引用。</p>}</div>
+          :<SearchResults key={keyword} keyword={keyword} matches={matches} projectNames={projectNames} chatNames={chatNames} close={close}/>}
       </div>
-    </dialog>
-  </div></WorkspacePaneSizing.Provider>;
+    </dialog>;
 }
 
 type SearchHit={href:string;chat_id:string;channel:string;side:Side;at:number;author?:string;version?:number;
   kind:'file'|'attachment'|'message'|'instruction'|'answer'|'task';before:string;match:string;after:string};
 type RecordHit={href:string;title:string;project_name?:string;updated:number};
 type SearchData={hits:SearchHit[];more:boolean};
-function SearchResults({keyword,chats,projects,close}:{keyword:string;chats:readonly WorkspaceChat[];projects:readonly Project[];close:()=>void}) {
+function SearchResults({keyword,matches,projectNames,chatNames,close}:{keyword:string;matches:readonly WorkspaceChat[];
+  projectNames:Map<string,string>;chatNames:Map<string,string>;close:()=>void}) {
   const [data,setData]=useState<SearchData>();
   const [records,setRecords]=useState<RecordHit[]>();
   const [problem,setProblem]=useState(false);
@@ -232,20 +308,18 @@ function SearchResults({keyword,chats,projects,close}:{keyword:string;chats:read
       void coreClient.request<{records:RecordHit[]}>('v1/record-catalog?'+new URLSearchParams({scope:'directory',q:keyword,limit:'8'}),{signal})
         .then(result=>{if(!signal.aborted)setRecords(result.records);})
         .catch(()=>{if(!signal.aborted)setRecordsProblem(true);});
-    },280);
+    },120);
     return ()=>{clearTimeout(timer);abort.abort();};
   },[keyword]);
-  const projectNames=new Map(projects.map(project=>[project.id,project.name]));
-  const chatNames=new Map(chats.map(chat=>[chat.id,chat.title]));
-  const matches=chats.filter(chat=>[chat.title,chat.project_id?projectNames.get(chat.project_id):'独立聊天'].some(text=>text?.toLocaleLowerCase().includes(keyword.toLocaleLowerCase())));
   const hits=data?.hits||[];
   const other=records?.filter(row=>!hits.some(hit=>hit.href===row.href||hit.href.startsWith(row.href+'/')))||[];
   const loaded=!!data&&!!records;
   const label={file:'交付文件',attachment:'回复中的文件链接',message:'消息',instruction:'委托',answer:'任务答复',task:'任务'};
   return <div className="workspace-search-results">
-    {(keyword&&!expanded?matches.slice(0,3):matches).map(chat=><a className="entry" key={chat.id} href={workspaceHref(chat.id,chat.last_channel,chat.last_side)} onClick={close}>
+    <WorkspaceList items={keyword&&!expanded?matches.slice(0,3):matches} height={58} keyOf={chat=>chat.id}
+      render={chat=><a className="entry" title={chat.title} href={workspaceHref(chat.id,chat.last_channel,chat.last_side)} onClick={close}>
       <MessagesSquare aria-hidden="true"/><span>{chat.title}<small>{chat.project_id?projectNames.get(chat.project_id):'独立聊天'}</small></span>
-    </a>)}
+    </a>}/>
     {keyword&&!expanded&&matches.length>3&&<button type="button" className="chip" onClick={()=>setExpanded(true)}>展开全部 {matches.length} 条聊天</button>}
     {hits.map(hit=><a key={hit.href} href={hit.href} onClick={close} className="hit">
       <span><small>{chatNames.get(hit.chat_id)} · {roomName(hit.channel)} · {hit.side==='work'?'Work':'Chat'} {label[hit.kind]}

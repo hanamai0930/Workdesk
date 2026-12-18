@@ -17,7 +17,7 @@ export function WindowPermissionRecovery({connectionId}:{connectionId:string}){
   const [available,setAvailable]=useState(false);
   useEffect(()=>{
     const ctl=new AbortController();
-    coreClient.request<{partner_connections:{connections:WindowConnection[]}}>('v1/workspace?view=workbench',{signal:ctl.signal})
+    coreClient.request<{partner_connections:{connections:WindowConnection[]}}>('v1/workspace?view=connections',{signal:ctl.signal})
       .then(catalog=>{
         const conn=catalog.partner_connections.connections.find(c=>c.id===connectionId);
         if(!ctl.signal.aborted)setAvailable(!!(conn?.available&&conn.partner_id==='codex'&&conn.capabilities?.mcp_transports?.includes('http')&&

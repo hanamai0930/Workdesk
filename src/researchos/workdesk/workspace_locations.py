@@ -166,7 +166,7 @@ class WorkspaceLocations:
             raise ValueError('聊天位置无效。')
         return self.create(db, location)['project_id']
 
-    def catalog(self, db):
+    def catalog(self, db, *, measure=True):
         rows = []
         problems = dict(db.execute("SELECT id,json_extract(data,'$.problem') FROM collaboration WHERE kind=?", (MIGRATION,)))
         for row, meta in self.s.work_records.project_rows(db):
@@ -178,7 +178,7 @@ class WorkspaceLocations:
             problem = problems.get('workspace-migration:' + row['id'])
             if problem:
                 project['migration_problem'] = problem
-            if kind in MANAGED or project.get('migration_problem'):
+            if measure and (kind in MANAGED or project.get('migration_problem')):
                 try:
                     source = Path(row['root']) if kind in MANAGED else self.managed / row['id']
                     project['local_bytes'] = sum(tree(source, verify=False)[0].values())

@@ -6,6 +6,31 @@ import (
 	"strings"
 )
 
+// Settings needs the live login controls and the status of other runs, but
+// never their instructions, results, file lists or execution configuration.
+func (a *App) partnerSettingsRuns() ([]map[string]any, error) {
+	rows, err := a.query(`SELECT id, json_extract(data,'$.mode') AS mode,
+		json_extract(data,'$.partner_id') AS partner_id, json_extract(data,'$.state') AS state,
+		CASE WHEN json_extract(data,'$.mode')='login' THEN data END AS login
+		FROM core_partner_objects WHERE kind='run' ORDER BY updated DESC LIMIT 200`)
+	if err != nil {
+		return nil, err
+	}
+	for i, row := range rows {
+		if raw := str(row["login"]); raw != "" {
+			var login map[string]any
+			if err = json.Unmarshal([]byte(raw), &login); err != nil {
+				return nil, err
+			}
+			delete(login, "scene_mcp")
+			rows[i] = login
+		} else {
+			delete(row, "login")
+		}
+	}
+	return rows, nil
+}
+
 // Read decoration keeps both management and work views on the same run IDs.
 func (a *App) decoratePartnerRuns(runs, accounts []map[string]any) error {
 	if len(runs) == 0 {
@@ -17,7 +42,7 @@ func (a *App) decoratePartnerRuns(runs, accounts []map[string]any) error {
 		marks[i] = "?"
 		args[i] = run["id"]
 	}
-	counts, err := a.query(`SELECT run_id,COUNT(*) AS n FROM core_partner_events WHERE run_id IN (`+strings.Join(marks, ",")+`) AND json_extract(data,'$.kind')='model_request_intent' GROUP BY run_id`, args...)
+	counts, err := a.query(`SELECT run_id,COUNT(*) AS n FROM core_partner_events WHERE run_id IN (`+strings.Join(marks, ",")+`) AND json_valid(data) AND json_extract(data,'$.kind')='model_request_intent' GROUP BY run_id`, args...)
 	if err != nil {
 		return err
 	}

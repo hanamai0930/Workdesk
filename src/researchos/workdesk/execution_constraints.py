@@ -22,24 +22,34 @@ def remote_state(task,attempt):
 
 
 def _task_database_blockers(service, db, task):
-    reasons=[]
     # The monitor needs only unknown requests. Avoid materializing every historical
     # attempt/result and tool call once per task; preserve restored task debt.
     unknown=db.execute("SELECT COUNT(*) FROM requests WHERE task_id=? AND state='UNKNOWN'",(task['id'],)).fetchone()[0]
     offset=db.execute("SELECT data FROM usage_offsets WHERE scope='task' AND id=?",(task['id'],)).fetchone()
     if offset:unknown+=json.loads(offset[0]).get('unknown_requests',0)
+    native=db.execute("SELECT 1 FROM native_requests WHERE task_id=? AND state IN ('READY','REPLY_INTENT') LIMIT 1",(task['id'],)).fetchone()
+    return request_blockers(unknown,service.native_controls.rows(db,task['id']),native)
+
+
+def request_blockers(unknown,operations,native):
+    reasons=[]
     if unknown:reasons.append('REQUEST_UNKNOWN')
-    if any(o['state'] in PENDING_OPS for o in service.native_controls.rows(db,task['id'])):reasons.append('NATIVE_OPERATION')
-    if db.execute("SELECT 1 FROM native_requests WHERE task_id=? AND state IN ('READY','REPLY_INTENT') LIMIT 1",(task['id'],)).fetchone():reasons.append('NATIVE_REPLY')
+    if any(o['state'] in PENDING_OPS for o in operations):reasons.append('NATIVE_OPERATION')
+    if native:reasons.append('NATIVE_REPLY')
     return reasons
 
 
-def blockers(service,db,task,attempt,*,include_state=True):
+def runtime_blockers(service,db,task,attempt,*,include_state=True):
     reasons=[]
     if include_state and (task['state'] in ACTIVE|UNKNOWN or attempt['state'] in ACTIVE|UNKNOWN):reasons.append('CURRENT_TURN')
     if any(w['thread'].is_alive() and service.store.attempt(i,db)['task_id']==task['id'] for i,w in service.workers.items()):reasons.append('LOCAL_WORKER')
     if not service.operations.exit_proved(attempt):reasons.append('EXIT_UNPROVED')
     if remote_state(task,attempt)=='UNKNOWN':reasons.append('REMOTE_UNKNOWN')
+    return reasons
+
+
+def blockers(service,db,task,attempt,*,include_state=True):
+    reasons=runtime_blockers(service,db,task,attempt,include_state=include_state)
     reasons.extend(database_fact(service, db, ('execution_task_blockers', task['id']),
         lambda: _task_database_blockers(service, db, task)))
     return reasons

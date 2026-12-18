@@ -32,6 +32,7 @@ import {WorkspaceRunSupplement,SupplementQueue} from './workspace-run-supplement
 import {WorkspaceTurnConfig,TurnSettingsLabel,workSlot,type TurnScope} from './workspace-turn-config';
 import {ComputerWindowPicker,type ComputerWindow} from './computer-window-picker';
 import {revisionForChatSend,useChatSend} from './workspace-chat-send';
+import {useWorkspaceCatalog} from './workspace-catalog';
 import './workspace-chat.css';
 
 type ReplyMode='parallel'|'relay'|'discussion';
@@ -136,6 +137,7 @@ function MessageCard({message,view,selected,focused,sourceSelection,onCompare,on
   const content=useRef<HTMLParagraphElement>(null);
   const [selection,setSelection]=useState<CapturedQuote>();
   const [showSource,setShowSource]=useState(false);
+  const [showReferences,setShowReferences]=useState(false);
   const [invalidSelection,setInvalidSelection]=useState(false);
   const [copyStatus,setCopyStatus]=useState('');
   const [managing,setManaging]=useState(false);
@@ -238,13 +240,14 @@ function MessageCard({message,view,selected,focused,sourceSelection,onCompare,on
         {copyStatus&&<span role="status" className="trace">{copyStatus}</span>}
         {message.source?.run_id&&<TurnActivity runId={message.source.run_id} active={false} deferred/>}
       </div>
-      {!!(message.source?.context_sources?.length||message.source?.decision_refs?.length)&&<details><summary>本轮上下文来源</summary><ul>
+      {!!(message.source?.context_sources?.length||message.source?.decision_refs?.length)&&<details
+        onToggle={e=>setShowReferences(e.currentTarget.open)}><summary>本轮上下文来源</summary>{showReferences&&<ul>
         {message.source?.decision_refs?.map(decision=><li key={decision.id}>
           <strong>{decision.title}</strong> · 第 {decision.revision} 版 · <DecisionSourceLink source={decision.source}/>
         </li>)}
         {message.source?.context_sources?.map(item=><li key={item.message_id}>
           <a href={item.href}>{roomName(item.location.channel)} · {item.location.side==='work'?'Work':'Chat'} · {clock.format(item.at*1000)}</a>{item.on_demand&&' · 按需回读'}
-      </li>)}</ul></details>}
+      </li>)}</ul>}</details>}
     </div>
   </article>;
 }
@@ -259,19 +262,20 @@ function CandidateCompare({messages,view,onQuote,onClose}:{messages:Message[];vi
 }
 
 export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:boolean}) {
-  const [data,setData]=useState<ChatRead>();
   const [preparedTeam,setPreparedTeam]=useState<{destination:string;label:string}>();
   useEffect(()=>setPreparedTeam(undefined),[view.chatId,view.channel,view.side,view.taskId]);
   const collaborations=useRef<Partial<Record<Side,CollaborationHandle|null>>>({});
   const [steerNotice,setSteerNotice]=useState('');
   const [workData,setWorkData]=useState<{chatId:string;value:WorkRead}>();
-  const [roomData,setRoomData]=useState<{key:string;value:ChatRead}>();
-  const roomRead=useRef<{key:string;result:Promise<ChatRead>}|undefined>(undefined);
-  const [readError,setReadError]=useState('');
+  const [roomData,setRoomData]=useState<{key:string;value:Pick<ChatRead,'chat'|'room'>}>();
+  const roomRead=useRef<{key:string;result:Promise<Pick<ChatRead,'chat'|'room'>>}|undefined>(undefined);
+  const [roomError,setReadError]=useState('');
   const [workError,setWorkError]=useState('');
   const [actionError,setActionError]=useState('');
   const [busy,setBusy]=useState(false);
   const [revision,refresh]=useState(0);
+  const {data,setDirectory,optionsReady,error:catalogError}=useWorkspaceCatalog(revision);
+  const readError=roomError||catalogError;
   const [workRevision,setWorkRevision]=useState(0);
   const [newChatVersion,setNewChatVersion]=useState(0);
   const [intendedProject,setIntendedProject]=useState<string|null>(null);
@@ -315,6 +319,8 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
   const [decisionError,setDecisionError]=useState('');
   const [originalsOpen,setOriginalsOpen]=useState(false);
   const [showEarlier,setShowEarlier]=useState(false);
+  const [historyRange,setHistoryRange]=useState<{owner:string;start:number;end?:number}>();
+  const historyScroll=useRef<{owner:string;height:number;top:number}|undefined>(undefined);
   const peerToggle=useRef<HTMLDivElement>(null);
   const alive=useRef(true);
   const lock=useRef(false);
@@ -353,7 +359,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
   // A draft has no persisted identity. Only the first successful message creates the conversation.
   const room:Room|undefined=starting?{id:'',revision:0,messages:[]}:
     roomData?.key===key?roomData.value.room:undefined;
-  const chat:WorkspaceChat|undefined=starting?{id:'',project_id:intendedProject,title:'新聊天',created:0,updated:0}:
+  const chat:WorkspaceChat|undefined=!data?undefined:starting?{id:'',project_id:intendedProject,title:'新聊天',created:0,updated:0}:
     roomData?.key===key?roomData.value.chat:data?.chats.find(value=>value.id===view.chatId);
   useEffect(()=>{
     if(chat&&room&&(starting||!chat.project_id||workData?.chatId===view.chatId||workError||data?.projects.find(p=>p.id===chat.project_id)?.kind==='pure')&&focusNewChat.current===chat.id){
@@ -409,7 +415,36 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
     .map(item=>[item?.state,item?.source?.run_id,...(item?.approvals||[]).map(a=>a.request_id)].join(':')).join('|');
   const chapter=room?.chapters?.at(-1);
   const earlierVisible=showEarlier||!!view.messageId&&messages.some(message=>message.id===view.messageId&&message.at<=(chapter?.at||0));
-  const visibleTimeline=chapter&&!earlierVisible?timeline.filter(item=>item.at>chapter.at):timeline;
+  const chapterTimeline=chapter&&!earlierVisible?timeline.filter(item=>item.at>chapter.at):timeline;
+  const historyOwner=JSON.stringify([key,chapter?.id,earlierVisible,view.messageId]);
+  const targetIndex=view.messageId?chapterTimeline.findIndex(item=>item.id===view.messageId):-1;
+  const range=historyRange?.owner===historyOwner?historyRange:undefined;
+  // A handful of formatted partner reports can cost more than dozens of
+  // short lines. Bound the initial layout by both entry count and text size.
+  let recentStart=chapterTimeline.length, recentChars=0;
+  while(recentStart>0&&chapterTimeline.length-recentStart<28){
+    if(chapterTimeline.length-recentStart>=8&&recentChars>=6000)break;
+    recentChars+=chapterTimeline[--recentStart].message?.text.length||0;
+  }
+  const historyStart=Math.max(0,Math.min(recentStart,range?.start??(targetIndex<0?Infinity:targetIndex-6)));
+  // Deep links need the match and its neighbours, plus the live end of the chat.
+  const historyEnd=targetIndex<0?recentStart:Math.min(recentStart,range?.end??targetIndex+30);
+  const gap=recentStart-historyEnd;
+  const visibleTimeline=gap?chapterTimeline.slice(historyStart,historyEnd).concat(chapterTimeline.slice(recentStart))
+    :chapterTimeline.slice(historyStart);
+  function previousMessages(){
+    const node=viewport.current.chat;
+    if(!node||!historyStart)return;
+    historyScroll.current={owner:historyOwner,height:node.scrollHeight,top:node.scrollTop};
+    setHistoryRange({owner:historyOwner,start:Math.max(0,historyStart-48),end:range?.end});
+  }
+  useLayoutEffect(()=>{
+    const before=historyScroll.current,node=viewport.current.chat;
+    historyScroll.current=undefined;
+    if(before?.owner!==historyOwner||!node)return;
+    node.scrollTop=before.top+node.scrollHeight-before.height;
+    scrollPositions.current[sideKey('chat')]={top:node.scrollTop,bottom:false};
+  },[historyOwner,historyStart]);
   const chatSend=useChatSend(key,messages,drafts,setDrafts,emptyDraft);
   const selected=comparison?.key===key?comparison.ids:[];
   const comparisonOpen=comparison?.key===key&&comparison.open;
@@ -465,32 +500,39 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
     return ()=>{alive.current=false;};
   },[]);
   useEffect(()=>{
+    if(!view.chatId){setReadError('');return;}
     const ctl=new AbortController();
+    let last='';
     let timer:number|undefined;
     async function load() {
-      const params=view.chatId?'?'+new URLSearchParams({id:view.chatId,channel:view.channel}):'';
+      const params='?'+new URLSearchParams({id:view.chatId,channel:view.channel,scope:'room'});
       try {
-        const result=coreClient.request<ChatRead>('v1/workspace-chats'+params,{signal:ctl.signal});
+        const result=coreClient.request<Pick<ChatRead,'chat'|'room'>>('v1/workspace-chats'+params,{signal:ctl.signal});
         roomRead.current={key,result};
         const response=await result;
         if(ctl.signal.aborted)return;
-        setData(response);setRoomData({key,value:response});setReadError('');
+        const content=JSON.stringify(response);
+        if(content!==last){setRoomData({key,value:response});last=content;}
+        setReadError('');
       } catch(error) {if(!ctl.signal.aborted)setReadError(errText(error));}
       if(!ctl.signal.aborted){roomRead.current=undefined;timer=window.setTimeout(load,2300);}
     }
     void load();
     return ()=>{ctl.abort();roomRead.current=undefined;clearTimeout(timer);};
-  },[key,revision,view.chatId,view.channel,view.side]);
+  },[key,revision,view.chatId,view.channel]);
   useEffect(()=>{
     if(!view.chatId||pure){setWorkError('');return;}
     const ctl=new AbortController();
+    let last='';
     let timer:number|undefined;
     async function load() {
       try{
         const value=await coreClient.request<WorkRead>('v1/workspace-work?'+new URLSearchParams({chat_id:view.chatId}),{signal:ctl.signal});
         if(ctl.signal.aborted)return;
-        setWorkData({chatId:view.chatId,value});setWorkError('');
-        setWorkRevision(previous=>previous+1);
+        const content=JSON.stringify(value);
+        if(content!==last){setWorkData({chatId:view.chatId,value});last=content;}
+        setWorkError('');
+        if(route.current.taskId)setWorkRevision(previous=>previous+1);
       }catch(error){if(!ctl.signal.aborted)setWorkError(errText(error));}
       if(!ctl.signal.aborted)timer=window.setTimeout(load,2300);
     }
@@ -865,7 +907,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
   }
   function submit(event:FormEvent|undefined,side:Side,useCurrent=false,prepared?:Draft) {
     event?.preventDefault();
-    if(blocked||!chat||!room||side==='chat'&&chatSend.syncing)return;
+    if(blocked||!optionsReady||!chat||!room||side==='chat'&&chatSend.syncing)return;
     const {destination,entry,supplement,ambiguous,followup,unavailableFollowup,targets,selection:workSelection,connection,confirmed,windowOnly,discussion,basedOn,isWork}=workFields(side,prepared);
     const text=entry.text.trim();
     if(!text)return;
@@ -1075,7 +1117,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
   const projectRows=data?.projects||[];
   const navigation=data&&<WorkspaceNavigation data={data} view={view} busy={blocked} onNew={openNew}
     onOverview={setOverviewId}
-    onOrganized={row=>setData(current=>{
+    onOrganized={row=>setDirectory(current=>{
       if(!current)return current;
       const chats=current.chats.map(item=>item.id===row.id&&(item.organize_revision??0)<=(row.organize_revision??0)
         ?{...item,...row,section:row.section,workspace_owner_id:row.workspace_owner_id}:item);
@@ -1083,7 +1125,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
       return {...current,chats,sections};
     })}
     onDeleted={id=>{
-      setData(current=>current&&({...current,chats:current.chats.filter(item=>item.id!==id)}));
+      setDirectory(current=>current&&({...current,chats:current.chats.filter(item=>item.id!==id)}));
       if(location.hash.split('/')[1]===encodeURIComponent(id)){
         const next=data.chats.find(item=>item.id!==id&&!item.archived);
         location.hash=next?workspaceHref(next.id,next.last_channel,next.last_side):'#workspace';
@@ -1295,7 +1337,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
     const text='用户授权 '+partnerName(message.member!.provider)+' 转达：'+message.forward;
     return <section className="wd-action-request"><p>待转达 · {message.forward}</p>
       {!group?<button className="chip" type="button" disabled={blocked} onClick={()=>void act(async()=>{
-        const target=await coreClient.request<ChatRead>('v1/workspace-chats?'+new URLSearchParams({id:chat.id,channel:'group'}));
+        const target=await coreClient.request<ChatRead>('v1/workspace-chats?'+new URLSearchParams({id:chat.id,channel:'group',scope:'room'}));
         if(target.room)setForwardTarget({id:message.id,group:target.room});
       })}>选择转达方式</button>:<>
         {active?.map(r=><button className="chip" type="button" key={r.id} disabled={blocked} onClick={()=>void act(async()=>{
@@ -1460,7 +1502,9 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
             onClick={()=>setComparison({key,ids:selected,open:!comparisonOpen})}>并排比较{selected.length>0?' '+selected.length:''}</button>}</div>
       </header>
       <div ref={element=>{viewport.current[side]=element;}} className="stream" role="log" aria-label={onWork?'Work 时间线':'Chat 时间线'}
-        onScroll={event=>{const element=event.currentTarget;scrollPositions.current[destination]={
+        onScroll={event=>{const element=event.currentTarget;
+        if(!onWork&&historyStart>0&&element.scrollTop<=32&&(scrollPositions.current[destination]?.top||0)>32)previousMessages();
+        scrollPositions.current[destination]={
           top:element.scrollTop,bottom:element.scrollHeight-element.scrollTop-element.clientHeight<100,
         };}}>
         <div className="thread">
@@ -1489,6 +1533,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
               {room&&!timeline.length&&!chatSend.cards.length&&<div className="empty"><MessagesSquare/><strong>{view.channel==='group'?'开始全员群聊':'与 '+roomName(view.channel)+' 开始聊天'}</strong>{recentLink}
                 {view.channel==='group'&&<button type="button" className="secondary" onClick={event=>openConfiguration('chat','chat','turn',event.currentTarget)}>选择伙伴</button>}</div>}
               {chapter&&<p className="date"><button className="chip" type="button" onClick={()=>setShowEarlier(value=>!value)}>{earlierVisible?'收起前篇':'查看前篇'}</button></p>}
+              {historyStart>0&&<p className="date"><button className="chip" type="button" onClick={previousMessages}>查看更早的消息（还有 {historyStart} 条）</button></p>}
               {visibleTimeline.map((item,index)=>{
                 const date=day.format(item.at*1000);
                 const linked=item.message?.work_id&&channelTasks.find(task=>task.id===item.message?.work_id);
@@ -1498,6 +1543,9 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
                 const receiptHref=item.receipt&&(item.receipt.href||workspaceHref(chat.id,view.channel,'work',{kind:'task',id:item.receipt.work_id})+
                   (item.receipt.attempt_id?((delivered?.files?.length||delivered?.file)?'/file/':'/activity/')+encodeURIComponent(item.receipt.attempt_id):''));
                 return <Fragment key={item.id}>
+                  {gap>0&&index===historyEnd-historyStart&&<p className="date"><button className="chip" type="button"
+                    onClick={()=>setHistoryRange({owner:historyOwner,start:historyStart,end:historyEnd+48})}>
+                    查看中间的消息（还有 {gap} 条）</button></p>}
                   {room?.chapters?.filter(value=>value.at<item.at&&(!index||value.at>=visibleTimeline[index-1].at)).map(value=><div className="date" key={value.id}>第 {value.number} 篇 · {value.title}</div>)}
                   {(index===0||date!==day.format(visibleTimeline[index-1].at*1000))&&<div className="date">{date}</div>}
                   {'team' in item?<><TeamRequest team={item.team}/>
@@ -1715,7 +1763,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
           {!usesTeam&&(toolsOpen||entry.method)&&<OptionalMethods value={entry.method} onChange={method=>changeDraft({method},side)} work={isWork} disabled={blocked||!!followup}/>}
           <span className="spacer"/>
           <IconButton className="send" type="submit" label={usesTeam?'发送协作委托':isWork?followup?'发送后续指令':'发送委托':'发送消息'}
-            disabled={blocked||!onWork&&chatSend.syncing||!room||!!ambiguous&&!usesTeam||!entry.text.trim()||discussion&&!usesTeam&&!confirmed||(!usesTeam&&!supplement&&!discussion&&(starting||entry.team||!isOpenChatRequest(entry.text))&&(isWork?unavailableFollowup||!targets||!followup&&(!connection||!confirmed):!!missingMention||privateNeedsConnection||!!awaitingConfirmation.length||
+            disabled={!optionsReady||blocked||!onWork&&chatSend.syncing||!room||!!ambiguous&&!usesTeam||!entry.text.trim()||discussion&&!usesTeam&&!confirmed||(!usesTeam&&!supplement&&!discussion&&(starting||entry.team||!isOpenChatRequest(entry.text))&&(isWork?unavailableFollowup||!targets||!followup&&(!connection||!confirmed):!!missingMention||privateNeedsConnection||!!awaitingConfirmation.length||
               mentions.length>1&&entry.mode==='discussion'&&!entry.discussionRounds))}><ArrowUp/></IconButton>
         </div>
         {!usesTeam&&!isWork&&!onWork&&!supplement&&!!awaitingConfirmation.length&&

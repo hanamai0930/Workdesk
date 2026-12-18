@@ -147,22 +147,29 @@ class Service(TaskDraftCommands, TaskExecutionCommands):
                 **({'core_engine':'go','legacy_bridge_protocol':1} if self.store.managed else {})}
 
     def catalog(self,view=None):
-        if view not in (None,'workbench'):raise ValueError('未知工作区目录视图。')
+        if view=='connections':
+            from .partner_connections import projection
+            with self.store.read() as db:
+                return {'partner_connections': projection(db,self.locations)}
+        if view not in (None,'workbench','control','operations'):raise ValueError('未知工作区目录视图。')
         with self.store.read() as db:
             projects=self.work_records.projects(db)
             for project in projects:
                 if Path(project['root']).absolute() == (self.locations.data / 'unfiled-work').absolute():
                     project['legacy_unfiled'] = True
             visible=self.work_records.visible('task','tasks.id')
-            if view=='workbench':
+            if view is not None:
                 # The sidebar needs identity and grouping, not every saved goal,
                 # material manifest or authorization. Read full specs on task open.
                 fields=('interaction','work_scene','work_mode','provider','model')
                 selection=','.join("json_extract(spec,'$."+key+"') AS "+key for key in fields)
                 tasks=[]
-                for row in db.execute("SELECT id,project_id,title,state,created,updated,"+selection+" FROM tasks WHERE coalesce(json_extract(spec,'$.interaction'),'')!='chat' AND "+visible+" ORDER BY created DESC LIMIT 200"):
+                task_filter = "" if view=='control' else "coalesce(json_extract(spec,'$.interaction'),'')!='chat' AND "
+                for row in db.execute("SELECT id,project_id,title,state,created,updated,"+selection+" FROM tasks WHERE "+task_filter+visible+" ORDER BY created DESC LIMIT 200"):
                     item=dict(row);item['spec']={key:item.pop(key) for key in fields}
                     tasks.append(item)
+                if view=='operations':
+                    return {'projects':projects, 'tasks':tasks}
             else:
                 tasks=[self.store.task_row(r) for r in db.execute('SELECT * FROM tasks WHERE '+visible+' ORDER BY created DESC LIMIT 200')]
             approvals=[dict(r) for r in db.execute("SELECT * FROM approvals WHERE state='PENDING' ORDER BY created")]

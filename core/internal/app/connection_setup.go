@@ -3,9 +3,19 @@ package app
 import (
 	"context"
 	"errors"
+	"workdesk/core/internal/components"
 )
 
 func connectionObjects(value any) []map[string]any {
+	// The in-process catalog has not gone through JSON. The readiness
+	// calculation needs just the IDs, not a second serialized catalog.
+	if partners, ok := value.([]components.Partner); ok {
+		rows := make([]map[string]any, 0, len(partners))
+		for _, partner := range partners {
+			rows = append(rows, map[string]any{"id": partner.ID})
+		}
+		return rows
+	}
 	if rows, ok := value.([]map[string]any); ok {
 		return rows
 	}
@@ -134,7 +144,23 @@ func mergeConnectionSetup(legacy, snapshot map[string]any) map[string]any {
 	return out
 }
 
-func (a *App) connectionSetup(ctx context.Context) (any, error) {
+func (a *App) connectionSetup(ctx context.Context, readyOnly bool) (any, error) {
+	// Routing needs current account and connection facts only. Never read or
+	// decorate historical prompts, tools, model receipts or component jobs here.
+	value, err := a.partnerSnapshot("/api/v2/partners", "setup")
+	if err != nil {
+		return nil, err
+	}
+	snapshot, ok := value.(map[string]any)
+	if !ok {
+		return nil, errors.New("伙伴连接状态格式无效")
+	}
+	// Readiness is the union of both sources. Positive current evidence
+	// suffices for navigation only. Negative results still need the legacy
+	// check and a complete setup page, including local accounts.
+	if readyOnly && mergeConnectionSetup(nil, snapshot)["ready"] == true {
+		return map[string]any{"ready": true}, nil
+	}
 	status, value, err := a.legacyRequest(ctx, "GET", "/api/v1/connection-setup", nil)
 	if err != nil {
 		return nil, err
@@ -142,14 +168,6 @@ func (a *App) connectionSetup(ctx context.Context) (any, error) {
 	legacy, ok := value.(map[string]any)
 	if !ok || status != 200 {
 		return nil, errors.New("暂时无法读取已有连接状态")
-	}
-	value, err = a.partnersView("/api/v2/partners")
-	if err != nil {
-		return nil, err
-	}
-	snapshot, ok := value.(map[string]any)
-	if !ok {
-		return nil, errors.New("伙伴连接状态格式无效")
 	}
 	return mergeConnectionSetup(legacy, snapshot), nil
 }

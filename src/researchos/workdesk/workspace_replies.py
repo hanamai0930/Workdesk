@@ -312,11 +312,13 @@ class WorkspaceReplies:
             self._recheck_after.clear()
             self._work_check = 0
             with self.s.store.read() as db:
-                stale = db.execute("""SELECT r.id FROM collaboration r WHERE r.kind=? AND (
+                stale = db.execute("""SELECT r.id FROM collaboration r WHERE r.kind='discussion_room'
+                    AND (json_array_length(r.data,'$.reply_queue')>0
+                         OR instr(r.data,'"action_pending"')>0 OR instr(r.data,'"recovery"')>0) AND (
                     EXISTS (SELECT 1 FROM json_each(r.data,'$.reply_queue') q WHERE q.value->>'$.instance' IS NOT ?)
                     OR EXISTS (SELECT 1 FROM json_each(r.data,'$.replies') e WHERE e.value->>'$.status'='action_pending'
                       OR (e.value->>'$.recovery' IS NOT NULL AND e.value->>'$.recovery_instance' IS NOT ?)))""",
-                    (KIND, self.s.instance, self.s.instance)).fetchall()
+                    (self.s.instance, self.s.instance)).fetchall()
             for identity, in stale:
                 command = str(uuid5(NAMESPACE_URL, f'workspace-pause-queue:{identity}:{self.s.instance}'))
                 self.s.command(WAKE, {'id':identity,'attempt_id':None}, command)
@@ -330,11 +332,13 @@ class WorkspaceReplies:
                 self.s.command(SETTLE, {'id':identity,'attempt_id':attempt_id}, command)
         with self.s.store.read() as db:
             rows = db.execute("""SELECT r.id, a.value, t.state FROM collaboration r, json_each(r.data,'$.reply_active') a
-                LEFT JOIN attempts t ON t.id=a.value->>'$.attempt_id' WHERE r.kind=?""",(KIND,)).fetchall()
+                LEFT JOIN attempts t ON t.id=a.value->>'$.attempt_id' WHERE r.kind='discussion_room'
+                AND (json_array_length(r.data,'$.reply_active')>0 OR json_array_length(r.data,'$.reply_queue')>0)""").fetchall()
             waiting = db.execute("""SELECT DISTINCT r.id, a.id, a.state, r.data->>'$.revision'
                 FROM collaboration r, json_each(r.data,'$.reply_queue') q
                 JOIN attempts a ON a.id=q.value->>'$.wait_work'
-                WHERE r.kind=? AND instr(r.data,'"wait_work"')>0""",(KIND,)).fetchall()
+                WHERE r.kind='discussion_room' AND instr(r.data,'"wait_work"')>0
+                AND (json_array_length(r.data,'$.reply_active')>0 OR json_array_length(r.data,'$.reply_queue')>0)""").fetchall()
         for identity, attempt_id, state, revision in waiting:
             if state not in ACTIVE and state not in UNKNOWN and not self.rooms.active(attempt_id):
                 command = str(uuid5(NAMESPACE_URL, f'workspace-wake:{identity}:{attempt_id}:{revision}'))

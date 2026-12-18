@@ -2,6 +2,9 @@
   .workspace-frame dialog.workspace-search { width:min(620px,94vw); max-width:94vw; }
   .workspace-frame .workspace-search .workspace-search-results a { white-space:normal; overflow-wrap:anywhere; text-align:left; }
   .workspace-frame .workspace-search .workspace-search-results small { color:var(--muted); margin-bottom:2px; }
+  .workspace-frame .workspace-search .workspace-window .entry :is(span,small) {
+    overflow:hidden; white-space:nowrap; text-overflow:ellipsis; min-width:0;
+  }
   .workspace-frame .workspace-search .hit mark { background:var(--pale); color:var(--accent); font-weight:650; }
   .workspace-frame .workspace-search .hit { border-bottom:1px solid var(--line); }
   .workspace-frame .workspace-search .workspace-search-results .chip { width:fit-content; margin-top:8px; }

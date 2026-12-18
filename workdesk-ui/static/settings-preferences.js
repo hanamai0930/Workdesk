@@ -46,8 +46,11 @@
     window.dispatchEvent(new CustomEvent('workdesk:preferences',{detail:structuredClone(current)}));
     return structuredClone(current);
   }
-  async function start(){
-    try{current=await api(endpoint);ready=true;}catch{/* Chat remains accessible if local preferences cannot be read. */}
+  async function start(initial){
+    try{
+      const saved=initial===undefined?await api(endpoint):initial;
+      if(saved){current=saved;ready=true;}
+    }catch{/* Chat remains accessible if local preferences cannot be read. */}
     syncWindow();
     if(location.hash)return;
     const route=current.launch==='last'?current.lastLocation:current.launch;

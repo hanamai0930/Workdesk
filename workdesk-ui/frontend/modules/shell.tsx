@@ -7,6 +7,7 @@ import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 're
 import type { Usage } from './settings-usage';
 import { formatMoney } from '../lib/format';
 import { coreClient, type InstanceIdentity } from '../core/client';
+import { initialIdentity } from '../core/launch';
 
 const quotaNumber=new Intl.NumberFormat('zh-CN');
 
@@ -50,9 +51,10 @@ function DevelopmentIdentity(){
     if(!development)return;
     const controller=new AbortController();
     setFailed(false);
-    coreClient.loadIdentity(controller.signal)
+    const identity=revision===0?initialIdentity:coreClient.loadIdentity(controller.signal);
+    identity
       .then(result=>{
-        if(result.schema!==1||result.channel!=='development'||typeof result.program_root!=='string')throw Error();
+        if(!result||result.schema!==1||result.channel!=='development'||typeof result.program_root!=='string')throw Error();
         if(!controller.signal.aborted)setInstance(result);
       })
       .catch(()=>{if(!controller.signal.aborted)setFailed(true);});
@@ -181,19 +183,22 @@ function SidebarResize() {
 
 export function Shell() {
   const development=document.documentElement.dataset.workdeskChannel==='development';
-  const [hash,setHash]=useState(location.hash);
+  const [{hash,lastWorkspace},setRoute]=useState({hash:location.hash,lastWorkspace:'#workspace'});
   const workspacePath=useRef('#workspace');
   useLayoutEffect(()=>{
     // The URL may change while the previous page is still on screen.
     const onRoute=()=>{
       const path=location.hash;
       if(/^#workspace\/[^/]+\/[^/]+/.test(path))workspacePath.current=path.split('/').slice(0,3).join('/');
-      flushSync(()=>setHash(path));
+      // Workspace chat owns its own navigation. Keep the return target current
+      // without synchronously redrawing the hidden page rail for every message.
+      if(document.getElementById('root')?.inert)return;
+      flushSync(()=>setRoute({hash:path,lastWorkspace:workspacePath.current}));
     };
     window.addEventListener('workdesk:route-commit',onRoute);
     return ()=>window.removeEventListener('workdesk:route-commit',onRoute);
   },[]);
-  const sideHref=(side:'chat'|'work')=>workspacePath.current==='#workspace'?'#workspace':workspacePath.current+'/'+side;
+  const sideHref=(side:'chat'|'work')=>lastWorkspace==='#workspace'?'#workspace':lastWorkspace+'/'+side;
   const section=hash.slice(1).split('/')[0];
   const recordsSection=['files','records','drafts','work-items','projects','planning','results','monitor','libraries'].includes(section);
   const singleRail=development&&['resources','extensions','maintenance'].includes(section);

@@ -92,8 +92,14 @@ class AccountSetup:
         self._closed = False
 
     def active(self):
-        with self._lock:
+        # A backup or shutdown probe can hold service.lock while the login
+        # thread owns _lock and needs service.lock to commit. Fail busy.
+        if not self._lock.acquire(blocking=False):
+            return True
+        try:
             return bool(self._login and self._login.state == 'PENDING')
+        finally:
+            self._lock.release()
 
     def _selected_home(self):
         locations = self.s.locations
@@ -216,7 +222,7 @@ class AccountSetup:
                 return self._finish(login, 'FAILED', '工作台或账号选择已变化，请重新开始登录。')
             with self.s.store.read() as db:
                 try:
-                    self.s.persistence.idle(db)
+                    self.s.persistence.idle(db, selecting_codex=True)
                 except ValueError:
                     login.message = '官方登录已完成。请等待运行结束或核对待处理任务后保存连接。'
                     return login.result()

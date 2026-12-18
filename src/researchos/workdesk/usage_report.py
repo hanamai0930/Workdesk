@@ -6,7 +6,7 @@ from decimal import Decimal
 import json
 
 from .deepseek_pricing import LOCAL, RATE_BASIS, estimate
-from .partner_usage import DEEPSEEK_HARNESS, catalog as partner_catalog
+from .partner_usage import DEEPSEEK_HARNESS, _usage_runs, catalog as partner_catalog
 from .partners.providers import provider_for
 
 PROVIDERS = tuple(dict.fromkeys(row['id'] for group in partner_catalog() for row in group))
@@ -263,7 +263,7 @@ def summary(value):
             'price_complete':value['records'] > 0 and value['estimated_records']==value['records']}
 
 
-def period_records(db, start, end, provider='all', partner_id='all', api_provider='all', account_id='all', route='all'):
+def period_records(db, start, end, provider='all', partner_id='all', api_provider='all', account_id='all', route='all', *, _runs=None):
     readers = [chat_records, gateway_records]
     if provider in ('all', 'deepseek', 'qwen'):
         readers.append(sdk_records)
@@ -279,13 +279,22 @@ def period_records(db, start, end, provider='all', partner_id='all', api_provide
                     and start <= row['at'] < end):
                 yield row
     from .partner_usage import run_records
-    for row in run_records(db,start,end,partner_id=partner_id,api_provider=api_provider,account_id=account_id,route=route):
+    for row in run_records(db,start,end,partner_id=partner_id,api_provider=api_provider,account_id=account_id,route=route,_runs=_runs):
         if provider == 'all' or row['provider'] == provider:
             yield row
 
 
-def work_context(db, service):
+def work_context(db, service, *, selected=None, _runs=None):
     """Resolve persisted call ownership without turning manual links into ownership."""
+    params = ()
+    scope = ''
+    if selected is not None:
+        ids = {row.get('parent_task_id') or row.get('task_id') for row in selected}
+        ids.discard(None)
+        if not ids:
+            return {}
+        scope = 'AND t.id IN (SELECT value FROM json_each(?))'
+        params = (json.dumps(list(ids)),)
     plans = {}
     for entry in db.execute("SELECT id,data FROM collaboration WHERE kind='teamwork_plan'"):
         value = json.loads(entry['data'])
@@ -300,17 +309,16 @@ def work_context(db, service):
             FROM collaboration WHERE kind='work_dispatch' GROUP BY task_id
             HAVING count(DISTINCT json_extract(data,'$.item_id'))=1
         )
-        SELECT t.id,t.title,t.spec,p.name AS project,i.id AS item_id,i.title AS item_title,
+        SELECT t.id,t.title,json_extract(t.spec,'$.cooperative') AS cooperative,p.name AS project,i.id AS item_id,i.title AS item_title,
             room.id AS room_id,json_extract(room.data,'$.title') AS room_title
         FROM tasks t LEFT JOIN dispatches ON dispatches.task_id=t.id
         LEFT JOIN work_items i ON i.id=coalesce(json_extract(t.spec,'$.cooperative.item_id'),dispatches.item_id)
         LEFT JOIN collaboration room ON room.kind='discussion_room' AND room.id=json_extract(t.spec,'$.cooperative.room_id')
         LEFT JOIN projects p ON p.id=CASE WHEN room.id IS NOT NULL THEN json_extract(room.data,'$.project_id')
             ELSE coalesce(i.project_id,t.project_id) END
-        WHERE {visible} AND (i.id IS NULL OR {item_visible})
-    """):
-        spec = json.loads(row['spec'])
-        cooperative = spec.get('cooperative') or {}
+        WHERE {visible} AND (i.id IS NULL OR {item_visible}) {scope}
+    """, params):
+        cooperative = json.loads(row['cooperative'] or '{}') or {}
         stage = plans.get(cooperative.get('plan_id'), {}).get(cooperative.get('unit_key'))
         stage = {'expert': '第 0 轮 · 专家讨论', 'host': '第 0 轮 · 需求澄清'}.get(cooperative.get('discussion')) or stage
         if cooperative.get('preparation_id'):
@@ -320,9 +328,8 @@ def work_context(db, service):
         contexts[row['id']] = {'business_task_id': row['item_id'] or row['room_id'] or row['id'],
             'task_title': row['item_title'] or row['room_title'] or row['title'], 'project': row['project'],
             'stage': stage or (row['title'] if cooperative else '独立工作')}
-    from .partner_usage import objects
     project_names = {row['id']: row['name'] for row in db.execute('SELECT id,name FROM projects')}
-    for run in objects(db, 'run'):
+    for run in (_usage_runs(db) if _runs is None else _runs):
         if run.get('mode') == 'run' and not run.get('parent_task_id'):
             contexts[run['id']] = {'business_task_id': run['id'],
                 'task_title': str(run.get('prompt') or '伙伴工作')[:160],
@@ -353,7 +360,8 @@ def report(service,provider='all',days='365',page='1',partner_id='all',api_provi
     billing=defaultdict(empty)
     rows=[]
     with service.store.read() as db:
-        for row in period_records(db, start.timestamp(), end.timestamp(), provider,partner_id,api_provider,account_id,route):
+        runs = _usage_runs(db)
+        for row in period_records(db, start.timestamp(), end.timestamp(), provider,partner_id,api_provider,account_id,route,_runs=runs):
             day=datetime.fromtimestamp(row['at'],LOCAL).date().isoformat()
             add(total,row)
             add(by_day[day],row)
@@ -362,7 +370,7 @@ def report(service,provider='all',days='365',page='1',partner_id='all',api_provi
             rows.append(row)
         rows.sort(key=lambda row:(row['at'],row['id']),reverse=True)
         selected=rows[(page-1)*PAGE_SIZE:page*PAGE_SIZE]
-        contexts = work_context(db, service) if selected else {}
+        contexts = work_context(db, service, selected=selected, _runs=runs) if selected else {}
     from .partner_usage import model_rows
     return {'rate_basis': RATE_BASIS, 'provider':provider,'partner_id':partner_id,'api_provider':api_provider,'account_id':account_id,'route':route,
             'calls_basis':'RECORDED_REQUEST_RECEIPTS_NOT_BILLED_COUNT',
