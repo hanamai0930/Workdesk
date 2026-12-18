@@ -1,13 +1,15 @@
 import {useEffect, useRef, useState} from 'react';
+import {History} from 'lucide-react';
 import {coreClient as core} from '../core/client';
 
 type Policy={enabled:boolean;interval_minutes:number;mode:'notify'|'idle'|'auto';revision:number};
-type Agent={partner_id:string;name:string;state:string;current_version?:string;latest_version?:string;message?:string;source?:string;upgrade_id?:string};
+type Agent={partner_id:string;name:string;state:string;current_version?:string;latest_version?:string;message?:string;source?:string;upgrade_id?:string;manual_only?:boolean};
+type LocalVersion={release_id:string;version:string;prepared_at:string;current:number;accounts:number;apis:number;older:boolean;reason?:string;snapshot?:string};
 type ModelCatalog={connection_id:string;connection_label?:string;provider:string;route:string;state:string;count:number;message?:string};
 type Snapshot={policy:Policy;state:string;message?:string;last_checked_at:number;next_check_at:number;last_check_id?:string;agents:Agent[];models:ModelCatalog[]};
 const route='v2/official-updates';
 const labels:Record<string,string>={READY:'就绪',CHECKING:'正在检查',APPLYING:'正在更新',WAITING_IDLE:'等待工作空闲',INTERRUPTED:'上次操作中断',
-  CURRENT:'已是最新',AVAILABLE:'可更新',FAILED:'失败',NOT_INSTALLED:'未安装',AHEAD:'本机版本较新',INSTALLED:'已更新',
+  CURRENT:'已是最新',AVAILABLE:'可更新',FAILED:'失败',NOT_INSTALLED:'未安装',AHEAD:'本机版本较新',INSTALLED:'已更新',RESTORED:'已切换',
   NEEDS_ADAPTATION:'待适配',REFRESHED:'已刷新',OBSERVED:'已读取本地记录',UNAVAILABLE:'暂无目录',DEFERRED:'稍后核对'};
 const status=(value:string)=>labels[value]||value;
 const date=(unix:number)=>new Date(unix*1000).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
@@ -33,7 +35,44 @@ function UpdatePolicy({policy,save,busy}:{policy:Policy;save:(p:Policy)=>Promise
     </form></details>;
 }
 
+function VersionHistory({agent,disabled,change}:{agent:Agent;disabled:boolean;change:(v:LocalVersion)=>void}){
+  const [entries,setEntries]=useState<LocalVersion[]>(),[selected,setSelected]=useState<LocalVersion>(),[error,setError]=useState('');
+  const confirm=useRef<HTMLButtonElement>(null),previous=useRef<HTMLButtonElement|null>(null);
+  useEffect(()=>{
+    const abort=new AbortController();
+    core.request<LocalVersion[]>(route+'?history='+encodeURIComponent(agent.partner_id),{signal:abort.signal})
+      .then(values=>{if(!abort.signal.aborted)setEntries(values);})
+      .catch(e=>{if(!abort.signal.aborted)setError(errorText(e));});
+    return ()=>abort.abort();
+  },[agent.partner_id]);
+  useEffect(()=>{if(selected)confirm.current?.focus();},[selected]);
+  function cancel(){setSelected(undefined);requestAnimationFrame(()=>previous.current?.focus());}
+  return <section className="mc-versions" id={'versions-'+agent.partner_id} aria-label={agent.name+' 历史版本'}
+    onKeyDown={e=>{if(selected&&e.key==='Escape'){e.preventDefault();cancel();}}}>
+    {error?<p role="alert">{error}</p>:!entries?<p role="status">正在读取本机版本…</p>:<>
+      {entries.map(v=><div className="mc-version" key={v.release_id}>
+        <strong title={v.release_id}>{v.version}{entries.some(x=>x!==v&&x.version===v.version)?' · '+v.release_id.slice(-8):''}</strong>
+        <span>{v.prepared_at&&new Date(v.prepared_at).toLocaleDateString('zh-CN')}</span>
+        {v.current>0&&<span className="mc-current">使用中 · {v.current} 个连接</span>}
+        {v.reason&&<span>{v.reason}</span>}
+        {v.snapshot&&<button type="button" disabled={disabled||!!selected} aria-label={(v.older?'回退到 ':'切换到 ')+v.version}
+          onClick={e=>{previous.current=e.currentTarget;setSelected(v);}}>{v.older?'回退':'切换到此版本'}</button>}
+      </div>)}
+      {!entries.some(v=>v.snapshot)&&<p>{entries.length?'暂无可切换的历史版本。':'本机尚未安装这位伙伴的工作端。'}</p>}
+      {agent.manual_only&&<p>当前版本仅手动更新。手动更新成功后恢复跟随更新设置。</p>}
+      {selected&&<div className="mc-version-confirm">
+        <strong>将 {agent.name} {selected.older?'回退':'切换'}到 {selected.version}？</strong>
+        <p>恢复该版本的{[selected.accounts?'官方账号连接 '+selected.accounts+' 个':'',selected.apis?'API 连接 '+selected.apis+' 个':''].filter(Boolean).join('、')}及原有型号设置。已有任务仍保留原版本。</p>
+        {selected.older&&<p>自动更新将跳过这位伙伴，直至你手动更新或切回新版。</p>}
+        <div className="mc-actions"><button type="button" ref={confirm} onClick={cancel}>取消</button>
+          <button className="mc-primary" type="button" disabled={disabled} onClick={()=>change(selected)}>确认{selected.older?'回退':'切换'}</button></div>
+      </div>}
+    </>}
+  </section>;
+}
+
 export function OfficialUpdates(){
+  const [expanded,setExpanded]=useState('');
   const [snapshot,setSnapshot]=useState<Snapshot>(),[release,setRelease]=useState(false),[error,setError]=useState(''),[busy,setBusy]=useState(false);
   const active=useRef(false),version=useRef(0),editing=useRef(false);
   const retry=useRef<{key:string;id:string}|null>(null),wake=useRef<()=>void>(()=>{});
@@ -61,7 +100,7 @@ export function OfficialUpdates(){
     const key=JSON.stringify(action),id=retry.current?.key===key?retry.current.id:crypto.randomUUID();
     retry.current={key,id};
     try{const view=await core.request<Snapshot>(route,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...action,id})});
-      retry.current=null;if(active.current)setSnapshot(view);
+      retry.current=null;if(active.current){setSnapshot(view);if(action.action==='switch')setExpanded('');}
     }catch(e){if(active.current)setError(errorText(e));}
     finally{editing.current=false;if(active.current){setBusy(false);wake.current();}}
   }
@@ -77,8 +116,17 @@ export function OfficialUpdates(){
       {(snapshot.message||snapshot.state!=='READY')&&<p role="status">{snapshot.message||status(snapshot.state)}</p>}
       <UpdatePolicy key={snapshot.policy.revision} policy={snapshot.policy} busy={busy} save={p=>act({action:'policy',...p})}/>
       {agents.length>0&&<section><h3>官方工作端</h3><ul className="mc-results">{agents.map(a=><li key={a.partner_id}>
-        <div><strong>{a.name||a.partner_id}</strong><span>{a.current_version||''}{a.latest_version&&a.latest_version!==a.current_version?' → '+a.latest_version:''}</span><small>{status(a.state)}</small></div>
-        {a.message&&<p>{a.message}</p>}{a.upgrade_id&&<a href={'#maintenance/'+encodeURIComponent(a.upgrade_id)}>查看适配需求</a>}</li>)}</ul></section>}
+        <div className="mc-agent-row"><strong>{a.name||a.partner_id}</strong><span>{a.current_version||''}{a.latest_version&&a.latest_version!==a.current_version&&a.state!=='RESTORED'?' → '+a.latest_version:''}</span>
+          <small>{status(a.state)}</small>
+          <button type="button" className="mc-versions-trigger" aria-expanded={expanded===a.partner_id}
+            aria-controls={expanded===a.partner_id?'versions-'+a.partner_id:undefined} aria-label={a.name+' 历史版本'}
+            onClick={()=>setExpanded(expanded===a.partner_id?'':a.partner_id)}><History size={14} aria-hidden="true"/>历史版本</button>
+        </div>
+        {a.message&&<p>{a.message}</p>}{a.upgrade_id&&<a href={'#maintenance/'+encodeURIComponent(a.upgrade_id)}>查看适配需求</a>}
+        {expanded===a.partner_id&&<VersionHistory key={[a.partner_id,snapshot.state,a.current_version,snapshot.last_checked_at].join('/')}
+          agent={a} disabled={busy||running||snapshot.state==='WAITING_IDLE'}
+          change={v=>void act({action:'switch',partner_id:a.partner_id,release_id:v.release_id,snapshot:v.snapshot})}/>}
+      </li>)}</ul></section>}
       {models.length>0&&<section><h3>连接的型号目录</h3><ul className="mc-results">{models.map(m=><li key={m.route+'/'+m.connection_id}>
         <div><strong>{m.connection_label||providerNames[m.provider]||m.provider}</strong><span>{routes[m.route]||m.route}{m.state==='REFRESHED'||m.state==='OBSERVED'?' · '+m.count+' 个型号':''}</span><small>{status(m.state)}</small></div>{m.message&&<p>{m.message}</p>}</li>)}</ul></section>}
     </>}

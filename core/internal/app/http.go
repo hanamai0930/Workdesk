@@ -300,6 +300,9 @@ func readBody(w http.ResponseWriter, r *http.Request) ([]byte, error) {
 func (a *App) v2(w http.ResponseWriter, r *http.Request, path string) (any, error) {
 	q := r.URL.Query()
 	if path == "/api/v2/official-updates" {
+		if q.Has("history") {
+			return a.officialVersionHistory(q.Get("history"))
+		}
 		return a.officialUpdatesView()
 	}
 	if path == "/api/v2/memory-context" || path == "/api/v2/memory-sources" || path == "/api/v2/memory-policy" || path == "/api/v2/memory-change" {

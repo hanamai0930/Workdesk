@@ -30,6 +30,7 @@ type officialAgentUpdate struct {
 	Baseline          string   `json:"baseline,omitempty"`
 	ReleaseID         string   `json:"release_id,omitempty"`
 	UpgradeID         string   `json:"upgrade_id,omitempty"`
+	ManualOnly        bool     `json:"manual_only,omitempty"`
 }
 
 const activeAgentConnections = `SELECT c.data, account.revision FROM core_partner_objects c
@@ -401,6 +402,7 @@ func (a *App) activateOfficialAgent(ctx context.Context, row officialAgentUpdate
 			}
 		}
 		row.State = "INSTALLED"
+		row.ManualOnly = false
 		versions := []string{release.Version}
 		for _, c := range conns {
 			snap, _ := c["release_snapshot"].(map[string]any)

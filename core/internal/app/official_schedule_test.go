@@ -3,6 +3,9 @@ package app
 import (
 	"context"
 	"errors"
+	"io"
+	"net/http"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -34,6 +37,78 @@ func runScheduleSQL(t *testing.T, a *App, queries ...string) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// Keep the native binaries inert and the publisher lookup entirely offline.
+type officialVersionFixture struct{}
+
+func (officialVersionFixture) RoundTrip(r *http.Request) (*http.Response, error) {
+	pkg := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/"), "/latest")
+	if pkg != "@openai/codex" && pkg != "@deepseek-ai/dsh" {
+		return nil, errors.New("unexpected version lookup")
+	}
+	body := `{"name":"` + pkg + `","version":"2.0.0","dist":{"tarball":"https://registry.npmjs.org/test.tgz","integrity":"fixture"}}`
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+}
+
+func TestOfficialCheckSnapshotsAfterAccountInspection(t *testing.T) {
+	original := http.DefaultTransport
+	http.DefaultTransport = officialVersionFixture{}
+	t.Cleanup(func() { http.DefaultTransport = original })
+	for _, partner := range []string{"codex", "deepseek"} {
+		t.Run(partner, func(t *testing.T) {
+			a := officialScheduleFixture(t)
+			old := localPartnerRelease(t, a, partner)
+			id := newPartnerAccount(t, a, partner, "official_login", "test")
+			putPartnerFixture(t, a, "connection", map[string]any{"id": ID(), "partner_id": partner, "account_id": id,
+				"route": "account", "release_id": old.ID, "release_snapshot": partnerReleaseView(old)})
+			var job officialUpdateRecord
+			_, err := a.reserveOfficialCommand(map[string]any{"action": "check", "id": ID()}, 2000, func(j officialUpdateRecord) { job = j })
+			if err != nil {
+				t.Fatal(err)
+			}
+			err = a.executeOfficialCheck(context.Background(), job, func(context.Context) ([]officialModelUpdate, error) {
+				// Persist the same inspection states as a real model catalog refresh.
+				run := map[string]any{"id": ID(), "mode": "inspect", "partner_id": partner, "account_id": id, "release_id": old.ID}
+				for _, state := range []string{"QUEUED", "RUNNING", "COMPLETED"} {
+					run["state"] = state
+					putPartnerFixture(t, a, "run", run)
+				}
+				return []officialModelUpdate{{Provider: partner, State: "REFRESHED"}}, nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			view, err := a.reserveOfficialCommand(map[string]any{"action": "apply", "id": ID(), "check_id": job.Operation}, 2001, func(officialUpdateRecord) {})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var row officialAgentUpdate
+			for _, r := range view.Agents {
+				if r.PartnerID == partner {
+					row = r
+				}
+			}
+			if row.State != "AVAILABLE" || len(view.Models) != 1 {
+				t.Fatal("missing version or model result", row)
+			}
+			validate := func() error {
+				return a.write(func(s *storage.Session) error {
+					_, e := a.agentUpdateConnections(s, row)
+					return e
+				})
+			}
+			if err = validate(); err != nil {
+				t.Fatal("the check invalidated its own account", err)
+			}
+			account := readPartnerObject(t, a, "account", id)
+			account["auth_generation"] = ID()
+			putPartnerFixture(t, a, "account", account)
+			if err = validate(); err == nil || !strings.Contains(err.Error(), "伙伴连接已变化") {
+				t.Fatal("a subsequent account change must invalidate the check", err)
+			}
+		})
 	}
 }
 
