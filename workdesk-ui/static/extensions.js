@@ -14,12 +14,16 @@
   const status=yes=>`<span class="ex-status ${yes?'is-on':''}">${yes?'已启用':'已停用'}</span>`;
   const short=value=>String(value||'').slice(0,8),empty=m=>`<div class="ex-empty">${h(m)}</div>`,note=m=>`<p class="ex-note">${h(m)}</p>`;
   const caps=()=>v.data.capabilities||[],options=(rows,value)=>rows.map(([id,label])=>`<option value="${h(id)}" ${id===value?'selected':''}>${h(label)}</option>`).join('');
+  const activeRun=r=>['QUEUED','RUNNING','STOP_REQUESTED'].includes(r.state);
+  const pendingCheck=r=>r.operation==='check'&&activeRun(r);
+  const checking=row=>v.data.runs.some(r=>pendingCheck(r)&&r.extension.id===row.id&&
+    r.extension.revision===row.revision&&r.extension.activation===row.activation);
   function matching(category,query=''){
     const versions=new Map();
     for(const {owner,updated} of v.data.versions||[])versions.set(owner,Math.min(updated,versions.get(owner)??Infinity));
     const rows=category==='mcp'?[...(v.data.builtin_extensions||[]),...v.data.extensions]:caps().filter(row=>row.kind===(category==='skills'?'skill':'plugin'));
     const description=row=>row.kind==='WORKSPACE_COLLABORATION'?'内置 MCP · 绑定分工、执行权限和交接顺序':category==='mcp'?
-      [row.config.transport==='http'?'HTTP':'本地 stdio',Array.isArray(v.data.checked_tools[row.id])?'已检查':'未检查',row.source].filter(Boolean).join(' · '):
+      [row.config.transport==='http'?'HTTP':'本地 stdio',checking(row)?'正在检查':Array.isArray(v.data.checked_tools[row.id])?'已检查':'未检查',row.source].filter(Boolean).join(' · '):
       row.skills[0]?.description||row.source;
     const searchable=query.trim().toLocaleLowerCase();
     const importedAt=row=>versions.get(row.id)??row.updated??0;
@@ -179,8 +183,8 @@
       <div class="ex-actions"><a href="#workspace">打开协作工作台</a>${btn(detail.enabled?'停用':'启用','toggle-mcp',detail.id)}</div>
       </article>`;
     return `${catalogBack('mcp')}<div class="ex-detail">${[detail].map(e=>{
-      const last=v.data.checked_tools[e.id] && {tools:v.data.checked_tools[e.id]};
-      return `<article class="ex-card"><div class="ex-card-title"><h2>${h(e.name)}</h2>${status(e.enabled)}</div>${note(e.source)}<p class="ex-endpoint">${h(e.config.url||e.config.command)}</p><div class="ex-tags"><span>${e.config.transport==='http'?'HTTP':'本地 stdio'}</span><span>${last?last.tools.length+' 个工具 · 检查通过':'尚未检查'}</span><span>版本 ${short(e.revision)}</span></div><div class="ex-actions">${btn(e.enabled?'停用':'启用','toggle-mcp',e.id)}${btn('编辑','edit-mcp',e.id)}${e.enabled?btn('连接检查','check-mcp',e.id):''}${btn('移除','remove-mcp',e.id)}</div>${last?`<details><summary>工具目录 / 调用一次</summary>${last.tools.map(t=>`<div class="ex-tool"><h3>${h(t.title||t.name)}</h3><code>${h(t.name)}</code><p>${h(t.description||'未提供说明')}</p><details><summary>参数格式</summary>${raw(t.inputSchema||{})}</details></div>`).join('')}${e.enabled?`<form data-ex-call="${h(e.id)}"><label class="ex-field"><span>工具</span><select name="tool" aria-label="工具">${options(last.tools.map(t=>[t.name,t.name]),last.tools[0]?.name)}</select></label><label class="ex-field"><span>使用任务</span><select name="context">${options([['','单独手动调用'],...v.data.contexts.map(c=>[c.attempt_id,c.task_id+' / '+c.attempt_id])],'')}</select></label>${text('调用参数（JSON 对象）','arguments','{}',3)}<button type="submit">调用一次</button></form>`:''}</details>`:''}<details><summary>连接、依赖与权限</summary>${raw({config:e.config,dependencies:e.dependencies,permissions:e.permissions,bundle:e.bundle})}</details>${versionHistory(e,'mcp')}</article>`;
+      const pending=checking(e),last=v.data.checked_tools[e.id] && {tools:v.data.checked_tools[e.id]};
+      return `<article class="ex-card"><div class="ex-card-title"><h2>${h(e.name)}</h2>${status(e.enabled)}</div>${note(e.source)}<p class="ex-endpoint">${h(e.config.url||e.config.command)}</p><div class="ex-tags"><span>${e.config.transport==='http'?'HTTP':'本地 stdio'}</span><span>${pending?'正在检查':last?last.tools.length+' 个工具 · 检查通过':'尚未检查'}</span><span>版本 ${short(e.revision)}</span></div><div class="ex-actions">${btn(e.enabled?'停用':'启用','toggle-mcp',e.id)}${btn('编辑','edit-mcp',e.id)}${e.enabled&&!pending?btn('连接检查','check-mcp',e.id):''}${btn('移除','remove-mcp',e.id)}</div>${last&&!pending?`<details><summary>工具目录 / 调用一次</summary>${last.tools.map(t=>`<div class="ex-tool"><h3>${h(t.title||t.name)}</h3><code>${h(t.name)}</code><p>${h(t.description||'未提供说明')}</p><details><summary>参数格式</summary>${raw(t.inputSchema||{})}</details></div>`).join('')}${e.enabled?`<form data-ex-call="${h(e.id)}"><label class="ex-field"><span>工具</span><select name="tool" aria-label="工具">${options(last.tools.map(t=>[t.name,t.name]),last.tools[0]?.name)}</select></label><label class="ex-field"><span>使用任务</span><select name="context">${options([['','单独手动调用'],...v.data.contexts.map(c=>[c.attempt_id,c.task_id+' / '+c.attempt_id])],'')}</select></label>${text('调用参数（JSON 对象）','arguments','{}',3)}<button type="submit">调用一次</button></form>`:''}</details>`:''}<details><summary>连接、依赖与权限</summary>${raw({config:e.config,dependencies:e.dependencies,permissions:e.permissions,bundle:e.bundle})}</details>${versionHistory(e,'mcp')}</article>`;
     }).join('')||empty('暂无 MCP 服务。')}</div><details><summary>官方伙伴支持的任务 MCP 路由</summary>${raw(v.data.partner_releases.map(r=>({partner:r.partner_id,version:r.version,mcp:r.mcp||null})))}</details><div class="ex-footnote">本地服务使用当前系统账号权限。手动调用只发送填写的参数。</div>`;
   }
   function records(){
@@ -232,24 +236,31 @@
       const [data,filtered]=await Promise.all([call('extensions',options),
         filter?call('extensions?task_id='+encodeURIComponent(filter),options):null]);
       if(seq!==v.seq||route!==location.hash||!route.startsWith('#extensions'))return;
+      if(poll&&(v.edit||v.busy))return;
       if(filtered)data.filteredRuns=filtered.runs;
       const unchanged=poll&&v.data&&JSON.stringify([data.scenes.loads,data.filteredRuns||data.runs])===
         JSON.stringify([v.data.scenes.loads,v.data.filteredRuns||v.data.runs]);
       v.data=data;
-      catalogUntil=performance.now()+5000;
+      // Returning from records before the next poll must not freeze an
+      // unfinished check in the five-second catalogue cache.
+      const pending=data.runs.some(pendingCheck);
+      catalogUntil=pending?0:performance.now()+5000;
       applyEditorLink(data,route);
       if(!unchanged){
         const input=poll&&$('#ex-filter [name=task]'),focused=input&&input===document.activeElement;
         const start=focused&&input.selectionStart,end=focused&&input.selectionEnd;
-        draw();
+        if(poll&&tab()==='mcp'&&$('[data-ex-results]'))$('[data-ex-results]').innerHTML=catalogResults('mcp');
+        else draw();
         if(input){
           const replacement=$('#ex-filter [name=task]');
           replacement.value=input.value;
           if(focused){replacement.focus({preventScroll:true});replacement.setSelectionRange(start,end);}
         }
       }
-      if(tab()==='records'&&(data.filteredRuns||data.runs).some(r=>['QUEUED','RUNNING','STOP_REQUESTED'].includes(r.state))){
-        v.timer=setTimeout(()=>{if(route===location.hash&&seq===v.seq)void render(true);},1000);
+      const detail=tab()==='mcp'&&catalogDetail('mcp');
+      if(tab()==='records'&&(data.filteredRuns||data.runs).some(activeRun)||
+          tab()==='mcp'&&pending&&(detail===undefined||detail&&checking(detail))){
+        v.timer=setTimeout(()=>{if(route===location.hash&&seq===v.seq&&!v.edit&&!v.busy)void render(true);},1000);
       }
     }catch(e){if(seq===v.seq&&location.hash===route)$('#main').innerHTML=errorPage(e.message);}
   }

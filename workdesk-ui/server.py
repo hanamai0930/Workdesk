@@ -88,10 +88,14 @@ class Server(ThreadingHTTPServer):
     request_queue_size = 64
     def __init__(self, address=('127.0.0.1', 0), workspace=None):
         super().__init__(address, Handler)
-        self.workspace = workspace or Workspace()
-        self.backend = BackendClient(BASE)
+        try:
+            self.workspace = workspace or Workspace()
+            self.backend = BackendClient(BASE)
+            self.revision = build_id(self.backend.expected_implementation)
+        except Exception:
+            self.server_close()
+            raise
         self.token = secrets.token_urlsafe(24)
-        self.revision = build_id(self.backend.expected_implementation)
         self.instance = secrets.token_hex(16)
         self.origin = f'http://127.0.0.1:{self.server_port}'
         self.prefix = f'/s/{self.token}/'
@@ -121,7 +125,13 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header('Referrer-Policy', 'no-referrer')
         ancestor="'self'" if allow_embed else "'none'"
         self.send_header('Content-Security-Policy', "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; media-src 'self' blob:; connect-src 'self'; frame-src 'self' https://chatgpt.com https://chat.deepseek.com https://chat.qwen.ai; frame-ancestors "+ancestor+"; base-uri 'none'; form-action 'none'")
-        self.end_headers(); self.wfile.write(body)
+        try:
+            self.end_headers()
+            self.wfile.write(body)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            # Navigating away cancels pending reads. A second HTTP error
+            # response cannot be delivered over the closed connection.
+            self.close_connection = True
 
     def valid_host(self):
         return self.headers.get('Host') == f'127.0.0.1:{self.server.server_port}'

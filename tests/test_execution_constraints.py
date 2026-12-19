@@ -49,7 +49,7 @@ class ExecutionConstraintTests(LocalFlowCase):
 
     def test_dispatch_freezes_actual_caps_and_read_does_not_generate(self):
         r=self.send(access='full');run=self.item(r)['runtime']['runs'][0];c=run['constraints']
-        self.assertEqual(c['source'],'DISPATCH_SNAPSHOT');self.assertEqual(c['access']['native_mode'],'danger-full-access / never')
+        self.assertEqual(c['source'],'DISPATCH_SNAPSHOT');self.assertEqual(c['access']['native_mode'],'danger-full-access / never / user')
         self.assertIsNone(c['deadline']);self.assertEqual(c['budget'],{})
         self.assertFalse(c['workspace_is_isolation']);self.assertEqual(c['hard_balance_enforcement'],'UNSUPPORTED')
         self.assertEqual(c['policy_evidence']['status'],'NO_RUNTIME_RECEIPT');self.assertEqual(len(self.calls),1)
@@ -137,7 +137,7 @@ class ExecutionConstraintTests(LocalFlowCase):
         self.assertEqual(len(self.calls),1)
 
     def test_missing_turn_and_non_codex_have_no_probe_route(self):
-        self.configure_fixture_api()
+        self.configure_fixture_api(synthetic_workers=True)
         for extra in ({},{'provider':'deepseek'},{'provider':'qwen'}):
             r=self.send(**extra);self.unknown(r,turn=None)
             with self.assertRaises(ValueError):self.control(r,'probe')

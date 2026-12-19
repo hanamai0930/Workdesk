@@ -71,7 +71,8 @@ class SceneCapabilities(LocalFlowCase):
         frozen=task['spec']['scene_snapshot'];self.assertEqual(frozen['bundles'][0]['content_hash'],cap['content_hash'])
         inputs=scene_runtime.codex_input(task,[]);self.assertEqual(inputs[0]['type'],'skill');self.assertTrue(Path(inputs[0]['path']).is_file())
         self.assertIn('Fixture instructions',scene_runtime.prompt(task,'message'))
-        self.assertEqual(scene_runtime.prompt(task,'follow up',True),'follow up')
+        from researchos.workdesk.maintenance_referral import REFERRAL_INSTRUCTION
+        self.assertEqual(scene_runtime.prompt(task,'follow up',True),'follow up\n\n'+REFERRAL_INSTRUCTION)
         self.command('scene.save',{**{k:preset[k] for k in ('id','revision','scene','name','capabilities','extensions')},'prompt':'changed','output':''})
         with self.assertRaises(ValueError):self.command('scene.save',{**preset,'prompt':'stale'})
         (Path(cap['source_path'])/'SKILL.md').write_text('source changed',encoding='utf-8')
@@ -173,14 +174,20 @@ class SceneCapabilities(LocalFlowCase):
         self.assertEqual(restored['source'],'local')
 
     def test_streamable_http_check_and_tool_call(self):
+        received=[]
         class Handler(BaseHTTPRequestHandler):
             def log_message(self,*args):pass
             def do_GET(self):self.send_error(405)
             def do_POST(self):
                 msg=json.loads(self.rfile.read(int(self.headers['Content-Length'])))
+                received.append(msg)
                 if 'id' not in msg:self.send_response(202);self.end_headers();return
                 if msg['method']=='initialize':result={'protocolVersion':msg['params']['protocolVersion'],'capabilities':{'tools':{}},'serverInfo':{'name':'http-fixture','version':'1'}}
-                elif msg['method']=='tools/list':result={'tools':[{'name':'echo','inputSchema':{'type':'object'}}]}
+                elif msg['method']=='tools/list':
+                    if msg.get('params',{}).get('cursor')=='more':
+                        result={'tools':[{'name':'echo','inputSchema':{'type':'object'}}]}
+                    else:
+                        result={'tools':[{'name':'first','inputSchema':{'type':'object'}}],'nextCursor':'more'}
                 else:result={'content':[{'type':'text','text':'http echo'}]}
                 raw=json.dumps({'jsonrpc':'2.0','id':msg['id'],'result':result}).encode();self.send_response(200);self.send_header('Content-Type','application/json');self.send_header('Content-Length',str(len(raw)));self.end_headers();self.wfile.write(raw)
         server=ThreadingHTTPServer(('127.0.0.1',0),Handler);thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
@@ -188,5 +195,8 @@ class SceneCapabilities(LocalFlowCase):
         e=self.command('extension.save',{'name':'httpFixture','source':'test','config':{'transport':'http','url':'http://127.0.0.1:'+str(server.server_port)+'/mcp'}})['extension']
         version={k:e[k] for k in ('id','revision')};self.command('extension.enable',{**version,'enabled':True})
         check=self.command('extension.run',{**version,'operation':'check'});result=self.wait_extension(check['run_id']);self.assertEqual(result['state'],'SUCCEEDED',result.get('error'))
+        self.assertEqual([tool['name'] for tool in result['tools']],['first','echo'])
+        self.assertFalse(any(m['method']=='tools/call' for m in received))
         run=self.command('extension.run',{**version,'operation':'call','tool':'echo','arguments':{}});result=self.wait_extension(run['run_id']);self.assertEqual(result['state'],'SUCCEEDED',result.get('error'));self.assertEqual(result['result']['content'][0]['text'],'http echo')
+        self.assertEqual([m['params']['name'] for m in received if m['method']=='tools/call'],['echo'])
         self.assertEqual(self.calls,[])

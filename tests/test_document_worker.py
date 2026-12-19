@@ -13,6 +13,36 @@ from researchos.workdesk.professional_tools.office_render import office_executab
 
 
 class DocumentWorkerTest(unittest.TestCase):
+    def test_recalculate_retries_an_empty_conversion_only_in_a_fresh_profile(self):
+        from subprocess import CompletedProcess
+        from researchos.workdesk.professional_tools import office_render
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = root/'sample.xlsx'
+            book = Workbook()
+            book.save(source)
+            book.close()
+            original = source.read_bytes()
+            profiles = []
+            def convert_once(argv, **options):
+                profiles.append((options['cwd'], options['timeout']))
+                if len(profiles)==2:
+                    (Path(argv[argv.index('--outdir')+1])/source.name).write_bytes(original)
+                return CompletedProcess(argv, 0)
+            with patch.object(office_render,'office_executable',return_value='fixture'), \
+                    patch.object(office_render.subprocess,'run',side_effect=convert_once):
+                result = office_render.convert(source,root/'first','xlsx')
+                self.assertEqual(result.read_bytes(),original)
+                self.assertNotEqual(profiles[0][0],profiles[1][0])
+                self.assertLessEqual(profiles[1][1],profiles[0][1])
+                with self.assertRaises(FileExistsError):
+                    office_render.convert(source,root/'first','xlsx')
+                with self.assertRaisesRegex(ValueError,'未生成有效'):
+                    office_render.convert(source,root/'second','xlsx')
+            self.assertEqual(len(profiles),4)
+            self.assertFalse((root/'second'/source.name).exists())
+            self.assertEqual(source.read_bytes(),original)
+
     def test_csv_to_html_escapes_cells_and_preserves_rows(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)

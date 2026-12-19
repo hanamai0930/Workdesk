@@ -379,7 +379,7 @@ def result_of(m):
 def collect(replies, db, row):
     """One barrier per chain. All parallel experts are read-only leaves."""
     entries = {r['id']: r for r in row.get('replies', [])}
-    for current in row['messages']:
+    for current in row.get('messages', ()):
         flow = current.get('flow', {})
         join = flow.get('join')
         if not join:

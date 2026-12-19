@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import time
 from xml.etree import ElementTree
 from zipfile import BadZipFile, ZipFile
 
@@ -75,6 +76,20 @@ def convert(source: Path, outdir: Path, extension: str) -> Path:
     target = outdir / (source.stem + '.' + extension)
     if target.exists():
         raise FileExistsError('目标版本已存在。')
+    # Calc occasionally exits without writing the recalculated workbook.
+    # Only repeat this local conversion, in a fresh profile and within the
+    # original time limit. Never retry a validation failure or output write.
+    deadline = time.monotonic() + 90
+    for _ in range(2 if extension == 'xlsx' else 1):
+        if _render_once(program, source, target, extension, deadline):
+            return target
+        if time.monotonic() >= deadline:
+            break
+    raise ValueError('LibreOffice 未生成有效的转换文件。')
+
+
+def _render_once(program, source, target, extension, deadline):
+    suffix = source.suffix.lower()
     with tempfile.TemporaryDirectory(prefix='workdesk-office-') as temporary:
         root = Path(temporary)
         if suffix in ('.docx','.pptx'):
@@ -99,13 +114,14 @@ def convert(source: Path, outdir: Path, extension: str) -> Path:
              '--norestore', '--nodefault', '--nofirststartwizard', '--convert-to', conversion,
              '--outdir', str(result_dir), str(source)],
             cwd=root, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-            timeout=90, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+            env={**os.environ, 'SAL_DISABLESKIA':'1', 'SAL_DISABLE_OPENCL':'1'},
+            timeout=max(0, deadline - time.monotonic()), creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
         rendered = result_dir / target.name
         if result.returncode or not rendered.is_file() or rendered.stat().st_size == 0:
-            raise ValueError('LibreOffice 未生成有效的转换文件。')
+            return False
         with rendered.open('rb') as src, target.open('xb') as dst:
             shutil.copyfileobj(src, dst)
-    return target
+    return True
 
 
 # The preview cache belongs to this instance process. Only rendered PDFs are retained.

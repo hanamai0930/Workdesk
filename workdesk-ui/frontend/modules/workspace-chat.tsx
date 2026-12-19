@@ -38,6 +38,19 @@ import './workspace-chat.css';
 type ReplyMode='parallel'|'relay'|'discussion';
 type Draft = {noteOnly?:boolean;selectPrior?:number;team?:TeamWork; text:string; title?:string; quotes:CapturedQuote[]; objects:WorkspaceObjectReference[]; method?:WorkspaceMethod; mode:ReplyMode; discussionRounds?:number; recipients:string[]; configurations:TurnSelections; files:string[]; fullConfirmation?:AccessConfirmations; computerWindow?:ComputerWindow; windowOnly?:boolean; followup:string; basedOn?:string; currentBase?:FileTarget; deliver:boolean; handoff:boolean};
 const emptyDraft:Draft={text:'',quotes:[],objects:[],mode:'parallel',recipients:[],configurations:{},files:[],followup:'',deliver:true,handoff:false};
+type AnswerDraft={id:string;text:string};
+type ComposerState={
+  scope:string; intendedProject:string|null; drafts:Record<string,Draft>;
+  answerDrafts:Record<string,AnswerDraft|undefined>; baselines:Record<string,FileTarget[]>;
+  sessionOverrides:Record<string,TurnSelections>;
+};
+// Leaving the workspace unmounts it. Keep unsent edits only in this window,
+// without keeping polling alive or writing message/file contents to storage.
+let parked:ComposerState|undefined;
+function composerScope(){
+  const owner=coreClient.identity();
+  return owner&&JSON.stringify([owner.instance_id,owner.data_root,owner.process_instance]);
+}
 const teamInstruction='请接续完成原委托，核对已有成果和复核意见，补齐剩余工作。';
 const teamTitle=(team:TeamWork)=>('接续 · '+team.title).slice(0,120);
 const noWork:WorkRead={tasks:[],receipts:[]};
@@ -278,11 +291,12 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
   const readError=roomError||catalogError;
   const [workRevision,setWorkRevision]=useState(0);
   const [newChatVersion,setNewChatVersion]=useState(0);
-  const [intendedProject,setIntendedProject]=useState<string|null>(null);
+  const [restored]=useState(()=>parked?.scope===composerScope()?parked:undefined);
+  const [intendedProject,setIntendedProject]=useState<string|null>(restored?.intendedProject??null);
   const [overviewId,setOverviewId]=useState('');
-  const [drafts,setDrafts]=useState<Record<string,Draft>>({});
-  const [answerDrafts,setAnswerDrafts]=useState<Record<string,{id:string;text:string}|undefined>>({});
-  const [baselines,setBaselines]=useState<Record<string,FileTarget[]>>({});
+  const [drafts,setDrafts]=useState<Record<string,Draft>>(restored?.drafts??{});
+  const [answerDrafts,setAnswerDrafts]=useState<ComposerState['answerDrafts']>(restored?.answerDrafts??{});
+  const [baselines,setBaselines]=useState<Record<string,FileTarget[]>>(restored?.baselines??{});
   const [comparison,setComparison]=useState<{key:string;ids:string[];open:boolean}>();
   const [pending,setPending]=useState(coreClient.uncertainCommands);
   const [split,setSplit]=useState(false);
@@ -300,7 +314,26 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
   const [toolsFor,setToolsFor]=useState<string>();
   const taskOptions=useRef<Partial<Record<Side,HTMLDetailsElement|null>>>({});
   const [configuration,setConfiguration]=useState<{side:Side;logical:Side;scope:TurnScope;focusPermission?:boolean;opener?:HTMLElement}>();
-  const [sessionOverrides,setSessionOverrides]=useState<Record<string,TurnSelections>>({});
+  const [sessionOverrides,setSessionOverrides]=useState<Record<string,TurnSelections>>(restored?.sessionOverrides??{});
+  const editing=useRef<ComposerState|undefined>(undefined);
+  const submitting=useRef<Draft|AnswerDraft|undefined>(undefined);
+  useLayoutEffect(()=>{
+    const scope=composerScope();
+    editing.current=scope?{scope,intendedProject,drafts,answerDrafts,baselines,sessionOverrides}:undefined;
+  });
+  useLayoutEffect(()=>{
+    parked=undefined;
+    return ()=>{
+      const latest=editing.current, sent=submitting.current;
+      if(!latest||latest.scope!==composerScope())return;
+      // A command still awaiting a receipt must never return as an editable
+      // unsent message. Preserve edits made after it and in other channels.
+      parked=sent?{...latest,
+        drafts:Object.fromEntries(Object.entries(latest.drafts).filter(([,v])=>v!==sent)),
+        answerDrafts:Object.fromEntries(Object.entries(latest.answerDrafts).filter(([,v])=>v!==sent)),
+      }:latest;
+    };
+  },[]);
   const [locationDialog,setLocationDialog]=useState<LocationDialog>();
   const summary=useRef<HTMLDialogElement>(null);
   const originals=useRef<HTMLDialogElement>(null);
@@ -678,12 +711,13 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
     location.replace(workspaceHref(chatId,channel));
   }
   function reload(){refresh(value=>value+1);}
-  async function act(action:()=>Promise<void>) {
+  async function act(action:()=>Promise<void>,sent?:Draft|AnswerDraft) {
     if(lock.current)return;
+    submitting.current=sent;
     lock.current=true;setBusy(true);setActionError('');
     try{await action();}
     catch(error){if(alive.current&&roomOwner(route.current)===key)setActionError(errText(error));}
-    finally{lock.current=false;if(alive.current){setBusy(false);setPending(coreClient.uncertainCommands());reload();}}
+    finally{lock.current=false;submitting.current=undefined;if(alive.current){setBusy(false);setPending(coreClient.uncertainCommands());reload();}}
   }
   function currentDecisionWork() {
     const chapterTask=work.tasks.find(item=>item.id===chapter?.work_id);
@@ -903,7 +937,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
       await coreClient.command('workspace-chat.message',{chat_id:chat.id,channel:view.channel,revision:room.revision,
         side,text:'',mentions:[],choice:{id:message.id,...answer}},undefined,key);
       if(alive.current)setAnswerDrafts(previous=>previous[destination]?.id===message.id?{...previous,[destination]:undefined}:previous);
-    });
+    },answerDrafts[destination]);
   }
   function submit(event:FormEvent|undefined,side:Side,useCurrent=false,prepared?:Draft) {
     event?.preventDefault();
@@ -924,7 +958,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
           setPreparedTeam(current=>current===preparedTeam?undefined:current);
           setDrafts(previous=>previous[destination]===entry?{...previous,[destination]:emptyDraft}:previous);
         }
-      });
+      },entry);
       return;
     }
     if(ambiguous)return;
@@ -1058,7 +1092,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
       if(taskId)setPickingFor(undefined);
       if(taskId)setTaskSetup(previous=>previous===destination?undefined:previous);
       if(taskId&&(side==='work'||entry.handoff&&!followup)&&source===location.hash&&roomOwner(route.current)===key)location.hash=workspaceHref(followup?.origin.chat_id||chat.id,followup?.origin.channel||view.channel,'work',{kind:'task',id:taskId});
-    });
+    },entry);
   }
   async function check(id:string) {
     const source=location.hash;

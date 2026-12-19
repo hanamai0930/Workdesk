@@ -11,7 +11,7 @@ from packaging.utils import canonicalize_name
 
 def stage(site, tex, runtime):
     catalog = {canonicalize_name(d.metadata['Name']): d for d in metadata.distributions(path=[str(site)])}
-    needed = ['numpy', 'playwright', 'pywin32', 'openpyxl', 'python-docx', 'python-pptx', 'pypdf', 'Pillow', 'pybtex', 'reportlab', 'pypdfium2',
+    needed = ['numpy', 'playwright', 'pywin32', 'mcp', 'openpyxl', 'python-docx', 'python-pptx', 'pypdf', 'Pillow', 'pybtex', 'reportlab', 'pypdfium2',
               'markdown-it-py', 'nh3', 'pylatexenc', 'mini-racer', 'winrt-Windows.Media.Ocr',
               'winrt-Windows.Globalization', 'winrt-Windows.Graphics.Imaging', 'winrt-Windows.Storage.Streams',
               'winrt-Windows.Foundation', 'winrt-Windows.Foundation.Collections']

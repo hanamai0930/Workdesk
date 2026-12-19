@@ -655,7 +655,9 @@ sys.exit(7)
     def test_codex_progress_stays_in_events_and_final_text_keeps_handoff(self):
         from types import SimpleNamespace
         from researchos.workdesk.partners.worker import PartnerWorker
-        from researchos.workdesk.workspace_delegation import SIGNAL
+        from researchos.workdesk.workspace_actions import split
+        request={'id':'a12701ef-local'}
+        final='Final reply\nWD/a12701ef {"action":"return"}'
         events=[]
         worker=PartnerWorker({'partner_id':'codex'},events.append)
         worker.spec=SimpleNamespace(protocol='codex')
@@ -670,15 +672,16 @@ sys.exit(7)
         send('item/completed',item={'type':'agentMessage','id':'s','phase':'partial_answer','text':'partial'})
         send('item/agentMessage/delta',itemId='f',delta='streamed')
         send('item/completed',item={'type':'agentMessage','id':'f','phase':'final_answer',
-                                    'text':'Final reply\n[[workdesk:handoff]]'})
+                                    'text':final})
         send('item/completed',threadId='child',item={'type':'agentMessage','id':'child','phase':'final_answer','text':'child'})
         send('turn/completed',turn={'id':'previous','status':'completed'})
         self.assertFalse(worker.done.is_set())
         send('thread/tokenUsage/updated',tokenUsage={'total':17})
         send('turn/completed',turn={'id':'current','status':'completed'})
         [result]=[e for e in events if e['type']=='result']
-        self.assertEqual(result['text'],'Final reply\n[[workdesk:handoff]]')
-        self.assertEqual(SIGNAL.search(result['text'])[1],'handoff')
+        self.assertEqual(result['text'],final)
+        self.assertEqual(split(result['text'],request),('Final reply',{'action':'return'}))
+        self.assertEqual(split('[[workdesk:handoff]]',request),('[[workdesk:handoff]]',None))
         self.assertEqual(result['usage'],{'total':17})
         self.assertEqual([e['native']['params']['delta'] for e in events if e.get('kind')=='native_event'
                           and e['native']['method']=='item/agentMessage/delta'],['previous','progress','streamed'])

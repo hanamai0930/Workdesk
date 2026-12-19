@@ -53,7 +53,15 @@ class LocalFlowCase(unittest.TestCase):
         return {'state':'COMPLETED','answer':'local sample delivered','known_tools_exited':True,
                 'owned_job':{'active_processes':0},'protocol':'LOCAL_SYNTHETIC_ENGINE_NO_MODEL'}
 
-    def configure_fixture_api(self):
+    def configure_fixture_api(self, *, synthetic_workers=False):
+        if synthetic_workers:
+            # These tests supply a local engine or intercept the SDK boundary.
+            # They must not require installing the two retired v1 runtimes.
+            profiles=self.s.profiles.list
+            def with_workers(db=None):
+                return [{**p,'runtime_present':True} if p['id'] in ('qwen','deepseek') else p
+                        for p in profiles(db)]
+            self.s.profiles.list=with_workers
         path=self.root/'fixture-keys.env'
         path.write_text('DEEPSEEK_API_KEY=fixture-deepseek\nQWEN_API_KEY=sk-fixture-qwen\n',encoding='utf-8')
         self.command('storage.credentials.select',{'api_env':str(path),'codex_home':str(self.loc.codex_home)})

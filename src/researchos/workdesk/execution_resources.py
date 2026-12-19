@@ -557,6 +557,7 @@ class ExecutionResources:
                 c=selected(db,p.pop('connection_id'),p.pop('connection_revision'),self.s.locations)
             else:
                 c=selection['connection'] if selection else self.default_connection(db,p.get('provider','codex'))
+                if not c.get('enabled',True):raise ValueError('当前工作连接已停用，未启动执行。')
                 if not c.get('available'):raise ValueError('没有可用的工作连接，请在账号与模型中配置。')
             self.check_connection(c,db)
             if c.get('kind') == 'partner_connection':

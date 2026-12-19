@@ -77,14 +77,23 @@ class WorkspaceReplies:
     def observation(self,row,request):
         return next(item for item in row['replies'] if item['id']==request['id'])
 
+    @staticmethod
+    def unlink_old_join(row, request):
+        # Replies saved before action flows can lack their message reference.
+        # Never use a neighbouring message as a substitute when settling one.
+        ids = request.get('message_ids')
+        if request['mode'] == 'action' and ids:
+            question = next((m for m in row.get('messages', []) if m['id'] == ids[0]), None)
+            if question:
+                question.get('flow', {}).pop('join', None)
+
     def pause_old_queue(self, row):
         paused = False
         for request in list(row.get('reply_queue', ())):
             if request.get('instance') == self.s.instance:
                 continue
             self.observation(row, request).update(status='paused', problem='服务已重启，原排队内容未发送。请核对后重新接话。')
-            if request['mode'] == 'action':
-                actions.question(row, request).get('flow', {}).pop('join', None)
+            self.unlink_old_join(row, request)
             row['reply_queue'].remove(request)
             paused = True
         return paused
@@ -200,8 +209,8 @@ class WorkspaceReplies:
         observe(self.s, db, task, attempt, entry)
         entry.pop('problem', None)
         current = request.get('instance') == self.s.instance
-        if not current and request['mode'] == 'action':
-            actions.question(row, request).get('flow', {}).pop('join', None)
+        if not current:
+            self.unlink_old_join(row, request)
         result = attempt.get('result') or {}
         exact = all(result.get(k)==v for k,v in (('task_id',task['id']),('attempt_id',attempt['id']),('owner',attempt['owner'])))
         answer = result.get('answer')
@@ -223,7 +232,13 @@ class WorkspaceReplies:
         if exact and attempt['state']=='COMPLETED' and not attempt.get('stop_requested') and isinstance(answer,str) and answer.strip():
             from .workspace_turn_choices import split_answer
             answer, choice = split_answer(answer) if request.get('mode') != 'discussion' else (answer, None)
-            question = next(item for item in row['messages'] if item['id'] == request['message_ids'][0])
+            ids = request.get('message_ids')
+            question = next((m for m in row.get('messages', []) if ids and m['id'] == ids[0]), None)
+            if not question:
+                entry.update(status='failed',problem='原消息缺失，回复保留在原运行中，未继续派发。',ended_at=time.time())
+                active.remove(request)
+                self.rooms.save(db,row)
+                return {'no_dispatch':True}
             from .memory_runtime import knowledge_source
             source = {'task_id':task['id'],'attempt_id':attempt['id'],'run_id':result.get('partner_run_id'),
                       'session_id':attempt.get('session_id'),'in_reply_to':request['message_ids'][0],

@@ -9,6 +9,7 @@ from pathlib import Path
 import queue
 import re
 import subprocess
+import sys
 import threading
 import time
 
@@ -203,8 +204,7 @@ class Extensions:
             for key in list(env):
                 if key.upper().endswith('_PROXY'):env.pop(key)
             if config.get('transport')=='http':
-                argv=[str(self.s.locations.node),str(Path(__file__).with_name('workers')/'mcp_http_proxy.mjs'),
-                      str(self.s.locations.runtime/'qwen/node_modules/@modelcontextprotocol/sdk'),config['url']]
+                argv=[sys.executable,'-I','-B','-X','utf8',str(Path(__file__).with_name('workers')/'mcp_http_proxy.py'),config['url']]
                 cwd=self.s.locations.data
             else:argv=[config['command'],*config['args']];cwd=config['cwd']
             process=subprocess.Popen(argv,cwd=cwd,env=env,
