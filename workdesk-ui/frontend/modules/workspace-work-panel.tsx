@@ -285,7 +285,7 @@ export function WorkCard({work,chatId,disabled,onRefresh,inspected}: {inspected?
     <WorkspaceAvatar provider={work.partner_id}/>
     <div className="body">
       <div className="meta"><b>{partnerName(work.partner_id)}</b><time>{clock.format((work.answered_at||work.created)*1000)}</time>
-        <span className="sub" role="status">{workState(work.state)}</span></div>
+        <span className="sub" role="status" data-state={work.state}>{workState(work.state)}</span></div>
       <div>
         <p className={work.answer?'wd-work-subject':''} title={work.requirement}>{workSubject(work)}</p>
         {work.progress&&<ProgressLine progress={work.progress} recordHref={workspaceHref(work.origin.chat_id,work.origin.channel,'work',{kind:'task',id:work.id})+'/activity/'+encodeURIComponent(work.progress.attempt_id||'')}/>}

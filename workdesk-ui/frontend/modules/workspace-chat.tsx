@@ -1531,7 +1531,10 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
         <div className="tail">{!onWork&&receipts.length>0&&<select className="trace wd-receipt-style" aria-label="交付回执样式" value={receiptStyle}
           onChange={event=>setReceiptStyle(event.currentTarget.value==='message'?'message':'preview')}>
           <option value="message">消息型回执</option><option value="preview">预览型回执</option>
-        </select>}<button type="button" className="trace" aria-haspopup="dialog" disabled={blocked} onClick={event=>openConfiguration(side,side,'session',event.currentTarget)}><Settings2/>会话设置</button>{onWork?<button type="button" className="chip" onClick={()=>newTask('work')}><Plus/>新任务</button>:
+        </select>}
+          <button type="button" className="trace wd-session-options" aria-label="会话设置" title="会话设置" aria-haspopup="dialog"
+            disabled={blocked} onClick={event=>openConfiguration(side,side,'session',event.currentTarget)}><Settings2/><span>会话设置</span></button>
+          {onWork?<button type="button" className="chip" onClick={()=>newTask('work')}><Plus/>新任务</button>:
           messages.filter(message=>message.role==='assistant').length>=2&&<button type="button" className="chip" disabled={selected.length<2}
             onClick={()=>setComparison({key,ids:selected,open:!comparisonOpen})}>并排比较{selected.length>0?' '+selected.length:''}</button>}</div>
       </header>
@@ -1861,7 +1864,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
           {pure&&project&&<IconButton label="转为正式工作区" onClick={()=>openLocation({kind:'migrate',project})}><FolderClosed/></IconButton>}
           <IconButton label="会话摘要" className="extra" onClick={()=>summary.current?.showModal()}><ScrollText/></IconButton>
            <IconButton label="导出当前对话" className="extra" disabled={busy||(focusedSide==='work'?!workTimeline.length&&!workMessages.length:!timeline.length)} onClick={()=>void act(exportChat)}><Download/></IconButton>
-          {!pure&&<><IconButton label="Chat 与 Work 左右分栏" className={split?'on':''} aria-pressed={split} onClick={()=>setSplit(value=>!value)}><Columns2/></IconButton>
+          {!pure&&<><span className="sep" aria-hidden="true"/><IconButton label="Chat 与 Work 左右分栏" className={split?'on':''} aria-pressed={split} onClick={()=>setSplit(value=>!value)}><Columns2/></IconButton>
             <IconButton label="展开或收起工作侧栏" className={view.taskId||showFiles?'on':''} aria-expanded={!!view.taskId||showFiles} onClick={openSide}><PanelRight/></IconButton></>}
           <details className="workspace-inline-menu" onKeyDown={event=>{
             if(event.key==='Escape'&&event.currentTarget.open){

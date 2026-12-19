@@ -20,6 +20,12 @@
     color:var(--ink);background:var(--workspace-white);border:1px solid var(--border);border-radius:12px;
     box-shadow:0 18px 60px #2030544d;overflow:auto;
   }
+  /* Scope and confirmation stay visible when the settings outgrow a short window. */
+  @media (min-height:440px) {
+    .wd-turn-dialog[open] { display:flex;flex-direction:column; }
+    .wd-turn-dialog > :not(.wd-turn-layout) { flex:none; }
+    .wd-turn-layout { min-height:0;overflow:auto;overscroll-behavior:contain; }
+  }
   .wd-turn-dialog::backdrop { background:#18213b54; }
   .wd-turn-head,.wd-turn-top,.wd-turn-footer { display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 14px; }
   .wd-turn-head,.wd-turn-top { border-bottom:1px solid var(--border);justify-content:space-between; }

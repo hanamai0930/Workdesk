@@ -191,7 +191,10 @@ export function WorkspaceFrame({view,navigation,children,folder,chats=[],project
       </div>)}
       <div className="center" aria-label="Chat 与 Work">
         {(['chat','work'] as const).map((side)=><button key={side} type="button" className={paneMode===side?'on':''} aria-pressed={paneMode===side||paneMode==='split'}
-          disabled={chatOnly&&side==='work'} onClick={()=>selectMode(side)}>{side==='chat'?'Chat':'Work'}</button>)}
+          disabled={chatOnly&&side==='work'} onClick={()=>selectMode(side)}>
+          {side==='chat'?<MessagesSquare aria-hidden="true"/>:<ClipboardList aria-hidden="true"/>}
+          {side==='chat'?'Chat':'Work'}
+        </button>)}
       </div>
       <div className="right"><IconButton icon={Plus} label="开始新聊天" onClick={onNewChat}/></div>
     </header>

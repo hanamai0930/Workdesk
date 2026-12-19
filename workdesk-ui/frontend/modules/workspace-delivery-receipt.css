@@ -14,7 +14,11 @@
 .workspace-frame .wd-receipt-reply .meta small { color: var(--muted); font-size: 12px; }
 .workspace-frame .wd-receipt-outcome p { margin: 6px 0; line-height: 1.55; }
 .workspace-frame .wd-receipt-links {
-  display: flex; flex-wrap: wrap; gap: 4px 12px;
+  display: flex; flex-wrap: wrap; gap: 6px 12px;
+}
+.workspace-frame .wd-receipt-links .wd-delivery-file-link {
+  border:1px solid var(--border);border-radius:8px;padding:5px 9px;
+  background:var(--workspace-bg);font-size:13px;max-width:100%;
 }
 .workspace-frame .wd-receipt-reply footer { display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: center; margin-top: 6px; font-size: 12px; }
 }
