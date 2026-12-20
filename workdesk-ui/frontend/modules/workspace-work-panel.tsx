@@ -294,6 +294,7 @@ export function WorkCard({work,chatId,disabled,onRefresh,inspected}: {inspected?
     <div className="body">
       <div className="meta"><b>{partnerName(work.partner_id)}</b><time>{clock.format((work.answered_at||work.created)*1000)}</time>
         <span className="sub" role="status" data-state={work.state}>{workState(work.state)}</span></div>
+      {!inspected&&<WorkActivity runId={work.run_id} state={work.state}/>}
       <div>
         <p className={work.answer?'wd-work-subject':''} title={work.requirement}>{workSubject(work)}</p>
         {work.progress&&<ProgressLine progress={work.progress} recordHref={workspaceHref(work.origin.chat_id,work.origin.channel,'work',{kind:'task',id:work.id})+'/activity/'+encodeURIComponent(work.progress.attempt_id||'')}/>}
@@ -310,7 +311,6 @@ export function WorkCard({work,chatId,disabled,onRefresh,inspected}: {inspected?
         files={delivered.map(file=>({work:work.id,attempt:delivery.attempt_id,
         file,sha256:delivery.manifest?.[file]?.sha256||(delivered.length===1?delivery.sha256:undefined)}))}/>}
       {delivery&&work.unarchived_files&&<UnarchivedFiles work={work.id} attempt={delivery.attempt_id} files={work.unarchived_files}/>}
-      {!inspected&&<WorkActivity runId={work.run_id} state={work.state}/>}
       <SupplementQueue work={work} disabled={disabled} onRefresh={onRefresh}/>
       <WorkspaceApprovals approvals={work.approvals} disabled={disabled} onRefresh={onRefresh}/>
     </div>

@@ -4,7 +4,7 @@ import {useReceiptStyle} from './workspace-receipt-preference';
 import {DeliveryReceipt} from './workspace-delivery-receipt';
 import {DeliveryReader} from './workspace-delivery-preview';
 import {Fragment, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type FormEvent, type ReactNode} from 'react';
-import {ArrowUp, ArrowUpRight, BookOpen, AtSign, CheckSquare, ChevronDown, ChevronRight, ClipboardList, CodeXml, Columns2, Copy, Download, Ellipsis, FolderClosed, Globe2, LibraryBig, ListPlus, MessagesSquare, MessageSquare, PanelLeftClose, PanelRight, Plus, Quote as QuoteIcon, ScrollText, Settings2, Shield, Text, Users, X} from 'lucide-react';
+import {ArrowUp, ArrowUpRight, AtSign, ChevronDown, ChevronRight, ClipboardList, CodeXml, Columns2, Download, Ellipsis, FolderClosed, Globe2, LibraryBig, ListPlus, MessagesSquare, MessageSquare, PanelLeftClose, PanelRight, Plus, Quote as QuoteIcon, ScrollText, Settings2, Shield, Text, TextQuote, Users, X} from 'lucide-react';
 import {Button} from '../components/ui/button';
 import {OutputImages} from '../components/output-images';
 import {hasReplyMarkdown,replySelection,WorkspaceReplyMarkdown} from './workspace-reply-markdown';
@@ -135,6 +135,19 @@ function IconButton({label,children,className='',type='button',...props}:ButtonH
   return <button {...props} type={type} aria-label={label} title={label} className={'ico '+className}>{children}</button>;
 }
 
+// Rounded outlines on the same 20-unit grid keep the small actions equally legible.
+const messagePaths={
+  copy:'M6.6 6.6V5.2A3 3 0 0 1 9.6 2.2h5.2a3 3 0 0 1 3 3v5.2a3 3 0 0 1-3 3h-1.4 M5.2 6.6h5.2a3 3 0 0 1 3 3v5.2a3 3 0 0 1-3 3H5.2a3 3 0 0 1-3-3V9.6a3 3 0 0 1 3-3Z',
+  quote:'M5 15.5Q2.1 14.6 2.1 11V7.7Q2.1 3 7 3h6q4.9 0 4.9 4.7v3.1q0 4.7-4.9 4.7H9.7l-3.8 2.2q-.9.5-.9-.6Z M8.35 7.35q.3 2.1-1.3 3.5m5.6-3.5q.3 2.1-1.3 3.5',
+  book:'M10 5.1Q6.9 3 3.3 3.7 2 4 2 5.3v9.2q0 1.4 1.4 1.2 3.6-.6 6.6 1.3 3-1.9 6.6-1.3 1.4.2 1.4-1.2V5.3q0-1.3-1.3-1.6Q13.1 3 10 5.1V17',
+  decision:'M4.2 6q0-3.6 3.6-3.6h4.4q3.6 0 3.6 3.6v10.3q0 1.9-1.7.9l-3.3-2q-.8-.5-1.6 0l-3.3 2q-1.7 1-1.7-.9Z M7.6 8.5l1.7 1.7 3.3-3.4',
+  compare:'M6 3h8q3.6 0 3.6 3.6v6.8Q17.6 17 14 17H6q-3.6 0-3.6-3.6V6.6Q2.4 3 6 3ZM10 3v14',
+};
+function MessageIcon({name}:{name:keyof typeof messagePaths}){
+  return <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.35" strokeLinecap="round"
+    strokeLinejoin="round" aria-hidden="true"><path d={messagePaths[name]}/></svg>;
+}
+
 type SelectedAnswer = {option:number}|{text:string}|'compose';
 function ReplyElapsed({since}:{since:number}) {
   const elapsed=()=>Math.max(0,Math.floor(Date.now()/1000-since));
@@ -191,6 +204,7 @@ function MessageCard({message,view,selected,focused,sourceSelection,onCompare,on
     {!mine&&<WorkspaceAvatar provider={message.member?.provider||''}/>}
     <div className="body">
       <div className="meta"><b>{author}</b>{timeElement(message.at)}{message.source?.discussion_round&&<small>讨论第 {message.source.discussion_round} 轮</small>}</div>
+      {message.source?.run_id&&<TurnActivity runId={message.source.run_id} active={false} deferred/>}
       {!!message.quotes?.length&&<QuoteList quotes={message.quotes} view={view}/>}
       {message.object_references?.map((object,index)=><WorkspaceObjectSource key={index} object={object}/>)}
       {!!message.mentions?.length&&<div className="wd-chat-mentions" aria-label="本条点名">{message.mentions.map(member=><span key={member.connection_id}>@{partnerName(member.provider)} · {modelName(member.model)} · {member.api_reason?'API':effortLabel(member.effort)}</span>)}</div>}
@@ -229,11 +243,11 @@ function MessageCard({message,view,selected,focused,sourceSelection,onCompare,on
           <IconButton label="复制消息" onClick={()=>{
             if(!navigator.clipboard){setCopyStatus('无法复制消息');return;}
             void navigator.clipboard.writeText(message.text).then(()=>setCopyStatus('已复制'),()=>setCopyStatus('无法复制消息'));
-          }}><Copy/></IconButton>
+          }}><MessageIcon name="copy"/></IconButton>
           {formatted&&original===message.text&&<IconButton label={showSource?'查看排版':'查看 Markdown 原文'} onClick={()=>{
             setSelection(undefined);setInvalidSelection(false);setCopyStatus('');setShowSource(!showSource);
           }}>{showSource?<Text/>:<CodeXml/>}</IconButton>}
-          <IconButton label="引用整条消息" onClick={()=>captureQuote(quoteRange(message))}><QuoteIcon/></IconButton>
+          <IconButton label="引用整条消息" onClick={()=>captureQuote(quoteRange(message))}><MessageIcon name="quote"/></IconButton>
           {mine&&!detached&&messageSide==='chat'&&<IconButton label="作为管理请求" disabled={managing} onClick={()=>void manage()}><Settings2/></IconButton>}
           {!detached&&message.text_sha256&&['user','assistant'].includes(message.role)&&<IconButton
             disabled={renderMarkdown&&invalidSelection} label={selection?'选段收录到知识库':'收录到知识库'} onClick={()=>{
@@ -241,17 +255,16 @@ function MessageCard({message,view,selected,focused,sourceSelection,onCompare,on
                 chat_id:view.chatId,channel:view.channel,message_id:message.id,revision:String(message.revision),
                 ...(selection?{start:String(selection.start),end:String(selection.end),text_sha256:selection.text_sha256}:{}),
               });
-            }}><BookOpen/></IconButton>}
-          {onDecision&&messageSide==='chat'&&message.text_sha256&&['user','assistant'].includes(message.role)&&<button type="button" className="chip" onClick={()=>onDecision({
+            }}><MessageIcon name="book"/></IconButton>}
+          {onDecision&&messageSide==='chat'&&message.text_sha256&&['user','assistant'].includes(message.role)&&<IconButton label="设为约定" onClick={()=>onDecision({
             chat_id:view.chatId,channel:view.channel,side:'chat',message_id:message.id,revision:message.revision,text_sha256:message.text_sha256,
             href:workspaceHref(view.chatId,view.channel,'chat',{kind:'message',id:message.id}),text:message.text,
-          },selection?.text)}>设为约定</button>}
+          },selection?.text)}><MessageIcon name="decision"/></IconButton>}
         </>}
         {renderMarkdown&&invalidSelection&&<small role="status">请切换到原文后选取这一段。</small>}
-        {selection&&<button type="button" className="chip" onClick={()=>{captureQuote(selection);setSelection(undefined);}}>引用选段</button>}
-        {onCompare&&message.role==='assistant'&&!!message.text&&<IconButton label="选择消息以对比" className={selected?'on':''} aria-pressed={selected} onClick={onCompare}><CheckSquare/></IconButton>}
+        {selection&&<IconButton label="引用选段" onClick={()=>{captureQuote(selection);setSelection(undefined);}}><TextQuote/></IconButton>}
+        {onCompare&&message.role==='assistant'&&!!message.text&&<IconButton label="选择消息以对比" className={selected?'on':''} aria-pressed={selected} onClick={onCompare}><MessageIcon name="compare"/></IconButton>}
         {copyStatus&&<span role="status" className="trace">{copyStatus}</span>}
-        {message.source?.run_id&&<TurnActivity runId={message.source.run_id} active={false} deferred/>}
       </div>
       {!!(message.source?.context_sources?.length||message.source?.decision_refs?.length)&&<details
         onToggle={e=>setShowReferences(e.currentTarget.open)}><summary>本轮上下文来源</summary>{showReferences&&<ul>
@@ -1468,10 +1481,10 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
           </button>)}
         </div>}
         {reply.member.api_reason&&pending&&<small>{reply.member.api_reason}，本轮使用 {name} API，按用量计费。</small>}
-        {reply.partial&&<p className="wd-chat-message-text">{reply.partial}</p>}
         {reply.status==='running'&&approvalEntry(reply)}
         {reply.source?.run_id&&(pending||reply.source.run_id!==shown?.source?.run_id)&&
           <TurnActivity runId={reply.source.run_id} active={reply.status==='running'} deferred/>}
+        {reply.partial&&<p className="wd-chat-message-text">{reply.partial}</p>}
         {reply.source?.run_id&&<WorkspaceRunSupplement key={reply.source.run_id} runId={reply.source.run_id} attemptId={reply.source.attempt_id}
           enabled={reply.can_steer} label={'补充当前回复 · '+name} disabled={blocked} onRefresh={reload}/>}
         {!needsAction&&stop}

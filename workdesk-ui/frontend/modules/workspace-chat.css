@@ -766,18 +766,29 @@
     color: var(--ink);
   }
   .workspace-frame .msg .actions {
-    gap: 2px;
-    flex-wrap: wrap;
-    color: light-dark(#69778b,var(--muted));
+    gap:2px;
+    flex-wrap:wrap;
+    color:light-dark(#74777e,#b1b7c1);
+    margin-top:5px;
   }
-  .workspace-frame .actions .ico {
-    width: 25px;
-    height: 23px;
+  .workspace-frame .msg .actions > .ico {
+    width:30px;
+    height:30px;
+    border-radius:50%;
+    color:inherit;
+    transition:color .13s ease,background-color .13s ease;
   }
-  .workspace-frame .actions .ico svg {
-    width: 13px;
-    height: 13px;
+  .workspace-frame .msg .actions > .ico svg { width:17px;height:17px; }
+  .workspace-frame .msg .actions > .ico svg.lucide { stroke-width:1.6; }
+  .workspace-frame .msg .actions > .ico:is(:hover,:focus-visible):not(:disabled) {
+    color:var(--ink);
+    background-color:color-mix(in srgb,var(--ink) 6%,transparent);
   }
+  .workspace-frame .msg .actions > .ico[aria-pressed=true]:not(:disabled) {
+    color:var(--accent);
+    background-color:var(--workspace-selected);
+  }
+  .workspace-frame .msg .actions:empty { display:none; }
   .workspace-frame .trace {
     font-size: 12px;
     display: inline-flex;
@@ -1336,9 +1347,6 @@
   }
   .workspace-frame .nav .navhead .ico {
     flex-shrink: 0;
-  }
-  .workspace-frame .msg .actions {
-    color: light-dark(#738099,var(--muted));
   }
   .workspace-frame .mine .actions {
     justify-content: flex-end;
@@ -1908,9 +1916,21 @@
   .workspace-frame .wd-work-origin .receipt-link { margin-inline-start:auto; font-weight:400; }
   .workspace-frame .wd-work-message { min-width:0; }
   .workspace-frame .task-receipt > .wd-turn-activity { flex:0 0 100%; }
-  .workspace-frame .msg .actions .wd-turn-activity[open] { flex:0 0 100%; margin-inline:0; }
-  @media (max-width:480px) {
-    .workspace-frame .msg .actions .wd-turn-activity { flex:0 0 100%; margin-inline:0; }
+  .workspace-frame .msg > .body:has(> .wd-turn-activity) { flex:1; }
+  .workspace-frame .msg > .body > .wd-turn-activity[data-active=false] {
+    margin:1px 0 3px;border:0;background:transparent;
+  }
+  .workspace-frame .msg > .body > .wd-turn-activity[data-active=false] > summary {
+    width:fit-content;max-width:100%;padding:2px 0;gap:6px;min-height:24px;
+    color:var(--muted);font-size:12.5px;font-weight:400;line-height:1.5;border-radius:5px;
+  }
+  .workspace-frame .msg > .body > .wd-turn-activity[data-active=false] > summary > .wd-activity-arrow {
+    order:1;width:13px;height:13px;stroke-width:1.8;color:inherit;
+  }
+  .workspace-frame .msg > .body > .wd-turn-activity > summary:is(:hover,:focus-visible) { color:var(--ink); }
+  .workspace-frame .msg > .body > .wd-turn-activity[data-active=false] > ol {
+    margin:4px 0 9px;padding:4px 6px;
+    border:1px solid var(--border);border-radius:10px;background:var(--workspace-bg);
   }
   .workspace-frame .wd-delegated-work { flex-wrap:wrap; overflow-wrap:anywhere; }
   .workspace-frame .composebar .wd-carried-recipient {
