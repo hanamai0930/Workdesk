@@ -341,6 +341,42 @@ def lifecycle_file_lock(path, create=True, *, wait=False):
             msvcrt.locking(handle.fileno(), msvcrt.LK_UNLCK, 1)
 
 
+def _snapshot_process_name(pid):
+    """Read only the image name for a PID that cannot be queried directly."""
+    if os.name != 'nt':
+        return None
+    import ctypes as c
+    from ctypes import wintypes as w
+
+    class ProcessEntry(c.Structure):
+        _fields_ = [
+            ('dwSize', w.DWORD), ('cntUsage', w.DWORD), ('th32ProcessID', w.DWORD),
+            ('th32DefaultHeapID', c.c_size_t), ('th32ModuleID', w.DWORD), ('cntThreads', w.DWORD),
+            ('th32ParentProcessID', w.DWORD), ('pcPriClassBase', w.LONG), ('dwFlags', w.DWORD),
+            ('szExeFile', w.WCHAR * 260),
+        ]
+
+    kernel = c.WinDLL('kernel32', use_last_error=True)
+    kernel.CreateToolhelp32Snapshot.argtypes = [w.DWORD, w.DWORD]
+    kernel.CreateToolhelp32Snapshot.restype = w.HANDLE
+    kernel.Process32FirstW.argtypes = kernel.Process32NextW.argtypes = [w.HANDLE, c.POINTER(ProcessEntry)]
+    kernel.CloseHandle.argtypes = [w.HANDLE]
+    snapshot = kernel.CreateToolhelp32Snapshot(0x00000002, 0)  # TH32CS_SNAPPROCESS
+    if snapshot == w.HANDLE(-1).value:
+        return None
+    try:
+        entry = ProcessEntry()
+        entry.dwSize = c.sizeof(entry)
+        found = kernel.Process32FirstW(snapshot, c.byref(entry))
+        while found:
+            if entry.th32ProcessID == pid:
+                return entry.szExeFile or None
+            found = kernel.Process32NextW(snapshot, c.byref(entry))
+        return None
+    finally:
+        kernel.CloseHandle(snapshot)
+
+
 def active_desktop(profile):
     record = Path(profile['user_root']) / 'runtime/desktop/launch-identity.json'
     if not record.exists():
@@ -354,6 +390,13 @@ def active_desktop(profile):
     if current['alive'] is False or (current['creation'] and current['creation'] != saved.get('creation')):
         return None
     if not current['creation'] or current['alive'] is not True:
+        # A protected service may have reused the PID after a reboot. A different
+        # name rules out the old desktop. A matching name never proves ownership.
+        expected = Path(saved['executable']).name.casefold()
+        if expected == 'workdesk.desktop.exe' and saved.get('creation'):
+            name = _snapshot_process_name(saved['pid'])
+            if name and name.casefold() != expected:
+                return None
         raise ValueError('桌面进程身份待核对。')
     return saved
 

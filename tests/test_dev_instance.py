@@ -4,8 +4,10 @@ from hashlib import sha256
 import importlib.util
 import json
 from io import BytesIO
+import os
 from pathlib import Path
 import sqlite3
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -251,6 +253,37 @@ class DevelopmentToolsTests(unittest.TestCase):
                 with self.assertRaises(dev.RequestRejected):
                     dev.stop(profile)
             self.assertTrue((Path(profile['user_root']) / 'runtime/development-stop.json').is_file())
+
+    def test_inaccessible_reused_pid_does_not_block_desktop_relaunch(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            profile = self.profile(Path(tmp))
+            record = Path(profile['user_root']) / 'runtime/desktop/launch-identity.json'
+            record.parent.mkdir(parents=True)
+            saved = {'pid': 3996, 'creation': '123', 'user_root': profile['user_root'],
+                     'executable': str(Path(profile['program_root']) / 'runtime/workdesk-desktop/Workdesk.Desktop.exe')}
+            record.write_text(json.dumps(saved), encoding='utf-8')
+            with patch.object(dev, 'process_identity', return_value={'alive': None, 'creation': None}), \
+                    patch.object(dev, '_snapshot_process_name', return_value='svchost.exe') as snapshot, \
+                    patch.object(dev, 'activate_window') as activate, patch.object(dev, '_close_desktop') as close:
+                self.assertIsNone(dev.active_desktop(profile))
+                snapshot.assert_called_once_with(saved['pid'])
+                with self.assertRaisesRegex(ValueError, '桌面登记不符'):
+                    dev.close_desktop(profile, saved['pid'], probe=True)
+                for name in ('WORKDESK.DESKTOP.EXE', None, ''):
+                    with self.subTest(name=name), self.assertRaisesRegex(ValueError, '桌面进程身份待核对'):
+                        snapshot.return_value = name
+                        dev.active_desktop(profile)
+                activate.assert_not_called()
+                close.assert_not_called()
+            self.assertEqual(dev.read_json(record), saved)
+            with patch.object(dev, 'process_identity', return_value={'alive': True, 'creation': '123'}), \
+                    patch.object(dev, '_snapshot_process_name') as snapshot:
+                self.assertEqual(dev.active_desktop(profile), saved)
+                snapshot.assert_not_called()
+
+    @unittest.skipUnless(os.name == 'nt', 'Windows process snapshot')
+    def test_snapshot_reads_current_executable_name(self):
+        self.assertEqual(dev._snapshot_process_name(os.getpid()).casefold(), Path(sys.executable).name.casefold())
 
     def test_stale_desktop_pid_is_not_closed(self):
         with tempfile.TemporaryDirectory() as tmp:
