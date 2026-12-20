@@ -228,7 +228,7 @@ class Handler(BaseHTTPRequestHandler):
         if new_route not in SETUP_POST | {'api/stop','api/v1/command','api/v1/profile-check','api/v1/resource-quota-check',
                 'api/v1/settings-qwen-quota','api/v1/settings-qwen-quota-login','api/v1/settings-qwen-quota-cancel','api/v1/coordinator-text-rework-recovery',
                 'api/v1/fixed-public-skills','api/v1/fixed-capability-preview','api/open-chat','api/pick-backup','api/pick-mcp-program','api/pick-directory','api/pick-partner-bundle',
-                'api/preferences','api/preferences/recover','api/open-project-file','api/open-project-directory','api/dev-exit','api/program-update','api/docx-layout-preview'}:
+                'api/preferences','api/preferences/recover','api/workspace-file-action','api/open-project-file','api/open-project-directory','api/dev-exit','api/program-update','api/docx-layout-preview'}:
             self.reply(404, {'error': '此界面没有任务派发入口。'}); return
         try:
             length = int(self.headers.get('Content-Length', '0'))
@@ -296,6 +296,9 @@ class Handler(BaseHTTPRequestHandler):
                 if data['key']=='chatDefaults' and isinstance(value,dict) and value.get('route')=='api' and value.get('model') not in models.get(value.get('apiProvider','deepseek'),()):
                     raise ValueError('请选择当前 Chat 凭据可用的型号。')
                 self.reply(200,{**desktop_preferences.save(self.server.preference_root,data['key'],value), 'chatApiModels': models});return
+            if new_route=='api/workspace-file-action':
+                # A native application picker can remain open without holding the core's command lock.
+                self.reply(200, self.server.backend.request('workspace-file-action', data));return
             if new_route=='api/open-project-file':
                 self.open_project_file(data)
                 self.reply(200,{'opened':True});return

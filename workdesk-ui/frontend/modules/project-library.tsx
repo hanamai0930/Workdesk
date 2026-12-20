@@ -2,7 +2,8 @@ import {useEffect,useState} from 'react';
 import {ChevronRight,Download,FileText,Folder,History,RefreshCw,Search} from 'lucide-react';
 import {Button} from '../components/ui/button';
 import {coreClient} from '../core/client';
-import {FileObjectContents,downloadWorkspaceFile,type WorkspaceFilePreview} from './workspace-file-sidebar';
+import {FileAnchor,FileSurface} from '../components/file-actions';
+import {projectFile,FileObjectContents,downloadWorkspaceFile,type WorkspaceFilePreview} from './workspace-file-sidebar';
 import type {Project} from './workspace-chat-data';
 import './project-library.css';
 
@@ -45,10 +46,11 @@ function CurrentFolder({project,folder,revision}:{project:string;folder:string;r
       <span role="status">{files.length} 项</span></div>
     {content.data.limited&&<p role="status">此目录只列出前 500 项，搜索范围限于已列出的内容。</p>}
     <ul aria-label="项目文件" aria-busy={content.refreshing} className="pl-list">{files.map(row=><li key={row.file}>
-      <a href={href(project,row.directory?{folder:row.file}:{file:row.file})}>
-        {row.directory?<Folder aria-hidden="true"/>:<FileText aria-hidden="true"/>}
-        <span>{row.name}</span><small>{row.bytes===null?'文件夹':formatSize(row.bytes)}</small>
-      </a>
+      {row.directory?<a href={href(project,{folder:row.file})}>
+        <Folder aria-hidden="true"/><span>{row.name}</span><small>文件夹</small>
+      </a>:<FileAnchor href={href(project,{file:row.file})} file={projectFile(project,row.file)}>
+        <FileText aria-hidden="true"/><span>{row.name}</span><small>{row.bytes===null?'':formatSize(row.bytes)}</small>
+      </FileAnchor>}
     </li>)}</ul>
     {!files.length&&<p role="status">{query?'没有匹配的文件或文件夹。':'此目录暂无可浏览的文件。'}</p>}
   </>;
@@ -69,7 +71,9 @@ function CurrentFile({project,file,revision}:{project:string;file:string;revisio
       {(preview.data!==undefined||preview.kind==='text')&&
         <Button type="button" variant="outline" size="sm" disabled={content.refreshing} onClick={()=>downloadWorkspaceFile(preview)}><Download/>下载文件</Button>}
     </header>
-    <FileObjectContents key={preview.sha256} preview={preview} onSheet={setSheet}/>
+    <FileSurface file={projectFile(project,file,preview)}>
+      <FileObjectContents key={preview.sha256} preview={preview} onSheet={setSheet}/>
+    </FileSurface>
   </section>;
 }
 

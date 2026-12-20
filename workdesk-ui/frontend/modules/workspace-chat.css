@@ -1786,6 +1786,7 @@
   .workspace-frame .wd-chat-file-preview iframe { width:100%;min-height:330px;border:0; }
   .workspace-frame .wd-file-import { display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:8px 0; }
   .workspace-frame .wd-file-import input { max-width:100%; }
+  .workspace-frame .wd-panel-image { height:clamp(230px,55vh,620px);min-width:0; }
   .workspace-frame .wd-image-region { display:table;position:relative;max-width:100%; }
   .workspace-frame .wd-image-region img { display:block; }
   .workspace-frame .wd-image-region[data-drawing=true] img { cursor:crosshair;touch-action:none;user-select:none; }

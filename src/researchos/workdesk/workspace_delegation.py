@@ -140,7 +140,7 @@ def preview_images(user, reply_id, version):
         yield image
 
 
-def handoff_view(service, chat_id, channel, reply_id, version, *, file=None, sha256=None, sheet=None, mode=None):
+def handoff_view(service, chat_id, channel, reply_id, version, *, file=None, sha256=None, sheet=None, mode=None, local=False):
     """Read one reply's frozen files, never a model-supplied path in the live project."""
     from .store import digest
     from .workspace_objects import checked_blob, present_blob
@@ -163,6 +163,11 @@ def handoff_view(service, chat_id, channel, reply_id, version, *, file=None, sha
                            and r.get('attempt_id') == source['attempt_id'] for r in room.get('replies', []))):
             raise ValueError('交付版本与原任务不一致。')
         folder = service.work_file_rework_applications.folder(baseline)
+        if local:
+            project = service.file_inspector.project(db, room['project_id'])
+            root = Path(project['root']) / workspace.relative(meta['directory'])
+            if root != Path(baseline['root']):
+                raise ValueError('交付目录和原记录不一致。')
         if not mode and file is None:
             # An earlier screenshot copied through unchanged should not be presented
             # as a new rendering of the final interface.
@@ -207,4 +212,6 @@ def handoff_view(service, chat_id, channel, reply_id, version, *, file=None, sha
         return {'file':name, 'version':version, 'data':base64.b64encode(blob['raw']).decode('ascii')}
     if mode:
         raise ValueError('不支持此读取方式。')
+    if local:
+        return root, blob
     return present_blob(blob, objects=True, sheet=sheet)

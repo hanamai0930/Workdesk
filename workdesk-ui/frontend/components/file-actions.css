@@ -1,0 +1,27 @@
+@scope (.wd-file-menu) {
+  :scope {
+    position:fixed;inset:auto;margin:0;padding:5px;box-sizing:border-box;overflow:auto;
+    width:min(204px,100vw - 12px);max-height:calc(100dvh - 12px);overscroll-behavior:contain;
+    border:1px solid var(--border,#d7ddea);border-radius:11px;box-shadow:0 8px 30px #0b193522,0 2px 6px #0b193511;
+    background:var(--panel,light-dark(#fff,#202435));color:var(--ink,light-dark(#24283c,#f4f5ff));
+  }
+  :scope.wd-file-menu > button {
+    display:block;width:100%;text-align:left;border-radius:6px;border:none;padding:7px 12px;
+    color:inherit;background:transparent;font:inherit;font-size:13px;line-height:1.45;cursor:pointer;
+  }
+  :scope.wd-file-menu > button[data-divider=true] { position:relative;margin-top:9px; }
+  :scope.wd-file-menu > button[data-divider=true]::before { content:"";position:absolute;left:4px;right:4px;top:-5px;border-top:1px solid var(--border,#e6e9f3); }
+  :scope.wd-file-menu > button:is(:hover,:focus-visible) { outline:none;background:color-mix(in srgb,var(--accent,#5056da) 12%,transparent); }
+}
+@scope (.wd-file-notice) {
+  :scope { position:fixed;inset:auto 0 5vh;margin:auto;max-width:min(88vw,520px);padding:9px 16px;border:0;border-radius:9px;
+    font:inherit;font-size:13px;color:white;background:#252b40;box-shadow:0 4px 15px #1b254326;overflow-wrap:anywhere;pointer-events:none; }
+}
+@scope (.wd-file-tools) {
+  :scope.wd-file-tools { display:inline-flex;align-items:center;gap:4px;white-space:nowrap;vertical-align:middle; }
+  :scope.wd-file-tools > button { display:inline-flex;align-items:center;justify-content:center;gap:5px;min-height:30px;padding:4px 7px;
+    border:1px solid transparent;background:transparent;color:inherit;border-radius:7px;font-size:13px;cursor:pointer; }
+  :scope.wd-file-tools > button.wd-save-image { display:inline-flex;border-color:var(--border,#dce1ee); }
+  :scope.wd-file-tools > button:hover { color:var(--accent,#5056da);background:color-mix(in srgb,currentColor 7%,transparent); }
+  @media(max-width:540px){ :scope > button.wd-save-image span { display:none; } }
+}

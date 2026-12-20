@@ -11,6 +11,7 @@
 .workspace-frame .wd-inline-pdf {width:min(260px,100%)}
 .workspace-frame .wd-reader .panelhead {display:flex;align-items:center;gap:8px}
 .workspace-frame .wd-reader .panelhead span {min-width:0;overflow-wrap:anywhere}
+.workspace-frame .wd-result-viewer .wd-open-file:has(.wd-panel-image),.workspace-frame .wd-result-viewer .wd-open-file .wd-panel-image { height:100%; }
 .workspace-frame .wd-open-file pre {white-space:pre-wrap;overflow-wrap:anywhere}
 .workspace-frame .panes.split:has(.wd-reader) .wd-reader {width:36%}
 @media(max-width:900px){.workspace-frame .panes:has(.wd-reader) .wd-reader {position:absolute;inset:0;z-index:8;width:auto}}

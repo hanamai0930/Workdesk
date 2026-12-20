@@ -223,7 +223,7 @@ function MessageCard({message,view,selected,focused,sourceSelection,onCompare,on
             <button className="chip" type="button" disabled={!onChoose} onClick={()=>onChoose?.({option:index})}>{item.label}</button> {item.detail}
           </li>)}</ul><button type="button" className="trace" disabled={!onChoose} onClick={()=>onChoose?.('compose')}>在对话中回答</button></>}
       </section>}
-      <OutputImages images={message.output_images}/>
+      <OutputImages images={message.output_images} quote={message.text&&!detached?()=>captureQuote(quoteRange(message)):undefined}/>
       <div className="actions">
         {!!message.text&&<>
           <IconButton label="复制消息" onClick={()=>{

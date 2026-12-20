@@ -1,7 +1,9 @@
 import {createContext,useContext,useEffect,useLayoutEffect,useMemo,useRef,useState,type ReactNode} from 'react';
-import {Code2,Download,FileText,Globe,Image as ImageIcon,Package,Play,X} from 'lucide-react';
+import {Code2,FileText,Globe,Image as ImageIcon,Package,Play,X} from 'lucide-react';
 import {coreClient} from '../core/client';
-import {FileObjectContents,downloadWorkspaceFile,type WorkspaceFilePreview} from './workspace-file-sidebar';
+import {FileButton,FileSurface,FileTools,fileBlob,downloadBlob,type FileActions} from '../components/file-actions';
+import {ImageViewport} from '../components/image-viewport';
+import {FileObjectContents,type WorkspaceFilePreview} from './workspace-file-sidebar';
 import type {Message} from './workspace-chat-data';
 import './workspace-handoff.css';
 
@@ -82,11 +84,25 @@ async function load(query:string,entry:FileEntry,signal:AbortSignal,sheet?:strin
   return data;
 }
 
+function useFile(entry:FileEntry,data?:Preview):FileActions{
+  const {query,files}=useHandoff()!;
+  const identity=Object.fromEntries(new URLSearchParams(query.slice(api.length)));
+  return {
+    ref:{...identity,file:entry.file,sha256:entry.sha256,source:entry.preview?'preview':'handoff'},
+    read:async()=>fileBlob(data||await load(query,entry,new AbortController().signal)),
+    pack:files.length>1?async()=>{
+      const archive=await coreClient.request<Preview & {version:string}>(query+'&mode=zip');
+      if(archive.version!==identity.version||!archive.data)throw Error('交付版本不一致。');
+      downloadBlob(fileBlob(archive),archive.file);
+    }:undefined
+  };
+}
+
 export function HandoffLink({entry,children,lead=false}:{entry:FileEntry;children?:ReactNode;lead?:boolean}){
   const access=useHandoff();
   const Icon=lead&&sites.test(entry.file)?Play:icon(entry.file);
-  return <button type="button" role="link" className="wd-file-ref" title={entry.file}
-    onClick={()=>access?.open(entry)}><Icon size={14} aria-hidden="true"/>{children||entry.file}</button>;
+  return <FileButton role="link" className="wd-file-ref" title={entry.file} file={useFile(entry)}
+    open={()=>access?.open(entry)}><Icon size={14} aria-hidden="true"/>{children||entry.file}</FileButton>;
 }
 
 function Picture({entry}:{entry:FileEntry}){
@@ -100,30 +116,15 @@ function Picture({entry}:{entry:FileEntry}){
     }).catch(e=>{if(!ctl.signal.aborted)setProblem(failure(e));});
     return ()=>ctl.abort();
   },[query,entry]);
-  return <button type="button" className="wd-result-picture" data-preview={entry.preview} title={entry.file}
-    aria-label={'查看图片 '+entry.file} onClick={()=>open(entry)}>
+  return <FileButton file={useFile(entry)} className="wd-result-picture" data-preview={entry.preview} title={entry.file}
+    aria-label={'查看图片 '+entry.file} open={()=>open(entry)}>
     {src?<img src={src} alt={entry.file}/>:<span>{problem||'读取图片…'}</span>}
-    <span>{entry.preview?'实测预览 · '+entry.file.replace(/^\d+-|\.png$/gi,''):(entry.inherited?'沿用图片 · ':'')+basename(entry.file)}</span>
-  </button>;
+  </FileButton>;
 }
 
-function PackageLink({query,version}:{query:string;version:string}){
-  const [busy,setBusy]=useState(false);
-  const [problem,setProblem]=useState('');
-  async function save(){
-    setBusy(true);setProblem('');
-    try{
-      const archive=await coreClient.request<Preview & {version:string}>(query+'&mode=zip');
-      if(archive.version!==version||!archive.data)throw Error('交付版本不一致。');
-      downloadWorkspaceFile(archive);
-    }catch(e){setProblem(failure(e));}finally{setBusy(false);}
-  }
-  return <><button type="button" className="wd-file-ref" disabled={busy} onClick={save}>
-    <Download size={14} aria-hidden="true"/>{busy?'正在打包…':'打包下载'}</button>{problem&&<small role="alert">{problem}</small>}</>;
-}
-
-function Links({version}:{version:string}){
-  const {files,previews,query,mentioned}=useHandoff()!;
+function Links(){
+  const {files,previews,mentioned}=useHandoff()!;
+  const [expanded,setExpanded]=useState(false);
   const byDepth=[...files].sort((a,b)=>a.file.split('/').length-b.file.split('/').length);
   const home=byDepth.find(f=>/(^|\/)index\.html?$/i.test(f.file))||byDepth.find(f=>sites.test(f.file));
   const program=[...mentioned].find(f=>programs.test(f.file)&&!f.inherited);
@@ -135,23 +136,23 @@ function Links({version}:{version:string}){
   const images=previews.length?previews:photos;
   const featured=[...new Set([home,program,doc].filter((x):x is FileEntry=>!!x))];
   if(!featured.length&&!photos.length)featured.push(...byDepth.slice(0,2));
+  const visible=featured.filter(f=>!mentioned.has(f));
   return <div className="wd-handoff-files" aria-label="本次成果">
-    <div className="wd-handoff-row">
-      {featured.map(f=><HandoffLink key={f.file} entry={f} lead>{sites.test(f.file)?'打开 '+f.file:f.file}</HandoffLink>)}
-      {files.length>1&&<PackageLink query={query} version={version}/>}
-    </div>
+    {visible.length>0&&<div className="wd-handoff-row">
+      {visible.map(f=><HandoffLink key={f.file} entry={f} lead/>)}
+    </div>}
     {images.length>0&&<div className="wd-result-pictures">
       {images.map(file=><Picture key={file.file} entry={file}/>)}
     </div>}
-    {files.length>featured.length+photos.length&&<details>
+    {files.length>1&&<details onToggle={event=>setExpanded(event.currentTarget.open)}>
       <summary>查看全部 {files.length} 个文件</summary>
-      <div className="wd-handoff-list">{files.map(entry=><HandoffLink key={entry.file} entry={entry}/>)}</div>
+      {expanded&&<div className="wd-handoff-list">{files.map(entry=><HandoffLink key={entry.file} entry={entry}/>)}</div>}
     </details>}
   </div>;
 }
 
-function Viewer({entry,version,onClose}:{entry:FileEntry;version:string;onClose:()=>void}){
-  const {query,files}=useHandoff()!;
+function Viewer({entry,onClose}:{entry:FileEntry;onClose:()=>void}){
+  const {query}=useHandoff()!;
   const dialog=useRef<HTMLDialogElement>(null);
   const [data,setData]=useState<Preview>();
   const [sheet,setSheet]=useState<string>();
@@ -170,26 +171,23 @@ function Viewer({entry,version,onClose}:{entry:FileEntry;version:string;onClose:
       .catch(e=>{if(!ctl.signal.aborted)setError(failure(e));});
     return ()=>ctl.abort();
   },[query,entry,sheet,attempt]);
+  const file=useFile(entry,data);
   const page=sites.test(entry.file)&&data?.page_path?.startsWith('/handoff-preview/')?data.page_path:'';
   const Icon=icon(entry.file);
   return <dialog className="wd-result-viewer" ref={dialog} aria-label={'预览 '+entry.file}
     onCancel={e=>{e.preventDefault();onClose();}} onClick={e=>{if(e.target===dialog.current)onClose();}}>
     <header><Icon aria-hidden="true" size={17}/><strong title={entry.file}>{entry.file}</strong>
       {page&&<button className="trace" type="button" onClick={()=>setSource(!source)}>{source?'返回网页':'查看源码'}</button>}
-      {data&&<button className="trace" type="button" onClick={()=>downloadWorkspaceFile(data)}>下载文件</button>}
+      <FileTools file={file}/>
       <button className="ico" type="button" onClick={onClose} aria-label="关闭文件预览"><X/></button>
     </header>
-    <div className="wd-chat-file-preview wd-result-contents" data-web={!!page&&!source}>
-      {programs.test(entry.file)&&files.length>1&&<div>
-        <p>程序可能需要同一版本中的其他文件。建议打包下载，完整解压后再双击 {entry.file}。</p>
-        <PackageLink query={query} version={version}/>
-      </div>}
+    <FileSurface file={file} className={'wd-chat-file-preview wd-result-contents'+(page&&!source?' wd-result-web':'')}>
       {error?<p role="alert">{error} <button type="button" className="trace" onClick={()=>retry(n=>n+1)}>重新读取</button></p>:
         !data?<p role="status">正在读取此版本…</p>:page&&!source?
         <iframe title={'网页预览 '+entry.file} sandbox="allow-scripts" referrerPolicy="no-referrer" src={page}/>:
-        data.kind==='image'?<img alt={entry.file} src={data.image}/>:
+        data.kind==='image'&&data.image?<ImageViewport src={data.image} name={data.file}/>:
         <FileObjectContents preview={data} onSheet={setSheet}/>}
-    </div>
+    </FileSurface>
   </dialog>;
 }
 
@@ -220,9 +218,9 @@ export function Handoff({message,children}:{message:Message;children:ReactNode})
   return <Context.Provider value={access}>
     {children}
     <div ref={marker} className="wd-handoff">
-      {access&&<Links version={version!}/>}
+      {access&&<Links/>}
       {error&&<small role="status">{error} <button type="button" className="trace" onClick={()=>{setError('');retry(n=>n+1);}}>重新读取</button></small>}
     </div>
-    {entry&&access&&<Viewer key={entry.file} entry={entry} version={version!} onClose={()=>open(undefined)}/>}
+    {entry&&access&&<Viewer key={entry.file} entry={entry} onClose={()=>open(undefined)}/>}
   </Context.Provider>;
 }

@@ -1,7 +1,7 @@
 import {verificationLabels} from './workspace-delivery-receipt';
 import {ProgressLine,WorkActivity} from './workspace-progress';
 import {useEffect, useRef, useState} from 'react';
-import {ArrowLeft, ClipboardList, Download, FileText, GitPullRequest, PanelRight, Quote, X} from 'lucide-react';
+import {ArrowLeft, ClipboardList, FileText, GitPullRequest, PanelRight, Quote, X} from 'lucide-react';
 import {Button} from '../components/ui/button';
 import {SafeMarkdown} from '../components/safe-markdown';
 import {OutputImages} from '../components/output-images';
@@ -13,7 +13,8 @@ import {WorkspaceAvatar} from './workspace-avatar';
 import {ReplyAttachments,WorkspaceFullRecord} from './workspace-full-record';
 import {WorkGoalButton} from './work-goal';
 import {DeliveryFiles,UnarchivedFiles} from './workspace-delivery-preview';
-import {downloadWorkspaceFile,FileObjectContents,WorkspaceObjectSource,type WorkspaceFilePreview,type WorkspaceObjectReference} from './workspace-file-sidebar';
+import {FileButton,FileSurface,FileTools} from '../components/file-actions';
+import {previewActions,FileObjectContents,WorkspaceObjectSource,type WorkspaceFilePreview,type WorkspaceObjectReference} from './workspace-file-sidebar';
 import {effortLabel, messageAuthor, quoteHref, quoteKey, roomName, stamp, workspaceHref, workState, type CapturedQuote, type Version, type VersionRead, type View, type Work, type WorkDetail} from './workspace-chat-data';
 
 type FileEntry = {name:string; file:string; directory:boolean};
@@ -146,12 +147,18 @@ function VersionFile({id,attempt,tab,version,onReference}:{id:string;attempt:str
   const preview=inline?version:file;
   if(error)return <p role="alert">{error}</p>;
   if(!preview)return <p role="status">正在读取文件版本…</p>;
-  return <div className="wd-chat-file-preview">
-    <button type="button" className="chip" onClick={()=>downloadWorkspaceFile(preview)}><Download aria-hidden="true"/>下载此版本</button>
+  const actions=versionActions(id,attempt,tab,version.file,preview);
+  return <FileSurface className="wd-chat-file-preview" file={actions}>
+    <FileTools file={actions}/>
     <p className="wd-chat-hash">SHA-256 <code>{version.sha256}</code></p>
     <FileObjectContents preview={preview} onSheet={setSheet} onReference={onReference?locator=>onReference({...locator,
       file:version.file,sha256:version.sha256,...(tab==='current'?{}:{version:{id,attempt_id:attempt,tab}})}):undefined}/>
-  </div>;
+  </FileSurface>;
+}
+
+function versionActions(work:string,attempt:string,tab:string,file:string,data?:WorkspaceFilePreview){
+  return previewActions({source:'work',work,attempt,tab,file},
+    'v1/workspace-work-version?'+new URLSearchParams({id:work,attempt_id:attempt,file,tab}),data);
 }
 
 type VersionComparison=VersionRead & {current?:Version|null;current_diff?:string;undo_block?:string;can_undo?:boolean};
@@ -450,8 +457,11 @@ export function WorkInspector({id,view,onDelivered,onClose,onFollowup,onRefresh,
         {tab==='overview'&&<><section className="detailbox">
           <h4>任务要求</h4>
           <p><strong>{workSubject({...work,requirement:work.instructions[0]?.text})}</strong></p>
-           <div className="tabline">{files.map(file=><button key={file} type="button" className="chip filechip" onClick={()=>setVersion({...taskFileVersion(work),file})}>
-            <FileText aria-hidden="true"/>{file}</button>)}</div>
+           <div className="tabline">{files.map(file=>{
+            const {attempt,tab}=taskFileVersion(work);
+            return <FileButton key={file} className="chip filechip" file={versionActions(id,attempt,tab,file)}
+              open={()=>setVersion({attempt,tab,file})}><FileText aria-hidden="true"/>{file}</FileButton>;
+           })}</div>
         </section>
         <section className="detailbox">
           <h4>分工与时间</h4>

@@ -1,5 +1,7 @@
 import {lazy,Suspense,useEffect,useRef,useState,type PointerEvent} from 'react';
 import {ArrowLeft,ArrowUpRight,FileText,Folder,PanelRight,Upload,X} from 'lucide-react';
+import {ImageViewport} from '../components/image-viewport';
+import {downloadBlob,FileButton,FileSurface,FileTools,fileBlob,useFileMenu,type FileActions} from '../components/file-actions';
 import {SafeMarkdown} from '../components/safe-markdown';
 import {CoreRequestError,coreClient} from '../core/client';
 import {canConvertFile} from '../core/document-form';
@@ -70,13 +72,14 @@ function ImageRegion({source,name,onSelect,fixed}:{source:string;name:string;onS
   }
   return <>
     {onSelect&&<button type="button" className="chip" aria-pressed={drawing} onClick={()=>{setDrawing(!drawing);setRegion(undefined);}}>框选图像区域</button>}
+    {!drawing&&!region?<div className="wd-panel-image"><ImageViewport src={source} name={name}/></div>:
     <div className="wd-image-region" data-drawing={drawing}>
       <img src={source} alt={name} draggable={false}
         onPointerDown={event=>{if(drawing&&event.button===0){origin.current=point(event);event.currentTarget.setPointerCapture(event.pointerId);update(event);}}}
         onPointerMove={update} onPointerUp={event=>{update(event);origin.current=null;}}
         onPointerCancel={()=>{origin.current=null;setRegion(undefined);}}/>
       {region&&<span aria-hidden="true" style={{left:100*region.x+'%',top:100*region.y+'%',width:100*region.width+'%',height:100*region.height+'%'}}/>}
-    </div>
+    </div>}
     {onSelect&&region&&region.width>0&&region.height>0&&<button type="button" className="chip" onClick={()=>onSelect?.(region)}>引用图像选区</button>}
   </>;
 }
@@ -127,7 +130,7 @@ export function FileObjectContents({preview,onReference,onSheet,selected}:{previ
       </th>)}</tr></thead><tbody>{preview.rows?.map((row,index)=><tr key={index}>{row.map((cell,i)=><td key={i} data-selected={selected?.kind==='column'&&selected.column===i+1}>{cell}</td>)}</tr>)}</tbody></table></div>
     </>}
     {preview.kind==='media'&&<MediaObject preview={preview} initialTime={selected?.kind==='time'?selected.seconds:undefined} onSelect={onReference?seconds=>select({kind:'time',seconds}):undefined}/>}
-    {preview.kind==='binary'&&<p>请下载文件后在支持此格式的应用中查看。</p>}
+    {preview.kind==='binary'&&<p>此格式暂时无法预览。右键可在资源管理器中显示，或另存副本。</p>}
   </>;
 }
 
@@ -136,12 +139,20 @@ function MarkedText({content,start,end}:{content:string;start:number;end:number}
   return <pre>{points.slice(0,start).join('')}<mark>{points.slice(start,end).join('')}</mark>{points.slice(end).join('')}</pre>;
 }
 
-export function downloadWorkspaceFile(preview:WorkspaceFilePreview) {
-  const body=preview.data!==undefined?Uint8Array.from(atob(preview.data),char=>char.charCodeAt(0)):preview.content||'';
-  const url=URL.createObjectURL(new Blob([body],{type:preview.mime||'application/octet-stream'}));
-  const link=document.createElement('a');
-  link.href=url;link.download=preview.file.split('/').at(-1)||'文件';link.click();
-  window.setTimeout(()=>URL.revokeObjectURL(url),1000);
+export function downloadWorkspaceFile(preview:WorkspaceFilePreview){
+  downloadBlob(fileBlob(preview),preview.file);
+}
+
+export function previewActions(ref:FileActions['ref'],route:string,preview?:WorkspaceFilePreview):FileActions{
+  return {ref:{...ref,sha256:preview?.sha256||ref.sha256||''},read:async()=>{
+    const data=preview||await coreClient.request<WorkspaceFilePreview>(route);
+    if(data.file!==ref.file||ref.sha256&&ref.sha256!==data.sha256)throw Error('文件已变化，请重新查看。');
+    return fileBlob(data);
+  }};
+}
+
+export function projectFile(project:string,file:string,preview?:WorkspaceFilePreview){
+  return previewActions({source:'project',project,file},'v1/file-inspect?'+new URLSearchParams({project,file,objects:'1'}),preview);
 }
 
 export function WorkspaceObjectSource({object}:{object:FrozenWorkspaceObject}) {
@@ -162,13 +173,18 @@ export function WorkspaceObjectSource({object}:{object:FrozenWorkspaceObject}) {
     return ()=>ctl.abort();
   },[object.snapshot_id,object.file,object.sha256,sheet,open]);
   const label=objectReferenceLabel(object);
+  const file=previewActions({source:'object',id:object.snapshot_id||'',file:object.file,sha256:object.sha256},
+    'v1/workspace-object-version?'+new URLSearchParams({id:object.snapshot_id||''}),preview);
+  const {show,menu}=useFileMenu(file,open?undefined:element=>element.click());
   if(!object.snapshot_id)return <blockquote><strong>{label}</strong>{object.text&&<p>{object.text}</p>}</blockquote>;
   return <details className="detailbox wd-chat-file-preview" onToggle={event=>setOpen(event.currentTarget.open)}>
-    <summary>{label} · 查看引用版本</summary>
+    <summary onContextMenu={show}>{label} · 查看引用版本</summary>{menu}
     {object.text&&<blockquote>{object.text}</blockquote>}
     {error?<p role="alert">{error}</p>:open&&(!preview?<p role="status">正在读取引用版本…</p>:<>
-      <button type="button" className="chip" onClick={()=>downloadWorkspaceFile(preview)}>下载引用版本</button>
-      <FileObjectContents preview={preview} onSheet={setSheet} selected={object}/>
+      <FileSurface file={file}>
+        <FileTools file={file}/>
+        <FileObjectContents preview={preview} onSheet={setSheet} selected={object}/>
+      </FileSurface>
     </>)}
   </details>;
 }
@@ -242,6 +258,7 @@ export function WorkspaceFileSidebar({project,initialFolder='',onClose,onReferen
     finally{setUploading(false);}
   }
   function open(path:string) {setFile(path);setSheet(undefined);}
+  const actions=projectFile(project,file,preview);
   function documentTool(payload:Record<string,unknown>) {
     window.dispatchEvent(new CustomEvent('workdesk-document-tools',{detail:{project_id:project,...payload}}));
   }
@@ -265,10 +282,10 @@ export function WorkspaceFileSidebar({project,initialFolder='',onClose,onReferen
         <ArrowLeft aria-hidden="true"/>上一级
       </button>}
       {error?<p role="alert">{error} <button type="button" className="chip" onClick={()=>reload(value=>value+1)}>重新读取</button></p>:
-        file?(preview?<section className="detailbox wd-chat-file-preview">
+        file?(preview?<FileSurface file={actions} className="detailbox wd-chat-file-preview">
           <h3>{preview.file}</h3>
           <div className="tabline">
-            {preview.kind==='binary'&&preview.data!==undefined&&<button type="button" className="chip" onClick={()=>downloadWorkspaceFile(preview)}>下载文件</button>}
+            <FileTools file={actions}/>
             {preview.kind==='pdf'&&<button type="button" className="chip" onClick={()=>documentTool({merge_pdf:preview.file})}>合并 PDF</button>}
             {canConvertFile(preview.file)&&<button type="button" className="chip" onClick={()=>documentTool({convert_file:{file:preview.file,sha256:preview.sha256}})}>转换文件格式</button>}
             {onTarget&&<button type="button" className="chip" onClick={()=>onTarget(preview.file,preview.sha256)}>作为 Work 编辑目标</button>}
@@ -279,12 +296,13 @@ export function WorkspaceFileSidebar({project,initialFolder='',onClose,onReferen
           </div>
           <FileObjectContents key={preview.sha256} preview={preview} onSheet={setSheet}
             onReference={onReference?locator=>onReference({...locator,file:preview.file,sha256:preview.sha256}):undefined}/>
-        </section>:<p role="status">正在读取文件…</p>):
+        </FileSurface>:<p role="status">正在读取文件…</p>):
           entries?<div className="wd-chat-files-list">
-            {entries.length?entries.map(entry=><button type="button" className="chip" key={entry.file} onClick={()=>
-              entry.directory?setFolder(entry.file):open(entry.file)}>
-              {entry.directory?<Folder aria-hidden="true"/>:<FileText aria-hidden="true"/>}{entry.name}
-            </button>):<p>这个文件夹没有可浏览的文件。</p>}
+            {entries.length?entries.map(entry=>entry.directory?
+              <button type="button" className="chip" key={entry.file} onClick={()=>setFolder(entry.file)}><Folder aria-hidden="true"/>{entry.name}</button>:
+              <FileButton className="chip" key={entry.file} file={projectFile(project,entry.file)} open={()=>open(entry.file)}>
+                <FileText aria-hidden="true"/>{entry.name}
+              </FileButton>):<p>这个文件夹没有可浏览的文件。</p>}
           </div>:<p role="status">正在读取工作区文件…</p>}
     </div>
   </aside>;

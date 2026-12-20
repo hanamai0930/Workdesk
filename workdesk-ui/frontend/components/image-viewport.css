@@ -1,0 +1,22 @@
+@scope (.wd-image-viewport) {
+  :scope {
+    container-type:inline-size;display:grid;grid-template-rows:minmax(0,1fr) auto;
+    width:100%;min-height:0;height:100%;gap:6px;padding:8px;box-sizing:border-box;color:inherit;
+  }
+  :scope .wd-output-canvas {
+    display:grid;place-items:center;position:relative;min-width:0;overflow:hidden;cursor:grab;
+    touch-action:none;user-select:none;overscroll-behavior:contain;
+  }
+  :scope .wd-output-canvas:active { cursor:grabbing; }
+  :scope .wd-output-canvas img {
+    position:absolute;left:50%;top:50%;margin:0;display:block;width:auto;height:auto;max-width:none;max-height:none;
+    transform-origin:center;
+  }
+  :scope .wd-image-controls { display:flex;align-items:center;justify-content:center;gap:4px;font-size:12px;font-variant-numeric:tabular-nums; }
+  :scope .wd-image-controls output { text-align:center;min-width:46px; }
+  :scope .wd-image-controls small { margin-right:10px;color:var(--muted,#686f82);font-size:12px; }
+  :scope.wd-image-viewport .wd-image-controls button { display:flex;align-items:center;justify-content:center;border:0;background:transparent;
+    color:inherit;border-radius:7px;min-width:30px;height:30px;font:inherit;cursor:pointer; }
+  :scope.wd-image-viewport .wd-image-controls button:hover { background:color-mix(in srgb,currentColor 7%,transparent); }
+  @container (max-width:310px) { :scope .wd-image-controls small { display:none; } }
+}

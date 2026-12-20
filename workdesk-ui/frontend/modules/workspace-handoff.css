@@ -28,9 +28,9 @@
   .workspace-frame .wd-result-viewer>header>* { flex:none; }
   .workspace-frame .wd-result-viewer>header strong { flex:1; min-width:0; font-size:14px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; }
   .workspace-frame .wd-result-contents { flex:1; min-height:0; overflow:auto; padding:18px; }
-  .workspace-frame .wd-result-contents[data-web=true] { padding:0; background:white; }
-  .workspace-frame .wd-result-contents[data-web=true] iframe { display:block; height:100%; min-height:0; }
-  .workspace-frame .wd-result-contents>img { display:block; margin:auto; max-width:100%; max-height:100%; object-fit:contain; }
+  .workspace-frame .wd-result-contents.wd-result-web { padding:0; background:white; }
+  .workspace-frame .wd-result-contents.wd-result-web iframe { display:block; height:100%; min-height:0; }
+  .workspace-frame .wd-result-contents:has(> .wd-image-viewport) { padding:0;overflow:hidden; }
   @media(max-width:540px){
     .workspace-frame .wd-result-viewer>header { padding:8px; gap:6px; }
     .workspace-frame .wd-result-viewer>header>svg { display:none; }

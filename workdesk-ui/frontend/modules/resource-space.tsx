@@ -1,3 +1,5 @@
+import {useFileMenu,type FileActions} from '../components/file-actions';
+import {ImageViewport} from '../components/image-viewport';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import {
   ArrowLeft, ArrowUpRight, BookOpen, ClipboardCopy, Clock3, Download, Ellipsis, File as FileIcon, FilePlus2,
@@ -323,11 +325,19 @@ function FilePreview({ item }: { item: Item }) {
     return () => URL.revokeObjectURL(url);
   }, [file]);
 
+  async function readFile(){
+    const stored=file||(await support().request<{ file: StoredFile }>('resource-space/file?'+new URLSearchParams({id:item.id}))).file;
+    if(stored.sha256!==item.sha256||stored.name!==item.filename)throw Error('资料版本已变化，请重新查看。');
+    return stored;
+  }
+  const actions:FileActions={ref:{source:'resource',id:item.id,file:item.filename||'',sha256:item.sha256||''},
+    read:async()=>fileBlob(await readFile())};
+  const {show,menu}=useFileMenu(actions,item.preview&&!file?()=>void read(false):undefined);
   async function read(download: boolean) {
     setLoading(true);
     setError('');
     try {
-      const stored = file || (await support().request<{ file: StoredFile }>('resource-space/file?' + new URLSearchParams({ id: item.id }))).file;
+      const stored = await readFile();
       if (!download) {
         setFile(stored);
         return;
@@ -345,14 +355,14 @@ function FilePreview({ item }: { item: Item }) {
     }
   }
 
-  return <section ref={panel} className="wd-resource-detail-card wd-resource-file" aria-label="文件预览">
+  return <section ref={panel} className="wd-resource-detail-card wd-resource-file" aria-label="文件预览" onContextMenu={show}>{menu}
     <header><Visual category={item.category}/><div><h2>{item.filename || item.title}</h2><p>{item.bytes !== undefined && sizeLabel(item.bytes)}</p></div><div className="wd-resource-file-actions">
       {item.preview && !file && <Button type="button" variant="outline" onClick={() => void read(false)} disabled={loading}>预览</Button>}
       <Button type="button" variant="outline" onClick={() => void read(true)} disabled={loading}><Download size={15}/>下载文件</Button>
       {version&&item.preview==='pdf'&&/\.pdf$/i.test(version.file)&&<Button type="button" variant="outline" disabled={loading} onClick={()=>void merge()}>合并 PDF</Button>}
       {version&&canConvertFile(version.file)&&<Button type="button" variant="outline" disabled={loading} onClick={()=>documentTool({convert_file:version})}>转换文件格式</Button>}
     </div></header>
-    {file?.preview === 'image' && objectUrl && <img src={objectUrl} alt={item.title}/>}
+    {file?.preview === 'image' && objectUrl && <div className="wd-panel-image"><ImageViewport key={objectUrl} src={objectUrl} name={item.title}/></div>}
     {file?.preview === 'pdf' && /^[a-f0-9]{64}$/.test(file.sha256) && <iframe src={'api/resource-space-pdf?' + new URLSearchParams({ id: item.id, sha256: file.sha256 })} title={item.title + ' PDF 预览'}/>}
     {file?.preview === 'text' && <>{(item.bytes || 0) > MAX_TEXT_PREVIEW && <p>预览前 256 KB，下载可查看全文。</p>}{/\.md$/i.test(file.name) ? <Markdown text={text}/> : <pre>{text}</pre>}</>}
     {loading && <p className="wd-resource-muted" role="status">正在读取文件…</p>}

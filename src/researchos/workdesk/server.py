@@ -240,6 +240,9 @@ class Handler(BaseHTTPRequestHandler):
             elif self.path in ('/api/v1/connection-setup/account-poll','/api/v1/connection-setup/account-cancel'):
                 from .setup_account import update_work_login
                 result=update_work_login(self.server.service,value,cancel=self.path.endswith('/account-cancel'))
+            elif self.path=='/api/v1/workspace-file-action':
+                from .workspace_file_actions import perform
+                result = perform(self.server.service, value)
             elif self.path=='/api/v1/command':result=self.server.service.command(value.get('kind'),value.get('payload'),value.get('id'))
             elif self.path=='/api/v1/coordinator-text-rework-recovery':
                 from .work_coordinator_handoff_text_rework_recovery import inspect
