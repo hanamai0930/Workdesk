@@ -9,7 +9,7 @@
   .wd-project-library nav a { padding:7px 10px;border-radius:8px;overflow-wrap:anywhere; }
   .wd-project-library nav a:hover { background:var(--wk-hover); }
   .wd-project-library nav a[aria-current] { color:var(--rs-accent);background:var(--rs-soft);font-weight:600; }
-  .wd-project-library .pl-path { gap:4px;margin:0 0 14px; }
+  .wd-project-library .pl-path { gap:4px;margin:0 0 14px;overflow-wrap:anywhere; }
   .wd-project-library .pl-path a { padding:4px; }
   .wd-project-library .pl-path svg { width:15px;height:15px;color:var(--rs-muted); }
   .wd-project-library :is(.pl-note,.pl-tools,small,.pl-preview header span) { color:var(--rs-muted);font-size:13px; }
@@ -20,10 +20,30 @@
   }
   .wd-project-library .pl-list li>a:hover { background:var(--wk-hover); }
   .wd-project-library .pl-list li>:is(div,a)>svg { width:17px;height:17px;flex:none;color:var(--rs-accent); }
-  .wd-project-library .pl-list li span { flex:1;min-width:0;overflow-wrap:anywhere; }
+  .wd-project-library .pl-list li>a>span,.wd-project-library .pl-snapshot-info { flex:1;min-width:0;overflow-wrap:anywhere; }
+  .wd-project-library .pl-note { margin:10px 0 0;line-height:1.6; }
   .wd-project-library .pl-list small { display:block; }
-  .wd-project-library .pl-list details { margin-top:6px;color:var(--rs-muted);font-size:13px; }
-  .wd-project-library .pl-list summary { cursor:pointer; }
+  .wd-project-library .pl-list li>.pl-snapshot { align-items:flex-start;gap:10px;padding:12px 6px; }
+  .wd-project-library .pl-list .pl-snapshot>svg { margin-top:3px; }
+  .wd-project-library .pl-snapshot>button { flex:none;margin-top:5px; }
+  .wd-project-library .pl-snapshot-info strong { font-size:14px;font-weight:560;line-height:1.55; }
+  .wd-project-library .pl-snapshot-info summary {
+    display:flex;align-items:center;flex-wrap:wrap;gap:2px 12px;width:fit-content;max-width:100%;
+    cursor:pointer;margin-top:2px;font-size:12px;line-height:1.6;color:var(--rs-muted);border-radius:4px;
+  }
+  .wd-project-library .pl-snapshot-info summary::-webkit-details-marker { display:none; }
+  .wd-project-library .pl-snapshot-info summary small { font-size:inherit;font-variant-numeric:tabular-nums; }
+  .wd-project-library .pl-snapshot-info summary span { display:inline-flex;align-items:center;gap:2px;white-space:nowrap;min-height:22px; }
+  .wd-project-library .pl-snapshot-info summary svg { width:14px;height:14px; }
+  .wd-project-library .pl-snapshot-info details[open] summary svg { transform:rotate(90deg); }
+  .wd-project-library .pl-snapshot-info :is(details[open],details:hover,details:focus-within) summary span { color:var(--rs-accent); }
+  .wd-project-library .pl-source {
+    margin:7px 0 1px;padding:10px 13px;display:grid;gap:5px;line-height:1.6;font-size:13px;user-select:text;
+    background:var(--wk-soft);border:1px solid var(--rs-line);border-radius:9px;
+  }
+  .wd-project-library .pl-source p { display:grid;grid-template-columns:62px minmax(0,1fr);gap:0 10px;min-width:0;margin:0;overflow-wrap:anywhere; }
+  .wd-project-library .pl-source b { color:var(--rs-muted);font-weight:500; }
+  .wd-project-library .pl-source code { white-space:normal;font:12px/1.7 Consolas,monospace;color:inherit;background:transparent;padding:0; }
   .wd-project-library .pl-preview { min-width:0;overflow-wrap:anywhere; }
   .wd-project-library .pl-preview header { margin:0 0 16px; }
   .wd-project-library .pl-preview h2 { margin:0 auto 0 0;font-size:18px; }
@@ -36,7 +56,12 @@
   .wd-project-library .pl-preview .wd-object-table { overflow:auto; }
   .wd-project-library .pl-preview .wd-object-table :is(th,td) { padding:4px 8px;border:1px solid var(--rs-line);white-space:nowrap; }
   @media(max-width:620px) {
-    .wd-project-library .pl-list li>div { flex-wrap:wrap; }
-    .wd-project-library .pl-list li>div span { flex-basis:calc(100% - 36px); }
+    .wd-project-library .pl-list li>.pl-snapshot { position:relative;gap:7px;padding-inline:1px; }
+    .wd-project-library .pl-snapshot>button { position:absolute;top:8px;right:1px;padding:0;width:32px;height:32px;margin:0; }
+    .wd-project-library .pl-snapshot>button span { display:none; }
+    .wd-project-library .pl-snapshot-info strong { display:block;padding-right:38px; }
+    .wd-project-library .pl-snapshot-info summary { margin-top:7px; }
+    .wd-project-library .pl-source { margin-left:-24px;padding:8px 10px; }
+    .wd-project-library .pl-source p { grid-template-columns:minmax(0,1fr); }
   }
 }

@@ -78,15 +78,16 @@ function buildNavigation(projects:Project[],chats:WorkspaceChat[],categories:Cat
     }
   }
   const roots=children.get('')||[];
-  const rootIds=new Set(roots.map(p=>p.id));
-  function addProjects(list:Project[],parents:string[],indent:number){
+  const rootByProject=new Map<string,Project>();
+  function addProjects(list:Project[],parents:string[],indent:number,root?:Project){
     for(const project of list){
+      rootByProject.set(project.id,root||project);
       const key='p:'+project.id;
       if(projectsShown.length>8)initiallyClosed.add(key);
       projectRows.push({kind:'project',key,project,parents,indent});
       const path=[...parents,key],messages=owned.get(project.id);
       if(messages)addChats(projectRows,messages,path,indent);
-      addProjects(children.get(project.id)||[],path,indent+10);
+      addProjects(children.get(project.id)||[],path,indent+10,root||project);
     }
   }
   if(!categories.length)addProjects(roots,['projects'],0);
@@ -113,7 +114,7 @@ function buildNavigation(projects:Project[],chats:WorkspaceChat[],categories:Cat
     independentRows.push({kind:'group',key:'legacy',title:'资料空间历史聊天（'+legacy.length+'）',parents:['standalone'],indent:0});
     addChats(independentRows,legacy,['standalone','legacy'],16);
   }
-  return {projectRows,independentRows,standaloneCount:standalone.length,roots,rootIds,chatRows,initiallyClosed,byId};
+  return {projectRows,independentRows,standaloneCount:standalone.length,roots,rootByProject,chatRows,initiallyClosed,byId};
 }
 
 function RowMenu({menu,close,children}:{menu:Menu;close:()=>void;children:ReactNode}){
@@ -218,6 +219,10 @@ function LibraryNavigation({scope,data,view,busy,onNew,onLocation,onOverview,onR
     if(closed.length)setExpanded(old=>new Map([...old,...closed.map(id=>[id,true] as const)]));
   },[selected,expanded]);
   const [menu,setMenu]=useState<Menu>();
+  // Classify the workspace shown in the tree, even when a chat uses a
+  // different execution directory. Independent chats have no project action.
+  const menuOwner=menu&&!('category' in menu)&&(menu.chat?menu.chat.workspace_owner_id||menu.chat.project_id:menu.project.id);
+  const categoryRoot=menuOwner&&catalog.rootByProject.get(menuOwner);
   const [chatAction,setChatAction]=useState<{action:SidebarChatAction;chat:WorkspaceChat;channel:string;side:View['side']}>();
   const [directoryId,setDirectoryId]=useState('');
   const directory=catalog.byId.get(directoryId);
@@ -354,8 +359,8 @@ function LibraryNavigation({scope,data,view,busy,onNew,onLocation,onOverview,onR
         {hasOverview(menu.project)&&action('项目总览',<ListTree/>,()=>onOverview(menu.project.id))}
         {action('查看工作区',<FolderOpen/>,()=>setDirectoryId(menu.project.id))}
         {action('文件与版本',<LibraryBig/>,()=>{location.hash='#files/'+encodeURIComponent(menu.project.id);})}
-        {catalog.rootIds.has(menu.project.id)&&action('设置项目分类',<Layers/>,()=>setCategoryAction({kind:'assign',project:menu.project}))}
       </>}
+      {categoryRoot&&action('设置项目分类',<Layers/>,()=>setCategoryAction({kind:'assign',project:categoryRoot}))}
       <hr/>
       {action('重命名',<Pencil/>,()=>{setTitle(menu.chat?.title||menu.project?.name||'');setRename(menu);},disabled)}
       {(menu.chat||menu.project).pinned? action('取消置顶',<PinOff/>,()=>void save(menu,{pinned:false}),disabled):action('置顶',<Pin/>,()=>void save(menu,{pinned:true}),disabled)}

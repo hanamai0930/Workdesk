@@ -64,6 +64,50 @@ const destinations = [
   { route: 'trash', label: '回收站', Icon: Trash2 },
 ];
 
+// Keep the menu anchored to its trigger even on the last row of a long list.
+function useResourceMenus(route:string) {
+  const active=useRef<{menu:HTMLDetailsElement;close:()=>void}|null>(null);
+  useEffect(()=>()=>active.current?.close(),[route]);
+  function onToggle({currentTarget:menu}:{currentTarget:HTMLDetailsElement}){
+    if(!menu.open){
+      if(active.current?.menu===menu)active.current.close();
+      return;
+    }
+    active.current?.close();
+    const panel=menu.querySelector('div'),view=menu.closest('main');
+    if(!panel||!view)return;
+    const ctrl=new AbortController(),options={signal:ctrl.signal};
+    function close(){
+      ctrl.abort();
+      active.current=null;
+      menu.open=false;
+    }
+    const position=()=>{
+      if(!menu.isConnected){close();return;}
+      const bounds=view.getBoundingClientRect(),trigger=menu.getBoundingClientRect();
+      const below=bounds.bottom-trigger.bottom-10,above=trigger.top-bounds.top-10;
+      const up=below<panel.scrollHeight+2&&above>below;
+      menu.toggleAttribute('data-above',up);
+      menu.style.setProperty('--rs-menu-room',Math.max(0,up?above:below)+'px');
+    };
+    function dismiss(e:Event){
+      if(e.target instanceof Node&&!menu.contains(e.target))close();
+    }
+    active.current={menu,close};
+    position();
+    document.addEventListener('pointerdown',dismiss,options);
+    document.addEventListener('focusin',dismiss,options);
+    document.addEventListener('keydown',e=>{
+      if(e.key!=='Escape')return;
+      close();
+      menu.querySelector('summary')?.focus({preventScroll:true});
+    },options);
+    window.addEventListener('resize',position,options);
+    view.addEventListener('scroll',position,options);
+  }
+  return {name:'resource-actions',onToggle};
+}
+
 
 function href(view = '', id = '') {
   return '#resources' + (view ? '/' + view : '') + (id ? '/' + encodeURIComponent(id) : '');
@@ -408,7 +452,9 @@ function ResourceCatalog({ routeKey, onNewPresentation }: { routeKey?: string; o
   const [copyError, setCopyError] = useState('');
   const [storageKey, setStorageKey] = useState('');
   const [loadedFor, setLoadedFor] = useState('');
+  const surface = useRef<HTMLElement>(null);
   const newMenu = useRef<HTMLDetailsElement>(null);
+  const menuProps = useResourceMenus(rawRoute);
   const backTo = useRef(href());
   const appliedRoute = useRef(rawRoute);
   const term = (appliedRoute.current===rawRoute ? query : params.get('q')||'').trim();
@@ -442,6 +488,9 @@ function ResourceCatalog({ routeKey, onNewPresentation }: { routeKey?: string; o
   }, []);
 
   useLayoutEffect(() => {
+    // A different view shares the same scroll container. Keep in-place changes
+    // such as expanding a source or loading another page at their current row.
+    surface.current?.scrollIntoView({block:'start',inline:'nearest',behavior:'instant'});
     appliedRoute.current=rawRoute;
     setError('');
     const origin = params.get('from');
@@ -552,17 +601,19 @@ function ResourceCatalog({ routeKey, onNewPresentation }: { routeKey?: string; o
     }
   }
 
-  return <section className="wd-resource-space">
-    <aside className="wd-resource-index" aria-label="资料空间导航">
-      <header><Library size={20} aria-hidden="true"/><span>资料空间</span></header>
-      <nav aria-label="资料分类">
-        {destinations.map(({ route, label, Icon }) => <a key={route} href={href(route)} aria-current={!showingItem && route === view && !collectionId ? 'page' : undefined}><Icon aria-hidden="true"/>{label}</a>)}
-        <a href="#projects"><FolderOpen aria-hidden="true"/>项目与工作区</a>
-      </nav>
-      <section className="wd-resource-collections" aria-label="我的知识方向">
-        <header><h2>我的知识方向</h2><Button type="button" variant="ghost" size="icon-sm" aria-label="新建知识方向" onClick={() => begin('collection')}><Plus/></Button></header>
-        <nav aria-label="知识方向列表">{catalog.collections.map(row => <a key={row.id} href={href('knowledge', row.id)} aria-current={collectionId === row.id ? 'page' : undefined}><BookOpen aria-hidden="true"/><span title={row.title}>{row.title}</span></a>)}</nav>
-      </section>
+  return <section ref={surface} className="wd-resource-space">
+    <aside className="wd-resource-rail" aria-label="资料空间导航">
+      <div className="wd-resource-index">
+        <header><Library size={20} aria-hidden="true"/><span>资料空间</span></header>
+        <nav aria-label="资料分类">
+          {destinations.map(({ route, label, Icon }) => <a key={route} href={href(route)} aria-current={!showingItem && route === view && !collectionId ? 'page' : undefined}><Icon aria-hidden="true"/>{label}</a>)}
+          <a href="#projects"><FolderOpen aria-hidden="true"/>项目与工作区</a>
+        </nav>
+        <section className="wd-resource-collections" aria-label="我的知识方向">
+          <header><h2>我的知识方向</h2><Button type="button" variant="ghost" size="icon-sm" aria-label="新建知识方向" onClick={() => begin('collection')}><Plus/></Button></header>
+          <nav aria-label="知识方向列表">{catalog.collections.map(row => <a key={row.id} href={href('knowledge', row.id)} aria-current={collectionId === row.id ? 'page' : undefined}><BookOpen aria-hidden="true"/><span title={row.title}>{row.title}</span></a>)}</nav>
+        </section>
+      </div>
     </aside>
     {showingLibrary?<ProjectLibrary route={rawRoute}/>:<div className="wd-resource-content" aria-busy={busy}>
       {collectionId&&<a className="wd-resource-back" href="#resources/knowledge"><ArrowLeft size={15}/>知识库</a>}
@@ -575,7 +626,7 @@ function ResourceCatalog({ routeKey, onNewPresentation }: { routeKey?: string; o
         {view==='knowledge'&&!writing&&<Button asChild><a href={writeHref(collectionId)}><Plus size={16}/>新增知识</a></Button>}
         {!showingItem && !inTrash && view!=='knowledge' && <div className="wd-resource-heading-actions">
           <Button asChild variant="ghost"><a href="#settings/resources">设置</a></Button>
-          <details ref={newMenu} className="wd-resource-menu"><summary><Plus size={16}/>新建</summary>
+          <details {...menuProps} ref={newMenu} className="wd-resource-menu"><summary><Plus size={16}/>新建</summary>
             <div>
               <button type="button" onClick={() => begin('page')}><FilePlus2/>新建页面</button>
               {onNewPresentation && <button type="button" onClick={() => { if (newMenu.current) newMenu.current.open = false; onNewPresentation(); }}><Presentation/>新建演示文稿</button>}
@@ -628,7 +679,7 @@ function ResourceCatalog({ routeKey, onNewPresentation }: { routeKey?: string; o
       {loadedFor === listingKey && !showingItem && !showingCollections && (rows.length ? <div className={'wd-resource-grid wd-resource-' + layout}>
         {rows.map(row => <article className="wd-resource-card" key={row.id}>
           <a href={itemHref(row.id)}><Visual category={row.category}/><span className="wd-resource-card-text"><strong>{row.title}</strong><small>{collectionId?knowledgeTag(row):categories[row.category]?.label || '文件'} · {dateLabel(row.trashed_at || row.updated)}{showCollection&&row.collection_id&&collectionTitles.has(row.collection_id) ? ' · '+collectionTitles.get(row.collection_id) : ''}{showSource&&row.source_workspace ? ' · 来源工作区 '+ row.source_workspace.project_name : ''}</small></span></a>
-          <details className="wd-resource-card-menu"><summary aria-label={'更多操作：' + row.title}><Ellipsis aria-hidden="true" size={18}/></summary><div><button type="button" disabled={actionBusy} onClick={() => void changeTrash(row)}>{row.trashed ? <RotateCcw size={15}/> : <Trash2 size={15}/>} {row.trashed ? '恢复资料' : '移入回收站'}</button></div></details>
+          <details {...menuProps} className="wd-resource-card-menu"><summary aria-label={'更多操作：' + row.title}><Ellipsis aria-hidden="true" size={18}/></summary><div><button type="button" disabled={actionBusy} onClick={() => void changeTrash(row)}>{row.trashed ? <RotateCcw size={15}/> : <Trash2 size={15}/>} {row.trashed ? '恢复资料' : '移入回收站'}</button></div></details>
         </article>)}
       </div> : !busy && !error && <Empty icon={inTrash ? <Trash2 size={26}/> : <FolderOpen size={26}/>} title={collectionId?(knowledgeType||query.trim()?'没有匹配条目':'这个方向还没有知识条目'):query.trim() || category ? '没有匹配的资料' : inTrash ? '回收站为空' : '无收录资料'}>
         {(query.trim() || category) && <Button type="button" variant="outline" onClick={() => filter('', '')}>清除筛选</Button>}

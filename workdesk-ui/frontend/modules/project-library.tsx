@@ -108,13 +108,25 @@ function Snapshots({project}:{project:string}) {
     <p className="pl-note">这里保留任务或工具交付时的文件版本，可能与当前项目文件不同。</p>
     {error&&<p className="wd-resource-error" role="alert">{error}</p>}
     <ul className="pl-list" aria-label="已保存的成果快照">{visible.map(row=><li key={JSON.stringify(row.version)}>
-      <div>
+      <div className="pl-snapshot">
         <History aria-hidden="true"/>
-        <span>{row.name}<small>{row.kind==='result'?'任务成果':'工具成果'} · {new Date(row.at*1000).toLocaleString()} · {formatSize(row.bytes)}</small>
-          <details><summary>查看来源</summary>{row.task_id&&<p>任务 {row.task_id}</p>}<p>来源 {row.source}</p><p>SHA-256 {row.sha256}</p></details>
-        </span>
-        <Button type="button" size="sm" variant="outline" disabled={!!busy} onClick={()=>void download(row)}>
-          <Download/>{busy===JSON.stringify(row.version)?'正在打包…':'下载快照 ZIP'}
+        <div className="pl-snapshot-info">
+          <strong>{row.name}</strong>
+          <details>
+            <summary>
+              <small>{row.kind==='result'?'任务成果':'工具成果'} · {new Date(row.at*1000).toLocaleString()} · {formatSize(row.bytes)}</small>
+              <span><ChevronRight aria-hidden="true"/>查看来源</span>
+            </summary>
+            <div className="pl-source">
+              {row.task_id&&<p><b>任务</b> {row.task_id}</p>}
+              <p><b>来源</b> {row.source}</p>
+              <p><b>SHA-256</b> <code>{row.sha256}</code></p>
+            </div>
+          </details>
+        </div>
+        <Button type="button" size="sm" variant="outline" disabled={!!busy} onClick={()=>void download(row)}
+          title="下载快照 ZIP" aria-label={busy===JSON.stringify(row.version)?'正在打包…':'下载快照 ZIP'}>
+          <Download/><span>{busy===JSON.stringify(row.version)?'正在打包…':'下载快照 ZIP'}</span>
         </Button>
       </div>
     </li>)}</ul>
