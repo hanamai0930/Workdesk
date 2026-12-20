@@ -134,7 +134,7 @@ export function selectionFor(choice:Choice,side:Side,change?:Partial<TurnSelecti
     ...(change?.access?{access:change.access}:{}),...(change?.invitation?{invitation:change.invitation}:{})};
 }
 
-// A per-turn model-only edit keeps a session restriction for this connection.
+// Prepared task details must preserve an existing restriction on the same connection.
 export function selectedTurn(turn?:TurnSelection,session?:TurnSelection) {
   return session&&turn&&turn.id===session.id&&turn.revision===session.revision?
     {...session,...turn}:turn||session;
@@ -162,17 +162,17 @@ export const confirmedAccess=(turn:EffectiveTurn,confirmed?:AccessConfirmations)
 
 export function partnerAccess(turns:EffectiveTurn[],confirmed?:AccessConfirmations) {
   return Object.fromEntries(turns.map(turn=>{
-    if(!confirmedAccess(turn,confirmed))throw Error('请先确认 '+partnerName(turn.member.provider)+' 本轮的完全访问权限。');
+    if(!confirmedAccess(turn,confirmed))throw Error('请先确认 '+partnerName(turn.member.provider)+' 此次的完全访问权限。');
     return [turn.member.provider,{access:turn.value.access,
       ...(!turn.settings.access?{inherited:true}:{}),
       ...(turn.requiresConfirmation?{confirm_full_access:true}:{})}];
   }));
 }
 
-export function readSessionTurn(key:string):TurnSelections {
+export function readSessionTurn(key:string,source:'localStorage'|'sessionStorage'='localStorage'):TurnSelections {
   if(!key)return {};
   try {
-    const entries=JSON.parse(localStorage.getItem(key)||'{}');
+    const entries=JSON.parse(globalThis[source].getItem(key)||'{}');
     return Object.fromEntries(Object.entries(entries||{}).flatMap(([id,item])=>{
       const value=item as Partial<TurnSelection>|null;
       if(!value||typeof value.id!=='string'||typeof value.revision!=='string'||typeof value.model!=='string'||typeof value.effort!=='string')return [];

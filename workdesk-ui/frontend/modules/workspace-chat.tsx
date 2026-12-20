@@ -8,7 +8,7 @@ import {ArrowUp, ArrowUpRight, BookOpen, AtSign, CheckSquare, ChevronDown, Chevr
 import {Button} from '../components/ui/button';
 import {OutputImages} from '../components/output-images';
 import {hasReplyMarkdown,replySelection,WorkspaceReplyMarkdown} from './workspace-reply-markdown';
-import {coreClient} from '../core/client';
+import {coreClient,CoreRequestError} from '../core/client';
 import {draftHref,isOpenChatRequest,type WorkspaceChat,type Room,type ReplyActivity,type HandoffReceipt} from './workspace-chat-data';
 import {useWorkspaceQuota,PartnerQuota,QuotaHint} from './workspace-quota';
 import {connectionName,modelName,partnerIds,partnerName as officialName,partnerDisplayName as partnerName} from '../lib/partner-labels';
@@ -29,7 +29,7 @@ import {OptionalMethods,type WorkspaceMethod} from './workspace-methods';
 import {WorkspaceOriginals} from './workspace-originals';
 import {WorkspaceApprovals,WorkspaceCollaboration,type CollaborationHandle} from './workspace-collaboration';
 import {WorkspaceRunSupplement,SupplementQueue} from './workspace-run-supplement';
-import {WorkspaceTurnConfig,TurnSettingsLabel,workSlot,type TurnScope} from './workspace-turn-config';
+import {WorkspaceTurnConfig,TurnSettingsLabel,workSlot} from './workspace-turn-config';
 import {ComputerWindowPicker,type ComputerWindow} from './computer-window-picker';
 import {revisionForChatSend,useChatSend} from './workspace-chat-send';
 import {useWorkspaceCatalog} from './workspace-catalog';
@@ -313,7 +313,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
   const [taskSetup,setTaskSetup]=useState<string>();
   const [toolsFor,setToolsFor]=useState<string>();
   const taskOptions=useRef<Partial<Record<Side,HTMLDetailsElement|null>>>({});
-  const [configuration,setConfiguration]=useState<{side:Side;logical:Side;scope:TurnScope;focusPermission?:boolean;opener?:HTMLElement}>();
+  const [configuration,setConfiguration]=useState<{side:Side;logical:Side;focusPermission?:boolean;opener?:HTMLElement}>();
   const [sessionOverrides,setSessionOverrides]=useState<Record<string,TurnSelections>>(restored?.sessionOverrides??{});
   const editing=useRef<ComposerState|undefined>(undefined);
   const submitting=useRef<Draft|AnswerDraft|undefined>(undefined);
@@ -367,7 +367,8 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
   const key=roomOwner(view);
   const identity=coreClient.identity();
   const [receiptStyle,setReceiptStyle]=useReceiptStyle(JSON.stringify([identity?.instance_id,view.chatId]));
-  const scopeKey=(side:Side)=>starting?'draft:'+key+':'+side:identity&&view.chatId?'workdesk.workspace.turn-config:'+JSON.stringify([identity.instance_id,identity.data_root,key,side]):'';
+  const settingsKey=(owner:string,side:Side)=>identity?'workdesk.workspace.turn-config:'+JSON.stringify([identity.instance_id,identity.data_root,owner,side]):'';
+  const scopeKey=(side:Side)=>starting?'draft:'+key+':'+side:view.chatId?settingsKey(key,side):'';
   function sessionFor(side:Side) {
     const id=scopeKey(side);
     const selected=sessionOverrides[id]||(starting?{}:readSessionTurn(id));
@@ -634,39 +635,49 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
     setDrafts(previous=>{const value=previous[destination]||emptyDraft;
       return {...previous,[destination]:{...value,...(typeof update==='function'?update(value):update)}};});
   }
-  function openConfiguration(side:Side,logical:Side,scope:TurnScope,opener?:HTMLElement,focusPermission=false) {
-    setConfiguration({side,logical,scope,opener,focusPermission});
+  function openConfiguration(side:Side,logical:Side,opener?:HTMLElement,focusPermission=false) {
+    setConfiguration({side,logical,opener,focusPermission});
   }
   function closeConfiguration() {
     setConfiguration(undefined);
     if(configuration?.opener)requestAnimationFrame(()=>configuration.opener?.focus());
   }
-  function saveConfiguration(scope:TurnScope,changes:Record<string,TurnSelections[string]|null>,recipients:string[],confirmation?:AccessConfirmations) {
+  function storeSettings(storage:string,next:TurnSelections,initial=false) {
+    if(!storage)return;
+    if(!storage.startsWith('draft:')){
+      try {
+        // A late receipt must not replace edits made after the new chat became visible.
+        if(initial&&localStorage.getItem(storage)!==null)return;
+        localStorage.setItem(storage,JSON.stringify(next));
+      } catch {/* Keep this window's settings when storage is unavailable. */}
+    }
+    if(alive.current)setSessionOverrides(previous=>initial&&previous[storage]?previous:{...previous,[storage]:next});
+  }
+  function saveConfiguration(changes:Record<string,TurnSelections[string]|null>,recipients:string[],confirmation?:AccessConfirmations) {
     if(!configuration)return;
     const {side,logical}=configuration;
-    function merge(current:TurnSelections) {
-      const next={...current};
-      for(const [id,value] of Object.entries(changes)){
-        if(value)next[id]=value;
-        else delete next[id];
+    const edits=Object.entries(changes);
+    if(edits.length){
+      const next={...sessionFor(logical)};
+      for(const [id,value] of edits){
+        if(value)next[id]=value;else delete next[id];
       }
-      return next;
+      storeSettings(scopeKey(logical),next);
     }
-    if(scope==='session'){
-      const storage=scopeKey(logical),next=merge(sessionFor(logical));
-      if(storage){
-        setSessionOverrides(previous=>({...previous,[storage]:next}));
-        try {if(!starting)localStorage.setItem(storage,JSON.stringify(next));} catch {/* Keep this window's settings when storage is unavailable. */}
+    changeDraft(previous=>{
+      // A prepared handoff can carry its own recipient. Never let it mask an edit.
+      const configurations={...previous.configurations};
+      for(const [id,value] of edits){
+        if(value&&id===workSlot&&(previous.handoff||previous.team))configurations[id]=value;
+        else delete configurations[id];
       }
-    }
-    changeDraft(previous=>({
-      ...(scope==='turn'?{configurations:merge(previous.configurations)}:{}),
-      fullConfirmation:confirmation,
-      ...(logical==='work'?{...(Object.keys(changes).length?{windowOnly:false,computerWindow:undefined}:{})}:view.channel==='group'?{
-        recipients,noteOnly:!recipients.length,
-        text:retainWorkspaceMentions(previous.text,recipients),
-      }:{}),
-    }),side);
+      return {configurations,fullConfirmation:confirmation,
+        ...(logical==='work'?(edits.length?{windowOnly:false,computerWindow:undefined}:{}):view.channel==='group'?{
+          recipients,noteOnly:!recipients.length,
+          text:retainWorkspaceMentions(previous.text,recipients),
+        }:{}),
+      };
+    },side);
     closeConfiguration();
   }
   function addQuote(quote:CapturedQuote,side:Side='chat') {
@@ -697,15 +708,13 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
       input.focus();input.setSelectionRange(0,0);
     }
   },[starting,newChatVersion,view.channel]);
+  function bindChatSettings(chatId:string,channel:string,settings:TurnSelections){
+    if(!chatId||!Object.keys(settings).length)return;
+    storeSettings(settingsKey(roomOwner({chatId,channel,side:'chat'}),'chat'),settings,true);
+  }
   function enteredChat(chatId:string,channel:string){
     const target={chatId,channel,side:'chat' as const};
     chatSend.transfer(sideKey('chat'),draftKey(target),roomOwner(target));
-    const selected=sessionOverrides['draft:'+roomOwner({...target,chatId:''})+':chat'];
-    if(selected&&identity){
-      const storage='workdesk.workspace.turn-config:'+JSON.stringify([identity.instance_id,identity.data_root,roomOwner(target),'chat']);
-      setSessionOverrides(previous=>({...previous,[storage]:selected}));
-      try{localStorage.setItem(storage,JSON.stringify(selected));}catch{/* The in-memory selection still applies. */}
-    }
     setIntendedProject(null);
     focusNewChat.current=chatId;
     location.replace(workspaceHref(chatId,channel));
@@ -1040,7 +1049,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
       }else if(discussion){
         const parsed=parseWorkspaceMentions(text);
         if(parsed.unknown.length&&!parsed.providers.length)throw Error('未识别点名的伙伴，请检查名称后再发送。');
-        if(!connection){openConfiguration('work','work','turn');return;}
+        if(!connection){openConfiguration('work','work');return;}
         await coreClient.command('workspace-chat.message',{...identity,revision:room.revision,side:'work',text,
           mentions:[connection.member],quotes:references,
           ...(chat.project_id&&!pure?{partner_access:partnerAccess([connection],entry.fullConfirmation)}:{})},undefined,key);
@@ -1078,9 +1087,15 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
           sent=await coreClient.command<{chat_id:string;channel:string;message_id:string}>(
             'workspace-chat.message',payload,commandId,starting?'workspace-chat:new':key);
         } catch(error) {
+          // Reconciliation must use the submitted settings, even after a reload.
+          if(starting&&error instanceof CoreRequestError&&error.unknown&&Object.keys(chatSettings).length){
+            const pendingKey=settingsKey('pending:'+commandId,'chat');
+            try{if(pendingKey)sessionStorage.setItem(pendingKey,JSON.stringify(chatSettings));}catch{/* The draft remains available in memory. */}
+          }
           if(alive.current)chatSend.reject(commandId,error,destination,entry,!starting||roomOwner(route.current)===key);
           throw error;
         }
+        if(starting)bindChatSettings(sent.receipt.chat_id,sent.receipt.channel,chatSettings);
         if(!alive.current)return;
         const target={...view,chatId:sent.receipt.chat_id,channel:sent.receipt.channel};
         chatSend.recorded(commandId,sent.receipt.message_id,roomOwner(target));
@@ -1098,11 +1113,16 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
     const source=location.hash;
     await act(async()=>{
       const result=await coreClient.receipt(id);
-      if(!alive.current)return;
       if(result.state!=='RECORDED')throw Error('原操作仍待核对，请保留当前草稿。');
       const receipt=result.receipt;
+      const first=result.kind==='workspace-chat.message'&&pending.some(item=>item.id===id&&item.owner==='workspace-chat:new');
+      if(first&&receipt?.chat_id&&receipt.channel){
+        const pendingKey=settingsKey('pending:'+id,'chat');
+        bindChatSettings(receipt.chat_id,receipt.channel,readSessionTurn(pendingKey,'sessionStorage'));
+        try{if(pendingKey)sessionStorage.removeItem(pendingKey);}catch{/* Storage is optional. */}
+      }
+      if(!alive.current)return;
       if(result.kind==='workspace-chat.message'){
-        const first=pending.some(item=>item.id===id&&item.owner==='workspace-chat:new');
         const chatId=receipt.chat_id||view.chatId,channel=receipt.channel||view.channel;
         chatSend.recorded(id,receipt.message_id,roomOwner({...view,chatId,channel}));
         if(first&&starting&&source===location.hash&&route.current===view&&channel===view.channel)enteredChat(chatId,channel);
@@ -1533,7 +1553,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
           <option value="message">消息型回执</option><option value="preview">预览型回执</option>
         </select>}
           <button type="button" className="trace wd-session-options" aria-label="会话设置" title="会话设置" aria-haspopup="dialog"
-            disabled={blocked} onClick={event=>openConfiguration(side,side,'session',event.currentTarget)}><Settings2/><span>会话设置</span></button>
+            disabled={blocked} onClick={event=>openConfiguration(side,side,event.currentTarget)}><Settings2/><span>会话设置</span></button>
           {onWork?<button type="button" className="chip" onClick={()=>newTask('work')}><Plus/>新任务</button>:
           messages.filter(message=>message.role==='assistant').length>=2&&<button type="button" className="chip" disabled={selected.length<2}
             onClick={()=>setComparison({key,ids:selected,open:!comparisonOpen})}>并排比较{selected.length>0?' '+selected.length:''}</button>}</div>
@@ -1568,7 +1588,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
               <button type="button" className="secondary" onClick={()=>newTask('work')}>新建委托</button></div>}</>:
             <>{!room&&!readError&&<p role="status">正在读取聊天…</p>}
               {room&&!timeline.length&&!chatSend.cards.length&&<div className="empty"><MessagesSquare/><strong>{view.channel==='group'?'开始全员群聊':'与 '+roomName(view.channel)+' 开始聊天'}</strong>{recentLink}
-                {view.channel==='group'&&<button type="button" className="secondary" onClick={event=>openConfiguration('chat','chat','turn',event.currentTarget)}>选择伙伴</button>}</div>}
+                {view.channel==='group'&&<button type="button" className="secondary" onClick={event=>openConfiguration('chat','chat',event.currentTarget)}>选择伙伴</button>}</div>}
               {chapter&&<p className="date"><button className="chip" type="button" onClick={()=>setShowEarlier(value=>!value)}>{earlierVisible?'收起前篇':'查看前篇'}</button></p>}
               {historyStart>0&&<p className="date"><button className="chip" type="button" onClick={previousMessages}>查看更早的消息（还有 {historyStart} 条）</button></p>}
               {visibleTimeline.map((item,index)=>{
@@ -1752,7 +1772,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
             {!allChoices.some(choice=>!requestedPartners.length||requestedPartners.includes(choice.member.provider))&&<a href="#settings/partners">配置工作端连接</a>}
           </div>)}
           {!usesTeam&&isWork&&connection&&<QuotaHint name={partnerName(connection.member.provider)} quota={quota[connection.connection.id]}/> }
-          {!onWork&&!isWork&&<IconButton label="点名伙伴" onClick={event=>openConfiguration(side,'chat','turn',event.currentTarget)} aria-haspopup="dialog"><AtSign/></IconButton>}
+          {!onWork&&!isWork&&<IconButton label="点名伙伴" onClick={event=>openConfiguration(side,'chat',event.currentTarget)} aria-haspopup="dialog"><AtSign/></IconButton>}
           {!onWork&&!isWork&&inherited&&<button type="button" className="trace wd-carried-recipient"
           title="取消接话，本条仅记在群里" aria-label={'取消 '+partnerName(inherited)+' 接话，仅记在群里'}
           onClick={()=>changeDraft({noteOnly:true,fullConfirmation:undefined},side)}>续聊 @{partnerName(inherited)} <X/></button>}
@@ -1792,10 +1812,10 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
             </>}
           </div>
           {!usesTeam&&!followup&&<button type="button" className="trace wd-turn-chip" aria-label="模型与思考" title={modelSummary} aria-haspopup="dialog" disabled={blocked}
-            onClick={event=>openConfiguration(side,isWork||onWork?'work':'chat','turn',event.currentTarget)}><TurnSettingsLabel>{modelSummary}</TurnSettingsLabel><ChevronDown aria-hidden="true"/></button>}
+            onClick={event=>openConfiguration(side,isWork||onWork?'work':'chat',event.currentTarget)}><TurnSettingsLabel>{modelSummary}</TurnSettingsLabel><ChevronDown aria-hidden="true"/></button>}
           {!usesTeam&&!followup&&(permissionChoice||multiplePermissions)&&<button type="button" className="trace wd-turn-chip" aria-label="操作权限" data-access={permissionChoice?.value.access}
             title={permissionName} aria-haspopup="dialog" disabled={blocked}
-            onClick={event=>openConfiguration(side,isWork||onWork?'work':'chat','turn',event.currentTarget,true)}><Shield aria-hidden="true"/>
+            onClick={event=>openConfiguration(side,isWork||onWork?'work':'chat',event.currentTarget,true)}><Shield aria-hidden="true"/>
             <span>{permissionName}</span></button>}
           {!usesTeam&&(toolsOpen||entry.method)&&<OptionalMethods value={entry.method} onChange={method=>changeDraft({method},side)} work={isWork} disabled={blocked||!!followup}/>}
           <span className="spacer"/>
@@ -1804,8 +1824,8 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
               mentions.length>1&&entry.mode==='discussion'&&!entry.discussionRounds))}><ArrowUp/></IconButton>
         </div>
         {!usesTeam&&!isWork&&!onWork&&!supplement&&!!awaitingConfirmation.length&&
-          <p className="sub" role="status">请在操作权限中确认 {awaitingConfirmation.map(item=>partnerName(item.member.provider)).join('、')} 本轮的完全访问权限。</p>}
-        {(isWork||discussion)&&!followup&&!confirmed&&<p className="sub" role="status">请打开操作权限，确认本轮的完全访问权限。</p>}
+          <p className="sub" role="status">请在操作权限中确认 {awaitingConfirmation.map(item=>partnerName(item.member.provider)).join('、')} 此次的完全访问权限。</p>}
+        {(isWork||discussion)&&!followup&&!confirmed&&<p className="sub" role="status">请打开操作权限，确认此次的完全访问权限。</p>}
         {!usesTeam&&!isWork&&!onWork&&!supplement&&!!metered.length&&<small className="wd-chat-metered" role="status"
           title={metered.map(m=>partnerName(m.provider)+' · '+m.reason).join('，')}>{metered.map(m=>partnerName(m.provider)).join('、')} 使用 API 回复，按用量计费。</small>}
         {!usesTeam&&!supplement&&!isWork&&!onWork&&!!typedMentions.unknown.length&&
@@ -1816,7 +1836,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
           <p className="sub" role="status">{discussionMentions.unknown.length?'有未识别的点名。':''}
             {discussionMentions.providers.length?'Work 讨论仅请 '+partnerName(discussionMentions.providers[0])+' 回复。':'请检查伙伴名称后再发送。'}</p>}
         {!isWork&&!onWork&&missingMention&&<p className="sub" role="status">{members(missingMention).length?'请选择 '+partnerName(missingMention)+' 的回复连接。':partnerName(missingMention)+' 当前无可用连接。'}</p>}
-        {!onWork&&!isWork&&privateNeedsConnection&&!!members(view.channel).length&&<button type="button" className="trace" onClick={event=>openConfiguration(side,'chat','turn',event.currentTarget)}>选择回复连接</button>}
+        {!onWork&&!isWork&&privateNeedsConnection&&!!members(view.channel).length&&<button type="button" className="trace" onClick={event=>openConfiguration(side,'chat',event.currentTarget)}>选择回复连接</button>}
            {!onWork&&!isWork&&privateNeedsConnection&&!members(view.channel).length&&<a className="trace" href={'#settings/partners/'+encodeURIComponent(view.channel)}>连接 {roomName(view.channel)}</a>}
       </form>}
 
@@ -1833,11 +1853,11 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
       busy={blocked||chatSend.sending||chatSend.syncing} draftOccupied={draftOccupied}
       onClose={()=>setOverviewId('')} onStart={source=>openNew(overview.id,{source})}/>}
     {configuration&&<WorkspaceTurnConfig apiReplies={apiReplies} pureChat={pure} side={configuration.logical} grouped={view.channel==='group'} profiles={data?.partner_profiles} onProfile={reload}
-      partners={view.channel==='group'||configuration.logical==='chat'?partnerIds:[view.channel]} initialScope={configuration.scope} focusPermission={configuration.focusPermission}
+      partners={view.channel==='group'||configuration.logical==='chat'?partnerIds:[view.channel]} focusPermission={configuration.focusPermission}
       current={configuringWork?configuringWork.connection?.member.provider||configuringWork.discussionMention:configuration.focusPermission?(awaitingConfirmation[0]||nativeTurns[0])?.member.provider:undefined}
       recipients={configuration.logical==='chat'?requestedPartners:[]} choices={allChoices} chatApi={configuration.logical==='chat'?data?.chat_api:undefined}
       handoff={configuringWork?.handoff}
-      turn={configuringWork?.discussion?{[workSlot]:configuringWork.workTurn||
+      prepared={configuringWork?.discussion?{[workSlot]:configuringWork.workTurn||
         (!configuringWork.workDefault?configuringWork.connection?.settings:undefined)}:(drafts[sideKey(configuration.side)]||emptyDraft).configurations}
       session={configuringWork?.discussion?{[workSlot]:configuringWork.workDefault}:sessionFor(configuration.logical)}
       confirmation={drafts[sideKey(configuration.side)]?.fullConfirmation} defaultChoice={defaultConnection}

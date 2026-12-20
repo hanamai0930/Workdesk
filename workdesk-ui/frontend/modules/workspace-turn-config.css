@@ -20,24 +20,18 @@
     color:var(--ink);background:var(--workspace-white);border:1px solid var(--border);border-radius:12px;
     box-shadow:0 18px 60px #2030544d;overflow:auto;
   }
-  /* Scope and confirmation stay visible when the settings outgrow a short window. */
+  /* Keep the title and save action visible on short windows. */
   @media (min-height:440px) {
     .wd-turn-dialog[open] { display:flex;flex-direction:column; }
     .wd-turn-dialog > :not(.wd-turn-layout) { flex:none; }
     .wd-turn-layout { min-height:0;overflow:auto;overscroll-behavior:contain; }
   }
   .wd-turn-dialog::backdrop { background:#18213b54; }
-  .wd-turn-head,.wd-turn-top,.wd-turn-footer { display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 14px; }
-  .wd-turn-head,.wd-turn-top { border-bottom:1px solid var(--border);justify-content:space-between; }
+  .wd-turn-head,.wd-turn-footer { display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 14px; }
+  .wd-turn-head { border-bottom:1px solid var(--border);justify-content:space-between; }
   .wd-turn-head h2 { font-size:17px; }
-  .wd-turn-top,.wd-turn-people,.wd-turn-permission { background:var(--workspace-bg); }
+  .wd-turn-people,.wd-turn-permission { background:var(--workspace-bg); }
   .wd-turn-dialog small { color:var(--muted); }
-  .wd-turn-scopes { display:flex;gap:3px;border:1px solid var(--border);border-radius:8px;padding:3px; }
-  .wd-turn-dialog .wd-turn-scopes button {
-    display:inline-flex;align-items:center;justify-content:center;min-width:61px;min-height:27px;
-    padding:3px 9px;border-radius:5px;font-size:13px;color:var(--muted);
-  }
-  .wd-turn-dialog .wd-turn-scopes button[aria-pressed=true] { color:var(--accent);background:var(--workspace-white);font-weight:650;box-shadow:var(--shadow); }
   .wd-turn-layout { min-width:0; }
   .wd-turn-layout.grouped { display:grid;grid-template-columns:160px minmax(0,1fr); }
   .wd-turn-people { min-width:0;padding:8px 7px;border-right:1px solid var(--border); }

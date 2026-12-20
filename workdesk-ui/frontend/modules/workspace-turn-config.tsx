@@ -7,31 +7,28 @@ import {WorkspaceAvatar} from './workspace-avatar';
 import {availablePermissions,confirmedAccess,effortLabel,effortLevels,effectiveTurn,selectedTurn,selectionFor,selectionStamp,type AccessConfirmations,type Choice,type Side,type TurnSelection,type TurnSelections} from './workspace-chat-data';
 import './workspace-turn-config.css';
 
-export type TurnScope='turn'|'session';
 export const workSlot='work';
 type Changes=Record<string,TurnSelection|null>;
 type Props={
   profiles?:Record<string,import('./workspace-chat-data').PartnerProfile>; onProfile:()=>void;
   chatApi?:import('./workspace-chat-data').ChatApiOptions;
-  side:Side; pureChat:boolean; grouped:boolean; partners:string[]; initialScope:TurnScope; focusPermission?:boolean; current?:string; recipients:string[];
-  choices:Choice[]; turn:TurnSelections; session:TurnSelections; handoff?:TurnSelection; confirmation?:AccessConfirmations; apiReplies:string[];
+  side:Side; pureChat:boolean; grouped:boolean; partners:string[]; focusPermission?:boolean; current?:string; recipients:string[];
+  choices:Choice[]; prepared:TurnSelections; session:TurnSelections; handoff?:TurnSelection; confirmation?:AccessConfirmations; apiReplies:string[];
   defaultChoice:(id:string)=>Choice|undefined;
   onCancel:()=>void;
-  onSave:(scope:TurnScope,changes:Changes,recipients:string[],confirmation?:AccessConfirmations)=>void;
+  onSave:(changes:Changes,recipients:string[],confirmation?:AccessConfirmations)=>void;
 };
-const purpose={turn:'仅本轮',session:'本会话'};
 const strings={chat:'Chat 配置',work:'Work 配置'};
 function connectionLabel(choice:Choice) {
   return connectionName(choice.connection);
 }
 
-export function WorkspaceTurnConfig({side,pureChat,grouped,partners,initialScope,focusPermission,current,recipients,choices,turn,session,handoff,confirmation,defaultChoice,onCancel,onSave,chatApi,apiReplies,profiles,onProfile}:Props) {
+export function WorkspaceTurnConfig({side,pureChat,grouped,partners,focusPermission,current,recipients,choices,prepared,session,handoff,confirmation,defaultChoice,onCancel,onSave,chatApi,apiReplies,profiles,onProfile}:Props) {
   const dialog=useRef<HTMLDialogElement>(null);
   const permissionField=useRef<HTMLSelectElement>(null);
-  const [scope,setScope]=useState(initialScope);
   const [active,setActive]=useState(current||recipients[0]||partners.find(id=>choices.some(item=>item.member.provider===id))||partners[0]);
   const [selected,setSelected]=useState(recipients);
-  const [changes,setChanges]=useState<Record<TurnScope,Changes>>({turn:{},session:{}});
+  const [changes,setChanges]=useState<Changes>({});
   const [accepted,setAccepted]=useState<AccessConfirmations>(confirmation||{});
   useLayoutEffect(()=>{
     const node=dialog.current;
@@ -44,14 +41,11 @@ export function WorkspaceTurnConfig({side,pureChat,grouped,partners,initialScope
   const api=chatApi?.[active];
   const reason=api?.unavailable||api?.preferred||(side==='chat'&&apiReplies.includes(active)?'工作端额度已用尽':undefined);
   const slot=side==='work'?workSlot:active;
-  const existing=scope==='turn'?turn:session;
-  const inheritedFor=(id:string)=>scope==='turn'?(id===workSlot&&handoff?handoff:session[id]):undefined;
-  const inherited=inheritedFor(slot);
-  const edited=changes[scope][slot];
+  const edited=changes[slot];
   function resolveSlot(id:string){
-    const update=changes[scope][id];
-    const next=update===null?undefined:update||existing[id];
-    return selectedTurn(next,inheritedFor(id));
+    const update=changes[id];
+    if(update!==undefined)return update??undefined;
+    return selectedTurn(prepared[id],id===workSlot&&handoff?handoff:session[id]);
   }
   const explicit=resolveSlot(slot);
   const explicitChoice=explicit&&choices.find(item=>item.connection.id===explicit.id);
@@ -62,9 +56,10 @@ export function WorkspaceTurnConfig({side,pureChat,grouped,partners,initialScope
   const selectedChoice=value||own.find(item=>item.connection.id===explicit?.id);
   const options=value?.models||selectedChoice?.models||[];
   const modes=selectedChoice?availablePermissions(selectedChoice):[];
-  const workValue=side==='work'&&(edited||existing[slot]||inherited);
+  const workValue=side==='work'&&explicit;
   const pickedWork=workValue?choices.find(item=>item.connection.id===workValue.id)?.member.provider:(!grouped?active:undefined);
-  const source=edited?'待保存':edited!==null&&existing[slot]&&!anotherPartner?purpose[scope]:inherited&&!anotherPartner?(handoff?'Chat 配置':'本会话'):'伙伴默认';
+  const source=edited!==undefined&&!anotherPartner?'待保存':!explicit||anotherPartner?'沿用伙伴默认':
+    prepared[slot]?'当前选择':handoff?'沿用 Chat 配置':'已保存';
   const effort=effortLevels(options.find(model=>model.id===value?.member.model)?.efforts);
   const workTurn=side==='work'?effectiveTurn(choices,side,resolveSlot(workSlot),!grouped?defaultChoice(partners[0]):undefined):undefined;
   const cardKey=active+'/'+value?.member.model;
@@ -79,14 +74,14 @@ export function WorkspaceTurnConfig({side,pureChat,grouped,partners,initialScope
       return item?.requiresConfirmation?[item]:[];
     });
   const confirmed=approvals.every(item=>confirmedAccess(item,accepted));
-  const editsValid=Object.values(changes[scope]).every(value=>!value||!!effectiveTurn(choices,side,value));
+  const editsValid=Object.values(changes).every(value=>!value||!!effectiveTurn(choices,side,value));
   const canApply=editsValid&&confirmed&&(
-    Object.keys(changes[scope]).length>0||side==='chat'&&grouped||
+    Object.keys(changes).length>0||side==='chat'&&grouped||
     !!(side==='work'?workTurn:value)
   );
 
   function change(next:TurnSelection|null) {
-    setChanges(previous=>({...previous,[scope]:{...previous[scope],[slot]:next}}));
+    setChanges(previous=>({...previous,[slot]:next}));
     setAccepted(previous=>({...previous,[active]:undefined}));
   }
   function choose(choice:Choice,update?:Partial<TurnSelection>) {
@@ -95,12 +90,6 @@ export function WorkspaceTurnConfig({side,pureChat,grouped,partners,initialScope
 
   return <dialog className="wd-turn-dialog" aria-label={strings[side]} ref={dialog} onCancel={event=>{event.preventDefault();onCancel();}}>
     <header className="wd-turn-head"><h2>{strings[side]}</h2><button className="ico" type="button" aria-label="关闭配置" onClick={onCancel}><X/></button></header>
-    <div className="wd-turn-top">
-      <div className="wd-turn-scopes" role="group" aria-label="生效范围">
-        {(['turn','session'] as const).map(item=><button type="button" key={item} aria-pressed={scope===item} onClick={()=>setScope(item)}>{purpose[item]}</button>)}
-      </div>
-      <small>{scope==='turn'?'设置随下一次发送生效。':side==='work'?'用于此会话的新委托。':'此会话后续发送时使用。'}</small>
-    </div>
     <div className={'wd-turn-layout'+(partners.length>1?' grouped':'')}>
       {partners.length>1&&<aside className="wd-turn-people" aria-label="选择伙伴">{partners.map(id=>{
         const available=choices.some(item=>item.member.provider===id)||chatApi?.[id]?.unavailable;
@@ -112,10 +101,10 @@ export function WorkspaceTurnConfig({side,pureChat,grouped,partners,initialScope
       <section className="wd-turn-panel" aria-label="伙伴配置">
         <div className="wd-turn-person">
           <WorkspaceAvatar provider={active}/>
-          <div><b>{partnerName(active)}</b><small>{reason?'API · '+api?.member.model:value?(source==='待保存'?source:'当前取自'+source):own.length?'请选择可用连接':'无可用连接'}</small></div>
+          <div><b>{partnerName(active)}</b><small>{reason?'API · '+api?.member.model:value?source:own.length?'请选择可用连接':'无可用连接'}</small></div>
           {grouped&&side==='chat'&&(own.length>0||!!api?.unavailable)&&<button className="chip" type="button" aria-pressed={selected.includes(active)}
             onClick={()=>setSelected(previous=>previous.includes(active)?previous.filter(id=>id!==active):[...previous,active])}>
-            {selected.includes(active)?'移除点名':'加入本轮'}</button>}
+            {selected.includes(active)?'移除点名':'点名'}</button>}
           {grouped&&side==='work'&&value&&pickedWork!==active&&<button className="chip" type="button" onClick={()=>choose(value,value.settings)}>设为执行伙伴</button>}
         </div>
         {reason&&<p className="sub">{reason}。API 回复按用量计费。{own.length>0&&'下方配置适用于工作端。'}</p>}
@@ -169,7 +158,7 @@ export function WorkspaceTurnConfig({side,pureChat,grouped,partners,initialScope
                 onChange={event=>{
                   if(!value)return;
                   const access=event.target.value;
-                  const inherit=access===(value.connection.work_access||'workspace')&&!(inherited?.id===value.settings.id&&inherited.access);
+                  const inherit=access===(value.connection.work_access||'workspace');
                   choose(value,{...value.settings,access:inherit?undefined:access});
                 }}>
                 {!value&&<option value="">请选择连接</option>}
@@ -185,18 +174,18 @@ export function WorkspaceTurnConfig({side,pureChat,grouped,partners,initialScope
             const stamp=event.target.checked?selectionStamp(item.value):undefined;
             setAccepted(previous=>({...previous,[item.member.provider]:stamp}));
           }}/>
-          我确认本轮对 {partnerName(item.member.provider)} 使用完全访问权限
+          我确认此次对 {partnerName(item.member.provider)} 使用完全访问权限
         </label>)}
       </section>
     </div>
     <footer className="wd-turn-footer">
       {!editsValid&&<small role="status">连接有变化，请重新选择。</small>}
       <a href={'#settings/models/'+encodeURIComponent(active)+'/'+side+(selectedChoice?'~'+encodeURIComponent(selectedChoice.connection.id):'')} onClick={onCancel}>伙伴默认</a>
-      {(existing[slot]||edited)&&<button type="button" className="trace" onClick={()=>change(null)}>恢复继承</button>}
+      {(session[slot]||prepared[slot]||edited)&&<button type="button" className="trace" onClick={()=>change(null)}>恢复继承</button>}
       <span className="spacer"/>
       <button type="button" className="secondary" onClick={onCancel}>取消</button>
-      <button type="button" className="primary" disabled={!canApply} onClick={()=>onSave(scope,changes[scope],selected,Object.fromEntries(approvals.map(item=>[item.member.provider,accepted[item.member.provider]])))}>
-        {scope==='turn'?'应用到本轮':'保存会话设置'}
+      <button type="button" className="primary" disabled={!canApply} onClick={()=>onSave(changes,selected,Object.fromEntries(approvals.map(item=>[item.member.provider,accepted[item.member.provider]])))}>
+        保存设置
       </button>
     </footer>
   </dialog>;
