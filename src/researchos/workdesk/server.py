@@ -152,6 +152,8 @@ class Handler(BaseHTTPRequestHandler):
             elif parsed.path=='/api/v1/file-inspect':value=self.server.service.file_inspector.inspect(args.get('project',[''])[0],args.get('file',[''])[0],args.get('objects',[''])[0]=='1',args.get('sheet',[None])[0])
             elif parsed.path=='/api/v1/file-selections':value=self.server.service.file_inspector.selections(args.get('project',[''])[0])
             elif parsed.path=='/api/v1/result-catalog':value=self.server.service.results.catalog(args.get('task',[None])[0])
+            elif parsed.path=='/api/v1/generated-image':
+                value=self.server.service.results.images.preview(*(args.get(k,[''])[0] for k in ('scope','owner','entry','sha256')))
             elif parsed.path=='/api/v1/result-preview':value=self.server.service.results.preview(args.get('id',[''])[0],args.get('file',[''])[0],args.get('snapshot_hash',[''])[0],args.get('baseline_file',[None])[0])
             elif parsed.path=='/api/v1/workspace-work-export':
                 value=self.server.service.workspace_work.export(args.get('chat_id',[None])[0],args.get('channel',[None])[0])

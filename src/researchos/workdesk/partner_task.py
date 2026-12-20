@@ -378,6 +378,11 @@ def normalize(run, task, attempt, *, stop_requested=False, db=None):
     answer = result.get('text', result.get('output', ''))
     if not isinstance(answer, str):
         answer = ''
+    if db is not None and normalized == 'COMPLETED' and not answer.strip():
+        # An image-only response is a usable reply. Keep the original native result intact.
+        from .generated_images import generated
+        if next(generated(db, run), None):
+            answer = '已生成图片。'
     remote=run.get('remote_state','NOT_SENT' if state=='FAILED_NO_SEND' else 'UNKNOWN')
     rejection = (_verified_subscription_rejection(db, run, task, attempt)
                  if db is not None and not stopped and normalized == 'FAILED' else None)

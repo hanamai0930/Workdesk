@@ -199,6 +199,8 @@ class Handler(BaseHTTPRequestHandler):
                     endpoint, fields = 'fixed-artifact-preview', ('item', 'run', 'version', 'file')
                 elif source == 'result':
                     endpoint, fields = 'result-preview', ('id', 'snapshot_hash', 'file')
+                elif source == 'native':
+                    endpoint, fields = 'generated-image', ('scope', 'owner', 'entry', 'sha256')
                 else:
                     raise ValueError('图片成果来源无效。')
                 value = self.server.backend.request(endpoint + '?' + urlencode({k: args.get(k, [''])[0] for k in fields}))

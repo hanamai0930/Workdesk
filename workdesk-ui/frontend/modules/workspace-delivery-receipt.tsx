@@ -3,6 +3,7 @@ import {ArrowUpRight} from 'lucide-react';
 import {coreClient} from '../core/client';
 import {partnerDisplayName as partnerName} from '../lib/partner-labels';
 import {WorkspaceAvatar} from './workspace-avatar';
+import {OutputImages} from '../components/output-images';
 import type {DeliveryVerification,WorkReceipt} from './workspace-chat-data';
 import {DeliveryFiles,UnarchivedFiles} from './workspace-delivery-preview';
 import './workspace-delivery-receipt.css';
@@ -23,6 +24,7 @@ function Message({receipt,provider,href}:Omit<Props,'mode'>){
   return <article className="task-receipt wd-delivery-message" data-work-receipt={receipt.work_id} data-receipt-style="message">
     <time dateTime={at.toISOString()}>{clock.format(at)}</time>
     <span>{provider&&partnerName(provider)+' '}{receipt.text}</span>
+    <OutputImages images={receipt.output_images}/>
     <WorkLink href={href}/>
   </article>;
 }
@@ -66,6 +68,7 @@ function PreviewReply({receipt,provider,href}:Omit<Props,'mode'>){
       </div>}
       {preview.verification&&<p className="sub">交付自检 · {verificationLabels[preview.verification]}</p>}
       {preview.unarchived&&receipt.attempt_id&&<UnarchivedFiles work={receipt.work_id} attempt={receipt.attempt_id} files={preview.current_files??[]}/>}
+      <OutputImages images={receipt.output_images}/>
       <Artifacts receipt={receipt} files={preview.files} href={href}/>
     </div>
   </article>;

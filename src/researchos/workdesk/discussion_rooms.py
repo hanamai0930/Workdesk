@@ -838,6 +838,7 @@ class DiscussionRooms:
                         images.extend(referenced_images(db,identity,original,references.get(original,[]),message['text']))
                     if images:
                         message['output_images']=images[:12]
+                self.s.results.images.room(db, room, room['display_messages'], archived=False)
                 self.enrich_pending(db,room)
                 return {'room':room,'connections':connections,'no_dispatch':True}
             return {'rooms':[ {k:r[k] for k in ('id','revision','title','project_id','participants','updated','pending','problem')}

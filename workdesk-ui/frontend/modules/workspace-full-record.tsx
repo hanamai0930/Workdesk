@@ -1,5 +1,6 @@
 import {useEffect,useMemo,useState} from 'react';
 import {Button} from '../components/ui/button';
+import {OutputImages, type OutputImage} from '../components/output-images';
 import {coreClient} from '../core/client';
 import {partnerDisplayName as partnerName} from '../lib/partner-labels';
 import {messageAuthor,quoteHref,roomName,workspaceHref,workState,type View,type WorkDetail} from './workspace-chat-data';
@@ -11,7 +12,7 @@ type VersionTab='before'|'after'|'diff';
 type Category='委托'|'分工'|'工作端事件'|'工具调用'|'审批'|'失败与重试'|'文件版本'|'交付与验收';
 type Entry={
   id:string;at?:number;round?:number;actor:string;type:Category;title:string;body?:string;
-  legacy?:{work:string;attempt:string};delivered?:boolean;
+  legacy?:{work:string;attempt:string};delivered?:boolean;images?:OutputImage[];
   links?:{label:string;href:string}[];version?:{attempt:string;tab:VersionTab};
 };
 type Payload=Record<string,unknown>;
@@ -263,8 +264,8 @@ export function WorkspaceFullRecord({work,view,onVersion}:{
     for(const [i,round] of work.rounds.entries()){
       const actor=partnerName(work.partner_id);
       const links=round.run_id?[{label:'打开原生运行',href:'#work/partners/run/'+encodeURIComponent(round.run_id)}]:undefined;
-      if(round.answer)timeline.push({id:round.attempt_id+'/answer',round:i+1,at:round.version?.at,actor,type:'工作端事件',title:'本轮回复',body:round.answer,links,delivered:!!round.delivery,
-        legacy:round.delivery&&!Object.keys(round.delivery.manifest||{}).length&&!round.delivery.sha256&&/\]\(/.test(round.answer)?
+      if(round.answer||round.output_images?.length)timeline.push({id:round.attempt_id+'/answer',round:i+1,at:round.version?.at,actor,type:'工作端事件',title:'本轮回复',body:round.answer,images:round.output_images,links,delivered:!!round.delivery,
+        legacy:round.delivery&&!Object.keys(round.delivery.manifest||{}).length&&!round.delivery.sha256&&/\]\(/.test(round.answer||'')?
           {work:work.id,attempt:round.attempt_id}:undefined});
       if(round.problem)timeline.push({id:round.attempt_id+'/problem',round:i+1,actor,type:'失败与重试',title:workState(round.state),body:round.problem,links});
       if(round.version){
@@ -383,7 +384,7 @@ function RecordTimeline({entries,rounds,focus,loading,unavailable,onRefresh,onVe
     {unavailable>0&&<p role="alert">{unavailable} 个记录来源暂时无法读取。</p>}
     {!result.length&&!loading&&<p role="status">{entries.length?'未找到匹配记录。':'暂无工作记录。'}</p>}
     <div className="wd-record-events">{result.slice((current-1)*limit,current*limit).map(entry=><details key={entry.id} onToggle={event=>{
-      if(!entry.legacy)return;
+      if(!entry.legacy&&!entry.images?.length)return;
       const open=event.currentTarget.open;
       setExpanded(previous=>{
         const next=new Set(previous);
@@ -399,6 +400,7 @@ function RecordTimeline({entries,rounds,focus,loading,unavailable,onRefresh,onVe
       </summary>
       {entry.legacy&&expanded.has(entry.id)&&<ReplyAttachments {...entry.legacy}/>}
       {entry.body&&<pre>{entry.body}</pre>}
+      {!!entry.images?.length&&expanded.has(entry.id)&&<OutputImages images={entry.images}/>}
       {(entry.links||entry.version)&&<div className="tabline">
         {entry.links?.map((link,i)=><a className="chip" key={link.href+i} href={link.href}>{link.label}</a>)}
         {entry.version&&onVersion&&<button className="chip" type="button" onClick={()=>onVersion(entry.version!.attempt,entry.version!.tab)}>查看文件版本</button>}

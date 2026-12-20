@@ -2,6 +2,8 @@
 .workspace-frame .wd-delivery-message {
   flex-wrap: nowrap;
 }
+.workspace-frame .wd-delivery-message:has(> .wd-output-images) { flex-wrap:wrap; }
+.workspace-frame .wd-delivery-message > .wd-output-images { order:1;flex:0 0 100%; }
 .workspace-frame .wd-delivery-message > span {
   min-width: 0;
   overflow: hidden;

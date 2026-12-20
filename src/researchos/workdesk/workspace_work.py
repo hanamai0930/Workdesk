@@ -649,8 +649,13 @@ class WorkspaceWork:
                 if attempt['state'] == 'COMPLETED':
                     answer = delivered_answer(db, attempt)
                     latest_delivery = work.get('delivery')
+                    shown = (delivery_manifest(work, latest_delivery)
+                             if latest_delivery and latest_delivery['attempt_id'] == attempt['id'] else {})
+                    images = self.s.results.images.work(db, work, attempt['id'], shown)
+                    if images:
+                        row['output_images'] = images
                     if latest_delivery and latest_delivery['attempt_id'] == attempt['id']:
-                        if delivery_manifest(work, latest_delivery):
+                        if shown:
                             row['outcome'] = outcome(answer, has_files=True)
                         elif any(answer_names(Path(attempt['workspace']), answer)):
                             from .workspace_delivery_receipt import current_names
@@ -672,6 +677,9 @@ class WorkspaceWork:
                         text += f'（第 {index + 1} 版）'
                     receipts.append({'id': identity, 'work_id': work['id'], 'channel': work['origin']['channel'],
                                      'provider':work['partner_id'], 'at': delivery['at'], 'text': text, 'attempt_id': attempt_id, 'version': index + 1})
+                    images = self.s.results.images.work(db, work, attempt_id, delivery_manifest(work, delivery))
+                    if images:
+                        receipts[-1]['output_images'] = images
             from .workspace_collaboration import catalog_records, delivery_receipts
             receipts.extend(delivery_receipts(self.s, db, chat_id))
             return {'tasks': tasks, 'followups': followups, 'receipts': sorted(receipts, key=lambda item: (item['at'], item['id'])),
@@ -763,6 +771,7 @@ class WorkspaceWork:
         run, approvals = self.observed_run(db, work, attempt)
         from .workspace_replies import supports_current_supplement
         return {'attempt_id': attempt['id'], 'state': 'WAITING_APPROVAL' if approvals else self.round_state(work, instruction, attempt),
+                'output_images': self.s.results.images.work(db, work, attempt['id']) if attempt['state'] == 'COMPLETED' else [],
                 'answer': delivered_answer(db, attempt), 'run_id': run['id'] if run else result.get('partner_run_id'),
                 'progress': self.progress(run, attempt, instruction['at']) if not approvals else None,
                 'version': version, 'can_steer': bool(supplements.available(attempt) and run and supports_current_supplement(run)),

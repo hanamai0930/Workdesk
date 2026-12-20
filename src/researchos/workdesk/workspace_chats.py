@@ -711,6 +711,7 @@ class WorkspaceChats:
                 return value
             chat = self.chat(db, identity)
             room = self._room(db, chat, channel or 'group')
+            self.s.results.images.room(db, room, room['messages'])
             for message in room['messages']:
                 message['text_sha256'] = text_hash(message['text'])
             self.s.discussion_rooms.enrich_pending(db, room)

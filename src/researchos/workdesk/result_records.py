@@ -155,7 +155,11 @@ def preview_file(folder, name, expected):
 
 
 class Results:
-    def __init__(self,service):self.s=service;self.c=service.collaboration
+    def __init__(self, service):
+        from .generated_images import ImageOutputs
+        self.s = service
+        self.c = service.collaboration
+        self.images = ImageOutputs(service)
     def handlers(self):return {'result.capture':self.capture,'result.verify':self.verify,'result.decide':self.decide,'result.task-complete':self.complete_task}
 
     def complete_task(self,db,p):
