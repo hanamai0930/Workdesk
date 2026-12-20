@@ -228,7 +228,7 @@ export function WorkspaceFrame({view,navigation,children,folder,chats=[],project
           {onRegisterWorkspace&&<IconButton icon={FolderPlus} label="新建工作区" onClick={onRegisterWorkspace}/>}
         </div>
         <button type="button" className="newchat" onClick={onNewChat}><SquarePen aria-hidden="true"/>新聊天</button>
-        <div className="navscroll">{navigation&&<div className="label">我的工作区</div>}{navigation}</div>
+        <div className="navscroll">{navigation}</div>
         <div className="navfoot">{space?<button type="button" className="workspace-local-space" aria-haspopup="dialog" onClick={()=>setSpaceOpen(true)}>
           <span><HardDrive aria-hidden="true"/>本地空间</span><small>{localSpace(space.used_bytes)}</small>
           {space.state!=='available'||space.volumes.some(volume=>volume.state!=='available')?

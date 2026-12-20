@@ -314,7 +314,9 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
   const [pending,setPending]=useState(coreClient.uncertainCommands);
   const [split,setSplit]=useState(false);
   const [focusedSide,setFocusedSide]=useState<Side>(view.side);
-  const [showPeers,setShowPeers]=useState(true);
+  const [singlePeers,setSinglePeers]=useState(true);
+  const [temporaryPeers,setTemporaryPeers]=useState(false);
+  const [readerOpen,setReaderOpen]=useState(false);
   const [showFiles,setShowFiles]=useState(false);
   const [fileFolder,setFileFolder]=useState('');
   function revealFolder(folder:string){
@@ -1214,6 +1216,14 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
     ...workMessages.filter(message=>!chapter||showEarlier||message.at>chapter.at||message.id===view.messageId)
       .map(message=>({at:message.at,task:undefined,message,turn:undefined}))].sort((left,right)=>left.at-right.at);
   const visibleSides:Side[]=chatOnly?['chat']:split&&!view.taskId?['chat','work']:[showFiles?focusedSide:view.side];
+  const comparing=comparisonOpen&&selected.length>=2&&!view.taskId&&!showFiles&&(split||view.side==='chat');
+  const withInspector=!chatOnly&&(!!view.taskId||showFiles);
+  // Reopening the rail while panes share space only applies to this layout.
+  // The user's single-pane choice survives changes between nested panels.
+  const divided=visibleSides.length===2||comparing||withInspector||readerOpen;
+  const showPeers=divided?temporaryPeers:singlePeers;
+  const setShowPeers=divided?setTemporaryPeers:setSinglePeers;
+  useLayoutEffect(()=>setTemporaryPeers(false),[key,visibleSides.length,comparing,view.taskId,showFiles,readerOpen]);
   function continueTeam(team:TeamWork) {
     setPreparedTeam(undefined);
     const destination=sideKey('work');
@@ -2099,12 +2109,12 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
             <Globe2 aria-hidden="true"/><span>官方网页聊天</span></a></div>
         </nav>
         <WorkspacePaneBoundary pane="partners"/>
-        <div data-focus={focusedSide} className={'panes'+(visibleSides.length===2?' split':'')+(view.taskId||showFiles?' with-inspector':'')}>
-          {comparisonOpen&&selected.length>=2&&!view.taskId&&!showFiles&&(split||view.side==='chat')?
+        <div data-focus={focusedSide} className={'panes'+(visibleSides.length===2?' split':'')+(withInspector?' with-inspector':'')}>
+          {comparing?
             <CandidateCompare messages={messages.filter(item=>selected.includes(item.id))} view={view}
               onQuote={quote=>{addQuote(quote);setComparison({key,ids:selected,open:false});}} onClose={()=>setComparison({key,ids:selected,open:false})}/>:
             visibleSides.map(side=><Fragment key={side}>{pane(side)}{side==='chat'&&visibleSides.length===2&&<WorkspacePaneBoundary pane="split"/>}</Fragment>)}
-          {!chatOnly&&(view.taskId||showFiles)&&<WorkspacePaneBoundary pane="inspector"/>}
+          {withInspector&&<WorkspacePaneBoundary pane="inspector"/>}
           {!chatOnly&&view.taskId&&<WorkInspector key={view.taskId+(view.taskFile?':file':'')+':'+(view.workVersion||'')} id={view.taskId} view={view} refreshKey={String(workRevision)+':'+revision} onRefresh={reload}
              onDelivered={detail=>{
                setWorkData(previous=>{
@@ -2117,7 +2127,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
              onDecisionSource={blocked?undefined:(...source)=>void openWorkDecision(...source)}
              onFollowup={(task,basedOn,currentBase)=>{selectFollowup(task,view.side,basedOn,currentBase);location.hash=workspaceHref(chat.id,view.channel,view.side);}}/>}
           {!chatOnly&&chat.project_id&&!view.taskId&&showFiles&&<WorkspaceFileSidebar key={chat.project_id+':'+fileFolder} project={chat.project_id} initialFolder={fileFolder} onReference={addObject} onTarget={selectTarget} onClose={()=>setShowFiles(false)}/>}
-          <DeliveryReader key={JSON.stringify([chat.id,view.channel,view.side,view.taskId,showFiles,receiptStyle])}/>
+          <DeliveryReader key={JSON.stringify([chat.id,view.channel,view.side,view.taskId,showFiles,receiptStyle])} onOpenChange={setReaderOpen}/>
         </div>
       </div>
     </>}

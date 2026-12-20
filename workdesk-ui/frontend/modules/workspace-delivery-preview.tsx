@@ -1,4 +1,4 @@
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {FileText,PanelRight,X} from 'lucide-react';
 import {coreClient} from '../core/client';
 import {fileBlob,FileButton,FileSurface,FileTools,useFileMenu,type FileActions} from '../components/file-actions';
@@ -97,10 +97,16 @@ export function DeliveryFileLink(source:Source){
   </FileButton>{modal}</>;
 }
 
-export function DeliveryReader(){
+export function DeliveryReader({onOpenChange}:{onOpenChange:(open:boolean)=>void}){
   const marker=useRef<HTMLSpanElement>(null);
   const close=useRef<HTMLButtonElement>(null);
   const [file,setFile]=useState<OpenFile>();
+  const open=!!file;
+  useLayoutEffect(()=>{
+    if(!open)return;
+    onOpenChange(true);
+    return ()=>onOpenChange(false);
+  },[open,onOpenChange]);
   useEffect(()=>{
     const panes=marker.current?.closest('.panes');
     if(!panes)return;
