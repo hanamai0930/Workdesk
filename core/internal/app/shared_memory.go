@@ -834,7 +834,14 @@ func (a *App) memoryRead(path string, q url.Values) (any, error) {
 		refs, e := localMemorySources(s, q.Get("project_id"), q.Get("room_id"))
 		return map[string]any{"sources": refs}, e
 	}
-	return memoryContext(s, q, policy)
+	result, err := memoryContext(s, q, policy)
+	if err == nil && q.Get("view") == "topics" {
+		// Only group the matches the caller can read. A topic must never
+		// pull in a second source outside the selected project or room.
+		matches, _ := result["memories"].([]memoryRecord)
+		result["topics"], result["materials"] = memoryTopics(matches)
+	}
+	return result, err
 }
 func (a *App) memoryCallback(method string, p map[string]any) (any, error) {
 	if method == "memory.room-action" {
@@ -979,6 +986,9 @@ func memoryContext(s *storage.Session, q url.Values, policy memoryPolicy) (map[s
 			continue
 		}
 		if topic == "" && !sameProject && !matchedLink && !globalInstruction {
+			continue
+		}
+		if _, ok := memoryReading(row); !ok {
 			continue
 		}
 		if row.RecordType == "user_instruction" {

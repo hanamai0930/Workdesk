@@ -33,7 +33,7 @@ export const deliverySourceLine=/(?:^|\n)交付来源 [a-f0-9-]{36} @ [a-f0-9]{6
 function* plainMarkers(text:string,commands=false){
   const source=deliverySourceLine.exec(text);
   let code='';
-  for(const token of text.matchAll(commands?/`+|~{3,}|[@＠/／]/g:/`+|~{3,}|[@＠]/g)){
+  for(const token of text.matchAll(commands?/`+|~{3,}|[@＠/／#＃~～〜]/g:/`+|~{3,}|[@＠]/g)){
     const start=token.index!,marker=token[0];
     if(source&&start>=source.index)break;
     if(code){
@@ -41,7 +41,7 @@ function* plainMarkers(text:string,commands=false){
       continue;
     }
     if(text[start-1]==='\\')continue;
-    if(marker[0]==='`'||marker[0]==='~'){code=marker;continue;}
+    if(marker[0]==='`'||marker[0]==='~'&&marker.length>=3){code=marker;continue;}
     yield start;
   }
 }
@@ -116,17 +116,17 @@ function partnerSuggestions(query:string){
   return matches.filter(m=>!direct||m.score<=2).sort((a,b)=>a.score-b.score);
 }
 
-export function workspaceCompletion(text:string,caret:number,skills=true){
+export function workspaceCompletion(text:string,caret:number,skills=true,chats=true){
   if(caret<=0||caret>text.length)return;
   const tail=text.slice(Math.max(0,caret-128),caret);
-  const offset=Math.max(tail.lastIndexOf('@'),tail.lastIndexOf('＠'),tail.lastIndexOf('/'),tail.lastIndexOf('／'));
+  const offset=Math.max(...Array.from('@＠/／#＃~～〜',c=>tail.lastIndexOf(c)));
   if(offset<0)return;
   const start=caret-tail.length+offset;
   const query=fold(tail.slice(offset+1));
-  const command=/[/／]/.test(text[start]);
-  if(command&&!skills)return;
-  const skill=command?/^(?:skill|技能)(?:[ :]+([^\s/:]*))?$/u.exec(query):null;
-  if(command&&!skill&&!'skill'.startsWith(query)&&!'技能'.startsWith(query))return;
+  const marker=fold(text[start]),command=marker!=='@';
+  if(command&&(marker==='#'?!chats:!skills))return;
+  const skill=marker==='/'?/^(?:skill|技能)(?:[ :]+([^\s/:]*))?$/u.exec(query):null;
+  if(command&&!skill&&(/^[\s.\d]|[\s/:\\#~〜`]/u.test(query)||/^[\/\\#＃~～〜]/.test(text.slice(caret))))return;
   if(!command&&(/^\s|[\r\n\t]/u.test(query)||/^(?:\.\w|\(|\/(?!skill\b|技能))/.test(text.slice(caret))))return;
   const left=text.slice(0,start);
   const boundary=command?/\s/:before;
@@ -136,7 +136,12 @@ export function workspaceCompletion(text:string,caret:number,skills=true){
     if(marker>=start){found=marker===start;break;}
   }
   if(!found)return;
-  if(command)return {kind:skill?'skill' as const:'command' as const,start,caret,query:skill?.[1]||''};
+  if(marker==='#')return {kind:'chat' as const,start,caret,query};
+  if(command&&marker!=='/')return {kind:'prompt' as const,start,caret,query};
+  if(command){
+    const prefix=!skill&&('skill'.startsWith(query)||'技能'.startsWith(query));
+    return {kind:prefix?'command' as const:'skill' as const,start,caret,query:skill?skill[1]||'':query};
+  }
   const partners=partnerSuggestions(query);
   if(!partners.length)return;
   const opening=/^[\s、，,]*$/u.test(retainWorkspaceMentions(left,[]));

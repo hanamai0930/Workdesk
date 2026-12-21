@@ -415,12 +415,6 @@ function FilePreview({ item }: { item: Item }) {
 }
 
 export function ResourceSpace({ routeKey, onNewPresentation }: { routeKey?: string; onNewPresentation?: () => void }) {
-  const route = routeKey || location.hash;
-  if (/^#?resources\/memory(?:[?/#]|$)/.test(route)) return <ProjectMemory route={route}/>;
-  return <ResourceCatalog routeKey={routeKey} onNewPresentation={onNewPresentation}/>;
-}
-
-function ResourceCatalog({ routeKey, onNewPresentation }: { routeKey?: string; onNewPresentation?: () => void }) {
   const rawRoute = routeKey || location.hash;
   const [path, rawParams = ''] = rawRoute.split('?');
   const params = new URLSearchParams(rawParams);
@@ -432,6 +426,7 @@ function ResourceCatalog({ routeKey, onNewPresentation }: { routeKey?: string; o
   const collectionId = view === 'knowledge' ? identity : '';
   const showingCollections = view === 'knowledge' && !id;
   const showingLibrary = view === 'library';
+  const showingMemory = view === 'memory';
   const writing = showingCollections && ['record','memory_id','message_id'].some(key=>params.has(key));
   const [knowledgeType,setKnowledgeType]=useState('');
   const [catalog, setCatalog] = useState<Catalog>({ items: [], collections: [] });
@@ -459,7 +454,7 @@ function ResourceCatalog({ routeKey, onNewPresentation }: { routeKey?: string; o
   const appliedRoute = useRef(rawRoute);
   const term = (appliedRoute.current===rawRoute ? query : params.get('q')||'').trim();
   const requestParams = new URLSearchParams({view: inTrash ? 'trash' : 'active'});
-  if(term&&!showingItem&&!showingLibrary&&!writing)requestParams.set('q',term);
+  if(term&&!showingItem&&!showingLibrary&&!showingMemory&&!writing)requestParams.set('q',term);
   if(collectionId)requestParams.set('collection_id',collectionId);
   // The active catalog supplies the same data to notes, recent items and the knowledge home.
   const listingKey = requestParams.toString();
@@ -615,7 +610,7 @@ function ResourceCatalog({ routeKey, onNewPresentation }: { routeKey?: string; o
         </section>
       </div>
     </aside>
-    {showingLibrary?<ProjectLibrary route={rawRoute}/>:<div className="wd-resource-content" aria-busy={busy}>
+    {showingMemory?<ProjectMemory route={rawRoute}/>:showingLibrary?<ProjectLibrary route={rawRoute}/>:<div className="wd-resource-content" aria-busy={busy}>
       {collectionId&&<a className="wd-resource-back" href="#resources/knowledge"><ArrowLeft size={15}/>知识库</a>}
       <header className="wd-resource-header">
         <div>

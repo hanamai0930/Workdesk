@@ -5,14 +5,16 @@ import {partnerIds} from '../lib/partner-labels';
 import {messageAuthor,quoteRange,roomName,type CapturedQuote,type ChatRead,type WorkspaceChat} from './workspace-chat-data';
 import {capabilityKey,workspaceSkillOptions,type WorkspaceMethod} from './workspace-methods';
 import {uploadWorkspaceFile,type WorkspaceObjectReference} from './workspace-file-sidebar';
+import {matchingChats} from './workspace-units';
 import './workspace-picker.css';
 
 type Category='all'|'chat'|'skill'|'file';
 type Directory={files:{file:string;name:string;directory:boolean;bytes:number|null}[];limited?:boolean};
 type FileVersion={file:string;sha256:string;bytes:number};
-export type PickerAction={label:string;icon:LucideIcon;hint?:string;run:()=>void};
-type Row=PickerAction & {key:string;group?:string;title?:string;next?:boolean;selected?:boolean;shortcut?:string};
+export type PickerAction={label:string;icon:LucideIcon;hint?:string;shortcut?:string;run:()=>void};
+type Row=PickerAction & {key:string;group?:string;title?:string;next?:boolean;selected?:boolean};
 type Props={
+  startChat?:WorkspaceChat;
   startFiles:boolean;project:string|null;projectName?:string;chats:WorkspaceChat[];chatId:string;channel:string;
   method?:WorkspaceMethod;objects:WorkspaceObjectReference[];quotes:CapturedQuote[];allowSkills:boolean;allowReferences:boolean;
   actions:PickerAction[];chooseProject?:()=>void;
@@ -41,12 +43,14 @@ function useSource<T>(url:string,read:(url:string,signal:AbortSignal)=>Promise<T
   return value?.url===url?value:undefined;
 }
 
-export function WorkspacePicker({startFiles,project,projectName,chats,chatId,channel,method,objects,quotes,allowSkills,allowReferences,actions,chooseProject,update,dismiss}:Props){
+export function WorkspacePicker({startFiles,startChat,project,projectName,chats,chatId,channel,method,objects,quotes,allowSkills,allowReferences,actions,chooseProject,update,dismiss}:Props){
   const root=useRef<HTMLDivElement>(null),search=useRef<HTMLInputElement>(null),local=useRef<HTMLInputElement>(null);
   const id=useId();
-  const [tab,setTab]=useState<Category>(startFiles?'file':'all');
+  const [tab,setTab]=useState<Category>(startChat?'chat':startFiles?'file':'all');
   const [query,setQuery]=useState(''),[index,setIndex]=useState(0);
-  const [source,setSource]=useState<{chat:WorkspaceChat;channel:string}>();
+  const [source,setSource]=useState<{chat:WorkspaceChat;channel:string}|undefined>(()=>startChat&&({
+    chat:startChat,channel:startChat.id===chatId?channel:startChat.last_channel||'group',
+  }));
   const [picked,setPicked]=useState<CapturedQuote[]>([]);
   const [folder,setFolder]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
   const q=normalize(query);
@@ -96,7 +100,7 @@ export function WorkspacePicker({startFiles,project,projectName,chats,chatId,cha
   function back(){
     if(source)go('chat');
     else if(folder)go('file',folder.split('/').slice(0,-1).join('/'));
-    else if(!all)go('all');
+    else if(!all&&!startChat)go('all');
     else dismiss(true);
   }
   async function attach(item:File|string){
@@ -123,15 +127,14 @@ export function WorkspacePicker({startFiles,project,projectName,chats,chatId,cha
     const quick:Row[]=[];
     if(allowReferences)quick.push(
       {key:'files',icon:Paperclip,label:'文件和文件夹',hint:project?'引用项目资料或导入本机文件':'选择项目后引用资料',shortcut:'Ctrl+U',run:()=>go('file')},
-      {key:'chats',icon:MessageSquare,label:'引用聊天',hint:'选择要带入的消息',next:true,run:()=>go('chat')});
-    if(allowSkills)quick.push({key:'skills',icon:Sparkles,label:'选择技能',hint:'添加已启用的技能',shortcut:'/skill',run:()=>go('skill')});
-    if(chooseProject)quick.push({key:'project',icon:Folder,label:'在项目中工作',hint:projectName||'为新聊天选择项目',next:true,run:()=>{dismiss(false);chooseProject();}});
+      {key:'chats',icon:MessageSquare,label:'引用聊天',hint:'选择要带入的消息',shortcut:'#',run:()=>go('chat')});
+    if(allowSkills)quick.push({key:'skills',icon:Sparkles,label:'选择技能',hint:'添加已启用的技能',shortcut:'/',run:()=>go('skill')});
     for(const action of actions)quick.push({...action,key:action.label,run:()=>{dismiss(false);action.run();}});
+    if(chooseProject)quick.push({key:'project',icon:Folder,label:'在项目中工作',hint:projectName||'为新聊天选择项目',next:true,run:()=>{dismiss(false);chooseProject();}});
     rows.push(...quick.filter(row=>matches(row.label+' '+(row.hint||'')+' '+(row.shortcut||''))));
   }
   if(allowReferences&&(all||tab==='chat')&&!source){
-    const recent=chats.filter(chat=>chat.project_id===project&&!chat.archived&&matches(chat.title))
-      .sort((a,b)=>b.updated-a.updated);
+    const recent=matchingChats(chats,project,q);
     for(const chat of all&&!q?recent.slice(0,3):recent){
       const room=chat.id===chatId?channel:chat.last_channel||'group';
       rows.push({key:'chat:'+chat.id,group:group(q?'聊天':'最近聊天'),icon:MessageSquare,label:chat.title,
@@ -215,11 +218,15 @@ export function WorkspacePicker({startFiles,project,projectName,chats,chatId,cha
     if(active<=0)list.scrollTop=0;
     else list.querySelector('[data-active="true"]')?.scrollIntoView({block:'nearest'});
   },[active,current,query,tab,folder,source]);
+  function confirmQuotes(){
+    if(picked.length){update({quotes:[...quotes,...picked]});dismiss(true);}
+  }
   function keyboard(event:KeyboardEvent){
     if(event.nativeEvent.isComposing)return;
     if(event.ctrlKey&&event.key.toLowerCase()==='u'&&allowReferences){
-      event.preventDefault();if(!busy)go('file');return;
+      event.preventDefault();if(!busy&&!startChat)go('file');return;
     }
+    if(source&&event.key==='Enter'&&event.ctrlKey){event.preventDefault();confirmQuotes();return;}
     if(event.key==='Escape'){
       event.preventDefault();event.stopPropagation();
       if(query)reset();else back();
@@ -243,10 +250,10 @@ export function WorkspacePicker({startFiles,project,projectName,chats,chatId,cha
         onChange={event=>{setQuery(event.target.value);setIndex(0);setError('');}}/>
       <button type="button" aria-label="关闭选择器" onClick={()=>dismiss(true)}><X/></button>
     </div>
-    <div className="wd-pick-tabs" role="group" aria-label="选择类别">
+    {!startChat&&<div className="wd-pick-tabs" role="group" aria-label="选择类别">
       {(Object.keys(tabs) as Category[]).map(key=>(key==='all'||(key==='skill'?allowSkills:allowReferences))&&
         <button type="button" key={key} aria-pressed={tab===key} disabled={busy} onClick={()=>go(key)}>{tabs[key]}</button>)}
-    </div>
+    </div>}
     {(source||tab==='file'&&project||tab==='chat')&&<div className="wd-pick-path">
       <span className="cut" title={source?.chat.title||folder}>{source?.chat.title||folder||projectName||'独立聊天'}</span>
       {source?<select aria-label="选择聊天频道" value={source.channel} onChange={event=>go('chat','',{...source,channel:event.target.value})}>
@@ -271,8 +278,8 @@ export function WorkspacePicker({startFiles,project,projectName,chats,chatId,cha
       {notices.map(note=><p key={note} role="status">{note}</p>)}
     </div>
     {(busy||error)&&<p role={error?'alert':'status'}>{error||'正在准备文件…'}</p>}
-    {source&&<div className="wd-pick-confirm"><span>只添加选中的消息</span>
-      <button type="button" disabled={!picked.length} onClick={()=>{update({quotes:[...quotes,...picked]});dismiss(true);}}>
+    {source&&<div className="wd-pick-confirm"><span>{picked.length?'Ctrl + Enter 确认':'只添加选中的消息'}</span>
+      <button type="button" disabled={!picked.length} onClick={confirmQuotes}>
         引用所选{picked.length?' · '+picked.length:''}
       </button></div>}
   </div>;

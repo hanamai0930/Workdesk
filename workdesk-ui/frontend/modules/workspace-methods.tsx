@@ -23,10 +23,18 @@ export async function workspaceSkillOptions(signal:AbortSignal){
 export async function loadWorkspaceSkills(signal:AbortSignal){
   return (await workspaceSkillOptions(signal)).map(option=>option.value);
 }
+function enabledPresets(catalog:Catalog|undefined,work:boolean){
+  return (catalog?.scenes.presets||[]).filter(entry=>entry.enabled&&(work||!entry.extensions.length&&
+    !entry.capabilities.some(id=>Object.keys(catalog?.capabilities.find(item=>item.id===id)?.servers||{}).length)));
+}
+export async function workspacePromptOptions(signal:AbortSignal,work:boolean){
+  return enabledPresets(await coreClient.request<Catalog>('v1/extensions',{signal}),work)
+    .map(({name,id,revision})=>({name,id,revision}));
+}
 
 export function OptionalMethods({ref,value={},onChange,work=false,disabled=false}:{
   ref?:Ref<{show:()=>void}>;
-  value?:WorkspaceMethod; onChange:(next:WorkspaceMethod)=>void; work?:boolean; disabled?:boolean;
+  value?:WorkspaceMethod; onChange:(next:WorkspaceMethod,name?:string)=>void; work?:boolean; disabled?:boolean;
 }) {
   const dialog=useRef<HTMLDialogElement>(null);
   const [open,setOpen]=useState(false),[catalog,setCatalog]=useState<Catalog>(),[error,setError]=useState('');
@@ -37,8 +45,7 @@ export function OptionalMethods({ref,value={},onChange,work=false,disabled=false
     void coreClient.request<Catalog>('v1/extensions').then(data=>{if(active)setCatalog(data);},()=>{if(active)setError('无法读取提示词和技能。');});
     return ()=>{active=false;};
   },[open]);
-  const presets=(catalog?.scenes.presets||[]).filter(entry=>entry.enabled&&(work||!entry.extensions.length&&
-    !entry.capabilities.some(id=>Object.keys(catalog?.capabilities.find(item=>item.id===id)?.servers||{}).length)));
+  const presets=enabledPresets(catalog,work);
   const listed:Capability[]=enabledSkills(catalog).map(option=>option.value);
   if(work)for(const item of catalog?.extensions||[])if(item.enabled&&item.kind!=='WORKSPACE_COLLABORATION'){
     listed.push({kind:'mcp',id:item.id,revision:item.revision,name:item.name});
@@ -63,7 +70,7 @@ export function OptionalMethods({ref,value={},onChange,work=false,disabled=false
       {catalog&&<>
         <label>提示词预设<select value={preset?.id||''} onChange={event=>{
           const option=presets.find(entry=>entry.id===event.currentTarget.value);
-          onChange({...value,preset:option&&{id:option.id,revision:option.revision}});
+          onChange({...value,preset:option&&{id:option.id,revision:option.revision}},option?.name);
         }}><option value="">无</option>{presets.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
         {preset&&<details><summary>查看提示词与交付要求</summary><p>{preset.prompt}</p><p>{preset.output}</p></details>}
         {!!listed.length&&<fieldset><legend>按需加载</legend>{listed.map(entry=>{

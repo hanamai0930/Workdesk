@@ -167,7 +167,7 @@ func durableMemory(p memoryProposition, ref memorySource) bool {
 		// decision or preference on the user's behalf.
 		return p.Availability != "" && p.Subject != "未指明对象"
 	}
-	return p.State != "" || p.Availability != "" || len(p.Decisions)+len(p.Preferences)+len(p.Instructions) > 0 ||
+	return p.Description != "" || p.State != "" || p.Availability != "" || len(p.Decisions)+len(p.Preferences)+len(p.Instructions) > 0 ||
 		(len(p.Next) > 0 && p.Subject != "未指明对象" && len(p.Reopen) > 0)
 }
 

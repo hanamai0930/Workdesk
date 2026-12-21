@@ -496,6 +496,7 @@ func (a *App) readProjectMemory(path string, q url.Values) (any, error) {
 		parsed, superseded = memoryTimeline(rows.Rows)
 	}
 	historyCount := 0
+	var current []memoryRecord
 	seen := map[string]bool{}
 	if kind == memoryKind {
 		for _, memory := range parsed {
@@ -513,6 +514,9 @@ func (a *App) readProjectMemory(path string, q url.Values) (any, error) {
 				continue
 			}
 			memoryPointers(&memory)
+			if !historical {
+				current = append(current, memory)
+			}
 			if historical && len([]rune(memory.Body)) > 140 {
 				memory.Body = string([]rune(memory.Body)[:140]) + "…"
 			}
@@ -538,7 +542,11 @@ func (a *App) readProjectMemory(path string, q url.Values) (any, error) {
 		return map[string]any{"handoff": values[0]}, nil
 	}
 	if kind == memoryKind {
-		return map[string]any{"memories": values, "history_count": historyCount}, nil
+		result := map[string]any{"memories": values, "history_count": historyCount}
+		if q.Get("history") != "true" {
+			result["topics"], result["materials"] = memoryTopics(current)
+		}
+		return result, nil
 	}
 	return map[string]any{"handoffs": values}, nil
 }

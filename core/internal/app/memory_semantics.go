@@ -10,7 +10,7 @@ import (
 	"workdesk/core/internal/storage"
 )
 
-const localMemorySemantics = "local-source-clauses/3"
+const localMemorySemantics = "local-source-clauses/4"
 
 // This parser extracts bounded propositions and their causal/temporal links
 // from saved local text. It neither calls a model nor treats suggestions,
@@ -27,6 +27,8 @@ type memoryProposition struct {
 	Instructions []string
 	Attempts     []string
 	Progress     []string
+	Description  string
+	Details      []string
 }
 
 var memoryEntity = regexp.MustCompile(`[A-Za-z][A-Za-z0-9_.+-]{1,50}`)
@@ -118,16 +120,42 @@ func memoryExtractPropositions(ref memorySource) []memoryProposition {
 	groups := map[string]*memoryProposition{}
 	order := []string{}
 	carry := ""
+	var described *memoryProposition
 	sentence := strings.Builder{}
 	process := func(text string, question bool) {
 		text = strings.TrimSpace(text)
-		if text == "" || !memorySentenceIsFactual(text, question) {
+		if text == "" {
+			return
+		}
+		previous := described
+		described = nil
+		if !memorySentenceIsFactual(text, question) {
 			return
 		}
 		// A committed rule and its qualifiers form one fact. Splitting every
 		// comma loses exceptions and ordering ("先…，再…"). Keep these short
 		// statements intact but still split independent facts and causal links.
 		if ref.Role == "user" {
+			if subject := memorySelfTitle(text); subject != "" {
+				// Don't fall through as an instruction via “长期” when a
+				// statement was actually a quote, a prompt or a question.
+				if !memorySelfStatement(ref, text) {
+					return
+				}
+				key := "description:" + text
+				if groups[key] == nil {
+					groups[key] = &memoryProposition{Subject: subject, Description: text}
+					order = append(order, key)
+				}
+				described = groups[key]
+				carry = ""
+				return
+			}
+			if previous != nil && memorySelfDetail(ref, previous, text) {
+				previous.Details = append(previous.Details, text)
+				described = previous
+				return
+			}
 			if p, ok := memoryRule(text); ok {
 				carry = p.Subject
 				key := "rule:" + text
@@ -247,7 +275,7 @@ func memoryExtractPropositions(ref memorySource) []memoryProposition {
 		p.Instructions = memoryUnique(p.Instructions, 2)
 		p.Attempts = memoryUnique(p.Attempts, 3)
 		p.Progress = memoryUnique(p.Progress, 3)
-		if p.State != "" || p.Availability != "" || len(p.Reasons)+len(p.Reopen)+len(p.Next)+len(p.Decisions)+len(p.Preferences)+len(p.Instructions)+len(p.Attempts)+len(p.Progress) > 0 {
+		if p.Description != "" || p.State != "" || p.Availability != "" || len(p.Reasons)+len(p.Reopen)+len(p.Next)+len(p.Decisions)+len(p.Preferences)+len(p.Instructions)+len(p.Attempts)+len(p.Progress) > 0 {
 			result = append(result, p)
 		}
 	}
@@ -274,6 +302,8 @@ func memoryAddFacts(lines []string, label string, values []string) []string {
 }
 func memorySemanticBody(p memoryProposition, ref memorySource) string {
 	lines := []string{}
+	lines = memoryAddLine(lines, "自述", p.Description)
+	lines = memoryAddFacts(lines, "要点", p.Details)
 	if p.State != "" {
 		lines = memoryAddLine(lines, "状态", memoryStateLabel(p.State))
 	}
@@ -358,7 +388,12 @@ func rememberConversationSemantics(s *storage.Session, command, project string, 
 		key := prefix + memoryHash([]string{track, actor})
 		// "本项目", "报告", "表达偏好" etc. are search hints, not
 		// evidence that the user is replacing a previous decision.
-		if p.State == "" && p.Availability == "" {
+		if p.Description != "" {
+			key += ":" + memoryHash(p.Description)
+			if len(p.Details) > 0 {
+				key += ":" + memoryHash(p.Details)
+			}
+		} else if p.State == "" && p.Availability == "" {
 			key += ":" + memoryHash([]any{p.Decisions, p.Preferences, p.Instructions, p.Next, p.Reasons})
 		} else if p.Subject == "未指明对象" || ref.At <= 0 {
 			key += ":" + memoryHash([]string{ref.Kind, ref.ID})

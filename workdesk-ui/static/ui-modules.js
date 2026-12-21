@@ -48,7 +48,7 @@
   const chatModule = definitions['workspace-chat'];
   chatModule.sources.push('../frontend/modules/workspace-catalog.ts');
   chatModule.routes.push('official-chat');
-  chatModule.sources.push('../frontend/modules/workspace-mentions.ts', '../frontend/modules/workspace-chat-send.tsx',
+  chatModule.sources.push('../frontend/modules/workspace-mentions.ts', '../frontend/modules/workspace-units.ts', '../frontend/modules/workspace-chat-send.tsx',
     '../frontend/modules/workspace-reply-markdown.tsx', '../frontend/modules/workspace-handoff.tsx');
   chatModule.styles.push('../frontend/modules/workspace-reply-markdown.css','../frontend/modules/workspace-handoff.css');
   chatModule.sources.push('../frontend/modules/official-chat.tsx');
