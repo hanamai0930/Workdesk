@@ -242,16 +242,23 @@ class UIFeatures:
         return value
 
     def files_select(self,db,p):
-        if set(p)-{'project_id','files'}:raise ValueError('文件选择只接受工作区与文件清单。')
+        references=p.get('purpose')=='reference'
+        if set(p)-{'project_id','files','purpose'} or ('purpose' in p and not references):
+            raise ValueError('文件选择只接受工作区、文件清单和有效用途。')
         project=db.execute('SELECT * FROM projects WHERE id=?',(p.get('project_id'),)).fetchone()
         if not project:raise ValueError('请先选择工作区。')
         self.s.work_records.guard_project(db,project['id'])
         from .attachments import FORMATS,normalize
-        names,excluded=workspace.select_files(project['root'],p.get('files'),self.s.locations.data)
+        from .workspace_objects import NATIVE_OBJECT_LIMIT
+        names,excluded=workspace.select_files(project['root'],p.get('files'),self.s.locations.data,
+                                              max_files=NATIVE_OBJECT_LIMIT if references else None)
         text=[];binary=[];rows=[];total=0
         for name in names:
             record=workspace.read_blob(project['root'],name);raw=record['raw'];total+=record['bytes']
             if total>workspace.MAX_ATTACHMENT_TOTAL:raise ValueError('所选文件合计超过32MB，请减少文件。')
+            rows.append({'file':name,'bytes':record['bytes'],'sha256':record['sha256'],'original':True})
+            # The composer binds original bytes, without the legacy text/native split.
+            if references:continue
             is_text=Path(name).suffix.lower() not in FORMATS and b'\0' not in raw
             if is_text:
                 try:raw.decode('utf8')
@@ -260,7 +267,7 @@ class UIFeatures:
                 if record['bytes']>workspace.MAX_FILE:raise ValueError('单份文本材料超过1MB：'+name)
                 text.append(name)
             else:binary.append({'file':name,'route':'native'})
-            rows.append({'file':name,'bytes':record['bytes'],'sha256':record['sha256'],'original':True})
+        if references:return {'selected':rows,'excluded':excluded,'no_dispatch':True}
         native=normalize(binary)
         if not native and total>workspace.MAX_TOTAL:raise ValueError('文本材料合计超过8MB，请减少文件。')
         return {'files':text,'attachments':[{k:i[k] for k in ('file','route')} for i in native],

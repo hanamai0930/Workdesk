@@ -1,0 +1,279 @@
+import {useEffect,useId,useLayoutEffect,useRef,useState,type KeyboardEvent} from 'react';
+import {ArrowLeft,Check,ChevronRight,FileText,Folder,FolderPlus,MessageSquare,Paperclip,Quote,Search,Sparkles,Upload,X,type LucideIcon} from 'lucide-react';
+import {coreClient} from '../core/client';
+import {partnerIds} from '../lib/partner-labels';
+import {messageAuthor,quoteRange,roomName,type CapturedQuote,type ChatRead,type WorkspaceChat} from './workspace-chat-data';
+import {capabilityKey,workspaceSkillOptions,type WorkspaceMethod} from './workspace-methods';
+import {uploadWorkspaceFile,type WorkspaceObjectReference} from './workspace-file-sidebar';
+import './workspace-picker.css';
+
+type Category='all'|'chat'|'skill'|'file';
+type Directory={files:{file:string;name:string;directory:boolean;bytes:number|null}[];limited?:boolean};
+type FileVersion={file:string;sha256:string;bytes:number};
+export type PickerAction={label:string;icon:LucideIcon;hint?:string;run:()=>void};
+type Row=PickerAction & {key:string;group?:string;title?:string;next?:boolean;selected?:boolean;shortcut?:string};
+type Props={
+  startFiles:boolean;project:string|null;projectName?:string;chats:WorkspaceChat[];chatId:string;channel:string;
+  method?:WorkspaceMethod;objects:WorkspaceObjectReference[];quotes:CapturedQuote[];allowSkills:boolean;allowReferences:boolean;
+  actions:PickerAction[];chooseProject?:()=>void;
+  update:(patch:{method?:WorkspaceMethod;quotes?:CapturedQuote[];objects?:WorkspaceObjectReference[]})=>void;
+  dismiss:(focus:boolean)=>void;
+};
+const tabs:Record<Category,string>={all:'全部',chat:'聊天',skill:'技能',file:'文件'};
+const normalize=(value:string)=>value.normalize('NFKC').toLowerCase().trim();
+const fileSize=(size:number)=>size<1024?size+' B':size<1048576?Math.ceil(size/1024)+' KB':(size/1048576).toFixed(1)+' MB';
+const errorText=(error:unknown)=>error instanceof Error?error.message:'读取失败，请重试。';
+const readDirectory=(url:string,signal:AbortSignal)=>coreClient.request<Directory>(url,{signal});
+const readConversation=(url:string,signal:AbortSignal)=>coreClient.request<ChatRead>(url,{signal});
+const readSkills=(_:string,signal:AbortSignal)=>workspaceSkillOptions(signal);
+
+// Treat the source as part of the result. A late reply from the previous
+// channel/folder must never be offered under the new title.
+function useSource<T>(url:string,read:(url:string,signal:AbortSignal)=>Promise<T>){
+  const [value,set]=useState<{url:string;data?:T;error?:string}>();
+  useEffect(()=>{
+    if(!url){set(undefined);return;}
+    const controller=new AbortController(),signal=controller.signal;
+    read(url,signal).then(data=>{if(!signal.aborted)set({url,data});},
+      reason=>{if(!signal.aborted)set({url,error:errorText(reason)});});
+    return ()=>controller.abort();
+  },[url,read]);
+  return value?.url===url?value:undefined;
+}
+
+export function WorkspacePicker({startFiles,project,projectName,chats,chatId,channel,method,objects,quotes,allowSkills,allowReferences,actions,chooseProject,update,dismiss}:Props){
+  const root=useRef<HTMLDivElement>(null),search=useRef<HTMLInputElement>(null),local=useRef<HTMLInputElement>(null);
+  const id=useId();
+  const [tab,setTab]=useState<Category>(startFiles?'file':'all');
+  const [query,setQuery]=useState(''),[index,setIndex]=useState(0);
+  const [source,setSource]=useState<{chat:WorkspaceChat;channel:string}>();
+  const [picked,setPicked]=useState<CapturedQuote[]>([]);
+  const [folder,setFolder]=useState(''),[busy,setBusy]=useState(false),[error,setError]=useState('');
+  const q=normalize(query);
+  const matches=(text:string)=>normalize(text).includes(q);
+  const all=tab==='all',searchAll=all&&!!q;
+  const skills=useSource(allowSkills&&(tab==='skill'||searchAll)?'skills':'',readSkills);
+  const directory=useSource(project&&allowReferences&&(tab==='file'||searchAll)?
+    'v1/work-files?'+new URLSearchParams({project,folder}):'',readDirectory);
+  const conversation=useSource(source?'v1/workspace-chats?'+new URLSearchParams({id:source.chat.id,channel:source.channel,scope:'room'}):'',readConversation);
+  const dismissRef=useRef(dismiss);
+  dismissRef.current=dismiss;
+
+  useLayoutEffect(()=>{
+    const menu=root.current!,form=menu.closest('form')!;
+    menu.showPopover();
+    function place(){
+      const box=form.getBoundingClientRect();
+      menu.style.width=Math.min(innerWidth-16,Math.max(292,box.width))+'px';
+      const above=box.top-15,below=innerHeight-box.bottom-15,up=above>=below;
+      menu.style.maxHeight=Math.max(100,Math.min(380,up?above:below))+'px';
+      menu.style.left=Math.max(8,Math.min(box.left,innerWidth-menu.offsetWidth-8))+'px';
+      menu.style.top=Math.max(8,up?box.top-menu.offsetHeight-7:box.bottom+7)+'px';
+    }
+    function outside(event:Event){
+      const node=event.target;
+      if(node instanceof Element&&!menu.contains(node)&&!form.querySelector('.wd-picker-trigger')?.contains(node))dismissRef.current(false);
+    }
+    place();
+    const resize=new ResizeObserver(place);
+    resize.observe(form);resize.observe(menu);
+    window.addEventListener('resize',place);
+    document.addEventListener('click',outside,true);
+    search.current?.focus({preventScroll:true});
+    return ()=>{
+      resize.disconnect();window.removeEventListener('resize',place);
+      document.removeEventListener('click',outside,true);
+      if(menu.isConnected)menu.hidePopover();
+    };
+  },[]);
+  function reset(){
+    setIndex(0);setQuery('');setError('');
+    search.current?.focus({preventScroll:true});
+  }
+  function go(target:Category,path='',where?:typeof source){
+    setTab(target);setFolder(path);setSource(where);setPicked([]);reset();
+  }
+  function back(){
+    if(source)go('chat');
+    else if(folder)go('file',folder.split('/').slice(0,-1).join('/'));
+    else if(!all)go('all');
+    else dismiss(true);
+  }
+  async function attach(item:File|string){
+    if(!project||busy)return;
+    if(objects.length>=8){setError('最多引用 8 个文件对象，请先移除一项。');return;}
+    setError('');setBusy(true);
+    try{
+      const files=typeof item==='string'?(await coreClient.command<{selected:FileVersion[]}>('work.files-select',{project_id:project,files:[item],purpose:'reference'})).receipt.selected:
+        [await uploadWorkspaceFile(project,item)];
+      if(!files?.length)throw Error('此处没有可引用的文件。');
+      if(!files.every(f=>typeof f.file==='string'&&/^[a-f0-9]{64}$/i.test(f.sha256)))throw Error('文件缺少版本信息，请重新选择。');
+      const names=new Set(files.map(file=>file.file));
+      const retained=objects.filter(obj=>obj.kind!=='file'||!names.has(obj.file));
+      if(retained.length+files.length>8)throw Error('选中了 '+files.length+' 个文件，每条消息最多引用 8 项。请进入文件夹单独选择。');
+      const additions=files.map(({file,sha256})=>({kind:'file' as const,file,sha256}));
+      if(root.current?.isConnected){update({objects:[...retained,...additions]});dismiss(true);}
+    }catch(reason){setError(errorText(reason));}finally{setBusy(false);}
+  }
+
+  const rows:Row[]=[];
+  const notices:string[]=[];
+  const group=(name:string)=>all?name:undefined;
+  if(all){
+    const quick:Row[]=[];
+    if(allowReferences)quick.push(
+      {key:'files',icon:Paperclip,label:'文件和文件夹',hint:project?'引用项目资料或导入本机文件':'选择项目后引用资料',shortcut:'Ctrl+U',run:()=>go('file')},
+      {key:'chats',icon:MessageSquare,label:'引用聊天',hint:'选择要带入的消息',next:true,run:()=>go('chat')});
+    if(allowSkills)quick.push({key:'skills',icon:Sparkles,label:'选择技能',hint:'添加已启用的技能',shortcut:'/skill',run:()=>go('skill')});
+    if(chooseProject)quick.push({key:'project',icon:Folder,label:'在项目中工作',hint:projectName||'为新聊天选择项目',next:true,run:()=>{dismiss(false);chooseProject();}});
+    for(const action of actions)quick.push({...action,key:action.label,run:()=>{dismiss(false);action.run();}});
+    rows.push(...quick.filter(row=>matches(row.label+' '+(row.hint||'')+' '+(row.shortcut||''))));
+  }
+  if(allowReferences&&(all||tab==='chat')&&!source){
+    const recent=chats.filter(chat=>chat.project_id===project&&!chat.archived&&matches(chat.title))
+      .sort((a,b)=>b.updated-a.updated);
+    for(const chat of all&&!q?recent.slice(0,3):recent){
+      const room=chat.id===chatId?channel:chat.last_channel||'group';
+      rows.push({key:'chat:'+chat.id,group:group(q?'聊天':'最近聊天'),icon:MessageSquare,label:chat.title,
+        hint:chat.id===chatId?'当前聊天':roomName(room),next:true,run:()=>go('chat','',{chat,channel:room})});
+    }
+    if(!all&&!recent.length)notices.push(q?'没有匹配的聊天':project?'这个项目还没有聊天':'还没有独立聊天');
+  }
+  if(source){
+    if(!conversation)notices.push('正在读取消息…');
+    else if(conversation.error)notices.push(conversation.error);
+    else if(conversation.data?.chat?.project_id!==project)notices.push('聊天所属项目已变化，请重新选择。');
+    else{
+      const chosen=new Set(picked.map(quote=>quote.message_id));
+      for(const msg of (conversation.data.room?.messages||[]).slice().reverse()){
+        if(!msg.text?.trim()||!msg.text_sha256||q&&!matches(msg.text+' '+messageAuthor(msg)))continue;
+        const key=msg.id,already=quotes.some(value=>value.message_id===key&&value.revision===msg.revision&&value.text===msg.text);
+        rows.push({key,icon:Quote,label:msg.text.slice(0,240),title:msg.text,hint:already?'已引用':messageAuthor(msg),selected:already||chosen.has(key),run:()=>{
+          if(already)return;
+          setError('');
+          if(chosen.has(key)){setPicked(picked.filter(value=>value.message_id!==key));return;}
+          const quote={...quoteRange(msg),chat_id:source.chat.id,channel:source.channel,side:msg.location?.side||'chat'};
+          const next=[...quotes,...picked,quote];
+          if(next.length>12||next.reduce((n,item)=>n+item.end-item.start,0)>100000){setError('最多引用 12 条消息，共 10 万字。');return;}
+          setPicked([...picked,quote]);
+        }});
+      }
+      if(!rows.length)notices.push(q?'没有匹配的消息':'这里还没有可引用的消息，可以切换群聊或私聊。');
+    }
+  }
+  if(allowSkills&&(searchAll||tab==='skill')){
+    if(!skills)notices.push('正在读取技能…');
+    else if(skills.error)notices.push(skills.error);
+    else{
+      const selected=method?.capabilities||[],chosen=new Set(selected.map(capabilityKey));
+      const available=skills.data||[];
+      const names=new Set<string>(),duplicates=new Set<string>();
+      for(const {value} of available){if(names.has(value.name))duplicates.add(value.name);names.add(value.name);}
+      for(const {value:skill,description} of available){
+        const key=capabilityKey(skill);
+        if(!matches([skill.name,skill.id,description].join(' ')))continue;
+        const hint=duplicates.has(skill.name)?skill.id:description;
+        rows.push({key,group:group('技能'),icon:Sparkles,label:skill.name,title:description||skill.name,hint:chosen.has(key)?'已添加':hint,selected:chosen.has(key),run:()=>{
+          if(chosen.has(key)){dismiss(true);return;}
+          if(selected.length>=30){setError('已选满 30 项，请先移除一项。');return;}
+          update({method:{...method,capabilities:[...selected,skill]}});dismiss(true);
+        }});
+      }
+      if(!all&&!rows.length)notices.push(q?'没有匹配的技能':'暂无已启用的技能，可在工具扩展中启用。');
+    }
+  }
+  if(allowReferences&&(tab==='file'||searchAll)){
+    if(!project){
+      if(!all){
+        if(chooseProject)rows.push({key:'project',icon:FolderPlus,label:'选择项目',hint:'从项目中选择文件',next:true,run:()=>{dismiss(false);chooseProject();}});
+        notices.push(chooseProject?'选择项目后就能引用文件，草稿文字会保留。':'请在左侧右键点击这条聊天，选择「移动到项目」后再引用文件。');
+      }
+    }else{
+      if(!all&&!q){
+        if(folder)rows.push({key:'folder',icon:FolderPlus,label:'引用此文件夹',hint:'包含子文件夹，最多 8 个文件',run:()=>void attach(folder)});
+        else rows.push({key:'upload',icon:Upload,label:'导入本机文件',hint:'复制到项目并引用',run:()=>local.current?.click()});
+      }
+      if(!directory)notices.push('正在读取文件…');
+      else if(directory.error)notices.push(directory.error);
+      else{
+        const files=directory.data?.files.filter(file=>matches(file.name))||[];
+        for(const entry of files){
+          const {file,directory:dir,name,bytes}=entry;
+          rows.push({key:'file:'+file,group:group('文件和文件夹'),icon:dir?Folder:FileText,label:name,title:file,next:dir,
+            hint:dir?'文件夹':bytes==null?'':fileSize(bytes),run:()=>dir?go('file',file):void attach(file)});
+        }
+        if(!all&&!files.length)notices.push(q?'当前文件夹中没有匹配项':'当前文件夹为空');
+        if(directory.data?.limited)notices.push('仅显示当前目录的前 500 项。');
+      }
+    }
+  }
+  const active=Math.min(index,rows.length-1);
+  const current=rows[active]?.key;
+  useLayoutEffect(()=>{
+    const list=root.current?.querySelector('.wd-pick-list');
+    if(!list)return;
+    if(active<=0)list.scrollTop=0;
+    else list.querySelector('[data-active="true"]')?.scrollIntoView({block:'nearest'});
+  },[active,current,query,tab,folder,source]);
+  function keyboard(event:KeyboardEvent){
+    if(event.nativeEvent.isComposing)return;
+    if(event.ctrlKey&&event.key.toLowerCase()==='u'&&allowReferences){
+      event.preventDefault();if(!busy)go('file');return;
+    }
+    if(event.key==='Escape'){
+      event.preventDefault();event.stopPropagation();
+      if(query)reset();else back();
+      return;
+    }
+    if(event.target!==search.current)return;
+    if(event.key==='ArrowDown'||event.key==='ArrowUp'){
+      event.preventDefault();
+      if(rows.length)setIndex((active+(event.key==='ArrowDown'?1:-1)+rows.length)%rows.length);
+    }else if(event.key==='Enter'){
+      event.preventDefault();event.stopPropagation();
+      if(!busy&&!event.repeat)rows[active]?.run();
+    }
+  }
+  const placeholder=source?'搜索这段聊天的消息':tab==='chat'?'搜索聊天名称':tab==='skill'?'搜索技能':tab==='file'?'搜索当前文件夹':'搜索聊天、技能、文件和文件夹';
+  return <div className="wd-picker" popover="manual" role="dialog" aria-label="添加到输入框" ref={root} onKeyDown={keyboard}>
+    <div className="wd-pick-search">
+      {source||folder?<button type="button" aria-label="返回上一级" onClick={back}><ArrowLeft/></button>:<Search/>}
+      <input type="text" ref={search} role="searchbox" aria-label={placeholder} placeholder={placeholder} value={query}
+        aria-controls={id} aria-activedescendant={active>=0?id+'-'+active:undefined}
+        onChange={event=>{setQuery(event.target.value);setIndex(0);setError('');}}/>
+      <button type="button" aria-label="关闭选择器" onClick={()=>dismiss(true)}><X/></button>
+    </div>
+    <div className="wd-pick-tabs" role="group" aria-label="选择类别">
+      {(Object.keys(tabs) as Category[]).map(key=>(key==='all'||(key==='skill'?allowSkills:allowReferences))&&
+        <button type="button" key={key} aria-pressed={tab===key} disabled={busy} onClick={()=>go(key)}>{tabs[key]}</button>)}
+    </div>
+    {(source||tab==='file'&&project||tab==='chat')&&<div className="wd-pick-path">
+      <span className="cut" title={source?.chat.title||folder}>{source?.chat.title||folder||projectName||'独立聊天'}</span>
+      {source?<select aria-label="选择聊天频道" value={source.channel} onChange={event=>go('chat','',{...source,channel:event.target.value})}>
+        {['group',...partnerIds].map(key=><option key={key} value={key}>{roomName(key)}</option>)}
+      </select>:<small>{tab==='chat'?'选择聊天后引用消息':'引用资料'}</small>}
+    </div>}
+    <input type="file" hidden ref={local} aria-label="选择本机文件" onChange={event=>{
+      const file=event.currentTarget.files?.[0];event.currentTarget.value='';if(file)void attach(file);
+    }}/>
+    <div id={id} className="wd-pick-list">
+      {rows.map(({key,icon:Icon,group,label,hint,shortcut,selected,title,next,run},i)=>
+        <div key={key}>
+          {group&&group!==rows[i-1]?.group&&<div className="wd-pick-group">{group}</div>}
+          <button type="button" className="wd-pick-row" id={id+'-'+i} title={title||label} aria-label={label} aria-pressed={selected}
+            data-active={i===active} data-message={!!source} disabled={busy} onClick={run} onPointerMove={()=>{if(active!==i)setIndex(i);}}>
+            <Icon aria-hidden="true"/><span className="wd-pick-label">{label}</span>
+            {hint&&<small className="cut">{hint}</small>}
+            {selected?<Check className="wd-pick-check"/>:shortcut?<kbd>{shortcut}</kbd>:next?<ChevronRight className="wd-pick-chevron"/>:null}
+          </button>
+        </div>)}
+      {!rows.length&&!notices.length&&<p role="status">没有匹配项</p>}
+      {notices.map(note=><p key={note} role="status">{note}</p>)}
+    </div>
+    {(busy||error)&&<p role={error?'alert':'status'}>{error||'正在准备文件…'}</p>}
+    {source&&<div className="wd-pick-confirm"><span>只添加选中的消息</span>
+      <button type="button" disabled={!picked.length} onClick={()=>{update({quotes:[...quotes,...picked]});dismiss(true);}}>
+        引用所选{picked.length?' · '+picked.length:''}
+      </button></div>}
+  </div>;
+}

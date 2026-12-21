@@ -120,7 +120,7 @@ def material_view(root,name):
         return {**record,'binary':True,'content':'二进制材料已保存。此处仅核对文件字节与指纹，不表示模型读取或理解。请查看附件处理路线及运行回执。'}
 
 
-def select_files(root, names, forbidden=None, *, directories=True):
+def select_files(root, names, forbidden=None, *, directories=True, max_files=None):
     root=Path(root).absolute()
     if not root.is_dir():raise ValueError('项目目录不存在。')
     if not isinstance(names,list):raise ValueError('选定材料须逐项列出。')
@@ -135,11 +135,15 @@ def select_files(root, names, forbidden=None, *, directories=True):
             raise ValueError('控制服务数据不能作为任务材料。')
         if io_path(path).is_dir():
             if not directories:raise ValueError('请选择具体成果文件。')
-            for child in sorted(io_path(path).iterdir()):
+            children = io_path(path).iterdir()
+            for child in children if max_files is not None else sorted(children):
                 if child.name in SKIP_DIRS or child.name.lower() in PRIVATE:
                     excluded.append(child.relative_to(io_path(root)).as_posix());continue
                 add(child.relative_to(io_path(root)).as_posix(),False)
-        else:files.add(name)
+        else:
+            files.add(name)
+            if max_files is not None and len(files)>max_files:
+                raise ValueError(f'每条消息最多引用 {max_files} 项。请进入文件夹单独选择。')
     for name in names:add(name)
     return sorted(files),excluded
 

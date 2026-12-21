@@ -22,7 +22,7 @@ MEDIA = {'.mp4': 'video/mp4', '.webm': 'video/webm', '.mp3': 'audio/mpeg',
 IMAGES = {'.png', '.jpg', '.jpeg', '.gif', '.webp'}
 SNAPSHOT = 'workspace_object_blob'
 NATIVE_INPUT = 'workspace_object_native_input'
-NATIVE_LOCATORS = {'page', 'region', 'time', 'delivery'}
+NATIVE_LOCATORS = {'page', 'region', 'time', 'delivery', 'file'}
 NATIVE_OBJECT_LIMIT = 8
 
 
@@ -165,7 +165,10 @@ class NativeInputs:
         if file_identity(self.directory) != self.identity:
             raise ValueError('原生材料目录已更换。')
         # Keep the original format but use only generated names in the work copy.
-        name = f'asset-{len(self.files) + 1}' + Path(blob['file']).suffix.lower()
+        suffix = Path(blob['file']).suffix.lower()
+        # A whole file can be extensionless. Keep the generated copy compatible
+        # with the receipt's cleanup rules even for an unusual suffix.
+        name = f'asset-{len(self.files) + 1}' + (suffix if re.fullmatch(r'\.[a-z0-9]+', suffix) else '.bin')
         destination = workspace.plain(self.directory / name, Path(self.root.anchor), missing=True)
         physical = workspace.io_path(destination)
         with physical.open('xb') as stream:
@@ -372,6 +375,8 @@ def rounded_point(value):
 def locator(raw, file, fields):
     kind = fields.get('kind')
     suffix = Path(file).suffix.lower()
+    if fields == {'kind': 'file'}:
+        return ''
     if kind == 'text' and set(fields) == {'kind', 'start', 'end'}:
         text = raw.decode('utf-8')
         start, end = fields['start'], fields['end']

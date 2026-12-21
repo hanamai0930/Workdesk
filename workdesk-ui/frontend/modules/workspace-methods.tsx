@@ -1,4 +1,4 @@
-import {useEffect,useRef,useState} from 'react';
+import {useEffect,useImperativeHandle,useRef,useState,type Ref} from 'react';
 import {ScrollText,X} from 'lucide-react';
 import {coreClient} from '../core/client';
 import './workspace-methods.css';
@@ -12,16 +12,20 @@ type Catalog = {
   extensions: (Reference & {name:string; enabled:boolean; kind?:string})[];
 };
 export const capabilityKey=(item:Capability)=>JSON.stringify([item.kind,item.id,item.revision,item.name]);
-function enabledSkills(catalog?:Catalog):Capability[]{
+function enabledSkills(catalog?:Catalog){
   return (catalog?.capabilities||[]).filter(item=>item.enabled).flatMap(item=>item.skills.map(skill=>({
-    kind:'skill' as const,id:item.id,revision:item.revision,name:skill.name,
+    value:{kind:'skill' as const,id:item.id,revision:item.revision,name:skill.name},description:skill.description,
   })));
 }
-export async function loadWorkspaceSkills(signal:AbortSignal){
+export async function workspaceSkillOptions(signal:AbortSignal){
   return enabledSkills(await coreClient.request<Catalog>('v1/extensions',{signal}));
 }
+export async function loadWorkspaceSkills(signal:AbortSignal){
+  return (await workspaceSkillOptions(signal)).map(option=>option.value);
+}
 
-export function OptionalMethods({value={},onChange,work=false,disabled=false}:{
+export function OptionalMethods({ref,value={},onChange,work=false,disabled=false}:{
+  ref?:Ref<{show:()=>void}>;
   value?:WorkspaceMethod; onChange:(next:WorkspaceMethod)=>void; work?:boolean; disabled?:boolean;
 }) {
   const dialog=useRef<HTMLDialogElement>(null);
@@ -35,7 +39,7 @@ export function OptionalMethods({value={},onChange,work=false,disabled=false}:{
   },[open]);
   const presets=(catalog?.scenes.presets||[]).filter(entry=>entry.enabled&&(work||!entry.extensions.length&&
     !entry.capabilities.some(id=>Object.keys(catalog?.capabilities.find(item=>item.id===id)?.servers||{}).length)));
-  const listed=enabledSkills(catalog);
+  const listed:Capability[]=enabledSkills(catalog).map(option=>option.value);
   if(work)for(const item of catalog?.extensions||[])if(item.enabled&&item.kind!=='WORKSPACE_COLLABORATION'){
     listed.push({kind:'mcp',id:item.id,revision:item.revision,name:item.name});
   }
@@ -43,13 +47,15 @@ export function OptionalMethods({value={},onChange,work=false,disabled=false}:{
   const preset=presets.find(item=>item.id===value.preset?.id&&item.revision===value.preset?.revision);
   const missing=(catalog&&value.preset&&!preset)||catalog&&selected.some(item=>!listed.some(entry=>capabilityKey(entry)===capabilityKey(item)));
   const count=selected.length+Number(!!value.preset);
+  function show(){if(!disabled){dialog.current?.showModal();setOpen(true);}}
+  useImperativeHandle(ref,()=>({show}));
   function toggle(entry:Capability) {
     const key=capabilityKey(entry);
     const capabilities=selected.some(item=>capabilityKey(item)===key)?selected.filter(item=>capabilityKey(item)!==key):[...selected,entry];
     onChange({...value,capabilities});
   }
   return <>
-    <button type="button" className="trace" disabled={disabled} aria-label="本轮提示词与技能" onClick={()=>{dialog.current?.showModal();setOpen(true);}}><ScrollText aria-hidden="true"/>方法{count?` · ${count}`:''}</button>
+    {count>0&&<button type="button" className="trace" disabled={disabled} aria-label="本轮提示词与技能" onClick={show}><ScrollText aria-hidden="true"/>方法 · {count}</button>}
     <dialog ref={dialog} className="wd-chat-new wd-method-dialog" aria-label="本轮提示词与技能" onClose={()=>setOpen(false)}>
       <header><h2>本轮提示词与技能</h2><button type="button" className="ico" aria-label="关闭方法选择" onClick={()=>dialog.current?.close()}><X/></button></header>
       {error&&<p role="alert">{error}</p>}

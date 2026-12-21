@@ -1,5 +1,5 @@
 import {useEffect,useImperativeHandle,useRef,useState,type Ref} from 'react';
-import {Users,X} from 'lucide-react';
+import {X} from 'lucide-react';
 import {coreClient} from '../core/client';
 import {partnerDisplayName as partnerName} from '../lib/partner-labels';
 import {choices,effectiveTurn,quoteWire,type CapturedQuote,type Catalog,type Choice,type Connection,type TurnSelection,type View} from './workspace-chat-data';
@@ -23,7 +23,7 @@ type CollaborationRead={extension:{revision:string; enabled:boolean}; records:{i
 const flowState:Record<string,string>={RUNNING:'执行中',WAITING_APPROVAL:'等待审批',PAUSED:'已暂停',BLOCKED:'待处理',RESULTS_AVAILABLE:'成果已齐备',ACTION_REQUIRED:'待确认'};
 
 type Assignment={id?:string;duty?:string};
-export type CollaborationHandle={sendPrepared:()=>Promise<void>};
+export type CollaborationHandle={show:()=>void;sendPrepared:()=>Promise<void>};
 
 function preferredId(provider:string|undefined,options:Choice[],preferred:Catalog['preferred_routes']) {
   if(!provider)return '';
@@ -107,7 +107,7 @@ export function WorkspaceCollaboration({ref,currentProvider,currentConnection,se
     }
     dialog.current?.showPopover();setOpen(true);
   }
-  useImperativeHandle(ref,()=>({async sendPrepared(){
+  useImperativeHandle(ref,()=>({show,async sendPrepared(){
     if(!prepared.current||busy||pending||disabled||!text||text.length>8000)throw Error('请检查本轮分工与委托内容。');
     const id=crypto.randomUUID();
     draftSource.current=instruction;
@@ -171,7 +171,6 @@ export function WorkspaceCollaboration({ref,currentProvider,currentConnection,se
     editInstruction();
   }
   return <>
-    <button type="button" className="trace" disabled={disabled} onClick={show}><Users aria-hidden="true"/>协作分工</button>
     <div ref={dialog} popover="auto" role="region" className="wd-chat-new wd-method-dialog wd-team-settings" aria-label="协作设置" onToggle={event=>setOpen(event.currentTarget.matches(':popover-open'))} onKeyDown={event=>{if(event.key==='Enter'){event.stopPropagation();if(event.target instanceof HTMLInputElement)event.preventDefault();}}}>
       <header><h2>协作设置</h2><button type="button" className="ico" aria-label="关闭协作分工" onClick={()=>dialog.current?.hidePopover()}><X/></button></header>
       {!data&&<p role="status">正在读取协作状态…</p>}

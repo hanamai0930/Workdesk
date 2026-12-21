@@ -8,10 +8,19 @@ import {canConvertFile} from '../core/document-form';
 import {isMarkdownPath} from './workspace-chat-data';
 
 type Entry={name:string;file:string;directory:boolean};
+export async function uploadWorkspaceFile(project:string,local:File){
+  if(!local.size||local.size>8*1024*1024)throw Error('请选择 1 字节至 8 MB 的文件。');
+  const bytes=new Uint8Array(await local.arrayBuffer());
+  let raw='';
+  for(let i=0;i<bytes.length;i+=32768)raw+=String.fromCharCode(...bytes.subarray(i,i+32768));
+  const reply=await coreClient.command<{file:string;sha256:string;bytes:number}>('work.upload',{project_id:project,name:local.name,data:btoa(raw)});
+  if(typeof reply.receipt?.file!=='string')throw Error('已提交文件，请在文件列表核对上传回执。');
+  return reply.receipt;
+}
 export type WorkspaceFilePreview={file:string;kind:string;sha256:string;content?:string;image?:string;mime?:string;data?:string;
   paragraphs?:string[];sheets?:string[];sheet?:string;columns?:number;rows?:string[][]};
 type Region={x:number;y:number;width:number;height:number};
-type Locator={kind:'delivery'}|{kind:'text';start:number;end:number}|{kind:'page';page:number}|{kind:'paragraph';paragraph:number}|
+type Locator={kind:'file'}|{kind:'delivery'}|{kind:'text';start:number;end:number}|{kind:'page';page:number}|{kind:'paragraph';paragraph:number}|
   {kind:'column';sheet:string;column:number}|({kind:'region'}&Region)|{kind:'time';seconds:number};
 export type WorkspaceObjectReference=Locator & {file:string;sha256:string;version?:{id:string;attempt_id:string;tab:'before'|'after'}};
 export type FrozenWorkspaceObject=WorkspaceObjectReference & {text:string;snapshot_id?:string};
@@ -20,6 +29,7 @@ const PdfPreview=lazy(async()=>({default:(await import('./document-preview')).Pd
 const columnName=(index:number)=>index<26?String.fromCharCode(65+index):'A'+String.fromCharCode(65+index-26);
 export function objectReferenceLabel(value:WorkspaceObjectReference) {
   switch(value.kind){
+    case 'file':return value.file+' · 完整文件';
     case 'delivery':return value.file+' · 已选交付版本';
     case 'text':return `${value.file} · 字符 ${value.start+1}–${value.end}`;
     case 'page':return `${value.file} · 第 ${value.page} 页`;
@@ -245,15 +255,9 @@ export function WorkspaceFileSidebar({project,initialFolder='',onClose,onReferen
   },[project,folder,file,revision,sheet]);
 
   async function upload(local:File) {
-    if(!local.size||local.size>8*1024*1024){setError('请选择 1 字节至 8 MB 的文件。');return;}
     setUploading(true);setError('');
     try{
-      const bytes=new Uint8Array(await local.arrayBuffer());
-      let raw='';
-      for(let i=0;i<bytes.length;i+=32768)raw+=String.fromCharCode(...bytes.subarray(i,i+32768));
-      const reply=await coreClient.command('work.upload',{project_id:project,name:local.name,data:btoa(raw)});
-      if(typeof reply.receipt?.file!=='string')throw Error('已提交文件，请在文件列表核对上传回执。');
-      open(reply.receipt.file);
+      open((await uploadWorkspaceFile(project,local)).file);
     }catch(error){setError(error instanceof Error?error.message:'添加文件失败。');}
     finally{setUploading(false);}
   }

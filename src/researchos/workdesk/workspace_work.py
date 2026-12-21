@@ -13,7 +13,7 @@ from .discussion_rooms import text_hash
 from .result_records import answer_names, delivered_answer
 from .workspace_receipt_outcome import outcome
 from .store import ACTIVE, UNKNOWN, digest, uid
-from .workspace_objects import blob_path, checked_blob, freeze_blob, load_blob, locator, present_blob
+from .workspace_objects import NATIVE_LOCATORS, NATIVE_OBJECT_LIMIT, blob_path, checked_blob, freeze_blob, load_blob, locator, present_blob
 
 
 SEND = 'workspace-work.send'
@@ -439,7 +439,7 @@ class WorkspaceWork:
                 raise ValueError('此文件已交给伙伴协作，请等交付或暂停。')
 
     def object_references(self, db, project_id, references, *, allow_deliveries=False):
-        if not isinstance(references, list) or len(references) > 8:
+        if not isinstance(references, list) or len(references) > NATIVE_OBJECT_LIMIT:
             raise ValueError('每条消息最多引用 8 个文件对象。')
         if not references:
             return []
@@ -481,13 +481,13 @@ class WorkspaceWork:
                     raise ValueError('找不到所选交付版本。')
                 raw = source['raw']
             if source['sha256'] != expected:
-                raise ValueError('所选文件版本已变化，请从右栏重新选择。')
+                raise ValueError('所选文件版本已变化，请重新选择。')
             pending.append(({**reference, 'text': '完整交付文件' if prior else locator(raw, file, fields)}, source))
         sizes = {source['sha256']: source['bytes'] for _, source in pending
                  if not workspace.io_path(self.s.locations.data / blob_path(source['sha256'])).exists()}
         # A native turn may materialize a separate copy in the authorized workspace.
         native = {(source['sha256'], Path(source['file']).suffix.lower()):source['bytes'] for reference, source in pending
-                  if reference['kind'] in ('page', 'region', 'time', 'delivery')}
+                  if reference['kind'] in NATIVE_LOCATORS}
         if sum(native.values()) > workspace.MAX_ATTACHMENT_TOTAL:
             raise ValueError('本回合引用的文件快照合计超过 32 MiB。')
         self.s.workspace_chats.locations.space.guard(db, project_id, project['root'],
