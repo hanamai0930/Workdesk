@@ -1,0 +1,35 @@
+@scope ([data-ui-module="workspace-chat"]) {
+  .workspace-frame .wd-completion {
+    position:fixed;inset:auto;margin:0;padding:5px;width:min(292px,calc(100vw - 16px));
+    border:1px solid var(--border);border-radius:15px;color:var(--ink);background:var(--workspace-white);
+    box-shadow:0 8px 28px #1925401c,0 2px 5px #1925400a;overflow:hidden;
+  }
+  .workspace-frame .wd-completion:popover-open {display:flex;flex-direction:column;}
+  .workspace-frame .wd-completion-heading {
+    display:flex;align-items:center;justify-content:space-between;gap:8px;
+    padding:5px 9px 7px;font-size:12px;font-weight:600;color:var(--muted);
+  }
+  .workspace-frame .wd-completion-heading small {white-space:pre;font-size:11px;font-weight:400;}
+  .workspace-frame .wd-completion [role="listbox"] {
+    min-height:0;max-height:244px;overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;
+  }
+  .workspace-frame .wd-completion [role="option"] {
+    display:flex;align-items:center;gap:9px;width:100%;min-height:40px;
+    padding:6px 10px;border-radius:10px;text-align:left;font-size:14px;outline-offset:-2px;
+  }
+  .workspace-frame .wd-completion [role="option"][aria-selected="true"] {
+    background:var(--pale);color:var(--accent);font-weight:600;
+  }
+  .workspace-frame .wd-completion [role="option"] small {max-width:45%;font-weight:400;}
+  .workspace-frame .wd-completion .av {width:26px;height:26px;border-radius:8px;}
+  .workspace-frame .wd-completion [role="option"]>svg {width:17px;height:17px;color:var(--muted);}
+  .workspace-frame .wd-completion [role="option"]>.wd-completion-enter {margin-left:auto;color:var(--accent);width:15px;}
+  .workspace-frame .wd-completion p {font-size:13px;color:var(--muted);margin:5px 10px 10px;}
+  .workspace-frame .wd-completion[data-kind="partner"]~.wd-unknown-mention {display:none;}
+  .workspace-frame .wd-attached-skills {display:flex;flex-wrap:wrap;gap:5px;margin:2px 4px 5px;}
+  .workspace-frame .wd-attached-skills button {
+    display:inline-flex;align-items:center;gap:5px;max-width:100%;padding:3px 7px;
+    border-radius:8px;color:var(--accent);background:var(--pale);font-size:12px;
+  }
+  .workspace-frame .wd-attached-skills svg {width:14px;height:14px;}
+}

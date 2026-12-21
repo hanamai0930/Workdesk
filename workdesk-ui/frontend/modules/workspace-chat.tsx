@@ -18,6 +18,7 @@ import {WorkActivity} from './workspace-progress';
 import {availablePermissions, choices, confirmedAccess, effectiveTurn, effortLabel, messageAuthor, quoteFromSelection, quoteKey, quoteRange, quoteWire, readSessionTurn, roomName, selectedTurn, selectionFor, partnerAccess, workspaceHref, workState, type AccessConfirmations, type Choice, type CapturedQuote, type ChatRead, type DecisionProof, type DecisionRead, type DecisionScope, type DecisionSource, type Message, type Project, type Side, type TurnSelections, type View, type Work, type WorkDetail, type TeamWork, type WorkRead, type WorkspaceDecision} from './workspace-chat-data';
 import {WorkspaceWorkTargets, QuoteList, WorkCard, WorkInspector, workSubject,type FileTarget} from './workspace-work-panel';
 import {WorkspaceAvatar} from './workspace-avatar';
+import {WorkspaceComposerInput} from './workspace-completion';
 import {WorkspaceProjectPicker} from './workspace-project-picker';
 import {WorkspaceNavigation} from './workspace-navigation';
 import {hasOverview,WorkspaceProjectOverview} from './workspace-project-overview';
@@ -1067,6 +1068,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
         if(!connection){openConfiguration('work','work');return;}
         await coreClient.command('workspace-chat.message',{...identity,revision:room.revision,side:'work',text,
           mentions:[connection.member],quotes:references,
+          ...(entry.method?{method:entry.method}:{}),
           ...(chat.project_id&&!pure?{partner_access:partnerAccess([connection],entry.fullConfirmation)}:{})},undefined,key);
       }else{
         if(missingMention||privateNeedsConnection)return;
@@ -1708,12 +1710,13 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
           <IconButton label="移除编辑目标" onClick={()=>changeDraft({files:entry.files.filter(item=>item!==file)},side)}><X/></IconButton></div>)}
         {starting&&<WorkspaceProjectPicker projects={projectRows} intended={intendedProject} disabled={blocked}
           select={chooseProject} create={()=>openLocation({kind:'create',forDraft:true})}/>}
-        <textarea title="Enter 发送，Shift + Enter 换行" value={entry.text} ref={element=>{inputs.current[side]=element;}} maxLength={16000} aria-label={onWork||entry.handoff?'委托指令':'聊天消息'}
-          rows={2} spellCheck={false} disabled={blocked&&(onWork||!chatSend.sending)||!room||(!chatOnly&&workData?.chatId!==view.chatId&&!workError)}
+        <WorkspaceComposerInput text={entry.text} inputRef={element=>{inputs.current[side]=element;}} label={onWork||entry.handoff?'委托指令':'聊天消息'}
+          group={view.channel==='group'&&!onWork&&!isWork} method={entry.method}
+          allowSkills={!usesTeam&&!followup&&!supplement&&!entry.team&&!windowOnly}
+          disabled={blocked&&(onWork||!chatSend.sending)||!room||(!chatOnly&&workData?.chatId!==view.chatId&&!workError)}
           placeholder={isWork?'交代任务，或补充本轮修改要求…':inherited?'继续与 '+partnerName(inherited)+' 交流，句首 @ 可换人…':
             view.channel==='group'?'句首 @伙伴请其回复，直接发送可记在群里…':'给 '+roomName(view.channel)+' 发消息…'}
-          onChange={event=>changeDraft({text:event.target.value},side)}
-          onKeyDown={event=>{if(event.key==='Enter'&&!event.shiftKey&&!event.nativeEvent.isComposing){event.preventDefault();event.currentTarget.form?.requestSubmit();}}}/>
+          update={patch=>changeDraft(patch,side)}/>
         {inFlight&&!isWork&&entry.text.trim()&&<div className="sub" role="status">
           {partnerName(inFlight.member.provider)} 正在回复，发送将排到下一轮。
           {inFlight.can_steer&&inFlight.source?.run_id&&!entry.quotes.length&&!entry.objects.length&&
@@ -1852,11 +1855,11 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
         {!usesTeam&&!isWork&&!onWork&&!supplement&&!!metered.length&&<small className="wd-chat-metered" role="status"
           title={metered.map(m=>partnerName(m.provider)+' · '+m.reason).join('，')}>{metered.map(m=>partnerName(m.provider)).join('、')} 使用 API 回复，按用量计费。</small>}
         {!usesTeam&&!supplement&&!isWork&&!onWork&&!!typedMentions.unknown.length&&
-          <p className="sub" role="status">有未识别的点名。{requestedPartners.length?'仅已选中的伙伴会回复。':'直接发送只会记在群里。'}可点「@」选择伙伴。</p>}
+          <p className="sub wd-unknown-mention" role="status">有未识别的点名。{requestedPartners.length?'仅已选中的伙伴会回复。':'直接发送只会记在群里。'}可点「@」选择伙伴。</p>}
         {starting&&!onWork&&view.channel==='group'&&deliverySourceLine.test(entry.text)&&
           <p className="sub" role="status">交付来源已填入。请在来源上方补充要求，删除末行可取消引用。</p>}
         {!usesTeam&&discussionMentions&&(discussionMentions.unknown.length>0||discussionMentions.providers.length>1)&&
-          <p className="sub" role="status">{discussionMentions.unknown.length?'有未识别的点名。':''}
+          <p className="sub wd-unknown-mention" role="status">{discussionMentions.unknown.length?'有未识别的点名。':''}
             {discussionMentions.providers.length?'Work 讨论仅请 '+partnerName(discussionMentions.providers[0])+' 回复。':'请检查伙伴名称后再发送。'}</p>}
         {!isWork&&!onWork&&missingMention&&<p className="sub" role="status">{members(missingMention).length?'请选择 '+partnerName(missingMention)+' 的回复连接。':partnerName(missingMention)+' 当前无可用连接。'}</p>}
         {!onWork&&!isWork&&privateNeedsConnection&&!!members(view.channel).length&&<button type="button" className="trace" onClick={event=>openConfiguration(side,'chat',event.currentTarget)}>选择回复连接</button>}

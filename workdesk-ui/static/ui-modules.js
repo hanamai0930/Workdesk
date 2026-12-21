@@ -53,7 +53,7 @@
   chatModule.styles.push('../frontend/modules/workspace-reply-markdown.css','../frontend/modules/workspace-handoff.css');
   chatModule.sources.push('../frontend/modules/official-chat.tsx');
   chatModule.styles.push('../frontend/modules/official-chat.css');
-  for (const name of ['delivery-preview', 'delivery-receipt', 'partner-stream', 'quota', 'categories']) {
+  for (const name of ['delivery-preview', 'delivery-receipt', 'partner-stream', 'quota', 'categories', 'completion']) {
     chatModule.sources.push('../frontend/modules/workspace-' + name + '.tsx');
     chatModule.styles.push('../frontend/modules/workspace-' + name + '.css');
   }

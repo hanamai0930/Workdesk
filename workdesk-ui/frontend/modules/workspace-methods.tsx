@@ -11,7 +11,15 @@ type Catalog = {
   capabilities: (Reference & {enabled:boolean; skills:{name:string; description?:string}[]; servers?:Record<string,unknown>})[];
   extensions: (Reference & {name:string; enabled:boolean; kind?:string})[];
 };
-const capabilityKey=(item:Capability)=>[item.kind,item.id,item.revision,item.name].join('/');
+export const capabilityKey=(item:Capability)=>JSON.stringify([item.kind,item.id,item.revision,item.name]);
+function enabledSkills(catalog?:Catalog):Capability[]{
+  return (catalog?.capabilities||[]).filter(item=>item.enabled).flatMap(item=>item.skills.map(skill=>({
+    kind:'skill' as const,id:item.id,revision:item.revision,name:skill.name,
+  })));
+}
+export async function loadWorkspaceSkills(signal:AbortSignal){
+  return enabledSkills(await coreClient.request<Catalog>('v1/extensions',{signal}));
+}
 
 export function OptionalMethods({value={},onChange,work=false,disabled=false}:{
   value?:WorkspaceMethod; onChange:(next:WorkspaceMethod)=>void; work?:boolean; disabled?:boolean;
@@ -27,9 +35,7 @@ export function OptionalMethods({value={},onChange,work=false,disabled=false}:{
   },[open]);
   const presets=(catalog?.scenes.presets||[]).filter(entry=>entry.enabled&&(work||!entry.extensions.length&&
     !entry.capabilities.some(id=>Object.keys(catalog?.capabilities.find(item=>item.id===id)?.servers||{}).length)));
-  const listed:Capability[]=(catalog?.capabilities||[]).filter(item=>item.enabled).flatMap(item=>item.skills.map(skill=>({
-    kind:'skill' as const,id:item.id,revision:item.revision,name:skill.name,
-  })));
+  const listed=enabledSkills(catalog);
   if(work)for(const item of catalog?.extensions||[])if(item.enabled&&item.kind!=='WORKSPACE_COLLABORATION'){
     listed.push({kind:'mcp',id:item.id,revision:item.revision,name:item.name});
   }

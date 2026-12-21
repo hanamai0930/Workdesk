@@ -11,14 +11,15 @@ function mentionNames(){
   for(const id of partnerIds){
     for(const name of [id,partnerName(id),...(alternateNames[id]||[])])reserved.set(fold(name),id);
   }
-  const names=new Map(reserved);
+  const names=new Map(reserved),widths=new Map<string,number>();
   for(const id of partnerIds){
-    const alias=fold(partnerDisplayName(id));
+    const raw=partnerDisplayName(id),alias=fold(raw);
     if(!alias||alias.includes('@')||reserved.has(alias))continue;
     // A conflicting nickname must never notify two partners or arbitrarily pick one.
     names.set(alias,names.has(alias)?'':id);
+    if(alias.length!==raw.length)widths.set(alias,raw.length);
   }
-  return [...names].sort(([a],[b])=>b.length-a.length);
+  return {names,widths};
 }
 
 type Mention={provider:string;start:number;end:number};
@@ -27,13 +28,12 @@ const after=/^[\s@＠\p{Script=Han}，。？！、；：（）【】《》“”
 // Keep in sync with workspace_project.offer. Only the final line can select a version.
 export const deliverySourceLine=/(?:^|\n)交付来源 [a-f0-9-]{36} @ [a-f0-9]{64}\s*$/;
 
-export function parseWorkspaceMentions(text:string){
-  const spans:Mention[]=[],unknown:string[]=[];
-  if(!/[@＠]/.test(text))return {providers:[],unknown,spans};
-  const names=mentionNames();
+// Both the composer and the delivery parser ignore quotes in code, escaped
+// markers and the machine-readable line appended to a delivery.
+function* plainMarkers(text:string,commands=false){
   const source=deliverySourceLine.exec(text);
-  let code='',next=-1;
-  for(const token of text.matchAll(/`+|~{3,}|[@＠]/g)){
+  let code='';
+  for(const token of text.matchAll(commands?/`+|~{3,}|[@＠/／]/g:/`+|~{3,}|[@＠]/g)){
     const start=token.index!,marker=token[0];
     if(source&&start>=source.index)break;
     if(code){
@@ -42,15 +42,32 @@ export function parseWorkspaceMentions(text:string){
     }
     if(text[start-1]==='\\')continue;
     if(marker[0]==='`'||marker[0]==='~'){code=marker;continue;}
+    yield start;
+  }
+}
+
+export function parseWorkspaceMentions(text:string){
+  const spans:Mention[]=[],unknown:string[]=[];
+  if(!/[@＠]/.test(text))return {providers:[],unknown,spans};
+  const {names,widths}=mentionNames();
+  // Selection offsets are measured in the original string. Compatibility
+  // normalization can expand a nickname (e.g. Ⅲ into III).
+  const candidates=[...names].flatMap(([key,provider])=>{
+    const size=widths.get(key);
+    return (size?[size,key.length]:[key.length]).map(length=>({key,provider,length}));
+  }).sort((a,b)=>b.length-a.length);
+  let next=-1;
+  for(const start of plainMarkers(text)){
+    const marker=text[start];
     if(start!==next&&start>0&&!before.test(text[start-1]))continue;
     const index=start+1;
     if(!text[index]||/\s/.test(text[index])){unknown.push(marker);continue;}
     if(/[@＠]/.test(text[index]))continue;
-    const match=names.find(([name])=>fold(text.slice(index,index+name.length))===name);
-    const end=index+(match?.[0].length||0);
+    const match=candidates.find(({key,length})=>index+length<=text.length&&fold(text.slice(index,index+length))===key);
+    const end=index+(match?.length||0);
     const rest=text.slice(end);
-    if(match?.[1]&&(!rest||after.test(rest)||/^\.(?:$|\s)/.test(rest))){
-      spans.push({provider:match[1],start,end});
+    if(match?.provider&&(!rest||after.test(rest)||/^\.(?:$|\s)/.test(rest))){
+      spans.push({provider:match.provider,start,end});
       next=end;
       continue;
     }
@@ -72,6 +89,82 @@ export function retainWorkspaceMentions(text:string,recipients:string[]){
     cursor=span.end;
   }
   return kept+text.slice(cursor);
+}
+
+// Insert a nickname only when the send path will resolve it to the same
+// provider. Official names stay searchable after a rename.
+function partnerSuggestions(query:string){
+  const {names:owners}=mentionNames();
+  const matches=partnerIds.flatMap(provider=>{
+    const display=partnerDisplayName(provider),official=partnerName(provider);
+    const names=[display,official,provider,...(alternateNames[provider]||[])];
+    const rank=(name:string)=>{
+      const key=fold(name);
+      if(key===query)return 0;
+      if(key.startsWith(query))return 1;
+      return query.length>=2&&key.includes(query)?2:3;
+    };
+    const best=Math.min(...names.map(rank));
+    if(best===3)return [];
+    const match=names.find(n=>rank(n)===best)!;
+    const useAlias=match===display&&owners.get(fold(display))===provider;
+    const score=best*2+Number(match!==display&&match!==official);
+    return [{provider,display,official,match,insert:useAlias?display:official,score}];
+  });
+  // Keep short prefixes focused on visible names (e.g. G for Gemini/GLM/Grok).
+  const direct=matches.some(m=>m.score<=2);
+  return matches.filter(m=>!direct||m.score<=2).sort((a,b)=>a.score-b.score);
+}
+
+export function workspaceCompletion(text:string,caret:number,skills=true){
+  if(caret<=0||caret>text.length)return;
+  const tail=text.slice(Math.max(0,caret-128),caret);
+  const offset=Math.max(tail.lastIndexOf('@'),tail.lastIndexOf('＠'),tail.lastIndexOf('/'),tail.lastIndexOf('／'));
+  if(offset<0)return;
+  const start=caret-tail.length+offset;
+  const query=fold(tail.slice(offset+1));
+  const command=/[/／]/.test(text[start]);
+  if(command&&!skills)return;
+  const skill=command?/^(?:skill|技能)(?:[ :]+([^\s/:]*))?$/u.exec(query):null;
+  if(command&&!skill&&!'skill'.startsWith(query)&&!'技能'.startsWith(query))return;
+  if(!command&&(/^\s|[\r\n\t]/u.test(query)||/^(?:\.\w|\(|\/(?!skill\b|技能))/.test(text.slice(caret))))return;
+  const left=text.slice(0,start);
+  const boundary=command?/\s/:before;
+  if(left&&!boundary.test(left.at(-1)!)&&parseWorkspaceMentions(left).spans.at(-1)?.end!==start)return;
+  let found=false;
+  for(const marker of plainMarkers(text,command)){
+    if(marker>=start){found=marker===start;break;}
+  }
+  if(!found)return;
+  if(command)return {kind:skill?'skill' as const:'command' as const,start,caret,query:skill?.[1]||''};
+  const partners=partnerSuggestions(query);
+  if(!partners.length)return;
+  const opening=/^[\s、，,]*$/u.test(retainWorkspaceMentions(left,[]));
+  return {kind:'partner' as const,start,caret,query,partners,opening};
+}
+
+// Replace the fragment at the cursor, preserving existing prose on either
+// side. If the cursor is in the middle of a complete name, consume its tail.
+export function completeFragment(text:string,range:{start:number;caret:number},token:string,match?:string){
+  const {start,caret}=range;
+  let end=caret;
+  if(caret<text.length&&token.startsWith('@')){
+    const existing=parseWorkspaceMentions(text).spans.find(span=>span.start===start);
+    if(existing)end=Math.max(end,existing.end);
+  }
+  if(match&&end===caret&&caret<text.length){
+    const suffix=/^[\p{L}\p{N}_+-]+/u.exec(text.slice(caret))?.[0]||'';
+    if(suffix&&fold(match).startsWith(fold(text.slice(start+1,caret)+suffix)))end+=suffix.length;
+  }
+  const left=text.slice(0,start);
+  let right=text.slice(end);
+  if(!token&&(!left||/\s$/.test(left)))right=right.replace(/^[ \t　]/,'');
+  const space=left&&!/[\s，、,：:（【“‘]$/u.test(left)?' ':'';
+  const before=left+space+token;
+  const separator=token&&!/^[\s，。、？！；：,;:!?]/u.test(right)?' ':'';
+  const value=before+separator+right;
+  const position=before.length+separator.length+Number(!!token&&/^[ \t　]/.test(right));
+  return {value,position};
 }
 
 // Only a human address in this channel can be carried forward. An unaddressed
