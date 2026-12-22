@@ -32,6 +32,8 @@ def enqueue(api, db, payload):
         raise ValueError('请先核对本轮停止或补充回执。')
     items = work.setdefault('supplements', [])
     text = bounded_text(payload['text'], '补充', 4000)
+    from .memory_privacy import bind_user
+    bind_user({'text': text}, origin['channel'], recipients=(work['partner_id'],))
     if sum(len(item['text']) for item in items) + len(text) > 12000 or len(items) >= 12:
         raise ValueError('下一轮补充较多，请先核对已排队的内容。')
     items.append({'id': api.s.command_identity, 'attempt_id': attempt['id'], 'origin': origin,

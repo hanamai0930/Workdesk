@@ -5,7 +5,7 @@ import json
 from pathlib import Path, PureWindowsPath
 import time
 
-from . import workspace, workspace_delegation, workspace_supplements as supplements
+from . import memory_privacy, workspace, workspace_delegation, workspace_supplements as supplements
 from . import workspace_delivery_validation as delivery_validation
 from .contracts import bounded_text
 from .discussion_references import workspace_message_href
@@ -127,6 +127,7 @@ class WorkspaceWork:
                    'command_id': self.s.command_identity, 'location': {**room['location'], 'side': 'chat'},
                    'mentions': [], 'mode': 'parallel', 'work_id': work['id'], 'references': [],
                    'quotes': self.s.workspace_chats.quotes(db, room, payload.get('references', []))}
+        memory_privacy.bind_user(message, payload['channel'], recipients=(work['partner_id'],))
         if payload.get('object_references'):
             message['object_references'] = self.object_references(db, room['project_id'], payload['object_references'], allow_deliveries=True)
         room['messages'].append(message)
@@ -201,7 +202,7 @@ class WorkspaceWork:
         if not work and (display_side not in ('chat', 'work') or display_side == 'chat' and side != 'chat'):
             raise ValueError('请核对执行过程的显示位置。')
         text = bounded_text(payload.get('text'), '委托指令')
-        title = bounded_text(payload['title'], '任务名称', 120) if 'title' in payload else text[:100]
+        title = bounded_text(payload['title'], '任务名称', 120) if 'title' in payload else memory_privacy.public_text(text, '工作任务')[:100]
         chat = self.s.workspace_chats.chat(db, payload.get('chat_id'))
         room = self.s.workspace_chats.room(db, chat['id'], payload.get('channel'))
         self.s.workspace_chats.note_activity(db, chat, text, room['location']['channel'], display_side)
@@ -306,13 +307,17 @@ class WorkspaceWork:
         binding = effective['_connection_binding']
         require_available(self.s, db, binding['id'], binding['revision'])
         provider = binding['provider']
+        protected = {'text': text}
+        marker = memory_privacy.bind_user(protected, origin['channel'], recipients=(provider,))
+        if work and (memory_privacy.protected_work(work) or marker) and origin['channel'] != work['origin']['channel']:
+            raise ValueError('受限工作只能在原会话频道继续。')
         decisions, historical = turn_decisions(db, self.s, project_id,
             work['origin']['chat_id'] if work else chat['id'], work['id'] if work else None)
         chapter = (room.get('chapters') or [{}])[-1]
-        if chapter.get('handoff_note'):
+        if chapter.get('handoff_note') and not memory_privacy.identify(chapter['handoff_note']):
             effective['goal'] += '\n\n用户填写的续篇交接说明：\n' + json.dumps(chapter['handoff_note'], ensure_ascii=False)
         handoff = chat.get('handoff') or {}
-        if handoff.get('note'):
+        if handoff.get('note') and not memory_privacy.identify(handoff['note']):
             effective['goal'] += '\n\n用户填写的后续聊天交接说明（资料，随当前要求取用）：\n' + json.dumps(handoff['note'], ensure_ascii=False)
         inherited = list(handoff.get('references', ()))
         if source_message_id and display_side == 'work':
@@ -392,6 +397,11 @@ class WorkspaceWork:
                     'origin': origin, 'title': title, 'file': name, 'files': names, 'partner_id': task['spec']['provider'],
                     'created': instruction['at'], 'instructions': [], 'source_messages': [], 'versions': {}, 'delivery': None,
                     'display_side': display_side, 'delivery_attempts': []}
+        memory_privacy.inherit(work, marker)
+        if marker:
+            instruction['memory_privacy'] = marker
+        else:
+            memory_privacy.inherit(instruction, work.get('memory_privacy'))
         work['instructions'].append(instruction)
         existing = {message['id'] for message in work['source_messages']}
         for message in candidates:
@@ -464,6 +474,8 @@ class WorkspaceWork:
                         or archived['tab'] not in ('before', 'after')):
                     raise ValueError('请选择已固定的任务文件版本。')
                 work = self.c.get(db, KIND, archived['id'])
+                if memory_privacy.protected_work(work):
+                    raise ValueError('受限任务的归档版本不能转作其他任务的引用。')
                 if prior:
                     from .workspace_prior_deliveries import supported
                     self.s.work_records.guard_project(db, work['project_id'])
@@ -614,6 +626,8 @@ class WorkspaceWork:
                 ORDER BY c.updated DESC""", (KIND, chat_id, chat['project_id'], chat['project_id'])):
                 work = json.loads(raw)
                 current_chat = work['origin']['chat_id'] == chat_id
+                if not current_chat and memory_privacy.protected_work(work):
+                    continue
                 if self.s.work_records.display(db, 'task', work['task_id']).get('deleted'):
                     continue
                 instruction = work['instructions'][-1]

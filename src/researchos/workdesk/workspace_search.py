@@ -3,6 +3,7 @@ from heapq import nlargest
 import json
 import re
 
+from . import memory_privacy
 from .discussion_references import workspace_message_href
 from .result_records import delivered_answer
 from .workspace_context import AnswerReference, work_sources
@@ -170,7 +171,7 @@ def search(service, query):
         collect(_work_records(db, projects, chats))
         for bound, rooms in _rooms(db, query.strip()):
             sources = [(room['project_id'], message.get('location', room['location']), message, None)
-                       for room in rooms for message in reversed(room['messages'])]
+                       for room in rooms for message in reversed(list(memory_privacy.shared_messages(room)))]
             collect(_visible(db, projects, chats, sources))
             if len(latest) > 40:
                 last = nlargest(40, latest.values(), key=_rank)[-1]

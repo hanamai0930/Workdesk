@@ -15,7 +15,7 @@ from .model_catalog import ENDPOINTS
 from .network_time import pricing_now
 from .chat_api_credentials import PROVIDERS, resolve as resolve_credential
 from .partners.providers import provider_for
-from . import memory_runtime
+from . import memory_privacy, memory_runtime
 from .official_model_catalog import chat_model_ids
 
 MODELS=('deepseek-flash','deepseek-v4-pro')
@@ -40,6 +40,11 @@ def messages_with_memory(messages, selected):
 
 def memory_refs(memories):
     return [{'id': row['id'], 'revision': row['revision']} for row in memories]
+
+
+def partner_selection(selected, partner):
+    return {**selected, 'memories': [item for item in selected.get('memories', ())
+                                    if not item.get('private_partner') or item['private_partner'] == partner]}
 
 
 def deepseek_stream(secret, body, stop, opened):
@@ -153,15 +158,30 @@ class ChatAPI:
         query=p.get('search_query') or content
         if search:query=bounded_text(query,'搜索词（最多128字；长问题请单独填写搜索词）',128)
         from .maintenance_referral import REFERRAL_INSTRUCTION
-        messages=[{'role':'system','content':'You are a helpful assistant. '+REFERRAL_INSTRUCTION}]
-        for m in row['messages']:
-            if m.get('state')=='COMPLETED' and m.get('content'):
-                attached=self.files.resolve(db,m.get('attachment_ids',[]),row['id'],model) if m['role']=='human' else []
-                messages.append({'role':'user' if m['role']=='human' else 'assistant','content':user_content(m.get('api_text',m['content']),attached)})
-        messages.append({'role':'user','content':user_content(content or '请阅读附件。',files)})
         memory_scope = self.memory_scope(db, row)
+        partner = memory_scope['provider']
+        question = {'id':uid(), 'role':'human', 'content': content or '请阅读附件。'}
+        marker = memory_privacy.identify(content, partner)
+        guard = {}
+        if marker:
+            question['memory_privacy'] = marker
+            memory_privacy.inherit(guard, marker)
+            prior = memory_privacy.restrict_previous(row, question)
+            if prior:
+                if row.get('title_source_message') == prior['id'] and row['title'] == prior['content'][:60]:
+                    row['title'] = '新聊天'
+                    row.pop('title_source_message', None)
+                self.c.put(db, 'ui_chat', row)
+        messages=[{'role':'system','content':'You are a helpful assistant. '+REFERRAL_INSTRUCTION}]
+        for m in memory_privacy.api_history(row, content, partner, guard):
+            attached=self.files.resolve(db,m.get('attachment_ids',[]),row['id'],model) if m['role']=='human' else []
+            messages.append({'role':'user' if m['role']=='human' else 'assistant','content':user_content(m.get('api_text',m['content']),attached)})
+        messages.append({'role':'user','content':user_content(question['content'],files)})
         topic = content[:2500]
-        selected = memory_runtime.context(db, memory_scope, topic)
+        selected = partner_selection(memory_runtime.context(db, memory_scope, topic), partner)
+        writing = memory_runtime.writing_request(selected, topic)
+        if writing:
+            messages[0]['content'] += writing
         candidate = messages_with_memory(messages, selected)
         tokens=count(candidate)
         input_limit=CONTEXT_WINDOWS[provider]-128
@@ -170,23 +190,35 @@ class ChatAPI:
         if tokens>=input_limit or len(canonical(candidate).encode())>47*1024*1024:
             # The original input retains priority near the model's limit.
             selected = {'memories': []}
+            if writing:
+                messages[0]['content'] = messages[0]['content'][:-len(writing)]
             tokens = count(messages)
             if tokens>=input_limit:raise ValueError('上下文已接近模型输入上限，请保存记录并新建聊天；没有删减历史。')
             if len(canonical(messages).encode())>47*1024*1024:raise ValueError('图片与历史超过官方请求大小限制，请保存记录并新建聊天。')
+        if any(item.get('private_partner') for item in selected['memories']):
+            memory_privacy.inherit(guard, {'partner_id': partner})
+        memory_privacy.protect_question(question, guard)
+        if search and (guard or memory_privacy.identify(query)):
+            raise ValueError('本轮含受限内容，请关闭联网搜索后发送。')
         identity=uid();config={'model':model,'thinking':thinking}
         created = time.time()
         turn={'id':identity,'chat_id':row['id'],'provider':provider,'state':'RESERVED','created':created,'text':'','reasoning':'',
               'config':config,'messages':messages,'stop_requested':False,'usage':None,'error':None,
               'search':search,'search_query':query if search else None,'sources':[],'search_state':'RESERVED' if search else None,
               'input_estimate':tokens,
+              'memory_restricted':bool(guard), **guard,
               'memory_selection':memory_refs(selected['memories']), 'memory_scope':memory_scope, 'memory_topic':topic,
               'credential_revision':self.s.locations.credential_revision,'chat_api_key_binding':key_binding,'instance':self.s.instance}
         for f in files:f['chat_id']=row['id'];self.c.put(db,'ui_chat_attachment',f)
-        row['messages'] += [{'id':uid(),'turn_id':identity,'role':'human','content':content or '请阅读附件。','state':'RESERVED','created':created,
+        row['messages'] += [{**question,'turn_id':identity,'state':'RESERVED','created':created,
                              'attachment_ids':[f['id'] for f in files],'attachments':[metadata(f) for f in files]},
-                            {'id':uid(),'turn_id':identity,'role':'assistant','content':'','state':'RESERVED'}]
+                            {'id':uid(),'turn_id':identity,'role':'assistant','content':'','state':'RESERVED',**guard}]
         row.update(config=config,pending=identity,revision=row['revision']+1,context=status(tokens,CONTEXT_WINDOWS[provider]))
-        if row['title']=='新聊天':row['title']=(content or files[0]['name'])[:60]
+        if row['title']=='新聊天':
+            visible = memory_privacy.project(question, question.get('memory_privacy'))
+            if visible:
+                row['title'] = visible.get('text', content or files[0]['name'])[:60]
+                row['title_source_message'] = question['id']
         self.c.put(db,'ui_chat',row);self.c.put(db,'ui_chat_turn',turn)
         return {'chat':row,'launch_chat_turn':identity,'api_billing':True,'agent_dispatch':False}
 
@@ -206,7 +238,9 @@ class ChatAPI:
             scope = self.memory_scope(db, chat)
             if scope != turn['memory_scope']:
                 return {'memories': []}
-            return memory_runtime.context(db, scope, turn['memory_topic'], frozen_refs=turn['memory_selection'])
+            partner = (turn.get('memory_privacy') or {}).get('partner_id')
+            selected = memory_runtime.context(db, scope, turn['memory_topic'], frozen_refs=turn['memory_selection'])
+            return partner_selection(selected, partner if partner == scope['provider'] else None)
 
     def stop(self,db,p):
         identity=p.get('turn_id')
@@ -255,7 +289,7 @@ class ChatAPI:
                 if turn['state']=='COMPLETED':
                     m.update(created=turn.get('ended', turn['created']), memory_references=turn.get('memory_used', []))
                     from .maintenance_referral import register
-                    if not turn.get('error') and '维护转交' in turn['text']:
+                    if not m.get('memory_privacy') and not turn.get('error') and '维护转交' in turn['text']:
                         question=next((q['content'] for q in row['messages'] if q.get('turn_id')==turn['id'] and q['role']=='human'),'')
                         referred=register(db,turn['text'],'#chat/'+row['id'],row['title'],m['id'],user_text=question)
                         if referred:m['maintenance_request_id']=referred
@@ -368,9 +402,13 @@ class ChatAPI:
             self.publish(identity,state,text,reasoning,usage,error,final=True,provider_created=provider_created)
 
     def publish(self,identity,state,text,reasoning,usage,error,final=False,provider_created=None,memory_used=None,knowledge_used=None):
+        text, review = memory_runtime.split_review(text, streaming=not final)
         with self.s.store.write() as db:
             turn=self.c.get(db,'ui_chat_turn',identity)
             if turn['state'] not in ACTIVE:return
+            if review and text and final and state=='COMPLETED' and not error:
+                from hashlib import sha256
+                turn['memory_review_hash'] = sha256(review.encode()).hexdigest()
             if state=='SEND_INTENT':
                 turn['model_requested_at']=pricing_now() if turn.get('provider')=='deepseek' else time.time()
                 turn['memory_used'] = memory_used or []
@@ -382,8 +420,8 @@ class ChatAPI:
                         text=text,reasoning=reasoning,usage=usage,error=error)
             if final:turn['ended']=time.time()
             self._save(db,turn)
-        if final and turn['state']=='COMPLETED' and not turn.get('workspace_reply'):
-            memory_runtime.refresh(dialogue=turn['chat_id'])
+        if final and turn['state']=='COMPLETED' and turn.get('memory_review_hash'):
+            memory_runtime.finish_review(review, api_turn_id=identity)
 
     def close(self):
         for identity in list(self.workers):self.signal(identity)

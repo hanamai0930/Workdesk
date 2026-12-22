@@ -4,7 +4,7 @@ import time
 from uuid import NAMESPACE_URL, uuid5
 
 from .discussion_rooms import KIND
-from . import workspace_chat_api, workspace_actions as actions, workspace_receipt_recovery as recovery
+from . import memory_privacy, workspace_chat_api, workspace_actions as actions, workspace_receipt_recovery as recovery
 from .store import ACTIVE, UNKNOWN, digest, uid
 from .workspace import task_snapshot_transaction
 
@@ -147,6 +147,12 @@ class WorkspaceReplies:
                             pending,result = self.rooms.reserve(db,row,request)
                 except (ValueError,OSError) as error:
                     db.execute('ROLLBACK TO workspace_reply')
+                    if request.get('memory_privacy'):
+                        # Only the reservation was rolled back. The retained
+                        # question and its sidebar title still need protection.
+                        question = next(m for m in row['messages'] if m['id'] == request['message_ids'][0])
+                        if memory_privacy.protect_question(question, request):
+                            self.s.workspace_chats.protect_title(db, row, question)
                     entry.update(status='failed',problem=str(error))
                 else:
                     active.append(pending)
@@ -251,6 +257,7 @@ class WorkspaceReplies:
             message = {'id':uid(),'revision':1,'role':'assistant','text':answer,'at':result.get('ended_at') or time.time(),
                        'member':request['member'],'source':source,'command_id':self.s.command_identity,
                        'location':question.get('location', row['location'])}
+            memory_privacy.inherit_reply(message, request, question)
             if choice:
                 message['choice'] = choice
             if entry.get('boundary_warning'):

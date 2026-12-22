@@ -3,7 +3,7 @@ import json
 from pathlib import PurePosixPath
 import re
 
-from . import workspace
+from . import memory_privacy, workspace
 from .workspace_work import delivery_attempts, delivery_manifest
 
 
@@ -25,7 +25,7 @@ def catalog(service, chat_id, query=''):
             work = json.loads(row[0])
             project = work['project_id']
             origin = work['origin']['chat_id']
-            if project not in projects or chats.get(origin) != project:
+            if project not in projects or chats.get(origin) != project or memory_privacy.protected_work(work):
                 continue
             for number, attempt in enumerate(delivery_attempts(work), 1):
                 version = work['versions'].get(attempt)

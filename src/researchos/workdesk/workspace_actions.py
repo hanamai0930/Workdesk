@@ -3,7 +3,7 @@ import json
 import time
 
 from . import workspace_delegation as versions
-from . import workspace_project
+from . import memory_privacy, workspace_project
 from .store import canonical, digest, uid
 from .workspace_collaboration import setting
 
@@ -91,7 +91,7 @@ def bases(row, current, waiting=()):
     """Only offer a confirmed result in this channel and chapter for a fresh working copy."""
     since = (row.get('chapters') or [{}])[-1].get('at', 0)
     return [m for m in row['messages'] if since < m['at'] and (m['at'] < current['at'] or (m.get('source') or {}).get('in_reply_to') in waiting)
-            and m.get('handoff', {}).get('status') == 'done' and m['handoff'].get('count')][-5:]
+            and not m.get('memory_privacy') and m.get('handoff', {}).get('status') == 'done' and m['handoff'].get('count')][-5:]
 
 
 def offer_bases(row, current, request):
@@ -248,6 +248,7 @@ def enqueue(service, row, current, target, stage, sender, brief, stack, *, resul
                'status': 'queued', 'after': None, 'round': 1, 'rounds': 1, 'access': person['access'],
                'stage': stage, 'sender': sender, 'brief': brief, 'results': results or [],
                'stack': stack, 'copy': copy, 'files': files}
+    memory_privacy.inherit(request, flow.get('memory_privacy'))
     row['reply_queue'].append(request)
     row['replies'].append({k: request[k] for k in ('id','mode','member','at','status','stage','sender','brief')}
                           | {'message_id': current['id']})
@@ -480,6 +481,13 @@ def finish(replies, db, row, current, request, task, attempt, message, entry):
             raise ValueError('已保存回复，未收到明确交接，后续未执行。')
         kind = action['action']
         message['text'] = answer or (action.get('brief') if isinstance(action.get('brief'),str) else '') or LABELS[kind]
+        if message.get('memory_privacy'):
+            if kind == 'forward' and request.get('notice_only') and not memory_privacy.identify(action.get('brief')):
+                message['public_forward'] = True
+            elif kind in REQUESTS | {'profile', 'forward'}:
+                raise ValueError('本轮含受限资料，不能转达、更新共享简介或邀请其他伙伴。')
+            elif kind == 'work':
+                memory_privacy.inherit(flow, message['memory_privacy'])
         if request.get('instance') != replies.s.instance and kind not in ('done','pause','stop'):
             raise ValueError('服务已重启，已保存原回复，后续协作未派发。请核对原交付后继续。')
         fields = {'action'}
@@ -602,7 +610,8 @@ def forward(replies, db, payload):
     note = next((m for m in private['messages'] if m['id'] == payload['source'] and m.get('forward')), None)
     target = next((m for m in reversed(group['messages']) if m.get('flow')
                    and m['at'] > (group.get('chapters') or [{}])[-1].get('at', 0)), None)
-    if (not note or note.get('forwarded') or immediate_forward(db, note['id'])
+    if (not note or (note['id'] in memory_privacy.room_markers(private) and not note.get('public_forward'))
+            or note.get('forwarded') or immediate_forward(db, note['id'])
             or not target or target['id'] != payload['target']):
         raise ValueError('原任务或转达内容已变化，请核对群聊。')
     flow = target['flow']

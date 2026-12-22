@@ -12,12 +12,13 @@ type memoryWalk struct {
 	session  *storage.Session
 	rooms    map[string]discussionView
 	verified map[memoryVisit]bool
+	versions map[string]int64
 }
 
 type discussionView struct {
-	project, title, path string
-	deleted              bool
-	messages             map[string]map[string]any
+	project, title, path, channel string
+	deleted                       bool
+	messages                      map[string]map[string]any
 }
 
 // A deeper path has a smaller remaining ancestry budget. A shallower success
@@ -32,7 +33,7 @@ type memoryVisit struct {
 }
 
 func newMemoryWalk(s *storage.Session) *memoryWalk {
-	return &memoryWalk{session: s, rooms: make(map[string]discussionView), verified: make(map[memoryVisit]bool)}
+	return &memoryWalk{session: s, rooms: make(map[string]discussionView), verified: make(map[memoryVisit]bool), versions: make(map[string]int64)}
 }
 
 func (walk *memoryWalk) discussion(id string) (discussionView, error) {
@@ -46,9 +47,14 @@ func (walk *memoryWalk) discussion(id string) (discussionView, error) {
 	room := discussionView{project: str(raw["project_id"]), title: str(raw["title"]),
 		deleted: str(raw["state"]) == "DELETED" || raw["deleted"] == true, messages: make(map[string]map[string]any)}
 	if location, ok := raw["location"].(map[string]any); ok && str(location["chat_id"]) != "" {
+		room.channel = str(location["channel"])
 		room.path = "#workspace/" + url.PathEscape(str(location["chat_id"])) + "/" + url.PathEscape(str(location["channel"])) + "/"
 	}
-	for _, msg := range anyRows(raw["messages"]) {
+	messages := anyRows(raw["messages"])
+	if markLegacyReplies(messages, room.channel) {
+		room.title = "讨论原文"
+	}
+	for _, msg := range messages {
 		id := str(msg["id"])
 		if _, exists := room.messages[id]; !exists {
 			room.messages[id] = msg

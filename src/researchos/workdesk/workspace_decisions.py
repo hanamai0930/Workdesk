@@ -5,6 +5,7 @@ import time
 from unicodedata import normalize
 from urllib.parse import quote
 
+from . import memory_privacy
 from .contracts import bounded_text
 from .discussion_references import workspace_message_href
 from .discussion_rooms import text_hash
@@ -46,10 +47,14 @@ def freeze_source(db, service, project_id, source):
         raise ValueError('请选择本工作区的原文。')
     identity = source['message_id']
     if source['side'] == 'chat' and 'work_id' not in source:
+        if identity in memory_privacy.room_markers(room):
+            raise ValueError('受限原文不能用于共享约定。')
         message = next((row for row in room['messages'] if row['id'] == identity), None)
         href = workspace_message_href(room['location'], identity)
     elif source['side'] == 'work' and 'work_id' in source:
         work = work_record(db, service, project_id, source['work_id'])
+        if memory_privacy.protected_work(work):
+            raise ValueError('受限工作不能用于共享约定。')
         message, href = work_source(db, work, room['location'], identity)
     else:
         raise ValueError('请选择 Chat 消息或已归属任务的 Work 原文。')
@@ -177,8 +182,19 @@ def effective(db, service, project_id, chat_id, work_id=None):
     if project_id != actual_project:
         raise ValueError('上下文与任务工作区不一致。')
     present = available_sources(db, service, project_id)
+    decisions = select_effective(project_records(db, project_id, scopes, history=False))
+    if not decisions:
+        return []
+    # A later privacy instruction can cover a previously confirmed original.
+    # Check all selected IDs in one query, leaving the user's record intact.
+    hidden = {identity for identity, in db.execute("""SELECT m.value->>'$.id'
+        FROM collaboration c, json_each(c.data,'$.messages') m
+        WHERE c.kind='discussion_room' AND c.data->>'$.location.chat_id' IN (SELECT value FROM json_each(?))
+          AND json_extract(m.value,'$.memory_privacy') IS NOT NULL""",
+        (json.dumps(list({d['source']['chat_id'] for d in decisions})),))}
     return [{**decision, 'source': present(decision['source'])}
-            for decision in select_effective(project_records(db, project_id, scopes, history=False))]
+            for decision in decisions if decision['source']['message_id'] not in hidden
+            and not memory_privacy.identify(decision['source'].get('text'))]
 
 
 def prior_active(db, service, scopes, payload):

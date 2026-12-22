@@ -75,6 +75,11 @@ func (a *App) roomMemoryAction(roomID, actionID string) (any, error) {
 				params[k] = v
 			}
 		}
+		// The legacy action protocol cannot confer user-only visibility or
+		// long-term tracking authority. New partner writing uses memory.review.
+		for _, field := range []string{"category", "author", "private_partner", "applies_to", "detail", "status", "retained"} {
+			delete(params, field)
+		}
 		project := str(room["project_id"])
 		// The interpreted action cannot broaden an instruction's original scope.
 		if str(action["type"]) == "remember" {
@@ -112,7 +117,7 @@ func (a *App) roomMemoryAction(roomID, actionID string) (any, error) {
 				if e != nil {
 					return e
 				}
-				if !liveMemory(s, old, 0) {
+				if old.PrivatePartner != "" || !liveMemory(s, old, 0) {
 					return errors.New("待补充记忆的来源已撤回")
 				}
 				refs = append(refs, memorySource{Kind: "memory", ID: old.ID, Revision: old.Revision})
@@ -173,7 +178,7 @@ func (a *App) roomMemoryAction(roomID, actionID string) (any, error) {
 		case "edit_memory", "delete_memory", "archive_memory", "merge_memory":
 			operation := map[string]string{"edit_memory": "memory.save", "delete_memory": "memory.delete", "archive_memory": "memory.archive", "merge_memory": "memory.merge"}[kind]
 			params["request_source"] = resolved
-			prepared, e := prepareMemoryChange(s, actionID, map[string]any{"operation": operation, "parameters": params})
+			prepared, e := memoryCommand(s, actionID, "memory.change-prepare", map[string]any{"operation": operation, "parameters": params}, 0)
 			if e != nil {
 				return e
 			}

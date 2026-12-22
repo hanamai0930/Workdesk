@@ -359,6 +359,13 @@ def run(service, identity, stop, resume_mode, note):
         from .memory_runtime import room_knowledge
         with service.store.read() as db:
             task['_memory_context'] = room_knowledge(db, cooperation['room_id'], cooperation['knowledge_selection'])
+    from .memory_runtime import work_review, split_review, finish_review
+    if not cooperation.get('room_id') and (frozen or cooperation.get('workspace_collaboration')):
+        try:
+            with service.store.read() as db:
+                task['_memory_writing'] = work_review(db, task, task.get('_memory_context'))
+        except (ValueError, RuntimeError, OSError):
+            pass
     tools=RuntimeControl(service,task,attempt,stop)
     prior=[a for a in service.store.attempts(task['id']) if a['id']!=identity]
     resume=prior[-1] if prior and resume_mode=='native' else task['spec'].get('native_fork') if resume_mode=='native_fork' else None
@@ -390,6 +397,18 @@ def run(service, identity, stop, resume_mode, note):
             result['knowledge_used'] = knowledge_used(task['_memory_context'])
         elif result['state'] == 'FAILED_NO_SEND':
             result['knowledge_used'] = []
+    review = ''
+    if result['state']=='COMPLETED' and (task.get('_memory_writing') or cooperation.get('room_id')):
+        from hashlib import sha256
+        answer, review = split_review(result.get('answer'))
+        if answer:
+            result['answer'] = answer
+            if review:
+                result['memory_review_hash'] = sha256(review.encode()).hexdigest()
+        else:
+            if result.get('answer') and result['answer'].lstrip().startswith('<workdesk-memory>'):
+                result['answer'] = ''
+            review = ''
     try:atomic_json(service.locations.data/'tasks'/task['id']/'attempts'/identity/'result.json',result)
     except OSError as exc:
         result['state']='SEND_UNKNOWN';result.setdefault('errors',[]).append({'artifact_save_error':str(exc)})
@@ -403,12 +422,8 @@ def run(service, identity, stop, resume_mode, note):
         elif task['spec'].get('work_mode')=='cooperative' and result['state']=='COMPLETED':
             from .project_dispatch import capture_member
             capture_member(service,db,task,service.store.attempt(identity,db))
-    from .memory_runtime import refresh as refresh_memory
-    if task['project_id']:
-        refresh_memory(task['project_id'])
-    elif room_id := (task['spec'].get('cooperative') or {}).get('room_id'):
-        # An empty project and an empty room together request the whole index.
-        refresh_memory(dialogue=room_id)
+    if review and result['state']=='COMPLETED':
+        finish_review(review, attempt_id=identity)
 
 
 def _legacy_run(service,task,attempt,tools,stop,resume,note):

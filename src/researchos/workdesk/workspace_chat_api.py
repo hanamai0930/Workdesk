@@ -8,7 +8,7 @@ import time
 from . import chat_api_credentials
 from .chat_api import API_MODELS, CONTEXT_WINDOWS
 from .chat_context import count
-from .official_model_catalog import chat_model_ids
+from .official_model_catalog import chat_model_ids, chat_target
 from .partners.providers import provider_for
 from .store import ACTIVE, canonical, digest, uid
 from .workspace_quota_guard import quota_issue
@@ -17,6 +17,14 @@ from .workspace_quota_guard import quota_issue
 ISSUERS = {provider_for(p)['partner_id']: p for p in API_MODELS}
 PREFIX = 'chat-api:'
 KIMI_REASON = 'Kimi Code 留给执行'
+
+
+def connection_revision(issuer, binding, key, model):
+    # A legacy reference can keep its revision when the selected file changes
+    # in place. Freeze the same credential stamp used by the model directory.
+    if binding.get('source') == 'legacy':
+        return digest([issuer, chat_target(issuer, binding, key)['stamp'], model])
+    return digest([issuer, binding, model])
 
 
 def option(service, db, partner):
@@ -31,7 +39,7 @@ def option(service, db, partner):
     if not models:
         return None
     return {'provider': partner, 'connection_id': PREFIX + issuer,
-            'connection_revision': digest([issuer, binding, models[0]]), 'model': models[0],
+            'connection_revision': connection_revision(issuer, binding, key, models[0]), 'model': models[0],
             'tier': 'standard', 'effort': 'default'}
 
 
@@ -138,7 +146,7 @@ def reserve(service, db, room, request):
     issuer = ISSUERS[partner]
     key, binding = chat_api_credentials.resolve(service, issuer, db)
     model = member['model']
-    if (member['connection_revision'] != digest([issuer, binding, model])
+    if (member['connection_revision'] != connection_revision(issuer, binding, key, model)
             or model not in chat_model_ids(db, issuer, binding, API_MODELS[issuer], key)):
         raise ValueError('排队期间 API 凭据或型号已变化，本条未发送。')
     prompt = service.discussion_rooms.prompt(db, room, request)
@@ -150,6 +158,7 @@ def reserve(service, db, room, request):
     if tokens >= CONTEXT_WINDOWS[issuer] - 128 or len(canonical(messages).encode()) > 47 * 1024 * 1024:
         raise ValueError('本次讨论资料超过 API 上下文限制，未发送。')
     turn = {'id': request['id'], 'chat_id': room['id'], 'workspace_reply': True,
+            'memory_message_id': request['message_ids'][0], 'memory_restricted': bool(request.get('memory_privacy')),
             'provider': issuer, 'config': {'model':model, 'thinking':None},
             'state':'RESERVED', 'created':time.time(), 'instance':service.instance,
             'text':'', 'reasoning':'', 'messages':messages, 'stop_requested':False,
@@ -182,6 +191,8 @@ def settle(replies, db, room, request):
         message = {'id':uid(), 'revision':1, 'role':'assistant', 'text':turn['text'],
                    'member':request['member'], 'at':turn['ended'], 'location':question['location'],
                    'command_id':replies.s.command_identity, 'source':source}
+        from .memory_privacy import inherit_reply
+        inherit_reply(message, request, question)
         room['messages'].append(message)
         room['messages'].sort(key=lambda m:m['at'])
         entry['reply_id'] = message['id']

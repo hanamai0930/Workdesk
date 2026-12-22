@@ -2,6 +2,8 @@ package app
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -17,6 +19,7 @@ func memoryPointers(row *memoryRecord) {
 	row.SourceQuote = ""
 	for i := range row.Sources {
 		row.Sources[i].Quote = ""
+		row.Sources[i].Excerpt = ""
 	}
 }
 
@@ -27,11 +30,53 @@ func memoryHistoryOnly(row memoryRecord) bool {
 	return utf8.RuneCountInString(row.Body) > memoryBriefLimit || utf8.RuneCountInString(row.Condition) > 200
 }
 
-func memoryDetailSources(s *storage.Session, row *memoryRecord) {
+// A catalog snapshot can remain after a file was moved. Only a detail
+// request probes the path. The normal export verifies the full byte hash.
+func (a *App) memoryFilePresent(s *storage.Session, project string, v *projectVersion) bool {
+	if v == nil {
+		return false
+	}
+	if v.Kind == "reply" {
+		return true
+	}
+	rows, e := s.Execute(projectMaterialRows+" WHERE kind=? AND source=? AND CAST(entry AS TEXT)=? AND sha256=?", []any{project, project, project, project, v.Kind, v.Source, v.Entry, v.SHA256})
+	if e != nil || len(rows.Rows) != 1 {
+		return false
+	}
+	base := a.Profile.DataRoot
+	rel := filepath.FromSlash(str(rows.Rows[0][6]))
+	if !filepath.IsLocal(rel) {
+		return false
+	}
+	if v.Kind == "selection" || v.Kind == "input" {
+		base, e = projectRoot(s, project)
+		if e != nil {
+			return false
+		}
+	} else if !inside(filepath.Join(base, rel), filepath.Join(base, "results")) {
+		return false
+	}
+	dir, e := os.OpenRoot(base)
+	if e != nil {
+		return false
+	}
+	defer dir.Close()
+	info, e := dir.Stat(rel)
+	return e == nil && info.Mode().IsRegular() && info.Size() == number(rows.Rows[0][5])
+}
+
+func (a *App) memoryDetailSources(s *storage.Session, row *memoryRecord) {
+	walk := newMemoryWalk(s)
+	walk.versions[row.ID] = row.Revision
 	for i, source := range row.Sources {
 		switch source.Kind {
+		case "material":
+			if _, e := validateMemorySources(s, row.Project, []memorySource{source}); e != nil || !a.memoryFilePresent(s, row.Project, source.Version) {
+				row.Sources[i].Unavailable = true
+				row.Sources[i].Href = ""
+			}
 		case "discussion_message", "dialogue_message", "chat_message", "task_prompt", "task_reply", "user_input", "work_item_snapshot", "project_snapshot":
-			if ref, err := resolveLocalMemorySource(s, row.Project, source); err == nil {
+			if ref, err := walk.resolve(row.Project, source, 0); err == nil {
 				row.Sources[i] = ref
 				if row.RecordType == "user_instruction" && ref.Role == "user" && row.SourceQuote == "" {
 					row.SourceQuote = ref.Quote
@@ -103,7 +148,7 @@ func memoryIdentity(row memoryRecord) string {
 		body = row.Title + "\n" + body
 	}
 	body = strings.TrimRight(strings.Join(strings.Fields(body), " "), "。！!.")
-	return memoryHash([]any{row.Project, row.RecordType, row.Lifecycle, row.Condition, links, body})
+	return memoryHash([]any{row.Category, row.PrivatePartner, row.AppliesTo, row.TopicID, row.Project, row.RecordType, row.Lifecycle, row.Condition, links, body})
 }
 
 func alreadyRemembered(s *storage.Session, row memoryRecord) (*memoryRecord, error) {

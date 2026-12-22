@@ -18,7 +18,7 @@ def selected(task):
 
 def prompt(task,text,resume=False,*,mcp_label='已加载的 MCP'):
     from .memory_runtime import prompt as memory_prompt
-    text = memory_prompt(text, task.get('_memory_context'))
+    text = memory_prompt(text, task.get('_memory_context')) + task.get('_memory_writing','')
     text += '\n\n' + REFERRAL_INSTRUCTION
     data=selected(task)
     if task['spec'].get('plan_only'):

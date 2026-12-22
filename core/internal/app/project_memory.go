@@ -22,39 +22,55 @@ type knowledgeCitation struct {
 	Hash       string `json:"text_sha256"`
 }
 type memorySource struct {
-	Kind     string             `json:"kind"`
-	ID       string             `json:"id,omitempty"`
-	Revision int64              `json:"revision,omitempty"`
-	Version  *projectVersion    `json:"version,omitempty"`
-	Citation *knowledgeCitation `json:"citation,omitempty"`
-	Title    string             `json:"title,omitempty"`
-	Href     string             `json:"href,omitempty"`
-	Room     string             `json:"room_id,omitempty"`
-	Hash     string             `json:"text_sha256,omitempty"`
-	Quote    string             `json:"quote,omitempty"`
-	Role     string             `json:"role,omitempty"`
-	At       float64            `json:"at,omitempty"`
-	Partner  string             `json:"partner_id,omitempty"`
+	Segment     string             `json:"segment,omitempty"`
+	Unavailable bool               `json:"unavailable,omitempty"`
+	Excerpt     string             `json:"excerpt,omitempty"`
+	Kind        string             `json:"kind"`
+	ID          string             `json:"id,omitempty"`
+	Revision    int64              `json:"revision,omitempty"`
+	Version     *projectVersion    `json:"version,omitempty"`
+	Citation    *knowledgeCitation `json:"citation,omitempty"`
+	Title       string             `json:"title,omitempty"`
+	Href        string             `json:"href,omitempty"`
+	Room        string             `json:"room_id,omitempty"`
+	Hash        string             `json:"text_sha256,omitempty"`
+	Quote       string             `json:"quote,omitempty"`
+	Role        string             `json:"role,omitempty"`
+	At          float64            `json:"at,omitempty"`
+	Partner     string             `json:"partner_id,omitempty"`
 }
 type memoryRecord struct {
-	ID          string          `json:"id"`
-	Project     string          `json:"project_id"`
-	Revision    int64           `json:"revision"`
-	State       string          `json:"state"`
-	Area        string          `json:"area,omitempty"`
-	Title       string          `json:"title,omitempty"`
-	Body        string          `json:"body,omitempty"`
-	Sources     []memorySource  `json:"sources,omitempty"`
-	Command     string          `json:"command_id"`
-	Updated     float64         `json:"updated"`
-	RecordType  string          `json:"record_type,omitempty"`
-	Formation   string          `json:"formation,omitempty"`
-	Links       []memoryLinkRef `json:"links,omitempty"`
-	Condition   string          `json:"condition,omitempty"`
-	Lifecycle   string          `json:"lifecycle,omitempty"`
-	SourceQuote string          `json:"source_quote,omitempty"`
-	Supersedes  string          `json:"supersedes,omitempty"`
-	AutoKey     string          `json:"auto_key,omitempty"`
+	Category       string          `json:"category,omitempty"`
+	Detail         string          `json:"detail,omitempty"`
+	Author         string          `json:"author,omitempty"`
+	PrivatePartner string          `json:"private_partner,omitempty"`
+	Retained       bool            `json:"retained,omitempty"`
+	Occurred       float64         `json:"occurred,omitempty"`
+	Status         string          `json:"status,omitempty"`
+	Faded          bool            `json:"faded,omitempty"`
+	Reason         string          `json:"reason,omitempty"`
+	Subject        string          `json:"subject,omitempty"`
+	TopicID        string          `json:"topic_id,omitempty"`
+	AppliesTo      string          `json:"applies_to,omitempty"`
+	WorkID         string          `json:"work_id,omitempty"`
+	ID             string          `json:"id"`
+	Project        string          `json:"project_id"`
+	Revision       int64           `json:"revision"`
+	State          string          `json:"state"`
+	Area           string          `json:"area,omitempty"`
+	Title          string          `json:"title,omitempty"`
+	Body           string          `json:"body,omitempty"`
+	Sources        []memorySource  `json:"sources,omitempty"`
+	Command        string          `json:"command_id"`
+	Updated        float64         `json:"updated"`
+	RecordType     string          `json:"record_type,omitempty"`
+	Formation      string          `json:"formation,omitempty"`
+	Links          []memoryLinkRef `json:"links,omitempty"`
+	Condition      string          `json:"condition,omitempty"`
+	Lifecycle      string          `json:"lifecycle,omitempty"`
+	SourceQuote    string          `json:"source_quote,omitempty"`
+	Supersedes     string          `json:"supersedes,omitempty"`
+	AutoKey        string          `json:"auto_key,omitempty"`
 }
 type handoffLine struct {
 	Text   string       `json:"text"`
@@ -181,6 +197,9 @@ func validateMemorySources(s *storage.Session, project string, refs []memorySour
 			}
 			ref = memorySource{Kind: "memory", ID: row.ID, Revision: row.Revision, Title: row.Title, Href: memoryLink(project, row.ID, row.Revision)}
 		case "work_item", "resource":
+			if ref.Kind == "work_item" && protectedItem(s, ref.ID) {
+				return nil, errRestricted
+			}
 			query := "SELECT title,revision FROM work_items WHERE id=? AND project_id=?"
 			args := []any{ref.ID, project}
 			href := "#work-items/item/" + url.PathEscape(ref.ID)
@@ -244,6 +263,15 @@ func validateMemorySources(s *storage.Session, project string, refs []memorySour
 			if len(r.Rows) != 1 {
 				return nil, errors.New("未找到该项目材料版本")
 			}
+			if task := str(r.Rows[0][7]); task != "" {
+				if work, e := memoryJSON(s, "workspace_work", "workspace-work:"+task); e == nil && protectedWork(work) {
+					return nil, errRestricted
+				}
+				spec, e := s.Execute("SELECT json_extract(spec,'$.cooperative.item_id'),json_extract(spec,'$.cooperative.memory_privacy') FROM tasks WHERE id=?", []any{task})
+				if e != nil || len(spec.Rows) != 1 || spec.Rows[0][1] != nil || str(spec.Rows[0][0]) != "" && protectedItem(s, str(spec.Rows[0][0])) {
+					return nil, errRestricted
+				}
+			}
 			encoded, _ := json.Marshal(v)
 			ref = memorySource{Kind: "material", Version: v, Title: str(r.Rows[0][3]), Href: "api/v2/projects/" + project + "/export?" + url.Values{"version": {string(encoded)}}.Encode()}
 		default:
@@ -297,10 +325,16 @@ func applyMemory(s *storage.Session, command, kind string, p map[string]any) (ma
 		if title == "" || body == "" || len([]rune(title)) > 160 || len([]rune(body)) > memoryBriefLimit || len([]rune(str(p["condition"]))) > 200 {
 			return nil, errors.New("请填写标题（最多 160 字）、记忆要点（最多 320 字）和可选的适用条件（最多 200 字）。")
 		}
+		if e := editorialFields(&row, p); e != nil {
+			return nil, e
+		}
 		if kind == "memory.merge" || p["sources"] != nil {
 			if row.Sources, err = validateMemorySources(s, project, refs); err != nil {
 				return nil, err
 			}
+		}
+		if e := checkMemoryAudience(s, row); e != nil {
+			return nil, e
 		}
 		if kind == "memory.merge" {
 			if id != "" || len(refs) < 2 {
@@ -346,13 +380,8 @@ func applyMemory(s *storage.Session, command, kind string, p map[string]any) (ma
 		if err != nil {
 			return nil, err
 		}
-		row.State = "DELETED"
-		row.Area = ""
-		row.Title = ""
-		row.Body = ""
-		row.Sources = nil
-		row.SourceQuote = ""
-		row.Condition = ""
+		row = memoryRecord{ID: row.ID, Project: row.Project, Revision: row.Revision, State: "DELETED", Supersedes: row.Supersedes, AutoKey: row.AutoKey}
+
 	default:
 		return nil, errors.New("记忆操作无效")
 	}
@@ -394,6 +423,13 @@ func makeProjectHandoff(s *storage.Session, command, project string, refs []memo
 			if e != nil {
 				return nil, e
 			}
+			if row.PrivatePartner != "" || row.State != "ACTIVE" || expiredRecent(row, now()) {
+				return nil, errors.New("这条记忆不能加入共享接续")
+			}
+			current, e := getMemory(s, project, ref.ID, ref.Revision, false)
+			if e != nil || current.State != "ACTIVE" {
+				return nil, errors.New("请选择当前有效修订")
+			}
 			add(map[string]string{"goal": "goals", "decision": "decisions", "blocker": "open_questions", "next_step": "next_steps", "note": "notes"}[row.Area], row.Body)
 		case "work_item":
 			rows, e := s.Execute("SELECT goal,next_step,constraints_text,progress FROM work_items WHERE id=? AND project_id=?", []any{ref.ID, project})
@@ -401,6 +437,11 @@ func makeProjectHandoff(s *storage.Session, command, project string, refs []memo
 				return nil, e
 			}
 			r := rows.Rows[0]
+			for _, part := range r {
+				if _, limited := sourceSegments(nil, str(part), ""); limited {
+					return nil, errRestricted
+				}
+			}
 			add("goals", str(r[0]))
 			add("next_steps", str(r[1]))
 			add("notes", str(r[2]))
@@ -448,6 +489,9 @@ func (a *App) readProjectMemory(path string, q url.Values) (any, error) {
 		if e != nil {
 			return nil, e
 		}
+		if row.PrivatePartner != "" && q.Get("shared_only") == "1" {
+			return nil, errors.New("范围内没有此记忆版本")
+		}
 		if !liveMemory(s, row, 0) {
 			return nil, errors.New("记忆来源已撤回；该版本的正文停止提供")
 		}
@@ -467,7 +511,7 @@ func (a *App) readProjectMemory(path string, q url.Values) (any, error) {
 		if e != nil {
 			return nil, e
 		}
-		historyOnly := memoryHistoryOnly(row) || row.State != "ACTIVE" || current.Revision != row.Revision || len(replacements.Rows) > 0
+		historyOnly := expiredRecent(row, now()) || memoryHistoryOnly(row) || row.State != "ACTIVE" || current.Revision != row.Revision || len(replacements.Rows) > 0
 		if !historyOnly && memorySettingKey(row) != "" {
 			rows, e := s.Execute("SELECT data FROM collaboration WHERE kind=? AND json_extract(data,'$.project_id')=? AND json_extract(data,'$.sources[0].role')='user'", []any{memoryKind, project})
 			if e != nil {
@@ -476,11 +520,15 @@ func (a *App) readProjectMemory(path string, q url.Values) (any, error) {
 			_, replaced := memoryTimeline(rows.Rows)
 			historyOnly = replaced[row.ID]
 		}
-		memoryDetailSources(s, &row)
+		a.memoryDetailSources(s, &row)
 		return map[string]any{"memory": row, "versions": versions, "history_only": historyOnly}, nil
 	}
 	query := "SELECT data FROM collaboration WHERE kind=? AND json_extract(data,'$.project_id')=?"
 	args := []any{kind, project}
+	if kind == memoryKind && id == "" && q.Get("all") == "true" {
+		query = "SELECT data FROM collaboration WHERE kind=?"
+		args = []any{kind}
+	}
 	if id != "" {
 		query += " AND id=?"
 		args = append(args, id)
@@ -499,12 +547,16 @@ func (a *App) readProjectMemory(path string, q url.Values) (any, error) {
 	var current []memoryRecord
 	seen := map[string]bool{}
 	if kind == memoryKind {
+		walk := newMemoryWalk(s)
 		for _, memory := range parsed {
-			if !liveMemory(s, memory, 0) {
+			if memory.PrivatePartner != "" && q.Get("shared_only") == "1" {
+				continue
+			}
+			if !walk.live(memory, 0) {
 				continue
 			}
 			key := memoryIdentity(memory)
-			historical := memory.State != "ACTIVE" || superseded[memory.ID] || memoryHistoryOnly(memory) || seen[key]
+			historical := expiredRecent(memory, now()) || memory.State != "ACTIVE" || superseded[memory.ID] || memoryHistoryOnly(memory) || seen[key]
 			if historical {
 				historyCount++
 			} else {
@@ -514,6 +566,7 @@ func (a *App) readProjectMemory(path string, q url.Values) (any, error) {
 				continue
 			}
 			memoryPointers(&memory)
+			compactRecent(&memory, now())
 			if !historical {
 				current = append(current, memory)
 			}

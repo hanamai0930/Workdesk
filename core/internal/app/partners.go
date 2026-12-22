@@ -1182,6 +1182,9 @@ func (a *App) partnerCommandWithParent(command map[string]any, parent map[string
 			}
 			rid, attempt := str(run["id"]), str(run["parent_attempt_id"])
 			input := strings.TrimSpace(str(p["text"]))
+			if noRecord.MatchString(input) || pairOnly.MatchString(input) {
+				return errors.New("受限内容请在单人私聊中作为新消息发送。")
+			}
 			session, turn := str(run["session_id"]), str(run["native_turn_id"])
 			connection, _ := run["connection_snapshot"].(map[string]any)
 			provider := str(run["partner_id"])

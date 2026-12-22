@@ -3,6 +3,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 import json
 
+from . import memory_privacy
 from .discussion_rooms import KIND as ROOM
 from .workspace_collaboration import catalog_records
 from .workspace_context import attempt_original
@@ -44,7 +45,7 @@ def message_body(message):
     return '\n\n'.join(parts)
 
 
-def entries(service, db, chat_id, selected=None):
+def entries(service, db, chat_id, selected=None, *, for_handoff=False):
     groups = defaultdict(list)
     message_ids = set()
 
@@ -60,7 +61,7 @@ def entries(service, db, chat_id, selected=None):
         for chapter in room.get('chapters', []):
             add(channel, chapter['at'], 'chat', 'system',
                 '\n\n'.join(filter(None, (chapter['title'], chapter.get('handoff_note')))), label='续篇')
-        for msg in room['messages']:
+        for msg in memory_privacy.shared_messages(room) if for_handoff else room['messages']:
             message_ids.add(msg['id'])
             side = (msg.get('location') or room['location']).get('side', 'chat')
             add(channel, msg['at'], side, msg['role'], message_body(msg),
@@ -73,6 +74,8 @@ def entries(service, db, chat_id, selected=None):
         AND (? IS NULL OR i.value->>'$.origin.channel'=?)))""", (chat_id, selected, selected) * 2)
     for raw, in rows:
         work = json.loads(raw)
+        if for_handoff and memory_privacy.protected_work(work):
+            continue
         owner = work['origin']
         for instruction in work['instructions']:
             origin = instruction.get('origin') or owner
@@ -89,10 +92,14 @@ def entries(service, db, chat_id, selected=None):
                 if names:
                     add(owner['channel'], version['at'], 'work', 'system', '交付文件\n' + '\n'.join('- ' + name for name in names))
         for entry in work.get('supplements', []):
+            if for_handoff and memory_privacy.rules(entry):
+                continue
             if entry['origin']['chat_id'] == chat_id:
                 add(entry['origin']['channel'], entry['at'], 'work', 'user', entry['text'], label='已排队的补充')
 
     for item in catalog_records(service, db, chat_id, selected, full_answers=True):
+        if for_handoff and memory_privacy.identify(item['requirement']):
+            continue
         channel = item['origin']['channel']
         add(channel, item['created'], 'work', 'user', item['requirement'], label='协作')
         for turn in item['turns']:

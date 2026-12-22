@@ -4,6 +4,7 @@ import re
 from typing import NamedTuple
 from urllib.parse import quote
 
+from . import memory_privacy
 from .discussion_references import workspace_message_href
 from .discussion_rooms import KIND, excerpt, text_hash, topic_terms
 from .result_records import delivered_answer
@@ -27,7 +28,9 @@ def originals(db, room, *, include_index=False, inherited=()):
         params.append(json.dumps(allowed))
     rows = db.execute(query + " ORDER BY updated DESC", params)
     for source in (room, *(json.loads(raw) for raw, in rows)):
-        for message in reversed(source['messages']):
+        # Every path downstream (including chapter/follow-on references and
+        # materialised originals) sees the same projection before ranking.
+        for message in reversed(list(memory_privacy.shared_messages(source))):
             place = message.get('location', source['location'])
             yield place, message, workspace_message_href(place, message['id'])
     if room['project_id'] is None:
@@ -61,6 +64,8 @@ def work_sources(db, projects, *, include_index):
         AND {visible} ORDER BY c.updated DESC""", params)
     for raw, in rows:
         work = json.loads(raw)
+        if memory_privacy.protected_work(work):
+            continue
         # Work messages are located in the task's owning conversation. A later instruction can
         # originate in another channel, so keep its original user location for ranking.
         origin=work['origin']
@@ -84,6 +89,7 @@ def work_sources(db, projects, *, include_index):
         c.data->>'$.created', json_extract(v.snapshot,'$.goal') AS goal
         FROM collaboration c JOIN work_item_versions v ON v.item_id=json_extract(c.data,'$.item_id') AND v.revision=1
         WHERE c.kind='workspace_collaboration' AND json_extract(c.data,'$.project_id') IN (SELECT value FROM json_each(?))
+        AND json_extract(c.data,'$.memory_privacy') IS NULL
         AND EXISTS (SELECT 1 FROM collaboration origin WHERE origin.kind='workspace_chat'
                     AND origin.id=c.data->>'$.origin.chat_id') AND {visible}""", params)
     for project, origin, item, created, goal in rows:
@@ -95,6 +101,7 @@ def work_sources(db, projects, *, include_index):
         u.data->>'$.task_id', u.data->>'$.attempt_id' FROM collaboration c JOIN collaboration u
         ON u.kind='work_unit_run' AND json_extract(u.data,'$.item_id')=json_extract(c.data,'$.item_id')
         WHERE c.kind='workspace_collaboration' AND json_extract(c.data,'$.project_id') IN (SELECT value FROM json_each(?))
+        AND json_extract(c.data,'$.memory_privacy') IS NULL
         AND EXISTS (SELECT 1 FROM collaboration origin WHERE origin.kind='workspace_chat'
                     AND origin.id=c.data->>'$.origin.chat_id') AND {visible}
         ORDER BY u.updated DESC""", params)
@@ -310,6 +317,8 @@ def chapter_work(service, db, room, work_id=None, *, previous=None):
     pending = []
     for raw, in rows:
         work = json.loads(raw)
+        if memory_privacy.protected_work(work):
+            continue
         instruction = work['instructions'][-1]
         attempt = service.store.attempt(instruction['attempt_id'], db)
         state = service.workspace_work.round_state(work, instruction, attempt)
@@ -331,7 +340,8 @@ def chapter_pending_prompt(service, db, room):
 
 
 def follow_on_pending_prompt(handoff):
-    pending = handoff.get('pending_work') or []
+    pending = [item for item in handoff.get('pending_work') or []
+               if not memory_privacy.identify(item.get('requirement')) and not memory_privacy.identify(item.get('title'))]
     return ('\n\n交接时尚未完成的任务（供定位原记录）：\n' + json.dumps(pending, ensure_ascii=False)) if pending else ''
 
 

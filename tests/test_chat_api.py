@@ -82,28 +82,39 @@ class ChatAPIFlows(LocalFlowCase):
 
         original = {'id': 'memory:fixture', 'revision': 3, 'body': 'Origin is unavailable on this device.'}
         refs = [{'id': original['id'], 'revision': 3}]
-        ingested = []
+        reviewed = []
         recall = True
         chat = self.create()
+        review='{"items":[{"category":"recent","subject":"origin","title":"Origin drawing","body":"Origin drawing"}]}'
+        stream = self.api.transport
+        def writing_stream(*args):
+            for fragment in stream(*args):
+                if recall and fragment.get('choices') and fragment['choices'][0].get('finish_reason')=='stop':
+                    fragment['choices'][0]['delta']['content'] += '\n<workdesk-memory>'+review+'</workdesk-memory>'
+                yield fragment
+        self.api.transport = writing_stream
 
         def callback(method, params):
-            if method == 'memory.ingest':
-                self.assertEqual(params['room_id'], chat['id'])
-                ingested.append(params['room_id'])
-                return {'created': 0}
+            if method == 'memory.review':
+                with self.s.store.read() as db:
+                    turn = self.s.collaboration.get(db, 'ui_chat_turn', params['api_turn_id'])
+                    saved = self.s.collaboration.get(db, 'ui_chat', chat['id'])
+                reviewed.append((params, turn['state'], saved['pending'], saved['messages'][-1]['content']))
+                return {'created': 1}
             self.assertEqual(method, 'memory.context')
             self.assertEqual(params['dialogue_id'], chat['id'])
             self.assertEqual(params['partner_id'], 'deepseek')
             if 'frozen_refs' in params:
                 self.assertEqual(params['frozen_refs'], refs)
                 return {'memories': [original] if recall else []}
-            return {'memories': [original]}
+            return {'memories': [original], 'policy': {'automatic': True}}
 
         with patch.object(memory_runtime, 'binding', return_value=True), patch.object(memory_runtime, 'call', side_effect=callback):
             first = self.send(chat, 'Origin drawing')
             chat = self.wait(chat['id'])
             self.api.workers[first['launch_chat_turn']]['thread'].join(2)
             self.assertIn(original['body'], self.bodies[0]['messages'][0]['content'])
+            self.assertIn('<workdesk-memory>', self.bodies[0]['messages'][0]['content'])
             self.assertEqual(chat['messages'][-1]['memory_references'], refs)
             with self.s.store.read() as db:
                 saved = self.s.collaboration.get(db, 'ui_chat_turn', first['launch_chat_turn'])
@@ -115,7 +126,8 @@ class ChatAPIFlows(LocalFlowCase):
             self.api.workers[second['launch_chat_turn']]['thread'].join(2)
             self.assertNotIn(original['body'], self.bodies[-1]['messages'][0]['content'])
             self.assertEqual(chat['messages'][-1]['memory_references'], [])
-        self.assertEqual(len(ingested), 4)
+        self.assertEqual(reviewed, [({'api_turn_id':first['launch_chat_turn'],'review':review},
+                                     'COMPLETED', None, 'local reply')])
         self.assertEqual(len(self.bodies), 2)
 
     def test_qwen_uses_its_own_transport_and_records_usage(self):

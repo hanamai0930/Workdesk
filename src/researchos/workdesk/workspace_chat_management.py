@@ -88,7 +88,7 @@ def branch(chats, db, payload):
     if target is not None and (not isinstance(target,str) or not target):
         raise ValueError('请选择分支项目。')
     pure = target is not None and target==source['project_id'] and chats.locations.kind(db,target)=='pure'
-    snapshot = entries(chats.s, db, source['id'], channel).get(channel, [])
+    snapshot = entries(chats.s, db, source['id'], channel, for_handoff=True).get(channel, [])
     if snapshot and not any(entry.side == side for entry in snapshot):
         side = snapshot[-1].side
     href = workspace_message_href({**room['location'], 'side':side})

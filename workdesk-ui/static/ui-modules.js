@@ -29,6 +29,7 @@
   definitions.projects.sources.push(...['project-coordination.tsx','coordination-types.ts','coordination-editor.tsx','coordination-delivery.tsx','coordination-attach.tsx','coordination-accounting.tsx','coordination-preview.tsx','coordination-export.tsx'].map(name=>'../frontend/core/'+name));
   definitions.projects.styles.push('../frontend/core/project-coordination.css');
   definitions.resources.styles.push('../frontend/modules/project-memory.css');
+  definitions.resources.sources.push('../frontend/modules/project-memory-policy.tsx','../frontend/modules/project-memory-reading.ts');
   definitions.settings.sources.push('../frontend/modules/settings-token-usage.tsx','../frontend/modules/settings-inbox.tsx','../frontend/modules/settings-project-budget.tsx');
   definitions.settings.sources.push('../frontend/modules/settings-work-usage.tsx');
   definitions.settings.styles.push('../frontend/modules/settings-token-usage.css');

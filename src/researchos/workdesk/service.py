@@ -74,6 +74,8 @@ class Service(TaskDraftCommands, TaskExecutionCommands):
         self.work_runtime=WorkRuntime(self)
         from .ui_features import UIFeatures
         self.ui_features=UIFeatures(self)
+        from .memory_idle import IdleReview
+        self.memory_idle = IdleReview(self)
         from .native_controls import NativeControls
         self.native_controls=NativeControls(self);self.store.native_controls=self.native_controls
         from .planning import Planning
@@ -248,6 +250,7 @@ class Service(TaskDraftCommands, TaskExecutionCommands):
 
     def command(self,kind,payload,command_id):
         if not isinstance(payload,dict):raise ValueError('命令正文须为对象。')
+        self.memory_idle.yield_to_work()
         handlers={'project.create':self._project,'task.create':self._create,'task.approve':self._approve,
                   'task.start':self._start,'task.resume':self._resume,'task.stop':self._stop,
                   'task.pause':self._pause,'task.cancel':self._cancel,'approval.resolve':self._approval,
@@ -458,9 +461,6 @@ class Service(TaskDraftCommands, TaskExecutionCommands):
                 self.discussion_rooms.capture_current(payload['id'])
             elif fresh and kind==workspace_chat_message:
                 self.discussion_rooms.capture_current(receipt['id'])
-            if fresh and kind in {'chat.send', 'chat.api-send'}:
-                from .memory_runtime import refresh as refresh_memory
-                refresh_memory(dialogue=payload['id'])
             if fresh and receipt.get('deferred_room_actions'):
                 self.discussion_rooms.flush_deferred(receipt['deferred_room_actions'])
             launches=receipt.get('launch_attempts',[]) or ([receipt['launch_attempt']] if receipt.get('launch_attempt') else [])
@@ -506,6 +506,7 @@ class Service(TaskDraftCommands, TaskExecutionCommands):
         return {'retire_service':True,'instance':self.instance,'no_dispatch':True,'history_preserved':True}
 
     def close(self):
+        self.memory_idle.close()
         self.account_setup.close()
         self.native_controls.close()
         self.ui_features.chats.api.close()

@@ -127,6 +127,8 @@ def start(service, db, payload):
     service.workspace_chats.locations.require_work(db, room['project_id'])
     project = service.file_inspector.project(db, room['project_id'])
     goal = bounded_text(payload.get('text'), '口头分工', 8000)
+    from .memory_privacy import bind_user, inherit
+    marker = bind_user({'text': goal}, 'group')
     chat = service.workspace_chats.chat(db, payload['chat_id'])
     service.workspace_chats.note_activity(db, chat, goal, room['location']['channel'], side)
     quotes = service.workspace_chats.quotes(db, room, payload.get('quotes', []))
@@ -224,6 +226,7 @@ def start(service, db, payload):
                 'bindings': bindings, 'scope': scope, 'output': output, 'output_baseline': baseline, 'quotes': quotes, 'plan': plan_ref,
                 'steps': [{key: unit[key] for key in ('key','title','depends','write_paths')} for unit in units],
                 'created': time.time(), 'extension_revision': control['revision']}
+    inherit(contract, marker)
     service.collaboration.put(db, KIND, contract)
     driver = service.work_drivers.change(db, {**ref, 'current_driver': None, 'plan': plan_ref, 'action': 'acquire'})['driver']
     ready = {**ref, 'current_driver': driver['reference'], 'plan': plan_ref}

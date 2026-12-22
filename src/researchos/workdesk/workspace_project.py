@@ -68,7 +68,7 @@ def public_files(db, project_id, rooms):
             h = msg.get('handoff') or {}
             source = msg.get('source') or {}
             reply = replies.get(msg['id'], {})
-            if (msg['role'] == 'assistant' and h.get('status') == 'done' and h.get('count')
+            if (msg['role'] == 'assistant' and not msg.get('memory_privacy') and h.get('status') == 'done' and h.get('count')
                     and h.get('version') and h.get('directory') and msg.get('location',room['location'])==room['location']
                     and reply.get('status') == 'completed' and source.get('task_id') and not source.get('knowledge_references')
                     and reply.get('attempt_id') == source.get('attempt_id') and source.get('in_reply_to')

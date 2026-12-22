@@ -267,6 +267,7 @@ class Legacy:
             return self.ui_request(params)
         if method == 'legacy.tick':
             self.service.collaboration.tick()
+            self.service.memory_idle.tick()
             return {'retiring': self.service.retiring}
         if method == 'legacy.idle':
             with self.service.store.read() as db:

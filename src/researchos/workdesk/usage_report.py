@@ -78,7 +78,7 @@ def record(provider, model, source, at, status, numbers, *, time_basis=None, **m
 def chat_records(db, start, end):
     for row in db.execute("""
         WITH receipts AS (
-            SELECT data AS value FROM collaboration WHERE kind='ui_chat_turn'
+            SELECT data AS value FROM collaboration WHERE kind IN ('ui_chat_turn','memory_idle_usage')
             UNION ALL
             SELECT item.value FROM collaboration, json_each(data,'$.usage') AS item WHERE kind='ui_chat_deleted'
         )

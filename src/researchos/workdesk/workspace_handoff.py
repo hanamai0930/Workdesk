@@ -110,6 +110,9 @@ def execute(service, db, payload):
             or ('connection_id' in payload) != ('connection_revision' in payload)):
         raise ValueError('请核对新聊天指令的来源和所选连接。')
     text = bounded_text(payload['text'], '新聊天指令', 16000)
+    from .memory_privacy import identify
+    if identify(text):
+        raise ValueError('新聊天交接不能包含受限内容。请在对应的伙伴私聊中接续。')
     title, model, effort, goal = intent(text)
     chats = service.workspace_chats
     original = chats.chat(db, payload['chat_id'])

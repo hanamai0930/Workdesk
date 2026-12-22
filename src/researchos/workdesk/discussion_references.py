@@ -5,6 +5,7 @@ import re
 import time
 from urllib.parse import quote,unquote,urlsplit
 
+from . import memory_privacy
 from .store import canonical,digest,uid
 
 
@@ -25,6 +26,7 @@ def selected_text(room, refs):
     if not isinstance(refs, list) or len(refs) > 12:
         raise ValueError('请选择最多 12 个消息片段。')
     messages = {message['id']: message for message in room['messages']}
+    protected = memory_privacy.room_markers(room) if refs else {}
     frozen = []
     seen = set()
     for ref in refs:
@@ -39,11 +41,19 @@ def selected_text(room, refs):
             raise ValueError('所引消息版本已变化，请重新选取。')
         if type(start) is not int or type(end) is not int or not 0 <= start < end <= len(original):
             raise ValueError('消息片段选区超出原文。')
+        marker = protected.get(message_id)
+        if marker:
+            # Never freeze the entire original merely because the user selected
+            # a public sentence next to a private one.
+            visible = memory_privacy.project(message, marker)
+            if not visible or any(s['start'] < end and s['end'] > start for s in marker['spans']):
+                raise ValueError('所选片段含受限内容，请只选择可以共享的部分。')
+            message = visible
         key = (message_id, start, end)
         if key in seen:
             raise ValueError('同一个消息片段只需引用一次。')
         seen.add(key)
-        value = {**ref, 'room_id': room['id'], 'text': original[start:end], 'original_text': original,
+        value = {**ref, 'room_id': room['id'], 'text': original[start:end], 'original_text': message['text'],
                  **{key: deepcopy(message[key]) for key in ('role', 'at', 'member', 'source') if key in message}}
         if room.get('location'):
             value.update(location=room['location'].copy(), href=workspace_message_href(room['location'], message_id))
@@ -71,12 +81,15 @@ def directory(service,db,query=''):
     if not isinstance(query,str) or len(query)>200:
         raise ValueError('引用搜索文字最多200字。')
     records=[]
+    restricted = {row[0] for row in db.execute("""SELECT coalesce(data->>'$.task_id',data->>'$.item_id')
+        FROM collaboration WHERE kind IN ('workspace_work','workspace_collaboration')
+        AND json_extract(data,'$.memory_privacy') IS NOT NULL""")}
     for row in db.execute("""SELECT i.id,i.title,i.project_id,i.state,i.revision,i.updated,c.data
             FROM work_items i JOIN collaboration c ON c.kind='work_cooperation_conversation'
             AND c.id='cooperation-conversation:'||i.id ORDER BY i.updated DESC"""):
         chat=json.loads(row['data'])
         display=service.work_records.display(db,'item',row['id'])
-        if display.get('deleted'):
+        if display.get('deleted') or row['id'] in restricted:
             continue
         records.append({'kind':'cooperation','id':row['id'],'title':display.get('title') or row['title'],
             'project_id':display.get('project',row['project_id']),'state':chat.get('state',row['state']),
@@ -84,6 +97,8 @@ def directory(service,db,query=''):
             'href':'#work-items/conversation/'+row['id']})
     for row in service.work_records.task_rows(db,all_rows=True):
         meta=json.loads(row['cooperative']) if isinstance(row.get('cooperative'),str) else row.get('cooperative') or {}
+        if meta.get('memory_privacy') or row['id'] in restricted:
+            continue
         if (row.get('work_mode')=='cooperative' or meta) and not meta.get('room_id'):
             continue
         display=service.work_records.display(db,'task',row['id'])
@@ -96,6 +111,11 @@ def directory(service,db,query=''):
         for row in service.collaboration.all(db,stored):
             if row.get('deleted') or row.get('state')=='DELETED':
                 continue
+            if kind == 'discussion':
+                # A user can tighten the scope after a task has completed.
+                hidden = memory_privacy.room_markers(row)
+                restricted.update(m['source']['task_id'] for m in row.get('messages', ())
+                                  if m['id'] in hidden and (m.get('source') or {}).get('task_id'))
             if kind=='chat' and db.execute("SELECT 1 FROM collaboration WHERE kind='ui_chat_deleted' AND json_extract(data,'$.chat_id')=?",(row['id'],)).fetchone():
                 continue
             display=service.work_records.display(db,kind,row['id'])
@@ -107,6 +127,9 @@ def directory(service,db,query=''):
                 'revision':row.get('revision',0),'updated':row.get('updated',row.get('created',0)),'href':href+row['id']})
     visible=[]
     for entry in records:
+        if entry['kind'] == 'task' and entry['id'] in restricted:
+            continue
+        entry['title'] = memory_privacy.public_text(entry['title'], '未命名记录')
         try:
             entry['project_id']=source_project(service,db,'item' if entry['kind']=='cooperation' else entry['kind'],entry['id'],entry['project_id'])
         except ValueError:
@@ -188,7 +211,7 @@ def public_messages(service,db,kind,row):
         if row.get('prompt') and not any(m.get('content',m.get('text'))==row['prompt'] for m in messages):
             messages.append({'id':'opening:'+row['id']+':'+digest(row['prompt'])[:16],
                 'revision':1,'role':'human','content':row['prompt'],'created':row.get('updated',row.get('created'))})
-    for i,message in enumerate(messages):
+    for i,message in enumerate(memory_privacy.shared_messages({**row, 'messages': messages})):
         role=message.get('role','assistant')
         text=message.get('text',message.get('content',''))
         if not text and message.get('task_id'):
@@ -229,6 +252,8 @@ def snapshot(service,db,entry):
         if task['spec'].get('interaction')=='chat':
             raise ValueError('该执行属于Chat，请引用对应聊天记录。')
         meta=task['spec'].get('cooperative') or {}
+        if meta.get('memory_privacy') or (not meta and memory_privacy.identify(task['spec']['goal'])):
+            raise ValueError('受限原文不能转作其他聊天的引用。')
         if meta.get('item_id'):
             raise ValueError('这是合作中的内部执行，请引用所属合作任务。')
         data['current']={'state':task['state'],'provider':task['spec']['provider'],'model':task['spec']['model'],
@@ -253,7 +278,9 @@ def snapshot(service,db,entry):
         if kind=='chat' and row.get('route')!='api':
             data['availability']='仅本机保存的正文和开场；未读取官网或云端聊天历史。'
         if kind=='discussion':
-            data['drafts']=[{k:d[k] for k in ('id','revision','text','work_item_id') if k in d} for d in row.get('drafts',[])]
+            hidden = memory_privacy.room_markers(row)
+            data['drafts']=[{k:d[k] for k in ('id','revision','text','work_item_id') if k in d}
+                            for d in row.get('drafts',[]) if not any(mid in hidden for mid in d.get('message_ids',()))]
     return data
 
 
@@ -392,6 +419,19 @@ def prompt_context(service,db,refs):
         saved=service.collaboration.get(db,SNAPSHOT,ref['snapshot_id'])
         if saved['snapshot_hash']!=ref['snapshot_hash'] or digest(saved['snapshot'])!=ref['snapshot_hash']:
             raise ValueError('本机引用快照已变化，请重新引用。')
+        if ref['kind'] in ('discussion', 'chat', 'dialogue'):
+            from .discussion_rooms import text_hash
+            kind = {'discussion':'discussion_room', 'chat':'ui_chat', 'dialogue':'dialogue'}[ref['kind']]
+            row = service.collaboration.get(db, kind, ref['id'])
+            hidden = memory_privacy.room_markers(row)
+            if hidden:
+                visible = {m['id']:m['text'] for m in public_messages(service, db, ref['kind'], row)}
+                for item in saved['snapshot']['messages']:
+                    if item['id'] not in hidden:
+                        continue
+                    expected = item.get('original_text_sha256') or text_hash(item['text'])
+                    if item['id'] not in visible or text_hash(visible[item['id']]) != expected:
+                        raise ValueError('原文阅读权限已收窄，请重新引用可共享的片段。')
         result.append({'captured_at':saved['captured_at'],'snapshot_hash':saved['snapshot_hash'],'mode':saved['mode'],
                        'content':saved['snapshot']})
     if len(canonical(result))>140000:

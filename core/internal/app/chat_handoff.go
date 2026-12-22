@@ -58,10 +58,19 @@ func selectedChatCopies(s *storage.Session, chat, p map[string]any) ([]chatCopy,
 	}
 	list := []chatCopy{}
 	var transcript strings.Builder
-	for _, v := range chat["messages"].([]any) {
-		m, _ := v.(map[string]any)
+	history := anyRows(chat["messages"])
+	channel := partnerName(str(chat["provider"]))
+	if markLegacyReplies(history, channel) {
+		// Do not carry an automatic title derived from a private first turn.
+		chat["title"] = "所选对话"
+	}
+	for _, m := range history {
 		id := str(m["id"])
+		_, restricted := sourceSegments(m, str(m["content"]), channel)
 		if messages[id] {
+			if restricted {
+				return nil, errRestricted
+			}
 			if str(m["content"]) == "" {
 				return nil, errors.New("消息正文不可用")
 			}
@@ -73,6 +82,9 @@ func selectedChatCopies(s *storage.Session, chat, p map[string]any) ([]chatCopy,
 			fid := str(key)
 			if !files[fid] {
 				continue
+			}
+			if restricted {
+				return nil, errRestricted
 			}
 			a, e := chatObject(s, "ui_chat_attachment", fid)
 			if e != nil {
@@ -110,6 +122,9 @@ func selectedChatCopies(s *storage.Session, chat, p map[string]any) ([]chatCopy,
 		return nil, errors.New("消息或附件不属于所选聊天")
 	}
 	if p["include_prompt"] == true && str(chat["prompt"]) != "" {
+		if _, restricted := sourceSegments(nil, str(chat["prompt"]), channel); restricted {
+			return nil, errRestricted
+		}
 		fmt.Fprintln(&transcript, str(chat["prompt"]))
 	}
 	if p["include_link"] == true && str(chat["web_url"]) != "" {

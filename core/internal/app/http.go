@@ -210,6 +210,10 @@ func (a *App) api(w http.ResponseWriter, r *http.Request, path string) {
 			failed(w, errors.New("伙伴安装、登录或工作仍在途或结果未知，请先停止或核对"))
 			return
 		}
+		if kind == "memory.refresh" {
+			failed(w, errors.New("自动整理已改由伙伴随回合完成。请刷新记忆页查看当前记录。"))
+			return
+		}
 		if kind == "work.complete" || kind == "work.guidance" || kind == "chat.work-draft" || kind == "notice.create" || kind == "notice.state" || strings.HasPrefix(kind, "schedule.tool-") || strings.HasPrefix(kind, "project.archive.") || strings.HasPrefix(kind, "memory.") || kind == "project.handoff-create" || kind == "tool.run" || kind == "tool.cancel" || kind == "tool.input" || kind == "budget.save" || kind == "tool.select-window" || kind == "document.reject" || kind == "tool.authorize" || kind == "tool.revoke" || kind == "tool.decide" {
 			access := 0
 			if memoryUIRequest(r) {
@@ -306,6 +310,9 @@ func (a *App) v2(w http.ResponseWriter, r *http.Request, path string) (any, erro
 		return a.officialUpdatesView()
 	}
 	if path == "/api/v2/memory-context" || path == "/api/v2/memory-sources" || path == "/api/v2/memory-policy" || path == "/api/v2/memory-change" {
+		if path == "/api/v2/memory-change" && !memoryUIRequest(r) {
+			return nil, errors.New("请在记忆库查看变更预览")
+		}
 		return a.memoryRead(path, q)
 	}
 	if path == "/api/v2/maintenance-requests" {
@@ -335,6 +342,10 @@ func (a *App) v2(w http.ResponseWriter, r *http.Request, path string) (any, erro
 		return a.inbox(q)
 	}
 	if path == "/api/v2/memories" || path == "/api/v2/project-handoffs" {
+		q.Del("shared_only")
+		if !memoryUIRequest(r) {
+			q.Set("shared_only", "1")
+		}
 		return a.readProjectMemory(path, q)
 	}
 	if path == "/api/v2/backup-plan" {

@@ -12,7 +12,7 @@ from .discussion_rooms import KIND as ROOM, MESSAGE as DISCUSSION_MESSAGE, text_
 from .store import ACTIVE, UNKNOWN, canonical, digest, uid
 from .workspace_locations import WorkspaceLocations
 from . import workspace_chat_management as management
-from . import workspace_chat_api, workspace_delegation, workspace_actions
+from . import memory_privacy, workspace_chat_api, workspace_delegation, workspace_actions
 from .workspace_replies import SETTLE, STOP, WAKE, WorkspaceReplies
 
 
@@ -204,6 +204,7 @@ class WorkspaceChats:
             title = bounded_text(payload[field], '聊天名称', 160)
             chat['title'] = title
             chat.pop('title_from_first_message', None)
+            chat.pop('title_source_command', None)
             if chat['project_id'] and self.locations.kind(db, chat['project_id']) == 'pure':
                 db.execute('UPDATE projects SET name=? WHERE id=?', (title[:100], chat['project_id']))
             db.execute("""UPDATE collaboration SET data=json_set(data,'$.title',?)
@@ -265,6 +266,8 @@ class WorkspaceChats:
 
     def note_activity(self, db, chat, text, channel, side):
         if chat.pop('title_from_first_message', False):
+            chat['title_source_command'] = self.s.command_identity
+            text = memory_privacy.public_text(text, '新聊天')
             line = next(line.strip() for line in text.splitlines() if line.strip())
             chat['title'] = line if len(line) <= 36 else line[:35].rstrip() + '…'
             chat['organize_revision'] = chat.get('organize_revision', 0) + 1
@@ -272,6 +275,15 @@ class WorkspaceChats:
                 db.execute('UPDATE projects SET name=? WHERE id=?', (chat['title'], chat['project_id']))
         chat.update(last_channel=channel, last_side=side)
         self.s.collaboration.put(db, KIND, chat)
+
+    def protect_title(self, db, room, message):
+        """Clear an auto-title derived from this turn, preserving user renames."""
+        if not message.get('command_id') or not room.get('location'):
+            return
+        chat = self.chat(db, room['location']['chat_id'])
+        if chat.get('title_source_command') == message['command_id']:
+            self.organize(db, {'chat_id': chat['id'], 'revision': chat['organize_revision'], 'title': '新聊天'})
+            room['title'] = '新聊天'
 
     def follow_on_source(self, db, project_id, value):
         required = {'chat_id', 'channel', 'side', 'revision', 'note'}
@@ -285,6 +297,8 @@ class WorkspaceChats:
         if type(value['revision']) is not int or value['revision'] != room['revision']:
             raise ValueError('来源聊天已更新，请重新核对交接内容。')
         note = bounded_text(value['note'], '交接说明', 4000)
+        if memory_privacy.identify(note):
+            raise ValueError('交接说明会在新聊天中使用，请移除受限内容。')
         from .workspace_context import follow_on_originals
         href, references = follow_on_originals(db, room, value['side'], value.get('work_id'))
         return {'chat_id': source['id'], 'title': source['title'], 'note': note,
@@ -401,7 +415,18 @@ class WorkspaceChats:
         from .discussion_references import resolve
         msg = {'id':uid(),'revision':1,'role':'user','text':text,'at':time.time(),'command_id':self.s.command_identity,
                'location':{**room['location'], 'side': side},'mentions':mentions,'mode':mode}
+        memory_privacy.bind_user(msg, payload['channel'], recipients=providers)
+        prior = memory_privacy.restrict_previous(room, msg)
+        if prior:
+            self.protect_title(db, room, prior)
+            if prior.get('work_id'):
+                work = self.s.collaboration.get(db, 'workspace_work', prior['work_id'])
+                memory_privacy.inherit(work, prior['memory_privacy'])
+                self.s.collaboration.put(db, 'workspace_work', work)
+            # Rechecking references and memory below must see the new scope.
+            self.s.collaboration.put(db, ROOM, room)
         if choice_reply:
+            memory_privacy.inherit(msg, memory_privacy.rules(choice_reply))
             choice_reply['choice']['answer_id'] = msg['id']
             msg['choice_reply'] = choice_reply['id']
         if mode=='discussion':
@@ -442,7 +467,10 @@ class WorkspaceChats:
             if permissions:
                 msg['partner_access'] = permissions
         if collaborative and not display_side:
-            workspace_actions.initialize(self.s, db, room, msg, payload['cooperation'], pure, bindings)
+            # The composer also offers possible guests for one-to-one conversations.
+            # A restricted turn keeps its original recipient and cannot invite guests.
+            roster = [] if msg.get('memory_privacy') else payload['cooperation']
+            workspace_actions.initialize(self.s, db, room, msg, roster, pure, bindings)
             if msg.get('flow') and payload.get('retry_arrangement_once') and not pure:
                 msg['flow']['retry_arrangement_once'] = True
         known = {member['reference']['connection_id'] for member in room['participants']}
@@ -572,6 +600,8 @@ class WorkspaceChats:
         note=payload.get('handoff_note','')
         if not isinstance(note,str) or len(note)>4000:
             raise ValueError('续篇交接说明最多 4,000 字。')
+        if memory_privacy.identify(note):
+            raise ValueError('续篇交接说明不能包含受限内容。')
         from .workspace_context import chapter_handoff, chapter_work, decision_references
         from .workspace_decisions import context
 

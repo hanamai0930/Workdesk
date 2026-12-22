@@ -27,9 +27,15 @@ type memoryLinkRef struct {
 	ID   string `json:"id"`
 }
 type memoryPolicy struct {
-	Revision  int64 `json:"revision"`
-	Automatic bool  `json:"automatic"`
-	Recall    bool  `json:"recall"`
+	IdlePartner    string         `json:"idle_partner"`
+	IdleAllowed    bool           `json:"idle_allowed"`
+	IdleMinutes    int64          `json:"idle_minutes"`
+	IdleConnection string         `json:"idle_connection_revision,omitempty"`
+	IdleModel      string         `json:"idle_model,omitempty"`
+	LastReview     map[string]any `json:"last_review,omitempty"`
+	Revision       int64          `json:"revision"`
+	Automatic      bool           `json:"automatic"`
+	Recall         bool           `json:"recall"`
 }
 type memoryChange struct {
 	ID         string           `json:"proposal_id"`
@@ -53,6 +59,9 @@ func memoryHash(v any) string {
 func textMemoryHash(v string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(v))) }
 func memorySourceKey(ref memorySource) string {
 	id := ref.ID
+	if ref.Segment != "" {
+		id += "/" + ref.Segment
+	}
 	if ref.Version != nil {
 		id = ref.Version.Source + "/" + ref.Version.Entry
 	}
@@ -62,6 +71,13 @@ func memorySourceKey(ref memorySource) string {
 	return memoryHash([]string{ref.Kind, ref.Room, id})
 }
 func blockedMemorySource(s *storage.Session, ref memorySource) bool {
+	if ref.Segment != "" {
+		whole := ref
+		whole.Segment = ""
+		if blockedMemorySource(s, whole) {
+			return true
+		}
+	}
 	rows, e := s.Execute("SELECT id FROM collaboration WHERE kind='memory_source_suppression' AND id=?", []any{"memory-source:" + memorySourceKey(ref)})
 	return e != nil || len(rows.Rows) > 0
 }
@@ -111,7 +127,7 @@ func memoryMetadata(row *memoryRecord, p map[string]any) error {
 	return nil
 }
 func readMemoryPolicy(s *storage.Session) (memoryPolicy, error) {
-	policy := memoryPolicy{Automatic: true, Recall: true}
+	policy := memoryPolicy{Automatic: true, Recall: true, IdleMinutes: 30}
 	rows, e := s.Execute("SELECT data FROM collaboration WHERE kind='memory_policy' AND id='memory-policy'", nil)
 	if e != nil {
 		return policy, e
@@ -178,6 +194,9 @@ func (walk *memoryWalk) resolve(project string, ref memorySource, depth int) (me
 			return ref, errors.New("讨论消息已不存在")
 		}
 		text = str(m["text"])
+		if e := restrictSource(&ref, m, text, room.channel); e != nil {
+			return ref, e
+		}
 		role = str(m["role"])
 		if role == "assistant" {
 			if source, ok := m["source"].(map[string]any); ok {
@@ -230,6 +249,9 @@ func (walk *memoryWalk) resolve(project string, ref memorySource, depth int) (me
 		}
 		ref.Partner = str(chat["provider"])
 		messages := anyRows(chat["messages"])
+		if markLegacyReplies(messages, partnerName(ref.Partner)) {
+			chat["title"] = "对话原文"
+		}
 		if kind == "ui_chat" {
 			messages = append(messages, anyRows(chat["saved_openings"])...)
 			if opening, ok := chat["saved_opening"].(map[string]any); ok {
@@ -240,6 +262,9 @@ func (walk *memoryWalk) resolve(project string, ref memorySource, depth int) (me
 		for i, m := range messages {
 			if str(m["id"]) == ref.ID {
 				text = str(m["content"])
+				if e := restrictSource(&ref, m, text, partnerName(ref.Partner)); e != nil {
+					return ref, e
+				}
 				role = str(m["role"])
 				if kind == "ui_chat" && role == "assistant" {
 					if chat["route"] == "api" && str(m["state"]) != "" && str(m["state"]) != "COMPLETED" {
@@ -283,8 +308,36 @@ func (walk *memoryWalk) resolve(project string, ref memorySource, depth int) (me
 		if len(rows.Rows) != 1 || (project != "" && str(rows.Rows[0][1]) != project) {
 			return ref, errors.New("本机工作来源已删除或范围不符")
 		}
+		var authority map[string]any
+		if json.Unmarshal([]byte(str(rows.Rows[0][2])), &authority) != nil {
+			return ref, errRestricted
+		}
+		meta, _ := authority["cooperative"].(map[string]any)
+		// Discussion prompts contain selected history and instructions. The
+		// original room is the only safe locator for their input and reply.
+		if meta["memory_privacy"] != nil || str(meta["room_id"]) != "" || noRecord.MatchString(str(authority["goal"])) || pairOnly.MatchString(str(authority["goal"])) {
+			return ref, errRestricted
+		}
 		title = str(rows.Rows[0][0])
 		href = "#work/task/" + url.PathEscape(ref.Room)
+		if work, e := memoryJSON(s, "workspace_work", "workspace-work:"+ref.Room); e == nil {
+			if protectedWork(work) {
+				return ref, errRestricted
+			}
+			origin, _ := work["origin"].(map[string]any)
+			if str(origin["chat_id"]) != "" && str(origin["channel"]) != "" && str(work["id"]) != "" {
+				href = "#workspace/" + url.PathEscape(str(origin["chat_id"])) + "/" + url.PathEscape(str(origin["channel"])) + "/work/task/" + url.PathEscape(str(work["id"]))
+				if ref.Kind == "task_reply" {
+					href += "/activity/" + url.PathEscape(ref.ID)
+				}
+			}
+		}
+		if id := str(meta["item_id"]); id != "" {
+			if protectedItem(s, id) {
+				return ref, errRestricted
+			}
+			href = "#work-items/item/" + url.PathEscape(id) + "/record"
+		}
 		role = "system"
 		if ref.Kind == "task_prompt" {
 			if ref.ID != ref.Room {
@@ -345,6 +398,9 @@ func (walk *memoryWalk) resolve(project string, ref memorySource, depth int) (me
 		title = str(rows.Rows[0][0])
 		href = "#projects/" + url.PathEscape(project)
 	case "work_item_snapshot":
+		if protectedItem(s, ref.ID) {
+			return ref, errRestricted
+		}
 		rows, e := s.Execute("SELECT project_id FROM work_items WHERE id=? AND NOT EXISTS(SELECT 1 FROM collaboration WHERE kind='display' AND id='display:item:'||work_items.id AND json_extract(data,'$.deleted'))", []any{ref.ID})
 		if e != nil {
 			return ref, e
@@ -378,7 +434,11 @@ func (walk *memoryWalk) resolve(project string, ref memorySource, depth int) (me
 	if strings.TrimSpace(text) == "" || ref.Revision != revision || ref.Hash == "" || ref.Hash != textMemoryHash(text) {
 		return ref, errors.New("来源修订、原文或摘要不符，请重新选择本机来源")
 	}
-	ref.Quote = text
+	if ref.Segment == "" {
+		ref.Quote = text
+	} else {
+		title = "原消息选段"
+	}
 	ref.Role = role
 	ref.At = at
 	ref.Title = title
@@ -393,13 +453,18 @@ func (walk *memoryWalk) live(row memoryRecord, depth int) bool {
 	if row.State == "DELETED" || depth > 12 {
 		return false
 	}
+	if row.ID != "" {
+		prior := walk.versions[row.ID]
+		walk.versions[row.ID] = row.Revision
+		defer func() { walk.versions[row.ID] = prior }()
+	}
 	for _, ref := range row.Sources {
 		if blockedMemorySource(s, ref) {
 			return false
 		}
 		if ref.Kind == "memory" {
 			source, e := getMemory(s, row.Project, ref.ID, ref.Revision, true)
-			if e != nil || !walk.checkSaved(source, depth+1, true) {
+			if e != nil || source.PrivatePartner != "" && source.PrivatePartner != row.PrivatePartner || !walk.checkSaved(source, depth+1, true) {
 				return false
 			}
 		} else if ref.Kind == "discussion_message" || ref.Kind == "chat_message" || ref.Kind == "dialogue_message" || ref.Kind == "task_prompt" || ref.Kind == "task_reply" || ref.Kind == "user_input" || ref.Kind == "project_snapshot" || ref.Kind == "work_item_snapshot" {
@@ -407,6 +472,11 @@ func (walk *memoryWalk) live(row memoryRecord, depth int) bool {
 				return false
 			}
 		} else {
+			// A missing file does not revoke a written account. Keep a locator
+			// for verification, never a guessed replacement file or parameters.
+			if row.Category != "" && ref.Kind == "material" && ref.Version != nil {
+				continue
+			}
 			if _, e := validateMemorySources(s, row.Project, []memorySource{ref}); e != nil {
 				return false
 			}
@@ -499,7 +569,15 @@ func (walk *memoryWalk) references(refs []map[string]any, depth int) error {
 		if json.Unmarshal(b, &memory) != nil {
 			return errors.New("派生记忆无法核对")
 		}
-		if memory.State == "DELETED" || memory.Revision != revision || blockedMemorySource(s, memorySource{Kind: "memory", ID: id}) || !walk.checkSaved(memory, depth+1, false) {
+		// A Work result may update the very record included in its baseline.
+		// Only a strictly earlier revision on this same path may be used.
+		if newer := walk.versions[id]; newer > revision && memory.State == "ACTIVE" && memory.PrivatePartner == "" {
+			memory, e = getMemory(s, memory.Project, id, revision, true)
+			if e != nil || memory.State != "ACTIVE" {
+				return errors.New("工作依据的早期修订已失效")
+			}
+		}
+		if memory.PrivatePartner != "" || memory.State == "DELETED" || memory.Revision != revision || blockedMemorySource(s, memorySource{Kind: "memory", ID: id}) || !walk.checkSaved(memory, depth+1, false) {
 			return errors.New("派生回复引用的记忆已撤回或变更，不能重新提炼")
 		}
 		if project, ok := ref["project_id"]; ok && str(project) != memory.Project {
@@ -523,6 +601,9 @@ func memoryCommand(s *storage.Session, command, kind string, p map[string]any, a
 		if !ok || !ok2 || number(p["revision"]) != policy.Revision {
 			return nil, errors.New("记忆设置已变化，请刷新")
 		}
+		if e = configureReview(&policy, p); e != nil {
+			return nil, e
+		}
 		policy.Revision++
 		policy.Automatic = automatic
 		policy.Recall = recall
@@ -531,6 +612,19 @@ func memoryCommand(s *storage.Session, command, kind string, p map[string]any, a
 	case "memory.refresh":
 		return refreshMemory(s, command, str(p["project_id"]), str(p["room_id"]))
 	case "memory.change-prepare":
+		if access < memoryUIAccess {
+			params, _ := p["parameters"].(map[string]any)
+			refs, _ := sourceList(params["sources"])
+			refs = append(refs, memorySource{Kind: "memory", ID: str(params["id"])})
+			for _, ref := range refs {
+				if ref.Kind == "memory" && ref.ID != "" {
+					r, e := getMemory(s, str(params["project_id"]), ref.ID, 0, false)
+					if e == nil && r.PrivatePartner != "" {
+						return nil, errRestricted
+					}
+				}
+			}
+		}
 		return prepareMemoryChange(s, command, p)
 	case "memory.change-confirm":
 		if access != memoryConfirmAccess {
@@ -544,6 +638,9 @@ func memoryCommand(s *storage.Session, command, kind string, p map[string]any, a
 		old, e := getMemory(s, str(p["project_id"]), str(p["id"]), number(p["revision"]), false)
 		if e != nil {
 			return nil, e
+		}
+		if old.Category != "" {
+			return correctMemory(s, command, old, p)
 		}
 		next := map[string]any{}
 		for k, v := range p {
@@ -601,6 +698,9 @@ func createSharedMemory(s *storage.Session, command string, p map[string]any, ac
 		return nil, e
 	}
 	if access < memoryUIAccess {
+		if p["category"] != nil || p["private_partner"] != nil {
+			return nil, errors.New("伙伴写作须绑定实际回合")
+		}
 		policy, e := readMemoryPolicy(s)
 		if e != nil {
 			return nil, e
@@ -622,7 +722,7 @@ func createSharedMemory(s *storage.Session, command string, p map[string]any, ac
 		}
 		if len(refs) == 0 {
 			text := strings.TrimSpace(str(p["body"]))
-			input := map[string]any{"id": command, "text": text, "role": "user", "at": now(), "command_id": command}
+			input := map[string]any{"id": command, "text": text, "private_partner": str(p["private_partner"]), "role": "user", "at": now(), "command_id": command}
 			if e = putMemoryObject(s, "memory_user_input", command, input); e != nil {
 				return nil, e
 			}
@@ -745,7 +845,7 @@ func confirmMemoryChange(s *storage.Session, command string, p map[string]any) (
 		// Confirmation is a new direct user input. Preserve earlier evidence and
 		// bind the edited instruction to the exact text approved in this UI step.
 		text := strings.TrimSpace(str(params["body"]))
-		input := map[string]any{"id": command, "text": text, "role": "user", "at": now(), "command_id": command}
+		input := map[string]any{"id": command, "text": text, "private_partner": old.PrivatePartner, "role": "user", "at": now(), "command_id": command}
 		if e = putMemoryObject(s, "memory_user_input", command, input); e != nil {
 			return nil, e
 		}
@@ -824,6 +924,13 @@ func (a *App) memoryRead(path string, q url.Values) (any, error) {
 	if e != nil {
 		return nil, e
 	}
+	for key := range q {
+		if strings.HasPrefix(key, "named:") {
+			q.Del(key)
+		}
+	}
+	q.Del("pair")
+	q.Del("outbound")
 	if path == "/api/v2/memory-policy" {
 		return policy, nil
 	}
@@ -847,11 +954,14 @@ func (a *App) memoryCallback(method string, p map[string]any) (any, error) {
 	if method == "memory.room-action" {
 		return a.roomMemoryAction(str(p["room_id"]), str(p["action_id"]))
 	}
+	if method == "memory.review" || method == "memory.idle-plan" || method == "memory.idle-check" || method == "memory.idle-finish" {
+		return a.reviewCallback(method, p)
+	}
 	if method == "memory.ingest" {
 		var receipt map[string]any
 		e := a.write(func(s *storage.Session) error {
 			var e error
-			receipt, e = refreshMemory(s, "memory-auto:"+ID(), str(p["project_id"]), str(p["room_id"]))
+			receipt, e = enqueueReview(s, str(p["room_id"]), str(p["message_id"]))
 			return e
 		})
 		return receipt, e
@@ -887,7 +997,16 @@ func (a *App) memoryCallback(method string, p map[string]any) (any, error) {
 	if e != nil {
 		return nil, e
 	}
+	if p["multi"] != true && authorizedPair(s, q) {
+		q.Set("pair", q.Get("partner_id"))
+	}
+	q.Set("outbound", "true")
 	result, e := memoryContext(s, q, policy)
+	if e == nil && policy.Automatic && policy.Recall && p["multi"] != true && q.Get("pair") != "" {
+		if question := followupQuestion(s, q); question != "" {
+			result["question"] = question
+		}
+	}
 	if e == nil && policy.Recall && p["include_knowledge"] == true {
 		project := q.Get("project_id")
 		result["knowledge"] = authorizedKnowledge(s, project, q.Get("topic"))
@@ -906,6 +1025,9 @@ func (a *App) memoryCallback(method string, p map[string]any) (any, error) {
 }
 func memoryContext(s *storage.Session, q url.Values, policy memoryPolicy) (map[string]any, error) {
 	result := map[string]any{"memories": []memoryRecord{}, "policy": policy, "usage": "context_only; recall_history_only_if_user_asks"}
+	if q.Get("outbound") == "true" {
+		result["policy"] = map[string]any{"automatic": policy.Automatic, "recall": policy.Recall}
+	}
 	if !policy.Recall {
 		return result, nil
 	}
@@ -942,10 +1064,10 @@ func memoryContext(s *storage.Session, q url.Values, policy memoryPolicy) (map[s
 		if len(frozen) > 0 && !frozen[memoryKey(row.ID, row.Revision)] {
 			continue
 		}
-		if memoryHistoryOnly(row) || !memoryApplies(row, project, partner, room, dialogue) {
+		if row.PrivatePartner != "" && row.PrivatePartner != q.Get("pair") || expiredRecent(row, now()) || memoryHistoryOnly(row) || !readingScope(s, row, project, partner, room, dialogue, topic, q) {
 			continue
 		}
-		if row.State != "ACTIVE" || superseded[row.ID] || !walk.live(row, 0) {
+		if row.State != "ACTIVE" || superseded[row.ID] {
 			continue
 		}
 		globalInstruction := row.RecordType == "user_instruction" && row.Formation == "explicit" && row.Project == ""
@@ -954,7 +1076,10 @@ func memoryContext(s *storage.Session, q url.Values, policy memoryPolicy) (map[s
 				globalInstruction = false
 			}
 		}
-		relevance := memoryRelevance(topic, row.Title+" "+row.Body+" "+row.Condition)
+		relevance := memoryRelevance(topic, row.Title+" "+row.Body+" "+row.Condition+" "+row.Subject)
+		if row.Category != "" && row.Project != "" && row.Project != project {
+			relevance += 8
+		}
 		if globalInstruction && globalCount >= 2 && relevance == 0 {
 			continue
 		}
@@ -1015,12 +1140,16 @@ func memoryContext(s *storage.Session, q url.Values, policy memoryPolicy) (map[s
 		}
 		size := len([]rune(h.row.Body))
 		key := memoryIdentity(h.row)
-		if seen[key] || runes+size > 2000 {
+		if seen[key] || runes+size > 2000 || !walk.live(h.row, 0) {
 			continue
 		}
 		seen[key] = true
 		runes += size
 		memoryPointers(&h.row)
+		compactRecent(&h.row, now())
+		if q.Get("outbound") == "true" {
+			attachEvidence(walk, &h.row, topic, room, partner)
+		}
 		if len(h.row.Sources) > 4 {
 			h.row.Sources = h.row.Sources[:4]
 		}
@@ -1132,6 +1261,9 @@ func projectWorkMemorySource(s *storage.Session, project string, r []any) (memor
 	ref.Quote = text
 	ref.Title = str(r[1])
 	ref.Role = "system"
+	if protectedItem(s, ref.ID) || pairOnly.MatchString(text) || noRecord.MatchString(text) {
+		return memorySource{}, errRestricted
+	}
 	if blockedMemorySource(s, ref) {
 		return ref, nil
 	}
@@ -1183,6 +1315,22 @@ func redactMemoryHandoff(s *storage.Session, project string, raw []byte) (json.R
 	return b, e
 }
 func scrubMemoryDependents(s *storage.Session, deleted memoryRecord, command string) error {
+	// Invalidate proposals and queued copies from every withdrawn revision
+	// in the same transaction as suppression. Original conversations remain.
+	deps, e := s.Execute("SELECT id,kind,data FROM collaboration WHERE kind IN ('memory_question','memory_pending','memory_advice')", nil)
+	if e != nil {
+		return e
+	}
+	for _, dep := range deps.Rows {
+		var data struct {
+			Source memorySource `json:"source"`
+		}
+		if json.Unmarshal([]byte(str(dep[2])), &data) == nil && data.Source.ID != "" && blockedMemorySource(s, data.Source) {
+			if _, e = s.Execute("DELETE FROM collaboration WHERE id=? AND kind=?", []any{dep[0], dep[1]}); e != nil {
+				return e
+			}
+		}
+	}
 	rows, e := s.Execute("SELECT id,data FROM collaboration WHERE kind='memory_change'", nil)
 	if e != nil {
 		return e

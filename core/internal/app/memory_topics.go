@@ -91,6 +91,12 @@ func memoryTopicTitle(row memoryRecord) string {
 // extractors are decoded here, never stripped from the underlying record.
 func memoryReading(row memoryRecord) (memoryTopic, bool) {
 	t := memoryTopic{Title: memoryTopicTitle(row), Kind: "topic", When: strings.TrimSpace(row.Condition)}
+	if row.Category != "" {
+		t.Title = row.Title
+		t.Summary = row.Body
+		t.Kind = row.Category
+		return t, true
+	}
 	automatic := row.Formation == "automatic" || row.Formation == "observed"
 	snapshot := row.RecordType == "project_short_term" || row.RecordType == "project_long_term"
 	observed := row.RecordType == "observation" || row.Formation == "observed" || row.RecordType == "inference" ||
@@ -248,7 +254,7 @@ func memoryTopicKey(row memoryRecord, t memoryTopic) string {
 		}
 	}
 	sort.Strings(limits)
-	return memoryHash([]any{row.Project, limits, origin, area, lifecycle, row.Formation, t.Title, t.Kind, t.When})
+	return memoryHash([]any{row.Category, row.PrivatePartner, row.Subject, row.Status, row.Project, limits, origin, area, lifecycle, row.Formation, t.Title, t.Kind, t.When})
 }
 
 func memoryTopicWhen(t memoryTopic) string {
