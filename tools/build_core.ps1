@@ -47,7 +47,8 @@ try {
   if ($LASTEXITCODE) { throw 'The configured Go executable could not report its version.' }
   $buildSourceHashes = [ordered]@{}
   Get-ChildItem -LiteralPath $coreDirectory -Recurse -File | Where-Object { $_.Extension -in @('.go','.mod','.sum') } | Sort-Object FullName | ForEach-Object {
-    $relativeName = [IO.Path]::GetRelativePath($repositoryDirectory, $_.FullName).Replace('\','/')
+    # Windows PowerShell 5.1 is also used by the development desktop launcher.
+    $relativeName = $_.FullName.Substring($repositoryDirectory.Length + 1).Replace('\','/')
     $buildSourceHashes[$relativeName] = (Get-FileHash -LiteralPath $_.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
   }
   & $GoExecutable build -trimpath -buildvcs=false -o $outputPath ./cmd/workdesk-core

@@ -12,6 +12,7 @@ import sqlite3
 import socket
 import subprocess
 import sys
+import tempfile
 import time
 from urllib.error import HTTPError, URLError
 from urllib.parse import quote
@@ -473,6 +474,147 @@ def open_desktop(profile, ui):
     atomic_json(record, {**read_json(record), 'process_instance': ui['state']['instance']})
 
 
+def _development_inputs(base, previous):
+    """Only switch complete, same-schema builds. Recheck at publication."""
+    from researchos.workdesk import core_runtime
+    files = core_runtime.development_sources(base)
+    for name in ('core/go.mod', 'core/cmd/workdesk-core/main.go', 'contracts/core-v2.json',
+                 'src/researchos/workdesk/core_runtime.py', 'workdesk-ui/static/ui-modules.js',
+                 'workdesk-ui/dist/index.html', 'workdesk-ui/dist/.vite/manifest.json'):
+        if name not in files:
+            raise ValueError('开发构建尚不完整，保留原版本。缺少 ' + name)
+    if any(path.resolve() != path for path in files.values()):
+        raise ValueError('开发源码中有重定向路径，保留原版本。')
+    contract = read_json(files['contracts/core-v2.json'])
+    if (contract.get('storage_schema') != previous['storage_schema']
+            or contract.get('control_protocol') != previous['protocol']):
+        raise ValueError('资料格式或控制协议已变化，需要单独升级。未自动迁移资料。')
+    assets = read_json(files['workdesk-ui/dist/.vite/manifest.json'])
+    try:
+        required = {name for entry in assets.values()
+                    for name in (entry['file'], *entry.get('css', []), *entry.get('assets', []))}
+        index = files['workdesk-ui/dist/index.html'].read_text(encoding='utf-8')
+        complete = assets['index.html']['file'] in index and all('workdesk-ui/dist/' + name in files for name in required)
+    except (KeyError, TypeError, AttributeError):
+        complete = False
+    if not complete:
+        raise ValueError('开发界面尚未构建完整，保留原版本。请完成界面构建后再启动。')
+    return {name: sha256(path.read_bytes()).hexdigest() for name, path in files.items()}
+
+
+def _build_development_core(base, stage, inputs):
+    # Use the registered local toolchain and module cache. No package downloads
+    # or machine-wide changes on the path from the desktop shortcut.
+    executable = stage / 'workdesk-core.exe'
+    shell = Path(os.environ['SystemRoot']) / 'System32/WindowsPowerShell/v1.0/powershell.exe'
+    args = [str(shell), '-NoProfile', '-NonInteractive', '-ExecutionPolicy', 'RemoteSigned',
+            '-File', str(base / 'tools/build_core.ps1'), '-Output', str(executable)]
+    env = dict(os.environ, GOPROXY='off', GOWORK='off', GOMAXPROCS='2', GOFLAGS='-p=2 -mod=readonly')
+    # A launch via PowerShell 7 can otherwise shadow Windows PowerShell's
+    # built-in Utility module (including Get-FileHash) with an incompatible one.
+    env.pop('PSMODULEPATH', None)
+    try:
+        result = subprocess.run(args, cwd=base, env=env, stdin=subprocess.DEVNULL, capture_output=True,
+                                timeout=180, creationflags=subprocess.CREATE_NO_WINDOW)
+    except subprocess.TimeoutExpired:
+        raise ValueError('开发核心编译超时，保留原版本。') from None
+    if result.returncode:
+        log = stage.parent / 'development-core-build.log'
+        log.write_text((result.stdout + result.stderr).decode('oem', errors='replace'), encoding='utf-8')
+        raise ValueError('开发核心编译失败，保留原版本。请检查本地 Go 工具链和编译记录 ' + str(log))
+    build = read_json(executable.with_suffix('.exe.build.json'))
+    if build.get('source_files') != inputs or build.get('sha256') != sha256(executable.read_bytes()).hexdigest():
+        raise ValueError('编译结果与当前 Go 源码不一致，未切换开发核心。')
+    return executable, build['sha256']
+
+
+def prepare_development_core(profile):
+    """Called under the explicit launcher lock. Never retire a running owner."""
+    from researchos.workdesk import core_runtime
+    from researchos.workdesk.paths import Locations, data_owner_lock
+    base = Path(profile['program_root'])
+    if profile['channel'] != 'development' or load_profile(base) != profile:
+        raise ValueError('仅可为已登记的开发副本准备核心。')
+    locations = Locations.resolve(base)
+    config = locations.user / 'config/core.json'
+    original = read_json(config)
+    if (config.resolve() != config or original.get('instance_id') != profile['instance_id']
+            or locations.data != Path(profile['data_root']) or locations.user != Path(profile['user_root'])):
+        raise ValueError('开发核心选择不属于当前实例，未切换。')
+    state = status(profile)
+    if state['backend_state'] != 'STOPPED' or state['ui_state'] != 'STOPPED':
+        raise ValueError('开发版仍在运行。请保存工作并关闭开发窗口，重新打开时会自动更新。')
+    previous = core_runtime.selection(locations)
+    if not previous:
+        raise ValueError('尚未选择 Go 核心，未自动安装。')
+    old = previous['implementation_revision']
+    previous_files = previous['source_files']
+    proof = {**previous_files, 'core/workdesk-core.exe': previous['binary_sha256']}
+    expected = base / 'runtime/workdesk-core' / old
+    if (sha256(json.dumps(proof, sort_keys=True).encode()).hexdigest() != old
+            or Path(original['manifest']).resolve() != expected / 'manifest.json'
+            or Path(previous['executable']) != expected / 'workdesk-core.exe'):
+        raise ValueError('原开发核心的版本、路径与清单不符，保留原选择。')
+    core_runtime._verify_python_cache(locations, previous)
+    inputs = _development_inputs(base, previous)
+    if inputs == previous_files:
+        core_runtime.verified_selection(locations)
+        return {'state': 'CURRENT', 'implementation_revision': old}
+    go_inputs = {name: value for name, value in inputs.items() if name.startswith('core/')}
+    rebuild = go_inputs != {name: value for name, value in previous_files.items() if name.startswith('core/')}
+    runtime = locations.user / 'runtime'
+    with tempfile.TemporaryDirectory(dir=runtime, prefix='core-build-') as temporary:
+        if rebuild:
+            binary, binary_hash = _build_development_core(base, Path(temporary), go_inputs)
+        else:
+            binary, binary_hash = Path(previous['executable']), previous['binary_sha256']
+        with data_owner_lock(locations.data):
+            if load_profile(base) != profile or read_json(config) != original:
+                raise ValueError('准备期间开发实例或核心选择已变化，未切换。')
+            path, candidate = core_runtime.install_candidate(locations, binary)
+            new = candidate['implementation_revision']
+            if (candidate['binary_sha256'] != binary_hash or candidate['source_files'] != inputs
+                    or not core_runtime.snapshot_matches(locations, new)
+                    or _development_inputs(base, previous) != inputs):
+                raise ValueError('准备期间开发文件已变化，保留原版本。请待构建结束后重新打开。')
+            if load_profile(base) != profile or read_json(config) != original:
+                raise ValueError('发布前开发实例或核心选择已变化，未切换。')
+            selected = {**original, 'manifest': str(path)}
+            receipt = {'state': 'PREPARED', 'previous': original, 'previous_revision': old,
+                       'implementation_revision': new, 'rebuilt_go': rebuild}
+            atomic_json(runtime / 'development-core-update.json', receipt)
+            atomic_json(config, selected)
+            try:
+                if core_runtime.verified_selection(locations) != candidate:
+                    raise ValueError('新开发版本校验失败。')
+                atomic_json(runtime / 'development-core-update.json', {**receipt, 'state': 'UPDATED'})
+            except BaseException:
+                if read_json(config) == selected:
+                    atomic_json(config, original)
+                raise
+    return {'state': 'UPDATED', 'implementation_revision': new, 'rebuilt_go': rebuild}
+
+
+def _ensure_launch_core(profile):
+    from researchos.workdesk.client import ensure_ui_core
+    from researchos.workdesk.core_runtime import SourceMismatch
+    try:
+        return ensure_ui_core(profile)
+    except SourceMismatch:
+        if profile['channel'] != 'development':
+            raise
+    # Only a failed source check can reach here, before a new process starts.
+    # Verify again through the normal startup path; never replay a user action.
+    prepare_development_core(profile)
+    try:
+        core = ensure_ui_core(profile)
+    except SourceMismatch:
+        raise ValueError('启动期间开发代码再次变化，请待构建完成后重新打开开发版。') from None
+    if core is None:
+        raise ValueError('开发核心选择已变化，未回退到其他服务。')
+    return core
+
+
 def start(profile, *, open_window=True):
     marker = stop_marker(profile)
     if marker.exists():
@@ -491,8 +633,7 @@ def start(profile, *, open_window=True):
     # a bearer URL. Existing windows and older hosts keep the reuse path.
     pending = _prepare_desktop(profile) if open_window else None
     try:
-        from researchos.workdesk.client import ensure_ui_core
-        if ensure_ui_core(profile) is not None:
+        if _ensure_launch_core(profile) is not None:
             ui = checked_ui(profile)
             if ui is None:
                 raise ValueError('Go核心已连接但界面身份未核对。')
@@ -866,7 +1007,7 @@ def restore_check(profile, source):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description='仅操作已登记的 Workdesk 开发实例；不切换日用资料。')
-    parser.add_argument('action', choices=('start', 'status', 'stop', 'backup', 'restore-check', 'close-desktop'))
+    parser.add_argument('action', choices=('start', 'status', 'stop', 'prepare-core', 'backup', 'restore-check', 'close-desktop'))
     parser.add_argument('--desktop-pid', type=int)
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument('--probe', action='store_true')
@@ -885,11 +1026,14 @@ def main(argv=None):
             lock = Path(profile['user_root']) / 'runtime/development-lifecycle.lock'
             with lifecycle_file_lock(lock, create=False):
                 result = close_desktop(profile, args.desktop_pid, probe=args.probe, pause_running=args.pause_running)
-        elif args.action in ('start', 'stop'):
+        elif args.action in ('start', 'stop', 'prepare-core'):
             runtime = Path(profile['user_root']) / 'runtime'
             runtime.mkdir(parents=True, exist_ok=True)
             with lifecycle_file_lock(runtime / 'development-lifecycle.lock', wait=True):
-                result = start(profile, open_window=not args.no_open) if args.action == 'start' else stop(profile)
+                if args.action == 'prepare-core':
+                    result = prepare_development_core(profile)
+                else:
+                    result = start(profile, open_window=not args.no_open) if args.action == 'start' else stop(profile)
         elif args.action == 'status':
             result = status(profile)
         elif args.action == 'backup':

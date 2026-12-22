@@ -9,6 +9,12 @@ import subprocess
 import time
 
 
+class SourceMismatch(ValueError):
+    """The selected implementation no longer describes the checkout."""
+    def __init__(self):
+        super().__init__('源码已变化，请重新构建Go候选；未向旧实现发送新操作。')
+
+
 def read_json(path):
     return json.loads(Path(path).read_text(encoding='utf-8-sig'))
 
@@ -70,7 +76,6 @@ def _windows_source_reader(root):
 
 def _verify_sources(base, sources):
     root = os.fspath(base)
-    invalid = '源码已变化，请重新构建Go候选；未向旧实现发送新操作。'
     read = _windows_source_reader(root) if os.name == 'nt' and len(sources) >= 64 else None
     for name, expected in sources:
         try:
@@ -79,13 +84,13 @@ def _verify_sources(base, sources):
             else:
                 path = os.path.realpath(os.path.join(root, name), strict=True)
                 if os.path.commonpath((root, path)) != root or not os.path.isfile(path):
-                    raise ValueError(invalid)
+                    raise ValueError
                 with open(path, 'rb', buffering=0) as stream:
                     raw = stream.read()
             if sha256(raw).hexdigest() != expected:
-                raise ValueError(invalid)
+                raise ValueError
         except (OSError, ValueError):
-            raise ValueError(invalid) from None
+            raise SourceMismatch() from None
 
 
 def verified_selection(locations):
@@ -138,28 +143,33 @@ def snapshot_matches(locations, revision):
     return True
 
 
+def development_sources(base):
+    """Inventory shared by freezing and the development launcher, including new files."""
+    names = []
+    # A namespace-only snapshot loses to a regular researchos package in
+    # an editable Python installation, even with the snapshot first on sys.path.
+    package = base / 'src/researchos/__init__.py'
+    if package.is_file():
+        names.append(package)
+    for folder, suffixes in [(base / 'src/researchos/workdesk', {'.py', '.mjs'}),
+                             (base / 'core', {'.go', '.mod', '.sum'}),
+                             (base / 'contracts', {'.json'})]:
+        names.extend(p for p in folder.rglob('*') if p.is_file() and p.suffix in suffixes and '__pycache__' not in p.parts)
+    for declaration in ('api_providers.json', 'permissions.json', 'native_features.json'):
+        catalog = base / 'src/researchos/workdesk/partners' / declaration
+        if catalog.is_file():
+            names.append(catalog)
+    names.extend(p for p in (base / 'workdesk-ui').glob('*.py') if p.is_file())
+    names.extend(p for p in (base / 'workdesk-ui/archive_sources').glob('*.py') if p.is_file())
+    for folder in ('workdesk-ui/static', 'workdesk-ui/dist'):
+        names.extend(p for p in (base / folder).rglob('*') if p.is_file() and not p.is_symlink())
+    return {p.relative_to(base).as_posix(): p for p in sorted(names)}
+
+
 def freeze(base, data, executable, *, source_files=None):
     base, data, executable = Path(base).resolve(), Path(data).resolve(), Path(executable).resolve()
     if source_files is None:
-        names = []
-        # A namespace-only snapshot loses to a regular researchos package in
-        # an editable Python installation, even with the snapshot first on sys.path.
-        package = base / 'src/researchos/__init__.py'
-        if package.is_file():
-            names.append(package)
-        for folder, suffixes in [(base / 'src/researchos/workdesk', {'.py', '.mjs'}),
-                                 (base / 'core', {'.go', '.mod', '.sum'}),
-                                 (base / 'contracts', {'.json'})]:
-            names.extend(p for p in folder.rglob('*') if p.is_file() and p.suffix in suffixes and '__pycache__' not in p.parts)
-        for declaration in ('api_providers.json', 'permissions.json', 'native_features.json'):
-            catalog = base / 'src/researchos/workdesk/partners' / declaration
-            if catalog.is_file():
-                names.append(catalog)
-        names.extend(p for p in (base / 'workdesk-ui').glob('*.py') if p.is_file())
-        names.extend(p for p in (base / 'workdesk-ui/archive_sources').glob('*.py') if p.is_file())
-        for folder in ('workdesk-ui/static', 'workdesk-ui/dist'):
-            names.extend(p for p in (base / folder).rglob('*') if p.is_file() and not p.is_symlink())
-        content = {p.relative_to(base).as_posix(): p.read_bytes() for p in sorted(names)}
+        content = {name: p.read_bytes() for name, p in development_sources(base).items()}
     else:
         content = {}
         for name in source_files:
@@ -296,6 +306,8 @@ def start(locations, profile, *, fixture=False, manifest=None):
             checking = pool.submit(_verify_python_cache, locations, manifest)
             revision = pool.submit(checkout_revision, locations.base)
             if not fixture:
+                if profile['channel'] == 'development' and development_sources(locations.base).keys() != manifest['source_files'].keys():
+                    raise SourceMismatch()
                 _check_sources(locations, manifest)
             checking.result()
             source, dirty = revision.result()

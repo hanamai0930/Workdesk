@@ -347,5 +347,115 @@ class DevelopmentToolsTests(unittest.TestCase):
             self.assertFalse((Path(profile['user_root']) / 'config/locations.json').exists())
 
 
+class DevelopmentCoreRefreshTests(unittest.TestCase):
+    """The shortcut may refresh a stopped, registered development checkout only."""
+    def setUp(self):
+        from researchos.workdesk import core_runtime
+        from researchos.workdesk.paths import Locations
+        self.cr = core_runtime
+        self.stack = ExitStack()
+        self.addCleanup(self.stack.close)
+        root = Path(self.stack.enter_context(tempfile.TemporaryDirectory())).resolve()
+        self.base, user = root / 'repo', root / 'user'
+        self.loc = Locations(self.base, user / 'libraries/main', user)
+        self.loc.data.mkdir(parents=True)
+        (user / 'runtime').mkdir()
+        self.profile = dict(channel='development', instance_id=str(uuid.uuid4()),
+                            program_root=str(self.base), user_root=str(user), data_root=str(self.loc.data))
+        self.stack.enter_context(patch.object(dev, 'load_profile', return_value=self.profile))
+        self.stack.enter_context(patch.object(Locations, 'resolve', return_value=self.loc))
+        self.state = self.stack.enter_context(patch.object(dev, 'status', return_value={
+            'backend_state':'STOPPED', 'ui_state':'STOPPED'}))
+        self.ui = self.base / 'workdesk-ui/dist/assets/app.js'
+        self.contract = self.base / 'contracts/core-v2.json'
+        for name in ('core/go.mod', 'core/cmd/workdesk-core/main.go','src/researchos/workdesk/core_runtime.py',
+                     'workdesk-ui/static/ui-modules.js','workdesk-ui/dist/assets/app.js'):
+            path = self.base / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b'original')
+        dev.atomic_json(self.contract, dict(storage_schema=3, control_protocol=2))
+        dev.atomic_json(self.base / 'workdesk-ui/dist/.vite/manifest.json', {'index.html':{'file':'assets/app.js'}})
+        (self.base / 'workdesk-ui/dist/index.html').write_bytes(b'<script src="./assets/app.js"></script>')
+        binary = root / 'sample.exe'
+        binary.write_bytes(b'test only')
+        path, self.previous = core_runtime.install_candidate(self.loc, binary)
+        self.config = user / 'config/core.json'
+        dev.atomic_json(self.config, dict(schema=1, engine='go', instance_id=self.profile['instance_id'], manifest=str(path)))
+        self.original = self.config.read_bytes()
+
+    def test_shortcut_refreshes_once_and_only_for_development_source_mismatch(self):
+        with patch('researchos.workdesk.client.ensure_ui_core') as ensure, patch.object(dev, 'prepare_development_core') as prepare:
+            ensure.side_effect = [self.cr.SourceMismatch(), {'verified':True}]
+            self.assertTrue(dev._ensure_launch_core(self.profile)['verified'])
+            prepare.assert_called_once_with(self.profile)
+            prepare.reset_mock()
+            ensure.side_effect = self.cr.SourceMismatch()
+            with self.assertRaises(self.cr.SourceMismatch):
+                dev._ensure_launch_core({**self.profile,'channel':'release'})
+            ensure.side_effect = ValueError('binary or identity mismatch')
+            with self.assertRaisesRegex(ValueError, 'binary'):
+                dev._ensure_launch_core(self.profile)
+            prepare.assert_not_called()
+            ensure.side_effect = self.cr.SourceMismatch()
+            with self.assertRaisesRegex(ValueError, '再次变化'):
+                dev._ensure_launch_core(self.profile)
+            prepare.assert_called_once()
+
+    def test_ui_change_reuses_binary_and_second_start_needs_no_update(self):
+        self.ui.write_bytes(b'new ui')
+        with patch.object(dev, '_build_development_core') as build:
+            receipt = dev.prepare_development_core(self.profile)
+            updated = self.cr.verified_selection(self.loc)
+            self.assertEqual(updated['implementation_revision'], receipt['implementation_revision'])
+            self.assertNotEqual(updated['implementation_revision'], self.previous['implementation_revision'])
+            self.assertEqual(updated['binary_sha256'], self.previous['binary_sha256'])
+            self.assertTrue(self.cr.snapshot_matches(self.loc, self.previous['implementation_revision']))
+            self.assertEqual(dev.prepare_development_core(self.profile)['state'], 'CURRENT')
+            build.assert_not_called()
+
+    def test_new_go_file_requires_build_even_when_all_old_files_match(self):
+        (self.base / 'core/extra.go').write_bytes(b'package example')
+        with patch.object(self.cr, 'checkout_revision', return_value=('local',True)), patch.object(self.cr.subprocess, 'Popen') as launch:
+            with self.assertRaises(self.cr.SourceMismatch):
+                self.cr.start(self.loc, self.profile)
+            launch.assert_not_called()
+        with patch.object(dev, '_build_development_core', side_effect=ValueError('failed build')) as build:
+            with self.assertRaisesRegex(ValueError, 'failed build'):
+                dev.prepare_development_core(self.profile)
+            self.assertIn('core/extra.go', build.call_args.args[2])
+        self.assertEqual(self.config.read_bytes(), self.original)
+
+    def test_running_owner_incomplete_build_and_schema_change_keep_selection(self):
+        self.ui.write_bytes(b'new')
+        self.state.return_value['backend_state'] = 'RUNNING'
+        with self.assertRaisesRegex(ValueError, '仍在运行'):
+            dev.prepare_development_core(self.profile)
+        self.state.return_value['backend_state'] = 'STOPPED'
+        self.ui.unlink()
+        with self.assertRaisesRegex(ValueError, '构建完整'):
+            dev.prepare_development_core(self.profile)
+        self.ui.write_bytes(b'new')
+        dev.atomic_json(self.contract, dict(storage_schema=4, control_protocol=2))
+        with self.assertRaisesRegex(ValueError, '未自动迁移'):
+            dev.prepare_development_core(self.profile)
+        self.assertEqual(self.config.read_bytes(), self.original)
+
+    def test_concurrent_edit_and_failed_final_verification_preserve_old_version(self):
+        self.ui.write_bytes(b'first change')
+        install = self.cr.install_candidate
+        def concurrent_edit(*args):
+            result = install(*args)
+            self.ui.write_bytes(b'late edit')
+            return result
+        with patch.object(self.cr, 'install_candidate', side_effect=concurrent_edit):
+            with self.assertRaisesRegex(ValueError, '开发文件已变化'):
+                dev.prepare_development_core(self.profile)
+        self.assertEqual(self.config.read_bytes(), self.original)
+        with patch.object(self.cr, 'verified_selection', side_effect=ValueError('late rejection')):
+            with self.assertRaisesRegex(ValueError, 'late rejection'):
+                dev.prepare_development_core(self.profile)
+        self.assertEqual(self.config.read_bytes(), self.original)
+
+
 if __name__ == '__main__':
     unittest.main()
