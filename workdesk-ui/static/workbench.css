@@ -463,29 +463,41 @@ body.workdesk[data-v21-chrome] {
   --wk-inverse:light-dark(#fff,#1c2541);
 }
 body.workdesk[data-v21-chrome] .wk-topbar {
-  height:48px;flex-basis:48px;border-bottom:1px solid var(--wk-line);
-  padding:0 14px;background:light-dark(#f8f9fc,#232a3b);
+  height:48px;flex:0 0 48px;gap:4px;flex-wrap:nowrap;border-bottom:1px solid var(--wk-line);
+  padding:0 14px;
 }
-body.workdesk[data-v21-chrome] .wk-v21-brand {
-  display:inline-flex;align-items:center;gap:7px;color:var(--wk-text);
-  margin-right:6px;padding-right:12px;border-right:1px solid var(--wk-line);
+:root body.workdesk[data-v21-chrome] .wk-topbar {
+  background:linear-gradient(var(--wd-region-toolbar-bg,transparent) 0 100%),var(--wk-bg);
 }
-body.workdesk[data-v21-chrome] .wk-v21-brand b{font-size:16px;font-weight:700}
-body.workdesk[data-v21-chrome] .wk-v21-brand>span {
-  display:grid;place-items:center;width:26px;height:26px;border-radius:7px;
-  background:#344974;color:#fff;font:700 16px Georgia,serif;
+body.workdesk[data-v21-chrome] :is(.wk-topbar,.wk-rail) {
+  font:14px/1.55 "Segoe UI Variable Text","Segoe UI","Noto Sans SC","Microsoft YaHei UI","Microsoft YaHei",sans-serif;
 }
-body.workdesk[data-v21-chrome] .wk-menubar{border:0;background:none;margin-left:3px}
-body.workdesk[data-v21-chrome] :is(.wk-topbar-workspace,.wk-v21-replaced){display:none}
+body.workdesk[data-v21-chrome] .wk-topbar .wk-icon,
+body.workdesk[data-v21-chrome] .wk-icon-slot {width:30px;height:30px;min-height:0;flex:none;padding:0;border-radius:7px}
+body.workdesk[data-v21-chrome] .wk-topbar .wk-icon svg {width:16px;height:16px}
+body.workdesk[data-v21-chrome] .wk-v21-brand {display:inline-flex;align-items:center;gap:4px;color:var(--wk-text)}
+body.workdesk[data-v21-chrome] .wk-v21-brand b {font-size:16px;font-weight:700;letter-spacing:-.5px;margin:0 9px 0 3px}
+body.workdesk[data-v21-chrome] .wk-v21-brand .sep {width:1px;height:16px;margin:0 5px;background:var(--wk-line)}
+body.workdesk[data-v21-chrome] .wk-v21-brand .app-glyph {
+  display:grid;place-items:center;width:27px;height:27px;border-radius:8px;
+  background:linear-gradient(145deg,#7775ef,#4245bd);color:#fff;font:700 16px "Segoe UI",sans-serif;
+  box-shadow:inset 0 0 0 1px #ffffff36;
+}
+body.workdesk[data-v21-chrome] .wk-menubar{border:0;background:none;margin:0;gap:4px;padding:0}
+body.workdesk[data-v21-chrome] :is(.wk-topbar-workspace,.wk-v21-replaced,.wk-compact-menu){display:none}
 body.workdesk[data-v21-chrome] .wk-v21-tabs {
-  position:absolute;inset-block-start:5px;left:50%;transform:translateX(-50%);
-  display:flex;gap:2px;padding:3px;border:1px solid var(--wk-line);
-  border-radius:9px;background:var(--wk-hover);
+  position:absolute;left:50%;transform:translateX(-50%);display:flex;gap:2px;padding:3px;
+  border:1px solid var(--wk-line);border-radius:9px;background:light-dark(#edeff6,#141926);
 }
 body.workdesk[data-v21-chrome] .wk-v21-tabs a {
-  display:grid;place-items:center;min-width:72px;min-height:29px;
-  border-radius:6px;color:var(--wk-text);font-weight:650;text-decoration:none;
+  display:inline-flex;align-items:center;justify-content:center;gap:7px;padding:4px 17px;border-radius:7px;
+  color:var(--wk-muted);font-size:13px;font-weight:600;text-decoration:none;
 }
+body.workdesk[data-v21-chrome] .wk-v21-tabs svg{width:15px;height:15px}
+body.workdesk[data-v21-chrome] .wk-topbar>.wd-workspace-views{order:1;margin-left:auto;margin-right:6px}
+body.workdesk[data-v21-chrome] .wk-v21-end{order:2;display:flex;align-items:center}
+body.workdesk[data-v21-chrome] .wk-v21-end .wk-icon{background:var(--wk-bg);border:1px solid var(--wk-line)}
+body.workdesk[data-v21-chrome] .wk-v21-end .wk-icon:hover{color:var(--wk-action);background:var(--wk-hover)}
 body.workdesk[data-v21-chrome] .wk-v21-tabs a[href]:hover{background:var(--wk-bg)}
 body.workdesk[data-v21-chrome] .wk-v21-tabs a[aria-disabled=true]{opacity:.5;cursor:default}
 body.workdesk[data-v21-chrome] .wd-instance-bar,
@@ -504,24 +516,34 @@ body.workdesk[data-v21-chrome] #wb-overlays .wk-menu-item {
 }
 body.workdesk[data-v21-chrome] .wk-v21-sidebar{overflow-y:auto;min-height:0}
 body.workdesk[data-v21-chrome] .wk-v21-sidebar a[aria-current]{box-shadow:inset 2px 0 var(--wk-action)}
-body.workdesk[data-v21-chrome] .wk-rail-button[aria-current=page]{color:var(--wk-action)}
-@media (max-width:1200px) {
-  body.workdesk[data-v21-chrome] .wk-v21-tabs {left:auto;right:12px;transform:none}
-  body.workdesk[data-v21-chrome] .wk-topbar .wd-workspace-views {display:none}
-}
 body.workdesk[data-v21-chrome] .wk-rail {
-  width:54px;flex-basis:54px;padding:9px 8px 8px;gap:5px;border-right:1px solid var(--wk-line);
+  width:52px;flex:0 0 52px;padding:13px 0 10px;gap:5px;align-items:center;border-right:1px solid var(--wk-line);
+  overflow-y:auto;scrollbar-width:none;
 }
-body.workdesk[data-v21-chrome] .wk-rail-group{gap:4px}
-body.workdesk[data-v21-chrome] .wk-rail-footer{padding-top:4px}
-body.workdesk[data-v21-chrome] .wk-rail-button svg{width:17px;height:17px}
-@media(max-height:600px) {
-  body.workdesk[data-v21-chrome] .wk-rail{padding-block:4px;gap:2px;overflow-y:auto;scrollbar-width:thin}
-  body.workdesk[data-v21-chrome] .wk-rail-group,
-  body.workdesk[data-v21-chrome] .wk-rail-footer{gap:2px;padding-top:0;flex:none}
-  body.workdesk[data-v21-chrome] .wk-rail-footer .wk-account{margin-top:0;padding-block:0;min-height:0}
-  body.workdesk[data-v21-chrome] .wk-rail-button{height:clamp(22px,calc(10dvh - 14px),36px);padding-block:0}
-  @media(pointer:fine){body.workdesk[data-v21-chrome] .wk-rail-button{min-height:0}}
+:root body.workdesk[data-v21-chrome] .wk-rail {
+  background:linear-gradient(var(--wd-region-rail-bg,transparent) 0 100%),light-dark(#f0f2fb,#141823);
+}
+body.workdesk[data-v21-chrome] .wk-rail-spacer{flex:1}
+body.workdesk[data-v21-chrome] .wk-rail-divider{width:22px;height:1px;flex:none;margin:6px 0}
+body.workdesk[data-v21-chrome] .wk-rail-button{
+  display:inline-flex;align-items:center;justify-content:center;flex:none;width:36px;height:35px;
+  min-height:0;padding:0;border-radius:7px;color:light-dark(#5b667a,var(--wk-muted));
+}
+body.workdesk[data-v21-chrome] .wk-rail-button[aria-current=page]{
+  background:light-dark(#5356ce,#555bc9);box-shadow:0 2px 5px #353a9226;color:white;
+}
+body.workdesk[data-v21-chrome] .wk-rail-button svg{width:18px;height:18px;flex:none}
+body.workdesk[data-v21-chrome] .wk-rail .wk-account{
+  width:29px;height:29px;min-height:0;flex:none;margin:0;padding:0;background:#364361;color:white;font-weight:600;
+}
+@media(max-height:630px) {
+  body.workdesk[data-v21-chrome] .wk-rail{padding-block:7px;gap:2px}
+  body.workdesk[data-v21-chrome] .wk-rail-divider{margin-block:2px}
+  body.workdesk[data-v21-chrome] .wk-rail-button{height:clamp(26px,calc(7.5dvh - 9px),34px)}
+}
+@media(max-height:460px) {
+  body.workdesk[data-v21-chrome] .wk-rail{padding-block:3px;gap:1px}
+  body.workdesk[data-v21-chrome] .wk-rail-button{height:clamp(21px,calc(10dvh - 15px),24px)}
 }
 body.workdesk[data-v21-chrome] .wk-sidebar{padding:15px 12px;gap:0;border-right:1px solid var(--wk-line);background:var(--wk-side)}
 body.workdesk[data-v21-chrome] .wk-sidebar :is(.wk-brand,.wk-new,#wb-sidebar,.wk-sidebar-footer){display:none}
@@ -543,35 +565,30 @@ body.workdesk[data-v21-chrome] .wk-v21-footer {
 }
 body.workdesk[data-v21-chrome][data-active-page=settings]:has(.wd-settings-standalone) :is(.wk-sidebar,.wk-sidebar-resize){display:none}
 
-@media(max-width:940px) {
-  body.workdesk[data-v21-chrome] .wk-topbar .wk-menubar{display:flex}
-  body.workdesk[data-v21-chrome] .wk-topbar .wk-menubar .wk-top-menu{display:inline-flex;padding-inline:6px}
+@media(max-width:1170px){
+  body.workdesk[data-v21-chrome] .wk-topbar .wk-menubar .wk-top-menu{padding:4px}
+  body.workdesk[data-v21-chrome] .wk-v21-tabs{left:max(50%,505px)}
 }
-@media(max-width:600px) {
-  body.workdesk[data-v21-chrome] .wk-topbar .wk-menubar .wk-top-menu{min-width:0;padding-inline:5px}
-  body.workdesk[data-v21-chrome] .wk-topbar .wk-menubar{gap:0;margin-left:0}
-  body.workdesk[data-v21-chrome] .wk-topbar{padding:0 6px;gap:2px}
-  body.workdesk[data-v21-chrome] .wk-topbar .wk-v21-brand{margin-right:0}
-  body.workdesk[data-v21-chrome] .wk-topbar .wk-v21-tabs{right:5px}
-  body.workdesk[data-v21-chrome] .wk-topbar .wk-v21-tabs a{min-width:46px}
-}
-@media(max-width:420px) {
-  body.workdesk[data-v21-chrome] .wk-topbar :is([data-wb=back],[data-wb=forward]){display:none}
-  body.workdesk[data-v21-chrome] .wk-topbar .wk-menubar .wk-top-menu{font-size:12px;padding-inline:4px}
-}
-@media(max-width:700px) {
-  body.workdesk[data-v21-chrome] .wk-v21-brand{padding:0;border:0}
-  body.workdesk[data-v21-chrome] .wk-v21-brand b{display:none}
-  body.workdesk[data-v21-chrome] .wk-v21-tabs a{min-width:54px}
+@media(max-width:940px){
+  body.workdesk[data-v21-chrome] .wk-topbar :is(.wk-menubar,.wd-workspace-views){display:none}
+  body.workdesk[data-v21-chrome] .wk-topbar .wk-compact-menu{display:inline-flex}
+  body.workdesk[data-v21-chrome] .wk-v21-end{margin-left:auto}
+  body.workdesk[data-v21-chrome] .wk-v21-tabs{left:max(50%,377px)}
   body.workdesk[data-v21-chrome] .wk-sidebar{padding:12px 9px}
 }
-
-@media(min-width:941px) {
-  body.workdesk[data-v21-chrome]:not([data-sidebar=closed]) .wk-shell:has(.wk-v21-sidebar) [data-management-navigation] {display:none}
+@media(max-width:680px){
+  body.workdesk[data-v21-chrome] .wk-topbar{padding:0 7px}
+  body.workdesk[data-v21-chrome] .wk-topbar :is([data-wb=back],[data-wb=forward],.brandtext,.sep,.wk-v21-tabs svg){display:none}
+  body.workdesk[data-v21-chrome] .wk-v21-tabs{left:50%}
+  body.workdesk[data-v21-chrome] .wk-v21-tabs a{padding:4px 14px}
+  body.workdesk[data-v21-chrome] .wk-rail{width:36px;flex-basis:36px}
+  body.workdesk[data-v21-chrome] .wk-rail-button{width:30px}
+  @media(min-height:631px){body.workdesk[data-v21-chrome] .wk-rail-button{height:30px}}
 }
+body.workdesk[data-v21-chrome] .wk-shell[data-single-rail]>.wk-main{display:flex}
+body.workdesk[data-v21-chrome]:has(.wd-settings-standalone) .wk-topbar [data-wb=sidebar]{display:none}
 /* Keep the header height independent of when the first response supplies a title. */
-body.workdesk[data-v21-chrome]:is([data-active-page=resources],[data-active-page=extensions]) .wk-location-label,
-body.workdesk[data-v21-chrome] .wk-shell:has(.wk-v21-sidebar) .wk-location-label {display:none}
+body.workdesk[data-v21-chrome] .wk-location-label {display:none}
 body.workdesk[data-v21-chrome] .wk-main {background:var(--wk-side)}
 body.workdesk[data-v21-chrome] .wk-main #main {background:var(--wk-side)}
 body.workdesk[data-v21-chrome] .wk-v21-sidebar a{padding:8px 10px;margin:2px 0}

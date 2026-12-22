@@ -21,6 +21,7 @@ window.WorkdeskSupport=(()=>{
   const sectionLinks=active=>Object.entries(tabs).map(([id,[href,name]])=>
     `<a href="${href}" data-management-link="${id}"${id===active?' aria-current="page"':''}>${name}</a>`).join('');
   function subnav(active){
+    if(document.body.hasAttribute('data-v21-chrome'))return '';
     const isRecord=Object.hasOwn(recordTabs,active),sections=isRecord?recordTabs:runTabs;
     return `<nav class="wd-management-subtabs" aria-label="${isRecord?'对话记录分类':'运行与计划分类'}">${Object.entries(sections).map(([id,[href,name]])=>
       `<a href="${href}"${id===active?' aria-current="page"':''}>${name}</a>`).join('')}</nav>`;
@@ -30,7 +31,8 @@ window.WorkdeskSupport=(()=>{
   function renderManagementNavigation(value=location.hash){
     const host=document.querySelector('[data-management-navigation]');if(!host)return;
     const [page]=value.replace(/^#/,'').split('/'),active=managementRoute(value);
-    const visible=!!active&&!monitorTools.has(page);
+    // The development shell already has an accessible navigation drawer at every width.
+    const visible=!!active&&!monitorTools.has(page)&&!document.body.hasAttribute('data-v21-chrome');
     const column=host.closest('.wk-main');
     host.hidden=!visible;
     if(!visible){if(column)delete column.dataset.managementSection;return;}

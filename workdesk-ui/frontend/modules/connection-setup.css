@@ -1,6 +1,7 @@
 @scope ([data-ui-module="connect"]) {
+  .wd-connect-container {container:connection / inline-size;width:100%;min-width:0;}
   .wd-connect {
-    --connect-accent:light-dark(#276553,#88c9b1);
+    --connect-accent:var(--wk-action);
     --connect-tint:color-mix(in srgb,var(--connect-accent) 9%,var(--wk-bg));
     --connect-border:color-mix(in srgb,var(--connect-accent) 18%,var(--wk-line));
     display:grid;grid-template-columns:minmax(0,.9fr) minmax(0,1.15fr);
@@ -11,9 +12,6 @@
     background:var(--connect-tint);border-radius:20px 0 0 20px;
     display:flex;flex-direction:column;gap:30px;position:relative;
   }
-  .wd-connect-brand { display:flex;align-items:center;gap:9px;font-size:15px;font-weight:650; }
-  .wd-connect-brand>span { display:grid;place-items:center;width:29px;height:29px;border-radius:9px;
-    background:light-dark(#275d4e,#a0ceb9);color:light-dark(#fff,#172821);font-size:14px; }
   .wd-connect .wd-connect-intro h1 { margin:0 0 9px;font-size:clamp(25px,3vw,32px);line-height:1.2;font-weight:650; }
   .wd-connect .wd-connect-sheet h2 { margin:0 0 14px;font-size:19px;font-weight:650; }
   .wd-connect h3 { margin:0;font-size:16px;font-weight:640; }
@@ -30,9 +28,9 @@
   .wd-connect .wd-connect-notices button { width:24px;height:24px;min-height:24px;padding:0;color:var(--wk-muted); }
   .wd-connect-sheet { display:flex;flex-direction:column;gap:17px;
     background:var(--wk-bg);border-left:0;border-radius:0 20px 20px 0; }
-  .wd-connect-switch { display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:4px;
+  .wd-connect-switch { display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;
     padding:4px;border:1px solid var(--connect-border);border-radius:11px;background:var(--connect-tint); }
-  .wd-connect-switch button { height:auto;min-width:0;min-height:39px;padding:6px;font-size:13px;border-radius:8px; }
+  .wd-connect .wd-connect-switch button { white-space:nowrap;word-break:normal;overflow-wrap:normal;gap:5px;height:auto;min-width:0;min-height:39px;padding:6px;font-size:13px;border-radius:8px; }
   .wd-connect-switch button[aria-pressed="true"] { color:var(--wk-text);background:var(--wk-bg);box-shadow:0 1px 4px var(--wk-shadow); }
   .wd-connect-form { display:grid;gap:11px;align-content:start;justify-items:start;min-height:135px; }
   .wd-connect .wd-connect-form button { max-width:100%;min-height:36px;padding-inline:12px; }
@@ -48,8 +46,8 @@
   .wd-connect-duration { display:grid;gap:4px;font-size:12px;color:var(--wk-muted); }
   .wd-connect-footer { justify-content:space-between;border-top:1px solid var(--connect-border);padding-top:14px;margin-top:auto; }
   .wd-connect .wd-connect-footer button { padding-inline:12px; }
-  .wd-connect .wd-connect-footer .wd-connect-enter { min-height:40px;padding-inline:14px;background:light-dark(#275d4e,#a0ceb9);
-    color:light-dark(#fff,#172821); }
+  .wd-connect .wd-connect-footer .wd-connect-enter { min-height:40px;padding-inline:14px;background:var(--wk-action);
+    color:var(--wk-inverse); }
   .wd-connect .wd-connect-error { color:light-dark(#994038,#f0a49a);overflow-wrap:anywhere; }
   .wd-partners-embedded { width:100%;justify-items:stretch;min-width:0; }
   .wd-partners-embedded :is(label,.wd-partners-panel-body,.wd-partners-api-form) { display:grid;gap:8px;min-width:0;width:100%;font-size:13px; }
@@ -72,10 +70,14 @@
   .wd-connect-api-sources summary { color:var(--connect-accent);cursor:pointer;font-size:13px; }
   .wd-connect-api-sources[open] summary { margin-bottom:10px; }
   .wd-connect-api-sources button { margin-top:8px; }
-  @media(max-width:500px) { .wd-connect-switch { grid-template-columns:repeat(2,minmax(0,1fr)); } }
-  @media(max-width:740px) {
-    .wd-connect { grid-template-columns:minmax(0,1fr);width:min(500px,calc(100% - 24px));margin:0 auto;padding-block:14px; }
-    .wd-connect-intro { border-radius:15px 15px 0 0;gap:16px; }
+  @container connection (max-width:480px) {
+    .wd-connect-switch { grid-template-columns:1fr; }
+    .wd-connect .wd-connect-switch button { justify-content:flex-start;padding-inline:12px; }
+    .wd-connect-intro,.wd-connect-sheet { padding:16px; }
+  }
+  @container connection (max-width:900px) {
+    .wd-connect { grid-template-columns:minmax(0,1fr);width:min(640px,calc(100% - 24px));margin:0 auto;padding-block:14px; }
+    .wd-connect-intro { border-radius:15px 15px 0 0;gap:10px;padding-block:16px; }
     .wd-connect-sheet { border-radius:0 0 15px 15px;border-left:1px solid var(--connect-border);border-top:0; }
     .wd-connect-notices { position:static;max-height:155px;margin:-3px -8px -8px; }
     .wd-connect-notices:empty { display:none; }

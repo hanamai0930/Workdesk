@@ -35,7 +35,9 @@ DEFAULTS = {
 _ENUMS = {'launch': {'chat', 'work', 'last'}, 'close': {'keyboard', 'always', 'never', 'tray', 'exit'},
           'resourceView': {'cards', 'list'},
           'opener': {'system', 'explorer'}, 'workProvider': set(DEFAULTS['workAccess'])}
-_ROUTE = re.compile(r'(chat|work|work-items|resources|projects|records|results|files|monitor|control|operations|planning|libraries|extensions|management|collab|drafts|archives|schedules)(/[A-Za-z0-9._:%-]+){0,5}')
+_ROUTE = re.compile(
+    r'workspace(?:/[A-Za-z0-9_-]{0,64}/(?:group|codex|deepseek|claude|qwen|kimi|gemini|glm|grok)/(?:chat|work))?'
+    r'|(chat|work|work-items|resources|projects|records|results|files|monitor|control|operations|planning|libraries|extensions|management|collab|drafts|archives|schedules)(/[A-Za-z0-9._:%-]+){0,5}')
 
 
 def _directory(value):

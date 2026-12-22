@@ -213,9 +213,8 @@ export function ConnectionSetup({ initialStatus, initialMode='work', initialChat
   const accountApi=(a:PartnerAccount)=>a.kind==='deepseek_api'&&(!a.api_provider||a.api_provider==='deepseek')?'deepseek':a.kind==='api'?a.api_provider:undefined;
   const availableSources=workKeyAccounts.filter(a=>accountApi(a)===chatApiProvider);
   const dismiss = (id: number) => setNotices(previous => previous.filter(item => item.id !== id));
-  return <div className="wd-connect">
+  return <div className="wd-connect-container"><div className="wd-connect">
     <aside className="wd-connect-intro">
-      <div className="wd-connect-brand"><span>W</span> Workdesk</div>
       <div>
         <h1>{status?'账号连接':'本地服务连接失败'}</h1>
         <p>{status?'选择服务并登录，或配置 API 密钥。':'请重新连接本地服务。'}</p>
@@ -244,7 +243,7 @@ export function ConnectionSetup({ initialStatus, initialMode='work', initialChat
           <label className="wd-connect-field">API Key<input type="password" autoComplete="off" spellCheck={false} aria-label={chatApiNames[chatApiProvider]+' Chat API Key'} value={chatKey} disabled={locked||!keyServiceKnown||pendingKeys.length>0} onChange={event=>setChatKey(event.currentTarget.value)}/></label>
           <div className="wd-connect-actions wd-connect-api-actions"><span role="status">{chatApiReady?'Key 已就绪':'未设置 Key'}</span><Button type="submit" variant="outline" disabled={locked||!keyServiceKnown||pendingKeys.length>0||!chatKey.trim()}>{savingChatKey?'正在核对…':'保存 Key'}</Button></div>
         </form>
-        <p>工作端无法接话或 Kimi 讨论时由同厂商 API 补位，按用量计费。{availableSources.length>0?'保存新 Key 会同步更新共用此 Key 的 Work 连接。':'可复用同厂商的 Work API Key。'}{chatApiProvider==='kimi'&&'请使用 Moonshot 国际开放平台的 Key，Kimi Code 订阅不适用。'}</p>
+        <p>{chatApiProvider==='kimi'?'Kimi 讨论或工作端无法接话时':'工作端无法接话时'}由同厂商 API 补位，按用量计费。{availableSources.length>0?'保存新 Key 会同步更新共用此 Key 的 Work 连接。':'可复用同厂商的 Work API Key。'}{chatApiProvider==='kimi'&&'请使用 Moonshot 国际开放平台的 Key，Kimi Code 订阅不适用。'}</p>
         {availableSources.length>0&&<details className="wd-connect-api-sources"><summary>从 Work 选择已有 Key</summary>
           <label className="wd-connect-field">Work 来源<NativeSelect aria-label="Work Key 来源" value={sourceAccount} disabled={locked||pendingKeys.length>0} onChange={event=>setSourceAccount(event.currentTarget.value)}><option value="">请选择</option>{availableSources.map(a=><option value={a.id} key={a.id}>{a.label}</option>)}</NativeSelect></label>
           <Button type="button" variant="outline" disabled={locked||!keyServiceKnown||pendingKeys.length>0||!sourceAccount} onClick={()=>void saveChatKey(true)}>使用所选 Work Key</Button>
@@ -268,5 +267,5 @@ export function ConnectionSetup({ initialStatus, initialMode='work', initialChat
         </div>
       </footer>
     </section>
-  </div>;
+  </div></div>;
 }

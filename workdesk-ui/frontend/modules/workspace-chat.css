@@ -1194,7 +1194,7 @@
     }
   }
   @media (max-width:680px) and (min-height:631px) {
-    .workspace-frame .rail .ico { height:30px; }
+    .workspace-frame .rail .ico { min-height:0;height:30px; }
   }
   @media (max-width: 680px) {
     .workspace-frame .rail {
@@ -1497,6 +1497,7 @@
   }
   .workspace-frame .partnerfoot svg { width:16px; height:16px; }
   .workspace-frame .newchat svg { width:17px; height:17px; }
+  .workspace-frame .wd-team-partners {white-space:nowrap;display:inline-block;}
   .workspace-frame .bar .right > .ico { background:var(--workspace-white);border:1px solid var(--border); }
   .workspace-frame .bar .right > .ico:hover { color:var(--accent);background:var(--pale); }
   .workspace-frame .panehead .tail > .trace {

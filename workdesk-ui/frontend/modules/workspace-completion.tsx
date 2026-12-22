@@ -62,8 +62,9 @@ export function WorkspaceComposerInput({ref,destination,units,quotes,chats,proje
   }else if(query?.kind==='prompt'){
     title='调用提示词';
     for(const preset of prompts||[]){
-      if(!preset.name.normalize('NFKC').toLowerCase().includes(query.query))continue;
-      suggestions.push({key:preset.id,label:preset.name,detail:preset.id===method?.preset?.id?'已选':undefined,token:'',preset});
+      if(!preset.label.normalize('NFKC').toLowerCase().includes(query.query))continue;
+      const isCurrent=preset.id===method?.preset?.id&&preset.revision===method.preset.revision;
+      suggestions.push({key:preset.id,label:preset.name,detail:[preset.detail,isCurrent?'已选':''].filter(Boolean).join(' · '),token:'',preset});
     }
     if(!suggestions.length)notice=error||(!prompts?'正在读取提示词…':!prompts.length?'暂无适用于此处的提示词预设':'没有匹配的提示词');
   }else if(query&&skillsOpen){
@@ -153,7 +154,7 @@ export function WorkspaceComposerInput({ref,destination,units,quotes,chats,proje
     const preset=item.preset;
     const patch=item.skill?{method:{...method,capabilities:[...selected,item.skill]}}:
       preset?{method:{...method,preset:{id:preset.id,revision:preset.revision}}}:{};
-    replace({text:value,...patch},position,{word:item.token,presetName:preset?.name},item.token!=='/skill');
+    replace({text:value,...patch},position,{word:item.token,presetName:preset?.label},item.token!=='/skill');
   }
   function keyDown(event:KeyboardEvent<HTMLTextAreaElement>){
     if(composing.current||event.nativeEvent.isComposing||event.nativeEvent.keyCode===229)return;

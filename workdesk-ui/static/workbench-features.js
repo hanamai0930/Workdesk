@@ -115,13 +115,13 @@ window.WorkdeskFeatures = function(B) {
     if(root==='drafts'){
       currentKey=null;
       const drafts=data.drafts.filter(d=>d.value.input?.trim()||d.value.chatInput?.trim());
-      $('#main').innerHTML=`<section class="wk-content">${window.WorkdeskSupport.subnav("drafts")}<div class="wk-page-title"><h2>草稿箱</h2>${b('新工作','new')}</div><p class="wk-note">草稿与配置保存在本地资料库。恢复只填入输入区，确认开始后才发送。</p>${drafts.map(d=>`<article class="wb-feature-card"><strong>${h(d.value.title||d.value.input?.slice(0,60)||d.value.chatInput?.slice(0,60))}</strong><small>${h(new Date(d.updated*1000).toLocaleString())}</small><pre>${h(d.value.input||d.value.chatInput||'')}</pre><div class="wb-feature-actions">${b('恢复草稿','restore-draft',`data-id="${h(d.id)}"`,true)}${b('复制','copy-draft',`data-id="${h(d.id)}"`)}${b('删除','delete-draft',`data-id="${h(d.id)}"`)}</div></article>`).join('')||'<p class="wk-note">暂无草稿</p>'}</section>`;
+      $('#main').innerHTML=`<section class="wk-content">${window.WorkdeskSupport.subnav("drafts")}<div class="wk-page-title"><h2>草稿箱</h2>${document.body.hasAttribute('data-v21-chrome')?'<a class="wk-menu-item" href="#workspace//group/work">进入 Work</a>':b('新工作','new')}</div><p class="wk-note">这里保存旧版工作与聊天草稿。恢复时只填入原编辑器，确认后才发送。</p>${drafts.map(d=>`<article class="wb-feature-card"><small>${d.value.mode==='chat'?'聊天':'工作'} · ${h(v.data?.projects?.find(p=>p.id===d.value.project)?.name||'无关联项目')}</small><strong>${h(d.value.title||d.value.input?.slice(0,60)||d.value.chatInput?.slice(0,60))}</strong><small>${h(new Date(d.updated*1000).toLocaleString())}</small><pre>${h(d.value.input||d.value.chatInput||'')}</pre><div class="wb-feature-actions">${b('恢复草稿','restore-draft',`data-id="${h(d.id)}"`,true)}${b('复制','copy-draft',`data-id="${h(d.id)}"`)}${b('删除','delete-draft',`data-id="${h(d.id)}"`)}</div></article>`).join('')||'<p class="wk-note">暂无草稿</p>'}</section>`;
       renderSidebar();return true;
     }
     if(root==='archives'){
       currentKey=null;
       const work=B.records().filter(r=>r.archived),chats=v.chats.filter(c=>c.archived&&!c.list_project);
-      $('#main').innerHTML=`<section class="wk-content"><div class="wk-page-title"><h2>已归档</h2></div>${[...chats.map(c=>({...c,kind:'chat'})),...work].map(r=>`<article class="wb-feature-card"><a href="${r.kind==='chat'?'#chat/'+r.id:'#work/'+r.kind+'/'+r.id}">${h(r.title)}</a><div>${b('取消归档','unarchive-record',`data-id="${h(r.id)}" data-kind="${r.kind}"`)}</div></article>`).join('')||'<p class="wk-note">暂无已归档记录</p>'}</section>`;renderSidebar();return true;
+      $('#main').innerHTML=`<section class="wk-content"><div class="wk-page-title"><h2>已归档</h2><a class="wk-note" href="#settings/records">返回数据与记录</a></div>${[...chats.map(c=>({...c,kind:'chat'})),...work].map(r=>`<article class="wb-feature-card"><a href="${r.kind==='chat'?'#chat/'+r.id:'#work/'+r.kind+'/'+r.id}">${h(r.title)}</a><div>${b('取消归档','unarchive-record',`data-id="${h(r.id)}" data-kind="${r.kind}"`)}</div></article>`).join('')||'<p class="wk-note">暂无已归档记录</p>'}</section>`;renderSidebar();return true;
     }
     if(root==='schedules'){currentKey=null;$('#main').innerHTML=`<section class="wk-content"><h2>计划任务</h2><p class="wk-note">控制服务运行时按指定时间派发。服务重启后暂停，错过时间不补发；沿用原任务或聊天的累计预算。</p>${scheduleList()}</section>`;renderSidebar();return true;}
     return false;
@@ -192,7 +192,7 @@ window.WorkdeskFeatures = function(B) {
     await load({generation});
     if(route===location.hash&&generation===v.generation){renderSidebar();toast(remove?'已移出项目。':'已移动到项目。');}
   }
-  async function search(){await go('#records');window.WorkdeskRecordsPage?.focusSearch?.();}
+  async function search(){await go('#records/find');}
   function searchResults(q){return (v.searchRows||[]).filter(r=>(r.title+'\n'+r.text).toLocaleLowerCase().includes(q.toLocaleLowerCase())).map(r=>`<a class="wk-list-row" href="${h(r.href)}" data-wb-close-link><span>${h(r.title)}<small>${h(r.text.replace(/\s+/g,' ').slice(0,110))}</small></span></a>`).join('')||'<p class="wk-note">没有匹配记录</p>';}
   async function saveChat(changes){await command('chat.record',{id:v.activeChat,...changes});await refresh();renderSidebar();}
   function scheduleList(){return data.schedules.map(s=>`<article class="wb-feature-card"><strong>${h(s.title)}</strong><p>${h(s.content)}</p><small>${h(new Date(s.due*1000).toLocaleString())} · ${h({ACTIVE:'已启用',PAUSED:'已暂停',COMPLETE:'已派发',CANCELLED:'已取消'}[s.state])} · 已派发 ${s.runs.length} 次</small>${s.reason?`<p class="wk-error">${h(s.reason)}</p>`:''}<div class="wb-feature-actions">${!['COMPLETE','CANCELLED'].includes(s.state)?`${b(s.state==='ACTIVE'?'暂停':'继续','schedule-state',`data-id="${s.id}" data-state="${s.state==='ACTIVE'?'PAUSED':'ACTIVE'}"`)}${b('取消计划','schedule-state',`data-id="${s.id}" data-state="CANCELLED"`)}`:''}</div></article>`).join('')||'<p class="wk-note">暂无计划任务</p>';}

@@ -149,7 +149,8 @@ async function route(){
   showWorkspaceSurface(!loadError&&(official||parts[0]==='workspace'));
   document.body.dataset.activePage=parts[0];
   document.body.toggleAttribute('data-v21-chrome',document.documentElement.dataset.workdeskChannel==='development'&&
-    ['settings','resources','extensions','records','drafts','work-items','results','monitor','files','planning','projects','maintenance','libraries','management'].includes(parts[0]));
+    ['settings','resources','extensions','records','drafts','work-items','results','monitor','files','planning','projects','maintenance','libraries','management',
+     'connect','archives','operations','control','history','collab','tasks','task','providers','schedules'].includes(parts[0]));
   const token=window.WorkdeskModules.activate(parts[0]);
   window.dispatchEvent(new Event('workdesk:route-commit'));
   window.WorkdeskSupport?.renderManagementNavigation(location.hash);
@@ -218,7 +219,7 @@ async function route(){
   }
   if(parts[0]==='connect'&&window.WorkdeskReact?.connectionSetup){
     state.route='connect';state.generation++;
-    window.WorkdeskWorkbench?.leave();
+    window.WorkdeskWorkbench?.leave();window.WorkdeskWorkbench?.renderSidebar();
     window.WorkdeskControl?.leave();window.WorkdeskCollaboration?.leave();
     const initialMode=parts[1]==='chat-api'?'chat-api':parts[1]==='work-api'?'api':undefined;
     window.WorkdeskReact.connectionSetup($('#main'),{routeKey:request,initialStatus:connectionStatus,initialMode,initialChatApi:parts[2],onEnter:()=>{

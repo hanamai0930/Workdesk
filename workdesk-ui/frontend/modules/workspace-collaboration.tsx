@@ -175,7 +175,7 @@ export function WorkspaceCollaboration({ref,currentProvider,currentConnection,se
       <header><h2>协作设置</h2><button type="button" className="ico" aria-label="关闭协作分工" onClick={()=>dialog.current?.hidePopover()}><X/></button></header>
       {!data&&<p role="status">正在读取协作状态…</p>}
       {data&&!data.extension.enabled&&<p role="status">伙伴协作 MCP 已停用。已确认的工作仍可在完整记录中追踪。</p>}
-      {available<rule.roles.length&&<p>当前分工需要 {rule.roles.length} 位支持任务 MCP 的伙伴。<a href="#settings/partners">打开伙伴连接</a></p>}
+      {available<rule.roles.length&&<p>当前分工需要 {rule.roles.length} 位支持任务 MCP 的伙伴。<a className="wd-team-partners" href="#settings/partners">打开伙伴连接</a></p>}
       <section>
         <fieldset disabled={!open||busy||!!pending||!data?.extension.enabled}>
           <label>合作方式<select value={strategy} onChange={event=>{setStrategy(event.currentTarget.value as Strategy);setRoles({});}}>

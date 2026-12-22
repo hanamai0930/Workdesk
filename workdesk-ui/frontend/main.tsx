@@ -104,10 +104,9 @@ const legacySurface=document.getElementById('root')!;
 const workspaceStage=document.createElement('div');
 workspaceStage.id='workspace-stage';
 workspaceStage.dataset.uiModule='workspace-chat';
-if(!location.hash&&document.documentElement.dataset.workdeskChannel==='development'){
-  history.replaceState(history.state,'','#workspace');
-}
-const workspaceLaunch=/^#(?:workspace|official-chat)(?:\/|$)/.test(location.hash);
+// Preload the workspace without overriding the user's launch preference.
+const workspaceLaunch=(!location.hash&&document.documentElement.dataset.workdeskChannel==='development')||
+  /^#(?:workspace|official-chat)(?:\/|$)/.test(location.hash);
 // Start independent reads before mounting the shell. Classic scripts still
 // evaluate in dependency order, after this synchronous module has finished.
 const startup = Promise.all([

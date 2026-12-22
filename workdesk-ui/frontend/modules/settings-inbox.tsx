@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { NativeSelect } from '../components/ui/native-select';
@@ -20,7 +20,7 @@ function statusLabel(n:Notice){
   return labels[n.category]||n.category;
 }
 
-export function SettingsInbox(){
+export function SettingsInbox({supplement}: {supplement?: (items?: Notice[]) => ReactNode}){
   const [revision,setRevision]=useState(0);
   const [projects,setProjects]=useState<{id:string;name:string}[]>([]);
   const [project,setProject]=useState(''),[status,setStatus]=useState('OPEN'),[limit,setLimit]=useState(25);
@@ -69,7 +69,7 @@ export function SettingsInbox(){
       setRevision(n=>n+1);
     }catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}
   }
-  return <section className="wd-settings-group wd-inbox" aria-label="任务收件箱"><h2>任务收件箱</h2>
+  return <><section className="wd-settings-group wd-inbox" aria-label="任务收件箱"><h2 data-settings-target="inbox" tabIndex={-1}>任务收件箱</h2>
     <div className="wd-settings-actions"><NativeSelect aria-label="收件项目" value={project} onChange={e=>{setProject(e.target.value);setLimit(25);}}>
       <option value="">全部项目</option>{projects.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</NativeSelect>
       <NativeSelect aria-label="处理状态" value={status} onChange={e=>{setStatus(e.target.value);setLimit(25);}}>
@@ -114,5 +114,7 @@ export function SettingsInbox(){
       </article>;
     })}</div>}
     {current?.more&&<Button variant="outline" onClick={()=>setLimit(n=>n+25)}>加载更多通知</Button>}
-  </section>;
+  </section>
+  {status==='OPEN'&&!project&&(current||error)&&supplement?.(current?.items)}
+  </>;
 }

@@ -10,7 +10,7 @@
   const v={rows:[],data:null,q:'',mode:'all',archive:'all',input:{q:'',archive:'all'},seq:0,busy:false,error:'',edit:null,focusSearch:false,pages:[''],size:pageSize()};
   const active=()=>location.hash.split('/')[0]==='#records';
   const searchRoute='#records/search?';
-  let incomingSearch='';
+  let incomingSearch='', priorFilters=null;
   const isCooperation=r=>r.kind==='cooperation';
 
   function detailHref(r){
@@ -72,7 +72,7 @@
         <span>${h(cooperationStates[r.state]||(r.state==='COMPLETE'?'已完成':S.state(r.state))||'—')}</span>
         <span>${r.updated||r.created?h(S.when(r.updated||r.created)):'—'}</span>
       </div>
-      <div class="sp-actions">${detail?`<a class="records-detail-link" href="${h(detail)}">查看详情</a>`:''}${recordActions(r)}</div>
+      <div class="sp-actions">${detail&&detail!==r.href?`<a class="records-detail-link" href="${h(detail)}">查看详情</a>`:''}${recordActions(r)}</div>
     </article>`;
   }
 
@@ -285,6 +285,13 @@
   window.WorkdeskRecordsPage={
     render:()=>{
       const hash=location.hash;
+      if(hash==='#records/find'){
+        priorFilters??={mode:v.mode,input:{...v.input}};
+        v.focusSearch=true;
+        if(v.mode==='documents')v.mode='all';
+      }else if(priorFilters){
+        Object.assign(v,priorFilters);priorFilters=null;
+      }
       if(hash!==incomingSearch){
         incomingSearch=hash;
         if(hash.startsWith(searchRoute)){
@@ -294,7 +301,6 @@
         }
       }
       v.edit=null;v.error='';v.size=pageSize();return changedFilters();
-    },
-    focusSearch:()=>{v.focusSearch=true;const input=$('#records-filter [name="q"]');if(active()&&input?.isConnected){input.focus();v.focusSearch=false;return true;}return false;}
+    }
   };
 })();

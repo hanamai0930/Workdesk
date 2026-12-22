@@ -30,12 +30,24 @@ function assignment(policy:Policy) {
   };
 }
 
-export function MemorySettings({policy,locked,save}:{
+export type IdleDraft=ReturnType<typeof assignment>;
+export type PolicyChange='automatic'|'recall'|'idle'|'revoke';
+export function idleChanged(policy:Policy, draft?:IdleDraft){
+  if(!draft)return false;
+  const saved=assignment(policy);
+  return draft.partner!==saved.partner||draft.minutes!==saved.minutes||draft.revision!==saved.revision||draft.model!==saved.model;
+}
+
+export function MemorySettings({policy,locked,save,pending,onEdit}:{
   policy:Policy;
   locked:boolean;
-  save:(value:Policy)=>void;
+  save:(value:Policy,change:PolicyChange)=>void;
+  pending?:IdleDraft;
+  onEdit:(draft?:IdleDraft)=>void;
 }) {
-  const [draft,setDraft]=useState(()=>assignment(policy));
+  const draft=pending??assignment(policy);
+  const dirty=idleChanged(policy,pending);
+  const setDraft=(value:IdleDraft)=>onEdit(idleChanged(policy,value)?value:undefined);
   const [choices,setChoices]=useState<Connection[]>();
   const [problem,setProblem]=useState('');
   const [retry,reload]=useState(0);
@@ -58,17 +70,18 @@ export function MemorySettings({policy,locked,save}:{
   return <section className="wd-resource-detail-card wd-memory-settings" aria-label="记忆整理与取用设置">
     <h2>记忆整理与取用设置</h2>
     <label className="wd-memory-check"><input type="checkbox" checked={policy.automatic} disabled={locked}
-      onChange={e=>save({...policy,automatic:e.target.checked})}/>自动整理本机项目与对话记录</label>
+      onChange={e=>save({...policy,automatic:e.target.checked},'automatic')}/>自动整理本机项目与对话记录</label>
     <label className="wd-memory-check"><input type="checkbox" checked={policy.recall} disabled={locked}
-      onChange={e=>save({...policy,recall:e.target.checked})}/>按当前话题取用相关记忆</label>
-    <p className="wd-memory-hint">暂停自动取用后，你仍可在这里查找和阅读记忆。</p>
+      onChange={e=>save({...policy,recall:e.target.checked},'recall')}/>按当前话题取用相关记忆</label>
+    <p className="wd-memory-hint">上方两个开关分别即时保存。暂停自动取用后，仍可查找和阅读记忆。</p>
     <form aria-label="空闲整理" onSubmit={e=>{
       e.preventDefault();
       if(locked||!choices)return;
       save({...policy,idle_partner:draft.partner,idle_minutes:Number(draft.minutes),idle_allowed:allowed,
-        idle_connection_revision:allowed?draft.revision:'',idle_model:allowed?draft.model:''});
+        idle_connection_revision:allowed?draft.revision:'',idle_model:allowed?draft.model:''},'idle');
     }}>
       <h3>空闲整理</h3>
+      {dirty&&<p className="wd-memory-pending" role="status">空闲整理尚未保存。当前仍按已保存的间隔、伙伴和授权运行。</p>}
       <p className="wd-memory-hint">仅在 Workdesk 开着、没有工作且有新内容时，交给指定伙伴整理。退出时不另行整理。</p>
       {problem?<p role="alert">{problem} <Button type="button" variant="outline" onClick={()=>reload(n=>n+1)}>重新读取连接</Button></p>
         :!choices?<p role="status">正在查找可用的 Chat API…</p>
@@ -91,10 +104,10 @@ export function MemorySettings({policy,locked,save}:{
       <p className="wd-memory-hint">每次最多发起 1 个请求，最多输出 2048 个词元。不会使用工具或搜索。</p>
       {!policy.automatic&&<p className="wd-memory-hint">自动整理已暂停。重新开启后，空闲整理按已保存的授权执行。</p>}
       <div className="wd-memory-actions">
-        <Button size="sm" disabled={locked||!choices}>保存空闲整理设置</Button>
+        <Button size="sm" disabled={locked||!choices||(!dirty&&!changed)}>保存空闲整理设置</Button>
+        {dirty&&<Button type="button" size="sm" variant="ghost" disabled={locked} onClick={()=>onEdit()}>放弃修改</Button>}
         {policy.idle_allowed&&<Button type="button" size="sm" variant="outline" disabled={locked} onClick={()=>{
-          setDraft({...draft,revision:'',model:''});
-          save({...policy,idle_allowed:false,idle_connection_revision:'',idle_model:''});
+          save({...policy,idle_allowed:false,idle_connection_revision:'',idle_model:''},'revoke');
         }}>撤销额外调用授权</Button>}
         <Button type="button" size="sm" variant="ghost" disabled={locked} onClick={()=>reload(n=>n+1)}>刷新连接</Button>
       </div>

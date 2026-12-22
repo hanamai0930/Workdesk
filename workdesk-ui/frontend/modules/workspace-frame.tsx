@@ -1,11 +1,11 @@
 import {useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactNode} from 'react';
-import {ArrowLeft, ArrowRight, Bell, ClipboardList, Clock3, Ellipsis, FolderPlus, HardDrive, House, LibraryBig, Menu, MessagesSquare, PanelLeft, Plug, Plus, Search, Settings, SquarePen, Shield, X, CircleHelp, type LucideProps} from 'lucide-react';
+import {ArrowLeft, ArrowRight, Ellipsis, FolderPlus, HardDrive, Menu, MessagesSquare, PanelLeft, Plus, Search, SquarePen, X, type LucideProps} from 'lucide-react';
 import {draftHref,workspaceHref, roomName, stamp, type Side, type Project, type View, type WorkspaceChat, type WorkspaceSpaceRead} from './workspace-chat-data';
 import {isWorkspaceReference,resolveWorkspaceReference} from './workspace-chat-link';
 import {coreClient} from '../core/client';
 import {partnerDisplayName as partnerName} from '../lib/partner-labels';
 import './workspace-search.css';
-import {QuotaPopup, rememberWorkspaceTabs} from './shell';
+import {WorkspaceBrand, WorkspaceRail, ModeLabel, rememberWorkspaceTabs} from './shell';
 import {localSpace, WorkspaceSpaceDialog} from './workspace-location-dialogs';
 import {WorkspacePaneBoundary, WorkspacePaneSizing, useWorkspacePaneSizing} from './workspace-pane-resize';
 
@@ -83,6 +83,7 @@ type FrameProps = {
   onSpaceRefresh?: () => void;
   onSpaceMigrate?: (id:string) => void;
   chatOnly?: boolean;
+  draftChannel?:string;
   onNewChat: () => void;
   newChatVersion: number;
   onRegisterWorkspace?: () => void;
@@ -97,13 +98,10 @@ function IconButton({icon: Glyph,label,onClick,className='',pressed,expanded}: {
     aria-pressed={pressed} aria-expanded={expanded} onClick={onClick}><Glyph aria-hidden="true"/></button>;
 }
 
-function RailLink({icon:Glyph,label,href,active=false}: {icon:Icon;label:string;href:string;active?:boolean}) {
-  return <a className={'ico'+(active?' on':'')} aria-label={label} title={label} aria-current={active?'page':undefined} href={href}><Glyph aria-hidden="true"/></a>;
-}
-
 export function WorkspaceFrame({view,navigation,children,folder,chats=[],projects=[],localRecordsBytes,space,
-  onSpaceRefresh,onSpaceMigrate,chatOnly,onNewChat,newChatVersion,onRegisterWorkspace,mode,onModeChange}:FrameProps) {
+  onSpaceRefresh,onSpaceMigrate,chatOnly,draftChannel,onNewChat,newChatVersion,onRegisterWorkspace,mode,onModeChange}:FrameProps) {
   const [navOpen,setNavOpen]=useState(true);
+  const [compactSplit,setCompactSplit]=useState(false);
   const [drawer,setDrawer]=useState(false);
   const [menu,setMenu]=useState<MenuName|null>(null);
   const [searchOpen,setSearchOpen]=useState(false);
@@ -114,11 +112,20 @@ export function WorkspaceFrame({view,navigation,children,folder,chats=[],project
   useLayoutEffect(()=>{
     const {chatId,channel}=view;
     rememberWorkspaceTabs({
+      draft:draftHref(draftChannel||'group'),
       chat:chatId?workspaceHref(chatId,channel,'chat'):draftHref(channel),
       work:chatOnly?undefined:chatId?workspaceHref(chatId,channel,'work'):'#workspace//group/work',
     });
-  },[view.chatId,view.channel,chatOnly]);
+  },[view.chatId,view.channel,chatOnly,draftChannel]);
 
+  useLayoutEffect(()=>{
+    if(paneMode!=='split')return;
+    const narrow=matchMedia('(max-width:940px)');
+    const adapt=()=>{setCompactSplit(narrow.matches);setDrawer(false);};
+    adapt();
+    narrow.addEventListener('change',adapt);
+    return ()=>{narrow.removeEventListener('change',adapt);setCompactSplit(false);};
+  },[paneMode]);
   useLayoutEffect(()=>setDrawer(false),[newChatVersion]);
   useLayoutEffect(()=>refresh(),[children,navOpen,drawer,refresh]);
 
@@ -138,6 +145,7 @@ export function WorkspaceFrame({view,navigation,children,folder,chats=[],project
 
   function toggleNav() {
     if(window.matchMedia('(max-width:680px)').matches)setDrawer(open=>!open);
+    else if(compactSplit){setCompactSplit(false);setNavOpen(true);}
     else setNavOpen(open=>!open);
   }
   function showSearch() {setSearchOpen(true);}
@@ -170,7 +178,7 @@ export function WorkspaceFrame({view,navigation,children,folder,chats=[],project
       <button type="button" onClick={()=>selectAction(showSearch)}>搜索工作区</button>
       {help}
     </>,
-    more:<><a href="#files">文件与版本</a><a href="#results">成果记录</a></>,
+    more:<><a href="#files">文件与版本</a><a href="#results">成果与验收</a></>,
     account:<><a href="#settings/partners">伙伴连接</a><a href="#settings/usage">余额与用量</a><a href="#settings">设置总览</a></>,
   };
   const localUse=useMemo(()=>space?null:projects.reduce<number|null>((total,p)=>
@@ -186,7 +194,7 @@ export function WorkspaceFrame({view,navigation,children,folder,chats=[],project
     if(event.target instanceof Element&&!event.target.closest('[data-frame-menu]'))setMenu(null);
   }}>
     <header className="bar">
-      <span className="app-glyph" aria-hidden="true">W</span><b className="brandtext">Workdesk</b><span className="sep"/>
+      <WorkspaceBrand/>
       <div className="workspace-menu compactmenu" data-frame-menu>
         <IconButton icon={Menu} label="工作台菜单" expanded={menu==='compact'} onClick={()=>toggleMenu('compact')}/>{dropdown('compact')}
       </div>
@@ -199,36 +207,19 @@ export function WorkspaceFrame({view,navigation,children,folder,chats=[],project
       <div className="center" aria-label="Chat 与 Work">
         {(['chat','work'] as const).map((side)=><button key={side} type="button" className={paneMode===side?'on':''} aria-pressed={paneMode===side||paneMode==='split'}
           disabled={chatOnly&&side==='work'} onClick={()=>selectMode(side)}>
-          {side==='chat'?<MessagesSquare aria-hidden="true"/>:<ClipboardList aria-hidden="true"/>}
-          {side==='chat'?'Chat':'Work'}
+          <ModeLabel side={side}/>
         </button>)}
       </div>
       <div className="right"><IconButton icon={Plus} label="开始新聊天" onClick={onNewChat}/></div>
     </header>
 
     <div className="root" ref={root}>
-      <nav className="rail" aria-label="功能分区">
-        <RailLink icon={House} label="主页" href="#workspace" active/>
-        <RailLink icon={LibraryBig} label="资料空间" href="#resources/library"/>
-        <RailLink icon={ClipboardList} label="工作与记录" href="#records"/>
-        <RailLink icon={Plug} label="插件与 Skills" href="#extensions"/>
-        <RailLink icon={Clock3} label="计划与预约" href="#planning"/>
-        <i className="line" aria-hidden="true"/>
-        <RailLink icon={Shield} label="维护中心" href="#maintenance"/>
-        <div className="workspace-menu workspace-menu-rail" data-frame-menu>
-          <IconButton icon={Ellipsis} label="更多功能" expanded={menu==='more'} onClick={()=>toggleMenu('more')}/>{dropdown('more')}
-        </div>
-        <span className="spacer"/>
-        <RailLink icon={CircleHelp} label="帮助与诊断" href="#settings/diagnostics"/>
-        <RailLink icon={Bell} label="任务通知" href="#settings/notifications"/>
-        <QuotaPopup id="workspace-quota-popup" className="ico" label="余额与用量"/>
-        <RailLink icon={Settings} label="设置" href="#settings"/>
-        <div className="workspace-menu workspace-menu-rail workspace-menu-bottom" data-frame-menu>
-          <button type="button" className="account" aria-label="应用与设置" title="应用与设置" aria-expanded={menu==='account'} onClick={()=>toggleMenu('account')}>W</button>{dropdown('account')}
-        </div>
-      </nav>
-
-      <aside className={'nav'+(!navOpen&&!drawer?' hid':'')+(drawer?' drawer':'')} id="workspace-width-target-workspace" aria-label="工作区">
+      <WorkspaceRail home more={<div className="workspace-menu workspace-menu-rail" data-frame-menu>
+        <IconButton icon={Ellipsis} label="更多功能" expanded={menu==='more'} onClick={()=>toggleMenu('more')}/>{dropdown('more')}
+      </div>} account={<div className="workspace-menu workspace-menu-rail workspace-menu-bottom" data-frame-menu>
+        <button type="button" className="account" aria-label="应用与设置" title="应用与设置" aria-expanded={menu==='account'} onClick={()=>toggleMenu('account')}>W</button>{dropdown('account')}
+      </div>}/>
+      <aside className={'nav'+((!navOpen||compactSplit)&&!drawer?' hid':'')+(drawer?' drawer':'')} id="workspace-width-target-workspace" aria-label="工作区">
         <div className="navhead"><h2>工作区</h2>
           <IconButton icon={Search} label="搜索工作区" onClick={showSearch}/>
           {onRegisterWorkspace&&<IconButton icon={FolderPlus} label="新建工作区" onClick={onRegisterWorkspace}/>}

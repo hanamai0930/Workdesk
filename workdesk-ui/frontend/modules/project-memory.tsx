@@ -1,11 +1,12 @@
 import {useDeferredValue, useEffect, useId, useMemo, useRef, useState, type RefObject} from 'react';
 import {BookOpen, ChevronDown, ChevronRight, FolderOpen, Library, Link2, LockKeyhole, Pencil, Plus, Search, Settings2, UserRound, X} from 'lucide-react';
 import {coreClient} from '../core/client';
+import {labelProjects, type ResourceProject as Project} from './resource-project-labels';
 import {Button} from '../components/ui/button';
 import {Input} from '../components/ui/input';
 import {Textarea} from '../components/ui/textarea';
 import {partnerDisplayName, partnerIds, partnerName} from '../lib/partner-labels';
-import {MemorySettings, type Policy} from './project-memory-policy';
+import {MemorySettings, idleChanged, type IdleDraft, type Policy, type PolicyChange} from './project-memory-policy';
 import {
   authorName, categories, noFilters, readerName, readingList, statuses,
   type Catalog, type Category, type Citation, type Filters, type Memory, type MemoryLink, type Source,
@@ -41,7 +42,6 @@ function sourceLink(ref:Source){
 }
 
 type ReadingPosition={href:string;filters:Filters;expanded:string;id:string;limits:Record<string,number>;materials:boolean};
-type Project = {id:string;name:string};
 type Room = {id:string;title:string};
 type Navigation = {projects:Project[];rooms:Room[];ready:boolean;projectError:string;roomError:string;retry:()=>void};
 
@@ -108,7 +108,7 @@ export function ProjectMemory({route}:{route:string}) {
         rows.push(...page.projects);
         cursor=page.has_more?page.cursor:'';
       }while(cursor&&!signal.aborted);
-      if(!signal.aborted){setProjects(rows);setReady(true);}
+      if(!signal.aborted){setProjects(labelProjects(rows));setReady(true);}
     }
     void loadProjects().catch(e=>{if(!signal.aborted)setProjectError(e.message);});
     void coreClient.request<{rooms:Room[]}>('v1/discussion-rooms',{signal})
@@ -140,7 +140,8 @@ function MemoryContent({route,nav,position}:{route:string;nav:Navigation;positio
     readingList(catalog,deferredFilters,{partner,roomId,dialogue},projectNames),
     [catalog,deferredFilters,partner,roomId,dialogue,projectNames]);
   const filtered=Object.values(filters).some(Boolean);
-  const [showSettings,setShowSettings]=useState(false);
+  const [showSettings,setShowSettings]=useState(()=>!memoryId&&params.get('settings')==='1');
+  const [idleDraft,setIdleDraft]=useState<IdleDraft>();
   const [showMaterials,setShowMaterials]=useState(restore.current?.materials||false);
   const [handoffs,setHandoffs]=useState<Handoff[]>([]),[detail,setDetail]=useState<Detail>();
   const [citation]=useState<Source|undefined>(()=>{try{
@@ -290,13 +291,22 @@ function MemoryContent({route,nav,position}:{route:string;nav:Navigation;positio
     finally{lock.current=false;if(alive.current){setBusy(false);setUncertain(coreClient.uncertainCommands('memory'));}}
   }
   async function receipt(id:string){if(lock.current)return;lock.current=true;setBusy(true);try{const value=await coreClient.receipt(id);if(alive.current){setUncertain(coreClient.uncertainCommands('memory'));setNotice(value.state==='RECORDED'?'已找到原操作回执，请刷新查看。':'原操作仍待核对。');setUpdated(n=>n+1);}}catch(e){if(alive.current)setError(e instanceof Error?e.message:'原回执读取失败');}finally{lock.current=false;if(alive.current)setBusy(false);}}
-  async function savePolicy(next:Policy){
+  async function savePolicy(next:Policy,change:PolicyChange){
     if(lock.current||uncertain.length)return;
     lock.current=true;setBusy(true);setError('');setNotice('');
     try {
       const {last_review,...settings}=next;
       const value=await coreClient.command<{policy:Policy}>('memory.policy-save',settings,crypto.randomUUID(),'memory');
-      if(alive.current){setPolicy(value.receipt.policy);setNotice('记忆设置已保存。');}
+      if(alive.current){
+        const saved=value.receipt.policy;
+        setPolicy(saved);
+        if(change==='idle')setIdleDraft(undefined);
+        if(change==='revoke'&&idleDraft){
+          const pending={...idleDraft,revision:'',model:''};
+          setIdleDraft(idleChanged(saved,pending)?pending:undefined);
+        }
+        setNotice({automatic:'自动整理开关已保存。',recall:'自动取用开关已保存。',idle:'空闲整理设置已保存。',revoke:'已撤销额外调用授权。'}[change]);
+      }
     }catch(e){if(alive.current)setError(e instanceof Error?e.message:'设置保存失败');}
     finally{lock.current=false;if(alive.current){setBusy(false);setUncertain(coreClient.uncertainCommands('memory'));}}
   }
@@ -437,7 +447,9 @@ function MemoryContent({route,nav,position}:{route:string;nav:Navigation;positio
     {memoryId&&<a className="wd-memory-back" href={returnHref}>返回列表</a>}
     {error&&<p role="alert" ref={problem}>{error} <Button variant="outline" onClick={()=>setUpdated(n=>n+1)}>刷新</Button></p>}
     {notice&&<p role="status">{notice}</p>}{uncertain.length>0&&<section role="alert"><p>原操作回执待核对。</p>{uncertain.map(c=><Button key={c.id} variant="outline" disabled={busy} onClick={()=>void receipt(c.id)}>核对原操作 · {c.id.slice(0,8)}</Button>)}</section>}
-    {showSettings&&policy&&<MemorySettings policy={policy} locked={locked||writing} save={savePolicy}/>}
+    {showSettings&&policy&&<MemorySettings policy={policy} locked={locked||writing} save={savePolicy}
+      pending={idleDraft} onEdit={next=>{setNotice('');setIdleDraft(next);}}/>}
+    {!showSettings&&policy&&idleChanged(policy,idleDraft)&&<p role="status" className="wd-memory-pending">空闲整理尚未保存。请打开设置保存或放弃修改。</p>}
     {!memoryId&&<>
       <div className="wd-memory-filter">
         <label className="wd-resource-search"><Search size={15}/>
@@ -447,7 +459,7 @@ function MemoryContent({route,nav,position}:{route:string;nav:Navigation;positio
         <label className="wd-memory-check"><input type="checkbox" checked={filters.retained}
           onChange={e=>setFilters({...filters,retained:e.target.checked})}/>明确保留</label>
         <label className="wd-memory-check"><input type="checkbox" checked={filters.privateOnly}
-          onChange={e=>setFilters({...filters,privateOnly:e.target.checked})}/>仅两人可读</label>
+          onChange={e=>setFilters({...filters,privateOnly:e.target.checked})}/>只看私密记忆</label>
         <select aria-label="筛选记忆用途" value={filters.area} onChange={e=>setFilters({...filters,area:e.target.value})}>
           <option value="">全部用途</option>{Object.entries(areas).map(([id,label])=><option key={id} value={id}>{label}</option>)}
         </select>
@@ -523,6 +535,12 @@ function MemoryContent({route,nav,position}:{route:string;nav:Navigation;positio
       {showEditor&&!proposal&&<form className="wd-resource-detail-card wd-memory-editor" aria-label={editing?'编辑当前记忆':'新增用户记忆'} onSubmit={e=>{e.preventDefault();save(false);}}>
         <h2>{editing?'编辑记忆':'新增记忆'}</h2>
         <div className="wd-memory-fields">
+          <label>阅读范围<select value={draft.private_partner} disabled={!!editing} onChange={e=>setDraft({...draft,private_partner:e.target.value})}>
+            <option value="">本机伙伴共享</option>{partnerIds.map(id=><option key={id} value={id}>仅你和 {partnerLabel(id)} 可读</option>)}
+          </select></label>
+          <label>标题<Input autoFocus required value={draft.title} maxLength={160} placeholder={project?'例如，实验报告的误差说明':'例如，科研报告的写作偏好'} onChange={e=>setDraft({...draft,title:e.target.value})}/></label>
+        </div>
+        <div className="wd-memory-fields">
           <label>记忆类别<select value={draft.category} onChange={e=>{
             const category=e.target.value as Category;
             setDraft({...draft,category,applies_to:category==='preference'?draft.applies_to:''});
@@ -536,9 +554,6 @@ function MemoryContent({route,nav,position}:{route:string;nav:Navigation;positio
             <option value="">不指定项目</option>
             {projects.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
           </select></label>
-          <label>阅读范围<select value={draft.private_partner} disabled={!!editing} onChange={e=>setDraft({...draft,private_partner:e.target.value})}>
-            <option value="">本机伙伴共享</option>{partnerIds.map(id=><option key={id} value={id}>仅你和 {partnerLabel(id)} 可读</option>)}
-          </select></label>
           {draft.category==='preference'&&<label>适用伙伴<select value={draft.applies_to} onChange={e=>setDraft({...draft,applies_to:e.target.value})}>
             <option value="">通用偏好</option>{partnerIds.map(id=><option key={id} value={id}>{partnerLabel(id)}</option>)}
           </select></label>}
@@ -547,7 +562,6 @@ function MemoryContent({route,nav,position}:{route:string;nav:Navigation;positio
         {draft.category==='topic'&&editing?.category!=='topic'&&<p className="wd-memory-hint">保存后开启长期话题，伙伴可随相关交流继续补充。</p>}
         {draft.private_partner&&<p className="wd-memory-hint">仅两人可读的记忆不会加入共享接续材料或知识库。</p>}
         {policy?.recall===false&&<p className="wd-memory-hint">当前已暂停自动取用。</p>}
-        <label>标题<Input autoFocus required value={draft.title} maxLength={160} placeholder={project?'例如，实验报告的误差说明':'例如，科研报告的写作偏好'} onChange={e=>setDraft({...draft,title:e.target.value})}/></label>
         <label>记忆要点（最多 320 字）<Textarea required value={draft.body} maxLength={320}
           placeholder={project?'写下已经确定的做法和原因，例如，图表中的误差线统一表示标准差，便于跨批次比较。':'写下值得长期记住的事，例如，我习惯先看结论，再逐项核对数据和出处。'}
           onChange={e=>setDraft({...draft,body:e.target.value})}/></label>
@@ -578,7 +592,9 @@ function MemoryContent({route,nav,position}:{route:string;nav:Navigation;positio
           <Button type="button" variant="ghost" onClick={()=>setDraft({...draft,links:draft.links.filter((_,n)=>i!==n)})}>移除关联</Button></div>)}<Button type="button" variant="outline" onClick={()=>setDraft({...draft,links:[...draft.links,{kind:'partner',id:''}]})}>增加关联</Button></details>
         {editing&&<p>保留旧修订，并记录这次确认的用户原文。确认范围与影响后执行。</p>}
         {!editing&&selectedMemories.length>1&&<p>合并后生成用户笔记，保留来源并归档所选记忆。</p>}
-        <div className="wd-resource-heading-actions"><Button type="button" variant="outline" disabled={!!proposal} onClick={()=>{setDraft(blank);setEditing(undefined);setShowEditor(false);}}>取消编辑</Button>
+        <div className="wd-resource-heading-actions">
+          <span className="wd-memory-permission">{draft.private_partner?<><LockKeyhole size={14}/>仅你和 {partnerLabel(draft.private_partner)} 可读</>:'本机伙伴共享'}</span>
+          <Button type="button" variant="outline" disabled={!!proposal} onClick={()=>{setDraft(blank);setEditing(undefined);setShowEditor(false);}}>取消编辑</Button>
         <Button type="submit" disabled={invalidDraft}>{editing?'查看覆盖范围与影响':draft.category==='topic'?'保存并开启长期话题':'保存新增记忆'}</Button>
         {!editing&&selectedMemories.length>1&&<Button type="button" variant="outline" disabled={invalidDraft||chosen.length!==selectedMemories.length}
           onClick={()=>save(true)}>查看合并范围与影响</Button>}</div></form>}

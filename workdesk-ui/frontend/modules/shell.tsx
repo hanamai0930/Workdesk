@@ -1,9 +1,9 @@
 import { createPortal, flushSync } from 'react-dom';
 import {WorkspaceViews} from './workspace-views';
-import { ArrowLeft, ArrowRight, PanelLeft, House, LibraryBig, ClipboardList, MessageSquare, Plug, Wrench, MoreHorizontal, Search, SquarePen, Plus, Bell, Settings, CircleHelp, Gauge, RefreshCw, CalendarDays, Check, Folder, Shield } from 'lucide-react';
+import { ArrowLeft, ArrowRight, PanelLeft, House, LibraryBig, ClipboardList, MessageSquare, Plug, Wrench, MoreHorizontal, Search, SquarePen, Plus, Bell, Settings, CircleHelp, Gauge, RefreshCw, Clock3, Check, Folder, Shield, MessagesSquare, Menu } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { Separator } from '../components/ui/separator';
-import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { type ReactNode, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Usage } from './settings-usage';
 import { formatMoney } from '../lib/format';
 import { coreClient, type InstanceIdentity } from '../core/client';
@@ -183,7 +183,41 @@ function SidebarResize() {
 
 // Workspace and the other pages use separate React roots. Keep only this
 // window's return links when the workspace root is released on navigation.
-type WorkspaceTabs={chat:string;work?:string};
+export function WorkspaceBrand(){
+  return <><span className="app-glyph" aria-hidden="true">W</span><b className="brandtext">Workdesk</b><span className="sep"/></>;
+}
+export function ModeLabel({side}:{side:'chat'|'work'}){
+  return side==='chat'?<><MessagesSquare aria-hidden="true"/>Chat</>:<><ClipboardList aria-hidden="true"/>Work</>;
+}
+
+// Both roots must expose the same destinations, order, icons and accessible names.
+export function WorkspaceRail({home=false,more,account}:{home?:boolean;more:ReactNode;account:ReactNode}){
+  const button=home?'ico':'wk-rail-button';
+  function link(Glyph:typeof House,label:string,href:string,entry?:'resource'|'management'){
+    const active=home&&href==='#workspace';
+    return <a className={button+(active?' on':'')} aria-label={label} title={label} href={href}
+      data-resource-entry={entry==='resource'||undefined} data-management-entry={entry==='management'||undefined}
+      aria-current={active?'page':undefined}><Glyph aria-hidden="true"/></a>;
+  }
+  return <nav className={home?'rail':'wk-rail'} aria-label="功能分区">
+    {link(House,'主页','#workspace')}
+    {link(LibraryBig,'资料空间','#resources/library','resource')}
+    {link(ClipboardList,'工作与记录','#records','management')}
+    {link(Plug,'插件与 Skills','#extensions')}
+    {link(Clock3,'计划与预约','#planning')}
+    <i className={home?'line':'wk-rail-divider'} aria-hidden="true"/>
+    {link(Shield,'维护中心','#maintenance')}
+    {more}
+    <span className={home?'spacer':'wk-rail-spacer'}/>
+    {link(CircleHelp,'帮助与诊断','#settings/diagnostics')}
+    {link(Bell,'任务通知','#settings/notifications/inbox')}
+    <QuotaPopup id={home?'workspace-quota-popup':'wd-quota-popup'} className={button} label="余额与用量"/>
+    {link(Settings,'设置','#settings')}
+    {account}
+  </nav>;
+}
+
+type WorkspaceTabs={chat:string;work?:string;draft?:string};
 let workspaceTabs:WorkspaceTabs={chat:'#workspace//group/chat',work:'#workspace//group/work'};
 export function rememberWorkspaceTabs(tabs:WorkspaceTabs){workspaceTabs=tabs;}
 
@@ -202,19 +236,23 @@ export function Shell() {
     return ()=>window.removeEventListener('workdesk:route-commit',onRoute);
   },[]);
   const section=hash.slice(1).split('/')[0];
-  const recordsSection=['files','records','drafts','work-items','projects','planning','results','monitor','libraries'].includes(section);
-  const singleRail=development&&['resources','extensions','maintenance'].includes(section);
+  const chrome=development&&document.body.hasAttribute('data-v21-chrome');
+  const recordsSection=['files','records','drafts','work-items','projects','planning','results','monitor'].includes(section);
+  const settingsParent=({libraries:'storage',management:'records',connect:'chat',archives:'records',providers:'partners'} as Record<string,string>)[section];
+  const singleRail=development&&['resources','extensions','maintenance','connect','control','operations','history','collab','tasks','task','providers','schedules','archives'].includes(section);
   const nav=[
     ['资料',[['files','文件与版本',Folder]]],
-    ['工作',[['records','对话记录',MessageSquare],['work-items','任务',ClipboardList],['projects','项目与工作区',Folder],['planning','计划与预约',CalendarDays],
-      ['results','成果与验收',Check],['monitor','运行监控',Gauge],['settings/notifications','任务通知',Bell]]],
+    ['工作',[['records','对话记录',MessageSquare],['drafts','草稿箱',SquarePen],['work-items','任务',ClipboardList],['projects','项目与工作区',Folder],['planning','计划与预约',Clock3],
+      ['results','成果与验收',Check],['monitor','运行监控',Gauge]]],
   ] as const;
   return <>
     <div className="wk-topbar">
-      {development&&<span className="wk-v21-brand"><span aria-hidden="true">W</span><b>Workdesk</b></span>}
+      {development&&<span className="wk-v21-brand"><WorkspaceBrand/></span>}
+      {chrome&&<button type="button" className="wk-icon wk-compact-menu" data-wb-menu="compact" aria-label="工作台菜单" aria-haspopup="menu"><Menu/></button>}
       <Button variant="ghost" size="icon" className="wk-icon" data-wb="back" aria-label="后退" title="后退"><ArrowLeft/></Button>
       <Button variant="ghost" size="icon" className="wk-icon" data-wb="forward" aria-label="前进" title="前进"><ArrowRight/></Button>
       {!singleRail&&<Button variant="ghost" size="icon" className="wk-icon" data-wb="sidebar" aria-label="显示或收起侧栏" title="展开或收起侧栏" aria-controls="sidebar" aria-expanded="false"><PanelLeft/></Button>}
+      {singleRail&&<span className="wk-icon-slot" aria-hidden="true"/>}
       <WorkspaceViews/>
       <nav className="wk-menubar" aria-label="应用菜单">{[['file','文件'],['edit','编辑'],['view','视图'],['help','帮助']].map(([key,label]) => <Button key={key} variant="ghost" className="wk-top-menu" data-wb-menu={key} aria-haspopup="menu" aria-expanded="false">{label}</Button>)}</nav>
       <div className="wk-topbar-workspace"><span id="wb-title" className="wk-header-title"/>
@@ -222,13 +260,17 @@ export function Shell() {
         <div className="wk-header-actions" id="wb-header-actions"><Button variant="ghost" size="icon" className="wk-icon" data-wb="new" aria-label="新建对话" title="新建对话"><Plus/></Button></div>
       </div>
       {development&&<nav className="wk-v21-tabs" aria-label="Chat 与 Work">
-        <a href={tabs.chat}>Chat</a>
-        <a href={tabs.work} aria-disabled={!tabs.work||undefined} title={tabs.work?undefined:'请从项目聊天进入 Work'}>Work</a>
+        <a href={tabs.chat}><ModeLabel side="chat"/></a>
+        <a href={tabs.work} aria-disabled={!tabs.work||undefined} title={tabs.work?undefined:'请从项目聊天进入 Work'}><ModeLabel side="work"/></a>
       </nav>}
+      {chrome&&<div className="wk-v21-end"><button type="button" className="wk-icon" data-wb="workspace-new" data-draft={tabs.draft||'#workspace//group/chat'} aria-label="开始新聊天" title="开始新聊天"><Plus/></button></div>}
     </div>
     <DevelopmentIdentity/>
     <div className="wk-shell" data-single-rail={singleRail||undefined}>
-      <nav className="wk-rail" aria-label="功能分区">
+      {chrome?<WorkspaceRail
+        more={<button type="button" className="wk-rail-button" data-wb-menu="more" title="更多功能" aria-label="更多功能" aria-haspopup="menu" aria-expanded="false"><MoreHorizontal/></button>}
+        account={<button type="button" className="wk-account" data-wb-menu="app" title="应用与设置" aria-label="应用与设置" aria-haspopup="menu" aria-expanded="false">W</button>}/>
+      :<nav className="wk-rail" aria-label="功能分区">
         <div className="wk-rail-group">
           <a className="wk-rail-button" href={document.documentElement.dataset.workdeskChannel==='development'?'#workspace':'#chat'} aria-label="主页" title="主页"><House/></a>
           <a className="wk-rail-button" href="#resources/library" data-resource-entry aria-label="资料空间" title="资料空间"><LibraryBig/></a>
@@ -236,7 +278,6 @@ export function Shell() {
           <a className="wk-rail-button" href="#records" data-management-entry aria-label="工作与记录" title="工作与记录"><ClipboardList/></a>
         </div><Separator className="wk-rail-divider"/>
         <div className="wk-rail-group"><a className="wk-rail-button" href={development?'#extensions':'#settings/extensions'} aria-label="插件与 Skills" title="插件与 Skills"><Plug/></a>
-          {development&&<a className="wk-rail-button wk-v21-rail-extra" href="#planning" aria-label="计划与预约" title="计划与预约"><CalendarDays/></a>}
           <a className="wk-rail-button" href="#maintenance" aria-label="维护中心" title="维护中心">{development?<Shield/>:<Wrench/>}</a><Button variant="ghost" className="wk-rail-button wk-v21-replaced" data-wb-menu="more" aria-label="更多功能" title="更多功能" aria-haspopup="menu" aria-expanded="false"><MoreHorizontal/></Button></div>
         <div className="wk-rail-footer">
           <a className="wk-rail-button" href="#settings/diagnostics" aria-label="帮助与诊断" title="帮助与诊断"><CircleHelp/></a>
@@ -245,16 +286,25 @@ export function Shell() {
           <a className="wk-rail-button" href="#settings" aria-label="设置" title="设置"><Settings/></a>
           <Button variant="ghost" className="wk-account" data-wb-menu="app" aria-haspopup="menu" aria-expanded="false" aria-label="应用与设置">W</Button>
         </div>
-      </nav>
+      </nav>}
       <aside className="wk-sidebar" id="sidebar" aria-label="项目与对话">
         <div className="wk-brand">Workdesk<Button variant="ghost" size="icon" className="wk-icon" data-wb="search" aria-label="搜索对话" title="搜索对话"><Search/></Button><Button variant="ghost" size="icon" className="wk-icon wk-sidebar-close" data-wb="sidebar" aria-label="关闭导航侧栏" title="收起侧栏"><PanelLeft/></Button></div>
         <Button variant="ghost" className="wk-new" data-wb="new"><SquarePen/><span id="wb-new-label">新聊天</span></Button>
         <div id="wb-sidebar"/>
         <div id="wb-settings-sidebar" data-ui-module="settings"/>
+        {chrome&&settingsParent&&!singleRail&&<nav className="wk-v21-sidebar" aria-label="设置">
+          <h2>设置</h2>
+          <a href="#settings"><Settings/>总览</a>
+          <section><div>资料</div>
+            <a href="#settings/resources"><LibraryBig/>资料空间</a>
+            <a href="#settings/records" aria-current={settingsParent==='records'?'page':undefined}><ClipboardList/>数据与记录</a>
+            <a href="#settings/storage" aria-current={settingsParent==='storage'?'page':undefined}><Folder/>本地存储与恢复</a>
+          </section>
+        </nav>}
         {development&&recordsSection&&<nav className="wk-v21-sidebar" aria-label="工作与记录">
           <h2>工作与记录</h2>
           {nav.map(([group,items])=><section key={group}><div>{group}</div>
-            {items.map(([path,label,Icon])=><a key={path} href={'#'+path} aria-current={hash==='#'+path||hash.startsWith('#'+path+'/')||(path==='records'&&section==='drafts')?'page':undefined}>
+            {items.map(([path,label,Icon])=><a key={path} href={'#'+path} aria-current={hash==='#'+path||hash.startsWith('#'+path+'/')?'page':undefined}>
               <Icon aria-hidden="true"/>{label}
             </a>)}</section>)}
         </nav>}

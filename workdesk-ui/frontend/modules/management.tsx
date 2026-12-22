@@ -104,15 +104,17 @@ export function ManagementPage(props: any) {
     record?.focus({preventScroll:true});
   },[focusRecord,hasFocusRecord]);
   return <section className="wd-management" data-react-management>
-    <header><a href="#settings/records">返回数据与记录</a><h1>{props.draft.text?'确认管理请求':'管理记录'}</h1></header>
+    <header><a href="#settings/records">返回数据与记录</a><h1>{props.draft.text?'确认管理请求':'管理记录'}</h1>
+      {!props.draft.text&&<Button variant="outline" data-management="refresh" disabled={busy}>刷新记录</Button>}
+    </header>
     {props.draft.text?<Card className="wd-management-compose"><ManagementForm {...props}/></Card>:<>
       {props.error&&<p role="alert" className="wd-management-error">{props.error}</p>}
       <div className="wd-management-actions">
         {pending&&<Button data-management="receipt" disabled={busy}>核对原命令</Button>}
-        <Button variant="outline" data-management="refresh" disabled={busy}>刷新记录</Button>
+
       </div>
     </>}
-    <section ref={recordsRef} aria-labelledby="management-records-title"><h2 id="management-records-title">请求与变化记录</h2>{records.length===0&&<p>暂无管理记录。可以从聊天中的本人消息发起管理请求。</p>}
+    <section ref={recordsRef} aria-labelledby="management-records-title"><h2 id="management-records-title">请求与变化记录</h2>{records.length===0&&<p className="wd-management-empty">暂无管理记录。可以从聊天中的本人消息发起管理请求。</p>}
       {records.map((row:any)=><Card key={row.id} className="wd-management-record" data-management-record={row.id} tabIndex={focusRecord===row.id?-1:undefined}>
         <div className="wd-management-record-head"><strong>{names[row.scope.kind]}</strong><span>{states[row.state]||row.state}</span><time>{new Date(row.created*1000).toLocaleString()}</time></div>
         <p className="wd-management-request">{row.text}</p><p>作用范围：{row.scope.kind==='member'?modelLabel(row.target):row.target?.name||names[row.scope.kind]}{row.target?.revision!=null?` · 提交时版本 ${row.target.revision}`:''}</p>

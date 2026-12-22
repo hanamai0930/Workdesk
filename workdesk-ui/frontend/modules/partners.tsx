@@ -144,6 +144,14 @@ function PartnerDirectory({data,catalog,loaded,refresh,feedback,missing,failed}:
 }
 
 type ModelScope='chat'|'work';
+function readPermissionDefault(connection?:TurnConnection){
+ const previous=(window as Window & {WorkdeskSettingsPreferences?:{get:()=>{workAccess?:Record<string,string>;recovery?:unknown}}}).WorkdeskSettingsPreferences?.get();
+ if(!connection||previous?.recovery)return;
+ const global=previous?.workAccess?.[connection.partner_id];
+ return connection.permission_modes?.find(mode=>mode.id===global&&mode.supported)||
+   (global?connection.permission_modes?.find(mode=>mode.id==='workspace'&&mode.supported):undefined);
+}
+
 function ModelDefaults({connection,scope='work',disabled,save}:{connection?:TurnConnection;scope?:ModelScope;disabled:boolean;save:(model:string,effort:string,access:string,confirm:boolean)=>void}) {
  const values=scope==='chat'?connection?.chat_defaults||connection:connection;
  const options=connection?.turn_models||[];
@@ -152,18 +160,44 @@ function ModelDefaults({connection,scope='work',disabled,save}:{connection?:Turn
  const [model,setModel]=useState(initialModel),[effort,setEffort]=useState(initialEffort),[access,setAccess]=useState(initialAccess),[confirmed,setConfirmed]=useState(false);
  const current=options.find(item=>item.id===model),levels=reasoningLevels(current?.efforts);
  const modes=connection?.permission_modes?.filter(mode=>mode.supported&&!mode.requires_computer_window)||[];
+ const inherited=scope==='work'?readPermissionDefault(connection):undefined;
+ const effective=modes.find(mode=>mode.id===connection?.work_access);
+ const needsConfirmation=scope==='work'&&(access==='full'||(!access&&!!initialAccess&&inherited?.id==='full'));
  const ready=!!connection?.available;
- useEffect(()=>{setModel(initialModel);setEffort(initialEffort);setAccess(initialAccess);setConfirmed(false);},[connection?.id,connection?.revision,scope,initialModel,initialEffort,initialAccess]);
+ useEffect(()=>{setModel(initialModel);setEffort(initialEffort);setAccess(initialAccess);setConfirmed(false);},[connection?.id,connection?.revision,scope,initialModel,initialEffort,initialAccess,inherited?.id]);
  return <div className="wd-partners-model-defaults"><div className="wd-partners-fields">
   <div className="wd-model-field">默认模型<PartnerModelSelect key={connection?.id} variant="settings" label="默认模型" models={options} value={model} empty="连接后读取型号"
     disabled={disabled||!ready||!options.length} onChange={id=>{setModel(id);setEffort(modelEffort(options.find(item=>item.id===id)));}}/></div>
   <label>默认思考强度<NativeSelect aria-label="默认思考强度" value={effort} disabled={disabled||!ready||!current||(!levels.length&&effort==='default')} onChange={e=>setEffort(e.currentTarget.value)}>
    <option value="default">{ready&&!levels.length?'由工作端管理':'工作端默认'}</option>{effort&&effort!=='default'&&!levels.includes(effort)&&<option value={effort} disabled>{effortNames[effort]||effort}（当前目录不可用）</option>}{levels.map(level=><option key={level} value={level}>{effortNames[level]||level}</option>)}</NativeSelect></label>
   {scope==='work'&&modes.length>0&&<label>默认操作权限<NativeSelect aria-label="默认操作权限" value={access} disabled={disabled||!ready} onChange={e=>{setAccess(e.currentTarget.value);setConfirmed(false);}}>
-    <option value="">沿用执行与权限设置</option>{modes.map(mode=><option key={mode.id} value={mode.id}>{mode.name}</option>)}
+    <option value="" disabled={!!initialAccess&&!inherited}>沿用执行与权限设置{inherited?' · '+inherited.name:''}</option>{modes.map(mode=><option key={mode.id} value={mode.id}>{mode.name}</option>)}
   </NativeSelect></label>}
-  {scope==='work'&&access==='full'&&<label className="wd-partners-checkbox"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.currentTarget.checked)}/>确认将完全访问设为默认</label>}
- </div><Button variant="outline" disabled={disabled||!ready||!current||(scope==='work'&&access==='full'&&!confirmed)||(model===initialModel&&effort===initialEffort&&access===initialAccess)} onClick={()=>save(model,effort,access,confirmed)}>保存{scope==='chat'?' Chat ':' Work '}默认配置</Button></div>;
+  {scope==='work'&&ready&&modes.length>0&&<p className="wd-partners-note wd-partners-permission">
+   当前生效权限为{effective?.name||'待核对'}，{initialAccess?'此连接单独设置':'沿用执行与权限设置'}。单独设置优先于工作端默认值，仅影响此连接的新任务。
+   {initialAccess&&!inherited&&'尚未读取工作端默认值，请刷新后再切换为沿用。'}
+  </p>}
+  {needsConfirmation&&<label className="wd-partners-checkbox"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.currentTarget.checked)}/>确认将完全访问设为默认</label>}
+ </div><Button variant="outline" disabled={disabled||!ready||!current||(needsConfirmation&&!confirmed)||(model===initialModel&&effort===initialEffort&&access===initialAccess)} onClick={()=>save(model,effort,access,confirmed)}>保存{scope==='chat'?' Chat ':' Work '}默认配置</Button></div>;
+}
+
+function ConnectionHistory({id,name,data}:{id:string;name:string;data:PartnersSnapshot}){
+ const titles:Record<string,string>={'component.prepare':'安装工作端','component.update':'更新工作端','component.remove':'卸载工作端','connection.check':'检查连接'};
+ const events=[
+  ...data.operations.filter(row=>row.partner_id===id).map(row=>({id:row.id,at:operationTime(row),label:titles[row.kind]||'连接操作',state:row.state})),
+  ...data.runs.filter(row=>row.partner_id===id&&row.mode==='login').map(row=>({id:row.id,at:row.created||0,label:'登录官方账号',state:row.state}))
+ ].sort((a,b)=>b.at-a.at).slice(0,10);
+ return <details className="wd-partners-history"><summary>{name} 连接记录</summary>
+  {events.length?<ul>{events.map(event=><li key={event.id}><span>{event.label}</span><Status state={event.state}/>
+   {event.at>0&&<time>{new Date(event.at*1000).toLocaleString('zh-CN',{hour12:false})}</time>}</li>)}</ul>
+   :<p className="wd-partners-note">当前没有此伙伴的登录或工作端操作记录。</p>}
+  <a className="wd-partners-back" href="#control/receipts">查看全部操作回执</a>
+ </details>;
+}
+
+function connectionFromRoute(route?:string){
+ const id=route?.split('~').slice(1).join('~')||'';
+ try{return decodeURIComponent(id);}catch{return '';}
 }
 
 function OfficialLoginLink({provider,identity,url}:{provider:string;identity:string;url:string}){
@@ -196,12 +230,20 @@ function OfficialLoginLink({provider,identity,url}:{provider:string;identity:str
 export function SettingsPartners({initialPartner,initialDefaults,initialMethod,mode='all',onReady,refreshRevision=0,chatApiConnections,onApiChange}:{initialPartner?:string;initialDefaults?:string;initialMethod?:ConnectionMethod;mode?:'all'|'work'|'api'|'defaults';onReady?:(ready:boolean)=>void;refreshRevision?:number;chatApiConnections?:Partial<Record<string,boolean>>;onApiChange?:()=>void}){
  const [data,setData]=useState<PartnersSnapshot>(empty),[partnerId,setPartnerId]=useState(initialPartner||'codex'),[accountId,setAccountId]=useState(''),[releaseId,setReleaseId]=useState('');
  const [modelConnections,setModelConnections]=useState<TurnConnection[]>([]);
- const [defaultsConnectionId,setDefaultsConnectionId]=useState(initialDefaults?.split('~')[1]||'');
+ const [defaultsConnectionId,setDefaultsConnectionId]=useState(()=>connectionFromRoute(initialDefaults));
  const [modelScope,setModelScope]=useState<ModelScope>(mode==='defaults'&&initialDefaults?.split('~')[0]!=='chat'?'work':'chat');
  const [catalogUnavailable,setCatalogUnavailable]=useState(false);
  const settingsPage=mode==='all'||mode==='defaults';
  const [apiProviderId,setApiProviderId]=useState(''),[apiModel,setApiModel]=useState(''),[apiLabel,setApiLabel]=useState('');
  const [manageOpen,setManageOpen]=useState(false);
+ const versions=useRef<HTMLDivElement>(null);
+ function showVersions(){
+  setManageOpen(true);
+  requestAnimationFrame(()=>{
+   versions.current?.scrollIntoView({block:'start'});
+   versions.current?.focus({preventScroll:true});
+  });
+ }
  const [localChatApi,setLocalChatApi]=useState<Partial<Record<string,boolean>>>({});
  const [newLabel,setNewLabel]=useState(''),[apiKey,setApiKey]=useState(''),[site,setSite]=useState(''),[reply,setReply]=useState<Record<string,string>>({});
  const [busy,setBusy]=useState(false),[loaded,setLoaded]=useState(false),[notice,setNotice]=useState(''),[error,setError]=useState(''),[remove,setRemove]=useState<PartnerRelease|null>(null);
@@ -382,7 +424,7 @@ export function SettingsPartners({initialPartner,initialDefaults,initialMethod,m
   const setupControl=(!release&&!unsupported(partner?.account_support))&&
    <div className="wd-partners-install-callout">
     <p className="wd-partners-note">{ready.length?'请选择此伙伴的工作端版本。':`请先安装 ${endpointLabel(partner)}。`}</p>
-    <Button type="button" variant="outline" disabled={installBlocked&&!ready.length} onClick={()=>{setManageOpen(true);if(!ready.length)void installComponent(false);}}>
+    <Button type="button" variant="outline" disabled={installBlocked&&!ready.length} onClick={()=>{if(ready.length)showVersions();else{setManageOpen(true);void installComponent(false);}}}>
      {ready.length?'选择版本':'联网安装'}
     </Button>
    </div>;
@@ -410,8 +452,16 @@ export function SettingsPartners({initialPartner,initialDefaults,initialMethod,m
   {uncertain.length>0&&<div className="wd-partners-uncertain" role="alert"><p>有操作回执待核对。</p>{uncertain.map(item=><Button key={item.id} variant="outline" disabled={busy} onClick={()=>void receipt(item.id)}>核对原操作 · {item.id.slice(0,8)}</Button>)}</div>}
    {!loaded&&!error&&<p role="status">正在读取账号…</p>}
   </>;
+  const apiModelChanged=!!(dedicated&&release&&api?.key_ready&&apiModel.trim()&&apiModel.trim()!==apiConnection?.model);
+  const apiStep=!apiSupported?'请选择工作端支持的 API 服务。':!release?
+   (api?.key_ready?'Key 已保存。选好工作端版本后即可启用连接。':'可先保存 Key，选好工作端版本后再启用连接。'):
+   !apiKey.trim()&&!apiModelChanged&&!api?.key_ready?(readyChatKey?'请输入 Key 或使用已有 Key。':'请先输入 API Key。'):'';
   const apiPanel=()=> <Panel title="Work API" plain>
-   {dedicated&&<div className="wd-partners-method-heading"><div><h2>连接 API</h2><p>选择要使用的 API 服务，连接到 {endpointLabel(partner,release)}。</p></div>{apiAvailable&&<Status state={apiConnection?.state} text={apiConnection?.state==='VERIFIED'?'已连接':'已配置'}/>}</div>}
+   {dedicated&&<div className="wd-partners-method-heading"><div><h2>连接 API</h2>{release&&<p>{endpointLabel(partner,release)} · {release.version}</p>}</div>{apiAvailable&&<Status state={apiConnection?.state} text={apiConnection?.state==='VERIFIED'?'已连接':'已配置'}/>}</div>}
+   {dedicated&&!release&&<div className="wd-partners-install-callout">
+    <p className="wd-partners-note">{ready.length?'尚未选择工作端版本。':'尚无可用的工作端版本。'}</p>
+    <Button type="button" variant="outline" onClick={showVersions}>{ready.length?'选择版本':'安装与版本管理'}</Button>
+   </div>}
    <form className="wd-partners-api-form" onSubmit={event=>{event.preventDefault();void saveKey();}}>
     <label>{dedicated?'API 服务':'大模型 API'}<NativeSelect aria-label={dedicated?'API 服务':'大模型 API'} value={selectedApiProvider} disabled={blocked||savingApi||!apiProviders.length} onChange={event=>{setNotice('');setError('');setApiProviderId(event.currentTarget.value);}}>{!apiProviders.length&&<option value="">API 列表暂不可用</option>}{apiProviders.map(provider=><option key={provider.id} value={provider.id}>{provider.name}</option>)}</NativeSelect></label>
     {!apiSupported&&<p className="wd-partners-note">{permittedApiNames?.length===0?`${endpointLabel(partner,release)} 使用官方账号连接。`:permittedApiNames?.length?`${endpointLabel(partner,release)} 支持 ${permittedApiNames.join('、')}。`:compatibility?.reason||'当前工作端不支持所选 API。'}</p>}
@@ -423,12 +473,13 @@ export function SettingsPartners({initialPartner,initialDefaults,initialMethod,m
       <details><summary>{apiModels.length?'自定义型号':'指定型号（可选）'}</summary><label>模型<Input aria-label="连接模型" value={apiModel} maxLength={200} placeholder={apiConnection?.model||apiProvider?.default_model} disabled={blocked||savingApi||!release} onChange={event=>setApiModel(event.currentTarget.value)}/></label></details>
       <label>连接名称{api?<span>{apiConnection?connectionName({source_label:apiProvider?.name,account_label:api.label}):api.label}</span>:<Input aria-label="连接名称" value={apiLabel} maxLength={100} placeholder={`${partner?.name} · ${apiProvider?.name}`} disabled={blocked||savingApi} onChange={event=>setApiLabel(event.currentTarget.value)}/>}</label>
     </div></details>}
+    {dedicated&&apiStep&&<p className="wd-partners-note" role="status">{apiStep}</p>}
     <div className="wd-partners-api-footer"><Status state={apiConnection?.state==='VERIFIED'&&apiAvailable?'VERIFIED':api?.key_ready?'SAVED_UNVERIFIED':'UNKNOWN'} text={apiConnection?.state==='VERIFIED'&&apiAvailable?'已连接':api?.key_ready?'Key 已保存':'未设置 Key'}/>
      <div className="wd-partners-actions">{dedicated&&<Button type="button" variant="outline" disabled={blocked} onClick={()=>void refresh()}><RefreshCw size={14}/>刷新状态</Button>}
-      <Button type="submit" disabled={blocked||savingApi||!apiSupported||(!apiKey.trim()&&!(dedicated&&release&&api?.key_ready&&apiModel.trim()&&apiModel.trim()!==apiConnection?.model))}>{savingApi?'正在保存…':dedicated?<><Link2 size={14}/>保存连接</>:'保存'}</Button></div></div>
+      <Button type="submit" disabled={blocked||savingApi||!apiSupported||(!apiKey.trim()&&!apiModelChanged)}>{savingApi?'正在保存…':dedicated&&!release?'仅保存 Key':dedicated?<><Link2 size={14}/>保存连接</>:'保存'}</Button></div></div>
     {apiSupported&&api?.key_ready===true&&release&&(!apiConnection||apiConnection.state==='DISABLED')&&!savingApi&&<Button type="button" variant="outline" disabled={blocked} onClick={()=>void saveConnection(api.id,'api',release).then(saved=>{if(saved)onApiChange?.();})}>启用此 Work 连接</Button>}
    </form>
-   {dedicated&&(!release?setupControl:apiAvailable&&apiConnection?.state!=='VERIFIED'&&<p className="wd-partners-note">API 连接配置已就绪，等工作端首次成功使用后可确认连接结果。</p>)}
+   {dedicated&&release&&apiAvailable&&apiConnection?.state!=='VERIFIED'&&<p className="wd-partners-note">API 连接配置已就绪，等工作端首次成功使用后可确认连接结果。</p>}
    {mode==='api'&&modelDefaults(apiConnection)}
   </Panel>;
   if(dedicated&&(!initialPartner||loaded&&!partner))return <PartnerDirectory data={data} catalog={modelConnections} loaded={loaded} refresh={()=>void refresh()} feedback={feedback} missing={!!initialPartner} failed={!!error}/>;
@@ -493,7 +544,7 @@ export function SettingsPartners({initialPartner,initialDefaults,initialMethod,m
         setReleaseId(connection.release_id);if(connection.route==='api')setApiProviderId(connectionProvider(connection));else setAccountId(connection.account_id);
        }}>管理</a>{connection.state!=='DISABLED'&&<Button variant="outline" disabled={blocked} onClick={()=>void perform('connection.disable',{connection_id:connection.id},'已停用此连接。')}>停用</Button>}</div></div>;
      })}
-     <div className="wd-partners-release"><div><strong>{endpointLabel(partner)}</strong><p className="wd-partners-note">{ready.length?'已安装工作端':'尚未安装'}</p></div>
+     <div ref={versions} tabIndex={-1} className="wd-partners-release"><div><strong>{endpointLabel(partner)}</strong><p className="wd-partners-note">{ready.length?'已安装工作端':'尚未安装'}</p></div>
     <div className="wd-partners-actions" role="group" aria-label="工作端安装来源">
      <Button variant="outline" disabled={installBlocked} onClick={()=>void installComponent(false)}>{ready.length?'联网更新':'联网安装'}</Button>
      <Button variant="outline" disabled={installBlocked} onClick={()=>void installComponent(true)}>{pickingBundle?'正在选择补充包…':'导入本地补充包'}</Button>
@@ -507,7 +558,7 @@ export function SettingsPartners({initialPartner,initialDefaults,initialMethod,m
      {op.error&&<p className="wd-partners-error">{op.error}</p>}
     </div>)}
     <div className="wd-partners-release"><div><strong>原生能力</strong><p className="wd-partners-note">查看工作端提供的工具、MCP 和 Skills。</p></div><a className="wd-partners-back" href={'#settings/extensions/native-'+encodeURIComponent(id)}>查看能力</a></div>
-    <div className="wd-partners-release"><div><strong>连接记录</strong><p className="wd-partners-note">查询登录、安装或连接检查的回执。</p></div><a className="wd-partners-back" href="#settings/operations">查看记录</a></div>
+    <ConnectionHistory id={id} name={partner.name} data={data}/>
    </div></details>}
   </>}
  </div>;

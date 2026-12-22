@@ -43,7 +43,7 @@ type Draft = {units?:ComposerUnit[];noteOnly?:boolean;selectPrior?:number;team?:
 const emptyDraft:Draft={text:'',quotes:[],objects:[],mode:'parallel',recipients:[],configurations:{},files:[],followup:'',deliver:true,handoff:false};
 type AnswerDraft={id:string;text:string};
 type ComposerState={
-  scope:string; intendedProject:string|null; drafts:Record<string,Draft>;
+  scope:string; intendedProject:string|null; draftChannel:string; drafts:Record<string,Draft>;
   answerDrafts:Record<string,AnswerDraft|undefined>; baselines:Record<string,FileTarget[]>;
   sessionOverrides:Record<string,TurnSelections>;
 };
@@ -311,6 +311,8 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
   const [newChatVersion,setNewChatVersion]=useState(0);
   const [restored]=useState(()=>parked?.scope===composerScope()?parked:undefined);
   const [intendedProject,setIntendedProject]=useState<string|null>(restored?.intendedProject??null);
+  const [resumedDraft,setResumedDraft]=useState(false);
+  const draftChannel=useRef(restored?.draftChannel||'group');
   const [overviewId,setOverviewId]=useState('');
   const [drafts,setDrafts]=useState<Record<string,Draft>>(restored?.drafts??{});
   const [answerDrafts,setAnswerDrafts]=useState<ComposerState['answerDrafts']>(restored?.answerDrafts??{});
@@ -340,7 +342,8 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
   const submitting=useRef<Draft|AnswerDraft|undefined>(undefined);
   useLayoutEffect(()=>{
     const scope=composerScope();
-    editing.current=scope?{scope,intendedProject,drafts,answerDrafts,baselines,sessionOverrides}:undefined;
+    if(!view.chatId&&view.side==='chat')draftChannel.current=view.channel;
+    editing.current=scope?{scope,intendedProject,draftChannel:draftChannel.current,drafts,answerDrafts,baselines,sessionOverrides}:undefined;
   });
   useLayoutEffect(()=>{
     parked=undefined;
@@ -408,7 +411,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
   const blocked=busy||!!uncertain.length;
   // Only an explicit draft or an empty workspace should show the new-chat composer.
   const recentTarget=resumeRecent&&!blocked&&data?data.chats.filter(item=>!item.archived&&
-    (view.side==='chat'||item.project_id&&data.projects.find(p=>p.id===item.project_id)?.kind!=='pure'))
+    (view.side==='chat'||item.project_id&&data.projects.some(p=>p.id===item.project_id&&p.kind!=='pure')))
     .sort((a,b)=>b.updated-a.updated)[0]:undefined;
   const starting=!view.chatId&&view.side==='chat'&&!!data&&!recentTarget;
   // A draft has no persisted identity. Only the first successful message creates the conversation.
@@ -597,7 +600,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
   useEffect(()=>{
     if(!recentTarget||!data||!/^#workspace(?:\/\/group\/work)?$/.test(location.hash))return;
     const side=!recentTarget.project_id||data.projects.find(item=>item.id===recentTarget.project_id)?.kind==='pure'?'chat':
-      view.side==='work'?'work':recentTarget.last_side;
+      view.side==='work'?'work':history.state?.launchChat?'chat':recentTarget.last_side;
     location.replace(workspaceHref(recentTarget.id,recentTarget.last_channel||'group',side));
   },[recentTarget,view.side,data]);
   useEffect(()=>{setActionError('');setSteerNotice('');setSwitchProject(undefined);setOptionsFor(undefined);setPickingFor(undefined);setToolsFor(undefined);setConfiguration(undefined);setOverviewId('');setShowFiles(false);setShowEarlier(false);},[key,view.taskId]);
@@ -717,13 +720,18 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
   }
   function openNew(projectId:string|null=null,fromOverview?:{source:string}) {
     if(blocked||fromOverview&&(draftOccupied||chatSend.sending||chatSend.syncing))return;
-    const channel=fromOverview?'group':view.channel;
+    // Reopen the unsent draft in its own project and channel, even from another room.
+    const resume=!fromOverview&&draftOccupied;
+    setResumedDraft(resume&&!!projectId&&projectId!==intendedProject);
+    const channel=resume?draftChannel.current:fromOverview?'group':view.channel;
     const initial=fromOverview?.source?{...emptyDraft,text:'\n\n'+fromOverview.source}:emptyDraft;
     setOverviewId('');
     setNewChatVersion(value=>value+1);
-    setIntendedProject(projectId);
-    setDrafts(previous=>({...previous,[draftKey({chatId:'',channel,side:'chat'})]:initial}));
-    setSessionOverrides(previous=>Object.fromEntries(Object.entries(previous).filter(([name])=>!name.startsWith('draft:'))));
+    if(!resume){
+      setIntendedProject(projectId);
+      setDrafts(previous=>({...previous,[draftKey({chatId:'',channel,side:'chat'})]:initial}));
+      setSessionOverrides(previous=>Object.fromEntries(Object.entries(previous).filter(([name])=>!name.startsWith('draft:'))));
+    }
     setActionError('');setSplit(false);setShowFiles(false);setToolsFor(undefined);
     focusNewChat.current='';
     const next=draftHref(channel);
@@ -743,6 +751,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
   function enteredChat(chatId:string,channel:string){
     const target={chatId,channel,side:'chat' as const};
     chatSend.transfer(sideKey('chat'),draftKey(target),roomOwner(target));
+    setResumedDraft(false);
     setIntendedProject(null);
     focusNewChat.current=chatId;
     location.replace(workspaceHref(chatId,channel));
@@ -838,6 +847,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
   }
   function applyProject(id:string|null){
     setSwitchProject(undefined);setToolsFor(undefined);
+    setResumedDraft(false);
     setIntendedProject(id);
     changeDraft({fullConfirmation:undefined,...(id!==intendedProject?{quotes:[],objects:[]}:{})},'chat');
     requestAnimationFrame(()=>inputs.current.chat?.focus({preventScroll:true}));
@@ -1624,8 +1634,8 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
           onChange={event=>setReceiptStyle(event.currentTarget.value==='message'?'message':'preview')}>
           <option value="message">消息型回执</option><option value="preview">预览型回执</option>
         </select>}
-          <button type="button" className="trace wd-session-options" aria-label="会话设置" title="会话设置" aria-haspopup="dialog"
-            disabled={blocked} onClick={event=>openConfiguration(side,side,event.currentTarget)}><Settings2/><span>会话设置</span></button>
+          <button type="button" className="trace wd-session-options" aria-label={split?(onWork?'Work 设置':'Chat 设置'):'会话设置'} title={split?(onWork?'Work 设置':'Chat 设置'):'会话设置'} aria-haspopup="dialog"
+            disabled={blocked} onClick={event=>openConfiguration(side,side,event.currentTarget)}><Settings2/><span>{split?(onWork?'Work 设置':'Chat 设置'):'会话设置'}</span></button>
           {onWork?<button type="button" className="chip" onClick={()=>newTask('work')}><Plus/>新任务</button>:
           messages.filter(message=>message.role==='assistant').length>=2&&<button type="button" className="chip" disabled={selected.length<2}
             onClick={()=>setComparison({key,ids:selected,open:!comparisonOpen})}>并排比较{selected.length>0?' '+selected.length:''}</button>}</div>
@@ -1771,6 +1781,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
           <IconButton label="移除编辑目标" onClick={()=>changeDraft({files:entry.files.filter(item=>item!==file)},side)}><X/></IconButton></div>)}
         {starting&&<WorkspaceProjectPicker projects={projectRows} intended={intendedProject} disabled={blocked}
           select={chooseProject} create={()=>openLocation({kind:'create',forDraft:true})}/>}
+        {starting&&resumedDraft&&draftOccupied&&!switchProject&&<p className="sub" role="status">已保留未发送的草稿和原归属。可在上方选择其他项目。</p>}
         {starting&&switchProject&&<div className="tabline" role="alert">切换到{projectRows.find(p=>p.id===switchProject.id)?.name||'独立聊天'}会移除草稿中的文件和聊天引用。
           <button type="button" className="chip" onClick={()=>setSwitchProject(undefined)}>取消</button>
           <button type="button" className="chip" onClick={()=>applyProject(switchProject.id)}>移除引用并切换</button></div>}
@@ -1932,7 +1943,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
   }
 
   const configuringWork=configuration?.logical==='work'?workFields(configuration.side):undefined;
-  return <WorkspaceFrame view={view} mode={chatOnly?'chat':split?'split':view.side} chatOnly={chatOnly} onModeChange={chooseMode} folder={project?.kind==='pure'?'资料空间':project?.root} navigation={navigation} chats={data?.chats}
+  return <WorkspaceFrame view={view} draftChannel={draftOccupied?draftChannel.current:undefined} mode={chatOnly?'chat':split?'split':view.side} chatOnly={chatOnly} onModeChange={chooseMode} folder={project?.kind==='pure'?'资料空间':project?.root} navigation={navigation} chats={data?.chats}
     projects={data?.projects} localRecordsBytes={data?.records_bytes} space={data?.space} onSpaceRefresh={reload}
     onSpaceMigrate={id=>{const selected=projectRows.find(value=>value.id===id);
       if(selected)openLocation({kind:'migrate',project:selected});}}
@@ -1958,7 +1969,8 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
     !chat?<section className="wd-chat-home empty">
       <MessagesSquare aria-hidden="true" size={34}/><h1>协作工作台</h1>
       {readError?<p role="alert">{readError} <button className="chip" onClick={reload}>重新读取</button></p>:
-        !data?<p role="status">正在读取工作区…</p>:view.chatId?<p role="status">正在读取聊天…</p>:<p>选择工作区或开始一条新聊天。</p>}
+        !data?<p role="status">正在读取工作区…</p>:view.chatId?<p role="status">正在读取聊天…</p>:view.side==='work'?
+          <p>暂无可打开的项目聊天。新建聊天时选择项目，发送首条消息后即可进入 Work。</p>:<p>选择工作区或开始一条新聊天。</p>}
       {actionError&&<p role="alert">{actionError}</p>}
       {uncertain.filter(item=>item.kind==='workspace-chat.create').map(item=><button key={item.id} type="button"
         disabled={busy} onClick={()=>void check(item.id)}>核对新聊天创建结果</button>)}

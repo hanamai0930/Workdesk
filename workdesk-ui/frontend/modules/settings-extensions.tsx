@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import type { ReactNode } from 'react';
 import { Link, Package, ScrollText, Search } from 'lucide-react';
 import {SceneSharing} from './scene-sharing';
+import {presetLabels} from '../lib/preset-labels';
 import { loadLegacyModule } from '../core/legacy-loader';
 import { coreClient } from '../core/client';
 import {NativeCapabilities} from './native-capabilities';
@@ -57,8 +58,8 @@ function support() {
   return (window as Window & { WorkdeskSupport?: Support }).WorkdeskSupport!;
 }
 
-function SettingsLink({ href, label }: { href: string; label: string }) {
-  return <Button asChild variant="outline" className="wd-settings-button"><a href={href}>{label}</a></Button>;
+function SettingsLink({ href, label, context }: { href: string; label: string; context?: string }) {
+  return <Button asChild variant="outline" className="wd-settings-button"><a href={href} aria-label={context?label+' '+context:undefined}>{label}</a></Button>;
 }
 
 function extensionEditor(tab: Category | 'scenes', entry?: ExtensionEntry) {
@@ -79,7 +80,10 @@ function ExtensionEntries({catalog, category, busy, toggle, navigation}: {
   }
   const entries = category==='mcp' ? [
     ...(catalog.builtin_extensions||[]).map(row=>({row,description:'内置 MCP · 绑定分工、执行权限和交接顺序'})),
-    ...catalog.extensions.map(row=>({row,description:[row.config?.transport==='http'?'HTTP':'本地 stdio',Array.isArray(catalog.checked_tools?.[row.id])?'已检查':'未检查',row.source].filter(Boolean).join(' · ')})),
+    ...catalog.extensions.map(row=>{
+      const tools=catalog.checked_tools?.[row.id];
+      return {row,description:[row.config?.transport==='http'?'HTTP':'本地 stdio',Array.isArray(tools)?(tools.length?'已检查':'暂无可调用工具'):'未检查',row.source].filter(Boolean).join(' · ')};
+    }),
   ] : catalog.capabilities.filter(row=>row.kind===(category==='skills'?'skill':'plugin')).map(row=>({
     row, description: row.skills?.[0]?.description || row.source || '',
   }));
@@ -160,12 +164,18 @@ export function SettingsExtensions({focus}:{focus?:string}) {
   const selectedScene = scenes.find(scene => scene.id === sceneId) || scenes[0];
   const presets = catalog?.scenes.presets.filter(preset => preset.scene === selectedScene?.id) || [];
   const defaultPreset = presets.find(preset => preset.default && preset.enabled);
+  const display = presetLabels(presets, scenes);
   const compactCatalog = !nativeTab&&!sceneTab&&catalog;
-  const navigation = <nav className="wd-settings-tabs" aria-label="扩展分类">
+  const navigation = <><nav className="wd-settings-tabs" aria-label="扩展分类">
     {extensionTabs.map(([id,label])=><a key={id} href={'#settings/extensions/'+id} aria-current={!nativeTab&&!sceneTab&&category===id?'page':undefined}>{label}</a>)}
-  </nav>;
+    <a href="#settings/extensions/scenes" aria-current={sceneTab?'page':undefined}>提示词与预设</a>
+    <a href="#settings/extensions/native" aria-current={nativeTab?'page':undefined}>伙伴自带能力</a>
+  </nav>
+    {!nativeTab&&<SettingsLink href={'#extensions/'+(sceneTab?'scenes':category)}
+      label={sceneTab?'管理全部预设':'管理'+extensionTabs.find(([id])=>id===category)![1]}/>}
+  </>;
   return <>
-    {!compactCatalog&&navigation}
+    {!compactCatalog&&<div className="wd-extension-top">{navigation}</div>}
     {error && <div className="wd-settings-row" role="alert"><span className="wd-settings-copy">{error}</span>
       <Button variant="outline" className="wd-settings-button" disabled={busy} onClick={() => setRefresh(count => count + 1)}>刷新列表</Button>
     </div>}
@@ -182,20 +192,24 @@ export function SettingsExtensions({focus}:{focus?:string}) {
             </NativeSelect></div>
           </div>
           <div className="wd-settings-row">
-            <div className="wd-settings-copy"><h3>默认预设</h3></div>
-            <div className="wd-settings-value">{defaultPreset?.name || '工作端默认'}
-              {defaultPreset && <SettingsLink href={extensionEditor('scenes', defaultPreset)} label="编辑预设"/>}
+            <div className="wd-settings-copy wrap-anywhere">
+              <h3>{defaultPreset ? display(defaultPreset).label : '工作端默认'}</h3><p>默认预设</p>
             </div>
+            {defaultPreset && <div className="wd-settings-value">
+              <SettingsLink href={extensionEditor('scenes',defaultPreset)} label="编辑预设" context={display(defaultPreset).label}/>
+            </div>}
           </div>
-          <div className="wd-settings-actions"><SettingsLink href={extensionEditor('scenes')} label="新建预设"/></div>
+          {presets.filter(preset=>preset!==defaultPreset).map(preset=><div className="wd-settings-row" key={preset.id}>
+            <div className="wd-settings-copy wrap-anywhere"><h3>{display(preset).label}</h3><p>{preset.enabled?'已启用':'已停用'}</p></div>
+            <div className="wd-settings-value"><SettingsLink href={extensionEditor('scenes',preset)} label="编辑预设" context={display(preset).label}/></div>
+          </div>)}
+          {selectedScene&&<div className="wd-settings-actions"><SettingsLink href={extensionEditor('scenes')+'/'+encodeURIComponent(selectedScene.id)} label="新建预设"/></div>}
       </Card>
     </section>}
     {nativeTab&&<NativeCapabilities key={focus} initialPartner={focus?.startsWith('native-')?focus.slice(7):undefined}/>}
     {sceneTab&&catalog&&<SceneSharing catalog={catalog} refresh={()=>setRefresh(n=>n+1)}/>}
     <div className="wd-extension-links">
-      <SettingsLink href="#settings/extensions/scenes" label="提示词与预设"/>
-      <SettingsLink href="#settings/extensions/native" label="伙伴自带能力"/>
-      <SettingsLink href="#extensions/records" label="加载与调用记录"/>
+      <SettingsLink href="#extensions/records" label="加载与操作记录"/>
     </div>
   </>;
 }

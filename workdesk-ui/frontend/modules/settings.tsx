@@ -17,7 +17,8 @@ import { SettingsTokenUsage } from './settings-token-usage';
 import { SettingsWorkUsage } from './settings-work-usage';
 import { SettingsProjectBudget } from './settings-project-budget';
 import { SettingsExtensions, SettingsManagementSummary } from './settings-extensions';
-import { partnerIds, partnerName } from '../lib/partner-labels';
+import { connectionName, partnerIds, partnerName } from '../lib/partner-labels';
+import type { TurnConnection } from './task-model-picker';
 import { KitEditor } from './workspace-kit';
 
 type Destination = { name: string; href: string; Icon: ComponentType; aliases: string };
@@ -106,6 +107,11 @@ const searchable = [
   { name: '文件默认打开方式', href: '#settings/general/opener', Icon: Folder, group: '常规', aliases: '文件资源管理器 编辑器' },
   { name: '用户昵称', href: '#settings/general/user-nickname', Icon: MessageSquare, group: '常规', aliases: '对话称呼 User 显示名称' },
   { name: '伙伴称呼', href: '#settings/general/assistant-nickname', Icon: MessageSquare, group: '常规', aliases: 'AI 称呼 助手昵称 模型称呼 显示名称 AI昵称 别名 点名' },
+  { name: '提示词与预设', href: '#settings/extensions/scenes', Icon: MessageSquare, group: '插件与 Skills', aliases: '系统提示词 提示词预设 场景 prompt' },
+  { name: '伙伴自带能力', href: '#settings/extensions/native', Icon: Plug, group: '插件与 Skills', aliases: '原生能力 官方工作端' },
+  { name: '记忆整理与取用设置', href: '#resources/memory?settings=1', Icon: LibraryBig, group: '资料空间', aliases: '记忆设置 记忆与项目接续 空闲整理 取用权限' },
+  { name: '任务收件箱', href: '#settings/notifications/inbox', Icon: Bell, group: '通知', aliases: '待办 待处理 任务提醒' },
+  { name: '工作台配置包与恢复', href: '#settings/storage/kit', Icon: Archive, group: '本地存储与恢复', aliases: '导入工具配置包 自定义工具 导出' },
   { name: 'Chat 接入', href: '#settings/chat', Icon: MessageSquare, group: '伙伴连接', aliases: '渠道 DeepSeek API 官网 聊天 历史' },
   { name: '伙伴默认模型', href: '#settings/models', Icon: Users, group: '伙伴连接', aliases: '思考强度 推理 官方工作端 默认型号' },
   { name: '默认审批方式', href: '#settings/access/default', Icon: ShieldCheck, group: 'Work 权限', aliases: '默认权限 自动审核 请求批准' },
@@ -119,10 +125,12 @@ const shortcutRows = [
   ['在工作台搜索记录', ['Ctrl', 'K']],
   ['发送消息或工作要求', ['Enter']],
   ['输入换行', ['Shift', 'Enter']],
-  ['打开或收起右侧工具栏', ['Ctrl', 'Shift', 'B']],
-  ['切换右栏全宽视图（右栏已打开时）', ['Ctrl', 'Shift', 'F']],
   [hasTray ? '将工作台收进系统托盘' : '关闭桌面窗口（沿用关闭确认设置）', ['Ctrl', 'W']],
   ['关闭菜单或弹窗', ['Esc']],
+] as const;
+const panelShortcuts = [
+  ['打开或收起右侧工具栏', ['Ctrl', 'Shift', 'B']],
+  ['切换右栏全宽视图（右栏已打开时）', ['Ctrl', 'Shift', 'F']],
 ] as const;
 
 function preferencesBridge() {
@@ -140,13 +148,18 @@ function SettingsNavigation({ page, search, setSearch }: { page: string; search:
   const keywords = search.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
   const matches = [...searchable, ...destinations].filter(item => keywords.every(word => (item.name + ' ' + item.aliases + ' ' + item.group).toLocaleLowerCase().includes(word)));
   const current = page ? '#settings/' + page : '#settings';
+  const nav = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (!search && nav.current?.closest('#wb-settings-sidebar') && nav.current.getClientRects().length)
+      nav.current.querySelector('a[aria-current="page"]')?.scrollIntoView({ block: 'nearest' });
+  }, [page, search]);
   function navItem(item: Destination, group?: string) {
     const Icon = item.Icon;
     return <a key={item.href} href={item.href} aria-current={item.href === current ? 'page' : undefined}>
       <Icon aria-hidden="true"/><span>{item.name}{group && <small>{group}</small>}</span>
     </a>;
   }
-  return <nav className="wd-settings-nav" aria-label="设置分类">
+  return <nav className="wd-settings-nav" aria-label="设置分类" ref={nav}>
     <span className="wd-settings-nav-title">设置</span>
     <label className="wd-settings-search">
       <Search aria-hidden="true"/><input type="search" data-settings-search aria-label="搜索设置" placeholder="搜索设置" value={search}
@@ -313,6 +326,7 @@ function ThemeControls({ theme }: { theme: string }) {
 
 function ProgramUpdate() {
   const [status, setStatus] = useState('');
+  if (document.documentElement.dataset.workdeskChannel !== 'release') return null;
   async function open() {
     try {
       const res = await fetch('api/program-update', {method:'POST', headers:{'Content-Type':'application/json'}, body:'{}'});
@@ -343,7 +357,7 @@ function Diagnostics({ data, diagnostics, busy, pending }: SettingsProps) {
   </details>;
 }
 
-function NoticeList({ bridge, choices }: { bridge: PreferencesBridge; choices: Snapshot['notifications'] }) {
+function NoticeList({ bridge, choices, inbox }: { bridge: PreferencesBridge; choices: Snapshot['notifications']; inbox?: {category:string;href:string;source_kind:string}[] }) {
   const [notices, setNotices] = useState<Notice[]>([]);
   const [status, setStatus] = useState('正在读取任务提醒…');
   const [refresh, setRefresh] = useState(0);
@@ -361,8 +375,15 @@ function NoticeList({ bridge, choices }: { bridge: PreferencesBridge; choices: S
     });
     return () => controller.abort();
   }, [bridge, refresh]);
-  const visible = notices.filter(item => choices[item.kind] && /^#[a-z]/i.test(item.href));
-  return <Group title="工作台提醒">
+  const visible = notices.filter(item => {
+    if (!choices[item.kind] || !/^#[a-z]/i.test(item.href)) return false;
+    if (!inbox) return true;
+    // Ready-for-acceptance items are all represented by the inbox, including handled and later pages.
+    if (item.kind === 'review') return false;
+    return !inbox.some(entry => entry.source_kind !== 'manual' && entry.href === item.href && entry.category === item.kind);
+  });
+  if (inbox && !visible.length && !status) return null;
+  return <Group title={inbox ? '其他运行提醒' : '工作台提醒'}>
     {status ? <p className="wd-settings-empty" role="status">{status}</p> : visible.length ? visible.map((item, index) =>
       <a className="wd-settings-row wd-settings-direct" href={item.href} key={item.href + ':' + item.kind + ':' + index}>
         <span className="wd-settings-icon"><Bell/></span><span>{item.title}<small>{noticeLabels[item.kind]}</small></span><ChevronRight aria-hidden="true"/>
@@ -391,8 +412,63 @@ function useSettingsRead<T>(route: string) {
   return { data, status, refresh: () => setRevision(value => value + 1) };
 }
 
+function AccessDefault({ option, value, disabled, onSave }: {
+  option: WorkAccessOption; value: WorkAccessValue; disabled: boolean; onSave: (next: WorkAccessValue) => void;
+}) {
+  const [pendingFull, setPendingFull] = useState(false);
+  const [confirmed, setConfirmed] = useState(false);
+  const active = option.modes.find(mode => mode.id === value);
+  const draft = pendingFull ? option.modes.find(mode => mode.id === 'full' && mode.supported) : undefined;
+  function reset() { setPendingFull(false); setConfirmed(false); }
+  return <>
+    <Row label="默认审批方式" target="default"><NativeSelect aria-label="默认审批方式" value={draft?.id || value}
+      disabled={disabled || !option.modes.some(mode => mode.supported)} onChange={event => {
+        const mode = option.modes.find(item => item.id === event.currentTarget.value && item.supported);
+        reset();
+        if (!mode || mode.id === value) return;
+        if (mode.id === 'full') setPendingFull(true);
+        else onSave(mode.id);
+      }}>
+      {!active && <option value={value} disabled>原权限当前不可用，请重新选择</option>}
+      {option.modes.map(mode => <option key={mode.id} value={mode.id} disabled={!mode.supported}>
+        {mode.name}{!mode.supported ? '（不可用）' : ''}
+      </option>)}
+    </NativeSelect></Row>
+    {(draft || active)?.description && <p className="wd-settings-note">{(draft || active)?.description}</p>}
+    {draft && <div className="wd-access-confirm" data-feedback-target="default">
+      <p>{option.name} 当前默认使用{active?.name || '原权限'}。保存后，沿用默认权限的连接将在新任务中使用完全访问。</p>
+      <label><input type="checkbox" disabled={disabled} checked={confirmed} onChange={event => setConfirmed(event.currentTarget.checked)}/>确认将完全访问设为默认</label>
+      <div className="wd-settings-actions">
+        <Button disabled={disabled || !confirmed} className="wd-settings-button wd-settings-primary" onClick={() => { if (confirmed) onSave('full'); }}>保存默认权限</Button>
+        <Button variant="outline" disabled={disabled} onClick={reset}>取消</Button>
+      </div>
+    </div>}
+    {option.modes.filter(mode => !mode.supported).map(mode => <p key={mode.id} className="wd-settings-note">{mode.name}：{mode.reason || '该工作端不支持此模式。'}</p>)}
+  </>;
+}
+
+function ConnectionAccess({ option }: { option: WorkAccessOption }) {
+  const { data, status, refresh } = useSettingsRead<{partner_connections?: {connections: TurnConnection[]}}>('workspace?view=connections');
+  const rows = data?.partner_connections?.connections.filter(item => item.partner_id === option.partner_id);
+  return <Group title={option.name + ' 的连接权限'}>
+    <p className="wd-settings-note">单独设置的连接优先使用自己的权限。下方显示新任务的生效值，已运行的任务不受影响。</p>
+    {status || !rows ? <div className="wd-settings-actions">
+      <span role="status">{status.startsWith('正在') ? status : '未能读取连接权限。'}</span>
+      {!status.startsWith('正在') && <Button variant="outline" onClick={refresh}>重试</Button>}
+    </div> : !rows.length ? <p className="wd-settings-note">暂无已配置的连接。</p> : rows.map(item => {
+      const mode = item.permission_modes?.find(mode => mode.id === item.work_access);
+      const label = connectionName(item);
+      const name = rows.some(other => other.id !== item.id && connectionName(other) === label) ? label + ' · ' + item.id.slice(-8) : label;
+      return <Row key={item.id} label={name}>
+        <span>{item.available ? mode?.name || '待核对' : '连接暂不可用'} · {item.saved_work_access ? '单独设置' : '沿用默认'}</span>
+        <LinkButton href={'#settings/models/'+encodeURIComponent(option.partner_id)+'/work~'+encodeURIComponent(item.id)}>查看连接</LinkButton>
+      </Row>;
+    })}
+  </Group>;
+}
+
 function StorageSettings({focus}: {focus?: string}) {
-  const tab = focus === 'backups' || focus === 'restore' ? focus : 'catalog';
+  const tab = focus === 'backups' || focus === 'restore' || focus === 'kit' ? focus : 'catalog';
   const { data, status, refresh } = useSettingsRead<{
     current_data: string; backups: { id: string; created: number }[];
     restores: { state: string }[];
@@ -423,28 +499,29 @@ function StorageSettings({focus}: {focus?: string}) {
   const staged = data?.restores.filter(entry => entry.state === 'STAGED').length;
   return <>
     <nav className="wd-settings-tabs" aria-label="存储分页">
-      {([['catalog','资料库'],['backups','备份'],['restore','恢复与迁移']] as const).map(([id,label])=>
+      {([['catalog','资料库'],['backups','备份'],['restore','恢复与迁移'],['kit','工作台配置包']] as const).map(([id,label])=>
         <a key={id} href={'#settings/storage'+(id==='catalog'?'':'/'+id)} aria-current={tab===id?'page':undefined}>{label}</a>)}
     </nav>
+    {tab==='kit' && <div data-settings-target="kit" tabIndex={-1}><KitEditor section="storage"/></div>}
     {tab==='catalog' && <Group title="当前资料库" inside>
-      <Row label="当前资料库"><span>{data?.current_data.split(/[\\/]/).filter(Boolean).at(-1) || 'Workdesk 资料库'}</span></Row>
+      <Row label="资料库名称"><span>{data?.current_data.split(/[\\/]/).filter(Boolean).at(-1) || 'Workdesk 资料库'}</span></Row>
       {data && <details className="wd-settings-path-disclosure"><summary>查看保存位置</summary><p>{data.current_data}</p></details>}
-      <Row label="备份与迁移"><LinkButton href="#libraries">管理资料库</LinkButton></Row>
+      <Row label="备份与迁移"><LinkButton href="#libraries">查看备份与恢复记录</LinkButton></Row>
     </Group>}
-    {status && <div className="wd-settings-empty" role="status">{status}
+    {tab!=='kit' && status && <div className="wd-settings-empty" role="status">{status}
       {!status.startsWith('正在') && <div className="wd-settings-actions"><Button className="wd-settings-button" variant="outline" onClick={refresh}>重试</Button></div>}
     </div>}
     {tab==='backups' && <>
     <Group title="备份" inside>
       <Row label="本地快照"><Button className="wd-settings-button wd-settings-primary" disabled={busy || !data} onClick={() => void saveBackup(false)}>创建备份</Button></Row>
       <Row label="最近备份"><span>{mostRecentBackup ? new Date(mostRecentBackup * 1000).toLocaleString('zh-CN', { hour12: false }) : data ? '暂无备份' : '—'}</span></Row>
-      <Row label="备份副本"><LinkButton href="#libraries">管理备份</LinkButton></Row>
+      <Row label="备份副本"><LinkButton href="#libraries">查看历史与导出</LinkButton></Row>
     </Group>
     <Group title="自动备份" inside><BackupPlanPanel/></Group>
     </>}
     {tab==='restore' && <Group title="恢复与迁移" inside><PortablePreferences/>
       <Row label="导入本机备份"><Button className="wd-settings-button" variant="outline" disabled={busy || !data} onClick={() => void saveBackup(true)}>选择备份</Button></Row>
-      <Row label="恢复暂存"><span>{staged ? `${staged} 份待切换` : data ? '暂无暂存恢复' : '—'}</span><LinkButton href="#libraries">管理恢复</LinkButton></Row>
+      <Row label="恢复暂存"><span>{staged ? `${staged} 份待切换` : data ? '暂无暂存恢复' : '—'}</span><LinkButton href="#libraries">核对恢复记录</LinkButton></Row>
     </Group>}
     {message && <p className="wd-settings-empty" role="status">{message}</p>}
   </>;
@@ -531,6 +608,8 @@ export function SettingsPage(props: SettingsProps) {
     setSearch('');
     setMessage('');
     setMessageTarget(null); feedbackGeneration.current++;
+    const mobile = root.current?.querySelector<HTMLDetailsElement>('.wd-settings-mobile-nav');
+    if (mobile) mobile.open = false;
     if (!focus) return;
     const target = [...root.current?.querySelectorAll<HTMLElement>('[data-settings-target]') || []]
       .find(row => row.dataset.settingsTarget === focus);
@@ -590,7 +669,6 @@ export function SettingsPage(props: SettingsProps) {
   const accessOptions = preferences?.workAccessOptions || [];
   const selectedAccess = accessOptions.find(option => option.partner_id === provider) || accessOptions[0];
   const selectedAccessValue = selectedAccess && (preferences?.workAccess[selectedAccess.partner_id] || selectedAccess.default);
-  const selectedAccessMode = selectedAccess?.modes.find(mode => mode.id === selectedAccessValue);
   async function confirmRestore(){
     if(!restore || !bridge || pendingPreference)return;
     setPendingPreference(true);
@@ -624,7 +702,7 @@ export function SettingsPage(props: SettingsProps) {
             onSave={(id, value) => save('assistantNicknames', {[id]:value})}/>
         </Group>
         <Group title="聊天">
-          <Row label="Chat 默认渠道"><LinkButton href="#settings/chat">管理聊天接入</LinkButton></Row>
+          <Row label="账号与 API"><LinkButton href="#settings/chat">管理聊天接入</LinkButton></Row>
         </Group>
         <Group title="文件">
           <SelectRow label="文件默认打开方式" target="opener" value={preferences.opener} onChange={value => void save('opener', value)} disabled={blocked}
@@ -634,7 +712,7 @@ export function SettingsPage(props: SettingsProps) {
       break;
     case 'appearance':
       content = <>
-        <Group title="主题"><Row label="界面主题" Icon={theme === 'dark' ? Moon : Sun}><ThemeControls theme={theme}/></Row></Group>
+        <Group title="主题"><Row label="当前外观" Icon={theme === 'dark' ? Moon : Sun}><ThemeControls theme={theme}/></Row></Group>
         <AppearancePanel a={appearance}/>
         <KitEditor section="appearance"/>
       </>;
@@ -642,10 +720,19 @@ export function SettingsPage(props: SettingsProps) {
     case 'shortcuts':
       content = <><Group title="应用快捷键">{shortcutRows.map(([label, keys]) =>
         <Row key={label} label={label}><span className="wd-settings-keys">{keys.map(key => <kbd key={key}>{key}</kbd>)}</span></Row>
-       )}</Group><KitEditor section="shortcuts"/></>;
+       )}</Group>
+       <Group title="独立聊天与工作页的右栏">
+         <p className="wd-settings-note">仅适用于带右侧工具栏的独立 Chat、Work 和协作页面。工作区主页的导航栏不支持这两项操作。</p>
+         {panelShortcuts.map(([label, keys]) =>
+           <Row key={label} label={label}><span className="wd-settings-keys">{keys.map(key => <kbd key={key}>{key}</kbd>)}</span></Row>)}
+       </Group><KitEditor section="shortcuts"/></>;
       break;
-    case 'notifications':
+    case 'notifications': {
+      const inbox = bridge && preferences && (document.documentElement.dataset.workdeskChannel
+        ? <SettingsInbox key="inbox" supplement={items => <NoticeList bridge={bridge} choices={preferences.notifications} inbox={items}/>}/>
+        : <NoticeList bridge={bridge} choices={preferences.notifications}/>);
       content = bridge && preferences ? <>
+        {focus==='inbox' && inbox}
         <Group title="任务通知">{Object.entries(noticeLabels).map(([kind, label]) =>
           <Row key={kind} label={label}><input className="wd-settings-switch" type="checkbox" role="switch" aria-label={label}
             checked={preferences.notifications[kind as NoticeKind]} disabled={blocked}
@@ -656,10 +743,10 @@ export function SettingsPage(props: SettingsProps) {
             values={{ '5s': '5 秒', '10s': '10 秒', '15s': '15 秒', '30s': '30 秒', '0s': '永久显示' }}
             onChange={value => void save('connectionNoticeSeconds', Number.parseInt(value, 10))} disabled={blocked}/>
         </Group>
-        {document.documentElement.dataset.workdeskChannel&&<SettingsInbox/>}
-        <NoticeList bridge={bridge} choices={preferences.notifications}/>
+        {focus!=='inbox' && inbox}
       </> : <p role="status">暂无可用的任务通知设置。</p>;
       break;
+    }
     case 'chat': {
       const apiProvider=preferences?.chatDefaults?.apiProvider||'deepseek';
       content = <>
@@ -676,25 +763,15 @@ export function SettingsPage(props: SettingsProps) {
       content = preferences ? <>
         <Group title="项目内 Chat 与 Work 的默认权限">
           <Row label="工作端"><NativeSelect aria-label="权限偏好工作端" value={selectedAccess?.partner_id || ''}
-            disabled={!accessOptions.length} onChange={event => setProvider(event.currentTarget.value)}>
+            disabled={pendingPreference || !accessOptions.length} onChange={event => { setProvider(event.currentTarget.value); setMessage(''); }}>
             {!accessOptions.length && <option value="">暂无可用工作端</option>}
             {accessOptions.map(option => <option key={option.partner_id} value={option.partner_id}>{option.name}</option>)}
           </NativeSelect></Row>
-          {selectedAccess ? <>
-            <Row label="默认审批方式" target="default"><NativeSelect aria-label="默认审批方式" value={selectedAccessValue}
-              disabled={blocked || !selectedAccess.modes.some(mode => mode.supported)} onChange={event => {
-                const mode = selectedAccess.modes.find(item => item.id === event.currentTarget.value && item.supported);
-                if (mode) void save('workAccess', { ...preferences.workAccess, [selectedAccess.partner_id]: mode.id });
-              }}>
-              {!selectedAccessMode && <option value={selectedAccessValue} disabled>原权限当前不可用，请重新选择</option>}
-              {selectedAccess.modes.map(mode => <option key={mode.id} value={mode.id} disabled={!mode.supported}>
-                {mode.name}{!mode.supported ? '（不可用）' : ''}
-              </option>)}
-            </NativeSelect></Row>
-            {selectedAccessMode?.description && <p className="wd-settings-note">{selectedAccessMode.description}</p>}
-            {selectedAccess.modes.filter(mode => !mode.supported).map(mode => <p key={mode.id} className="wd-settings-note">{mode.name}：{mode.reason || '该工作端不支持此模式。'}</p>)}
-          </> : <p className="wd-settings-note" role="status">无法读取工作端权限，请刷新设置。</p>}
+          {selectedAccess ? <AccessDefault key={selectedAccess.partner_id+':'+selectedAccessValue} option={selectedAccess} value={selectedAccessValue} disabled={blocked}
+            onSave={mode => void save('workAccess', { [selectedAccess.partner_id]: mode })}/>
+            : <p className="wd-settings-note" role="status">无法读取工作端权限，请刷新设置。</p>}
         </Group>
+        {selectedAccess && !preferences.recovery && <ConnectionAccess key={selectedAccessValue} option={selectedAccess}/>}
         <Group title="本次工作的访问范围">
           <Row label="文件、命令与网络"><LinkButton href={document.documentElement.dataset.workdeskChannel==='development'?'#workspace//group/work':'#work'}>在 Work 中查看</LinkButton></Row>
           <p className="wd-settings-note">默认设置用于新任务，实际权限由所选工作端决定。</p>
@@ -752,7 +829,7 @@ export function SettingsPage(props: SettingsProps) {
       <Row label="项目文件"><LinkButton href="#resources/library">打开资料库</LinkButton></Row>
       <Row label="笔记与收藏"><LinkButton href="#resources">打开笔记与收藏</LinkButton></Row>
     </Group>; break;
-    case 'storage': content = <><StorageSettings focus={focus}/><KitEditor section="storage"/></>; break;
+    case 'storage': content = <StorageSettings focus={focus}/>; break;
     case 'extensions': content = <><SettingsExtensions focus={focus}/><KitEditor section="tools"/></>; break;
     case 'operations': content = <><OperationsSettings/><KitEditor section="maintenance"/></>; break;
     default:
@@ -770,11 +847,12 @@ export function SettingsPage(props: SettingsProps) {
       <ChevronRight aria-hidden="true"/><span aria-current="page">{title || '总览'}</span></nav>
     <section className={'wd-settings'+(standalonePartner && focus ? ' wd-settings-standalone' : '')} ref={root} aria-labelledby="wd-settings-title" data-react-settings>
       {!standalonePartner ? <header className="wd-settings-header"><h1 id="wd-settings-title" className="wd-settings-title">{title || '设置'}</h1>
-        {page==='extensions'&&<Button asChild size="sm" variant="ghost"><a href={'#extensions/'+(focus&&['skills','mcp','scenes'].includes(focus)?focus:'plugins')}>管理扩展</a></Button>}
+        {page==='notifications'&&document.documentElement.dataset.workdeskChannel&&
+          <LinkButton href={focus==='inbox'?'#settings/notifications':'#settings/notifications/inbox'}>{focus==='inbox'?'通知偏好':'前往收件箱'}</LinkButton>}
       </header> :
         <span className="sr-only" id="wd-settings-title">伙伴连接</span>}
-      {['general','notifications','chat','access'].includes(page) && <p className="wd-settings-save-hint">
-        {page==='general'?'昵称和伙伴称呼需点击“保存”，其他选项自动保存。':'选项自动保存。'}</p>}
+      {['general','notifications','access'].includes(page) && focus!=='inbox' && <p className="wd-settings-save-hint">
+        {page==='general'?'昵称和伙伴称呼需点击“保存”，其他选项自动保存。':page==='access'?'完全访问需确认后保存，其他权限选项自动保存。':'通知偏好自动保存。'}</p>}
       {message && !messageTarget && <FeedbackMessage feedback={{target:null,message,kind:messageKind}}/>}
       {!(standalonePartner && focus) && <details className={'wd-settings-mobile-nav' + (sidebar ? '' : ' standalone')}><summary>设置分类与搜索</summary>{navigation}</details>}
       {preferences?.recovery && <section className="wd-settings-card wd-settings-group" role="alert">

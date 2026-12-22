@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, ArrowUpRight } from 'lucide-react';
+import { ArrowUpRight, RefreshCw } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { NativeSelect } from '../components/ui/native-select';
 import { formatMoney } from '../lib/format';
@@ -335,35 +335,39 @@ export function SettingsTokenUsage({ mode }: { mode: 'models' | 'activity' | 'ca
   const [days,setDays]=useState(mode==='activity'?365:30);
   const [page,setPage]=useState(1);
   const [report,setReport]=useState<Report|null>(null);
+  const [loading,setLoading]=useState(false);
   const [error,setError]=useState(false);
   const [retry,setRetry]=useState(0);
   useEffect(()=>{
     const control=new AbortController();
     setError(false);
-    fetch('api/v1/settings-token-usage?'+new URLSearchParams({partner_id:provider,days:String(days),page:String(page)}),{signal:control.signal})
+    setLoading(true);
+    fetch('api/v1/settings-token-usage?'+new URLSearchParams({partner_id:provider,days:String(days),page:String(page)}),{signal:control.signal,cache:'no-store'})
       .then(response=>{if(!response.ok)throw Error();return response.json() as Promise<Report>;})
       .then(value=>{if(!control.signal.aborted)setReport(value);})
-      .catch(()=>{if(!control.signal.aborted)setError(true);});
+      .catch(()=>{if(!control.signal.aborted)setError(true);})
+      .finally(()=>{if(!control.signal.aborted)setLoading(false);});
     return ()=>control.abort();
   },[provider,days,page,retry]);
   const current=(report?.partner_id??report?.provider)===provider&&report?.days===days&&report.page===page?report:null;
-  return <div className="wd-token-report" aria-busy={!current&&!error}>
+  return <div className="wd-token-report" aria-busy={loading}>
     <div className="wd-token-heading">
-      <div className="wd-token-heading"><Button asChild size="sm" variant="outline" className="wd-settings-button">
-        <a href="#settings/usage"><ArrowLeft aria-hidden="true"/>账户额度</a></Button>
+      <div className="wd-token-heading">
         <h2>{mode==='models'?'按伙伴／模型':mode==='activity'?'按日期':'按调用'}</h2>
         {mode==='calls' && <BeijingClock/>}
       </div>
-      <div className="wd-token-filters">
+      <div className="wd-token-filters wd-token-range">
         <NativeSelect aria-label="伙伴" size="sm" value={provider} onChange={e=>{setProvider(e.target.value);setPage(1);}}>
           <option value="all">全部伙伴</option>{report?.partners?.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}
         </NativeSelect>
         <NativeSelect aria-label="用量周期" size="sm" value={days} onChange={e=>{setDays(Number(e.target.value));setPage(1);}}>
           {[7,30,90,365].map(value=><option key={value} value={value}>{value===365?'近一年':'近 '+value+' 天'}</option>)}
         </NativeSelect>
+        <Button size="sm" variant="outline" className="wd-settings-button" disabled={loading} onClick={()=>setRetry(value=>value+1)} aria-label="刷新用量"><RefreshCw size={14}/>刷新</Button>
       </div>
     </div>
-    {!current?(error?<p className="wd-token-detail" role="status">暂时无法读取记录。 <Button type="button" variant="outline" onClick={()=>setRetry(retry+1)}>重试</Button></p>:
+    {error&&current&&<p className="wd-token-detail" role="alert">刷新失败，仍显示上次读取的记录。</p>}
+    {!current?(error?<p className="wd-token-detail" role="status">暂时无法读取记录，请稍后刷新。</p>:
       <p className="wd-token-detail" role="status">正在读取本地用量…</p>):
       mode==='models'?<ModelSummary report={current}/>:mode==='activity'?<TokenActivity report={current}/>:<CallDetails report={current} setPage={setPage}/>}
   </div>;

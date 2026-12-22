@@ -76,7 +76,7 @@ function KitSectionEditor({section}:{section:KitSection}){
  </div>}
  {section==='tools'&&<>
  <div className="wd-kit-buttons"><button onClick={work}>在 Work 创建开发草稿</button>
- <a className="wd-kit-link" href="#settings/storage">导入工具配置包</a></div>
+ <a className="wd-kit-link" href="#settings/storage/kit">导入工具配置包</a></div>
  {draft.panels.map(p=><div className="wd-kit-fields" key={p.id}><label><input type="checkbox" checked={p.enabled} onChange={e=>edit({...draft,panels:draft.panels.map(x=>p.id===x.id?{...x,enabled:e.target.checked}:x)})}/>{p.title}{p.title!==operations[p.operation]&&' · '+operations[p.operation]}</label><button onClick={()=>edit({...draft,panels:draft.panels.filter(x=>x.id!==p.id)})}>移除面板</button></div>)}
  </>}
  {section!=='storage'&&draft!==saved.package&&<div className="wd-kit-buttons"><button onClick={()=>void inspect(draft,source)}>预览修改</button><button onClick={()=>read().catch(e=>setMessage(e.message))}>重新读取</button></div>}

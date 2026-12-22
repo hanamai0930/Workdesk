@@ -542,6 +542,11 @@ export function ResourceSpace({ routeKey, onNewPresentation }: { routeKey?: stri
     backTo.current = next;
   }
 
+  function clearFilters() {
+    setKnowledgeType('');
+    filter('', '');
+  }
+
   function itemHref(id: string) { return href('item', id) + '?' + new URLSearchParams({ from: listHref }); }
 
   async function save(kind: string, values: object) {
@@ -578,6 +583,8 @@ export function ResourceSpace({ routeKey, onNewPresentation }: { routeKey?: stri
   const activeItems = catalog.items.filter(row => (!category || row.category === category) &&
     (!collectionId || !knowledgeType || knowledgeTag(row)===knowledgeType) && (view!==''||!row.collection_id));
   const rows = view === 'recent' ? activeItems.slice(0, 20) : activeItems;
+  const canClear = !!(query.trim() || category || (collectionId && knowledgeType));
+  const emptyFiltered = !showingItem && !showingCollections && !busy && !error && !rows.length;
   const title = showingItem ? item?.title || catalog.items.find(row=>row.id===identity)?.title || '资料详情' : collection?.title || destinations.find(destination => destination.route === view)?.label || '全部资料';
   const link = localLink(item?.url);
   const reference = item?.kind === 'page' ? item.body : link?.href;
@@ -642,7 +649,7 @@ export function ResourceSpace({ routeKey, onNewPresentation }: { routeKey?: stri
       {writing&&loadedFor===listingKey&&<KnowledgeEditor key={rawRoute} route={rawRoute} collections={catalog.collections} onSaved={()=>setRevision(n=>n+1)}/>}
       {!showingItem && !writing && <div className="wd-resource-toolbar">
         <label className="wd-resource-search"><Search size={17} aria-hidden="true"/><input type="search" maxLength={300} aria-label={showingCollections ? '搜索知识库' : '搜索资料'} value={query} onChange={event => filter(event.target.value, category)} placeholder={showingCollections ? '搜索方向、标题或正文' : '搜索资料'}/></label>
-        {(query || category) && <Button type="button" variant="ghost" size="sm" onClick={() => filter('', '')}>清除筛选</Button>}
+        {canClear && !emptyFiltered && <Button type="button" variant="ghost" size="sm" onClick={clearFilters}>清除筛选</Button>}
         {collectionId&&<div className="wd-resource-filter" aria-label="知识条目类型">
           {['','专业知识','长期共识','参考资料'].map(t=><button key={t} type="button" aria-pressed={knowledgeType===t} onClick={()=>setKnowledgeType(t)}>{t||'全部'}</button>)}
         </div>}
@@ -677,7 +684,7 @@ export function ResourceSpace({ routeKey, onNewPresentation }: { routeKey?: stri
           <details {...menuProps} className="wd-resource-card-menu"><summary aria-label={'更多操作：' + row.title}><Ellipsis aria-hidden="true" size={18}/></summary><div><button type="button" disabled={actionBusy} onClick={() => void changeTrash(row)}>{row.trashed ? <RotateCcw size={15}/> : <Trash2 size={15}/>} {row.trashed ? '恢复资料' : '移入回收站'}</button></div></details>
         </article>)}
       </div> : !busy && !error && <Empty icon={inTrash ? <Trash2 size={26}/> : <FolderOpen size={26}/>} title={collectionId?(knowledgeType||query.trim()?'没有匹配条目':'这个方向还没有知识条目'):query.trim() || category ? '没有匹配的资料' : inTrash ? '回收站为空' : '无收录资料'}>
-        {(query.trim() || category) && <Button type="button" variant="outline" onClick={() => filter('', '')}>清除筛选</Button>}
+        {canClear && <Button type="button" variant="outline" onClick={clearFilters}>清除筛选</Button>}
         {!query.trim() && !category && !inTrash && !collectionId && <div className="wd-resource-empty-actions"><Button type="button" variant="outline" onClick={() => begin('page')}><FilePlus2 size={15}/>新建页面</Button><Button type="button" variant="ghost" onClick={() => begin('file')}><Upload size={15}/>收录文件</Button></div>}
       </Empty>)}
     </div>}

@@ -5,7 +5,7 @@
   const defaults={launch:'chat',close:'keyboard',opener:'system',userNickname:'',assistantNickname:'',assistantNicknames:{},workDirectory:'',lastLocation:'chat',chatDefaults:null,workProvider:'codex',
     resourceView:'cards',resourceCollection:true,resourceSource:true,recordsPageSize:12,
     notifications:{approval:true,failure:true,review:true},connectionNoticeSeconds:10,workAccess:{codex:'workspace',deepseek:'workspace',qwen:'workspace',claude:'workspace',grok:'workspace',gemini:'workspace',kimi:'workspace',glm:'workspace'}};
-  const launchRoute=/^(?:chat|work|work-items|resources|projects|records|results|files|monitor|control|operations|planning|libraries|extensions|management|collab|drafts|archives|schedules)(?:\/[A-Za-z0-9._:%-]+){0,5}$/;
+  const launchRoute=/^(?:workspace(?:\/[A-Za-z0-9_-]{0,64}\/(?:group|codex|deepseek|claude|qwen|kimi|gemini|glm|grok)\/(?:chat|work))?|(?:chat|work|work-items|resources|projects|records|results|files|monitor|control|operations|planning|libraries|extensions|management|collab|drafts|archives|schedules)(?:\/[A-Za-z0-9._:%-]+){0,5})$/;
   const failed=new Set(['FAILED','FAILED_NO_SEND']);
   let current=structuredClone(defaults),queue=Promise.resolve(),scheduled,ready=false,lastViewed='';
   function syncWindow(){
@@ -53,10 +53,16 @@
     }catch{/* Chat remains accessible if local preferences cannot be read. */}
     syncWindow();
     if(location.hash)return;
-    const route=current.launch==='last'?current.lastLocation:current.launch;
-    if(route!=='chat'&&launchRoute.test(route))history.replaceState(null,'','#'+route);
+    let route=current.launch==='last'?current.lastLocation:current.launch;
+    if(document.documentElement.dataset.workdeskChannel==='development'){
+      if(route==='work')route='workspace//group/work';
+      if(route==='chat'||route==='home')route='workspace';
+    }
+    if(route!=='chat'&&launchRoute.test(route))history.replaceState(route==='workspace'&&current.launch==='chat'?{launchChat:true}:null,'','#'+route);
   }
   function remember(route){
+    // Remember the room, not a transient selection or delivery operation.
+    if(route.startsWith('workspace/'))route=route.split('/').slice(0,4).join('/');
     if(!launchRoute.test(route)||route.length>280)return;
     lastViewed=route;
     if(!ready||current.recovery)return;

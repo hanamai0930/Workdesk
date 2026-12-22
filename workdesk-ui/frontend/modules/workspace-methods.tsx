@@ -1,13 +1,14 @@
 import {useEffect,useImperativeHandle,useRef,useState,type Ref} from 'react';
 import {ScrollText,X} from 'lucide-react';
 import {coreClient} from '../core/client';
+import {presetLabels} from '../lib/preset-labels';
 import './workspace-methods.css';
 
 type Reference = {id:string; revision:string};
 type Capability = Reference & {kind:'skill'|'mcp'; name:string};
 export type WorkspaceMethod = {preset?:Reference; capabilities?:Capability[]};
 type Catalog = {
-  scenes: {presets:(Reference & {name:string; prompt:string; output:string; enabled:boolean; extensions:string[]; capabilities:string[]})[]};
+  scenes: {categories?:{id:string;name:string}[];presets:(Reference & {name:string; scene?:string; prompt:string; output:string; enabled:boolean; extensions:string[]; capabilities:string[]})[]};
   capabilities: (Reference & {enabled:boolean; skills:{name:string; description?:string}[]; servers?:Record<string,unknown>})[];
   extensions: (Reference & {name:string; enabled:boolean; kind?:string})[];
 };
@@ -24,12 +25,14 @@ export async function loadWorkspaceSkills(signal:AbortSignal){
   return (await workspaceSkillOptions(signal)).map(option=>option.value);
 }
 function enabledPresets(catalog:Catalog|undefined,work:boolean){
-  return (catalog?.scenes.presets||[]).filter(entry=>entry.enabled&&(work||!entry.extensions.length&&
+  const presets=(catalog?.scenes.presets||[]).filter(entry=>entry.enabled&&(work||!entry.extensions.length&&
     !entry.capabilities.some(id=>Object.keys(catalog?.capabilities.find(item=>item.id===id)?.servers||{}).length)));
+  const display=presetLabels(presets,catalog?.scenes.categories);
+  return presets.map(entry=>({...entry,...display(entry)}));
 }
 export async function workspacePromptOptions(signal:AbortSignal,work:boolean){
   return enabledPresets(await coreClient.request<Catalog>('v1/extensions',{signal}),work)
-    .map(({name,id,revision})=>({name,id,revision}));
+    .map(({name,id,revision,label,detail})=>({name,id,revision,label,detail}));
 }
 
 export function OptionalMethods({ref,value={},onChange,work=false,disabled=false}:{
@@ -70,8 +73,8 @@ export function OptionalMethods({ref,value={},onChange,work=false,disabled=false
       {catalog&&<>
         <label>提示词预设<select value={preset?.id||''} onChange={event=>{
           const option=presets.find(entry=>entry.id===event.currentTarget.value);
-          onChange({...value,preset:option&&{id:option.id,revision:option.revision}},option?.name);
-        }}><option value="">无</option>{presets.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></label>
+          onChange({...value,preset:option&&{id:option.id,revision:option.revision}},option?.label);
+        }}><option value="">无</option>{presets.map(item=><option key={item.id} value={item.id}>{item.label}</option>)}</select></label>
         {preset&&<details><summary>查看提示词与交付要求</summary><p>{preset.prompt}</p><p>{preset.output}</p></details>}
         {!!listed.length&&<fieldset><legend>按需加载</legend>{listed.map(entry=>{
           const key=capabilityKey(entry),checked=selected.some(item=>capabilityKey(item)===key);

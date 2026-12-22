@@ -308,7 +308,10 @@ class ResourceSpace:
                     AND json_extract(data,'$.supersedes')=? AND json_extract(data,'$.state')='ACTIVE')""",
                              (identity, identity)).fetchone()
             info = json.loads(row[0]) if row else {}
+            # Knowledge may be shared with other partners. Recheck the stored scope
+            # in the same transaction, before creating a direction or reusing an entry.
             if (info.get('state') != 'ACTIVE' or info.get('project_id') != project
+                    or info.get('private_partner')
                     or info.get('revision') != ref['revision'] or info.get('record_type') == 'conversation'
                     or len(info.get('body', '')) > 320 or len(info.get('condition', '')) > 200):
                 raise ValueError('项目记忆已变更或失效，请重新选择。')

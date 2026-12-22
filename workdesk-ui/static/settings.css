@@ -97,7 +97,8 @@
   .wd-settings-nav-items { display:grid; gap:2px; }
   .wd-settings-nav-items a { display:flex; align-items:center; gap:8px; padding:7px 8px; min-height:34px; min-width:0; border-radius:7px; color:var(--wk-text); text-decoration:none; font-size:13px; }
   .wd-settings-nav-items a:hover { background:var(--wk-hover); }
-  .wd-settings-nav-items a[aria-current="page"] { background:color-mix(in srgb,var(--wk-good) 14%,var(--wk-bg)); font-weight:650; }
+  .wd-settings-nav-items a[aria-current="page"] { background:var(--wk-hover);color:var(--wk-action);box-shadow:inset 2px 0 var(--wk-action);font-weight:650; }
+  .wd-settings-nav-items a[aria-current="page"] svg {color:currentColor;}
   .wd-settings-nav-items a span { min-width:0; overflow-wrap:anywhere; }
   .wd-settings-nav-items svg { width:16px; height:16px; flex:none; color:var(--wk-muted); }
   .wd-settings-nav-items small,.wd-settings-nav-items p { display:block; font-size:12px; color:var(--wk-muted); }

@@ -262,10 +262,19 @@ export function SettingsUsage() {
   const accountChoices=accounts.filter(quota=>quota.account_id);
   const account=accountChoices.some(quota=>accountKey(quota)===selectedAccount)?selectedAccount:'all';
   const filtered=accounts.filter(quota=>account==='all'||accountKey(quota)===account);
-  const partners=(data?.partners||[]).filter(partner=>filtered.some(quota=>quota.partner_id===partner.id));
+  const disconnected=filtered.filter(quota=>quota.quota_state==='UNCONFIGURED'&&!quota.account_id&&!quota.refresh&&
+    !quota.refresh_status&&quota.official_at==null&&quota.remaining==null&&!quota.buckets?.length&&!quota.balances?.length&&
+    quota.usage?.input_tokens==null&&quota.usage?.output_tokens==null);
+  const available=filtered.filter(quota=>!disconnected.includes(quota));
+  const partners=(data?.partners||[]).filter(partner=>available.some(quota=>quota.partner_id===partner.id));
+  const missing=(data?.partners||[]).filter(partner=>disconnected.some(quota=>quota.partner_id===partner.id));
+  const rank=(id:string)=>available.some(quota=>quota.partner_id===id&&quota.quota_state==='READABLE')?0:1;
+  partners.sort((a,b)=>rank(a.id)-rank(b.id));
   const qwenConsole=visible.find(quota=>quota.legacy&&quota.provider==='qwen');
-  const consoleInCurrentCard=filtered.some(quota=>quota.partner_id==='qwen'&&quota.route==='api'&&quota.api_provider==='qwen');
-  const historical=visible.filter(quota=>quota.legacy&&(quota!==qwenConsole||!consoleInCurrentCard));
+  const showConsole=filtered.some(quota=>quota.partner_id==='qwen'&&quota.route==='api'&&quota.api_provider==='qwen');
+  const consoleInCurrentCard=showConsole&&available.some(quota=>quota.partner_id==='qwen'&&quota.route==='api');
+  const historical=visible.filter(quota=>quota.legacy&&(quota!==qwenConsole||!showConsole||quota.official_at!=null||quota.remaining!=null||
+    quota.refresh||quota.buckets?.length||quota.balances?.length||quota.usage?.input_tokens!=null||quota.usage?.output_tokens!=null));
   const refresh=()=>setRetry(value=>value+1);
   const quotaRows=(rows:Quota[])=>rows.map(quota=><QuotaRow key={accountKey(quota)} quota={quota} apiName={data?.api_providers?.find(provider=>provider.id===quota.api_provider)?.name} refresh={refresh}/>);
   const consoleDetails=qwenConsole&&<div className="wd-settings-quota-body">
@@ -282,15 +291,29 @@ export function SettingsUsage() {
       {partners.map(partner=><section className="wd-settings-quota-partner" key={partner.id} aria-label={`${partnerDisplay(partner.id,partner.name)} 额度`}>
         <h2>{partnerDisplay(partner.id,partner.name)}</h2><div className="wd-settings-quota-pair">
           {(['account','api'] as const).map(route=>{
-            const rows=filtered.filter(quota=>quota.partner_id===partner.id&&quota.route===route);
+            const rows=available.filter(quota=>quota.partner_id===partner.id&&quota.route===route);
+            if(!rows.length)return null;
             return <div className="wd-settings-card wd-settings-quota-card" key={route} aria-label={route==='account'?'官方账号额度':'API 额度'}>
-              {rows.length?quotaRows(rows):<div className="wd-settings-usage-quota"><div className="wd-settings-quota-heading"><strong>{route==='account'?'官方账号':'API'}</strong></div><div className="wd-settings-quota-body"><small>当前筛选无此类账号。</small></div></div>}
+              {quotaRows(rows)}
               {partner.id==='qwen'&&route==='api'&&consoleInCurrentCard&&consoleDetails}
             </div>;
           })}
         </div>
       </section>)}
-      {historical.length>0&&<details className="wd-settings-row"><summary>历史连接额度</summary>{quotaRows(historical)}{!consoleInCurrentCard&&consoleDetails}</details>}
+      {missing.length>0&&!partners.length&&<p className="wd-settings-note">当前范围没有已连接的账号。展开下方列表可选择连接方式。</p>}
+      {missing.length>0&&<details key={partnerId} className="wd-settings-card wd-quota-disconnected"><summary>未连接的来源（{disconnected.length}）</summary>
+        {missing.map(partner=>{
+          const name=partnerDisplay(partner.id,partner.name);
+          return <div key={partner.id}><strong>{name}</strong>
+            {disconnected.filter(quota=>quota.partner_id===partner.id).map(quota=>{
+              const route=quota.route==='api'?'API':'官方账号';
+              return <a key={quota.route} href={'#settings/partners/'+encodeURIComponent(partner.id)+'/'+quota.route} aria-label={'连接 '+name+' '+route}>{route}</a>;
+            })}
+          </div>;
+        })}
+      </details>}
+      {showConsole&&!consoleInCurrentCard&&consoleDetails&&<section className="wd-settings-card" aria-label="Qwen 额度">{consoleDetails}</section>}
+      {historical.length>0&&<details className="wd-settings-card wd-quota-history"><summary>历史连接额度</summary>{quotaRows(historical)}{!showConsole&&consoleDetails}</details>}
       {error ? <div className="wd-settings-row" role="status">
         <span>暂时无法读取账户额度。</span><Button className="wd-settings-button" variant="outline" type="button" onClick={() => setRetry(retry + 1)}>重试</Button>
       </div> : !data && <p className="wd-settings-empty" role="status">正在读取账户额度…</p>}

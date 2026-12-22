@@ -134,7 +134,7 @@
     document.querySelectorAll('[data-wb="sidebar"]').forEach(button=>button.setAttribute('aria-expanded',String(document.body.dataset.sidebar==='open')));
     const managementSection=window.WorkdeskSupport?.managementRoute();
     const inResources=/^#resources(?:\/|$)/.test(location.hash);
-    const inSettings=/^#settings(?:\/|$)/.test(location.hash);
+    const inSettings=/^#(?:management|libraries|settings)(?:\/|$)/.test(location.hash);
     $('#sidebar').setAttribute('aria-label',inSettings?'设置分类':inResources?'资料导航':'项目与对话');
     const section=$('#wb-section-label');
     const page=location.hash.slice(1).split('/')[0];
@@ -144,7 +144,10 @@
     const matching=railLinks.filter(a=>{const href=a.getAttribute('href');return href&&(location.hash===href||location.hash.startsWith(href+'/'));}).sort((a,b)=>b.getAttribute('href').length-a.getAttribute('href').length)[0];
     // A dedicated destination (e.g. planning) takes precedence over its section.
     const inRecords=managementSection||document.querySelector('.wk-v21-sidebar');
-    const current=matching||railLinks.find(a=>
+    const parentLink=({connect:'#settings',providers:'#settings',archives:'#settings',management:'#settings',libraries:'#settings',
+      operations:'#settings',control:'#records',collab:'#records',history:'#records',tasks:'#records',task:'#records',schedules:'#planning'})[page];
+    const parent=location.hash.startsWith('#settings/notifications')?'#settings/notifications/inbox':parentLink;
+    const current=railLinks.find(a=>a.getAttribute('href')===parent)||matching||railLinks.find(a=>
       (inRecords&&a.hasAttribute('data-management-entry'))||(inResources&&a.hasAttribute('data-resource-entry')));
     railLinks.forEach(a=>{
       a.setAttribute('aria-current',a===current?'page':'false');
@@ -352,9 +355,16 @@
   function closeMenu(){v.anchor?.setAttribute('aria-expanded','false');v.menu=null;v.anchor=null;$('#wb-overlays')?.replaceChildren();}
   function item(label,action,glyph,attrs=''){return `<button class="wk-menu-item" data-wb="${action}" ${attrs}>${icon(glyph)}<span>${label}</span></button>`;}
   function link(label,target,glyph){return `<a class="wk-menu-item" href="${target}">${icon(glyph)}<span>${label}</span></a>`;}
-  const topMenus={file:'文件',edit:'编辑',view:'视图',help:'帮助',more:'更多功能',app:'应用与设置'};
+  const topMenus={compact:'工作台菜单',file:'文件',edit:'编辑',view:'视图',help:'帮助',more:'更多功能',app:'应用与设置'};
   const diagnosticsLink=()=>link('帮助与诊断','#settings/diagnostics','circle');
+  function hasSidebar(){
+    return !document.querySelector('.wk-shell[data-single-rail],.wd-settings-standalone')&&!document.body.hasAttribute('data-connection-required');
+  }
   function openMenu(kind,anchor){
+    const chrome=document.body.hasAttribute('data-v21-chrome');
+    const newChat=()=>chrome?item('新聊天','workspace-new','edit'):item('新建对话','new','edit');
+    const sidebar=()=>hasSidebar()?item('显示或收起侧栏','sidebar','panel'):'';
+    const currentConversation=['chat','work'].includes(document.body.dataset.activePage)&&(v.activeChat||v.detail||v.dialogue);
     if(v.menu===kind&&v.anchor===anchor){closeMenu();return;}closeMenu();v.menu=kind;v.anchor=anchor;anchor.setAttribute('aria-expanded','true');v.projectQuery='';let body='';
     if(kind==='scene')body=`<div class="wk-popover-title">选择工作场景</div>${Object.entries(scenes).map(([k,s])=>`<button class="wk-menu-item" data-wb-scene="${k}" ${locked()?'disabled':''}>${icon(s.icon)}<span>${s.name}<small>${s.hint}</small></span>${v.scene===k?icon('check'):''}</button>`).join('')}<div class="wk-menu-divider"></div><a class="wk-menu-item" href="#extensions/scenes">${icon('settings')}管理场景与能力预设</a>`;
     else if(kind==='chat-record')body=chatRecords.menu(anchor.dataset.id,item);
@@ -379,6 +389,9 @@
         item('引用其他聊天<small>预览并插入正文</small>','work-context','chat');
     }
     else if(kind==='app')body=`<div class="wk-menu-item">${icon('cpu')}<span>Workdesk<small>本地工作台</small></span></div><div class="wk-menu-divider"></div>${link('伙伴连接','#settings/partners','cpu')}${link('额度与用量','#settings/usage','history')}${link('插件与 Skills','#extensions','plug')}${item('切换明暗主题','theme','sun')}${link('设置','#settings','settings')}<div class="wk-menu-divider"></div>${diagnosticsLink()}${link('运行与恢复','#settings/operations','refresh')}`;
+    else if(kind==='compact')body=newChat()+item('搜索对话','search','search')+link('草稿箱','#drafts','file')+
+      item('切换明暗主题','theme','sun')+item('使用说明','help','circle')+diagnosticsLink()+item('开发实例详情','instance-details','panel');
+    else if(kind==='more'&&chrome)body=link('文件与版本','#files','folder')+link('成果与验收','#results','check');
     else if(kind==='more')body=item('新建页面','more-tool','edit','data-tool="page"')+
       item('新建演示文稿','more-tool','panel','data-tool="presentation"')+item('打开文件','more-tool','folder','data-tool="files"')+
       (v.mode==='chat'?'':item('侧边聊天','sidechat','chat'));
@@ -392,9 +405,9 @@
         item('复制对话文字','copy','copy')+item('在新窗口中打开','window','panel')+
         '<div class="wk-menu-divider"></div>'+item(record?.archived?'取消归档':'归档',record?.archived?'unarchive':'archive','save');
     }
-    else if(kind==='file')body=`${item('新建对话','new','edit')}${item('新建项目','new-project','plus')}${item('添加已有工作区','register-project','folder')}${link('草稿箱','#drafts','file')}${window.WorkdeskDesktop?.tray ? '<div class="wk-menu-divider"></div>'+item('收进系统托盘','hide-to-tray','panel') : ''}`;
-    else if(kind==='edit')body=`${item('搜索对话','search','search')}${item('重命名当前对话','rename','edit')}${item('复制当前对话','copy','copy')}`;
-    else if(kind==='view')body=`${item('显示或收起侧栏','sidebar','panel')}${item('切换明暗主题','theme','sun')}`;
+    else if(kind==='file')body=`${newChat()}${item('新建项目','new-project','plus')}${item('添加已有工作区','register-project','folder')}${link('草稿箱','#drafts','file')}${window.WorkdeskDesktop?.tray ? '<div class="wk-menu-divider"></div>'+item('收进系统托盘','hide-to-tray','panel') : ''}`;
+    else if(kind==='edit')body=`${item('搜索对话','search','search')}${currentConversation?item('重命名当前对话','rename','edit')+item('复制当前对话','copy','copy'):''}`;
+    else if(kind==='view')body=`${sidebar()}${item('切换明暗主题','theme','sun')}`;
     else body=item('使用说明','help','circle')+diagnosticsLink()+
       (document.documentElement.dataset.workdeskChannel==='development'?item('开发实例详情','instance-details','panel'):'');
     const menuClass=({project:'wd-project-picker','work-tools':'wd-composer-menu',more:'wd-more-features'})[kind]||'';
@@ -1031,6 +1044,11 @@
     $('#wb-project-form [name=name]').focus();
   }
   async function act(action,el){
+    if(action==='workspace-new'){
+      closeMenu();
+      location.hash=document.querySelector('.wk-v21-end [data-draft]')?.dataset.draft||'#workspace//group/chat';
+      return;
+    }
     if(action==='hide-to-tray' && window.WorkdeskDesktop?.tray){
       closeMenu();window.chrome.webview.postMessage({channel:'workdesk.window',action:'hide-to-tray'});return;
     }
@@ -1070,6 +1088,7 @@
     if(action==='instance-details'){window.dispatchEvent(new Event('workdesk:instance-details'));return;}
     if(action==='back'){history.back();return;}if(action==='forward'){history.forward();return;}
     if(action==='sidebar'){
+      if(!hasSidebar())return;
       const narrow=matchMedia('(max-width:640px)').matches;
       if(narrow)v.mobileSidebar=!v.mobileSidebar;else{v.sidebar=!v.sidebar;setLocal('sidebar-open',v.sidebar);}
       shell();
@@ -1105,7 +1124,10 @@
     if(action==='rename'){modal('重命名',`<form id="wb-rename-form"><label class="wk-field">名称<input class="wk-input" name="title" required maxlength="160" value="${h(title())}"></label><button type="submit" class="wk-button primary">保存</button></form>`);return;}
     if(action==='pin'){const flag=v.activeChat?v.chats.find(c=>c.id===v.activeChat)?.pinned:display(v.dialogue?'dialogue':'task',v.dialogue?.id||task()?.id).pinned;await saveRecord({pinned:!flag});closeMenu();return;}
     if(action==='archive'){await saveRecord({archived:true});closeMenu();go(v.mode==='work'?'#work':'#chat/records');return;}
-    if(action==='help'){modal('Workdesk',`<p class="wk-note">Chat：默认通过已配置工作端发送文本对话，各段聊天独立保存正文。也可使用官方网页入口；网页会话由官方管理。</p><p class="wk-note">Work：先选择场景、工作方式和项目，再确认开始。独立工作开始后模型固定；工作场景同样固定。</p><p class="wk-note">会话保存对话历史；工作区表示项目文件位置。目录独立不等于执行沙箱。</p><p class="wk-note"><a href="#settings" data-wb-close-link>设置与服务状态</a></p>`);return;}
+    if(action==='help'){modal('Workdesk',`<p class="wk-note">点击“新聊天”，在输入框下方选择项目，也可以直接开始独立聊天。句首输入 @ 选择伙伴，或从伙伴栏开始私聊。</p>
+      <p class="wk-note">在项目聊天中切换到 Work，确认项目、工作方式和权限后再提交。到“工作与记录”查看任务与成果。</p>
+      <p class="wk-note">会话保存对话历史。工作区指向项目文件目录。执行沙箱限制文件、程序和网络的访问范围，单独的目录不会提供这些限制。</p>
+      <p class="wk-note"><a href="#settings/partners" data-wb-close-link>伙伴连接</a> · <a href="#settings/diagnostics" data-wb-close-link>帮助与诊断</a></p>`);return;}
   }
   function searchResults(query){return features.searchResults(query);}
   function error(error){if($('#wb-dialog').open){const el=$('#wb-modal-error');el.hidden=false;el.textContent=error.message;}else toast(error.message);}
