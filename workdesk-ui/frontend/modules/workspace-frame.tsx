@@ -5,7 +5,7 @@ import {isWorkspaceReference,resolveWorkspaceReference} from './workspace-chat-l
 import {coreClient} from '../core/client';
 import {partnerDisplayName as partnerName} from '../lib/partner-labels';
 import './workspace-search.css';
-import {QuotaPopup} from './shell';
+import {QuotaPopup, rememberWorkspaceTabs} from './shell';
 import {localSpace, WorkspaceSpaceDialog} from './workspace-location-dialogs';
 import {WorkspacePaneBoundary, WorkspacePaneSizing, useWorkspacePaneSizing} from './workspace-pane-resize';
 
@@ -98,7 +98,7 @@ function IconButton({icon: Glyph,label,onClick,className='',pressed,expanded}: {
 }
 
 function RailLink({icon:Glyph,label,href,active=false}: {icon:Icon;label:string;href:string;active?:boolean}) {
-  return <a className={'ico'+(active?' on':'')} aria-label={label} title={label} href={href}><Glyph aria-hidden="true"/></a>;
+  return <a className={'ico'+(active?' on':'')} aria-label={label} title={label} aria-current={active?'page':undefined} href={href}><Glyph aria-hidden="true"/></a>;
 }
 
 export function WorkspaceFrame({view,navigation,children,folder,chats=[],projects=[],localRecordsBytes,space,
@@ -109,8 +109,15 @@ export function WorkspaceFrame({view,navigation,children,folder,chats=[],project
   const [searchOpen,setSearchOpen]=useState(false);
   const [spaceOpen,setSpaceOpen]=useState(false);
   const paneMode=mode||view.side;
-  const groupHref=view.chatId?workspaceHref(view.chatId,'group',chatOnly?'chat':view.side):draftHref('group');
   const {root, resizing, refresh}=useWorkspacePaneSizing();
+
+  useLayoutEffect(()=>{
+    const {chatId,channel}=view;
+    rememberWorkspaceTabs({
+      chat:chatId?workspaceHref(chatId,channel,'chat'):draftHref(channel),
+      work:chatOnly?undefined:chatId?workspaceHref(chatId,channel,'work'):'#workspace//group/work',
+    });
+  },[view.chatId,view.channel,chatOnly]);
 
   useLayoutEffect(()=>setDrawer(false),[newChatVersion]);
   useLayoutEffect(()=>refresh(),[children,navOpen,drawer,refresh]);
@@ -163,7 +170,7 @@ export function WorkspaceFrame({view,navigation,children,folder,chats=[],project
       <button type="button" onClick={()=>selectAction(showSearch)}>搜索工作区</button>
       {help}
     </>,
-    more:<><a href="#files">文件与版本</a><a href="#results">成果记录</a><a href="#planning">计划与预约</a></>,
+    more:<><a href="#files">文件与版本</a><a href="#results">成果记录</a></>,
     account:<><a href="#settings/partners">伙伴连接</a><a href="#settings/usage">余额与用量</a><a href="#settings">设置总览</a></>,
   };
   const localUse=useMemo(()=>space?null:projects.reduce<number|null>((total,p)=>
@@ -203,7 +210,6 @@ export function WorkspaceFrame({view,navigation,children,folder,chats=[],project
       <nav className="rail" aria-label="功能分区">
         <RailLink icon={House} label="主页" href="#workspace" active/>
         <RailLink icon={LibraryBig} label="资料空间" href="#resources/library"/>
-        <RailLink icon={MessagesSquare} label="全员群聊" href={groupHref}/>
         <RailLink icon={ClipboardList} label="工作与记录" href="#records"/>
         <RailLink icon={Plug} label="插件与 Skills" href="#extensions"/>
         <RailLink icon={Clock3} label="计划与预约" href="#planning"/>

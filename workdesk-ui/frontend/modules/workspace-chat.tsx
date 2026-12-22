@@ -2164,7 +2164,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
               const name=roomName(provider);
               return <Fragment key={provider}>{provider===partnerIds[0]&&<div className="label">私聊</div>}
                 <PartnerQuota name={name} quota={quota[defaultConnection(provider)?.connection.id||'']}><a className={'peer'+(current?' on':'')} href={starting?draftHref(provider):workspaceHref(chat.id,provider,chatOnly?'chat':view.side)} aria-current={current?'page':undefined}
-                  title={provider==='group'?name:'与 '+name+' 私聊 · '+(members(provider).length?'连接可用':data?.chat_api?.[provider]?.unavailable?'API 可回复':'当前无可用连接')}>
+                  aria-label={name} title={provider==='group'?name:'与 '+name+' 私聊 · '+(members(provider).length?'连接可用':data?.chat_api?.[provider]?.unavailable?'API 可回复':'当前无可用连接')}>
                   <WorkspaceAvatar provider={provider}/><span className="nm">{name}</span>{provider==='group'&&<small>8 人</small>}
                 </a></PartnerQuota></Fragment>;
             })}

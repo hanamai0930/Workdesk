@@ -140,12 +140,14 @@
     const page=location.hash.slice(1).split('/')[0];
     const sectionNames={maintenance:'维护中心',settings:'设置',resources:'资料空间',discussion:'讨论室',operations:'恢复工具与诊断',control:'工作端与执行控制',collab:'协作队列',history:'历史交接',libraries:'资料库管理',extensions:'扩展管理'};
     if(section){section.textContent=sectionNames[page]||(managementSection?'工作与记录':'');section.hidden=!section.textContent;}
-    const railLinks=[...document.querySelectorAll('.wk-rail a')];
+    const railLinks=[...document.querySelectorAll('.wk-rail a.wk-rail-button')];
     const matching=railLinks.filter(a=>{const href=a.getAttribute('href');return href&&(location.hash===href||location.hash.startsWith(href+'/'));}).sort((a,b)=>b.getAttribute('href').length-a.getAttribute('href').length)[0];
-    document.querySelectorAll('.wk-rail a').forEach(a=>{
-      const selected=a.hasAttribute('data-management-entry')?!!managementSection:
-        a.hasAttribute('data-resource-entry')?inResources:a===matching;
-      a.setAttribute('aria-current',selected?'page':'false');
+    // A dedicated destination (e.g. planning) takes precedence over its section.
+    const inRecords=managementSection||document.querySelector('.wk-v21-sidebar');
+    const current=matching||railLinks.find(a=>
+      (inRecords&&a.hasAttribute('data-management-entry'))||(inResources&&a.hasAttribute('data-resource-entry')));
+    railLinks.forEach(a=>{
+      a.setAttribute('aria-current',a===current?'page':'false');
     });
     document.querySelectorAll('.wk-composer textarea').forEach(sizeComposer);
   }

@@ -181,24 +181,26 @@ function SidebarResize() {
     onDoubleClick={()=>save(212)}/>;
 }
 
+// Workspace and the other pages use separate React roots. Keep only this
+// window's return links when the workspace root is released on navigation.
+type WorkspaceTabs={chat:string;work?:string};
+let workspaceTabs:WorkspaceTabs={chat:'#workspace//group/chat',work:'#workspace//group/work'};
+export function rememberWorkspaceTabs(tabs:WorkspaceTabs){workspaceTabs=tabs;}
+
 export function Shell() {
   const development=document.documentElement.dataset.workdeskChannel==='development';
-  const [{hash,lastWorkspace},setRoute]=useState({hash:location.hash,lastWorkspace:'#workspace'});
-  const workspacePath=useRef('#workspace');
+  const [{hash,tabs},setRoute]=useState({hash:location.hash,tabs:workspaceTabs});
   useLayoutEffect(()=>{
     // The URL may change while the previous page is still on screen.
     const onRoute=()=>{
       const path=location.hash;
-      if(/^#workspace\/[^/]+\/[^/]+/.test(path))workspacePath.current=path.split('/').slice(0,3).join('/');
-      // Workspace chat owns its own navigation. Keep the return target current
-      // without synchronously redrawing the hidden page rail for every message.
+      // Workspace chat owns its own navigation. Avoid redrawing a hidden rail.
       if(document.getElementById('root')?.inert)return;
-      flushSync(()=>setRoute({hash:path,lastWorkspace:workspacePath.current}));
+      flushSync(()=>setRoute({hash:path,tabs:workspaceTabs}));
     };
     window.addEventListener('workdesk:route-commit',onRoute);
     return ()=>window.removeEventListener('workdesk:route-commit',onRoute);
   },[]);
-  const sideHref=(side:'chat'|'work')=>lastWorkspace==='#workspace'?'#workspace':lastWorkspace+'/'+side;
   const section=hash.slice(1).split('/')[0];
   const recordsSection=['files','records','drafts','work-items','projects','planning','results','monitor','libraries'].includes(section);
   const singleRail=development&&['resources','extensions','maintenance'].includes(section);
@@ -220,7 +222,8 @@ export function Shell() {
         <div className="wk-header-actions" id="wb-header-actions"><Button variant="ghost" size="icon" className="wk-icon" data-wb="new" aria-label="新建对话" title="新建对话"><Plus/></Button></div>
       </div>
       {development&&<nav className="wk-v21-tabs" aria-label="Chat 与 Work">
-        <a href={sideHref('chat')}>Chat</a><a href={sideHref('work')}>Work</a>
+        <a href={tabs.chat}>Chat</a>
+        <a href={tabs.work} aria-disabled={!tabs.work||undefined} title={tabs.work?undefined:'请从项目聊天进入 Work'}>Work</a>
       </nav>}
     </div>
     <DevelopmentIdentity/>
