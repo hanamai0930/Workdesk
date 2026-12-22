@@ -34,7 +34,7 @@ type Snapshot = {
   close: string;
   opener: string;
   userNickname?: string;
-  assistantNicknames?: Record<string,string>;
+  assistantNicknames?: Record<string,string|string[]>;
   notifications: Record<NoticeKind, boolean>;
   connectionNoticeSeconds: number;
   workAccess: Record<string, WorkAccessValue>;
@@ -105,7 +105,7 @@ const searchable = [
   { name: hasTray ? '关闭窗口与托盘' : '关闭窗口前确认', href: '#settings/general/close', Icon: Settings, group: '常规', aliases: '关闭快捷键 窗口 托盘 退出' },
   { name: '文件默认打开方式', href: '#settings/general/opener', Icon: Folder, group: '常规', aliases: '文件资源管理器 编辑器' },
   { name: '用户昵称', href: '#settings/general/user-nickname', Icon: MessageSquare, group: '常规', aliases: '对话称呼 User 显示名称' },
-  { name: 'AI 称呼', href: '#settings/general/assistant-nickname', Icon: MessageSquare, group: '常规', aliases: '助手昵称 模型称呼 显示名称 AI昵称' },
+  { name: '伙伴称呼', href: '#settings/general/assistant-nickname', Icon: MessageSquare, group: '常规', aliases: 'AI 称呼 助手昵称 模型称呼 显示名称 AI昵称 别名 点名' },
   { name: 'Chat 接入', href: '#settings/chat', Icon: MessageSquare, group: '伙伴连接', aliases: '渠道 DeepSeek API 官网 聊天 历史' },
   { name: '伙伴默认模型', href: '#settings/models', Icon: Users, group: '伙伴连接', aliases: '思考强度 推理 官方工作端 默认型号' },
   { name: '默认审批方式', href: '#settings/access/default', Icon: ShieldCheck, group: 'Work 权限', aliases: '默认权限 自动审核 请求批准' },
@@ -247,6 +247,60 @@ function DisplayNameRow({ label, target, value, placeholder, disabled, onSave }:
       {tooLong && <small id={target + '-length'}>最多 40 个字符</small>}
     </form>
   </Row>;
+}
+
+function PartnerNames({ values, disabled, focus, onSave }: {
+  values: NonNullable<Snapshot['assistantNicknames']>; disabled: boolean; focus?: string;
+  onSave: (id: string, value: string) => Promise<boolean | undefined>;
+}) {
+  const details = useRef<HTMLDetailsElement>(null);
+  const [id, setId] = useState(partnerIds[0]);
+  const [drafts, setDrafts] = useState<Record<string, string>>({});
+  const [submitted, setSubmitted] = useState('');
+  const feedback = useContext(FeedbackContext);
+  useLayoutEffect(() => {
+    if (details.current && focus === 'assistant-nickname') details.current.open = true;
+  }, [focus]);
+  const stored = (key: string) => {
+    const value = values[key];
+    return Array.isArray(value) ? value.join('、') : value || '';
+  };
+  const draft = drafts[id] ?? stored(id);
+  const changed = (key: string) => drafts[key] !== undefined && drafts[key].trim() !== stored(key);
+  const count = partnerIds.filter(key => stored(key)).length;
+  const target = 'nickname-' + id;
+  return <details ref={details} className="wd-partner-aliases">
+    <summary data-settings-target="assistant-nickname">
+      <strong>伙伴称呼</strong>
+      <span>{partnerIds.some(changed) ? '有未保存的称呼' : count ? '已设置 ' + count + ' 位' : '使用默认名称'}</span>
+      <ChevronDown aria-hidden="true"/>
+    </summary>
+    <form data-feedback-target={target} onSubmit={async event => {
+      event.preventDefault();
+      if (disabled || !changed(id)) return;
+      setSubmitted(draft);
+      if (await onSave(id, draft.trim())) {
+        setDrafts(previous => { const next = {...previous}; delete next[id]; return next; });
+      }
+    }}>
+      <NativeSelect aria-label="选择伙伴" value={id} disabled={disabled} onChange={event => setId(event.currentTarget.value)}>
+        {partnerIds.map(key => <option key={key} value={key}>{partnerName(key)}{changed(key) ? ' *' : ''}</option>)}
+      </NativeSelect>
+      <textarea rows={1} aria-label={partnerName(id) + '的称呼'} autoComplete="off" placeholder="输入一个或多个称呼"
+        aria-describedby="partner-names-help" value={draft} disabled={disabled}
+        onChange={event => setDrafts({...drafts, [id]:event.currentTarget.value.replace(/[\r\n\t]+/g, ' ')})}
+        onKeyDown={event => {
+          if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+            event.preventDefault();
+            event.currentTarget.form?.requestSubmit();
+          }
+        }}/>
+      <Button type="submit" variant="outline" size="sm" aria-label={'保存' + partnerName(id) + '称呼'} disabled={disabled || !changed(id)}>保存</Button>
+      <small id="partner-names-help">用空格、逗号、分号或顿号分隔。显示第一个称呼，句首 @ 任一称呼都能点名。清空并保存可恢复原名。</small>
+      {feedback?.message && feedback.target === target && (feedback.kind === 'success' ? !changed(id) : submitted === draft) &&
+        <FeedbackMessage feedback={feedback} inline/>}
+    </form>
+  </details>;
 }
 
 function ThemeControls({ theme }: { theme: string }) {
@@ -502,15 +556,15 @@ export function SettingsPage(props: SettingsProps) {
     setPendingPreference(true);
     const generation = locateFeedback();
     const labels: Partial<Record<keyof Snapshot,string>> = {
-      launch:'启动偏好', close:'关闭窗口偏好', opener:'文件打开方式', userNickname:'用户昵称', assistantNicknames:'AI 称呼',
+      launch:'启动偏好', close:'关闭窗口偏好', opener:'文件打开方式', userNickname:'用户昵称', assistantNicknames:'伙伴称呼',
       notifications:'通知偏好', connectionNoticeSeconds:'连接提示时长', workAccess:'Work 权限偏好', chatDefaults:'Chat 默认设置', workDirectory:'工作目录',
       resourceView:'资料空间视图', resourceCollection:'归属知识库显示', resourceSource:'来源工作区显示', recordsPageSize:'记录分页偏好',
     };
     const label = labels[key] || '设置';
     setMessageKind('saving');
     setMessage('正在保存' + label + '…');
-    try { setPreferences(await bridge.save(key, value)); if(generation===feedbackGeneration.current){setMessageKind('success');setMessage(label + '已保存。');} }
-    catch (error) { if(generation===feedbackGeneration.current){setMessageKind('error');setMessage(error instanceof Error ? '保存失败：' + error.message : '无法保存设置，请重试。');} }
+    try { setPreferences(await bridge.save(key, value)); if(generation===feedbackGeneration.current){setMessageKind('success');setMessage(label + '已保存。');} return true; }
+    catch (error) { if(generation===feedbackGeneration.current){setMessageKind('error');setMessage(error instanceof Error ? '保存失败：' + error.message : '无法保存设置，请重试。');} return false; }
     finally { setPendingPreference(false); }
   }
 
@@ -566,13 +620,8 @@ export function SettingsPage(props: SettingsProps) {
         <Group title="对话称呼">
           <DisplayNameRow label="用户昵称" target="user-nickname" value={preferences.userNickname ?? ''}
             placeholder="User" disabled={blocked} onSave={value => void save('userNickname', value)}/>
-        </Group>
-        <Group title="AI 称呼">
-          <div className="wd-partner-aliases" data-settings-target="assistant-nickname" tabIndex={-1}>
-            {partnerIds.map(id => <DisplayNameRow key={id} label={partnerName(id)} target={'nickname-'+id}
-              value={preferences.assistantNicknames?.[id] ?? ''} placeholder={partnerName(id)} disabled={blocked}
-              onSave={value => void save('assistantNicknames', {[id]:value})}/>)}
-          </div>
+          <PartnerNames values={preferences.assistantNicknames || {}} disabled={blocked} focus={focus}
+            onSave={(id, value) => save('assistantNicknames', {[id]:value})}/>
         </Group>
         <Group title="聊天">
           <Row label="Chat 默认渠道"><LinkButton href="#settings/chat">管理聊天接入</LinkButton></Row>
@@ -725,7 +774,7 @@ export function SettingsPage(props: SettingsProps) {
       </header> :
         <span className="sr-only" id="wd-settings-title">伙伴连接</span>}
       {['general','notifications','chat','access'].includes(page) && <p className="wd-settings-save-hint">
-        {page==='general'?'选项自动保存，修改昵称后请点击“保存”。':'选项自动保存。'}</p>}
+        {page==='general'?'昵称和伙伴称呼需点击“保存”，其他选项自动保存。':'选项自动保存。'}</p>}
       {message && !messageTarget && <FeedbackMessage feedback={{target:null,message,kind:messageKind}}/>}
       {!(standalonePartner && focus) && <details className={'wd-settings-mobile-nav' + (sidebar ? '' : ' standalone')}><summary>设置分类与搜索</summary>{navigation}</details>}
       {preferences?.recovery && <section className="wd-settings-card wd-settings-group" role="alert">

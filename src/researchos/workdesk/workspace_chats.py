@@ -92,7 +92,7 @@ def requested_work(text, references, continuation, *, provider=None, user_root=N
     instruction = text.strip()
     if instruction.startswith(('@', '＠')):
         from unicodedata import normalize
-        from .desktop_preferences import read
+        from .desktop_preferences import assistant_names, read
 
         # The first clause can start immediately after the name. Never discard
         # the clause (including a refusal) just to reach the first comma.
@@ -102,7 +102,7 @@ def requested_work(text, references, continuation, *, provider=None, user_root=N
             return None
         alternate = {'codex': ('chatgpt', 'openai'), 'claude': ('anthropic',), 'grok': ('xai',)}
         names = [(name, owner) for owner, aliases in ALIASES.items()
-                 for name in (*aliases, *alternate.get(owner, ()), nicknames.get(owner)) if name]
+                 for name in (*aliases, *alternate.get(owner, ()), *assistant_names(nicknames.get(owner))) if name]
         names.sort(key=lambda pair: len(pair[0]), reverse=True)
         while instruction.startswith(('@', '＠')):
             for name, owner in names:

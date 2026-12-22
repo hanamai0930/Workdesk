@@ -53,7 +53,29 @@ def _metadata():
     return {'workAccessOptions': permission_catalog(), 'chatWebProviders': web_providers()}
 
 
-def _checked(key, value):
+def assistant_names(value):
+    """Old files contain a single literal name, sometimes with spaces."""
+    if isinstance(value, list):
+        return value
+    return [value] if value else []
+
+
+def _assistant_names(value, *, editing):
+    if not isinstance(value, (str, list)):
+        raise ValueError('请填写文字称呼。')
+    names = {}
+    for raw in assistant_names(value):
+        if not isinstance(raw, str) or re.search(r'[\x00-\x1f\x7f\u2028\u2029\ud800-\udfff]', raw):
+            raise ValueError('称呼必须是单行文字。')
+        for part in re.split(r'[\s,，;；、﹐﹑﹔､]+', raw) if editing else [raw]:
+            name = _checked('assistantNickname', part)
+            if name:
+                names.setdefault(unicodedata.normalize('NFKC', name).casefold(), name)
+    result = list(names.values())
+    return result if len(result) > 1 else next(iter(result), '')
+
+
+def _checked(key, value, *, editing=False):
     if key in _ENUMS:
         if not isinstance(value, str) or value not in _ENUMS[key]:
             raise ValueError('不支持此偏好选项。')
@@ -69,14 +91,15 @@ def _checked(key, value):
             raise ValueError('请选择已登记的伙伴。')
         taken = {name: provider for provider, aliases in ALIASES.items() for name in aliases}
         taken.update(chatgpt='codex', openai='codex', anthropic='claude', xai='grok')
-        value = {provider: _checked('assistantNickname', name) for provider, name in value.items()}
-        for provider, name in value.items():
-            if not name:
-                continue
-            normalized = unicodedata.normalize('NFKC', name).casefold()
-            if '@' in normalized or normalized in taken and taken[normalized] != provider:
-                raise ValueError('称呼不能包含 @ 或与其他伙伴的名称重复。')
-            taken[normalized] = provider
+        value = {provider: _assistant_names(raw, editing=editing) for provider, raw in value.items()}
+        for provider, raw in value.items():
+            for name in assistant_names(raw):
+                normalized = unicodedata.normalize('NFKC', name).casefold()
+                if '@' in normalized:
+                    raise ValueError('请直接填写称呼，无需输入 @。')
+                if normalized in taken and taken[normalized] != provider:
+                    raise ValueError('“' + name + '”已由其他伙伴使用，请换一个称呼。')
+                taken[normalized] = provider
     elif key == 'workDirectory':
         if not isinstance(value, str) or len(value) > 1024 or any(ord(ch) < 32 for ch in value):
             raise ValueError('工作目录格式无效。')
@@ -227,7 +250,7 @@ def import_preferences(user_root, package):
 def save(user_root, key, value):
     if key == 'portable':
         return import_preferences(user_root, value)
-    value = _checked(key, value)
+    value = _checked(key, value, editing=True)
     if key == 'workDirectory' and value:
         value = str(_directory(value))
         root = Path(user_root).resolve()
@@ -239,13 +262,13 @@ def save(user_root, key, value):
         values = read(user_root)
         path = directory / 'preferences.json'
         original = json.loads(path.read_text(encoding='utf-8')) if path.is_file() else {'schema': 1, 'values': {}}
-        if path.is_file():
-            atomic_bytes(directory / 'preferences.previous.json', path.read_bytes())
         if key == 'assistantNicknames':
             names = _checked(key, {**values[key], **value})
             values[key] = {k: v for k, v in names.items() if v}
         else:
             values[key] = {**values[key], **value} if key == 'workAccess' else value
+        if path.is_file():
+            atomic_bytes(directory / 'preferences.previous.json', path.read_bytes())
         original['values'].update(values)
         atomic_json(path, original)
         return snapshot(user_root)

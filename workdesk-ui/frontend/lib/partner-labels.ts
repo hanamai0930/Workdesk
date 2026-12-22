@@ -20,16 +20,25 @@ export function partnerName(provider: string) {
 
 // Display aliases never replace provider IDs used for routing or credentials.
 const nativePartners:Record<string,string> = {openai:'codex', anthropic:'claude', xai:'grok'};
-export function partnerDisplayName(provider: string) {
+export function partnerAliases(provider: string):string[] {
   const id = provider.toLowerCase();
   const partner = Object.hasOwn(nativePartners,id) ? nativePartners[id] : id;
-  if(!Object.hasOwn(names,partner))return provider;
+  if(!Object.hasOwn(names,partner))return [];
   const bridge = (window as Window & {WorkdeskSettingsPreferences?: {
+    partnerAliases?(provider:string):string[];
     partnerNickname?(provider:string):string;
-    get():{assistantNicknames?:Record<string,string>};
+    get():{assistantNicknames?:Record<string,string|string[]>};
   }}).WorkdeskSettingsPreferences;
+  if(bridge?.partnerAliases)return bridge.partnerAliases(partner);
   const custom = bridge?.partnerNickname?.(partner) ?? bridge?.get().assistantNicknames?.[partner];
-  return custom?.trim() || partnerName(partner);
+  return Array.isArray(custom)?custom:custom?.trim()?[custom.trim()]:[];
+}
+
+export function partnerDisplayName(provider: string) {
+  const id=provider.toLowerCase();
+  const partner=Object.hasOwn(nativePartners,id)?nativePartners[id]:id;
+  if(!Object.hasOwn(names,partner))return provider;
+  return partnerAliases(partner)[0] || partnerName(partner);
 }
 
 export function connectionName(c:{source_label?:string;route?:string;account_label?:string;name?:string}) {

@@ -95,11 +95,12 @@
     return {items:items.sort((a,b)=>(b.at||0)-(a.at||0)).slice(0,24)};
   }
   document.addEventListener('keydown',closeFromShortcut);
+  function partnerAliases(id) {
+    const partner=({openai:'codex',anthropic:'claude',xai:'grok'})[id]||id;
+    const value=current.assistantNicknames?.[partner];
+    return Array.isArray(value)?value.slice():typeof value==='string'&&value.trim()?[value.trim()]:[];
+  }
   window.WorkdeskSettingsPreferences=Object.freeze({get:()=>structuredClone(current),
-    partnerNickname(id) {
-      const partner=({openai:'codex',anthropic:'claude',xai:'grok'})[id]||id;
-      const value=current.assistantNicknames?.[partner];
-      return typeof value==='string'?value.trim():'';
-    },
+    partnerAliases,partnerNickname:id=>partnerAliases(id)[0]||'',
     lastPage:()=>lastViewed||current.lastLocation,save,recover,reload,start,remember,getAttention});
 })();

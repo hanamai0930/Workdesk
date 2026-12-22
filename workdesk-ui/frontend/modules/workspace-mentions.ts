@@ -1,4 +1,4 @@
-import {partnerDisplayName,partnerIds,partnerName} from '../lib/partner-labels.ts';
+import {partnerAliases,partnerDisplayName,partnerIds,partnerName} from '../lib/partner-labels.ts';
 
 // Keep the names reserved by desktop_preferences separate from user aliases.
 const alternateNames:Record<string,string[]> = {
@@ -12,11 +12,11 @@ function mentionNames(){
     for(const name of [id,partnerName(id),...(alternateNames[id]||[])])reserved.set(fold(name),id);
   }
   const names=new Map(reserved),widths=new Map<string,number>();
-  for(const id of partnerIds){
-    const raw=partnerDisplayName(id),alias=fold(raw);
+  for(const id of partnerIds)for(const raw of partnerAliases(id)){
+    const alias=fold(raw);
     if(!alias||alias.includes('@')||reserved.has(alias))continue;
     // A conflicting nickname must never notify two partners or arbitrarily pick one.
-    names.set(alias,names.has(alias)?'':id);
+    names.set(alias,names.has(alias)&&names.get(alias)!==id?'':id);
     if(alias.length!==raw.length)widths.set(alias,raw.length);
   }
   return {names,widths};
@@ -97,7 +97,8 @@ function partnerSuggestions(query:string){
   const {names:owners}=mentionNames();
   const matches=partnerIds.flatMap(provider=>{
     const display=partnerDisplayName(provider),official=partnerName(provider);
-    const names=[display,official,provider,...(alternateNames[provider]||[])];
+    const aliases=partnerAliases(provider);
+    const names=[...aliases,official,provider,...(alternateNames[provider]||[])];
     const rank=(name:string)=>{
       const key=fold(name);
       if(key===query)return 0;
@@ -107,9 +108,9 @@ function partnerSuggestions(query:string){
     const best=Math.min(...names.map(rank));
     if(best===3)return [];
     const match=names.find(n=>rank(n)===best)!;
-    const useAlias=match===display&&owners.get(fold(display))===provider;
-    const score=best*2+Number(match!==display&&match!==official);
-    return [{provider,display,official,match,insert:useAlias?display:official,score}];
+    const useAlias=aliases.includes(match)&&owners.get(fold(match))===provider;
+    const score=best*2+Number(!useAlias&&match!==official);
+    return [{provider,display:useAlias?match:display,official,match,insert:useAlias?match:official,score}];
   });
   // Keep short prefixes focused on visible names (e.g. G for Gemini/GLM/Grok).
   const direct=matches.some(m=>m.score<=2);
