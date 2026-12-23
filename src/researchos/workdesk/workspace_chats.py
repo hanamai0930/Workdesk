@@ -178,6 +178,23 @@ class WorkspaceChats:
             raise ValueError('请选择工作区聊天。')
         chat = self.s.collaboration.get(db, KIND, identity)
         self.s.work_items.project(db, chat['project_id'])
+        # A legacy auto-title can contain only the first line of a secret,
+        # without the directive that follows. Recheck its source before use.
+        if chat.get('title_source_command') and chat.get('title_policy_version') != 2:
+            rooms = [str(uuid5(NAMESPACE_URL, 'workdesk-workspace-chat:' + identity + ':' + name)) for name in CHANNELS]
+            original = db.execute("""SELECT m.value FROM collaboration c, json_each(c.data,'$.messages') m
+                WHERE c.kind=? AND c.id IN (SELECT value FROM json_each(?)) AND m.value->>'$.command_id'=?
+                AND m.value->>'$.role'='user' LIMIT 1""", (ROOM, json.dumps(rooms), chat['title_source_command'])).fetchone()
+            if not original:
+                original = db.execute("""SELECT m.value FROM commands q JOIN collaboration c
+                    ON c.id=q.receipt->>'$.id' AND c.kind='workspace_work', json_each(c.data,'$.instructions') m
+                    WHERE q.id=? AND m.value->>'$.id'=q.id LIMIT 1""", (chat['title_source_command'],)).fetchone()
+            if original:
+                source = json.loads(original[0])
+                if memory_privacy.rules(source):
+                    chat['title'] = '新聊天'
+            else:
+                chat['title'] = '新聊天'
         return self.sidebar_defaults(chat)
 
     @staticmethod
@@ -237,7 +254,7 @@ class WorkspaceChats:
         identity = str(uuid5(NAMESPACE_URL, 'workdesk-workspace-chat:' + chat_id + ':' + channel))
         row = db.execute('SELECT data FROM collaboration WHERE kind=? AND id=?', (ROOM, identity)).fetchone()
         if row:
-            return json.loads(row['data'])
+            return {**json.loads(row['data']), 'title': chat['title']}
         return {'id': identity, 'revision': 0, 'title': chat['title'], 'project_id': chat['project_id'],
                 'location': {'chat_id': chat_id, 'channel': channel, 'side': 'chat'},
                 'members': list(ALIASES) if channel == 'group' else [channel],
@@ -264,10 +281,12 @@ class WorkspaceChats:
         self.s.collaboration.put(db, KIND, self.sidebar_defaults(chat))
         return {'id': chat['id'], 'chat': chat, 'channel': payload.get('channel', 'group'), 'no_dispatch': True}
 
-    def note_activity(self, db, chat, text, channel, side):
+    def note_activity(self, db, chat, text, channel, side, marker=None):
         if chat.pop('title_from_first_message', False):
             chat['title_source_command'] = self.s.command_identity
-            text = memory_privacy.public_text(text, '新聊天')
+            chat['title_policy_version'] = 2
+            public = memory_privacy.project({'text': text}, marker or memory_privacy.identify(text, channel))
+            text = public['text'] if public else '新聊天'
             line = next(line.strip() for line in text.splitlines() if line.strip())
             chat['title'] = line if len(line) <= 36 else line[:35].rstrip() + '…'
             chat['organize_revision'] = chat.get('organize_revision', 0) + 1
@@ -324,7 +343,7 @@ class WorkspaceChats:
             creation = {'project_id': payload.pop('project_id'), 'channel': payload.get('channel')}
             payload['chat_id'] = self.create(db, creation)['id']
         required = {'chat_id', 'channel', 'revision', 'text', 'mentions'}
-        if not required <= set(payload) <= required | {'references','quotes','mode','cooperation','retry_arrangement_once','discussion_rounds','object_references','local_files','method','side','choice','work_access','confirm_full_access','partner_access'}:
+        if not required <= set(payload) <= required | {'references','quotes','mode','cooperation','retry_arrangement_once','discussion_rounds','object_references','local_files','method','side','choice','work_access','confirm_full_access','partner_access','memory_scope'}:
             raise ValueError('聊天消息字段无效。')
         room = self.room(db, payload['chat_id'], payload['channel'])
         if type(payload['revision']) is not int or payload['revision'] != room['revision']:
@@ -370,9 +389,6 @@ class WorkspaceChats:
             text = '关于「' + choice_reply['choice']['question'] + '」，我的选择是：' + answer
         else:
             text = bounded_text(payload['text'], '聊天消息', 16000)
-        chat = self.chat(db, payload['chat_id'])
-        self.note_activity(db, chat, text, payload['channel'], side)
-        room['title'] = chat['title']
         previous = next((item for item in reversed(room['messages']) if item.get('location', {}).get('side', 'chat') == side), None)
         if previous and previous['at'] <= (room.get('chapters') or [{}])[-1].get('at', 0):
             previous = None
@@ -385,7 +401,8 @@ class WorkspaceChats:
             source = next((row for row in reversed(room['messages']) if row['role'] == 'user'
                            and row.get('location', {}).get('side', 'chat') == 'chat'), None)
             refs = (source or {}).get('object_references') or []
-            if (source and source['id'] == source_id and len(source.get('mentions', [])) == 1 and len(refs) == 1
+            if (source and source['id'] == source_id and not memory_privacy.rules(source, payload['channel'])
+                    and len(source.get('mentions', [])) == 1 and len(refs) == 1
                     and refs[0]['kind'] == 'text' and not refs[0].get('version')):
                 payload = {**payload, 'object_references': [{k: refs[0][k] for k in ('kind', 'file', 'sha256', 'start', 'end')}]}
         previous_work = previous.get('work_id') if previous and previous.get('role') == 'user' else None
@@ -418,7 +435,12 @@ class WorkspaceChats:
         from .discussion_references import resolve
         msg = {'id':uid(),'revision':1,'role':'user','text':text,'at':time.time(),'command_id':self.s.command_identity,
                'location':{**room['location'], 'side': side},'mentions':mentions,'mode':mode}
-        memory_privacy.bind_user(msg, payload['channel'], recipients=providers)
+        memory_privacy.bind_user(msg, payload['channel'], recipients=providers, scope=payload.get('memory_scope', 'auto'))
+        if choice_reply:
+            memory_privacy.inherit(msg, memory_privacy.rules(choice_reply))
+        chat = self.chat(db, payload['chat_id'])
+        self.note_activity(db, chat, text, payload['channel'], side, msg.get('memory_privacy'))
+        room['title'] = chat['title']
         prior = memory_privacy.restrict_previous(room, msg)
         if prior:
             self.protect_title(db, room, prior)
@@ -429,7 +451,6 @@ class WorkspaceChats:
             # Rechecking references and memory below must see the new scope.
             self.s.collaboration.put(db, ROOM, room)
         if choice_reply:
-            memory_privacy.inherit(msg, memory_privacy.rules(choice_reply))
             choice_reply['choice']['answer_id'] = msg['id']
             msg['choice_reply'] = choice_reply['id']
         if mode=='discussion':
@@ -492,6 +513,7 @@ class WorkspaceChats:
                 'chat_id': payload['chat_id'], 'channel': payload['channel'], 'side': 'chat',
                 'text': text, 'references': payload.get('quotes', []),
                 'source_message_id': msg['id'],
+                'memory_scope': payload.get('memory_scope', 'auto'),
                 'object_references': payload.get('object_references', []),
             }
             if display_side in ('continue', 'extend'):

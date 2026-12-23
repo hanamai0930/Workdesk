@@ -19,6 +19,21 @@
   .workspace-frame .wd-draft-references .quotechip>svg {height:14px;width:14px;flex:none;stroke-width:1.7;}
   .workspace-frame .wd-draft-references .quotechip .ico {height:24px;width:24px;flex:none;border-radius:7px;}
   .workspace-frame .wd-draft-references .quotechip .ico svg {width:13px;height:13px;}
+  .workspace-frame .wd-draft-references .quotechip .wd-file-badge {flex:none;}
+  .workspace-frame .wd-draft-references .quotechip:has(> .wd-draft-name[open]) {flex-basis:100%;align-items:flex-start;}
+  .workspace-frame .wd-draft-name {flex:1 1 auto;min-width:0;}
+  .workspace-frame .wd-draft-name summary {display:flex;align-items:center;gap:3px;list-style:none;min-height:24px;cursor:pointer;}
+  .workspace-frame .wd-draft-name summary:hover {color:var(--accent);}
+  .workspace-frame .wd-draft-name summary:focus-visible {outline:2px solid var(--accent);outline-offset:-1px;border-radius:4px;}
+  .workspace-frame .wd-draft-name summary svg {width:12px;height:12px;flex:none;}
+  .workspace-frame .wd-draft-name[open] summary svg {transform:rotate(180deg);}
+  .workspace-frame .wd-draft-name .wd-draft-label {display:flex;min-width:0;flex:1 1 auto;}
+  .workspace-frame .wd-draft-name .wd-draft-label .cut {flex:0 1 auto;}
+  .workspace-frame .wd-draft-name .wd-draft-label span:last-child {flex:none;white-space:nowrap;}
+  .workspace-frame .wd-draft-name[open] .wd-draft-label {display:block;overflow-wrap:anywhere;}
+  .workspace-frame .wd-draft-name[open] .wd-draft-label span {white-space:normal;}
+  .workspace-frame .wd-draft-name[open]+.wd-draft-version {display:none;}
+  .workspace-frame .wd-draft-name > div {color:var(--muted);overflow-wrap:anywhere;line-height:1.5;padding-bottom:4px;}
   .workspace-frame .wd-picker {
     position:fixed;inset:auto;margin:0;padding:6px;box-sizing:border-box;overflow:auto;
     background:var(--workspace-white);color:var(--ink);font-size:14px;line-height:1.4;

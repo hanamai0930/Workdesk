@@ -565,7 +565,7 @@ class DiscussionRooms:
             elif request.get('mode')=='parallel':
                 if len(current.get('mentions', [])) > 1:
                     prompt+='\n本轮分别回复，伙伴间未建立自动交接。保留他人的成果和已有文件，不能因文件不属于自己就清理或覆盖。'
-            return prompt+writing_request(memory, current['text'])
+            return prompt+writing_request(memory, current['text'])+memory_privacy.turn_notice(current.get('memory_privacy'))
         connections=[]
         projects=[]
         if db is not None:

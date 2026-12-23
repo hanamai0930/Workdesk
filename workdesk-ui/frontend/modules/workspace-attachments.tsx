@@ -6,7 +6,7 @@ import {FileSurface,FileTools,useFileMenu} from '../components/file-actions';
 import {isOutputImage} from '../components/output-images';
 import {coreClient} from '../core/client';
 import {FileObjectContents,objectReferenceDetail,useObjectPreview,versionFile,
-  type FrozenWorkspaceObject as Reference,type WorkspaceFilePreview} from './workspace-file-sidebar';
+  type FrozenWorkspaceObject as Reference,type WorkspaceFilePreview,type WorkspaceObjectReference} from './workspace-file-sidebar';
 import './workspace-attachments.css';
 
 const basename=(file:string)=>file.split('/').at(-1)||file;
@@ -51,6 +51,25 @@ export function DraftFileBadge({name,local}:{name:string;local?:File}){
     {local&&tone==='photo'&&<canvas ref={canvas} width="72" height="72" hidden={shown!==local}/>}
     {(!local||shown!==local)&&<Icon/>}
   </span>;
+}
+
+// Truncate only the leading span so the last part (often a revision number) and extension stay readable.
+type DraftFileNameProps={name:string}&({object:WorkspaceObjectReference;local?:never}|{local:string;object?:never});
+export function DraftFileName({name,object,local}:DraftFileNameProps){
+  const ext=name.match(/\.[a-z0-9_-]{1,10}$/i)?.[0]||'';
+  const stem=Array.from(name.slice(0,name.length-ext.length));
+  const split=stem.length-Math.min(4,Math.floor(stem.length/2));
+  const origin=object?.version?(object.version.tab==='before'?'改前版本':'交付版本'):
+    object?.kind==='delivery'?'交付版本':'项目文件';
+  const source=object?[origin,object.file!==name&&object.file,object.kind!=='delivery'&&objectReferenceDetail(object),
+    object.sha256.slice(0,8)].filter(Boolean).join(' · '):local;
+  return <details className="wd-draft-name">
+    <summary title={name+' · '+source} aria-label={'文件信息 '+name}>
+      <span className="wd-draft-label"><span className="cut">{stem.slice(0,split).join('')}</span><span>{stem.slice(split).join('')+ext}</span></span>
+      <ChevronDown aria-hidden="true"/>
+    </summary>
+    <div>{source}</div>
+  </details>;
 }
 
 function SnapshotThumbnail({object}:{object:Reference}){

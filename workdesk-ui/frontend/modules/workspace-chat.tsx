@@ -27,7 +27,7 @@ import {hasOverview,WorkspaceProjectOverview} from './workspace-project-overview
 import {WorkspaceFrame,WorkspacePaneBoundary} from './workspace-frame';
 import {WorkspaceLocationDialog,type ChatCreation,type LocationDialog,type LocationInput,type MigrationInput} from './workspace-location-dialogs';
 import {WorkspaceFileSidebar,type WorkspaceObjectReference} from './workspace-file-sidebar';
-import {ChatAttachments,DraftFileBadge} from './workspace-attachments';
+import {ChatAttachments,DraftFileBadge,DraftFileName} from './workspace-attachments';
 import {PriorDeliveries} from './workspace-prior-deliveries';
 import {OptionalMethods,type WorkspaceMethod} from './workspace-methods';
 import {WorkspaceOriginals} from './workspace-originals';
@@ -40,7 +40,7 @@ import {useWorkspaceCatalog} from './workspace-catalog';
 import './workspace-chat.css';
 
 type ReplyMode='parallel'|'relay'|'discussion';
-type Draft = {localFiles:LocalAttachment[];units?:ComposerUnit[];noteOnly?:boolean;selectPrior?:number;team?:TeamWork; text:string; title?:string; quotes:CapturedQuote[]; objects:WorkspaceObjectReference[]; method?:WorkspaceMethod; mode:ReplyMode; discussionRounds?:number; recipients:string[]; configurations:TurnSelections; files:string[]; fullConfirmation?:AccessConfirmations; computerWindow?:ComputerWindow; windowOnly?:boolean; followup:string; basedOn?:string; currentBase?:FileTarget; deliver:boolean; handoff:boolean};
+type Draft = {memoryScope?:'pair'|'forbidden';localFiles:LocalAttachment[];units?:ComposerUnit[];noteOnly?:boolean;selectPrior?:number;team?:TeamWork; text:string; title?:string; quotes:CapturedQuote[]; objects:WorkspaceObjectReference[]; method?:WorkspaceMethod; mode:ReplyMode; discussionRounds?:number; recipients:string[]; configurations:TurnSelections; files:string[]; fullConfirmation?:AccessConfirmations; computerWindow?:ComputerWindow; windowOnly?:boolean; followup:string; basedOn?:string; currentBase?:FileTarget; deliver:boolean; handoff:boolean};
 const emptyDraft:Draft={localFiles:[],text:'',quotes:[],objects:[],mode:'parallel',recipients:[],configurations:{},files:[],followup:'',deliver:true,handoff:false};
 type AnswerDraft={id:string;text:string};
 type ComposerState={
@@ -207,7 +207,13 @@ function MessageCard({message,view,selected,focused,sourceSelection,onCompare,on
   return <article id={detached?undefined:'workspace-message-'+message.id} className={'msg'+(mine?' mine':'')+(selected?' sel':'')} data-role={message.role} data-focused={focused||undefined}>
     {!mine&&<WorkspaceAvatar provider={message.member?.provider||''}/>}
     <div className="body">
-      <div className="meta"><b>{author}</b>{timeElement(message.at)}{message.source?.discussion_round&&<small>讨论第 {message.source.discussion_round} 轮</small>}</div>
+      <div className="meta"><b>{author}</b>{timeElement(message.at)}{message.source?.discussion_round&&<small>讨论第 {message.source.discussion_round} 轮</small>}
+        {mine&&message.memory_privacy&&<small className="wd-memory-scope-note">
+          {message.memory_privacy.spans?.length?'已识别 · ':''}
+          {message.memory_privacy.partner_id?'仅两人可读':''}
+          {message.memory_privacy.forbidden?(message.memory_privacy.partner_id?' · 禁记':'禁记'):''}
+        </small>}
+      </div>
       {message.source?.run_id&&<TurnActivity runId={message.source.run_id} active={false} deferred hasAgents={message.source.has_subagents}/>}
       {!!message.quotes?.length&&<QuoteList quotes={message.quotes} view={view}/>}
       {!!message.object_references?.length&&<ChatAttachments objects={message.object_references}/>}
@@ -391,7 +397,9 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
   const scrollPositions=useRef<Record<string,{top:number;bottom:boolean}>>({});
   const key=roomOwner(view);
   const identity=coreClient.identity();
-  const [receiptStyle,setReceiptStyle]=useReceiptStyle(JSON.stringify([identity?.instance_id,view.chatId]));
+  const [savedReceiptStyle,setReceiptStyle]=useReceiptStyle(JSON.stringify([identity?.instance_id,view.chatId]));
+  // The timeline can arrive before the instance key. Don't read files on a guessed preference.
+  const receiptStyle=identity?savedReceiptStyle:'message';
   const settingsKey=(owner:string,side:Side)=>identity?'workdesk.workspace.turn-config:'+JSON.stringify([identity.instance_id,identity.data_root,owner,side]):'';
   const scopeKey=(side:Side)=>starting?'draft:'+key+':'+side:view.chatId?settingsKey(key,side):'';
   function sessionFor(side:Side) {
@@ -1000,6 +1008,10 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
     const {destination,entry,supplement,ambiguous,followup,unavailableFollowup,targets,selection:workSelection,connection,confirmed,windowOnly,discussion,basedOn,isWork}=workFields(side,prepared);
     const text=entry.text.trim();
     if(!text)return;
+    const memory=entry.memoryScope?{memory_scope:entry.memoryScope}:{};
+    if(entry.memoryScope&&(supplement||entry.team||preparedTeam?.destination===destination||!starting&&isOpenChatRequest(text))){
+      setActionError('受限内容请单独发送，不能用于协作、转交或运行中的补充。草稿已保留。');return;
+    }
     if(entry.localFiles.length&&!isWork&&apiReplies.length){
       setActionError('纯文字 API 无法读取本机附件，请切换到可用的工作端或移除附件。');return;
     }
@@ -1089,7 +1101,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
       }else if(isWork){
         if(chatOnly)return;
         if(unavailableFollowup||!targets||!followup&&(!connection||!confirmed))return;
-        const payload={...identity,side,text,targets,references,deliver:entry.deliver,...additions};
+        const payload={...identity,side,text,targets,references,deliver:entry.deliver,...additions,...memory};
         const result=followup?await coreClient.command<{id:string}>('workspace-work.follow-up',{...payload,id:followup.id,...(side==='chat'?{chat_revision:room.revision}:{}),
           ...(entry.currentBase?{base_mode:'current'}:basedOn?{based_on_attempt_id:basedOn}:{})},undefined,workOwner(view)):
           await coreClient.command<{id:string}>('workspace-work.send',{...payload,partner_id:connection!.member.provider,
@@ -1104,7 +1116,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
         const parsed=parseWorkspaceMentions(text);
         if(parsed.unknown.length&&!parsed.providers.length)throw Error('未识别点名的伙伴，请检查名称后再发送。');
         if(!connection){openConfiguration('work','work');return;}
-        await coreClient.command('workspace-chat.message',{...identity,revision:room.revision,side:'work',text,
+        await coreClient.command('workspace-chat.message',{...identity,revision:room.revision,side:'work',text,...memory,
           mentions:[connection.member],quotes:references,
           ...(entry.method?{method:entry.method}:{}),
           ...(chat.project_id&&!pure?{partner_access:partnerAccess([connection],entry.fullConfirmation)}:{})},undefined,key);
@@ -1123,7 +1135,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
           return [{member:turn.member,scope:turn.settings.invitation||'confirm',
             permission:pure?{}:partnerAccess([turn],entry.fullConfirmation)[provider]}];
         }):undefined;
-        const payload={...address,revision:room.revision,side:'chat',text,mentions,quotes:references,mode,
+        const payload={...address,revision:room.revision,side:'chat',text,mentions,quotes:references,mode,...memory,
           ...(Object.keys(access).length?{partner_access:access}:{}),...(cooperation?{cooperation}:{}),
           ...(cooperation&&!pure&&chatChoices[0]?.settings.retryOnce?{retry_arrangement_once:true}:{}),
           ...(mode==='discussion'?{discussion_rounds:entry.discussionRounds}:{}),...additions};
@@ -1651,7 +1663,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
       <header className="panehead">
         {onWork?<span className="av work-avatar" aria-hidden="true"><ClipboardList/></span>:<WorkspaceAvatar provider={view.channel}/>}
         <div><h3>{onWork?'工作记录':roomName(view.channel)}</h3><div className="sub">{onWork?'任务执行与修改记录':view.channel==='group'?'8 位伙伴':'伙伴私聊'}</div></div>
-        <div className="tail">{!onWork&&receipts.length>0&&<select className="trace wd-receipt-style" aria-label="交付回执样式" value={receiptStyle}
+        <div className="tail">{!onWork&&receipts.length>0&&<select className="trace wd-receipt-style" aria-label="交付回执样式" value={receiptStyle} disabled={!identity}
           onChange={event=>setReceiptStyle(event.currentTarget.value==='message'?'message':'preview')}>
           <option value="message">消息型回执</option><option value="preview">预览型回执</option>
         </select>}
@@ -1786,8 +1798,9 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
           <a className="cut" href={entry.team.href} title={entry.team.title}>原协作 · {entry.team.title}</a>
           <IconButton label="取消接续" onClick={()=>cancelTeam(entry,side)}><X/></IconButton></div>}
         {(entry.quotes.length>0||entry.objects.length>0||entry.localFiles.length>0)&&<div className="wd-draft-references">
-          {entry.localFiles.map(({file,project},index)=><div className="quotechip" key={'local:'+index} title={file.name+(project?' · 发送时复制到项目':' · 随本条消息发送')}>
-            <DraftFileBadge name={file.name} local={file}/><span className="cut">{file.name}</span><small>{fileSize(file.size)}</small>
+          {entry.localFiles.map(({file,project},index)=><div className="quotechip" key={'local:'+index+':'+file.name}>
+            <DraftFileBadge name={file.name} local={file}/>
+            <DraftFileName name={file.name} local={project?'本机文件 · 发送时复制到项目':'本机文件 · 随本条消息发送'}/><small>{fileSize(file.size)}</small>
             <IconButton label="移除文件引用" onClick={()=>{setActionError('');changeDraft({localFiles:entry.localFiles.filter((_,i)=>index!==i)},side);}}><X/></IconButton>
           </div>)}
           {entry.quotes.map(quote=>{
@@ -1797,9 +1810,9 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
               <IconButton label="移除引用" onClick={()=>changeDraft({quotes:entry.quotes.filter(item=>quoteKey(item)!==quoteKey(quote))},side)}><X/></IconButton></div>;
           })}
           {entry.objects.map((item,index)=><div className="quotechip" key={JSON.stringify(item)}>{onWork?<FileText/>:<DraftFileBadge name={item.file}/>}
-            <span className="cut" title={item.file+' · '+item.sha256}>{item.kind==='file'?
-              (entry.objects.some(other=>other.file!==item.file&&other.file.split('/').pop()===item.file.split('/').pop())?item.file:item.file.split('/').pop()):
-              item.file+' · '+item.sha256.slice(0,8)}</span>
+            <DraftFileName object={item} name={entry.objects.some(other=>other.file!==item.file&&other.file.split('/').pop()===item.file.split('/').pop())?
+              item.file:item.file.split('/').pop()||item.file}/>
+            {item.kind!=='file'&&<small className="wd-draft-version">{item.sha256.slice(0,8)}</small>}
             <IconButton label="移除文件引用" onClick={()=>changeDraft({objects:entry.objects.filter((_,i)=>index!==i)},side)}><X/></IconButton></div>)}
         </div>}
         {entry.handoff&&entry.files.map(file=><div className="quotechip" key={file}><FolderClosed/><span className="cut">编辑 {file}</span>
@@ -1933,13 +1946,21 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
             {data&&!pure&&!entry.team&&onWork&&<WorkspaceCollaboration ref={node=>{collaborations.current[side]=node;}}
               selectedFiles={files} currentConnection={onWork?connection?.value:undefined} currentProvider={onWork?connection?.member.provider:mentions.length===1?mentions[0].provider:undefined} key={destination} view={{...view,side}} catalog={data.connections} quotes={entry.quotes} instruction={entry.text}
               onPrepared={label=>{setPreparedTeam({destination,label});setToolsFor(undefined);}}
-              onStarted={source=>{setPreparedTeam(undefined);changeDraft(current=>current.text===source?{text:''}:{},side);}} disabled={blocked}/>}
+              onStarted={source=>{setPreparedTeam(undefined);changeDraft(current=>current.text===source?{text:''}:{},side);}} disabled={blocked||!!entry.memoryScope}/>}
           {!usesTeam&&!followup&&<button type="button" className="trace wd-turn-chip" aria-label="模型与思考" title={modelSummary} aria-haspopup="dialog" disabled={blocked}
             onClick={event=>openConfiguration(side,isWork||onWork?'work':'chat',event.currentTarget)}><TurnSettingsLabel>{modelSummary}</TurnSettingsLabel><ChevronDown aria-hidden="true"/></button>}
           {!usesTeam&&!followup&&(permissionChoice||multiplePermissions)&&<button type="button" className="trace wd-turn-chip" aria-label="操作权限" data-access={permissionChoice?.value.access}
             title={permissionName} aria-haspopup="dialog" disabled={blocked}
             onClick={event=>openConfiguration(side,isWork||onWork?'work':'chat',event.currentTarget,true)}><Shield aria-hidden="true"/>
             <span>{permissionName}</span></button>}
+          {((!usesTeam&&!supplement&&!entry.team)||entry.memoryScope)&&<select className="trace wd-memory-scope" aria-label="本条消息的记忆范围"
+            data-restricted={entry.memoryScope||undefined} value={entry.memoryScope||'auto'} disabled={blocked}
+            title={entry.memoryScope==='pair'?'本条和回复仅限你与这位伙伴读取':entry.memoryScope==='forbidden'?'本条及回复保留在原会话，不写入记忆':'默认可共享记忆，正文中的保密或禁记要求仍会生效'}
+            onChange={event=>changeDraft({memoryScope:event.target.value==='auto'?undefined:event.target.value as Draft['memoryScope']},side)}>
+            <option value="auto">默认共享</option>
+            <option value="pair" disabled={view.channel==='group'}>{view.channel==='group'?'仅两人可读（请先私聊）':'仅两人可读'}</option>
+            <option value="forbidden">本条禁记</option>
+          </select>}
           {!usesTeam&&<OptionalMethods ref={node=>{methods.current[side]=node;}} value={entry.method}
             onChange={(method,presetName)=>changeDraft({method:method.preset||method.capabilities?.length?method:undefined},side,{presetName,caret:inputs.current[side]?.selectionStart})}
             work={isWork} disabled={blocked||!!followup}/>}

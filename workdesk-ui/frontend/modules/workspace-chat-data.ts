@@ -37,6 +37,7 @@ export type HandoffReceipt = {id:string;href:string;title:string;side:Side;at:nu
 export const isOpenChatRequest = (text:string)=>/^(?:(?:下面|接下来|现在|请|先|帮我|给我)\s*){0,5}(?:另开|转个|切到|开个|开一条|新开|新建|开|转)\s*(?:一个|一条|个)?\s*(?:新聊天|新聊|另一条聊天|一条聊|条聊|聊天)(?![记史])/.test(text.trim());
 export type PartnerProfile={user?:string;self?:string;revision:number};
 export type Message = {flow?:{lead:string;work?:boolean};forward?:string;forwarded?:string;delegation?:import('./workspace-mentions').Delegation;
+  memory_privacy?:{partner_id?:string;forbidden?:boolean;spans?:{start:number;end:number;mode:'forbidden'|'private'}[]};
   boundary_warning?:string;receipt_recovered?:boolean;arrangement_retry?:'automatic'|'manual';
   handoff?:{stage:string;problem?:string;brief?:string;targets?:string[];status:'done'|'blocked'|'handoff'|'pending'|'cancelled';adopted?:boolean;directory?:string;count?:number;version?:string};
   id:string; revision:number; text_sha256:string; role:string; text:string; at:number; href?:string; command_id?:string; work_id?:string; member?:Member; mentions?:Member[]; location?:Origin; choice?:{question:string;options:{label:string;detail:string}[];answer_id?:string}; choice_reply?:string; quotes?:CapturedQuote[]; object_references?:import('./workspace-file-sidebar').FrozenWorkspaceObject[]; source?:{run_id?:string;has_subagents?:boolean;supplements?:{id:string;at:number;text:string}[];in_reply_to?:string;context_sources?:Original[];decision_refs?:DecisionProof[];discussion_round?:number}; output_images?:import('../components/output-images').OutputImage[]};

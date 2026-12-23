@@ -35,12 +35,6 @@ class WorkRuntime:
             live=live or any(w['thread'].is_alive() and self.s.store.attempt(identity,db)['task_id']==task['id'] for identity,w in self.s.workers.items())
             native_ops=self.s.native_controls.rows(db,task['id'])
             operations=[{k:o.get(k) for k in ('id','attempt_id','operation','state')} for o in native_ops if o['state'] in PENDING_OPS]
-            inventory=next(({k:o.get(k) for k in ('id','state','result','error','ended_at')}
-                            for o in native_ops if o['operation']=='plugins.workspace'
-                            and o['attempt_id']==a['id'] and o['owner']==a['owner']),None)
-            activation=next(({k:o.get(k) for k in ('id','state','result','error','ended_at')}
-                            for o in native_ops if (o.get('params') or {}).get('_workspace_selection')
-                            and o['attempt_id']==a['id'] and o['owner']==a['owner']),None)
             reasons=blockers(self.s,db,task,a)
             blocked=a['state'] not in TERMINAL or bool(reasons)
             requests=[{'id':r['id'],'kind':'approval','description':r['description'],'state':r['state']} for r in db.execute("SELECT * FROM approvals WHERE attempt_id=? AND state='PENDING' ORDER BY created",(a['id'],))]
@@ -51,6 +45,14 @@ class WorkRuntime:
                 rows.append({'blocked':bool(blocked),'state':a['state'],'remote_state':remote_state(task,a),
                              'native_operations':operations,'pending_requests':requests})
                 continue
+            # Incomplete controls still block the task above. Only receipts with
+            # an exact attempt and owner can describe its workspace extensions.
+            owned_ops=[o for o in native_ops if o.get('attempt_id')==a['id'] and o.get('owner')==a['owner']]
+            inventory=next(({k:o.get(k) for k in ('id','state','result','error','ended_at')}
+                            for o in owned_ops if o.get('operation')=='plugins.workspace'),None)
+            activation=next(({k:o.get(k) for k in ('id','state','result','error','ended_at')}
+                            for o in owned_ops if o.get('operation') in ('plugins.enable','plugins.disable')
+                            and isinstance(o.get('params'),dict) and o['params'].get('_workspace_selection')),None)
             control=db.execute("SELECT data FROM collaboration WHERE kind='manual_control' AND id=?",('manual:'+task['id'],)).fetchone()
             control=json.loads(control[0]) if control else None
             available=True

@@ -132,6 +132,10 @@ function MemoryContent({route,nav,position}:{route:string;nav:Navigation;positio
   const {memories:rows,history_count:historyCount=0}=catalog;
   const restore=useRef(position.current?.href===location.hash?position.current:null);
   const [filters,setFilters]=useState<Filters>(restore.current?.filters||noFilters);
+  const [filtersOpen,setFiltersOpen]=useState(false);
+  const filterId=useId();
+  const activeFilters=[filters.retained&&'明确保留',filters.privateOnly&&'只看私密记忆',
+    areas[filters.area],statuses[filters.status],categories[filters.category as Category]].filter(Boolean).join(' · ');
   const [limits,setLimits]=useState<Record<string,number>>(restore.current?.limits||{});
   const deferredFilters=useDeferredValue(filters);
   const [expanded,setExpanded]=useState(restore.current?.expanded||'');
@@ -451,28 +455,35 @@ function MemoryContent({route,nav,position}:{route:string;nav:Navigation;positio
       pending={idleDraft} onEdit={next=>{setNotice('');setIdleDraft(next);}}/>}
     {!showSettings&&policy&&idleChanged(policy,idleDraft)&&<p role="status" className="wd-memory-pending">空闲整理尚未保存。请打开设置保存或放弃修改。</p>}
     {!memoryId&&<>
-      <div className="wd-memory-filter">
+      <div className="wd-memory-filter" data-open={filtersOpen}>
         <label className="wd-resource-search"><Search size={15}/>
           <input type="search" aria-label="记忆话题" placeholder="查找话题、作品名或项目" value={filters.term} maxLength={300}
             onChange={e=>setFilters({...filters,term:e.target.value})}/>
         </label>
-        <label className="wd-memory-check"><input type="checkbox" checked={filters.retained}
-          onChange={e=>setFilters({...filters,retained:e.target.checked})}/>明确保留</label>
-        <label className="wd-memory-check"><input type="checkbox" checked={filters.privateOnly}
-          onChange={e=>setFilters({...filters,privateOnly:e.target.checked})}/>只看私密记忆</label>
-        <select aria-label="筛选记忆用途" value={filters.area} onChange={e=>setFilters({...filters,area:e.target.value})}>
-          <option value="">全部用途</option>{Object.entries(areas).map(([id,label])=><option key={id} value={id}>{label}</option>)}
-        </select>
-        <select aria-label="筛选进展" value={filters.status} onChange={e=>setFilters({...filters,status:e.target.value})}>
-          <option value="">全部进展</option>{Object.entries(statuses).map(([id,label])=><option key={id} value={id}>{label}</option>)}
-        </select>
+        <button type="button" className="wd-memory-filter-toggle" aria-label="筛选记忆" aria-controls={filterId}
+          aria-expanded={filtersOpen} onClick={()=>setFiltersOpen(value=>!value)}>
+          筛选 <ChevronDown size={15} aria-hidden="true"/>
+        </button>
+        <div id={filterId} className="wd-memory-options">
+          <label className="wd-memory-check"><input type="checkbox" checked={filters.retained}
+            onChange={e=>setFilters({...filters,retained:e.target.checked})}/>明确保留</label>
+          <label className="wd-memory-check"><input type="checkbox" checked={filters.privateOnly}
+            onChange={e=>setFilters({...filters,privateOnly:e.target.checked})}/>只看私密记忆</label>
+          <select aria-label="筛选记忆用途" value={filters.area} onChange={e=>setFilters({...filters,area:e.target.value})}>
+            <option value="">全部用途</option>{Object.entries(areas).map(([id,label])=><option key={id} value={id}>{label}</option>)}
+          </select>
+          <select aria-label="筛选进展" value={filters.status} onChange={e=>setFilters({...filters,status:e.target.value})}>
+            <option value="">全部进展</option>{Object.entries(statuses).map(([id,label])=><option key={id} value={id}>{label}</option>)}
+          </select>
+          {!historical&&<div className="wd-resource-filter wd-memory-categories" role="group" aria-label="记忆类别">
+            {Object.entries({'':'全部',...categories}).map(([id,label])=><button type="button" aria-pressed={filters.category===id}
+              key={id} onClick={()=>setFilters({...filters,category:id})}>{label}</button>)}
+          </div>}
+        </div>
+        {activeFilters&&<span className="wd-memory-filter-summary">{activeFilters}</span>}
+        {filtered&&<button type="button" className="wd-memory-filter-clear" onClick={()=>setFilters(noFilters)}><X size={14}/>清除筛选</button>}
         {historical?<a href={startUrl}>返回当前记忆</a>:historyCount>0&&<a href={historyUrl}>历史记录 · {historyCount}</a>}
       </div>
-      {!historical&&<div className="wd-resource-filter wd-memory-categories" role="group" aria-label="记忆类别">
-        {Object.entries({'':'全部',...categories}).map(([id,label])=><button type="button" aria-pressed={filters.category===id}
-          key={id} onClick={()=>setFilters({...filters,category:id})}>{label}</button>)}
-        {filtered&&<button type="button" onClick={()=>setFilters(noFilters)}><X size={14}/>清除筛选</button>}
-      </div>}
     </>}
     {!loaded&&!error&&<p className="wd-resource-loading" role="status">正在读取记忆…</p>}
     {proposal&&<section ref={preview} className="wd-resource-detail-card wd-memory-change" role="region" aria-label="高权限记忆变更确认"><h2 tabIndex={-1}>确认具体记忆变更</h2>

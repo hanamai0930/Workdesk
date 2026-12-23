@@ -155,6 +155,64 @@ def external_tool_observation(item, starting):
                 if not isinstance(part[key], str): raise ValueError('V3 dynamic内容字段须是字符串。')
 
 
+def original_prompt(task, attempt, intent, native_rows):
+    """Replay the original first send without fetching today's memory contents."""
+    from hashlib import sha256
+    from .memory_runtime import READING, knowledge_refs
+    from .native import prompt_for
+    from .scene_runtime import prompt as scene_prompt
+
+    base = prompt_for(task, '', native_resume=False)
+    sent = scene_prompt(task, base)
+    baseline = attempt['baseline']
+    if not isinstance(intent, dict):
+        raise ValueError('原始发送凭据格式错误。')
+    def matches(text):
+        return sha256(text.encode()).hexdigest() == intent.get('prompt_sha256')
+    if matches(sent):
+        return sent
+    # Before memory and the maintenance referral, first turns had only a goal.
+    if baseline == {'runtime_mode': 'official'} and matches(base):
+        return base
+    frozen = baseline.get('memory_context') or {}
+    if frozen.get('state') != 'READY' or not (frozen.get('memories') or frozen.get('knowledge')):
+        raise ValueError('原始发送内容与委托及附加说明不符。')
+
+    # A selection can shrink between reservation and send. Only the actual
+    # primary user item can witness the excerpt. Rebuild the whole envelope
+    # and compare the intent digest and both native item observations.
+    for _, event in native_rows:
+        if not isinstance(event, dict) or event.get('method') != 'item/started':
+            continue
+        params = event.get('params')
+        if not isinstance(params, dict) or params.get('threadId') != attempt['session_id'] or params.get('turnId') != attempt['turn_id']:
+            continue
+        item = params.get('item')
+        if not isinstance(item, dict) or item.get('type') != 'userMessage':
+            continue
+        try:
+            text = item['content'][0]['text']
+            payload, _ = json.JSONDecoder().raw_decode(text.rpartition('\n' + READING + '\n')[2])
+            memories = payload.get('memories', [])
+            pages = payload.get('knowledge', [])
+            refs = knowledge_refs(pages)
+            if (set(payload) - {'memories', 'knowledge', 'policy'} or
+                    not isinstance(memories, list) or not isinstance(pages, list) or
+                    not (memories or pages) or len(pages) > 2 or len(refs) != len(pages) or
+                    len({m['id'] for m in memories}) != len(memories) or
+                    len({p['id'] for p in refs}) != len(refs) or
+                    any(type(m['revision']) is not int or {'id': m['id'], 'revision': m['revision']}
+                        not in frozen['memories'] for m in memories) or
+                    any(p not in frozen['knowledge'] or p['project_id'] != task['spec']['project_id'] for p in refs)):
+                break
+            rebuilt = scene_prompt({**task, '_memory_context': payload}, base)
+            if matches(rebuilt):
+                return rebuilt
+        except (KeyError, TypeError, AttributeError, IndexError, ValueError, RecursionError):
+            break
+    raise ValueError('原始发送所用记忆缺少准确的保留引用或原生输入。')
+
+
 def original_input(task, attempt, prompt):
     """Rebuild official_work.prepare's private input from its frozen sources.
 

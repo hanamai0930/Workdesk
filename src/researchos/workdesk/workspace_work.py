@@ -127,7 +127,9 @@ class WorkspaceWork:
                    'command_id': self.s.command_identity, 'location': {**room['location'], 'side': 'chat'},
                    'mentions': [], 'mode': 'parallel', 'work_id': work['id'], 'references': [],
                    'quotes': self.s.workspace_chats.quotes(db, room, payload.get('references', []))}
-        memory_privacy.bind_user(message, payload['channel'], recipients=(work['partner_id'],))
+        memory_privacy.bind_user(message, payload['channel'], recipients=(work['partner_id'],),
+                                 scope=payload.get('memory_scope', 'auto'))
+        memory_privacy.inherit(message, work.get('memory_privacy'))
         if payload.get('object_references'):
             message['object_references'] = self.object_references(db, room['project_id'], payload['object_references'], allow_deliveries=True)
         room['messages'].append(message)
@@ -187,7 +189,7 @@ class WorkspaceWork:
     def launch(self, db, payload, work):
         if work and work.get('supplements'):
             raise ValueError('还有待处理的补充，请先查看或取消排队内容。')
-        fields = {'chat_id', 'channel', 'side', 'text', 'targets', 'sha256', 'references', 'object_references', 'deliver', 'source_message_id'}
+        fields = {'chat_id', 'channel', 'side', 'text', 'targets', 'sha256', 'references', 'object_references', 'deliver', 'source_message_id', 'memory_scope'}
         if work:
             fields.update({'id', 'based_on_attempt_id', 'base_mode'})
         else:
@@ -202,10 +204,17 @@ class WorkspaceWork:
         if not work and (display_side not in ('chat', 'work') or display_side == 'chat' and side != 'chat'):
             raise ValueError('请核对执行过程的显示位置。')
         text = bounded_text(payload.get('text'), '委托指令')
-        title = bounded_text(payload['title'], '任务名称', 120) if 'title' in payload else memory_privacy.public_text(text, '工作任务')[:100]
+        protected = {'text': text}
+        marker = memory_privacy.bind_user(protected, payload.get('channel'), recipients=((work or payload).get('partner_id'),),
+                                          scope=payload.get('memory_scope', 'auto'))
+        if work:
+            memory_privacy.inherit(protected, work.get('memory_privacy'))
+            marker = protected.get('memory_privacy')
+        public = memory_privacy.project(protected, marker)
+        title = bounded_text(payload['title'], '任务名称', 120) if 'title' in payload else (public['text'][:100] if public else '工作任务')
         chat = self.s.workspace_chats.chat(db, payload.get('chat_id'))
         room = self.s.workspace_chats.room(db, chat['id'], payload.get('channel'))
-        self.s.workspace_chats.note_activity(db, chat, text, room['location']['channel'], display_side)
+        self.s.workspace_chats.note_activity(db, chat, text, room['location']['channel'], display_side, marker)
         source_message_id = payload.get('source_message_id')
         if source_message_id and (side != 'chat' or not any(
                 item['id'] == source_message_id and item['role'] == 'user' and item['text'] == text and
@@ -308,8 +317,10 @@ class WorkspaceWork:
         binding = effective['_connection_binding']
         require_available(self.s, db, binding['id'], binding['revision'])
         provider = binding['provider']
-        protected = {'text': text}
-        marker = memory_privacy.bind_user(protected, origin['channel'], recipients=(provider,))
+        if marker and 'partner_id' in marker and marker['partner_id'] != provider:
+            raise ValueError('受限工作只能由原指定伙伴继续。')
+        if marker:
+            effective['goal'] += memory_privacy.turn_notice(marker)
         if work and (memory_privacy.protected_work(work) or marker) and origin['channel'] != work['origin']['channel']:
             raise ValueError('受限工作只能在原会话频道继续。')
         decisions, historical = turn_decisions(db, self.s, project_id,

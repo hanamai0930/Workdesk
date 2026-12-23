@@ -305,7 +305,9 @@ def send(service, db, payload, *, cooperative=None, workspace_relocated=False,wo
     db.execute('INSERT INTO attempts VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
                (identity,task['id'],uid(),owner,'RESERVED',now,0,str(root),session,None,0,None,None,canonical(baseline),None,service.instance))
     db.execute("UPDATE tasks SET state='RESERVED',updated=? WHERE id=?",(now,task['id']))
+    from .work_handoff_reservation import reservation_evidence
     service.store.event(task['id'],identity,'execution_reserved',{'owner':owner,'runtime_mode':'official','human_note':note if prior or fork else '',**({'partner_resume':partner_resume} if partner_resume else {}),
+        **reservation_evidence(baseline, cooperation),
         'implementation_revision':service.implementation,'resume_mode':resume_mode,
         'configuration_snapshot':{**{k:task['spec'][k] for k in ('provider','model','effort','tier')},'access':task['spec'].get('access','inherit'),'configuration':'FROZEN_PARTNER_CONNECTION' if partner else 'VENDOR_DEFAULTS',
                                   **({'preparation_access':baseline['room_boundary']['permission']} if cooperation.get('room_reading') else {}),

@@ -5,6 +5,7 @@ from persisted parents and applications, never supplied by a caller. V1 public
 verification and original-plan audit retain their separate current contracts.
 """
 from copy import deepcopy
+import json
 
 from .contracts import bounded_text
 from .plans import PlanCommands
@@ -313,6 +314,24 @@ class WorkFileHandoffChain:
     def _terminal_rows(self, db, plan, rows):
         return rows  # The public verifier always requires every row's terminal history.
 
+    def _cooperative(self, db, plan, run, spec):
+        """Bind both legacy and routed fixed work to the original reservation."""
+        from .agent_runtime import runtime_route
+        expected = {k:run[k] for k in ('item_id','driver_id','generation','driver_revision','plan_id',
+            'plan_version','unit_key','unit_revision','input_version','authorization')}
+        expected['source_item_revision'] = run['item_revision']
+        events = list(db.execute("SELECT payload FROM events WHERE kind='cooperative_unit_reserved' "
+                                 "AND task_id=? AND attempt_id=?", (run['task_id'], run['attempt_id'])))
+        if len(events) != 1 or json.loads(events[0][0]) != run:
+            raise ValueError('文件交接运行与原始预约事件不一致。')
+        if 'runtime_route' in run:
+            route = runtime_route(self.s, spec['provider'], plan.get('qwen_runtime'),
+                                  connection=spec.get('partner_connection') or spec['execution_connection'])
+            if run['runtime_route'] != route:
+                raise ValueError('文件交接运行的原始工作端路线不一致。')
+            expected['runtime_route'] = route
+        return expected
+
     def _local(self, db, plan, run, edge, root):
         self.s.work_file_handoff_applications.require_local_identity(db, plan, run)
         from .native_permissions import choice
@@ -320,9 +339,7 @@ class WorkFileHandoffChain:
         unit = next(u for u in plan['units'] if u['key']==run['unit_key'])
         frozen = run['input']
         driver = self.s.collaboration.get(db, 'work_driver_revision', 'driver-version:' + run['driver_revision'])
-        cooperative = {k:run[k] for k in ('item_id','driver_id','generation','driver_revision','plan_id',
-            'plan_version','unit_key','unit_revision','input_version','authorization')}
-        cooperative['source_item_revision'] = run['item_revision']
+        cooperative = self._cooperative(db, plan, run, spec)
         if (set(frozen) != {'item_id','item_revision','plan_id','plan_version','work_requirements','unit',
                            'dependencies','check_evidence','file_artifacts'} or
                 run['cooperative'] != cooperative or frozen['item_revision'] != run['item_revision'] or

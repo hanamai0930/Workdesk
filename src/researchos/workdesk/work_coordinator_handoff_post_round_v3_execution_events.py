@@ -11,12 +11,13 @@ from uuid import UUID
 
 from .work_coordinator_handoff_adjustment_records import finite
 from .work_coordinator_handoff_post_round_v3_execution_shapes import (
-    original_input, user_message, sandbox_observation, turn_observation, command_observation,
+    original_input, original_prompt, user_message, sandbox_observation, turn_observation, command_observation,
     file_change_observation, external_tool_observation)
 from .work_coordinator_handoff_post_round_v3_execution_children import (
     TOOL_KINDS, collab_observation, stable_tool, child_events, bind_spawns)
 from .work_coordinator_handoff_post_round_v3_execution_requests import request_events
 from .store import canonical, digest
+from .work_handoff_reservation import original_baseline
 
 
 def dispatch_session(service, db, checkpoints, frame, dispatch):
@@ -56,6 +57,7 @@ def execution_events(service, db, checkpoints, frame, dispatch):
     created = exact('cooperative_unit_created', {'runtime_mode': 'official',
         'configuration': 'VENDOR_DEFAULTS', 'extra_task_limits': False}, None)
     reserved = exact('execution_reserved', {'owner': attempt['owner'], 'runtime_mode': 'official',
+        **original_baseline(db, task, attempt),
         'human_note': '', 'implementation_revision': result['implementation_revision'], 'resume_mode': None,
         'configuration_snapshot': {**{k: spec[k] for k in ('provider', 'model', 'effort', 'tier')},
             'access': spec.get('access', 'inherit'), 'configuration': 'VENDOR_DEFAULTS'},
@@ -212,8 +214,8 @@ def _codex(service, db, task, attempt, dispatch, exited, exact, registry, dispat
     observe('runtime_configuration', config, configuration)
     bound = exact('codex_session_account_bound', {'session_id': thread, 'fingerprint': fingerprint,
         'actual_thread_response_validated': True, 'raw_identity_saved': False})
-    from .native import prompt_for
-    prompt = prompt_for(task, '', native_resume=False)
+    native_rows = rows('native_event')
+    prompt = original_prompt(task, attempt, one('turn_send_intent')[1], native_rows)
     sent_input = original_input(task, attempt, prompt)
     intent = exact('turn_send_intent', {'prompt_sha256': sha256(prompt.encode()).hexdigest(), 'execution': 'codex_native'})
     delivery = exact('attachment_delivery_intent', {'files': [i['file'] for i in spec.get('attachments', [])],
@@ -293,7 +295,7 @@ def _codex(service, db, task, attempt, dispatch, exited, exact, registry, dispat
     messages = []; started = {}; completed = set(); deltas = {}; terminal = None; turn_started = None
     item_clocks = {}; reasoning_indices = []
     initial_turn = None; completed_items = {}; user_id = None
-    tools = {}; tool_ends = {}; native_rows = rows('native_event')
+    tools = {}; tool_ends = {}
     closing_row, _ = one('native_terminal_transport_closing')
     child_seqs, child_tools, child_ends, children, child_ids = child_events(
         native_rows, rows('native_child_session'), thread, states[1][0]['seq'],

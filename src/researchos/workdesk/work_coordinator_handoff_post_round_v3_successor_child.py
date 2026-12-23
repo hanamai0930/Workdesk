@@ -3,6 +3,7 @@ from copy import deepcopy
 import json
 
 from .store import canonical, digest
+from .work_handoff_reservation import original_baseline
 from .work_transitions import plan_ref
 from .work_coordinator_handoff_records import versioned
 from .work_coordinator_handoff_post_round_v3_command_scope import pending, pending_request
@@ -85,8 +86,9 @@ def reconstruct(service, db, original, facts, prefix):
     for index,(run,frame) in enumerate(zip(runs,child_frames)):
         context=run['input'].get('handoff_coordination_context') or run['input']['handoff_unit_context']
         task=service.store.task(run['task_id'],db); attempt=service.store.attempt(run['attempt_id'],db)
+        original_baseline(db,task,attempt)
         if (db.execute('SELECT COUNT(*) FROM attempts WHERE task_id=?',(task['id'],)).fetchone()[0]!=1 or
-                task['state']!=attempt['state'] or attempt['deadline']!=0 or attempt['baseline']!={'runtime_mode':'official'} or
+                task['state']!=attempt['state'] or attempt['deadline']!=0 or
                 attempt['worker_instance']!=context['driver']['instance'] or not task['created']<=attempt['started']<=run['created']):
             raise ValueError('V3每次原task/attempt/实例/截止不符。')
         raw=db.execute('SELECT data FROM collaboration WHERE kind=? AND id=?',('work_dispatch','dispatch:'+attempt['id'])).fetchone()
@@ -190,6 +192,7 @@ def _task_events(owner, db, frame, dispatch):
     if not isinstance(revision, str) or not revision: raise ValueError('V3首预约缺少原实现身份。')
     bodies = [('cooperative_unit_created', {'runtime_mode': 'official', 'configuration': 'VENDOR_DEFAULTS', 'extra_task_limits': False}, None),
         ('execution_reserved', {'owner': attempt['owner'], 'runtime_mode': 'official', 'human_note': '',
+            **original_baseline(db,task,attempt),
             'implementation_revision': revision, 'resume_mode': None,
             'configuration_snapshot': {**{k: spec[k] for k in ('provider','model','effort','tier')},
                 'access': spec.get('access','inherit'), 'configuration': 'VENDOR_DEFAULTS'},

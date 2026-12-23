@@ -54,8 +54,21 @@ func authorizedPair(s *storage.Session, q url.Values) bool {
 
 // A persisted span is a range in Unicode code points. Never concatenate a protected
 // gap into an apparent continuous quotation. Invalid ranges fail closed.
-var noRecord = regexp.MustCompile("(?i)禁记|不要记|不准记|禁止记|别记|不许记|不得记|不能记|不必记住|不需要记住|无需记住|不要写入记忆|不进记忆|不要保存|别保存|不要形成记忆|do not remember|don't remember")
-var pairOnly = regexp.MustCompile("(?i)只(?:希望|想|让|给|能让)?你(?:一个人)?(?:记|知道|看)|仅(?:限)?你(?:我)?(?:可读|知道|记|看)|仅两人可读|不共享|不公开|不要分享|别告诉|保密|私密|仅你我|只限你我|只给你看|只在我们之间|keep (?:it|this) private")
+// Keep the same conservative fallback for legacy rows as the message writer.
+// A document name like “保密协议” alone does not restrict its discussion.
+type directivePattern struct{ pattern *regexp.Regexp }
+
+var neutralTerms = regexp.MustCompile(`保密(?:协议|条款|合同|制度|法律|法案|义务|条例|政策|声明|守则|规定)|分别记|分别保存|识别记|区别记|特别记`)
+var noRecord = directivePattern{regexp.MustCompile(`(?i)禁记|(?:不要|不准|禁止|别|不许|不得|不能|不必|不需要|无需|不用|请勿|切勿)(?:再|给我)?(?:把|将)?(?:这|那|上|本|此)?(?:一)?(?:段|条|句|件事|次|部分|个)?(?:话|内容|消息|对话|事情|信息)?(?:记|保存|存下|留存|(?:写|存|录|放|加|纳|收)(?:入|到|进)|形成|作为|用于)(?:到|进|为|入)?(?:长期|你的|个人|共享)?(?:记忆)?|(?:不|别|勿|不要)(?:进|入|留|做|作)(?:长期)?记忆|(?:不|没必要)记住|不记录|不留痕|(?:do not|don['’]t|never) (?:remember|memorize|save|store|record)`)}
+var pairOnly = directivePattern{regexp.MustCompile(`(?i)只(?:希望|想|让|给|能让|能|允许)?你(?:一个人)?(?:可读|记|知道|能看|看)|(?:只有|只让|只限|只给|只在|仅限|仅)(?:你(?:和|与|跟|、)?我|我(?:和|与|跟|、)?你|我们(?:两人|俩|两个|两个人)?|两人|双方)(?:之间|可读|知道|可见|能看|可看|看|知晓|共享|保留|记住)?|仅(?:限)?你(?:可读|知道|记|看|可见)|你知我知|不(?:对外|向外|向其他人|向其他伙伴)?(?:共享|公开|分享|外传|外泄)|(?:不要|不准|禁止|别|不许|不得|不能|请勿|切勿)(?:再|去)?(?:把|将)?(?:这|那|上|本|此)?(?:一)?(?:段|条|句|件事|次|部分|个)?(?:话|内容|消息|对话|事情|信息|记录)?(?:对外|向外|跟别人|跟其他伙伴|向别人|向其他伙伴|给别人|让别人|让其他伙伴)?(?:分享|共享|透露|外传|外泄|转发|转告|公开|告诉|传给|发给|知道|看到|说出去)|保密|私密|keep (?:it|this) (?:private|between us)|(?:do not|don['’]t|never) (?:share|disclose|tell)|between (?:you and me|us)`)}
+
+func (p directivePattern) MatchString(text string) bool {
+	if !p.pattern.MatchString(text) {
+		return false
+	}
+	return !neutralTerms.MatchString(text) || p.pattern.MatchString(neutralTerms.ReplaceAllString(text, "·"))
+}
+
 var errRestricted = errors.New("该来源不允许用于当前记忆范围")
 
 func sourceSegments(message map[string]any, text, channel string) (map[string]string, bool) {
@@ -81,6 +94,16 @@ func sourceSegments(message map[string]any, text, channel string) (map[string]st
 	owner := str(policy["partner_id"])
 	pair := knownReader(owner) && owner == channel
 	spans := anyRows(policy["spans"])
+	if raw, hasSpans := policy["spans"]; hasSpans {
+		if raw == nil || len(spans) == 0 {
+			return nil, true
+		}
+		// Earlier writers sometimes protected only a heading. Never use the
+		// following lines as an independently verified source.
+		if number(policy["version"]) != 2 && (strings.ContainsAny(text, "\r\n") || noRecord.MatchString(text) && policy["forbidden"] != true) {
+			return nil, true
+		}
+	}
 	if len(spans) == 0 {
 		if pair && policy["forbidden"] != true && !noRecord.MatchString(text) {
 			parts["pair:"+owner] = text
@@ -100,6 +123,9 @@ func sourceSegments(message map[string]any, text, channel string) (map[string]st
 	}
 	next := 0
 	for _, span := range spans {
+		if span["start"] == nil || span["end"] == nil || span["mode"] == "forbidden" && policy["forbidden"] != true {
+			return nil, true
+		}
 		lo, hi := int(number(span["start"])), int(number(span["end"]))
 		if lo < next || hi <= lo || hi > len(chars) || span["mode"] != "private" && span["mode"] != "forbidden" {
 			return nil, true
@@ -113,6 +139,9 @@ func sourceSegments(message map[string]any, text, channel string) (map[string]st
 	add("shared", string(chars[next:]))
 	if pairOnly.MatchString(parts["shared"]) || noRecord.MatchString(parts["shared"]) {
 		delete(parts, "shared")
+	}
+	if noRecord.MatchString(parts["pair:"+owner]) {
+		delete(parts, "pair:"+owner)
 	}
 	return parts, true
 }

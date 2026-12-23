@@ -289,6 +289,8 @@ class HistoricalSources:
         if actual != run:
             raise ValueError('历史退出须读取实际完整run。')
         result = attempt.get('result') or {}
+        from .work_handoff_reservation import original_baseline
+        original_baseline(db, task, attempt)
         if (attempt['state'] not in TERMINAL or not result or result.get('state') != attempt['state'] or
                 result.get('known_tools_exited') is not True or
                 type((result.get('owned_job') or {}).get('active_processes')) is not int or
@@ -297,7 +299,7 @@ class HistoricalSources:
                     {'completed', 'failed', 'interrupted', 'NOT_SENT', 'UNREPORTED'} or
                 any(result.get(k) != v for k, v in (('attempt_id', attempt['id']),
                     ('task_id', task['id']), ('owner', attempt['owner']))) or
-                attempt['deadline'] != 0 or attempt['baseline'] != {'runtime_mode': 'official'} or
+                attempt['deadline'] != 0 or
                 db.execute('SELECT COUNT(*) FROM attempts WHERE task_id=?', (task['id'],)).fetchone()[0] != 1):
             raise ValueError('历史资产需要已核实的原独立已知退出。')
         if task['state'] not in {attempt['state'], 'PAUSED'}:

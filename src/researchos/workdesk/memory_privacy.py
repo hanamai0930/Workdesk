@@ -9,68 +9,96 @@ import re
 
 
 _SENTENCE = re.compile(r'[^。！？!?；;\r\n]+')
-_DENY = re.compile(r"禁记|(?:不要|不准|禁止|(?<!分)别|不许|不得|不能)(?:给我)?(?:记(?!得)|保存|写入记忆|存入记忆|加入记忆|形成记忆)"
-                   r"|(?:不必|不需要|无需)记住"
-                   r"|不进记忆|(?:do not|don't) remember", re.I)
-_PRIVATE = re.compile(r'只(?:希望|想|让|给|能让)?你(?:一个人)?(?:记|知道|看)|仅(?:限)?你(?:我)?(?:可读|知道|记|看)'
-                      r'|仅两人可读|不共享|不公开|不要分享|别告诉|保密|私密|仅你我|只限你我|只在我们之间|keep (?:it|this) private', re.I)
-_DIRECTIVE = re.compile(r'(?:[\s，,、：:。\-—“”「」请我只让就也你的这那此上一段条句个住吧了哦啊下不要再]|希望|刚才|前面|话|件事|内容|事情|来|私聊|消息)*')
+# These three patterns also guard old records in the Go reader. The parity
+# test checks the actual expressions, so adding an alias cannot update one side only.
+_NEUTRAL = re.compile(r"保密(?:协议|条款|合同|制度|法律|法案|义务|条例|政策|声明|守则|规定)|分别记|分别保存|识别记|区别记|特别记")
+_DENY = re.compile(r"禁记|(?:不要|不准|禁止|别|不许|不得|不能|不必|不需要|无需|不用|请勿|切勿)(?:再|给我)?(?:把|将)?(?:这|那|上|本|此)?(?:一)?(?:段|条|句|件事|次|部分|个)?(?:话|内容|消息|对话|事情|信息)?(?:记|保存|存下|留存|(?:写|存|录|放|加|纳|收)(?:入|到|进)|形成|作为|用于)(?:到|进|为|入)?(?:长期|你的|个人|共享)?(?:记忆)?|(?:不|别|勿|不要)(?:进|入|留|做|作)(?:长期)?记忆|(?:不|没必要)记住|不记录|不留痕|(?:do not|don['’]t|never) (?:remember|memorize|save|store|record)", re.I)
+_PRIVATE = re.compile(r"只(?:希望|想|让|给|能让|能|允许)?你(?:一个人)?(?:可读|记|知道|能看|看)|(?:只有|只让|只限|只给|只在|仅限|仅)(?:你(?:和|与|跟|、)?我|我(?:和|与|跟|、)?你|我们(?:两人|俩|两个|两个人)?|两人|双方)(?:之间|可读|知道|可见|能看|可看|看|知晓|共享|保留|记住)?|仅(?:限)?你(?:可读|知道|记|看|可见)|你知我知|不(?:对外|向外|向其他人|向其他伙伴)?(?:共享|公开|分享|外传|外泄)|(?:不要|不准|禁止|别|不许|不得|不能|请勿|切勿)(?:再|去)?(?:把|将)?(?:这|那|上|本|此)?(?:一)?(?:段|条|句|件事|次|部分|个)?(?:话|内容|消息|对话|事情|信息|记录)?(?:对外|向外|跟别人|跟其他伙伴|向别人|向其他伙伴|给别人|让别人|让其他伙伴)?(?:分享|共享|透露|外传|外泄|转发|转告|公开|告诉|传给|发给|知道|看到|说出去)|保密|私密|keep (?:it|this) (?:private|between us)|(?:do not|don['’]t|never) (?:share|disclose|tell)|between (?:you and me|us)", re.I)
+_DIRECTIVE = re.compile(r'(?:[\s，,、：:。!?！？；;\-—“”「」请我只让就也你的这那此上一下段条句个住吧了哦啊]|希望|刚才|之前|前面|后面|下面|全部|所有|话|件事|内容|事情|来|私聊|消息|关于|信息|记录|这一点|前文|上文|后文|以下|以上|接下来|不要|别再|不再)*')
 _RECALL = re.compile(r'刚才|之前|上次|那件|那段|上面|接着|继续|复盘|回忆|记得|记住|私下|只有你|仅你我|保密|私密')
-_TERMS = ('记', '保存', '公开', '分享', '共享', '保密', '私密', '知道', '你我', '可读', '看', '两人', '告诉', '我们之间')
-_PREVIOUS = re.compile(r'刚才|上一[段条句]|前面|[这那](?:段|条|句|件事)')
-_ENGLISH = re.compile(r'remember|private', re.I)
+_PREVIOUS = re.compile(r'刚才|之前|上一[段条句]|前面|上文|[这那](?:段|条|句|件事)')
 _NOTICE = re.compile(r'(?:此处|这里|本次|这次|本段|这段|我们|之间|当前|私聊|聊天|对话|记录|交流|内容|消息|请|的|\s)+'
                      r'(?:不公开|不共享|保密)[。！\s]*')
+_PUBLIC = re.compile(r'^\s*(?:公开部分|可公开|可以共享|共享部分|以下公开)\s*[:：]')
+_HEADING = re.compile(r'下面|以下|接下来|后面|后文|整段|全文')
+
+
+def _notice_only(text):
+    rest = _DENY.sub('', _PRIVATE.sub('', text))
+    return _DIRECTIVE.fullmatch(re.sub(r'其他(?:的)?(?:伙伴|人|模型)|别人|任何人|大家|第三方|外人', '', rest))
 
 
 def identify(text, channel=None):
-    """A directive applies to its sentence. A trailing directive covers its subject too."""
+    """Keep mixed sentences separate, but cover the full subject of a block directive."""
     if not isinstance(text, str) or not text:
         return None
-    if not any(term in text for term in _TERMS) and not (('r' in text or 'R' in text) and _ENGLISH.search(text)):
-        return None
-    private = _PRIVATE.search(text)
-    forbidden = _DENY.search(text)
+    checked = _NEUTRAL.sub('·', text)
+    private, forbidden = _PRIVATE.search(checked), _DENY.search(checked)
     if not (forbidden or private):
         return None
     marker = {**({'forbidden': True} if forbidden else {}),
               **({'partner_id': channel if channel and channel != 'group' else ''} if private else {})}
     if len(text) > 65536:
-        # The direct API can accept book-sized input. Do not manufacture
-        # potentially millions of offsets when a directive is embedded in it.
         return marker
+    # Slice the original, never the normalized input. Offsets are Unicode code points.
     sentences = [item for item in _SENTENCE.finditer(text) if item[0].strip()]
     modes = {}
+    block = None
     for i, item in enumerate(sentences):
-        part = item[0]
-        mode = 'forbidden' if _DENY.search(part) else 'private' if _PRIVATE.search(part) else ''
-        if not mode:
-            continue
-        if modes.get(i) != 'forbidden':
-            modes[i] = mode
-        remainder = _DENY.sub('', _PRIVATE.sub('', part))
-        if _DIRECTIVE.fullmatch(remainder):
-            target = i + 1 if i == 0 or part.rstrip().endswith(('：', ':')) else i - 1
-            if 0 <= target < len(sentences) and modes.get(target) != 'forbidden':
-                modes[target] = mode
+        part = _NEUTRAL.sub('·', item[0])
+        if _PUBLIC.match(part):
+            block = None
+        mode = 'forbidden' if _DENY.search(part) else 'private' if _PRIVATE.search(part) else None
+        if mode:
+            bare = _notice_only(part)
+            next_line = i + 1 < len(sentences) and re.search(r'[\r\n]', text[item.end():sentences[i+1].start()])
+            if (_HEADING.search(part) or bare and (not i or next_line or part.rstrip().endswith(('：', ':')))
+                    or next_line and ('：' in part or ':' in part)):
+                block = mode
+            elif bare:
+                # A standalone qualification at the end may refer to several lines.
+                # Only an explicit public boundary can narrow that ambiguous subject.
+                for j in range(i - 1, -1, -1):
+                    if _PUBLIC.match(sentences[j][0]) or j in modes:
+                        break
+                    modes[j] = mode
+        if block or mode:
+            modes[i] = 'forbidden' if 'forbidden' in (block, mode) else 'private'
+    if not modes:
+        return marker
     spans = [{'start': sentences[i].start(), 'end': sentences[i].end(), 'mode': mode}
              for i, mode in sorted(modes.items())]
-    if not spans:
-        return None
-    return {**marker, 'spans': spans}
+    return {**marker, 'spans': spans, 'version': 2}
 
 
 def rules(message, channel=None):
     if 'memory_privacy' in message:
         marker = message['memory_privacy']
-        return marker if isinstance(marker, dict) and marker else {'forbidden': True}
+        if not isinstance(marker, dict) or not marker:
+            return {'forbidden': True}
+        if 'spans' in marker and marker.get('version') != 2:
+            # Older spans could exclude only the heading of a multi-line secret.
+            # Keep the stricter rule without editing history or restoring a removed right.
+            latest = identify(message.get('text', message.get('content')), channel)
+            if latest and latest.get('spans') != marker['spans']:
+                return {'forbidden': True}
+        return marker
     if message.get('role', 'user') not in ('user', 'human'):
         return None
     return identify(message.get('text', message.get('content')), channel)
 
 
-def bind_user(message, channel, *, recipients=()):
+def bind_user(message, channel, *, recipients=(), scope='auto'):
+    """Only the server binds the reader. Explicit controls can only tighten the text policy."""
+    if scope not in ('auto', 'pair', 'forbidden'):
+        raise ValueError('请选择本条消息的记忆范围。')
     marker = identify(message['text'], channel)
+    if scope != 'auto':
+        marker = {k: v for k, v in (marker or {}).items() if k in ('forbidden', 'partner_id')}
+        if scope == 'pair':
+            marker['partner_id'] = channel if channel != 'group' else ''
+        else:
+            marker['forbidden'] = True
     if marker:
         if 'partner_id' in marker and (not marker['partner_id'] or any(p != channel for p in recipients)):
             raise ValueError('这段内容仅限两人阅读，请在指定伙伴的私聊中发送。')
@@ -78,11 +106,25 @@ def bind_user(message, channel, *, recipients=()):
     return marker
 
 
+def turn_notice(marker):
+    """Describe the server-enforced scope without modifying the original message."""
+    if not marker:
+        return ''
+    if marker.get('spans'):
+        return '\n本轮含受限内容。仅按原文指定范围整理，保密片段不得公开或交接，禁记片段及其推断均跳过。'
+    if marker.get('forbidden'):
+        return '\n本轮禁记。不要从本条、回答或推断整理任何记忆，不要转交这些内容。'
+    return '\n本轮仅你和用户可读，不得转交或写入共享记忆。如需保留，仅按两人范围填写 private=true。'
+
+
 def inherit(target, marker):
     """A generated answer may paraphrase anything it read. Never reuse input offsets."""
     if not marker:
         return
     prior = target.setdefault('memory_privacy', {})
+    # An inherited restriction covers the complete derived record.
+    prior.pop('spans', None)
+    prior.pop('version', None)
     if marker.get('forbidden'):
         prior['forbidden'] = True
     if 'partner_id' in marker:
@@ -110,8 +152,8 @@ def restrict_previous(room, current):
     """
     marker = current.get('memory_privacy')
     text = current.get('text', current.get('content', ''))
-    if (not marker or len(text) > 100 or not _PREVIOUS.search(text)
-            or not _DIRECTIVE.fullmatch(_DENY.sub('', _PRIVATE.sub('', text)).rstrip('！!'))):
+    if (not marker or len(text) > 100 or not _notice_only(text)
+            or not (_PREVIOUS.search(text) or re.search(r'不要告诉|别告诉|不要记录|不要记住|请保密', text))):
         return
     side = current.get('location', {}).get('side', 'chat')
     since = (room.get('chapters') or [{}])[-1].get('at', 0)
@@ -238,7 +280,7 @@ def history_view(room, current, request):
     inherit(request, direct)
     # An abstract visibility notice has no payload. A separate phrase may be
     # offered for manual publication only if the turn saw no private material.
-    if (direct and len(markers) == 1 and _NOTICE.fullmatch(current['text'])
+    if (direct and direct.get('spans') and len(markers) == 1 and _NOTICE.fullmatch(current['text'])
             and not any(current.get(key) for key in ('quotes', 'references', 'object_references', 'choice_reply'))):
         request['notice_only'] = True
     if not markers:

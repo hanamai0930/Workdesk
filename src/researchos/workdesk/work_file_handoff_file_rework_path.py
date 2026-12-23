@@ -109,9 +109,7 @@ class WorkFileHandoffFileReworkPath(WorkFileHandoffUnitRevisionPath):
             keys.add('write_before_baseline')
             self.s.work_file_rework_applications.require_baseline(baseline)
         driver = self.s.collaboration.get(db, 'work_driver_revision', 'driver-version:' + run['driver_revision'])
-        cooperative = {k:run[k] for k in ('item_id','driver_id','generation','driver_revision','plan_id',
-            'plan_version','unit_key','unit_revision','input_version','authorization')}
-        cooperative['source_item_revision'] = run['item_revision']
+        cooperative = self._cooperative(db, plan, run, spec)
         selected = self.s.resources.selection(db, unit['member']['reference']['member_id'])
         if (set(frozen) != keys or frozen.get(context_key) != context or
                 frozen.get('write_before_baseline') != baseline or

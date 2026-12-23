@@ -12,12 +12,12 @@ class ChildExecution:
 
     def _reserved(self, run, task, attempt, plan, unit, reserved, owner):
         sources, db, ledger = self.sources, self.db, self.ledger
+        from .work_handoff_reservation import original_baseline
         if (task['state'] != 'RESERVED' or task['grant'] is not None or
                 task['spec'].get('runtime_mode') != 'official' or task['spec'].get('work_mode') != 'cooperative' or
                 attempt['result'] is not None or attempt['reconciliation'] is not None or
                 attempt['state'] != 'RESERVED' or attempt['deadline'] != 0 or attempt['stop_requested'] != 0 or
                 attempt['session_id'] != run['initial_session_id'] or attempt['turn_id'] is not None or
-                attempt['baseline'] != {'runtime_mode': 'official'} or
                 db.execute('SELECT COUNT(*) FROM attempts WHERE task_id=?', (task['id'],)).fetchone()[0] != 1):
             raise ValueError('审阅保留须为尚未运行的准确首次官方attempt。')
         c._uuid(run['initial_session_id'])
@@ -39,6 +39,7 @@ class ChildExecution:
             raise ValueError('审阅保留不属于当前实际程序版本。')
         spec = task['spec']
         expected = {'owner': attempt['owner'], 'runtime_mode': 'official', 'human_note': '',
+            **original_baseline(db, task, attempt),
             'implementation_revision': body['implementation_revision'], 'resume_mode': None,
             'configuration_snapshot': {**{k: spec[k] for k in ('provider', 'model', 'effort', 'tier')},
                 'access': spec.get('access', 'inherit'), 'configuration': 'VENDOR_DEFAULTS'},

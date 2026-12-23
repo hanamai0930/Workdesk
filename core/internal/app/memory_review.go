@@ -162,7 +162,9 @@ func (o reviewOrigin) source(s *storage.Session, d memoryDraft, closing bool) (m
 	if o.RoomData != nil {
 		id := o.Message
 		if d.SourceID != "" && d.SourceID != id {
-			if !closing && d.TopicID == "" {
+			// A restricted writer must not attach a private summary to a
+			// different, apparently public source when closing a topic.
+			if o.Restricted || !closing && d.TopicID == "" {
 				return ref, errRestricted
 			}
 			id = d.SourceID

@@ -855,6 +855,21 @@
     width: 27px;
     height: 26px;
   }
+  .workspace-frame .composebar .wd-memory-scope {
+    width: 6.8em;
+    min-height: 26px;
+    cursor: pointer;
+    padding-inline: 5px 1px;
+  }
+  .workspace-frame .composebar .wd-memory-scope[data-restricted],
+  .workspace-frame .wd-memory-scope-note {
+    color: var(--accent);
+    font-weight: 600;
+  }
+  .workspace-frame .composebar .wd-memory-scope[data-restricted] {
+    width: 7.9em;
+    background: color-mix(in srgb, currentColor 9%, transparent);
+  }
   .workspace-frame .composebar .ico svg {
     width: 15px;
     height: 15px;
@@ -1946,7 +1961,22 @@
     color:var(--accent); background:var(--pale); border-radius:6px; padding:2px 6px;
   }
   .workspace-frame .wd-chat-metered { display:block; margin:2px 6px 0; color:var(--muted); font-size:12px; overflow-wrap:anywhere; }
-  .workspace-frame .wd-chat-hash { font-size:11px; overflow-wrap:anywhere; }
+  .workspace-frame .wd-chat-hash,
+  .workspace-frame .wd-version-checksum { font-size:12px;overflow-wrap:anywhere;color:var(--muted); }
+  .workspace-frame .wd-version-tools { display:flex;gap:4px 12px;flex-wrap:wrap;align-items:center;margin-bottom:5px; }
+  .workspace-frame .wd-version-checksum summary { cursor:pointer;padding-block:5px; }
+  .workspace-frame .wd-version-checksum summary:hover { color:var(--accent); }
+  .workspace-frame .wd-version-checksum[open] { flex-basis:100%;min-width:0; }
+  .workspace-frame .wd-version-hash { display:flex;align-items:center;flex-wrap:wrap;gap:5px 9px;margin-block:4px 8px; }
+  .workspace-frame .wd-version-hash code { flex-basis:100%;min-width:0;overflow-wrap:anywhere;user-select:all;color:var(--ink); }
+  .workspace-frame .wd-version-file { display:block;font-size:14px;overflow-wrap:anywhere;margin-bottom:7px; }
+  .workspace-frame .wd-chat-version .wd-version-state {
+    margin:0 0 8px;padding:7px 10px;border-radius:7px;font-size:13px;line-height:1.5;background:var(--workspace-bg);
+  }
+  .workspace-frame .wd-chat-version .wd-version-state[data-changed=true] {
+    color:light-dark(#865018,#ffd49a);background:light-dark(#fff6e9,#443424);
+  }
+  .workspace-frame .wd-chat-version .tabs .chip[data-changed=true] { border-color:var(--accent);color:var(--accent);font-weight:600; }
   .workspace-frame .wd-chat-version pre,
   .workspace-frame .wd-chat-target pre {
     margin:6px 0;

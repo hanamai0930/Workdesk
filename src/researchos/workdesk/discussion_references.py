@@ -81,6 +81,7 @@ def directory(service,db,query=''):
     if not isinstance(query,str) or len(query)>200:
         raise ValueError('引用搜索文字最多200字。')
     records=[]
+    protected_titles=set()
     restricted = {row[0] for row in db.execute("""SELECT coalesce(data->>'$.task_id',data->>'$.item_id')
         FROM collaboration WHERE kind IN ('workspace_work','workspace_collaboration')
         AND json_extract(data,'$.memory_privacy') IS NOT NULL""")}
@@ -114,6 +115,10 @@ def directory(service,db,query=''):
             if kind == 'discussion':
                 # A user can tighten the scope after a task has completed.
                 hidden = memory_privacy.room_markers(row)
+                if hidden:
+                    place = (row.get('location') or {}).get('chat_id')
+                    if place:
+                        protected_titles.add(place)
                 restricted.update(m['source']['task_id'] for m in row.get('messages', ())
                                   if m['id'] in hidden and (m.get('source') or {}).get('task_id'))
             if kind=='chat' and db.execute("SELECT 1 FROM collaboration WHERE kind='ui_chat_deleted' AND json_extract(data,'$.chat_id')=?",(row['id'],)).fetchone():
@@ -122,13 +127,25 @@ def directory(service,db,query=''):
             if display.get('deleted'):
                 continue
             records.append({'kind':kind,'id':row['id'],'title':display.get('title') or row.get('title') or '未命名聊天',
+                '_chat':(row.get('location') or {}).get('chat_id'),
                 'project_id':display.get('project',row.get('project_id',row.get('project'))),
                 'state':'RUNNING' if row.get('pending') else row.get('state','SAVED'),
                 'revision':row.get('revision',0),'updated':row.get('updated',row.get('created',0)),'href':href+row['id']})
     visible=[]
+    checked_titles={}
     for entry in records:
         if entry['kind'] == 'task' and entry['id'] in restricted:
             continue
+        place = entry.pop('_chat', None)
+        if place in protected_titles:
+            # A sibling channel may still carry an old automatic title after
+            # its source has been restricted. Resolve the current chat once.
+            if place not in checked_titles:
+                try:
+                    checked_titles[place] = service.workspace_chats.chat(db, place)['title']
+                except ValueError:
+                    checked_titles[place] = '未命名聊天'
+            entry['title'] = checked_titles[place]
         entry['title'] = memory_privacy.public_text(entry['title'], '未命名记录')
         try:
             entry['project_id']=source_project(service,db,'item' if entry['kind']=='cooperation' else entry['kind'],entry['id'],entry['project_id'])
@@ -414,7 +431,8 @@ def prompt_context(service,db,refs):
     for ref in refs:
         if ref.get('unavailable') or not ref.get('snapshot_id'):
             raise ValueError('引用来源已删除或不可读取，请重新引用其他记录。')
-        if not any(r['kind']==ref['kind'] and r['id']==ref['id'] and r['project_id']==ref['project_id'] for r in candidates):
+        entry = next((r for r in candidates if r['kind']==ref['kind'] and r['id']==ref['id'] and r['project_id']==ref['project_id']), None)
+        if not entry:
             raise ValueError('引用来源已删除或项目范围已变化，请重新引用。')
         saved=service.collaboration.get(db,SNAPSHOT,ref['snapshot_id'])
         if saved['snapshot_hash']!=ref['snapshot_hash'] or digest(saved['snapshot'])!=ref['snapshot_hash']:
@@ -432,6 +450,11 @@ def prompt_context(service,db,refs):
                     expected = item.get('original_text_sha256') or text_hash(item['text'])
                     if item['id'] not in visible or text_hash(visible[item['id']]) != expected:
                         raise ValueError('原文阅读权限已收窄，请重新引用可共享的片段。')
+        # Do not modify a frozen snapshot or replay a title whose source
+        # is no longer public. Preserve ordinary renames.
+        if (ref['kind'] in ('discussion', 'chat', 'dialogue') and saved['snapshot'].get('title') != entry['title']
+                and (hidden or entry['title'] in ('新聊天', '未命名聊天', '未命名记录'))):
+            raise ValueError('原文阅读权限已收窄，请重新引用可共享的片段。')
         result.append({'captured_at':saved['captured_at'],'snapshot_hash':saved['snapshot_hash'],'mode':saved['mode'],
                        'content':saved['snapshot']})
     if len(canonical(result))>140000:

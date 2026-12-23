@@ -307,9 +307,7 @@ class WorkFileHandoffReworkPath(WorkFileHandoffChain):
         if context is not None:
             keys.add(context_key)
         driver = self.s.collaboration.get(db, 'work_driver_revision', 'driver-version:' + run['driver_revision'])
-        cooperative = {k:run[k] for k in ('item_id','driver_id','generation','driver_revision','plan_id',
-            'plan_version','unit_key','unit_revision','input_version','authorization')}
-        cooperative['source_item_revision'] = run['item_revision']
+        cooperative = self._cooperative(db, plan, run, spec)
         if (set(frozen) != keys or frozen.get(context_key) != context or
                 run['cooperative'] != cooperative or frozen['item_revision'] != run['item_revision'] or
                 run['driver_id'] != edge['paused_driver']['id'] or

@@ -125,6 +125,30 @@ export function WorkspaceWorkTargets({projectId,targets,fixed,quiet,picking,onPi
   </div>;
 }
 
+function ChecksumValue({sha256}:{sha256:string}){
+  const [notice,setNotice]=useState('');
+  async function copy(){
+    try{
+      await navigator.clipboard.writeText(sha256);
+      setNotice('已复制校验值');
+    }catch{
+      setNotice('无法自动复制，请选中校验值手动复制。');
+    }
+  }
+  return <div className="wd-version-hash">
+    <code>{sha256}</code>
+    <button type="button" className="chip" onClick={()=>void copy()}>复制校验值</button>
+    {notice&&<span role="status">{notice}</span>}
+  </div>;
+}
+
+function VersionChecksum({sha256,current}:{sha256:string;current?:boolean}){
+  return <details className="wd-version-checksum" key={sha256}>
+    <summary>{current?'当前文件':'文件'}校验值</summary>
+    SHA-256 <ChecksumValue sha256={sha256}/>
+  </details>;
+}
+
 function VersionFile({id,attempt,tab,version,onReference}:{id:string;attempt:string;tab:'before'|'after'|'current';
   version:Version;onReference?:(reference:WorkspaceObjectReference)=>void}) {
   const [file,setFile]=useState<WorkspaceFilePreview>();
@@ -149,8 +173,10 @@ function VersionFile({id,attempt,tab,version,onReference}:{id:string;attempt:str
   if(!preview)return <p role="status">正在读取文件版本…</p>;
   const actions=versionActions(id,attempt,tab,version.file,preview);
   return <FileSurface className="wd-chat-file-preview" file={actions}>
-    <FileTools file={actions}/>
-    <p className="wd-chat-hash">SHA-256 <code>{version.sha256}</code></p>
+    <div className="wd-version-tools">
+      <FileTools file={actions}/>
+      <VersionChecksum sha256={version.sha256}/>
+    </div>
     <FileObjectContents preview={preview} onSheet={setSheet} onReference={onReference?locator=>onReference({...locator,
       file:version.file,sha256:version.sha256,...(tab==='current'?{}:{version:{id,attempt_id:attempt,tab}})}):undefined}/>
   </FileSurface>;
@@ -188,6 +214,7 @@ function VersionPreview({id,attempt,initial,initialFile,onReference,onContinue,o
   if(!version)return <p role="status">正在读取文件版本…</p>;
   const selected=active==='before'?version.before:active==='after'?version.after:undefined;
   const after=version.after;
+  const changed=!!after&&version.current!==undefined&&version.current?.sha256!==after.sha256;
   const compareObjects=active==='diff'&&version.before&&after&&(version.before.kind!=='text'||after.kind!=='text');
   const compareCurrent=active==='current'&&version.current&&after&&(version.current.kind!=='text'||after.kind!=='text');
   async function undo() {
@@ -214,12 +241,15 @@ function VersionPreview({id,attempt,initial,initialFile,onReference,onContinue,o
     {version.files.length>1&&<label>查看文件<select value={version.file} onChange={event=>{
       setSelectedFile(event.target.value);setVersion(undefined);setConfirm(false);setUndoError('');setNotice('');
     }}>{version.files.map(file=><option key={file}>{file}</option>)}</select></label>}
+    {version.files.length===1&&<strong className="wd-version-file">{version.file}</strong>}
+    {after&&version.undo_block&&<p className="wd-version-state" data-changed={changed} role="status">{version.undo_block}</p>}
     <div className="tabs">
       {([['before','改前版本'],['after','交付版本'],['diff','修改差异'],['current','交付与当前']] as const)
         .filter(([key])=>key==='before'||(key==='current'?version.current!==undefined:after)).map(([key,label])=>
-        <button key={key} type="button" className={'chip'+(active===key?' on':'')} aria-pressed={active===key} onClick={()=>setActive(key)}>{label}</button>)}
+        <button key={key} type="button" className={'chip'+(active===key?' on':'')} data-changed={key==='current'&&changed}
+          aria-pressed={active===key} onClick={()=>setActive(key)}>{label}</button>)}
     </div>
-    {active==='current'&&version.current&&!compareCurrent&&<p className="wd-chat-hash">当前 SHA-256 <code>{version.current.sha256}</code></p>}
+    {active==='current'&&version.current&&!compareCurrent&&<VersionChecksum sha256={version.current.sha256} current/>}
     {selected&&(active==='before'||active==='after')?<VersionFile key={active+':'+selected.file} id={id} attempt={attempt}
       tab={active} version={selected} onReference={onReference}/>:
       active==='before'?<p>本轮开始时此文件尚不存在。</p>:
@@ -249,7 +279,6 @@ function VersionPreview({id,attempt,initial,initialFile,onReference,onContinue,o
       <button type="button" className="chip" onClick={()=>void undo()}>确认撤销</button>
       <button type="button" className="chip" onClick={()=>setConfirm(false)}>取消</button>
     </div>}
-    {after&&version.undo_block&&<p role="status">{version.undo_block}</p>}
     {undoError&&<p role="alert">{undoError}</p>}{notice&&<p role="status">{notice}</p>}
     {unknown&&<button type="button" className="chip" disabled={busy} onClick={()=>void checkReceipt()}>核对原撤销回执</button>}
   </section>;
@@ -511,9 +540,9 @@ export function WorkInspector({id,view,onDelivered,onClose,onFollowup,onRefresh,
           </ul></details>}
            {fixed&&instruction.attempt_id&&<button type="button" className="chip" onClick={()=>setVersion({attempt:instruction.attempt_id,tab:'before'})}>查看本轮原稿</button>}
            {Boolean(Object.keys(instruction.baselines||{}).length||work.file)&&<details><summary>改前文件指纹</summary>
-             {Object.entries(instruction.baselines||(work.file?{[work.file]:instruction.baseline}:{})).map(([file,baseline])=><p key={file} className="wd-chat-hash">
-               {file} · {baseline?<>改前 SHA-256 <code>{baseline.sha256}</code></>:'本轮开始时尚不存在'}
-             </p>)}
+             {Object.entries(instruction.baselines||(work.file?{[work.file]:instruction.baseline}:{})).map(([file,baseline])=><div key={file} className="wd-chat-hash">
+               {file} · {baseline?<>改前 SHA-256 <ChecksumValue key={baseline.sha256} sha256={baseline.sha256}/></>:'本轮开始时尚不存在'}
+             </div>)}
            </details>}
         </section>)}
         {!!work.source_messages?.length&&<details className="detailbox">
