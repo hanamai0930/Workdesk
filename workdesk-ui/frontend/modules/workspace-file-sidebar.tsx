@@ -26,7 +26,7 @@ export async function uploadWorkspaceFile(project:string,local:File){
 export type WorkspaceFilePreview={file:string;kind:string;sha256:string;content?:string;image?:string;mime?:string;data?:string;
   paragraphs?:string[];sheets?:string[];sheet?:string;columns?:number;rows?:string[][]};
 type Region={x:number;y:number;width:number;height:number};
-type Locator={kind:'file'}|{kind:'delivery'}|{kind:'text';start:number;end:number}|{kind:'page';page:number}|{kind:'paragraph';paragraph:number}|
+type Locator={kind:'file';folder?:string}|{kind:'delivery'}|{kind:'text';start:number;end:number}|{kind:'page';page:number}|{kind:'paragraph';paragraph:number}|
   {kind:'column';sheet:string;column:number}|({kind:'region'}&Region)|{kind:'time';seconds:number};
 export type WorkspaceObjectReference=Locator & {file:string;sha256:string;version?:{id:string;attempt_id:string;tab:'before'|'after'}};
 export type FrozenWorkspaceObject=WorkspaceObjectReference & {text:string;snapshot_id?:string};
@@ -34,15 +34,19 @@ const PdfPreview=lazy(async()=>({default:(await import('./document-preview')).Pd
 
 const columnName=(index:number)=>index<26?String.fromCharCode(65+index):'A'+String.fromCharCode(65+index-26);
 export function objectReferenceLabel(value:WorkspaceObjectReference) {
+  return value.file+' · '+objectReferenceDetail(value);
+}
+
+export function objectReferenceDetail(value:WorkspaceObjectReference) {
   switch(value.kind){
-    case 'file':return value.file+' · 完整文件';
-    case 'delivery':return value.file+' · 已选交付版本';
-    case 'text':return `${value.file} · 字符 ${value.start+1}–${value.end}`;
-    case 'page':return `${value.file} · 第 ${value.page} 页`;
-    case 'paragraph':return `${value.file} · 第 ${value.paragraph} 段`;
-    case 'column':return `${value.file} · ${value.sheet?value.sheet+' · ':''}${columnName(value.column-1)} 列`;
-    case 'region':return `${value.file} · 图像选区`;
-    case 'time':return `${value.file} · ${value.seconds.toFixed(2)} 秒`;
+    case 'file':return '完整文件';
+    case 'delivery':return '已选交付版本';
+    case 'text':return `字符 ${value.start+1}–${value.end}`;
+    case 'page':return `第 ${value.page} 页`;
+    case 'paragraph':return `第 ${value.paragraph} 段`;
+    case 'column':return `${value.sheet?value.sheet+' · ':''}${columnName(value.column-1)} 列`;
+    case 'region':return `图像选区`;
+    case 'time':return `${value.seconds.toFixed(2)} 秒`;
   }
 }
 
@@ -171,8 +175,12 @@ export function projectFile(project:string,file:string,preview?:WorkspaceFilePre
   return previewActions({source:'project',project,file},'v1/file-inspect?'+new URLSearchParams({project,file,objects:'1'}),preview);
 }
 
-export function WorkspaceObjectSource({object}:{object:FrozenWorkspaceObject}) {
-  const [open,setOpen]=useState(false);
+export function versionFile(object:FrozenWorkspaceObject,preview?:WorkspaceFilePreview){
+  return previewActions({source:'object',id:object.snapshot_id||'',file:object.file,sha256:object.sha256},
+    'v1/workspace-object-version?'+new URLSearchParams({id:object.snapshot_id||''}),preview);
+}
+
+export function useObjectPreview(object:FrozenWorkspaceObject,open:boolean){
   const [sheet,setSheet]=useState(object.kind==='column'?object.sheet:undefined);
   const [preview,setPreview]=useState<WorkspaceFilePreview>();
   const [error,setError]=useState('');
@@ -188,9 +196,13 @@ export function WorkspaceObjectSource({object}:{object:FrozenWorkspaceObject}) {
       }).catch(cause=>{if(!ctl.signal.aborted)setError(cause.message);});
     return ()=>ctl.abort();
   },[object.snapshot_id,object.file,object.sha256,sheet,open]);
+  return {file:versionFile(object,preview),preview,error,setSheet};
+}
+
+export function WorkspaceObjectSource({object}:{object:FrozenWorkspaceObject}) {
+  const [open,setOpen]=useState(false);
+  const {file,preview,error,setSheet}=useObjectPreview(object,open);
   const label=objectReferenceLabel(object);
-  const file=previewActions({source:'object',id:object.snapshot_id||'',file:object.file,sha256:object.sha256},
-    'v1/workspace-object-version?'+new URLSearchParams({id:object.snapshot_id||''}),preview);
   const {show,menu}=useFileMenu(file,open?undefined:element=>element.click());
   if(!object.snapshot_id)return <blockquote><strong>{label}</strong>{object.text&&<p>{object.text}</p>}</blockquote>;
   return <details className="detailbox wd-chat-file-preview" onToggle={event=>setOpen(event.currentTarget.open)}>

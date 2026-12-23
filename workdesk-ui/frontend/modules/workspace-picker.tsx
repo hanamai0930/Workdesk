@@ -160,7 +160,7 @@ export function WorkspacePicker({startFiles,startChat,project,projectName,chats,
     else if(!all&&!startChat)go('all');
     else dismiss(true);
   }
-  async function attach(item:File|string){
+  async function attach(item:File|string,sourceFolder?:string){
     if(!project||busy)return;
     const staged=localFiles?.count||0;
     if(objects.length+staged>=8){setError('最多引用 8 个文件对象，请先移除一项。');return;}
@@ -173,7 +173,12 @@ export function WorkspacePicker({startFiles,startChat,project,projectName,chats,
       const names=new Set(files.map(file=>file.file));
       const retained=objects.filter(obj=>obj.kind!=='file'||!names.has(obj.file));
       if(retained.length+files.length+staged>8)throw Error('选中了 '+files.length+' 个文件，每条消息最多引用 8 项。请进入文件夹单独选择。');
-      const additions=files.map(({file,sha256})=>({kind:'file' as const,file,sha256}));
+      const additions=files.map(({file,sha256})=>{
+        // Picking the same file again updates its version without splitting a selected folder.
+        const previous=objects.find(ref=>ref.kind==='file'&&ref.file===file);
+        const folder=sourceFolder||(previous?.kind==='file'?previous.folder:undefined);
+        return {kind:'file' as const,file,sha256,...(folder?{folder}:{})};
+      });
       if(root.current?.isConnected){update({objects:[...retained,...additions]});dismiss(true);}
     }catch(reason){setError(errorText(reason));}finally{setBusy(false);}
   }
@@ -254,7 +259,7 @@ export function WorkspacePicker({startFiles,startChat,project,projectName,chats,
       }
     }else{
       if(!all&&!q){
-        if(folder)rows.push({key:'folder',icon:FolderPlus,label:'引用此文件夹',hint:'包含子文件夹，最多 8 个文件',run:()=>void attach(folder)});
+        if(folder)rows.push({key:'folder',icon:FolderPlus,label:'引用此文件夹',hint:'包含子文件夹，最多 8 个文件',run:()=>void attach(folder,folder)});
         else if(!localFiles)rows.push({key:'upload',icon:Upload,label:'导入本机文件',hint:'复制到项目并引用',run:()=>local.current?.click()});
       }
       if(!directory)notices.push('正在读取文件…');

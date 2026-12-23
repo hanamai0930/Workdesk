@@ -9,6 +9,7 @@ import math
 from pathlib import Path
 import re
 import tempfile
+from threading import Lock
 from zipfile import ZipFile
 
 from . import workspace
@@ -20,7 +21,8 @@ from .workspace_context import HANDOFF_ORIGINAL_BYTES, HANDOFF_ORIGINAL_LIMIT
 
 MEDIA = {'.mp4': 'video/mp4', '.webm': 'video/webm', '.mp3': 'audio/mpeg',
          '.wav': 'audio/wav', '.ogg': 'audio/ogg', '.m4a': 'audio/mp4'}
-IMAGES = {'.png', '.jpg', '.jpeg', '.gif', '.webp'}
+IMAGES = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp'}
+_THUMBNAIL_LOCK = Lock()
 SNAPSHOT = 'workspace_object_blob'
 NATIVE_INPUT = 'workspace_object_native_input'
 NATIVE_LOCATORS = {'page', 'region', 'time', 'delivery', 'file'}
@@ -79,6 +81,38 @@ def load_blob(service, db, identity):
     if identity != 'workspace-object:' + digest(fields):
         raise ValueError('保存的文件对象与对应版本不一致。')
     return {**checked_blob(service.locations.data, blob_path(record['sha256']), record), 'file': file}
+
+
+def load_thumbnail(service, identity):
+    """Bound concurrent decodes without holding a database connection during resizing."""
+    from PIL import Image, ImageOps
+    from .attachments import verify_format
+
+    with _THUMBNAIL_LOCK:
+        with service.store.read() as db:
+            record = load_blob(service, db, identity)
+        name, raw = record['file'], record['raw']
+        mime = IMAGES.get(Path(name).suffix.lower())
+        if not mime:
+            raise ValueError('该文件没有图片缩略图。')
+        verify_format({'file': name, 'kind': 'image', 'mime': mime}, raw)
+        try:
+            with Image.open(BytesIO(raw), formats=[mime.split('/')[1].upper()]) as source:
+                if source.width * source.height > 24_000_000 or max(source.size) > 32768:
+                    raise ValueError('图片尺寸超出缩略图范围。')
+                # Decode just the initial frame. Apply EXIF after reducing the longer edge.
+                source.thumbnail((480, 480), Image.Resampling.LANCZOS)
+                oriented = ImageOps.exif_transpose(source)
+                alpha = oriented.has_transparency_data
+                thumb = oriented.convert('RGBA' if alpha else 'RGB')
+                thumb.info.clear()
+                output = BytesIO()
+                thumb.save(output, format='PNG' if alpha else 'JPEG', quality=85)
+        except (Image.DecompressionBombError, OSError, SyntaxError, ValueError, TypeError, OverflowError) as exc:
+            raise ValueError('无法生成缩略图，请查看原文件。') from exc
+        prefix = 'data:image/png;base64,' if alpha else 'data:image/jpeg;base64,'
+        return {'file': name, 'sha256': record['sha256'], 'kind': 'image',
+                'image': prefix + base64.b64encode(output.getvalue()).decode()}
 
 
 def bind_native_inputs(service, db, result, references, *, handoff=(), room=None):
@@ -291,7 +325,7 @@ def prepare_native_inputs(service, db, task, attempt):
                 if total > workspace.MAX_ATTACHMENT_TOTAL:
                     raise ValueError('本回合引用的文件快照合计超过 32 MiB。')
                 destination = snapshots[key] = prepared.add(blob)
-            location = {k: ref[k] for k in ref.keys() - {'file', 'sha256', 'snapshot_id', 'text', 'version'}}
+            location = {k: ref[k] for k in ref.keys() - {'file', 'sha256', 'snapshot_id', 'text', 'version', 'folder'}}
             prepared.records.append({'file': blob['file'], 'sha256': blob['sha256'],
                                      'location': location, 'workspace_input': str(destination)})
         for label, body in archived:
@@ -320,7 +354,7 @@ def present_blob(record, *, objects=False, sheet=None, include_data=True):
     if suffix == '.pdf' and raw.startswith(b'%PDF-'):
         value.update(kind='pdf', mime='application/pdf')
     elif suffix in IMAGES:
-        mime = {'.png': 'image/png', '.jpg': 'image/jpeg', '.jpeg': 'image/jpeg', '.gif': 'image/gif', '.webp': 'image/webp'}[suffix]
+        mime = IMAGES[suffix]
         from .attachments import verify_format
         verify_format({'file': file, 'kind': 'image', 'mime': mime}, raw)
         value.update(kind='image', mime=mime)

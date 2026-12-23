@@ -53,8 +53,6 @@ def _resolve(service, ref, name, fingerprint):
         record = service.results.preview(ref['id'], name, ref['snapshot_hash'])
     elif source == 'native':
         record = service.results.images.preview(ref['scope'], ref['owner'], ref['entry'], fingerprint)
-        # A receipt's savedPath and caller-supplied filename are never filesystem authority.
-        record['file'] = f"生成图片-{fingerprint[:10]}.{record['mime'].split('/')[1]}"
     else:
         raise ValueError('文件来源无法核对。')
     raw = (base64.b64decode(record['data'], validate=True) if 'data' in record
@@ -68,6 +66,9 @@ def _file_path(service, ref):
     if not re.fullmatch('[0-9a-f]{64}', fingerprint):
         raise ValueError('缺少文件版本。')
     root, blob = _resolve(service, ref, name, fingerprint)
+    if ref['source'] == 'native' and name == f"生成图片-{fingerprint[:10]}{Path(blob['file']).suffix.replace('.jpg', '.jpeg')}":
+        # Old references can still open the same bytes, using the server-derived name.
+        name = blob['file']
     if (blob['file'] != name or blob['sha256'] != fingerprint or
             sha256(blob['raw']).hexdigest() != fingerprint):
         raise ValueError('文件与所选版本不一致，请重新查看。')

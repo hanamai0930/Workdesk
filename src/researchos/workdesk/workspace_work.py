@@ -13,7 +13,7 @@ from .discussion_rooms import text_hash
 from .result_records import answer_names, delivered_answer
 from .workspace_receipt_outcome import outcome
 from .store import ACTIVE, UNKNOWN, digest, uid
-from .workspace_objects import NATIVE_LOCATORS, NATIVE_OBJECT_LIMIT, blob_path, checked_blob, decode_upload, freeze_blob, load_blob, locator, present_blob
+from .workspace_objects import NATIVE_LOCATORS, NATIVE_OBJECT_LIMIT, blob_path, checked_blob, decode_upload, freeze_blob, load_blob, load_thumbnail, locator, present_blob
 
 
 SEND = 'workspace-work.send'
@@ -241,7 +241,8 @@ class WorkspaceWork:
         candidates = [message for message in room['messages'] if message.get('role') == 'assistant' and
                       (message.get('source') or {}).get('in_reply_to') in reply_to]
         excerpts = [{'member': (ref.get('member') or {}).get('name'), 'text': ref['text']} for ref in references]
-        goal = text + context
+        from .generated_images import image_title_prompt
+        goal = text + image_title_prompt(text) + context
         if base_attempt:
             goal += '\n\n本轮以已核对的上一版本为基础。'
         elif payload.get('base_mode') == 'current':
@@ -462,6 +463,11 @@ class WorkspaceWork:
             file = workspace.relative(fields.pop('file', None))
             expected = fields.pop('sha256', None)
             archived = fields.pop('version', None)
+            if 'folder' in fields:
+                # This label never authorizes a directory read. Only the pinned file is selected below.
+                folder = workspace.relative(fields.pop('folder'))
+                if fields != {'kind': 'file'} or 'version' in reference or not file.startswith(folder + '/'):
+                    raise ValueError('文件夹标记与所选项目文件不符。')
             prior = fields == {'kind': 'delivery'}
             if prior and (not allow_deliveries or not isinstance(archived, dict) or archived.get('tab') != 'after'):
                 raise ValueError('请选择 Work 的历史交付版本。')
@@ -531,7 +537,9 @@ class WorkspaceWork:
                 result.append(frozen)
         return result
 
-    def object_version(self, identity, sheet=None):
+    def object_version(self, identity, sheet=None, *, thumbnail=False):
+        if thumbnail:
+            return load_thumbnail(self.s, identity)
         with self.s.store.read() as db:
             return present_blob(load_blob(self.s, db, identity), objects=True, sheet=sheet)
 
@@ -539,7 +547,8 @@ class WorkspaceWork:
     def object_context(objects):
         if not objects:
             return ''
-        return '\n\n用户引用的文件对象（按所选文件版本定位）：\n' + json.dumps(objects, ensure_ascii=False)
+        files = [{key: value for key, value in ref.items() if key != 'folder'} for ref in objects]
+        return '\n\n用户引用的文件对象（按所选文件版本定位）：\n' + json.dumps(files, ensure_ascii=False)
 
     def linked(self, db, task, attempt):
         row = db.execute('SELECT data FROM collaboration WHERE kind=? AND id=?', (KIND, 'workspace-work:' + task['id'])).fetchone()

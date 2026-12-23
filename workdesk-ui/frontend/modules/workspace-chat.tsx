@@ -26,7 +26,8 @@ import {WorkspaceNavigation} from './workspace-navigation';
 import {hasOverview,WorkspaceProjectOverview} from './workspace-project-overview';
 import {WorkspaceFrame,WorkspacePaneBoundary} from './workspace-frame';
 import {WorkspaceLocationDialog,type ChatCreation,type LocationDialog,type LocationInput,type MigrationInput} from './workspace-location-dialogs';
-import {WorkspaceFileSidebar,WorkspaceObjectSource,type WorkspaceObjectReference} from './workspace-file-sidebar';
+import {WorkspaceFileSidebar,type WorkspaceObjectReference} from './workspace-file-sidebar';
+import {ChatAttachments,DraftFileBadge} from './workspace-attachments';
 import {PriorDeliveries} from './workspace-prior-deliveries';
 import {OptionalMethods,type WorkspaceMethod} from './workspace-methods';
 import {WorkspaceOriginals} from './workspace-originals';
@@ -209,7 +210,7 @@ function MessageCard({message,view,selected,focused,sourceSelection,onCompare,on
       <div className="meta"><b>{author}</b>{timeElement(message.at)}{message.source?.discussion_round&&<small>讨论第 {message.source.discussion_round} 轮</small>}</div>
       {message.source?.run_id&&<TurnActivity runId={message.source.run_id} active={false} deferred/>}
       {!!message.quotes?.length&&<QuoteList quotes={message.quotes} view={view}/>}
-      {message.object_references?.map((object,index)=><WorkspaceObjectSource key={index} object={object}/>)}
+      {!!message.object_references?.length&&<ChatAttachments objects={message.object_references}/>}
       {!!message.mentions?.length&&<div className="wd-chat-mentions" aria-label="本条点名">{message.mentions.map(member=><span key={member.connection_id}>@{partnerName(member.provider)} · {modelName(member.model)} · {member.api_reason?'API':effortLabel(member.effort)}</span>)}</div>}
       {message.delegation&&<small className="wd-delegation-history">{delegationLabel(message.delegation)}</small>}
       {message.handoff&&<small className="wd-delegation-history">
@@ -1786,7 +1787,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
           <IconButton label="取消接续" onClick={()=>cancelTeam(entry,side)}><X/></IconButton></div>}
         {(entry.quotes.length>0||entry.objects.length>0||entry.localFiles.length>0)&&<div className="wd-draft-references">
           {entry.localFiles.map(({file,project},index)=><div className="quotechip" key={'local:'+index} title={file.name+(project?' · 发送时复制到项目':' · 随本条消息发送')}>
-            <FileText aria-hidden="true"/><span className="cut">{file.name}</span><small>{fileSize(file.size)}</small>
+            <DraftFileBadge name={file.name} local={file}/><span className="cut">{file.name}</span><small>{fileSize(file.size)}</small>
             <IconButton label="移除文件引用" onClick={()=>{setActionError('');changeDraft({localFiles:entry.localFiles.filter((_,i)=>index!==i)},side);}}><X/></IconButton>
           </div>)}
           {entry.quotes.map(quote=>{
@@ -1795,7 +1796,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
             return <div className="quotechip" key={quoteKey(quote)}><span className="cut" title={label}>#{label}</span>
               <IconButton label="移除引用" onClick={()=>changeDraft({quotes:entry.quotes.filter(item=>quoteKey(item)!==quoteKey(quote))},side)}><X/></IconButton></div>;
           })}
-          {entry.objects.map((item,index)=><div className="quotechip" key={JSON.stringify(item)}><FileText/>
+          {entry.objects.map((item,index)=><div className="quotechip" key={JSON.stringify(item)}>{onWork?<FileText/>:<DraftFileBadge name={item.file}/>}
             <span className="cut" title={item.file+' · '+item.sha256}>{item.kind==='file'?
               (entry.objects.some(other=>other.file!==item.file&&other.file.split('/').pop()===item.file.split('/').pop())?item.file:item.file.split('/').pop()):
               item.file+' · '+item.sha256.slice(0,8)}</span>
