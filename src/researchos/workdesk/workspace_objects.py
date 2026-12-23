@@ -12,6 +12,7 @@ import tempfile
 from zipfile import ZipFile
 
 from . import workspace
+from .contracts import bounded_text
 from .paths import atomic_bytes
 from .store import ACTIVE, digest
 from .workspace_context import HANDOFF_ORIGINAL_BYTES, HANDOFF_ORIGINAL_LIMIT
@@ -24,6 +25,23 @@ SNAPSHOT = 'workspace_object_blob'
 NATIVE_INPUT = 'workspace_object_native_input'
 NATIVE_LOCATORS = {'page', 'region', 'time', 'delivery', 'file'}
 NATIVE_OBJECT_LIMIT = 8
+
+
+def decode_upload(name, data):
+    """Read only the supplied bytes. A local filename is never a server-side path."""
+    name = bounded_text(name, '文件名', 120)
+    if '/' in name or '\\' in name or name != Path(name).name or any(ord(c) < 32 for c in name):
+        raise ValueError('上传文件名不支持。')
+    workspace.relative(name)
+    if not isinstance(data, str) or len(data) > 4 * ((workspace.MAX_BINARY + 2) // 3):
+        raise ValueError('上传内容格式不支持或超过 8 MiB。')
+    try:
+        raw = base64.b64decode(data, validate=True)
+    except ValueError:
+        raise ValueError('上传内容格式不支持。') from None
+    if not raw or len(raw) > workspace.MAX_BINARY:
+        raise ValueError('单个上传文件须为1字节至8MB。')
+    return {'file': name, 'bytes': len(raw), 'raw': raw, 'sha256': sha256(raw).hexdigest()}
 
 
 def blob_path(fingerprint):

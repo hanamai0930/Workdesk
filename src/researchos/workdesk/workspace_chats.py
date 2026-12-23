@@ -324,7 +324,7 @@ class WorkspaceChats:
             creation = {'project_id': payload.pop('project_id'), 'channel': payload.get('channel')}
             payload['chat_id'] = self.create(db, creation)['id']
         required = {'chat_id', 'channel', 'revision', 'text', 'mentions'}
-        if not required <= set(payload) <= required | {'references','quotes','mode','cooperation','retry_arrangement_once','discussion_rounds','object_references','method','side','choice','work_access','confirm_full_access','partner_access'}:
+        if not required <= set(payload) <= required | {'references','quotes','mode','cooperation','retry_arrangement_once','discussion_rounds','object_references','local_files','method','side','choice','work_access','confirm_full_access','partner_access'}:
             raise ValueError('聊天消息字段无效。')
         room = self.room(db, payload['chat_id'], payload['channel'])
         if type(payload['revision']) is not int or payload['revision'] != room['revision']:
@@ -334,6 +334,9 @@ class WorkspaceChats:
         pure = self.locations.kind(db, room['project_id']) == 'pure'
         if side not in ('chat', 'work') or side == 'work' and pure:
             raise ValueError('请选择可用的会话位置。')
+        local_files = 'local_files' in payload
+        if local_files and (not pure or side != 'chat' or forwarded is not None or 'object_references' in payload):
+            raise ValueError('本机附件仅可直接发到独立聊天，不能与项目引用混用。')
         if 'partner_access' in payload and (pure or not raw
                 or not isinstance(payload['partner_access'], dict)):
             raise ValueError('仅可为项目内已点名的伙伴设置操作权限。')
@@ -374,7 +377,7 @@ class WorkspaceChats:
         if previous and previous['at'] <= (room.get('chapters') or [{}])[-1].get('at', 0):
             previous = None
         # Only carry the immediately discussed, exact selection when the user refers to the original paragraph.
-        if (side == 'chat' and not choice_reply and not payload.get('quotes') and not payload.get('object_references')
+        if (side == 'chat' and not choice_reply and not local_files and not payload.get('quotes') and not payload.get('object_references')
                 and previous and previous['role'] == 'assistant' and isinstance(raw, list) and len(raw) == 1
                 and isinstance(raw[0], dict) and raw[0].get('connection_id') == (previous.get('member') or {}).get('connection_id')
                 and re.match(r'^(?:请)?(?:帮我)?(?:把|将)(?:刚才选中的|原文中的|刚才引用的)这段', text)):
@@ -387,7 +390,7 @@ class WorkspaceChats:
                 payload = {**payload, 'object_references': [{k: refs[0][k] for k in ('kind', 'file', 'sha256', 'start', 'end')}]}
         previous_work = previous.get('work_id') if previous and previous.get('role') == 'user' else None
         # An unresolved mention must not inherit the previous Work recipient.
-        if (raw == [] and side == 'chat' and not choice_reply and not payload.get('object_references') and
+        if (raw == [] and side == 'chat' and not choice_reply and not local_files and not payload.get('object_references') and
                 not re.search(r'(?<![a-zA-Z0-9_.+/-])[@＠]', text) and
                 requested_work(text, [], previous_work) in ('continue', 'extend')):
             raw = [member.get('reference', member) for member in previous.get('mentions', [])]
@@ -473,6 +476,10 @@ class WorkspaceChats:
             workspace_actions.initialize(self.s, db, room, msg, roster, pure, bindings)
             if msg.get('flow') and payload.get('retry_arrangement_once') and not pure:
                 msg['flow']['retry_arrangement_once'] = True
+        if (local_files or workspace_chat_api.has_uploaded_files(msg)) and any(member.get('api_reason') for member in mentions):
+            raise ValueError('纯文字 API 无法读取本机附件，请选择可用的工作端或移除附件。')
+        if local_files:
+            msg['object_references'] = self.s.workspace_work.chat_attachments(db, room['project_id'], payload['local_files'])
         known = {member['reference']['connection_id'] for member in room['participants']}
         room['participants'].extend(member for member in mentions if member['reference']['connection_id'] not in known)
         if display_side:

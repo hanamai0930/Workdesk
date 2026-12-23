@@ -1,16 +1,72 @@
-import {useEffect,useId,useLayoutEffect,useRef,useState,type KeyboardEvent} from 'react';
+import {useEffect,useId,useLayoutEffect,useRef,useState,type DragEvent,type KeyboardEvent} from 'react';
 import {ArrowLeft,Check,ChevronRight,FileText,Folder,FolderPlus,MessageSquare,Paperclip,Quote,Search,Sparkles,Upload,X,type LucideIcon} from 'lucide-react';
 import {coreClient} from '../core/client';
 import {partnerIds} from '../lib/partner-labels';
 import {messageAuthor,quoteRange,roomName,type CapturedQuote,type ChatRead,type WorkspaceChat} from './workspace-chat-data';
 import {capabilityKey,workspaceSkillOptions,type WorkspaceMethod} from './workspace-methods';
-import {uploadWorkspaceFile,type WorkspaceObjectReference} from './workspace-file-sidebar';
+import {encodeWorkspaceFile,uploadWorkspaceFile,type WorkspaceObjectReference} from './workspace-file-sidebar';
 import {matchingChats} from './workspace-units';
 import './workspace-picker.css';
 
 type Category='all'|'chat'|'skill'|'file';
 type Directory={files:{file:string;name:string;directory:boolean;bytes:number|null}[];limited?:boolean};
 type FileVersion={file:string;sha256:string;bytes:number};
+export type LocalAttachment={file:File;project:string|null};
+const uploaded=new WeakMap<LocalAttachment,WorkspaceObjectReference>();
+
+export function checkAttachments(files:LocalAttachment[],references:number,project:string|null){
+  if(files.length+references>8)return '每条消息最多添加 8 个文件或文件引用。';
+  if(!project&&references)return '独立聊天的本机附件不能和项目文件引用一起发送。';
+  if(files.some(item=>item.project!==project))return '聊天所属项目已变化，请移除本机附件后重新添加。';
+  if(files.some(({file})=>!file.size||file.size>8*1024*1024))return '请选择 1 字节至 8 MiB 的非空文件。';
+  const limit=project?32:8;
+  if(files.reduce((size,item)=>size+item.file.size,0)>limit*1024*1024)return '本条消息的附件合计不能超过 '+limit+' MiB。';
+  return '';
+}
+
+// Keep native File handles in the draft. Only an explicit send can copy files into a project.
+export async function prepareAttachments(files:LocalAttachment[],objects:WorkspaceObjectReference[],project:string|null){
+  const issue=checkAttachments(files,objects.length,project);
+  if(issue)throw Error(issue);
+  if(!project)return {local_files:await Promise.all(files.map(item=>encodeWorkspaceFile(item.file)))};
+  const references=objects.slice();
+  for(const item of files){
+    let reference=uploaded.get(item);
+    if(!reference){
+      const {file,sha256}=await uploadWorkspaceFile(project,item.file);
+      reference={kind:'file',file,sha256};
+      uploaded.set(item,reference);
+    }
+    references.push(reference);
+  }
+  return {object_references:references};
+}
+
+export function chatFileDrop(add?: (files:File[])=>void){
+  function accept(event:DragEvent<HTMLElement>){
+    if(!event.dataTransfer.types.includes('Files'))return false;
+    event.preventDefault();
+    event.stopPropagation();
+    event.dataTransfer.dropEffect=add?'copy':'none';
+    return true;
+  }
+  return {
+    onDragOverCapture(event:DragEvent<HTMLElement>){
+      if(accept(event)&&add)event.currentTarget.dataset.fileDrop='true';
+    },
+    onDragLeaveCapture(event:DragEvent<HTMLElement>){
+      if(!(event.relatedTarget instanceof Node&&event.currentTarget.contains(event.relatedTarget)))
+        delete event.currentTarget.dataset.fileDrop;
+    },
+    onDropCapture(event:DragEvent<HTMLElement>){
+      delete event.currentTarget.dataset.fileDrop;
+      if(!accept(event)||!add)return;
+      const data=event.dataTransfer;
+      const folder=Array.from(data.items).some(item=>item.kind==='file'&&item.webkitGetAsEntry?.()?.isDirectory);
+      add(folder?[]:Array.from(data.files));
+    },
+  };
+}
 export type PickerAction={label:string;icon:LucideIcon;hint?:string;shortcut?:string;run:()=>void};
 type Row=PickerAction & {key:string;group?:string;title?:string;next?:boolean;selected?:boolean};
 type Props={
@@ -18,12 +74,13 @@ type Props={
   startFiles:boolean;project:string|null;projectName?:string;chats:WorkspaceChat[];chatId:string;channel:string;
   method?:WorkspaceMethod;objects:WorkspaceObjectReference[];quotes:CapturedQuote[];allowSkills:boolean;allowReferences:boolean;
   actions:PickerAction[];chooseProject?:()=>void;
+  localFiles?:{count:number;independent:boolean;add:(files:File[])=>void};
   update:(patch:{method?:WorkspaceMethod;quotes?:CapturedQuote[];objects?:WorkspaceObjectReference[]})=>void;
   dismiss:(focus:boolean)=>void;
 };
 const tabs:Record<Category,string>={all:'全部',chat:'聊天',skill:'技能',file:'文件'};
 const normalize=(value:string)=>value.normalize('NFKC').toLowerCase().trim();
-const fileSize=(size:number)=>size<1024?size+' B':size<1048576?Math.ceil(size/1024)+' KB':(size/1048576).toFixed(1)+' MB';
+export const fileSize=(size:number)=>size<1024?size+' B':size<1048576?Math.ceil(size/1024)+' KB':(size/1048576).toFixed(1)+' MB';
 const errorText=(error:unknown)=>error instanceof Error?error.message:'读取失败，请重试。';
 const readDirectory=(url:string,signal:AbortSignal)=>coreClient.request<Directory>(url,{signal});
 const readConversation=(url:string,signal:AbortSignal)=>coreClient.request<ChatRead>(url,{signal});
@@ -43,7 +100,7 @@ function useSource<T>(url:string,read:(url:string,signal:AbortSignal)=>Promise<T
   return value?.url===url?value:undefined;
 }
 
-export function WorkspacePicker({startFiles,startChat,project,projectName,chats,chatId,channel,method,objects,quotes,allowSkills,allowReferences,actions,chooseProject,update,dismiss}:Props){
+export function WorkspacePicker({startFiles,startChat,project,projectName,chats,chatId,channel,method,objects,quotes,allowSkills,allowReferences,actions,chooseProject,update,dismiss,localFiles}:Props){
   const root=useRef<HTMLDivElement>(null),search=useRef<HTMLInputElement>(null),local=useRef<HTMLInputElement>(null);
   const id=useId();
   const [tab,setTab]=useState<Category>(startChat?'chat':startFiles?'file':'all');
@@ -105,7 +162,8 @@ export function WorkspacePicker({startFiles,startChat,project,projectName,chats,
   }
   async function attach(item:File|string){
     if(!project||busy)return;
-    if(objects.length>=8){setError('最多引用 8 个文件对象，请先移除一项。');return;}
+    const staged=localFiles?.count||0;
+    if(objects.length+staged>=8){setError('最多引用 8 个文件对象，请先移除一项。');return;}
     setError('');setBusy(true);
     try{
       const files=typeof item==='string'?(await coreClient.command<{selected:FileVersion[]}>('work.files-select',{project_id:project,files:[item],purpose:'reference'})).receipt.selected:
@@ -114,7 +172,7 @@ export function WorkspacePicker({startFiles,startChat,project,projectName,chats,
       if(!files.every(f=>typeof f.file==='string'&&/^[a-f0-9]{64}$/i.test(f.sha256)))throw Error('文件缺少版本信息，请重新选择。');
       const names=new Set(files.map(file=>file.file));
       const retained=objects.filter(obj=>obj.kind!=='file'||!names.has(obj.file));
-      if(retained.length+files.length>8)throw Error('选中了 '+files.length+' 个文件，每条消息最多引用 8 项。请进入文件夹单独选择。');
+      if(retained.length+files.length+staged>8)throw Error('选中了 '+files.length+' 个文件，每条消息最多引用 8 项。请进入文件夹单独选择。');
       const additions=files.map(({file,sha256})=>({kind:'file' as const,file,sha256}));
       if(root.current?.isConnected){update({objects:[...retained,...additions]});dismiss(true);}
     }catch(reason){setError(errorText(reason));}finally{setBusy(false);}
@@ -126,7 +184,7 @@ export function WorkspacePicker({startFiles,startChat,project,projectName,chats,
   if(all){
     const quick:Row[]=[];
     if(allowReferences)quick.push(
-      {key:'files',icon:Paperclip,label:'文件和文件夹',hint:project?'引用项目资料或导入本机文件':'选择项目后引用资料',shortcut:'Ctrl+U',run:()=>go('file')},
+      {key:'files',icon:Paperclip,label:'文件和文件夹',hint:localFiles?.independent?'添加本机文件，也可直接拖入':project?'引用项目资料或导入本机文件':'选择项目后引用资料',shortcut:'Ctrl+U',run:()=>go('file')},
       {key:'chats',icon:MessageSquare,label:'引用聊天',hint:'选择要带入的消息',shortcut:'#',run:()=>go('chat')});
     if(allowSkills)quick.push({key:'skills',icon:Sparkles,label:'选择技能',hint:'添加已启用的技能',shortcut:'/',run:()=>go('skill')});
     for(const action of actions)quick.push({...action,key:action.label,run:()=>{dismiss(false);action.run();}});
@@ -186,15 +244,18 @@ export function WorkspacePicker({startFiles,startChat,project,projectName,chats,
     }
   }
   if(allowReferences&&(tab==='file'||searchAll)){
+    if(localFiles&&!folder&&(q?matches('导入本机文件'):!all)){
+      rows.push({key:'upload',icon:Upload,label:'导入本机文件',hint:localFiles.independent?'随消息发送，合计最多 8 MiB':'发送时复制到项目并引用',run:()=>local.current?.click()});
+    }
     if(!project){
       if(!all){
         if(chooseProject)rows.push({key:'project',icon:FolderPlus,label:'选择项目',hint:'从项目中选择文件',next:true,run:()=>{dismiss(false);chooseProject();}});
-        notices.push(chooseProject?'选择项目后就能引用文件，草稿文字会保留。':'请在左侧右键点击这条聊天，选择「移动到项目」后再引用文件。');
+        if(!localFiles)notices.push(chooseProject?'选择项目后就能引用文件，草稿文字会保留。':'请在左侧右键点击这条聊天，选择「移动到项目」后再引用文件。');
       }
     }else{
       if(!all&&!q){
         if(folder)rows.push({key:'folder',icon:FolderPlus,label:'引用此文件夹',hint:'包含子文件夹，最多 8 个文件',run:()=>void attach(folder)});
-        else rows.push({key:'upload',icon:Upload,label:'导入本机文件',hint:'复制到项目并引用',run:()=>local.current?.click()});
+        else if(!localFiles)rows.push({key:'upload',icon:Upload,label:'导入本机文件',hint:'复制到项目并引用',run:()=>local.current?.click()});
       }
       if(!directory)notices.push('正在读取文件…');
       else if(directory.error)notices.push(directory.error);
@@ -260,8 +321,11 @@ export function WorkspacePicker({startFiles,startChat,project,projectName,chats,
         {['group',...partnerIds].map(key=><option key={key} value={key}>{roomName(key)}</option>)}
       </select>:<small>{tab==='chat'?'选择聊天后引用消息':'引用资料'}</small>}
     </div>}
-    <input type="file" hidden ref={local} aria-label="选择本机文件" onChange={event=>{
-      const file=event.currentTarget.files?.[0];event.currentTarget.value='';if(file)void attach(file);
+    <input type="file" multiple={!!localFiles} hidden ref={local} aria-label="选择本机文件" onChange={event=>{
+      const selected=Array.from(event.currentTarget.files||[]);event.currentTarget.value='';
+      if(!selected.length)return;
+      if(localFiles){dismiss(true);localFiles.add(selected);}
+      else void attach(selected[0]);
     }}/>
     <div id={id} className="wd-pick-list">
       {rows.map(({key,icon:Icon,group,label,hint,shortcut,selected,title,next,run},i)=>

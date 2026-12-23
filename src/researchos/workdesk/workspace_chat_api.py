@@ -123,6 +123,11 @@ def route(service, db, member, *, execution=False):
     return member
 
 
+def has_uploaded_files(message):
+    return any(ref.get('kind') == 'file' and ref['file'].startswith('workdesk-inputs/')
+               for ref in message.get('object_references', ()))
+
+
 def after_no_send(service, db, room, request, attempt, result):
     """Fall back only after a conclusive, local non-send. Never retry an ambiguous receipt."""
     if (request.get('instance') != service.instance or attempt['state'] != 'FAILED_NO_SEND'
@@ -131,6 +136,10 @@ def after_no_send(service, db, room, request, attempt, result):
         return None
     question = next(m for m in room['messages'] if m['id'] == request['message_ids'][0])
     if question['location']['side'] != 'chat':
+        return None
+    if (has_uploaded_files(question) or
+            question.get('object_references') and service.workspace_chats.locations.kind(db, room['project_id']) == 'pure'):
+        # A text-only retry cannot deliver the attached bytes.
         return None
     member = option(service, db, request['member']['provider'])
     if not member:

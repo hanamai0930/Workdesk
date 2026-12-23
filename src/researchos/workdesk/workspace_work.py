@@ -13,7 +13,7 @@ from .discussion_rooms import text_hash
 from .result_records import answer_names, delivered_answer
 from .workspace_receipt_outcome import outcome
 from .store import ACTIVE, UNKNOWN, digest, uid
-from .workspace_objects import NATIVE_LOCATORS, NATIVE_OBJECT_LIMIT, blob_path, checked_blob, freeze_blob, load_blob, locator, present_blob
+from .workspace_objects import NATIVE_LOCATORS, NATIVE_OBJECT_LIMIT, blob_path, checked_blob, decode_upload, freeze_blob, load_blob, locator, present_blob
 
 
 SEND = 'workspace-work.send'
@@ -495,6 +495,26 @@ class WorkspaceWork:
             if source['sha256'] != expected:
                 raise ValueError('所选文件版本已变化，请重新选择。')
             pending.append(({**reference, 'text': '完整交付文件' if prior else locator(raw, file, fields)}, source))
+        return self._freeze_references(db, project_id, project['root'], pending)
+
+    def chat_attachments(self, db, project_id, files):
+        if not isinstance(files, list) or not 1 <= len(files) <= NATIVE_OBJECT_LIMIT:
+            raise ValueError('请选择 1 到 8 个本机文件。')
+        pending = []
+        total = 0
+        for item in files:
+            if not isinstance(item, dict) or set(item) != {'name', 'data'}:
+                raise ValueError('本机附件格式有误。')
+            source = decode_upload(item['name'], item['data'])
+            total += source['bytes']
+            if total > workspace.MAX_TOTAL:
+                raise ValueError('独立聊天每条消息的附件合计不能超过 8 MiB。')
+            reference = {'kind': 'file', 'file': source['file'], 'sha256': source['sha256'], 'text': ''}
+            pending.append((reference, source))
+        root = self.s.locations.data if project_id is None else self.s.file_inspector.project(db, project_id)['root']
+        return self._freeze_references(db, project_id, root, pending)
+
+    def _freeze_references(self, db, project_id, root, pending):
         sizes = {source['sha256']: source['bytes'] for _, source in pending
                  if not workspace.io_path(self.s.locations.data / blob_path(source['sha256'])).exists()}
         # A native turn may materialize a separate copy in the authorized workspace.
@@ -502,7 +522,7 @@ class WorkspaceWork:
                   if reference['kind'] in NATIVE_LOCATORS}
         if sum(native.values()) > workspace.MAX_ATTACHMENT_TOTAL:
             raise ValueError('本回合引用的文件快照合计超过 32 MiB。')
-        self.s.workspace_chats.locations.space.guard(db, project_id, project['root'],
+        self.s.workspace_chats.locations.space.guard(db, project_id, root,
             record_growth=sum(sizes.values()), workspace_growth=sum(native.values()))
         result = []
         for frozen, source in pending:

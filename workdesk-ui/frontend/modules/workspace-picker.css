@@ -1,4 +1,13 @@
 @scope ([data-ui-module="workspace-chat"]) {
+  .workspace-frame .pane[data-file-drop] > .composer {
+    outline:2px dashed var(--accent);outline-offset:2px;position:relative;
+  }
+  .workspace-frame .pane[data-file-drop] > .composer::after {
+    content:'松开添加到当前消息';position:absolute;inset:0;z-index:2;pointer-events:none;
+    display:grid;place-items:center;border-radius:inherit;font-size:14px;font-weight:600;
+    color:var(--ink);background:color-mix(in srgb,var(--workspace-white) 93%,var(--accent));
+  }
+  .workspace-frame .wd-draft-references .quotechip small {color:var(--muted);white-space:nowrap;}
   .workspace-frame .wd-draft-references {
     display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin:1px 2px 6px;
     max-height:min(126px,19vh);overflow:auto;scrollbar-width:thin;

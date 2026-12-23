@@ -1,7 +1,5 @@
 """Durable UI actions. Model text never becomes a control command."""
 import base64
-import binascii
-from hashlib import sha256
 import json
 import math
 from pathlib import Path
@@ -275,20 +273,13 @@ class UIFeatures:
                 'processing':'SELECTED_OFFICIAL_RUNTIME','controller_extraction':False,'controller_rendering':False}
 
     def upload(self, db, p):
+        from .workspace_objects import decode_upload
         project = db.execute('SELECT * FROM projects WHERE id=?', (p.get('project_id'),)).fetchone()
         if not project:
             raise ValueError('先选择工作区。')
         self.s.work_records.guard_project(db,project['id'])
-        name = bounded_text(p.get('name'), '文件名', 120)
-        if '/' in name or '\\' in name or name != Path(name).name:
-            raise ValueError('上传文件名不支持。')
-        workspace.relative(name)
-        try:
-            raw = base64.b64decode(p.get('data', ''), validate=True)
-        except (ValueError, binascii.Error):
-            raise ValueError('上传内容格式不支持。') from None
-        if not raw or len(raw) > workspace.MAX_BINARY:
-            raise ValueError('单个上传文件须为1字节至8MB。')
+        source = decode_upload(p.get('name'), p.get('data'))
+        name, raw = source['file'], source['raw']
         folder = Path(project['root']) / 'workdesk-inputs' / self.s.command_identity
         if folder.resolve().is_relative_to(self.s.locations.data.resolve()):
             raise ValueError('当前目录用于保存工作记录。请从新对话添加附件，或选择普通项目目录。')
@@ -301,7 +292,7 @@ class UIFeatures:
         else:
             target.write_bytes(raw)
         path = target.relative_to(project['root']).as_posix()
-        return {'file': path, 'bytes': len(raw), 'sha256': sha256(raw).hexdigest(), 'no_dispatch': True}
+        return {'file': path, 'bytes': source['bytes'], 'sha256': source['sha256'], 'no_dispatch': True}
 
     def schedule_save(self, db, p):
         kind = p.get('kind'); identity = p.get('id')

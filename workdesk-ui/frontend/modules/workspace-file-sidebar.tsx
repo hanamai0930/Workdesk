@@ -8,12 +8,18 @@ import {canConvertFile} from '../core/document-form';
 import {isMarkdownPath} from './workspace-chat-data';
 
 type Entry={name:string;file:string;directory:boolean};
-export async function uploadWorkspaceFile(project:string,local:File){
+export async function encodeWorkspaceFile(local:File){
   if(!local.size||local.size>8*1024*1024)throw Error('请选择 1 字节至 8 MB 的文件。');
-  const bytes=new Uint8Array(await local.arrayBuffer());
-  let raw='';
-  for(let i=0;i<bytes.length;i+=32768)raw+=String.fromCharCode(...bytes.subarray(i,i+32768));
-  const reply=await coreClient.command<{file:string;sha256:string;bytes:number}>('work.upload',{project_id:project,name:local.name,data:btoa(raw)});
+  const data=await new Promise<string>((resolve,reject)=>{
+    const reader=new FileReader();
+    reader.onload=()=>resolve(String(reader.result).split(',')[1]);
+    reader.onerror=reader.onabort=()=>reject(Error('无法读取「'+local.name+'」，请移除后重新选择。'));
+    reader.readAsDataURL(local);
+  });
+  return {name:local.name,data};
+}
+export async function uploadWorkspaceFile(project:string,local:File){
+  const reply=await coreClient.command<{file:string;sha256:string;bytes:number}>('work.upload',{project_id:project,...await encodeWorkspaceFile(local)});
   if(typeof reply.receipt?.file!=='string')throw Error('已提交文件，请在文件列表核对上传回执。');
   return reply.receipt;
 }

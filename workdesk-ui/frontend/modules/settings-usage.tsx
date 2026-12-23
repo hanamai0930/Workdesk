@@ -197,8 +197,11 @@ function QuotaRow({ quota, refresh, apiName }: { quota: Quota; refresh: () => vo
       setChecking(false);
     }
   }
-  const subtitle=quota.legacy?'历史连接':quota.route==='api'?(apiName||quota.api_provider||'API 服务')+' API':'官方账号';
-  const accountName=quota.account_label;
+  const apiLabel=apiName||quota.api_provider;
+  const subtitle=quota.legacy?'历史连接':quota.route==='api'?(apiLabel?apiLabel+' API':'API'):'官方账号';
+  const connectHref=!quota.account_id&&!quota.legacy&&quota.partner_id&&quota.route?
+    '#settings/partners/'+encodeURIComponent(quota.partner_id)+'/'+quota.route:undefined;
+  const accountName=quota.account_label||(connectHref?'未连接':'');
   const statusText=quota.refresh?'点击刷新读取官方额度。':!quota.account_id?'请先连接账号。':
     quota.quota_state==='UNAVAILABLE'?'此连接暂不可用。':quota.quota_state==='SEPARATE_CONSOLE'?
     '百炼余额和免费额度需要单独授权查询。':'此连接暂未接通官方额度查询。';
@@ -230,7 +233,10 @@ function QuotaRow({ quota, refresh, apiName }: { quota: Quota; refresh: () => vo
     {!balances.length && !buckets.length && quota.remaining != null && <small>
       手工记录 · {count.format(quota.remaining)} {quota.unit}{quota.manual_at ? ' · ' + quotaDate(quota.manual_at) : ''}
     </small>}
-    {!balances.length && !buckets.length && !failed && quota.refresh_status !== 'FAILED' && <small>{quota.official_at!=null?'厂商本次未返回额度。':statusText}{!quota.account_id&&!quota.legacy&&quota.partner_id&&<> <a href={'#settings/partners/'+quota.partner_id}>伙伴连接</a></>}</small>}
+    {!balances.length && !buckets.length && !failed && quota.refresh_status !== 'FAILED' && <small>
+      {connectHref?<a href={connectHref}>连接{quota.route==='api'?' API':'官方账号'}</a>:
+        quota.official_at!=null?'厂商本次未返回额度。':statusText}
+    </small>}
     {quota.official_at != null && <small>最近读取 {quotaDate(quota.official_at)}</small>}
     {recordedTokens != null && <small className="wd-settings-recorded-tokens">近 7 天已记录 {count.format(recordedTokens)} Tokens</small>}
     {recordedTokens==null&&(input!=null||output!=null)&&<small className="wd-settings-recorded-tokens">近 7 天输入 {input==null?'—':count.format(input)} / 输出 {output==null?'—':count.format(output)} Tokens</small>}
@@ -267,12 +273,15 @@ export function SettingsUsage() {
     quota.usage?.input_tokens==null&&quota.usage?.output_tokens==null);
   const available=filtered.filter(quota=>!disconnected.includes(quota));
   const partners=(data?.partners||[]).filter(partner=>available.some(quota=>quota.partner_id===partner.id));
-  const missing=(data?.partners||[]).filter(partner=>disconnected.some(quota=>quota.partner_id===partner.id));
+  // Keep both routes together for every visible partner. Only fold wholly unconfigured partners.
+  const paired=new Set(partners.map(partner=>partner.id));
+  const collapsed=disconnected.filter(quota=>!quota.partner_id||!paired.has(quota.partner_id));
+  const missing=(data?.partners||[]).filter(partner=>collapsed.some(quota=>quota.partner_id===partner.id));
   const rank=(id:string)=>available.some(quota=>quota.partner_id===id&&quota.quota_state==='READABLE')?0:1;
   partners.sort((a,b)=>rank(a.id)-rank(b.id));
   const qwenConsole=visible.find(quota=>quota.legacy&&quota.provider==='qwen');
   const showConsole=filtered.some(quota=>quota.partner_id==='qwen'&&quota.route==='api'&&quota.api_provider==='qwen');
-  const consoleInCurrentCard=showConsole&&available.some(quota=>quota.partner_id==='qwen'&&quota.route==='api');
+  const consoleInCurrentCard=showConsole&&paired.has('qwen');
   const historical=visible.filter(quota=>quota.legacy&&(quota!==qwenConsole||!showConsole||quota.official_at!=null||quota.remaining!=null||
     quota.refresh||quota.buckets?.length||quota.balances?.length||quota.usage?.input_tokens!=null||quota.usage?.output_tokens!=null));
   const refresh=()=>setRetry(value=>value+1);
@@ -291,21 +300,24 @@ export function SettingsUsage() {
       {partners.map(partner=><section className="wd-settings-quota-partner" key={partner.id} aria-label={`${partnerDisplay(partner.id,partner.name)} 额度`}>
         <h2>{partnerDisplay(partner.id,partner.name)}</h2><div className="wd-settings-quota-pair">
           {(['account','api'] as const).map(route=>{
-            const rows=available.filter(quota=>quota.partner_id===partner.id&&quota.route===route);
-            if(!rows.length)return null;
-            return <div className="wd-settings-card wd-settings-quota-card" key={route} aria-label={route==='account'?'官方账号额度':'API 额度'}>
-              {quotaRows(rows)}
+            const rows=filtered.filter(quota=>quota.partner_id===partner.id&&quota.route===route);
+            return <div className="wd-settings-card wd-settings-quota-card" key={route} aria-label={route==='account'?'官方账号额度':'API 额度'}
+              data-empty={!rows.length||undefined}>
+              {rows.length?quotaRows(rows):<div className="wd-settings-usage-quota">
+                <div className="wd-settings-quota-heading"><strong>{route==='account'?'官方账号':'API'}</strong></div>
+                <div className="wd-settings-quota-body"><small>{account==='all'?'暂无此类额度记录。':'当前筛选无此类账号。'}</small></div>
+              </div>}
               {partner.id==='qwen'&&route==='api'&&consoleInCurrentCard&&consoleDetails}
             </div>;
           })}
         </div>
       </section>)}
       {missing.length>0&&!partners.length&&<p className="wd-settings-note">当前范围没有已连接的账号。展开下方列表可选择连接方式。</p>}
-      {missing.length>0&&<details key={partnerId} className="wd-settings-card wd-quota-disconnected"><summary>未连接的来源（{disconnected.length}）</summary>
+      {missing.length>0&&<details key={partnerId} className="wd-settings-card wd-quota-disconnected"><summary>未连接的来源（{collapsed.length}）</summary>
         {missing.map(partner=>{
           const name=partnerDisplay(partner.id,partner.name);
           return <div key={partner.id}><strong>{name}</strong>
-            {disconnected.filter(quota=>quota.partner_id===partner.id).map(quota=>{
+            {collapsed.filter(quota=>quota.partner_id===partner.id).map(quota=>{
               const route=quota.route==='api'?'API':'官方账号';
               return <a key={quota.route} href={'#settings/partners/'+encodeURIComponent(partner.id)+'/'+quota.route} aria-label={'连接 '+name+' '+route}>{route}</a>;
             })}

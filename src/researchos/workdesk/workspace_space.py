@@ -126,7 +126,7 @@ class WorkspaceSpace:
 
     def measure_assets(self, db, projects):
         rows = {record['id']: record for record in projects}
-        if not rows:
+        if not rows and not db.execute("SELECT 1 FROM collaboration WHERE kind='workspace_object_blob' LIMIT 1").fetchone():
             return 0, True
         task_paths = {}
         for task_id, project_id in db.execute('SELECT id,project_id FROM tasks'):
@@ -136,6 +136,8 @@ class WorkspaceSpace:
         def count(project_id, path, size):
             if path not in unique:
                 unique[path] = size
+                if project_id is None:
+                    return  # Independent chat attachments count only toward overall storage.
                 if size is None:
                     rows[project_id]['asset_bytes'] = None
                 elif rows[project_id]['asset_bytes'] is not None:
@@ -172,9 +174,9 @@ class WorkspaceSpace:
         )
         SELECT sources.project_id,json_extract(blob.data,'$.sha256')
         FROM sources JOIN collaboration blob ON blob.id=sources.blob_id AND blob.kind='workspace_object_blob'
-        ORDER BY sources.project_id""")
+        ORDER BY sources.project_id IS NULL, sources.project_id""")
         for project_id, fingerprint in snapshots:
-            if project_id in rows:
+            if project_id is None or project_id in rows:
                 try:
                     path = self.data / blob_path(fingerprint)
                 except ValueError:
