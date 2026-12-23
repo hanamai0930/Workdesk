@@ -686,6 +686,8 @@ class WorkspaceWork:
                 recorded_run = run['id'] if run else (attempt['result'] or {}).get('partner_run_id')
                 if recorded_run and (run or attempt['state'] not in ACTIVE | UNKNOWN):
                     row['run_id'] = recorded_run
+                    if (run or attempt.get('result') or {}).get('has_subagents'):
+                        row['has_subagents'] = True
                 if not current_chat:
                     followups.append(row)
                     continue
@@ -816,6 +818,7 @@ class WorkspaceWork:
         return {'attempt_id': attempt['id'], 'state': 'WAITING_APPROVAL' if approvals else self.round_state(work, instruction, attempt),
                 'output_images': self.s.results.images.work(db, work, attempt['id']) if attempt['state'] == 'COMPLETED' else [],
                 'answer': delivered_answer(db, attempt), 'run_id': run['id'] if run else result.get('partner_run_id'),
+                **({'has_subagents': True} if (run or result).get('has_subagents') else {}),
                 'progress': self.progress(run, attempt, instruction['at']) if not approvals else None,
                 'version': version, 'can_steer': bool(supplements.available(attempt) and run and supports_current_supplement(run)),
                 'delivery': delivery, 'problem': problem, 'approvals': approvals}

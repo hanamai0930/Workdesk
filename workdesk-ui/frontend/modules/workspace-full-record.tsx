@@ -2,6 +2,7 @@ import {useEffect,useMemo,useState} from 'react';
 import {Button} from '../components/ui/button';
 import {OutputImages, type OutputImage} from '../components/output-images';
 import {coreClient} from '../core/client';
+import {agentState,mergeAgent,type AgentStep} from './turn-activity';
 import {partnerDisplayName as partnerName} from '../lib/partner-labels';
 import {messageAuthor,quoteHref,roomName,workspaceHref,workState,type View,type WorkDetail} from './workspace-chat-data';
 import {objectReferenceLabel} from './workspace-file-sidebar';
@@ -17,7 +18,7 @@ type Entry={
 };
 type Payload=Record<string,unknown>;
 type TaskEvent={seq:number;at:number;attempt_id?:string;kind:string;payload:Payload};
-type NativeEvent={seq:number;at:number;event:Payload};
+type NativeEvent={seq:number;at:number;event:Payload&{updates?:AgentStep[]}};
 
 const object=(value:unknown):Payload=>value&&typeof value==='object'&&!Array.isArray(value)?value as Payload:{};
 const string=(value:unknown)=>typeof value==='string'?value:'';
@@ -68,11 +69,30 @@ function stage(event:TaskEvent,index:Map<string,number>,actor:string):Entry|unde
   }
 }
 
-function nativeEntries(events:NativeEvent[],round:number,actor:string) {
+function nativeEntries(events:NativeEvent[],round:number,actor:string,state:string) {
+  const active=['RESERVED','SEND_INTENT','RUNNING','STOP_REQUESTED','WAITING_APPROVAL','WAITING_INPUT'].includes(state);
   // Request IDs are local to a single run and may be reused after a reply.
   const open=new Map<string,Entry>(),byTool=new Map<string,Entry>();
   const inputs=new Map<string,unknown>();
+  const agents=new Map<string,{entry:Entry;step:ReturnType<typeof mergeAgent>}>();
   return events.flatMap(row=>{
+    if(row.event?.kind==='agent_activity'){
+      const inserted:Entry[]=[];
+      for(const update of row.event.updates||[]){
+        if(!update.agent)continue;
+        const previous=agents.get(update.id);
+        const step=mergeAgent(previous?.step,update);
+        const details=step.agent;
+        const entry:Entry=previous?.entry||{id:'agent/'+round+'/'+row.seq+'/'+inserted.length,
+          at:row.at,round,actor,type:'分工',title:''};
+        entry.title=['子代理',details.name,agentState(step,active)].filter(Boolean).join(' · ');
+        entry.body=[details.model,details.task&&'分工 · '+details.task,...step.updates,
+          details.result&&'结果 · '+details.result].filter(Boolean).join('\n');
+        agents.set(step.id,{step,entry});
+        if(!previous)inserted.push(entry);
+      }
+      return inserted;
+    }
     const p=object(row.event),request=string(p.request_id);
     if(p.kind==='workspace_approval_recorded'&&request&&(p.decision==='allow'||p.decision==='deny')){
       const decision=p.decision==='allow'?'本次允许':'本次拒绝';
@@ -202,7 +222,7 @@ async function loadNativeEvents(run:string,signal:AbortSignal) {
   let after=0;
   for(;;){
     const page=await coreClient.request<{events:NativeEvent[];cursor:number}>(
-      'v2/partner-runs/'+encodeURIComponent(run)+'/events?after='+after,{signal});
+      'v2/partner-runs/'+encodeURIComponent(run)+'/events?view=record&after='+after,{signal});
     entries.push(...page.events);
     if(page.events.length<200||page.cursor<=after)return entries;
     after=page.cursor;
@@ -241,7 +261,7 @@ export function WorkspaceFullRecord({work,view,onVersion}:{
     setLoading(true);
     const sources=[
       loadTaskEvents(taskId,ctl.signal).then(events=>events.flatMap(event=>stage(event,index,actor)||[])),
-      ...runs.flatMap((run,i)=>run?[loadNativeEvents(run,ctl.signal).then(events=>nativeEntries(events,i+1,actor))]:[]),
+      ...runs.flatMap((run,i)=>run?[loadNativeEvents(run,ctl.signal).then(events=>nativeEntries(events,i+1,actor,work.rounds[i].state))]:[]),
     ];
     void Promise.allSettled(sources).then(results=>{
       if(ctl.signal.aborted)return;
@@ -508,7 +528,7 @@ export function WorkspaceTeamRecord({item,onRefresh}:{item:TeamRecord;onRefresh:
         return entry?[addIdentity({...entry,round})]:[];
       }));
       const native=run.result.partner_run_id;
-      return [task,...(native?[loadNativeEvents(native,ctl.signal).then(events=>nativeEntries(events,round,actor).map(addIdentity))]:[])];
+      return [task,...(native?[loadNativeEvents(native,ctl.signal).then(events=>nativeEntries(events,round,actor,run.result.state).map(addIdentity))]:[])];
     });
     void Promise.allSettled(requests).then(results=>{
       if(ctl.signal.aborted)return;

@@ -3,8 +3,8 @@ import {TurnActivity} from './turn-activity';
 
 const liveWork=new Set(['RESERVED','SEND_INTENT','RUNNING','STOP_REQUESTED','WAITING_APPROVAL','WAITING_INPUT']);
 
-export function WorkActivity({runId,state}:{runId?:string;state:string}){
-  return runId?<TurnActivity key={runId} runId={runId} active={liveWork.has(state.toUpperCase())} deferred/>:null;
+export function WorkActivity({runId,state,hasAgents}:{runId?:string;state:string;hasAgents?:boolean}){
+  return runId?<TurnActivity key={runId} runId={runId} active={liveWork.has(state.toUpperCase())} hasAgents={hasAgents} deferred/>:null;
 }
 
 const clock=new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false});

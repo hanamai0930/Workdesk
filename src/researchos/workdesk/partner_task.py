@@ -396,6 +396,7 @@ def normalize(run, task, attempt, *, stop_requested=False, db=None):
     return {'state': normalized, 'answer': answer, 'task_id': task['id'], 'attempt_id': attempt['id'],
             'owner': attempt['owner'], 'execution': 'partner_native', 'protocol': 'GO_OWNED_OFFICIAL_PARTNER',
             'partner_run_id': run['id'], 'partner_id': run['partner_id'], 'session_id': run.get('session_id'),
+            **({'has_subagents': True} if run.get('has_subagents') is True else {}),
             'known_tools_exited': exited or state == 'FAILED_NO_SEND',
             'owned_job': {'active_processes': 0, 'source': 'CORE_OWNED_PARTNER_EXIT'} if exited or state == 'FAILED_NO_SEND' else None,
             'remote_model_state': remote, 'native_remote_state':run.get('remote_state'),

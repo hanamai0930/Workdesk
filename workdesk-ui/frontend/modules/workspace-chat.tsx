@@ -208,7 +208,7 @@ function MessageCard({message,view,selected,focused,sourceSelection,onCompare,on
     {!mine&&<WorkspaceAvatar provider={message.member?.provider||''}/>}
     <div className="body">
       <div className="meta"><b>{author}</b>{timeElement(message.at)}{message.source?.discussion_round&&<small>讨论第 {message.source.discussion_round} 轮</small>}</div>
-      {message.source?.run_id&&<TurnActivity runId={message.source.run_id} active={false} deferred/>}
+      {message.source?.run_id&&<TurnActivity runId={message.source.run_id} active={false} deferred hasAgents={message.source.has_subagents}/>}
       {!!message.quotes?.length&&<QuoteList quotes={message.quotes} view={view}/>}
       {!!message.object_references?.length&&<ChatAttachments objects={message.object_references}/>}
       {!!message.mentions?.length&&<div className="wd-chat-mentions" aria-label="本条点名">{message.mentions.map(member=><span key={member.connection_id}>@{partnerName(member.provider)} · {modelName(member.model)} · {member.api_reason?'API':effortLabel(member.effort)}</span>)}</div>}

@@ -3,6 +3,7 @@ package app
 import (
 	"crypto/sha256"
 	"fmt"
+	"maps"
 	"path"
 	"regexp"
 	"strings"
@@ -11,14 +12,15 @@ import (
 // The activity view projects public messages and metadata. It never transports
 // protocol objects, raw errors, command arguments, or tool results.
 type activityStep struct {
-	ID     string  `json:"id"`
-	Label  string  `json:"label,omitempty"`
-	State  string  `json:"state"`
-	Text   string  `json:"text,omitempty"`
-	Append bool    `json:"append,omitempty"`
-	Stream string  `json:"stream,omitempty"`
-	Kind   string  `json:"kind,omitempty"`
-	At     float64 `json:"at,omitempty"`
+	ID     string       `json:"id"`
+	Label  string       `json:"label,omitempty"`
+	State  string       `json:"state"`
+	Text   string       `json:"text,omitempty"`
+	Append bool         `json:"append,omitempty"`
+	Stream string       `json:"stream,omitempty"`
+	Kind   string       `json:"kind,omitempty"`
+	At     float64      `json:"at,omitempty"`
+	Agent  *agentUpdate `json:"agent,omitempty"`
 }
 
 func activityObject(v any) map[string]any {
@@ -40,6 +42,7 @@ var activityToolNames = map[string]string{
 	"mcpToolCall": "调用 MCP 工具", "webSearch": "搜索网页", "web_search": "搜索网页", "skill": "使用 Skill", "office_render": "渲染文档",
 	"todo_write": "更新工作计划", "update_plan": "更新工作计划", "plugin_manager": "管理插件", "list_mcp_resources": "读取 MCP 资源目录",
 	"list_mcp_resource_templates": "读取 MCP 资源模板", "present": "提交成果", "collabAgentToolCall": "调用子代理",
+	"subagent": "派出子代理", "subagent_fork": "派出子代理", "wait_agent": "等待子代理",
 	"dynamicToolCall": "调用工具", "imageView": "查看图片", "imageGeneration": "生成图片", "contextCompaction": "整理上下文",
 	"read_file": "读取文件", "write_file": "写入文件", "edit_file": "编辑文件", "run_command": "运行命令", "search": "检索文件", "fetch": "获取网页",
 }
@@ -139,6 +142,14 @@ func (s *activityState) project(e map[string]any, seq int64) []activityStep {
 	n := activityObject(e["native"])
 	p := activityObject(n["params"])
 	session := activityString(p, "sessionId", "threadId")
+	if e["kind"] == "native_event" {
+		if privateActivity(e) || privateActivity(n) || privateActivity(p) || privateActivity(activityObject(p["item"])) {
+			return nil
+		}
+		if updates, handled := s.projectAgents(e, n, p, session); handled {
+			return updates
+		}
+	}
 	if own := str(e["session_id"]); own != "" && session != "" && own != session {
 		return nil
 	}
@@ -174,9 +185,6 @@ func (s *activityState) project(e map[string]any, seq int64) []activityStep {
 	}
 	method := str(n["method"])
 	item := activityObject(p["item"])
-	if privateActivity(n) || privateActivity(p) || privateActivity(item) {
-		return nil
-	}
 	id := activityString(item, "id")
 	if id == "" {
 		id = str(p["itemId"])
@@ -249,6 +257,9 @@ func (s *activityState) project(e map[string]any, seq int64) []activityStep {
 				if tool := str(item["tool"]); activityToolNames[tool] != "" {
 					label = activityTool(tool, nil)
 					kind = tool
+				}
+				if kind == "collabAgentToolCall" && item["tool"] == "wait" {
+					label = "等待子代理"
 				}
 				add(key(id), activityToolKind(kind), label, state, "", false)
 			}
@@ -496,6 +507,7 @@ func (s *activityState) project(e map[string]any, seq int64) []activityStep {
 type activityState struct {
 	commentary, summary, retry string
 	summaryIndex               int64
+	agents                     map[string]agentBinding
 }
 type activityCursor struct {
 	run   string
@@ -515,6 +527,8 @@ func (a *App) activityAt(id string, after int64) (activityState, error) {
 		}
 	}
 	a.mu.Unlock()
+	// A cursor can be resumed by multiple views. Never add children to an older page.
+	state.agents = maps.Clone(state.agents)
 	// A resumed client after a process restart may present a cursor without
 	// a corresponding page in memory. Replay only this run, one page at a time.
 	for cursor < after {
@@ -562,6 +576,10 @@ func (a *App) rememberActivity(id string, after int64, state activityState) {
 }
 
 func (a *App) partnerActivity(id string, after int64) (any, error) {
+	return a.partnerEventView(id, after, false)
+}
+
+func (a *App) partnerEventView(id string, after int64, record bool) (any, error) {
 	page, err := a.partnerRunEvents(id, after)
 	if err != nil {
 		return nil, err
@@ -592,9 +610,16 @@ func (a *App) partnerActivity(id string, after int64) (any, error) {
 			for i := range delta {
 				delta[i].At = at
 			}
+			if record {
+				projectAgentRecord(r, event, delta)
+				continue
+			}
 			steps = append(steps, delta...)
 		}
 		a.rememberActivity(id, number(result["cursor"]), state)
+	}
+	if record {
+		return result, nil
 	}
 	return map[string]any{"steps": steps, "reported_model": model, "upstream_model": upstream, "cursor": result["cursor"], "has_more": len(events) == 200}, nil
 }

@@ -409,6 +409,9 @@ func (a *App) v2(w http.ResponseWriter, r *http.Request, path string) (any, erro
 		if q.Get("view") == "activity" {
 			return a.partnerActivity(id, after)
 		}
+		if q.Get("view") == "record" {
+			return a.partnerEventView(id, after, true)
+		}
 		return a.partnerRunEvents(id, after)
 	}
 	if strings.HasPrefix(path, "/api/v2/partner-runs/") {

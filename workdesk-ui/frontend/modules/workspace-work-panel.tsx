@@ -294,7 +294,7 @@ export function WorkCard({work,chatId,disabled,onRefresh,inspected}: {inspected?
     <div className="body">
       <div className="meta"><b>{partnerName(work.partner_id)}</b><time>{clock.format((work.answered_at||work.created)*1000)}</time>
         <span className="sub" role="status" data-state={work.state}>{workState(work.state)}</span></div>
-      {!inspected&&<WorkActivity runId={work.run_id} state={work.state}/>}
+      {!inspected&&<WorkActivity runId={work.run_id} state={work.state} hasAgents={work.has_subagents}/>}
       <div>
         <p className={work.answer?'wd-work-subject':''} title={work.requirement}>{workSubject(work)}</p>
         {work.progress&&<ProgressLine progress={work.progress} recordHref={workspaceHref(work.origin.chat_id,work.origin.channel,'work',{kind:'task',id:work.id})+'/activity/'+encodeURIComponent(work.progress.attempt_id||'')}/>}
@@ -465,7 +465,7 @@ export function WorkInspector({id,view,onDelivered,onClose,onFollowup,onRefresh,
         </section>
         <section className="detailbox">
           <h4>分工与时间</h4>
-          <WorkActivity runId={work.rounds.at(-1)?.run_id} state={work.state}/>
+          <WorkActivity runId={work.rounds.at(-1)?.run_id} state={work.state} hasAgents={work.rounds.at(-1)?.has_subagents}/>
           <p>{partnerName(work.partner_id)} 执行</p>
           <p><span className="worktag">{workState(work.state)}</span>　委托 <time>{stamp.format(work.created*1000)}</time>
             {work.delivery&&<>　交付 <time>{stamp.format(work.delivery.at*1000)}</time></>}</p>
@@ -538,7 +538,7 @@ export function WorkInspector({id,view,onDelivered,onClose,onFollowup,onRefresh,
           {round.problem&&<p role="status">{round.problem}</p>}
           {round.run_id&&<>
              <a className="chip" href={'#work/partners/run/'+encodeURIComponent(round.run_id)}>打开原生运行与审批</a>
-            <WorkActivity runId={round.run_id} state={round.state}/>
+            <WorkActivity runId={round.run_id} state={round.state} hasAgents={round.has_subagents}/>
             <WorkspaceApprovals approvals={round.approvals} onRefresh={onRefresh}/>
             <WorkspaceRunSupplement runId={round.run_id} attemptId={round.attempt_id} enabled={round.can_steer}
               label="补充当前执行" onRefresh={onRefresh}/>

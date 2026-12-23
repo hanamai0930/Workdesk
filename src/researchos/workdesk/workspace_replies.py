@@ -250,6 +250,8 @@ class WorkspaceReplies:
                       'session_id':attempt.get('session_id'),'in_reply_to':request['message_ids'][0],
                       **knowledge_source(result, request),
                       'memory_references':request.get('memory_references',[]),'context_sources':request.get('context_sources',[])}
+            if result.get('has_subagents') and source.get('run_id'):
+                source['has_subagents'] = True
             if request.get('mode')=='discussion':
                 source['discussion_round']=request['round']
             if request.get('decision_refs'):

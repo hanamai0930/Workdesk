@@ -1965,6 +1965,9 @@ func (a *App) partnerEvent(id string, event map[string]any) error {
 		}
 		eventAt := now()
 		if str(m["mode"]) == "run" && str(m["parent_attempt_id"]) != "" {
+			if m["has_subagents"] != true && event["partner_id"] == m["partner_id"] && hasAgentReceipt(event) {
+				m["has_subagents"] = true
+			}
 			if label := workspaceAction(event); label != "" {
 				recordWorkspaceAction(m, label, eventAt)
 			}

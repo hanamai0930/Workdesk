@@ -137,7 +137,7 @@ func TestActivityPagesResumeRecoverAndIsolate(t *testing.T) {
 	if strings.Contains(string(data), "PRIVATE") {
 		t.Fatal(string(data))
 	}
-	if other, err := a.activityAt(ID(), next); err != nil || other != (activityState{}) {
+	if other, err := a.activityAt(ID(), next); err != nil || !reflect.DeepEqual(other, activityState{}) {
 		t.Fatal(other, err)
 	}
 }
