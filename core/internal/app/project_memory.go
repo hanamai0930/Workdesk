@@ -170,6 +170,43 @@ func sourceList(value any) ([]memorySource, error) {
 	}
 	return refs, nil
 }
+
+// A file or a reply derived from a discussion can have a public reservation
+// while the live message is pending or has since become private.
+func restrictedMaterialTask(s *storage.Session, task string) bool {
+	if work, err := memoryJSON(s, "workspace_work", "workspace-work:"+task); err == nil && protectedWork(work) {
+		return true
+	}
+	spec, err := s.Execute("SELECT json_extract(spec,'$.cooperative') FROM tasks WHERE id=?", []any{task})
+	if err != nil || len(spec.Rows) != 1 {
+		return true
+	}
+	if spec.Rows[0][0] == nil {
+		return false
+	}
+	var meta map[string]any
+	if json.Unmarshal([]byte(str(spec.Rows[0][0])), &meta) != nil || restrictedRecord(meta) {
+		return true
+	}
+	if item := str(meta["item_id"]); item != "" && protectedItem(s, item) {
+		return true
+	}
+	if id := str(meta["room_id"]); id != "" {
+		room, err := newMemoryWalk(s).discussion(id)
+		ids, _ := meta["source_message_ids"].([]any)
+		if err != nil || room.deleted || len(ids) == 0 {
+			return true
+		}
+		for _, key := range ids {
+			m := room.messages[str(key)]
+			if _, limited := sourceSegments(m, str(m["text"]), room.channel); m == nil || limited {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func validateMemorySources(s *storage.Session, project string, refs []memorySource) ([]memorySource, error) {
 	result := make([]memorySource, 0, len(refs))
 	seen := map[string]bool{}
@@ -263,14 +300,8 @@ func validateMemorySources(s *storage.Session, project string, refs []memorySour
 			if len(r.Rows) != 1 {
 				return nil, errors.New("未找到该项目材料版本")
 			}
-			if task := str(r.Rows[0][7]); task != "" {
-				if work, e := memoryJSON(s, "workspace_work", "workspace-work:"+task); e == nil && protectedWork(work) {
-					return nil, errRestricted
-				}
-				spec, e := s.Execute("SELECT json_extract(spec,'$.cooperative.item_id'),json_extract(spec,'$.cooperative.memory_privacy') FROM tasks WHERE id=?", []any{task})
-				if e != nil || len(spec.Rows) != 1 || spec.Rows[0][1] != nil || str(spec.Rows[0][0]) != "" && protectedItem(s, str(spec.Rows[0][0])) {
-					return nil, errRestricted
-				}
+			if task := str(r.Rows[0][7]); task != "" && restrictedMaterialTask(s, task) {
+				return nil, errRestricted
 			}
 			encoded, _ := json.Marshal(v)
 			ref = memorySource{Kind: "material", Version: v, Title: str(r.Rows[0][3]), Href: "api/v2/projects/" + project + "/export?" + url.Values{"version": {string(encoded)}}.Encode()}

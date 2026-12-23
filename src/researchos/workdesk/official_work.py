@@ -361,13 +361,22 @@ def run(service, identity, stop, resume_mode, note):
         from .memory_runtime import room_knowledge
         with service.store.read() as db:
             task['_memory_context'] = room_knowledge(db, cooperation['room_id'], cooperation['knowledge_selection'])
-    from .memory_runtime import work_review, split_review, finish_review
+    from .memory_runtime import work_review, finish_review
     if not cooperation.get('room_id') and (frozen or cooperation.get('workspace_collaboration')):
         try:
             with service.store.read() as db:
                 task['_memory_writing'] = work_review(db, task, task.get('_memory_context'))
         except (ValueError, RuntimeError, OSError):
             pass
+    work_review_pending = False
+    if not cooperation and hasattr(service, 'workspace_work'):
+        with service.store.read() as db:
+            _, instruction = service.workspace_work.linked(db, task, attempt)
+        if instruction and instruction.get('privacy_review') == 'pending':
+            from .memory_privacy import review_notice, turn_notice
+            work_review_pending = True
+            task['_memory_writing'] = (task.get('_memory_writing', '') +
+                                       turn_notice(instruction.get('privacy_floor')) + review_notice())
     tools=RuntimeControl(service,task,attempt,stop)
     prior=[a for a in service.store.attempts(task['id']) if a['id']!=identity]
     resume=prior[-1] if prior and resume_mode=='native' else task['spec'].get('native_fork') if resume_mode=='native_fork' else None
@@ -401,21 +410,20 @@ def run(service, identity, stop, resume_mode, note):
             result['knowledge_used'] = []
     review = ''
     if result['state']=='COMPLETED' and (task.get('_memory_writing') or cooperation.get('room_id')):
-        from hashlib import sha256
-        answer, review = split_review(result.get('answer'))
-        if answer:
-            result['answer'] = answer
-            if review:
-                result['memory_review_hash'] = sha256(review.encode()).hexdigest()
-        else:
-            if result.get('answer') and result['answer'].lstrip().startswith('<workdesk-memory>'):
-                result['answer'] = ''
-            review = ''
+        from .privacy_trigger import separate_receipt
+        review = separate_receipt(result)
     try:atomic_json(service.locations.data/'tasks'/task['id']/'attempts'/identity/'result.json',result)
     except OSError as exc:
         result['state']='SEND_UNKNOWN';result.setdefault('errors',[]).append({'artifact_save_error':str(exc)})
     with service.store.write() as db:
         service.store.update_attempt(identity,result['state'],db=db,result=result)
+        if result['state']=='COMPLETED' and review:
+            if cooperation.get('room_id'):
+                from .privacy_trigger import complete_native
+                complete_native(service, db, task, identity, review)
+            elif work_review_pending:
+                from .workspace_work_privacy import complete
+                complete(service, db, task, identity, review)
         db.execute("UPDATE native_requests SET state='CANCELLED',resolved=? WHERE attempt_id=? AND state IN ('PENDING','READY','REPLY_INTENT')",(time.time(),identity))
         service.store.event(task['id'],identity,'attempt_result_saved',result,db)
         if (task['spec'].get('work_mode')=='independent' or
@@ -424,7 +432,8 @@ def run(service, identity, stop, resume_mode, note):
         elif task['spec'].get('work_mode')=='cooperative' and result['state']=='COMPLETED':
             from .project_dispatch import capture_member
             capture_member(service,db,task,service.store.attempt(identity,db))
-    if review and result['state']=='COMPLETED':
+    from .bridge import binding
+    if review and result['state']=='COMPLETED' and binding():
         finish_review(review, attempt_id=identity)
 
 

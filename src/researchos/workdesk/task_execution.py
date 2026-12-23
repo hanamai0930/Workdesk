@@ -223,11 +223,22 @@ class TaskExecutionCommands:
             self.store.event(task['id'],attempt['id'],'retired_owner_reconciliation',report,db)
             return report
         if recovered and recovered.get('state') in TERMINAL and not active and report['known_local_scopes_exited']:
+            review = ''
+            if recovered['state'] == 'COMPLETED' and task['spec'].get('execution') == 'partner_native':
+                from .privacy_trigger import separate_receipt
+                review = separate_receipt(recovered)
             if task['spec'].get('execution')=='partner_native' and recovered.get('session_id'):
                 db.execute('UPDATE attempts SET session_id=? WHERE id=?',(recovered['session_id'],attempt['id']))
             db.execute('UPDATE attempts SET result=?,state=? WHERE id=?',(canonical(recovered),recovered['state'],attempt['id']))
             db.execute('UPDATE tasks SET state=?,updated=? WHERE id=?',(recovered['state'],time.time(),task['id']))
             report['recovered_state']=recovered['state']
+            if review:
+                from .privacy_trigger import complete_native
+                from .workspace_work_privacy import complete
+                if (task['spec'].get('cooperative') or {}).get('room_id'):
+                    complete_native(self, db, task, attempt['id'], review)
+                else:
+                    complete(self, db, task, attempt['id'], review)
             if task['spec'].get('execution')=='partner_native':
                 from .workspace_objects import cleanup_exited_native_inputs
                 cleanup_exited_native_inputs(db,self.store.attempt(attempt['id'],db))

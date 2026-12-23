@@ -866,6 +866,14 @@
     color: var(--accent);
     font-weight: 600;
   }
+  .workspace-frame .msg .meta:has(.wd-memory-scope-note) {
+    flex-wrap: wrap;
+    row-gap: 0;
+  }
+  .workspace-frame .wd-memory-scope-note[data-pending] {
+    color: var(--muted);
+    font-weight: 400;
+  }
   .workspace-frame .composebar .wd-memory-scope[data-restricted] {
     width: 7.9em;
     background: color-mix(in srgb, currentColor 9%, transparent);

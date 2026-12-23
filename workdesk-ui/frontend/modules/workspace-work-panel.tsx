@@ -15,7 +15,7 @@ import {WorkGoalButton} from './work-goal';
 import {DeliveryFiles,UnarchivedFiles} from './workspace-delivery-preview';
 import {FileButton,FileSurface,FileTools} from '../components/file-actions';
 import {previewActions,FileObjectContents,WorkspaceObjectSource,type WorkspaceFilePreview,type WorkspaceObjectReference} from './workspace-file-sidebar';
-import {effortLabel, messageAuthor, quoteHref, quoteKey, roomName, stamp, workspaceHref, workState, type CapturedQuote, type Version, type VersionRead, type View, type Work, type WorkDetail} from './workspace-chat-data';
+import {reviewPending, restrictedMessage, type MessagePrivacy, effortLabel, messageAuthor, quoteHref, quoteKey, roomName, stamp, workspaceHref, workState, type CapturedQuote, type Version, type VersionRead, type View, type Work, type WorkDetail} from './workspace-chat-data';
 
 type FileEntry = {name:string; file:string; directory:boolean};
 type Review = {id:string; revision:string; snapshot_hash:string; decision?:{value:'accept'|'return'}};
@@ -314,6 +314,19 @@ export function workSubject(work:Work){
   return (excerpt.replace(/[a-zA-Z0-9_-]+$/,'').trimEnd()||excerpt)+'…';
 }
 
+export function MessageScope({message}:{message:MessagePrivacy}) {
+  const pending=reviewPending(message);
+  // The temporary hold protects the original. Only a manual restriction is final before the reply.
+  const scope=pending?message.privacy_floor:message.memory_privacy;
+  const label=[scope?.partner_id&&'仅两人可读',scope?.forbidden&&'禁记'].filter(Boolean).join(' · ');
+  const partial=!pending&&!!message.memory_privacy?.spans?.length;
+  if(!label&&!pending)return null;
+  return <small className="wd-memory-scope-note" data-pending={pending&&!label||undefined}
+    title={pending?'伙伴尚未确认本条的阅读范围，暂不向其他伙伴共享。':partial?'本条含受限内容，只能引用可共享的选段。':undefined}>
+    {partial?'部分内容 · ':''}{label||'暂不共享'}
+  </small>;
+}
+
 export function WorkCard({work,chatId,disabled,onRefresh,inspected}: {inspected?:boolean;work:Work;chatId:string;disabled?:boolean;onRefresh?:()=>void}) {
   const files=workFiles(work);
   const delivery=work.delivery;
@@ -322,7 +335,7 @@ export function WorkCard({work,chatId,disabled,onRefresh,inspected}: {inspected?
     <WorkspaceAvatar provider={work.partner_id}/>
     <div className="body">
       <div className="meta"><b>{partnerName(work.partner_id)}</b><time>{clock.format((work.answered_at||work.created)*1000)}</time>
-        <span className="sub" role="status" data-state={work.state}>{workState(work.state)}</span></div>
+        <span className="sub" role="status" data-state={work.state}>{workState(work.state)}</span><MessageScope message={work}/></div>
       {!inspected&&<WorkActivity runId={work.run_id} state={work.state} hasAgents={work.has_subagents}/>}
       <div>
         <p className={work.answer?'wd-work-subject':''} title={work.requirement}>{workSubject(work)}</p>
@@ -517,7 +530,7 @@ export function WorkInspector({id,view,onDelivered,onClose,onFollowup,onRefresh,
         </section>
         {work.instructions.map((instruction,index)=><section key={instruction.id} id={'workspace-instruction-'+instruction.id} className="detailbox wd-chat-round">
           <h4>{index===0?'原委托':'后续指令'} · {roomName(instruction.origin.channel)} {instruction.origin.side==='chat'?'Chat':'Work'}</h4>
-          <small><time>{stamp.format(instruction.at*1000)}</time></small>
+          <small><time>{stamp.format(instruction.at*1000)}</time></small> <MessageScope message={instruction}/>
           {instruction.configuration&&<p className="sub" aria-label="派工时的配置">{[instruction.configuration.source_label,modelName(instruction.configuration.model),effortLabel(instruction.configuration.effort),instruction.configuration.work_access_label||permissionSummary[instruction.configuration.work_access||'']].filter(Boolean).join(' · ')}</p>}
           {instruction.source_collaboration&&<p><a className="chip" href={instruction.source_collaboration.href}>
             原协作 · {instruction.source_collaboration.title}</a> 已带入 {instruction.source_collaboration.attempt_ids.length} 轮记录
@@ -527,7 +540,7 @@ export function WorkInspector({id,view,onDelivered,onClose,onFollowup,onRefresh,
           {instruction.source_message_id&&<a className="chip" href={workspaceHref(instruction.origin.chat_id,instruction.origin.channel,'chat',
             {kind:'message',id:instruction.source_message_id})}>回到原指令</a>}
           {instruction.continuation==='handoff'&&<p className="sub">原工作端无法准确续跑，此轮已在同一连接的新会话中接续，沿用原配置和交付文件。</p>}
-          {onDecisionSource&&instruction.text.trim()&&<button type="button" className="chip" onClick={()=>
+          {onDecisionSource&&!restrictedMessage(work)&&!restrictedMessage(instruction)&&instruction.text.trim()&&<button type="button" className="chip" onClick={()=>
             onDecisionSource(work,instruction.origin,instruction.id,instruction.text,'instruction')}>设为约定</button>}
           <QuoteList quotes={instruction.references||[]} view={{...view,chatId:instruction.origin.chat_id,channel:instruction.origin.channel}}/>
           {(instruction.object_references||[]).map((entry,i)=><WorkspaceObjectSource key={i} object={entry}/>)}
@@ -562,7 +575,7 @@ export function WorkInspector({id,view,onDelivered,onClose,onFollowup,onRefresh,
             <span>{partnerName(item.provider)} 完成第 {item.number} 次压缩</span>
           </div>)}{round.answer&&<SafeMarkdown text={round.answer}/>}
           <OutputImages images={round.output_images}/>
-          {onDecisionSource&&round.answer?.trim()&&['COMPLETED','DELIVERY_PENDING','ROUND_COMPLETE','NO_FILE_CHANGE','DELIVERED'].includes(round.state.toUpperCase())&&
+          {onDecisionSource&&!restrictedMessage(work)&&round.answer?.trim()&&['COMPLETED','DELIVERY_PENDING','ROUND_COMPLETE','NO_FILE_CHANGE','DELIVERED'].includes(round.state.toUpperCase())&&
             <button type="button" className="chip" onClick={()=>onDecisionSource(work,work.origin,round.attempt_id,round.answer!,'activity')}>设为约定</button>}
           {round.problem&&<p role="status">{round.problem}</p>}
           {round.run_id&&<>

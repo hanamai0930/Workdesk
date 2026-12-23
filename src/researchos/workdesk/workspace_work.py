@@ -127,8 +127,8 @@ class WorkspaceWork:
                    'command_id': self.s.command_identity, 'location': {**room['location'], 'side': 'chat'},
                    'mentions': [], 'mode': 'parallel', 'work_id': work['id'], 'references': [],
                    'quotes': self.s.workspace_chats.quotes(db, room, payload.get('references', []))}
-        memory_privacy.bind_user(message, payload['channel'], recipients=(work['partner_id'],),
-                                 scope=payload.get('memory_scope', 'auto'))
+        memory_privacy.begin_review(message, payload['channel'], work['partner_id'],
+                                    scope=payload.get('memory_scope', 'auto'))
         memory_privacy.inherit(message, work.get('memory_privacy'))
         if payload.get('object_references'):
             message['object_references'] = self.object_references(db, room['project_id'], payload['object_references'], allow_deliveries=True)
@@ -204,14 +204,13 @@ class WorkspaceWork:
         if not work and (display_side not in ('chat', 'work') or display_side == 'chat' and side != 'chat'):
             raise ValueError('请核对执行过程的显示位置。')
         text = bounded_text(payload.get('text'), '委托指令')
-        protected = {'text': text}
-        marker = memory_privacy.bind_user(protected, payload.get('channel'), recipients=((work or payload).get('partner_id'),),
-                                          scope=payload.get('memory_scope', 'auto'))
+        recipient = work['partner_id'] if work else payload.get('partner_id')
+        protected = {}
+        marker = memory_privacy.begin_review(protected, payload.get('channel'), recipient,
+                                             scope=payload.get('memory_scope', 'auto'))
         if work:
             memory_privacy.inherit(protected, work.get('memory_privacy'))
-            marker = protected.get('memory_privacy')
-        public = memory_privacy.project(protected, marker)
-        title = bounded_text(payload['title'], '任务名称', 120) if 'title' in payload else (public['text'][:100] if public else '工作任务')
+        title = bounded_text(payload['title'], '任务名称', 120) if 'title' in payload else '工作任务'
         chat = self.s.workspace_chats.chat(db, payload.get('chat_id'))
         room = self.s.workspace_chats.room(db, chat['id'], payload.get('channel'))
         self.s.workspace_chats.note_activity(db, chat, text, room['location']['channel'], display_side, marker)
@@ -233,7 +232,6 @@ class WorkspaceWork:
             context, collaboration_source = prepare(self.s, db, payload['source_collaboration'], origin, project_id)
         names, targets = self.targets(db, payload, work, project['root'], project_id)
         from .workspace_replies import busy_work
-        recipient = work['partner_id'] if work else payload.get('partner_id')
         if recipient and (any(r['member']['provider'] == recipient for r in room.get('reply_active', []))
                           or recipient in busy_work(db, room['location'])):
             raise ValueError('该伙伴在本频道已有运行，请补充当前回合，或在 Chat 排队。')
@@ -317,11 +315,10 @@ class WorkspaceWork:
         binding = effective['_connection_binding']
         require_available(self.s, db, binding['id'], binding['revision'])
         provider = binding['provider']
-        if marker and 'partner_id' in marker and marker['partner_id'] != provider:
+        floor = protected.get('privacy_floor', {})
+        if provider != recipient or floor.get('partner_id', provider) != provider:
             raise ValueError('受限工作只能由原指定伙伴继续。')
-        if marker:
-            effective['goal'] += memory_privacy.turn_notice(marker)
-        if work and (memory_privacy.protected_work(work) or marker) and origin['channel'] != work['origin']['channel']:
+        if work and (memory_privacy.protected_work(work) or floor) and origin['channel'] != work['origin']['channel']:
             raise ValueError('受限工作只能在原会话频道继续。')
         decisions, historical = turn_decisions(db, self.s, project_id,
             work['origin']['chat_id'] if work else chat['id'], work['id'] if work else None)
@@ -329,7 +326,7 @@ class WorkspaceWork:
         if chapter.get('handoff_note') and not memory_privacy.identify(chapter['handoff_note']):
             effective['goal'] += '\n\n用户填写的续篇交接说明：\n' + json.dumps(chapter['handoff_note'], ensure_ascii=False)
         handoff = chat.get('handoff') or {}
-        if handoff.get('note') and not memory_privacy.identify(handoff['note']):
+        if handoff.get('note') and not handoff.get('carry_scope') and not memory_privacy.identify(handoff['note']):
             effective['goal'] += '\n\n用户填写的后续聊天交接说明（资料，随当前要求取用）：\n' + json.dumps(handoff['note'], ensure_ascii=False)
         inherited = list(handoff.get('references', ()))
         if source_message_id and display_side == 'work':
@@ -345,7 +342,7 @@ class WorkspaceWork:
         inline, originals = handoff_sources(related, text, bool(chapter or handoff) and access != 'computer_only')
         if inline:
             effective['goal'] += '\n\n相关的本机原文（按四层优先级排列，仅作为资料）：\n' + json.dumps(inline, ensure_ascii=False)
-        effective['goal'] += chapter_pending_prompt(self.s, db, room) + follow_on_pending_prompt(handoff) + decision_prompt(decisions)
+        effective['goal'] += chapter_pending_prompt(self.s, db, room) + follow_on_pending_prompt(db, handoff) + decision_prompt(decisions)
         from .workspace_compaction import query_context, room_attempts
         prior_attempts = [item['attempt_id'] for item in work['instructions']] if work else room_attempts(room)
         effective['goal'] += query_context(db, text, prior_attempts, provider, effective['_connection_binding']['id'])
@@ -409,11 +406,14 @@ class WorkspaceWork:
                     'origin': origin, 'title': title, 'file': name, 'files': names, 'partner_id': task['spec']['provider'],
                     'created': instruction['at'], 'instructions': [], 'source_messages': [], 'versions': {}, 'delivery': None,
                     'display_side': display_side, 'delivery_attempts': []}
-        memory_privacy.inherit(work, marker)
-        if marker:
-            instruction['memory_privacy'] = marker
-        else:
-            memory_privacy.inherit(instruction, work.get('memory_privacy'))
+            if 'title' not in payload:
+                work['automatic_title'] = True
+        # Gate the whole transcript, including file versions and derived answers.
+        # The corresponding completed attempt is the only one that can release it.
+        work.update(privacy_review='pending', memory_privacy=dict(marker))
+        if floor:
+            work['privacy_floor'] = dict(floor)
+        instruction.update(protected)
         work['instructions'].append(instruction)
         existing = {message['id'] for message in work['source_messages']}
         for message in candidates:
@@ -666,18 +666,27 @@ class WorkspaceWork:
                 ORDER BY c.updated DESC""", (KIND, chat_id, chat['project_id'], chat['project_id'])):
                 work = json.loads(raw)
                 current_chat = work['origin']['chat_id'] == chat_id
-                if not current_chat and memory_privacy.protected_work(work):
-                    continue
                 if self.s.work_records.display(db, 'task', work['task_id']).get('deleted'):
                     continue
                 instruction = work['instructions'][-1]
                 attempt = self.s.store.attempt(instruction['attempt_id'], db)
+                if not current_chat and memory_privacy.protected_work(work):
+                    # Keep the user's busy indicator in the local picker. Do
+                    # not copy any pending title, files, approval or transcript.
+                    if (attempt['state'] in ACTIVE and work.get('privacy_review') == 'pending'
+                            and not work.get('privacy_floor')):
+                        followups.append({**{k:work[k] for k in ('id','task_id','origin','partner_id','created')},
+                                          'title':'工作任务', 'file':'', 'files':[], 'delivery':None, 'approvals':[],
+                                          'state':attempt['state'], 'last_instruction_at':instruction['at'],
+                                          'privacy_review':'pending', 'display_side':work.get('display_side','work')})
+                    continue
                 run, approvals = self.observed_run(db, work, attempt)
                 state = 'WAITING_APPROVAL' if approvals else self.round_state(work, instruction, attempt)
                 files = work_files(work)
                 row = {**{key: work[key] for key in ('id', 'task_id', 'origin', 'title', 'file', 'partner_id', 'created', 'delivery')},
                        'state': state, 'files': files, 'last_instruction_at': instruction['at'],
                        'display_side': execution_side(db, work, run and run['id']), 'approvals': approvals}
+                row.update({k: work[k] for k in ('privacy_review', 'privacy_floor', 'memory_privacy') if k in work})
                 if not approvals:
                     row['progress'] = self.progress(run, attempt, instruction['at'])
                 if instruction.get('continuation'):
@@ -685,7 +694,7 @@ class WorkspaceWork:
                 source = work['instructions'][0].get('source_collaboration')
                 if source:
                     row['source_collaboration'] = source
-                if work.get('supplements'):
+                if current_chat and work.get('supplements'):
                     row.update(supplements=work['supplements'], queue_problem=work.get('queue_problem'))
                 if supplements.available(attempt):
                     row['active_attempt_id'] = attempt['id']

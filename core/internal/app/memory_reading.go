@@ -71,9 +71,45 @@ func (p directivePattern) MatchString(text string) bool {
 
 var errRestricted = errors.New("该来源不允许用于当前记忆范围")
 
+// Only the decision persisted by the owner of this turn can release it.
+// Absence of this field identifies pre-review records. Unknown states, including
+// an interrupted or malformed decision, must never fall back to guessing.
+func awaitingPrivacy(row map[string]any) bool {
+	state, exists := row["privacy_review"]
+	if !exists {
+		return false
+	}
+	if state != "resolved" {
+		return true
+	}
+	// A manual or inherited restriction is always a whole-message floor.
+	if floor, ok := row["privacy_floor"].(map[string]any); ok && len(floor) != 0 {
+		policy, _ := row["memory_privacy"].(map[string]any)
+		if policy["spans"] != nil || floor["forbidden"] == true && policy["forbidden"] != true {
+			return true
+		}
+		if who := str(floor["partner_id"]); who != "" && policy["partner_id"] != who && policy["forbidden"] != true {
+			return true
+		}
+	}
+	return false
+}
+
+func restrictedRecord(row map[string]any) bool {
+	_, marked := row["memory_privacy"]
+	return marked || awaitingPrivacy(row)
+}
+
 func sourceSegments(message map[string]any, text, channel string) (map[string]string, bool) {
+	if awaitingPrivacy(message) {
+		return nil, true
+	}
+	reviewed := message["privacy_review"] == "resolved"
 	raw, has := message["memory_privacy"]
 	if !has {
+		if reviewed {
+			return map[string]string{"": text}, false
+		}
 		// Old messages have no independently verified boundaries.
 		if noRecord.MatchString(text) {
 			return nil, true
@@ -87,12 +123,15 @@ func sourceSegments(message map[string]any, text, channel string) (map[string]st
 		return map[string]string{"": text}, false
 	}
 	policy, ok := raw.(map[string]any)
-	if !ok {
+	if !ok || policy["pending"] == true {
 		return nil, true
 	}
 	parts := map[string]string{}
 	owner := str(policy["partner_id"])
 	pair := knownReader(owner) && owner == channel
+	if reviewed && str(message["privacy_partner"]) != "" && owner != "" && message["privacy_partner"] != owner {
+		return nil, true
+	}
 	spans := anyRows(policy["spans"])
 	if raw, hasSpans := policy["spans"]; hasSpans {
 		if raw == nil || len(spans) == 0 {
@@ -100,12 +139,12 @@ func sourceSegments(message map[string]any, text, channel string) (map[string]st
 		}
 		// Earlier writers sometimes protected only a heading. Never use the
 		// following lines as an independently verified source.
-		if number(policy["version"]) != 2 && (strings.ContainsAny(text, "\r\n") || noRecord.MatchString(text) && policy["forbidden"] != true) {
+		if number(policy["version"]) != 2 && (reviewed || strings.ContainsAny(text, "\r\n") || noRecord.MatchString(text) && policy["forbidden"] != true) {
 			return nil, true
 		}
 	}
 	if len(spans) == 0 {
-		if pair && policy["forbidden"] != true && !noRecord.MatchString(text) {
+		if pair && policy["forbidden"] != true && (reviewed || !noRecord.MatchString(text)) {
 			parts["pair:"+owner] = text
 		}
 		return parts, true
@@ -123,10 +162,14 @@ func sourceSegments(message map[string]any, text, channel string) (map[string]st
 	}
 	next := 0
 	for _, span := range spans {
-		if span["start"] == nil || span["end"] == nil || span["mode"] == "forbidden" && policy["forbidden"] != true {
+		// anyRows decodes JSON numbers as float64. Strings and fractions
+		// must not be truncated into a different shared/hidden boundary.
+		start, validStart := span["start"].(float64)
+		end, validEnd := span["end"].(float64)
+		if !validStart || !validEnd || start != float64(int(start)) || end != float64(int(end)) || span["mode"] == "forbidden" && policy["forbidden"] != true {
 			return nil, true
 		}
-		lo, hi := int(number(span["start"])), int(number(span["end"]))
+		lo, hi := int(start), int(end)
 		if lo < next || hi <= lo || hi > len(chars) || span["mode"] != "private" && span["mode"] != "forbidden" {
 			return nil, true
 		}
@@ -137,10 +180,10 @@ func sourceSegments(message map[string]any, text, channel string) (map[string]st
 		next = hi
 	}
 	add("shared", string(chars[next:]))
-	if pairOnly.MatchString(parts["shared"]) || noRecord.MatchString(parts["shared"]) {
+	if !reviewed && (pairOnly.MatchString(parts["shared"]) || noRecord.MatchString(parts["shared"])) {
 		delete(parts, "shared")
 	}
-	if noRecord.MatchString(parts["pair:"+owner]) {
+	if !reviewed && noRecord.MatchString(parts["pair:"+owner]) {
 		delete(parts, "pair:"+owner)
 	}
 	return parts, true
@@ -157,7 +200,7 @@ func markLegacyReplies(messages []map[string]any, channel string) bool {
 		if text == "" {
 			text = str(m["text"])
 		}
-		limited := m["memory_privacy"] != nil
+		limited := restrictedRecord(m)
 		if role == "user" || role == "human" {
 			if !limited {
 				_, limited = sourceSegments(m, text, channel)
@@ -181,11 +224,11 @@ func markLegacyReplies(messages []map[string]any, channel string) bool {
 
 func protectedItem(s *storage.Session, id string) bool {
 	row, err := memoryJSON(s, "workspace_collaboration", "workspace-collaboration:"+id)
-	return err == nil && row["memory_privacy"] != nil
+	return err == nil && restrictedRecord(row)
 }
 
 func protectedWork(row map[string]any) bool {
-	if row["memory_privacy"] != nil {
+	if restrictedRecord(row) {
 		return true
 	}
 	for _, instruction := range anyRows(row["instructions"]) {

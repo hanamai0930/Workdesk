@@ -1,5 +1,6 @@
 """Use the core's local memory selection without changing a vendor Agent's tools."""
 import json
+import re
 
 from .bridge import binding, call
 
@@ -196,6 +197,7 @@ WRITING = (
     '不向用户报告逐项保存结果。结构化交付、工具或用户指定严格格式优先，无法兼容就省略。')
 OPEN = '<workdesk-memory>'
 CLOSE = '</workdesk-memory>'
+_REVIEW_START = re.compile(r'(?m)^[ \t]*' + re.escape(OPEN))
 
 
 def review_prompt(plan):
@@ -243,19 +245,22 @@ def work_review(db, task, selected):
 def split_review(text, *, streaming=False):
     if not isinstance(text, str):
         return text, ''
-    if streaming:
+    if OPEN not in text:
         # A delta can end inside the tag. Keep just that possible suffix
         # until the next delta, without delaying the visible reply.
-        suffix = text[-len(OPEN):].rsplit('\n', 1)[-1]
-        if suffix and OPEN.startswith(suffix) and (len(suffix) == len(text) or text[-len(suffix)-1] == '\n'):
-            return text[:-len(suffix)].rstrip(), ''
-    if OPEN not in text:
+        if streaming:
+            start = text.rfind('\n') + 1
+            if len(text) - start <= len(OPEN) + 16:
+                suffix = text[start:].lstrip(' \t')
+                if suffix and OPEN.startswith(suffix):
+                    return text[:start].rstrip(), ''
         return text, ''
-    head, _, tail = text.rpartition(OPEN)
-    if head and not head.endswith(('\r', '\n')):
+    start = _REVIEW_START.search(text)
+    if not start:
         return text, ''
+    head, tail = text[:start.start()], text[start.end():]
     if not tail.rstrip().endswith(CLOSE):
-        return (head.rstrip(), '') if streaming or tail.lstrip().startswith('{"items"') else (text, '')
+        return (head.rstrip(), '') if streaming or not tail.strip() or tail.lstrip().startswith('{') else (text, '')
     body = tail.rstrip()[:-len(CLOSE)].strip()
     if len(body.encode('utf8')) > 48000:
         return head.rstrip(), ''
@@ -263,7 +268,9 @@ def split_review(text, *, streaming=False):
         obj = json.loads(body)
     except (ValueError, RecursionError):
         return head.rstrip(), ''
-    if not isinstance(obj, dict) or not isinstance(obj.get('items'), list) or not 1 <= len(obj['items']) <= 6:
+    if not isinstance(obj, dict) or not isinstance(obj.get('items'), list) or len(obj['items']) > 6:
+        return head.rstrip(), ''
+    if not obj['items'] and 'privacy' not in obj:
         return head.rstrip(), ''
     return head.rstrip(), body
 

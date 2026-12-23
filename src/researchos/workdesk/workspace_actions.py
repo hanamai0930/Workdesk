@@ -481,6 +481,8 @@ def finish(replies, db, row, current, request, task, attempt, message, entry):
             raise ValueError('已保存回复，未收到明确交接，后续未执行。')
         kind = action['action']
         message['text'] = answer or (action.get('brief') if isinstance(action.get('brief'),str) else '') or LABELS[kind]
+        if request.get('instance') != replies.s.instance and kind not in ('done','pause','stop'):
+            raise ValueError('服务已重启，已保存原回复，后续协作未派发。请核对原交付后继续。')
         if message.get('memory_privacy'):
             if kind == 'forward' and request.get('notice_only') and not memory_privacy.identify(action.get('brief')):
                 message['public_forward'] = True
@@ -488,8 +490,6 @@ def finish(replies, db, row, current, request, task, attempt, message, entry):
                 raise ValueError('本轮含受限资料，不能转达、更新共享简介或邀请其他伙伴。')
             elif kind == 'work':
                 memory_privacy.inherit(flow, message['memory_privacy'])
-        if request.get('instance') != replies.s.instance and kind not in ('done','pause','stop'):
-            raise ValueError('服务已重启，已保存原回复，后续协作未派发。请核对原交付后继续。')
         fields = {'action'}
         if kind in REQUESTS:
             fields.add('to')

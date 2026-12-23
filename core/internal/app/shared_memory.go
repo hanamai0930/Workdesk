@@ -315,12 +315,13 @@ func (walk *memoryWalk) resolve(project string, ref memorySource, depth int) (me
 		meta, _ := authority["cooperative"].(map[string]any)
 		// Discussion prompts contain selected history and instructions. The
 		// original room is the only safe locator for their input and reply.
-		if meta["memory_privacy"] != nil || str(meta["room_id"]) != "" || noRecord.MatchString(str(authority["goal"])) || pairOnly.MatchString(str(authority["goal"])) {
+		if restrictedRecord(meta) || str(meta["room_id"]) != "" {
 			return ref, errRestricted
 		}
 		title = str(rows.Rows[0][0])
 		href = "#work/task/" + url.PathEscape(ref.Room)
-		if work, e := memoryJSON(s, "workspace_work", "workspace-work:"+ref.Room); e == nil {
+		work, workErr := memoryJSON(s, "workspace_work", "workspace-work:"+ref.Room)
+		if workErr == nil {
 			if protectedWork(work) {
 				return ref, errRestricted
 			}
@@ -331,6 +332,9 @@ func (walk *memoryWalk) resolve(project string, ref memorySource, depth int) (me
 					href += "/activity/" + url.PathEscape(ref.ID)
 				}
 			}
+		}
+		if work["privacy_review"] != "resolved" && (noRecord.MatchString(str(authority["goal"])) || pairOnly.MatchString(str(authority["goal"]))) {
+			return ref, errRestricted
 		}
 		if id := str(meta["item_id"]); id != "" {
 			if protectedItem(s, id) {
@@ -359,6 +363,9 @@ func (walk *memoryWalk) resolve(project string, ref memorySource, depth int) (me
 			}
 			var result map[string]any
 			_ = json.Unmarshal([]byte(str(r.Rows[0][0])), &result)
+			if restrictedRecord(result) {
+				return ref, errRestricted
+			}
 			text = str(result["answer"])
 			at, _ = r.Rows[0][1].(float64)
 			role = "assistant"
@@ -475,6 +482,13 @@ func (walk *memoryWalk) live(row memoryRecord, depth int) bool {
 			// A missing file does not revoke a written account. Keep a locator
 			// for verification, never a guessed replacement file or parameters.
 			if row.Category != "" && ref.Kind == "material" && ref.Version != nil {
+				// A missing artifact can have a valid written account. A
+				// newly private source must retract that account as well.
+				if ref.Version.Kind != "selection" {
+					if _, e := validateMemorySources(s, row.Project, []memorySource{ref}); e == errRestricted {
+						return false
+					}
+				}
 				continue
 			}
 			if _, e := validateMemorySources(s, row.Project, []memorySource{ref}); e != nil {

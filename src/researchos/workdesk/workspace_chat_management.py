@@ -103,6 +103,9 @@ def branch(chats, db, payload):
             message['member'] = {'provider':entry.provider}
         if entry.label:
             message['branch_label'] = entry.label
+        if entry.source_ids:
+            message['branch_source_ids'] = entry.source_ids
+            message['privacy_review'] = 'resolved'
         copy['messages'].append(message)
     if snapshot:
         chats.s.discussion_rooms.save(db, copy)
@@ -115,6 +118,8 @@ def branch(chats, db, payload):
     row['handoff'] = {'chat_id':source['id'],'title':source['title'],'href':href,
                       'note':note or '源位置暂无可交接的消息。','references':refs,
                       'branch_message_count':len(snapshot)}
+    row['derived_title_from'] = source.get('title_source_command') or source.get('derived_title_from')
+    row['handoff']['title_source_command'] = row['derived_title_from']
     row['last_side'] = 'chat' if pure or target is None else side
     if source.get('section'):
         row['section'] = source['section']

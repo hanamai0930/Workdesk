@@ -7,6 +7,8 @@ never by the caller or by the model. Older rows are checked at read time.
 
 import re
 
+from .privacy_trigger import begin_review, resolve_review, review_notice
+
 
 _SENTENCE = re.compile(r'[^。！？!?；;\r\n]+')
 # These three patterns also guard old records in the Go reader. The parity
@@ -15,7 +17,8 @@ _NEUTRAL = re.compile(r"保密(?:协议|条款|合同|制度|法律|法案|义�
 _DENY = re.compile(r"禁记|(?:不要|不准|禁止|别|不许|不得|不能|不必|不需要|无需|不用|请勿|切勿)(?:再|给我)?(?:把|将)?(?:这|那|上|本|此)?(?:一)?(?:段|条|句|件事|次|部分|个)?(?:话|内容|消息|对话|事情|信息)?(?:记|保存|存下|留存|(?:写|存|录|放|加|纳|收)(?:入|到|进)|形成|作为|用于)(?:到|进|为|入)?(?:长期|你的|个人|共享)?(?:记忆)?|(?:不|别|勿|不要)(?:进|入|留|做|作)(?:长期)?记忆|(?:不|没必要)记住|不记录|不留痕|(?:do not|don['’]t|never) (?:remember|memorize|save|store|record)", re.I)
 _PRIVATE = re.compile(r"只(?:希望|想|让|给|能让|能|允许)?你(?:一个人)?(?:可读|记|知道|能看|看)|(?:只有|只让|只限|只给|只在|仅限|仅)(?:你(?:和|与|跟|、)?我|我(?:和|与|跟|、)?你|我们(?:两人|俩|两个|两个人)?|两人|双方)(?:之间|可读|知道|可见|能看|可看|看|知晓|共享|保留|记住)?|仅(?:限)?你(?:可读|知道|记|看|可见)|你知我知|不(?:对外|向外|向其他人|向其他伙伴)?(?:共享|公开|分享|外传|外泄)|(?:不要|不准|禁止|别|不许|不得|不能|请勿|切勿)(?:再|去)?(?:把|将)?(?:这|那|上|本|此)?(?:一)?(?:段|条|句|件事|次|部分|个)?(?:话|内容|消息|对话|事情|信息|记录)?(?:对外|向外|跟别人|跟其他伙伴|向别人|向其他伙伴|给别人|让别人|让其他伙伴)?(?:分享|共享|透露|外传|外泄|转发|转告|公开|告诉|传给|发给|知道|看到|说出去)|保密|私密|keep (?:it|this) (?:private|between us)|(?:do not|don['’]t|never) (?:share|disclose|tell)|between (?:you and me|us)", re.I)
 _DIRECTIVE = re.compile(r'(?:[\s，,、：:。!?！？；;\-—“”「」请我只让就也你的这那此上一下段条句个住吧了哦啊]|希望|刚才|之前|前面|后面|下面|全部|所有|话|件事|内容|事情|来|私聊|消息|关于|信息|记录|这一点|前文|上文|后文|以下|以上|接下来|不要|别再|不再)*')
-_RECALL = re.compile(r'刚才|之前|上次|那件|那段|上面|接着|继续|复盘|回忆|记得|记住|私下|只有你|仅你我|保密|私密')
+# A request to keep something private does not itself ask to recall older secrets.
+_RECALL = re.compile(r'刚才|之前|上次|那件|那段|上面|接着|继续|回忆|记得')
 _PREVIOUS = re.compile(r'刚才|之前|上一[段条句]|前面|上文|[这那](?:段|条|句|件事)')
 _NOTICE = re.compile(r'(?:此处|这里|本次|这次|本段|这段|我们|之间|当前|私聊|聊天|对话|记录|交流|内容|消息|请|的|\s)+'
                      r'(?:不公开|不共享|保密)[。！\s]*')
@@ -72,9 +75,18 @@ def identify(text, channel=None):
 
 
 def rules(message, channel=None):
+    if 'privacy_review' in message and message['privacy_review'] != 'resolved':
+        return {'forbidden': True, 'pending': True}
+    floor = message.get('privacy_floor')
+    if floor:
+        policy = message.get('memory_privacy')
+        if (not isinstance(policy, dict) or not isinstance(floor, dict) or 'spans' in policy
+                or not policy.get('forbidden') and (floor.get('forbidden')
+                    or not floor.get('partner_id') or floor['partner_id'] != policy.get('partner_id'))):
+            return {'forbidden': True}
     if 'memory_privacy' in message:
         marker = message['memory_privacy']
-        if not isinstance(marker, dict) or not marker:
+        if not isinstance(marker, dict) or not marker or marker.get('pending'):
             return {'forbidden': True}
         if 'spans' in marker and marker.get('version') != 2:
             # Older spans could exclude only the heading of a multi-line secret.
@@ -83,7 +95,7 @@ def rules(message, channel=None):
             if latest and latest.get('spans') != marker['spans']:
                 return {'forbidden': True}
         return marker
-    if message.get('role', 'user') not in ('user', 'human'):
+    if message.get('privacy_review') == 'resolved' or message.get('role', 'user') not in ('user', 'human'):
         return None
     return identify(message.get('text', message.get('content')), channel)
 
@@ -121,7 +133,7 @@ def inherit(target, marker):
     """A generated answer may paraphrase anything it read. Never reuse input offsets."""
     if not marker:
         return
-    prior = target.setdefault('memory_privacy', {})
+    prior = target.setdefault('privacy_floor' if target.get('privacy_review') == 'pending' else 'memory_privacy', {})
     # An inherited restriction covers the complete derived record.
     prior.pop('spans', None)
     prior.pop('version', None)
@@ -135,16 +147,19 @@ def inherit_reply(message, request, question):
     # Queued turns may predate the marker on the reservation.
     inherit(message, request.get('memory_privacy'))
     inherit(message, rules(question))
+    if question.get('privacy_review') == 'resolved':
+        message['privacy_review'] = 'resolved'
 
 
 def protect_question(message, request):
     """A recall question can itself repeat a secret. Respect explicit public spans."""
     if not message.get('memory_privacy', {}).get('spans'):
         inherit(message, request.get('memory_privacy'))
-    return message.get('memory_privacy') and not message['memory_privacy'].get('spans')
+    return (message.get('privacy_review') != 'pending' and message.get('memory_privacy')
+            and not message['memory_privacy'].get('spans'))
 
 
-def restrict_previous(room, current):
+def restrict_previous(room, current, *, confirmed=False):
     """Apply a standalone instruction such as 上一条不准记 to the adjacent turn.
 
     Keep original IDs, text, timestamps and hashes intact. A directive with
@@ -152,12 +167,15 @@ def restrict_previous(room, current):
     """
     marker = current.get('memory_privacy')
     text = current.get('text', current.get('content', ''))
-    if (not marker or len(text) > 100 or not _notice_only(text)
+    if not confirmed and (not marker or len(text) > 100 or not _notice_only(text)
             or not (_PREVIOUS.search(text) or re.search(r'不要告诉|别告诉|不要记录|不要记住|请保密', text))):
         return
     side = current.get('location', {}).get('side', 'chat')
     since = (room.get('chapters') or [{}])[-1].get('at', 0)
-    prior = next((m for m in reversed(room['messages']) if m['role'] in ('user','human')
+    earlier = room['messages']
+    if confirmed:
+        earlier = earlier[:next(i for i,m in enumerate(earlier) if m['id']==current['id'])]
+    prior = next((m for m in reversed(earlier) if m['role'] in ('user','human')
                   and m.get('location', {}).get('side', 'chat') == side), None)
     if not prior or since and prior.get('at', 0) <= since:
         return
@@ -166,6 +184,9 @@ def restrict_previous(room, current):
                 and not (prior.get('turn_id') and message.get('turn_id') == prior['turn_id'])):
             continue
         old = rules(message, (room.get('location') or {}).get('channel'))
+        if message.get('privacy_review') == 'pending':
+            inherit(message, marker)
+            continue
         message.pop('memory_privacy', None)
         message.pop('public_forward', None)
         inherit(message, old)
@@ -202,7 +223,7 @@ def project(message, marker, reader=None):
     body = ' … '.join(piece for part in visible if (piece := part.strip(' \r\n\t。！？!?；;')))
     if not body:
         return None
-    partial = {key: message[key] for key in ('id', 'revision', 'role', 'location', 'at', 'created', 'mentions')
+    partial = {key: message[key] for key in ('id', 'revision', 'role', 'location', 'at', 'created', 'mentions', 'branch_source_ids')
                if key in message}
     return {**partial, 'text': body}
 
@@ -275,6 +296,8 @@ def history_view(room, current, request):
     reader = private_reader(room, request, current)
     markers = room_markers(room)
     direct = markers.get(current['id'])
+    if current.get('privacy_review') == 'pending':
+        direct = current.get('privacy_floor')
     if direct and 'partner_id' in direct and not (reader and direct['partner_id'] == reader):
         raise ValueError('仅两人可读的消息不能转给其他伙伴。')
     inherit(request, direct)

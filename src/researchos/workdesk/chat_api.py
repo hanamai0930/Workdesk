@@ -161,18 +161,9 @@ class ChatAPI:
         memory_scope = self.memory_scope(db, row)
         partner = memory_scope['provider']
         question = {'id':uid(), 'role':'human', 'content': content or '请阅读附件。'}
-        marker = memory_privacy.identify(content, partner)
+        memory_privacy.begin_review(question, partner, partner)
         guard = {}
-        if marker:
-            question['memory_privacy'] = marker
-            memory_privacy.inherit(guard, marker)
-            prior = memory_privacy.restrict_previous(row, question)
-            if prior:
-                if row.get('title_source_message') == prior['id'] and row['title'] == prior['content'][:60]:
-                    row['title'] = '新聊天'
-                    row.pop('title_source_message', None)
-                self.c.put(db, 'ui_chat', row)
-        messages=[{'role':'system','content':'You are a helpful assistant. '+REFERRAL_INSTRUCTION}]
+        messages=[{'role':'system','content':'You are a helpful assistant. '+REFERRAL_INSTRUCTION+memory_privacy.review_notice()}]
         for m in memory_privacy.api_history(row, content, partner, guard):
             attached=self.files.resolve(db,m.get('attachment_ids',[]),row['id'],model) if m['role']=='human' else []
             messages.append({'role':'user' if m['role']=='human' else 'assistant','content':user_content(m.get('api_text',m['content']),attached)})
@@ -212,13 +203,11 @@ class ChatAPI:
         for f in files:f['chat_id']=row['id'];self.c.put(db,'ui_chat_attachment',f)
         row['messages'] += [{**question,'turn_id':identity,'state':'RESERVED','created':created,
                              'attachment_ids':[f['id'] for f in files],'attachments':[metadata(f) for f in files]},
-                            {'id':uid(),'turn_id':identity,'role':'assistant','content':'','state':'RESERVED',**guard}]
+                            {'id':uid(),'turn_id':identity,'role':'assistant','content':'','state':'RESERVED',
+                             'memory_privacy':{'forbidden':True,'pending':True}}]
         row.update(config=config,pending=identity,revision=row['revision']+1,context=status(tokens,CONTEXT_WINDOWS[provider]))
         if row['title']=='新聊天':
-            visible = memory_privacy.project(question, question.get('memory_privacy'))
-            if visible:
-                row['title'] = visible.get('text', content or files[0]['name'])[:60]
-                row['title_source_message'] = question['id']
+            row.setdefault('title_source_message',question['id'])
         self.c.put(db,'ui_chat',row);self.c.put(db,'ui_chat_turn',turn)
         return {'chat':row,'launch_chat_turn':identity,'api_billing':True,'agent_dispatch':False}
 
@@ -419,8 +408,12 @@ class ChatAPI:
             turn.update(state=('INTERRUPTED' if final else 'STOP_REQUESTED') if turn['stop_requested'] else state,
                         text=text,reasoning=reasoning,usage=usage,error=error)
             if final:turn['ended']=time.time()
+            if final and review and text and not error:
+                from .privacy_trigger import complete_api
+                complete_api(self.s, db, turn, review)
             self._save(db,turn)
-        if final and turn['state']=='COMPLETED' and turn.get('memory_review_hash'):
+        if (final and turn['state']=='COMPLETED' and turn.get('memory_review_hash')
+                and (turn.get('workspace_reply') or json.loads(review)['items'])):
             memory_runtime.finish_review(review, api_turn_id=identity)
 
     def close(self):

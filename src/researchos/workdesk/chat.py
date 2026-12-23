@@ -146,14 +146,22 @@ class ChatService:
         route=source['route']
         child=self.new_record(source['provider'],route,('分支 · '+source['title'])[:160])
         child['forked_from']=source['id']
+        if source.get('title_source_message') or source.get('derived_title_from'):
+            child['derived_title_from']=source.get('title_source_message') or source['derived_title_from']
         child['prompt']=source.get('prompt','')
         if route not in {'api','web'}:
             child.update(context_mode='local_history',model_source=source.get('model_source','SAVED_HISTORY'))
         child['config']={k:source.get('config',{})[k] for k in ('model','thinking') if k in source.get('config',{})}
         attachments={}
-        for message in source['messages'] if route!='web' else []:
+        from .memory_privacy import shared_messages
+        for message in shared_messages(source) if route!='web' else ():
             snapshot={k:message[k] for k in ('role','content','state','api_text','reasoning','error','sources','search_state') if k in message}
             snapshot['id']=uid()
+            snapshot['branch_source_ids']=[message['id'], *message.get('branch_source_ids', ())]
+            if route == 'api':
+                snapshot['content'] = message.get('text', message.get('content',''))
+                snapshot.setdefault('state','COMPLETED')
+                snapshot['privacy_review']='resolved'
             if message.get('attachment_ids'):
                 files=[]
                 for identity in message['attachment_ids']:
@@ -178,6 +186,8 @@ class ChatService:
         row = self.c.get(db, 'ui_chat', p.get('id'))
         if 'title' in p:
             row['title'] = bounded_text(p['title'], '名称', 160)
+            row.pop('title_source_message', None)
+            row.pop('derived_title_from', None)
         for k in ('pinned', 'archived'):
             if k in p:
                 if type(p[k]) is not bool:

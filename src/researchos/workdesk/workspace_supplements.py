@@ -32,12 +32,12 @@ def enqueue(api, db, payload):
         raise ValueError('请先核对本轮停止或补充回执。')
     items = work.setdefault('supplements', [])
     text = bounded_text(payload['text'], '补充', 4000)
-    from .memory_privacy import bind_user
-    bind_user({'text': text}, origin['channel'], recipients=(work['partner_id'],))
     if sum(len(item['text']) for item in items) + len(text) > 12000 or len(items) >= 12:
         raise ValueError('下一轮补充较多，请先核对已排队的内容。')
+    # A queued note has not reached the partner. Keep it out of handoff
+    # transcripts until drain creates the actual reviewed instruction.
     items.append({'id': api.s.command_identity, 'attempt_id': attempt['id'], 'origin': origin,
-                  'text': text, 'at': time.time()})
+                  'text': text, 'at': time.time(), 'privacy_review': 'pending'})
     api.c.put(db, KIND, work)
     return {'id': work['id'], 'queued': items[-1]}
 

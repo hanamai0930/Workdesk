@@ -69,13 +69,28 @@ function stage(event:TaskEvent,index:Map<string,number>,actor:string):Entry|unde
   }
 }
 
+// Apply only to partner replies. A user instruction, quote or tool result may
+// contain a literal example of the same markup and must remain searchable.
+function visibleReply(text='') {
+  if(!text)return '';
+  const tag='<workdesk-memory>',close='</workdesk-memory>';
+  const start=text.lastIndexOf(tag);
+  if(start>=0){
+    const tail=text.slice(start+tag.length).trim();
+    if(!tail||tail.startsWith('{')&&(!tail.includes(close)||tail.endsWith(close)))return text.slice(0,start).trimEnd();
+  }
+  const line=text.lastIndexOf('\n')+1,last=text.slice(line).trimStart();
+  return last.startsWith('<work')&&tag.startsWith(last)?text.slice(0,line).trimEnd():text;
+}
+
 function nativeEntries(events:NativeEvent[],round:number,actor:string,state:string) {
   const active=['RESERVED','SEND_INTENT','RUNNING','STOP_REQUESTED','WAITING_APPROVAL','WAITING_INPUT'].includes(state);
   // Request IDs are local to a single run and may be reused after a reply.
   const open=new Map<string,Entry>(),byTool=new Map<string,Entry>();
   const inputs=new Map<string,unknown>();
   const agents=new Map<string,{entry:Entry;step:ReturnType<typeof mergeAgent>}>();
-  return events.flatMap(row=>{
+  const chunks:Entry[]=[];
+  const timeline=events.flatMap(row=>{
     if(row.event?.kind==='agent_activity'){
       const inserted:Entry[]=[];
       for(const update of row.event.updates||[]){
@@ -106,7 +121,7 @@ function nativeEntries(events:NativeEvent[],round:number,actor:string,state:stri
       }
       return [{id:'reply/'+row.seq,at:row.at,round,actor:'你',type:'审批' as const,title:decision,body:reply+'\n请求编号 '+request}];
     }
-    const entries=observedNative(row,round,actor);
+    const entries=observedNative(row,round,actor,chunks);
     const approval=entries.find(entry=>entry.type==='审批');
     const native=object(p.native),params=object(native.params),item=object(params.item),update=object(params.update);
     if(approval&&request){
@@ -133,15 +148,31 @@ function nativeEntries(events:NativeEvent[],round:number,actor:string,state:stri
     }
     return entries;
   });
+  // A single reply can span many chunks, even across event pages. Keep the
+  // original sequence and timestamps of the visible text in the timeline.
+  const reply=chunks.map(chunk=>chunk.body).join('');
+  let remaining=visibleReply(reply).length;
+  if(remaining===reply.length)return timeline;
+  const omitted=new Set<Entry>();
+  for(const entry of chunks){
+    if(!remaining){omitted.add(entry);continue;}
+    entry.body=(entry.body||'').slice(0,remaining);
+    remaining-=entry.body.length;
+  }
+  return timeline.filter(entry=>!omitted.has(entry));
 }
 
-function observedNative(row:NativeEvent,round:number,actor:string):Entry[] {
+function observedNative(row:NativeEvent,round:number,actor:string,chunks:Entry[]):Entry[] {
   const payload=object(row.event);
   const native=object(payload.native), params=object(native.params), item=object(params.item);
   const result:Entry[]=[];
   const add=(type:Category,title:string,detail?:unknown)=>result.push({
     id:'native/'+round+'/'+row.seq+'/'+result.length,at:row.at,round,actor,type,title,body:body(detail),
   });
+  const reply=(text:unknown)=>{
+    add('工作端事件','工作端消息',text);
+    chunks.push(result[result.length-1]);
+  };
   const tool=(name:unknown,status:unknown,input?:unknown,output?:unknown)=>{
     const label=string(name)||'工作端工具';
     const state=string(status);
@@ -169,7 +200,7 @@ function observedNative(row:NativeEvent,round:number,actor:string):Entry[] {
   if(payload.type==='stopped')add('工作端事件','工作端已停止',payload.message);
   const method=string(native.method);
   if(method==='item/started'||method==='item/completed'){
-    if(item.type==='agentMessage'&&method==='item/completed'&&item.text)add('工作端事件','工作端消息',item.text);
+    if(item.type==='agentMessage'&&method==='item/completed'&&item.text)reply(item.text);
     const toolTypes=['commandExecution','fileChange','mcpToolCall','dynamicToolCall','collabAgentToolCall','webSearch'];
     if(toolTypes.includes(string(item.type)))tool(item.tool||item.type,item.status||(method==='item/started'?'running':'completed'),
       item.arguments??item.command??item.changes,item.aggregatedOutput??item.result??item.error);
@@ -182,12 +213,12 @@ function observedNative(row:NativeEvent,round:number,actor:string):Entry[] {
   if(method==='session/update'){
     const update=object(params.update), kind=string(update.sessionUpdate);
     if(kind==='tool_call'||kind==='tool_call_update')tool(update.title??update.kind,update.status,update.rawInput,update.rawOutput??update.content);
-    if(kind==='agent_message_chunk')add('工作端事件','工作端消息',object(update.content).text);
+    if(kind==='agent_message_chunk')reply(object(update.content).text);
   }
   for(const part of rows(object(native.message).content)){
     if(part.type==='tool_use')tool(part.name,'running',part.input);
     if(part.type==='tool_result')tool(part.tool_use_id,part.is_error?'failed':'completed',undefined,part.content);
-    if(native.type==='assistant'&&part.type==='text')add('工作端事件','工作端消息',part.text);
+    if(native.type==='assistant'&&part.type==='text')reply(part.text);
   }
   if(method==='session.event'){
     const event=object(params.event), data=object(event.data), message=object(data.message);
@@ -195,7 +226,7 @@ function observedNative(row:NativeEvent,round:number,actor:string):Entry[] {
       const call=object(data.call||data);tool(call.name||call.toolName,'running',call.arguments||call.input);
     }
     if(event.type==='tool/result')tool(message.toolCallId,message.isError?'failed':'completed',undefined,message.content);
-    if(event.type==='assistant/message')for(const part of rows(message.content))if(part.type==='text')add('工作端事件','工作端消息',part.text);
+    if(event.type==='assistant/message')for(const part of rows(message.content))if(part.type==='text')reply(part.text);
   }
   if(method==='session/event'&&params.type==='tool.updated'){
     const value=object(params.payload);
@@ -284,7 +315,7 @@ export function WorkspaceFullRecord({work,view,onVersion}:{
     for(const [i,round] of work.rounds.entries()){
       const actor=partnerName(work.partner_id);
       const links=round.run_id?[{label:'打开原生运行',href:'#work/partners/run/'+encodeURIComponent(round.run_id)}]:undefined;
-      if(round.answer||round.output_images?.length)timeline.push({id:round.attempt_id+'/answer',round:i+1,at:round.version?.at,actor,type:'工作端事件',title:'本轮回复',body:round.answer,images:round.output_images,links,delivered:!!round.delivery,
+      if(round.answer||round.output_images?.length)timeline.push({id:round.attempt_id+'/answer',round:i+1,at:round.version?.at,actor,type:'工作端事件',title:'本轮回复',body:visibleReply(round.answer),images:round.output_images,links,delivered:!!round.delivery,
         legacy:round.delivery&&!Object.keys(round.delivery.manifest||{}).length&&!round.delivery.sha256&&/\]\(/.test(round.answer||'')?
           {work:work.id,attempt:round.attempt_id}:undefined});
       if(round.problem)timeline.push({id:round.attempt_id+'/problem',round:i+1,actor,type:'失败与重试',title:workState(round.state),body:round.problem,links});
@@ -486,7 +517,7 @@ function teamEntries(item:TeamRecord) {
       body:dependencies.map(({run:source,source:ref})=>source?.input.unit.title||ref.unit_key).join('\n'),
       links:dependencies.map(({run:source,source:ref})=>({...traceLink(ref.task_id),label:source?.input.unit.title||ref.unit_key}))});
     if(result.exact_identity&&result.answer)
-      add({id:run.id+'/answer',at:result.ended_at,...trace,type:'工作端事件',title:unit.title+' · 本轮回复',body:result.answer,links});
+      add({id:run.id+'/answer',at:result.ended_at,...trace,type:'工作端事件',title:unit.title+' · 本轮回复',body:visibleReply(result.answer),links});
     if(!result.exact_identity||/^(FAILED|INTERRUPTED|SEND_UNKNOWN|STOP_UNKNOWN|ORPHANED_UNKNOWN)/.test(result.state))
       add({id:run.id+'/problem',at:result.ended_at,...trace,type:'失败与重试',title:unit.title+' · '+workState(result.state),links});
     if(result.file_artifacts)
@@ -504,7 +535,7 @@ function teamEntries(item:TeamRecord) {
     const links=Object.keys(unit.manifest||{}).map(file=>({label:'打开 '+file,
       href:taskHref+'/delivery/'+encodeURIComponent(unit.run_id)+'/'+encodeURIComponent(file)}));
     add({id:unit.run_id+'/delivery',at:delivery.recorded_at,actor:run?partnerName(run.input.unit.member.provider):'Workdesk',
-      type:'交付与验收',title:'已交付 · '+unit.title,body:run?.result.answer,
+      type:'交付与验收',title:'已交付 · '+unit.title,body:visibleReply(run?.result.answer),
       links:[...links,{label:'查看交付与验收',href:taskHref+'/delivery'}]});
   }
   return entries;

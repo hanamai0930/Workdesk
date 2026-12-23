@@ -163,6 +163,11 @@ def reconcile(service, db, task, attempt, room=None, request=None):
     task = service.store.task(task['id'], db)
     attempt = service.store.attempt(attempt['id'], db)
     if attempt['state'] == 'COMPLETED':
+        if room is not None and (attempt.get('result') or {}).get('memory_review_hash'):
+            # Reconciliation may have protected this turn (or the preceding
+            # one). Don't overwrite those changes with the pre-recovery copy.
+            saved = service.discussion_rooms.row(db, room['id'])
+            room.update(title=saved['title'], messages=saved['messages'])
         service.results.capture_delivered(db, task, attempt)
     return task, attempt
 

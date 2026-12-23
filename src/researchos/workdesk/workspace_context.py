@@ -288,7 +288,7 @@ def turn_decisions(db, service, project_id, chat_id, work_id=None):
     return list(merged.values()), (historical | retired) - originals
 
 
-def chapter_work(service, db, room, work_id=None, *, previous=None):
+def _visible_work(db, room, work_id=None, *, previous=None):
     place = room['location']
     visible = WorkRecords.visible('task', 't.id')
     query = f"""SELECT c.data FROM collaboration c JOIN tasks t ON t.id=json_extract(c.data,'$.task_id')
@@ -299,7 +299,7 @@ def chapter_work(service, db, room, work_id=None, *, previous=None):
     values = [room['project_id'], room['project_id'], place['chat_id']]
     if previous is not None:
         if not previous:
-            return []
+            return
         keys = [row['id'] for row in previous]
         query += ' AND c.id IN (' + ','.join('?' for _ in keys) + ')'
         values.extend(keys)
@@ -314,11 +314,15 @@ def chapter_work(service, db, room, work_id=None, *, previous=None):
     rows = db.execute(query + ' ORDER BY c.updated DESC,c.id', values).fetchall()
     if work_id is not None and not rows:
         raise ValueError('请选择本聊天可用的 Work 任务。')
-    pending = []
     for raw, in rows:
         work = json.loads(raw)
-        if memory_privacy.protected_work(work):
-            continue
+        if not memory_privacy.protected_work(work):
+            yield work
+
+
+def chapter_work(service, db, room, work_id=None, *, previous=None):
+    pending = []
+    for work in _visible_work(db, room, work_id, previous=previous):
         instruction = work['instructions'][-1]
         attempt = service.store.attempt(instruction['attempt_id'], db)
         state = service.workspace_work.round_state(work, instruction, attempt)
@@ -339,9 +343,25 @@ def chapter_pending_prompt(service, db, room):
     return ('\n\n续篇仍未完成的原任务（只供交接参考）：\n' + json.dumps(pending, ensure_ascii=False)) if pending else ''
 
 
-def follow_on_pending_prompt(handoff):
-    pending = [item for item in handoff.get('pending_work') or []
-               if not memory_privacy.identify(item.get('requirement')) and not memory_privacy.identify(item.get('title'))]
+def follow_on_pending_prompt(db, handoff):
+    # A handoff is a snapshot, not a grant. Do not replay a superseded
+    # instruction or text the partner has since marked private.
+    snapshots = handoff.get('pending_work') or []
+    if not snapshots:
+        return ''
+    source = db.execute("SELECT data->>'$.project_id' FROM collaboration WHERE kind='workspace_chat' AND id=?",
+                        (handoff.get('chat_id'),)).fetchone()
+    if not source:
+        return ''
+    room = {'project_id':source[0], 'location':handoff}
+    current = {work['id']:work for work in _visible_work(db, room, previous=snapshots)}
+    pending = []
+    for item in snapshots:
+        work = current.get(item['id'])
+        if (work and (work.get('privacy_review') == 'resolved' or not memory_privacy.identify(work['title']))
+                and item.get('title') == work['title']
+                and item.get('requirement') == work['instructions'][-1]['text'][:600]):
+            pending.append(item)
     return ('\n\n交接时尚未完成的任务（供定位原记录）：\n' + json.dumps(pending, ensure_ascii=False)) if pending else ''
 
 

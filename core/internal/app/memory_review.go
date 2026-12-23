@@ -37,7 +37,7 @@ type memoryReview struct {
 }
 type reviewOrigin struct {
 	Partner, Project, Room, Message, Work, Item, Channel string
-	Guest, Idle, Restricted                              bool
+	Guest, Idle, Restricted, Reviewed                    bool
 	Evidence                                             memorySource
 	RoomData                                             map[string]any
 }
@@ -55,7 +55,7 @@ func reviewFromTurn(s *storage.Session, p map[string]any) (reviewOrigin, error) 
 	invalid := errors.New("整理结果与已交付回合不一致")
 	if id := str(p["api_turn_id"]); id != "" {
 		turn, e := memoryJSON(s, "ui_chat_turn", id)
-		if e != nil || turn["state"] != "COMPLETED" || turn["stop_requested"] == true || turn["memory_review_hash"] != textMemoryHash(raw) {
+		if e != nil || turn["state"] != "COMPLETED" || turn["stop_requested"] == true || turn["memory_review_hash"] != textMemoryHash(raw) || awaitingPrivacy(turn) {
 			return o, invalid
 		}
 		o.Partner = partnerName(str(turn["provider"]))
@@ -73,6 +73,10 @@ func reviewFromTurn(s *storage.Session, p map[string]any) (reviewOrigin, error) 
 			o.Project = memoryChatProject(s, o.Room, chat)
 			for _, m := range anyRows(chat["messages"]) {
 				if m["turn_id"] == id && m["role"] == "human" {
+					if awaitingPrivacy(m) {
+						return o, errRestricted
+					}
+					o.Reviewed = m["privacy_review"] == "resolved"
 					o.Evidence = memorySource{Kind: "chat_message", ID: str(m["id"]), Room: o.Room, Revision: 1, Hash: textMemoryHash(str(m["content"]))}
 					o.Message = o.Evidence.ID
 					return o, nil
@@ -92,7 +96,7 @@ func reviewFromTurn(s *storage.Session, p map[string]any) (reviewOrigin, error) 
 		}
 		data := r.Rows[0]
 		var spec, result map[string]any
-		if json.Unmarshal([]byte(str(data[2])), &spec) != nil || json.Unmarshal([]byte(str(data[3])), &result) != nil || result["memory_review_hash"] != textMemoryHash(raw) || result["attempt_id"] != attempt || result["task_id"] != data[0] || result["owner"] != data[4] {
+		if json.Unmarshal([]byte(str(data[2])), &spec) != nil || json.Unmarshal([]byte(str(data[3])), &result) != nil || result["memory_review_hash"] != textMemoryHash(raw) || result["attempt_id"] != attempt || result["task_id"] != data[0] || result["owner"] != data[4] || awaitingPrivacy(result) {
 			return o, invalid
 		}
 		o.Project = str(data[1])
@@ -120,7 +124,7 @@ func reviewFromTurn(s *storage.Session, p map[string]any) (reviewOrigin, error) 
 			if c, ok := meta["workspace_collaboration"].(map[string]any); ok {
 				o.Item = str(c["item_id"])
 				contract, e := memoryJSON(s, "workspace_collaboration", "workspace-collaboration:"+o.Item)
-				if e != nil || contract["memory_privacy"] != nil || contract["project_id"] != o.Project || c["provider"] != o.Partner || c["item_id"] != meta["item_id"] {
+				if e != nil || restrictedRecord(contract) || contract["project_id"] != o.Project || c["provider"] != o.Partner || c["item_id"] != meta["item_id"] {
 					return o, invalid
 				}
 				members := anyRows(contract["bindings"])
@@ -135,13 +139,14 @@ func reviewFromTurn(s *storage.Session, p map[string]any) (reviewOrigin, error) 
 			} else if str(meta["item_id"]) != "" {
 				return o, invalid
 			}
-			if o.Item == "" && (pairOnly.MatchString(str(spec["goal"])) || noRecord.MatchString(str(spec["goal"]))) {
-				return o, errRestricted
-			}
 			if work, e := memoryJSON(s, "workspace_work", "workspace-work:"+o.Work); e == nil {
 				if protectedWork(work) {
 					return o, errRestricted
 				}
+				o.Reviewed = work["privacy_review"] == "resolved"
+			}
+			if !o.Reviewed && o.Item == "" && (pairOnly.MatchString(str(spec["goal"])) || noRecord.MatchString(str(spec["goal"]))) {
+				return o, errRestricted
 			}
 			o.Evidence = memorySource{Kind: "task_reply", Room: o.Work, ID: attempt, Revision: 1, Hash: textMemoryHash(str(result["answer"]))}
 			return o, nil
@@ -155,7 +160,20 @@ func reviewFromTurn(s *storage.Session, p map[string]any) (reviewOrigin, error) 
 	o.Project = str(room["project_id"])
 	loc, _ := room["location"].(map[string]any)
 	o.Channel = str(loc["channel"])
-	return o, nil
+	// The current source can become private after a turn was reserved. Check
+	// it before the writer can select a different source or schedule idle work.
+	for _, m := range anyRows(room["messages"]) {
+		if m["id"] == o.Message && m["role"] == "user" {
+			if awaitingPrivacy(m) || o.Channel != "" && o.Channel != "group" && o.Channel != o.Partner {
+				return o, errRestricted
+			}
+			o.Reviewed = m["privacy_review"] == "resolved"
+			_, limited := sourceSegments(m, str(m["text"]), o.Channel)
+			o.Restricted = o.Restricted || limited
+			return o, nil
+		}
+	}
+	return o, invalid
 }
 func (o reviewOrigin) source(s *storage.Session, d memoryDraft, closing bool) (memorySource, error) {
 	ref := o.Evidence
@@ -196,7 +214,7 @@ func (o reviewOrigin) source(s *storage.Session, d memoryDraft, closing bool) (m
 			if parts[ref.Segment] == "" {
 				return ref, errRestricted
 			}
-		} else if d.Private || o.Restricted || messages[current]["memory_privacy"] != nil && id != o.Message {
+		} else if d.Private || o.Restricted {
 			return ref, errRestricted
 		}
 		if o.Channel != "" {
@@ -238,7 +256,7 @@ func (o reviewOrigin) source(s *storage.Session, d memoryDraft, closing bool) (m
 	if e != nil {
 		return ref, e
 	}
-	if o.Work != "" && (pairOnly.MatchString(ref.Quote) || noRecord.MatchString(ref.Quote)) {
+	if o.Work != "" && !o.Reviewed && (pairOnly.MatchString(ref.Quote) || noRecord.MatchString(ref.Quote)) {
 		return ref, errRestricted
 	}
 	ref.Partner = o.Partner
@@ -249,7 +267,9 @@ func explicitTopic(text string) bool {
 	return memoryContains(text, "长期话题", "持续跟进", "长期跟进", "持续关注") && memoryContains(text, "开启", "设为", "列为", "作为", "建立", "开始", "帮我", "请", "列入", "加入", "设成", "新增") && !memoryContains(text, "不要", "不想", "别", "暂不", "不开", "要不要", "是否", "假设", "如果", "？", "?")
 }
 func explicitlyKept(text string) bool {
-	return memoryContains(text, "记住", "记一下", "记下来", "记下", "记着", "值得留", "值得保留", "请保留", "保存为记忆", "留着", "长期保留") && !noRecord.MatchString(text)
+	// The quote has already passed sourceSegments, including the legacy
+	// fallback. Do not reclassify a partner-reviewed quote as forbidden.
+	return memoryContains(text, "记住", "记一下", "记下来", "记下", "记着", "值得留", "值得保留", "请保留", "保存为记忆", "留着", "长期保留")
 }
 
 func (o reviewOrigin) maintain(s *storage.Session, d memoryDraft, ref memorySource, command string, policy memoryPolicy) (string, error) {
@@ -502,7 +522,13 @@ func (a *App) reviewCallback(method string, p map[string]any) (any, error) {
 				proposed++
 			}
 		}
-		if origin.RoomData != nil {
+		if origin.RoomData != nil && origin.Reviewed && !origin.Restricted && len(review.Items) == 0 {
+			// Ingest skipped the pending turn. Only a confirmed public message
+			// without a writing proposal can now join the ordinary idle queue.
+			if _, e = enqueueReview(s, origin.Room, origin.Message); e != nil {
+				return e
+			}
+		} else if origin.RoomData != nil {
 			key := "idle-source:" + memorySourceKey(memorySource{Kind: "discussion_message", Room: origin.Room, ID: origin.Message})
 			if _, e = s.Execute("DELETE FROM collaboration WHERE kind='memory_pending' AND id=?", []any{key}); e != nil {
 				return e

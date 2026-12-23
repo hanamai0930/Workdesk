@@ -156,10 +156,11 @@ def execute(service, db, payload):
                 raise ValueError('原任务续作沿用原连接、型号和思考强度。若需改用新配置，请从未选择原任务的输入区另开。')
     else:
         member = destination_member(service, db, payload, model, effort) if (goal and not linked or model or effort) else None
+    derived_title = not title or re.fullmatch(r'(?:本聊天|当前聊天)_\d+', title)
     title = next_title(db, project_id, original['title'], title)
     source = {'chat_id': context_room['location']['chat_id'], 'channel': context_room['location']['channel'],
               'side': selection_side, 'revision': context_room['revision'],
-              'note': goal[:4000] if goal else '用户要求另开聊天。'}
+              'note': '用户要求另开聊天。'}
     if work_id:
         source['work_id'] = work_id
     if goal or linked:
@@ -171,6 +172,8 @@ def execute(service, db, payload):
     else:
         destination = chats.create(db, {'project_id': project_id, 'title': title})['chat']
     channel = member['provider'] if member else payload['channel']
+    if derived_title:
+        destination['derived_title_from'] = original.get('title_source_command') or original.get('derived_title_from')
     if member:
         destination['initial_turn'] = {**member, 'side': dispatch_side}
     chats.s.collaboration.put(db, 'workspace_chat', destination)

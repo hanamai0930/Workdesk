@@ -140,11 +140,13 @@ def available_sources(db, service, project_id):
             work_id = source['work_id']
             if work_id not in works:
                 try:
-                    work_record(db, service, project_id, work_id)
-                    works[work_id] = True
+                    work = work_record(db, service, project_id, work_id)
+                    works[work_id] = None if memory_privacy.protected_work(work) else work
                 except ValueError:
-                    works[work_id] = False
-            if not works[work_id]:
+                    works[work_id] = None
+            work = works[work_id]
+            message = work_source(db, work, source, source['message_id'])[0] if work else None
+            if not message or text_hash(message['text']) != source['text_sha256']:
                 return {**source, 'href': '', 'text': '', 'available': False}
         return {**source, 'available': True}
 
@@ -155,7 +157,7 @@ def catalog(db, service, chat_id, work_id=None):
     project_id, scopes = selection(db, service, chat_id, work_id)
     present = available_sources(db, service, project_id)
     records = project_records(db, project_id, scopes)
-    effective_ids = {record['id'] for record in select_effective(records)}
+    effective_ids = {record['id'] for record in effective(db, service, project_id, chat_id, work_id)}
     decisions = []
     for record in records:
         decisions.append({**snapshot(record), 'effective': record['id'] in effective_ids,
@@ -185,16 +187,26 @@ def effective(db, service, project_id, chat_id, work_id=None):
     decisions = select_effective(project_records(db, project_id, scopes, history=False))
     if not decisions:
         return []
-    # A later privacy instruction can cover a previously confirmed original.
-    # Check all selected IDs in one query, leaving the user's record intact.
-    hidden = {identity for identity, in db.execute("""SELECT m.value->>'$.id'
-        FROM collaboration c, json_each(c.data,'$.messages') m
-        WHERE c.kind='discussion_room' AND c.data->>'$.location.chat_id' IN (SELECT value FROM json_each(?))
-          AND json_extract(m.value,'$.memory_privacy') IS NOT NULL""",
-        (json.dumps(list({d['source']['chat_id'] for d in decisions})),))}
-    return [{**decision, 'source': present(decision['source'])}
-            for decision in decisions if decision['source']['message_id'] not in hidden
-            and not memory_privacy.identify(decision['source'].get('text'))]
+    # Project from the current original. A later instruction can tighten
+    # even an already approved decision, including one based on Work.
+    rooms = {}
+    active = []
+    for decision in decisions:
+        source = present(decision['source'])
+        if source['side'] == 'work':
+            if not source['available']:
+                continue
+        else:
+            key = (source['chat_id'], source['channel'])
+            if key not in rooms:
+                room = service.workspace_chats.room(db, *key) if source['available'] else {'messages':[]}
+                hidden = memory_privacy.room_markers(room)
+                rooms[key] = {m['id']:m for m in room['messages'] if m['id'] not in hidden}
+            message = rooms[key].get(source['message_id'])
+            if not message or text_hash(message['text']) != source['text_sha256']:
+                continue
+        active.append({**decision, 'source':source})
+    return active
 
 
 def prior_active(db, service, scopes, payload):

@@ -82,6 +82,11 @@ def directory(service,db,query=''):
         raise ValueError('引用搜索文字最多200字。')
     records=[]
     protected_titles=set()
+    reviewed_titles = {row[0]: row[1] for row in db.execute("""SELECT id, data->>'$.title'
+        FROM collaboration WHERE kind='workspace_chat' AND data->>'$.title_policy_version'=2
+        AND data->>'$.title_source_command' IS NOT NULL""")}
+    work_titles = {row[0]: (row[1],row[2]) for row in db.execute("""SELECT data->>'$.task_id',
+        data->>'$.title', data->>'$.privacy_review' FROM collaboration WHERE kind='workspace_work'""")}
     restricted = {row[0] for row in db.execute("""SELECT coalesce(data->>'$.task_id',data->>'$.item_id')
         FROM collaboration WHERE kind IN ('workspace_work','workspace_collaboration')
         AND json_extract(data,'$.memory_privacy') IS NOT NULL""")}
@@ -98,7 +103,8 @@ def directory(service,db,query=''):
             'href':'#work-items/conversation/'+row['id']})
     for row in service.work_records.task_rows(db,all_rows=True):
         meta=json.loads(row['cooperative']) if isinstance(row.get('cooperative'),str) else row.get('cooperative') or {}
-        if meta.get('memory_privacy') or row['id'] in restricted:
+        work_title, review = work_titles.get(row['id'], (None,None))
+        if meta.get('memory_privacy') or row['id'] in restricted or review not in (None,'resolved'):
             continue
         if (row.get('work_mode')=='cooperative' or meta) and not meta.get('room_id'):
             continue
@@ -106,7 +112,8 @@ def directory(service,db,query=''):
         if display.get('deleted'):
             continue
         view=service.work_records.view(db,'task',row,display)
-        records.append({'kind':'task','id':row['id'],'title':view['title'],'project_id':view['project'],
+        records.append({'kind':'task','id':row['id'],'title':display.get('title') or work_title or view['title'],
+            '_reviewed': review == 'resolved' and not display.get('title'), 'project_id':view['project'],
             'state':row['state'],'revision':view['revision'],'updated':row['updated'],'href':'#work/task/'+row['id']})
     for kind,stored,href in [('chat','ui_chat','#chat/'),('dialogue','dialogue','#work/dialogue/'),('discussion','discussion_room','#discussion/')]:
         for row in service.collaboration.all(db,stored):
@@ -128,6 +135,7 @@ def directory(service,db,query=''):
                 continue
             records.append({'kind':kind,'id':row['id'],'title':display.get('title') or row.get('title') or '未命名聊天',
                 '_chat':(row.get('location') or {}).get('chat_id'),
+                '_reviewed':kind=='chat' and bool(row.get('title_source_message')) and not display.get('title'),
                 'project_id':display.get('project',row.get('project_id',row.get('project'))),
                 'state':'RUNNING' if row.get('pending') else row.get('state','SAVED'),
                 'revision':row.get('revision',0),'updated':row.get('updated',row.get('created',0)),'href':href+row['id']})
@@ -146,7 +154,11 @@ def directory(service,db,query=''):
                 except ValueError:
                     checked_titles[place] = '未命名聊天'
             entry['title'] = checked_titles[place]
-        entry['title'] = memory_privacy.public_text(entry['title'], '未命名记录')
+        reviewed = entry.pop('_reviewed', False)
+        if place in reviewed_titles:
+            entry['title'] = reviewed_titles[place]
+        elif not reviewed:
+            entry['title'] = memory_privacy.public_text(entry['title'], '未命名记录')
         try:
             entry['project_id']=source_project(service,db,'item' if entry['kind']=='cooperation' else entry['kind'],entry['id'],entry['project_id'])
         except ValueError:
@@ -269,12 +281,22 @@ def snapshot(service,db,entry):
         if task['spec'].get('interaction')=='chat':
             raise ValueError('该执行属于Chat，请引用对应聊天记录。')
         meta=task['spec'].get('cooperative') or {}
-        if meta.get('memory_privacy') or (not meta and memory_privacy.identify(task['spec']['goal'])):
+        source = db.execute("SELECT data FROM collaboration WHERE kind='workspace_work' AND id=?",
+                            ('workspace-work:' + identity,)).fetchone()
+        work = json.loads(source[0]) if source else None
+        if (meta.get('memory_privacy') or work and memory_privacy.protected_work(work) or
+                not work and not meta and memory_privacy.identify(task['spec']['goal'])):
             raise ValueError('受限原文不能转作其他聊天的引用。')
         if meta.get('item_id'):
             raise ValueError('这是合作中的内部执行，请引用所属合作任务。')
+        # The execution prompt includes excerpts from other rooms. Only the
+        # original instruction belongs to the referenced Work task.
+        goal = task['spec']['goal'] if not meta else '讨论中的直接执行'
+        if work:
+            goal = work['instructions'][0]['text']
+            data['workspace_instruction_id'] = work['instructions'][0]['id']
         data['current']={'state':task['state'],'provider':task['spec']['provider'],'model':task['spec']['model'],
-            'goal':task['spec']['goal'] if not meta else '讨论中的直接执行'}
+            'goal':goal}
         data['messages']=[{'id':identity+':goal','revision':1,'role':'user','text':data['current']['goal']}]
         attempts=[service.store.attempt_row(r) for r in db.execute('SELECT * FROM attempts WHERE task_id=? ORDER BY started,id',(identity,))]
         for attempt in attempts:
@@ -437,6 +459,11 @@ def prompt_context(service,db,refs):
         saved=service.collaboration.get(db,SNAPSHOT,ref['snapshot_id'])
         if saved['snapshot_hash']!=ref['snapshot_hash'] or digest(saved['snapshot'])!=ref['snapshot_hash']:
             raise ValueError('本机引用快照已变化，请重新引用。')
+        if ref['kind']=='task' and not saved['snapshot'].get('workspace_instruction_id'):
+            # Legacy Work snapshots may contain the complete execution prompt.
+            if db.execute("SELECT 1 FROM collaboration WHERE kind='workspace_work' AND id=?",
+                          ('workspace-work:' + ref['id'],)).fetchone():
+                raise ValueError('旧任务引用含执行上下文，请重新引用原任务。')
         if ref['kind'] in ('discussion', 'chat', 'dialogue'):
             from .discussion_rooms import text_hash
             kind = {'discussion':'discussion_room', 'chat':'ui_chat', 'dialogue':'dialogue'}[ref['kind']]

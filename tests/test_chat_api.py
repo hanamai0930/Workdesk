@@ -21,7 +21,9 @@ class ChatAPIFlows(LocalFlowCase):
         def stream(secret,body,stop,opened):
             self.bodies.append(body)
             yield {'created':int(time.time()),'choices':[{'delta':{'content':'local '},'finish_reason':None}]}
-            yield {'choices':[{'delta':{'content':'reply'},'finish_reason':'stop'}], 'usage':{'prompt_tokens':7,'completion_tokens':2,'total_tokens':9}}
+            receipt=json.dumps({'items':[],**getattr(self,'privacy_answer',{'privacy':'shared'})})
+            tail='\n<workdesk-memory>'+receipt+'</workdesk-memory>' if 'WORKDESK_PRIVACY_V1' in body['messages'][0]['content'] else ''
+            yield {'choices':[{'delta':{'content':'reply'+tail},'finish_reason':'stop'}], 'usage':{'prompt_tokens':7,'completion_tokens':2,'total_tokens':9}}
             yield {'done':True}
         self.api.transport=stream
 
@@ -64,7 +66,7 @@ class ChatAPIFlows(LocalFlowCase):
     def test_maintenance_referral_is_bound_to_completed_reply(self):
         with self.s.store.write() as db:db.execute('CREATE TABLE core_meta(key TEXT PRIMARY KEY,value TEXT NOT NULL)')
         def stream(*args):
-            yield {'choices':[{'delta':{'content':'已核对。\n维护转交：工作台预览没有显示已生成的图片。'},'finish_reason':'stop'}]}
+            yield {'choices':[{'delta':{'content':'已核对。\n维护转交：工作台预览没有显示已生成的图片。\n<workdesk-memory>{"privacy":"shared","items":[]}</workdesk-memory>'},'finish_reason':'stop'}]}
             yield {'done':True}
         self.api.transport=stream
         chat=self.create();self.send(chat,'检查 Workdesk 的预览。')
@@ -85,12 +87,13 @@ class ChatAPIFlows(LocalFlowCase):
         reviewed = []
         recall = True
         chat = self.create()
-        review='{"items":[{"category":"recent","subject":"origin","title":"Origin drawing","body":"Origin drawing"}]}'
+        review='{"privacy":"shared","items":[{"category":"recent","subject":"origin","title":"Origin drawing","body":"Origin drawing"}]}'
         stream = self.api.transport
         def writing_stream(*args):
             for fragment in stream(*args):
                 if recall and fragment.get('choices') and fragment['choices'][0].get('finish_reason')=='stop':
-                    fragment['choices'][0]['delta']['content'] += '\n<workdesk-memory>'+review+'</workdesk-memory>'
+                    delta = fragment['choices'][0]['delta']
+                    delta['content'] = delta['content'].partition('\n<workdesk-memory>')[0]+'\n<workdesk-memory>'+review+'</workdesk-memory>'
                 yield fragment
         self.api.transport = writing_stream
 

@@ -14,8 +14,11 @@ class ChatBasicFlows(LocalFlowCase):
         self.s.profiles.credentials=lambda:{'deepseek':fixture.Secret()}
         def stream(secret,body,stop,opened):
             self.bodies.append(body)
-            yield {'choices':[{'delta':{'content':'local reply'},'finish_reason':'stop'}], 'usage':{'prompt_tokens':7,'completion_tokens':2,'total_tokens':9}}
+            self.assertIn('WORKDESK_PRIVACY_V1', body['messages'][0]['content'])
+            tail = '\n<workdesk-memory>{"privacy":"shared","items":[]}</workdesk-memory>' if self.reviewed else ''
+            yield {'choices':[{'delta':{'content':'local reply'+tail},'finish_reason':'stop'}], 'usage':{'prompt_tokens':7,'completion_tokens':2,'total_tokens':9}}
             yield {'done':True}
+        self.reviewed=True
         self.api.transport=stream
     create=fixture.ChatAPIFlows.create
     row=fixture.ChatAPIFlows.row
@@ -27,6 +30,20 @@ class ChatBasicFlows(LocalFlowCase):
     def ask(self,c,content='read the attached material',**kw):
         return self.command('chat.api-send',{'id':c['id'],'revision':c['revision'],'content':content,'model':'deepseek-flash',
             'thinking':False,'billing':'official_api',**kw})
+
+    def test_unconfirmed_attachment_is_not_reused_in_follow_up(self):
+        self.reviewed=False
+        f=self.attachment('notes.txt',b'private local fixture')
+        c=self.create()
+        self.ask(c,attachments=[f['id']])
+        c=self.wait(c['id'])
+        self.assertIn('private local fixture', self.bodies[0]['messages'][-1]['content'])
+        self.assertEqual(c['messages'][0]['privacy_review'], 'pending')
+        self.assertEqual(c['messages'][1]['content'],'local reply')
+        self.reviewed=True
+        self.ask(c, 'follow up')
+        self.wait(c['id'])
+        self.assertNotIn('private local fixture', str(self.bodies[-1]))
 
     def test_attachment_context_search_and_delete_without_agents(self):
         f=self.attachment('notes.txt','fixture attachment fact'.encode());c=self.create();searches=[]

@@ -22,6 +22,7 @@ class Entry:
     text: str
     provider: str = ''
     label: str = ''
+    source_ids: tuple = ()
 
     def heading(self):
         author = '你' if self.role == 'user' else PARTNERS.get(self.provider, 'Workdesk')
@@ -49,9 +50,10 @@ def entries(service, db, chat_id, selected=None, *, for_handoff=False):
     groups = defaultdict(list)
     message_ids = set()
 
-    def add(channel, at, side, role, text, provider='', label=''):
+    def add(channel, at, side, role, text, provider='', label='', source_id='', ancestors=()):
         if (selected is None or channel == selected) and isinstance(text, str) and text.strip():
-            groups[channel].append(Entry(at or 0, side, role, text, provider, label))
+            sources = (source_id, *ancestors) if source_id else ()
+            groups[channel].append(Entry(at or 0, side, role, text, provider, label, sources))
 
     rows = db.execute("""SELECT data FROM collaboration WHERE kind=? AND data->>'$.location.chat_id'=?
         AND (? IS NULL OR data->>'$.location.channel'=?)""", (ROOM, chat_id, selected, selected))
@@ -65,7 +67,8 @@ def entries(service, db, chat_id, selected=None, *, for_handoff=False):
             message_ids.add(msg['id'])
             side = (msg.get('location') or room['location']).get('side', 'chat')
             add(channel, msg['at'], side, msg['role'], message_body(msg),
-                (msg.get('member') or {}).get('provider', ''), msg.get('branch_label', ''))
+                (msg.get('member') or {}).get('provider', ''), msg.get('branch_label', ''), msg['id'],
+                msg.get('branch_source_ids', ()))
 
     visible = service.work_records.visible('task', "json_extract(c.data, '$.task_id')")
     rows = db.execute(f"""SELECT c.data FROM collaboration c WHERE c.kind='workspace_work' AND {visible}
@@ -80,22 +83,23 @@ def entries(service, db, chat_id, selected=None, *, for_handoff=False):
         for instruction in work['instructions']:
             origin = instruction.get('origin') or owner
             if origin['chat_id'] == chat_id and instruction.get('source_message_id') not in message_ids:
-                add(origin['channel'], instruction['at'], 'work', 'user', instruction['text'])
+                add(origin['channel'], instruction['at'], 'work', 'user', instruction['text'], source_id=work['id'])
             if owner['chat_id'] != chat_id or (selected is not None and owner['channel'] != selected):
                 continue
             attempt_id = instruction['attempt_id']
             for reply in attempt_original(db, work['task_id'], attempt_id):
-                add(owner['channel'], reply['at'], 'work', 'assistant', reply['text'], work['partner_id'])
+                add(owner['channel'], reply['at'], 'work', 'assistant', reply['text'], work['partner_id'], source_id=work['id'])
             version = work['versions'].get(attempt_id)
             if version and attempt_id in delivery_attempts(work):
                 names = delivery_manifest(work, version)
                 if names:
-                    add(owner['channel'], version['at'], 'work', 'system', '交付文件\n' + '\n'.join('- ' + name for name in names))
+                    add(owner['channel'], version['at'], 'work', 'system', '交付文件\n' + '\n'.join('- ' + name for name in names),
+                        source_id=work['id'])
         for entry in work.get('supplements', []):
             if for_handoff and memory_privacy.rules(entry):
                 continue
             if entry['origin']['chat_id'] == chat_id:
-                add(entry['origin']['channel'], entry['at'], 'work', 'user', entry['text'], label='已排队的补充')
+                add(entry['origin']['channel'], entry['at'], 'work', 'user', entry['text'], label='已排队的补充', source_id=work['id'])
 
     for item in catalog_records(service, db, chat_id, selected, full_answers=True):
         if for_handoff and memory_privacy.identify(item['requirement']):

@@ -159,6 +159,10 @@ def reserve(service, db, room, request):
             or model not in chat_model_ids(db, issuer, binding, API_MODELS[issuer], key)):
         raise ValueError('排队期间 API 凭据或型号已变化，本条未发送。')
     prompt = service.discussion_rooms.prompt(db, room, request)
+    question = next(m for m in room['messages'] if m['id'] == request['message_ids'][0])
+    if question.get('privacy_review') == 'pending' and partner == question.get('privacy_partner'):
+        from .memory_privacy import review_notice
+        prompt += review_notice()
     messages = [{'role': 'system', 'content': '你是工作区对话中的 ' + member['name'] +
                  '。本轮只能通过文字交流。可以讨论、质疑、提出方案或直接给出文字成果。'
                  '无法操作本地工作端或文件，涉及执行时说清还没有执行。'},

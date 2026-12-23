@@ -222,6 +222,7 @@ class WorkspaceChats:
             chat['title'] = title
             chat.pop('title_from_first_message', None)
             chat.pop('title_source_command', None)
+            chat.pop('derived_title_from', None)
             if chat['project_id'] and self.locations.kind(db, chat['project_id']) == 'pure':
                 db.execute('UPDATE projects SET name=? WHERE id=?', (title[:100], chat['project_id']))
             db.execute("""UPDATE collaboration SET data=json_set(data,'$.title',?)
@@ -295,12 +296,37 @@ class WorkspaceChats:
         chat.update(last_channel=channel, last_side=side)
         self.s.collaboration.put(db, KIND, chat)
 
-    def protect_title(self, db, room, message):
-        """Clear an auto-title derived from this turn, preserving user renames."""
+    def resolve_title(self, db, room, message):
+        """Publish only the reviewed first line, without overwriting a later rename."""
         if not message.get('command_id') or not room.get('location'):
             return
         chat = self.chat(db, room['location']['chat_id'])
-        if chat.get('title_source_command') == message['command_id']:
+        if chat.get('title_source_command') != message['command_id']:
+            return
+        visible = memory_privacy.project(message, memory_privacy.rules(message))
+        text = visible.get('text', '') if visible else ''
+        line = next((part.strip() for part in text.splitlines() if part.strip()), '新聊天')
+        title = line if len(line) <= 36 else line[:35].rstrip() + '…'
+        room['title'] = title
+        if chat['title'] == title:
+            return
+        chat['title'] = title
+        if chat['project_id'] and self.locations.kind(db, chat['project_id']) == 'pure':
+            db.execute('UPDATE projects SET name=? WHERE id=?', (title, chat['project_id']))
+        db.execute("""UPDATE collaboration SET data=json_set(data,'$.title',?)
+                      WHERE kind=? AND data->>'$.location.chat_id'=?""", (title, ROOM, chat['id']))
+        self.s.collaboration.put(db, KIND, chat)
+
+    def protect_title(self, db, room, message):
+        """Tighten automatic copies of this turn, preserving user renames."""
+        if not room.get('location'):
+            return
+        chat = self.chat(db, room['location']['chat_id'])
+        generated = bool(message.get('command_id') and chat.get('title_source_command') == message['command_id'])
+        if message.get('id'):
+            from .privacy_copies import restrict_workspace_copies
+            restrict_workspace_copies(self, db, room, message)
+        if generated:
             self.organize(db, {'chat_id': chat['id'], 'revision': chat['organize_revision'], 'title': '新聊天'})
             room['title'] = '新聊天'
 
@@ -321,6 +347,7 @@ class WorkspaceChats:
         from .workspace_context import follow_on_originals
         href, references = follow_on_originals(db, room, value['side'], value.get('work_id'))
         return {'chat_id': source['id'], 'title': source['title'], 'note': note,
+                'title_source_command':source.get('title_source_command') or source.get('derived_title_from'),
                 'href': href, 'references': references}
 
     def prepare_context(self, payload):
@@ -435,13 +462,19 @@ class WorkspaceChats:
         from .discussion_references import resolve
         msg = {'id':uid(),'revision':1,'role':'user','text':text,'at':time.time(),'command_id':self.s.command_identity,
                'location':{**room['location'], 'side': side},'mentions':mentions,'mode':mode}
-        memory_privacy.bind_user(msg, payload['channel'], recipients=providers, scope=payload.get('memory_scope', 'auto'))
+        scope = payload.get('memory_scope', 'auto')
+        if providers:
+            if scope == 'pair' and len(providers) != 1:
+                raise ValueError('仅两人可读的消息只能交给当前私聊伙伴。')
+            memory_privacy.begin_review(msg, payload['channel'], providers[0], scope=scope)
+        else:
+            memory_privacy.bind_user(msg, payload['channel'], recipients=providers, scope=scope)
         if choice_reply:
             memory_privacy.inherit(msg, memory_privacy.rules(choice_reply))
         chat = self.chat(db, payload['chat_id'])
         self.note_activity(db, chat, text, payload['channel'], side, msg.get('memory_privacy'))
         room['title'] = chat['title']
-        prior = memory_privacy.restrict_previous(room, msg)
+        prior = None if providers else memory_privacy.restrict_previous(room, msg)
         if prior:
             self.protect_title(db, room, prior)
             if prior.get('work_id'):
@@ -493,7 +526,7 @@ class WorkspaceChats:
         if collaborative and not display_side:
             # The composer also offers possible guests for one-to-one conversations.
             # A restricted turn keeps its original recipient and cannot invite guests.
-            roster = [] if msg.get('memory_privacy') else payload['cooperation']
+            roster = [] if msg.get('privacy_floor') else payload['cooperation']
             workspace_actions.initialize(self.s, db, room, msg, roster, pure, bindings)
             if msg.get('flow') and payload.get('retry_arrangement_once') and not pure:
                 msg['flow']['retry_arrangement_once'] = True
@@ -541,6 +574,8 @@ class WorkspaceChats:
                     **({'confirm_full_access': True} if selected.get('confirm_full_access') is True else {}),
                     'targets': [{key: item[key] for key in ('file', 'sha256')} for item in picked],
                     **({'method': payload['method']} if 'method' in payload else {})})
+            room = self.room(db, payload['chat_id'], payload['channel'])
+            msg = next(m for m in room['messages'] if m['id'] == msg['id'])
             msg['work_id'] = receipt['id']
             self.s.collaboration.put(db, ROOM, room)
             receipt = {**receipt, 'work_id': receipt['id'], 'id': room['id'], 'room_revision': room['revision']}

@@ -49,8 +49,10 @@ def delivered_answer(db, attempt):
         return answer
     event = next(_deepseek_turn_events(db, attempt, 'assistant/message'), {})
     message = event.get('message', {})
-    return '\n'.join(b['text'] for b in message.get('content', []) if isinstance(b, dict)
-                      and b.get('type') == 'text' and isinstance(b.get('text'), str))
+    from .memory_runtime import split_review
+    text = '\n'.join(b['text'] for b in message.get('content', []) if isinstance(b, dict)
+                     and b.get('type') == 'text' and isinstance(b.get('text'), str))
+    return split_review(text)[0]
 
 
 def declared_name(root, path):

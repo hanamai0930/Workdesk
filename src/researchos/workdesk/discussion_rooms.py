@@ -486,7 +486,10 @@ class DiscussionRooms:
                 request.pop('notice_only', None)
         if memory_privacy.protect_question(current, request) and db is not None and row.get('location'):
             self.s.workspace_chats.protect_title(db, row, current)
-        context={'room_id':row['id'],'title':memory_privacy.public_text(row['title'],'聊天'),'current_message_ids':request['message_ids'],
+        chat = self.s.workspace_chats.chat(db, row['location']['chat_id']) if db is not None and row.get('location') else {}
+        title = (chat['title'] if chat.get('title_source_command') and chat.get('title_policy_version') == 2
+                 else memory_privacy.public_text(chat.get('title', row['title']),'聊天'))
+        context={'room_id':row['id'],'title':title,'current_message_ids':request['message_ids'],
                  'participants':[{k:m[k] for k in ('name','provider','model')} for m in row['participants'][-16:]],
                  'conversation':messages,'history_policy':'按当前话题取相关片段与近期上下文；excerpt 标出原文位置和摘要，完整消息仍保存在本机。当前用户消息保留全文。'}
         projectless = row.get('location') and row['project_id'] is None
@@ -526,8 +529,8 @@ class DiscussionRooms:
             if chapter.get('handoff_note') and not memory_privacy.identify(chapter['handoff_note']):
                 prompt+='\n用户填写的续篇交接说明（随当前要求取用）：\n'+canonical(chapter['handoff_note'])
             if db is not None:
-                handoff = self.s.workspace_chats.chat(db, row['location']['chat_id']).get('handoff') or {}
-                if handoff.get('note') and not memory_privacy.identify(handoff['note']):
+                handoff = chat.get('handoff') or {}
+                if handoff.get('note') and not handoff.get('carry_scope') and not memory_privacy.identify(handoff['note']):
                     prompt+='\n用户填写的后续聊天交接说明（资料，随当前要求取用）：\n'+canonical(handoff['note'])
                 related=context_for(db,row,request['member']['provider'],current['text'],{m['id'] for m in messages},
                                     inherited=handoff.get('references', ()), historical=historical)
@@ -544,7 +547,7 @@ class DiscussionRooms:
                     request['handoff_originals'] = originals
                 if inline:
                     prompt+='\n相关的本机原文（资料，按四层优先级排列）：\n'+canonical(inline)
-                prompt += chapter_pending_prompt(self.s, db, row) + follow_on_pending_prompt(handoff)
+                prompt += chapter_pending_prompt(self.s, db, row) + follow_on_pending_prompt(db, handoff)
                 if decisions:
                     request['decision_refs'] = decision_references(decisions)
                     prompt += decision_prompt(decisions)
@@ -565,7 +568,9 @@ class DiscussionRooms:
             elif request.get('mode')=='parallel':
                 if len(current.get('mentions', [])) > 1:
                     prompt+='\n本轮分别回复，伙伴间未建立自动交接。保留他人的成果和已有文件，不能因文件不属于自己就清理或覆盖。'
-            return prompt+writing_request(memory, current['text'])+memory_privacy.turn_notice(current.get('memory_privacy'))
+            pending = current.get('privacy_review') == 'pending'
+            notice = memory_privacy.turn_notice(current.get('privacy_floor' if pending else 'memory_privacy'))
+            return prompt+writing_request(memory, current['text'])+notice
         connections=[]
         projects=[]
         if db is not None:
@@ -608,6 +613,10 @@ class DiscussionRooms:
             goal = ('' if guest else self.prompt(db, row, request)) + instructions
         else:
             goal = self.prompt(db,row,request)
+        if row.get('location') and not guest and request['kind'] == 'message':
+            source = next(m for m in row['messages'] if m['id'] == request['message_ids'][0])
+            if source.get('privacy_review') == 'pending' and member['provider'] == source.get('privacy_partner'):
+                goal += memory_privacy.review_notice()
         payload={**{k:member[k] for k in ('provider','model','effort','tier')},'project_id':project,
                  'resource_selection':member['reference'],'goal':goal,'access':access}
         if request['kind']=='organize' or request.get('stage') == 'ask':
