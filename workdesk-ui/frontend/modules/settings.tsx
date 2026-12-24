@@ -753,7 +753,7 @@ export function SettingsPage(props: SettingsProps) {
         <Group title="聊天渠道">
           <Row label="连接与账号"><LinkButton href="#settings/partners">管理伙伴连接</LinkButton></Row>
           <Row label="Chat API"><LinkButton href={'#connect/chat-api/'+encodeURIComponent(apiProvider)}>管理 API Key</LinkButton></Row>
-          <Row label="打开聊天"><LinkButton href="#workspace">打开 Chat</LinkButton></Row>
+          <Row label="打开聊天"><LinkButton href="#chat">打开 Chat</LinkButton></Row>
         </Group>
         <Group title="聊天记录"><Row label="历史与归档"><LinkButton href="#records">查看记录</LinkButton></Row></Group>
       </>;
@@ -773,7 +773,7 @@ export function SettingsPage(props: SettingsProps) {
         </Group>
         {selectedAccess && !preferences.recovery && <ConnectionAccess key={selectedAccessValue} option={selectedAccess}/>}
         <Group title="本次工作的访问范围">
-          <Row label="文件、命令与网络"><LinkButton href={document.documentElement.dataset.workdeskChannel==='development'?'#workspace//group/work':'#work'}>在 Work 中查看</LinkButton></Row>
+          <Row label="文件、命令与网络"><LinkButton href={document.body.hasAttribute('data-v21-chrome')?'#workspace//group/work':'#work'}>在 Work 中查看</LinkButton></Row>
           <p className="wd-settings-note">默认设置用于新任务，实际权限由所选工作端决定。</p>
         </Group>
       </> : <p role="status">暂无可用的权限偏好。</p>;

@@ -116,7 +116,7 @@ async function loadRouteCode(page){
 function resolveEntry(hash){
   if(hash==='connect/web')return 'official-chat';
   if(!hash||/^(?:chat\/?|chat\/api(?:\/.*)?|home)$/.test(hash))return 'workspace';
-  if(document.documentElement.dataset.workdeskChannel==='development'){
+  if(document.body.hasAttribute('data-v21-chrome')){
     if(/^work(?:\/new)?\/?$/.test(hash))return 'workspace//group/work';
     if(/^(?:chat|work)\/records\/?$/.test(hash))return 'records';
     if(hash==='work/archives')return 'archives';
@@ -127,9 +127,15 @@ async function route(){
   const request=++routeRequest;
   const hash=location.hash.slice(1);
   const requested=resolveEntry(hash);
-  if(requested!==hash)history.replaceState(history.state,'','#'+requested);
+  if(requested!==hash){
+    // An explicit Chat link keeps the recent room but must not resume its Work pane.
+    const state=/^chat\/?$/.test(hash)?{...history.state,launchChat:true}:history.state;
+    history.replaceState(state,'','#'+requested);
+  }
   const official=/^official-chat(?:\/|$)/.test(requested);
-  const localResources=official||/^(?:resources|workspace|discussion|maintenance|chat)(?:\/|$)/.test(requested);
+  // Keep the installed app's initial connection check for the generic Work entry.
+  const startWork=requested==='workspace//group/work'&&document.documentElement.dataset.workdeskChannel==='release';
+  const localResources=!startWork&&(official||/^(?:resources|workspace|discussion|maintenance|chat)(?:\/|$)/.test(requested));
   const partnerAccess=/^settings\/(?:accounts|partners)(?:\/|$)|^work\/partners(?:\/|$)/.test(requested);
   let current=requested,connectionStatus=null,requireSetup=false;
   // Resolve code alongside the connection check. Only the final authorised
@@ -138,7 +144,7 @@ async function route(){
   const code=loadRouteCode(page);
   // Only pages whose routing depends on the setup result need this round trip.
   if(!localResources&&!partnerAccess&&window.WorkdeskReact?.connectionSetup){
-    const needsAccounts=['connect','chat','work','home','drafts','archives','schedules'].includes(page);
+    const needsAccounts=startWork||['connect','chat','work','home','drafts','archives','schedules'].includes(page);
     try{connectionStatus=await api('v1/connection-setup'+(needsAccounts?'':'?view=ready'));}catch{/* Render the setup retry page. */}
     if(request!==routeRequest||location.hash.slice(1)!==requested)return;
     const channel=document.documentElement.dataset.workdeskChannel;

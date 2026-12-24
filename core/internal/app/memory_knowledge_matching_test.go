@@ -25,11 +25,12 @@ func TestMemoryKnowledgeParaphraseAndStatus(t *testing.T) {
 		}
 		check := func(topic, id string) {
 			t.Helper()
-			got := authorizedKnowledge(s, memoryTestProject, topic)
+			walk := newMemoryWalk(s)
+			got := walk.authorizedKnowledge(memoryTestProject, topic)
 			if id == "" && len(got) == 0 {
 				return
 			}
-			if id == "" || len(got) != 1 || got[0]["source_id"] != id || !knowledgeAvailable(s, memoryTestProject, got[0]) {
+			if id == "" || len(got) != 1 || got[0]["source_id"] != id || !walk.knowledgeAvailable(memoryTestProject, got[0]) {
 				t.Errorf("%q expected %q, got %v", topic, id, got)
 			}
 		}

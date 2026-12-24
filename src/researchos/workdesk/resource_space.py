@@ -8,7 +8,7 @@ import time
 import unicodedata
 from hashlib import sha256
 from pathlib import PurePath
-from urllib.parse import urlencode, urlsplit
+from urllib.parse import parse_qsl, unquote, urlencode, urlsplit
 from uuid import UUID
 
 from . import workspace
@@ -287,13 +287,45 @@ class ResourceSpace:
             AND title=? AND body=? AND trashed_at IS NULL AND json_extract(tags,'$[0]')=? LIMIT 1''',
                           (collection, title, body, category)).fetchone()
         if same:
-            return {'item': self.read_item(db, same[0]), 'existing': True, 'no_dispatch': True}
+            item = self.read_item(db, same[0])
+            previous = item.get('knowledge_origin')
+            # Keep the first valid link. Only an explicit, newly checked source
+            # can repair a missing link, never a plain edit or a caller's URL.
+            if origin and origin != previous and not self.origin_current(service, db, previous):
+                put_object(db, 'knowledge_origin_v1', item['id'], origin)
+                db.execute('UPDATE resource_space_items SET updated=?,revision=revision+1 WHERE id=?',
+                           (time.time(), item['id']))
+                item = self.read_item(db, item['id'])
+            return {'item': item, 'existing': True, 'no_dispatch': True}
         result = self.save_item(db, 'page', {'title':title, 'body':body, 'tags':[category],
                                              'collection_id':collection}, None)
         if origin:
             put_object(db, 'knowledge_origin_v1', result['item']['id'], origin)
             result['item']['knowledge_origin'] = origin
         return result
+
+    @classmethod
+    def origin_current(cls, service, db, origin):
+        """Revalidate the original v1 locator without navigating to it or copying its text."""
+        if not isinstance(origin, dict) or not isinstance(origin.get('href'), str):
+            return False
+        href = origin['href']
+        try:
+            if origin.get('kind') == 'message':
+                match = re.fullmatch(r'#workspace/([^/]+)/([^/]+)/(?:chat|work)/message/([^/]+)', href)
+                if not match:
+                    return False
+                chat, channel, message = map(unquote, match.groups())
+                ref = {k:v for k,v in origin.items() if k != 'href'}
+                ref.update(chat_id=chat, channel=channel, message_id=message)
+            elif origin.get('kind') == 'memory' and href.startswith('#resources/memory?'):
+                ref = dict(parse_qsl(href.partition('?')[2], strict_parsing=True, max_num_fields=3))
+                ref.update(kind='memory', revision=int(ref['revision']))
+            else:
+                return False
+            return cls.knowledge_origin(service, db, ref) == origin
+        except (ValueError, KeyError):
+            return False
 
     @staticmethod
     def knowledge_origin(service, db, ref):
@@ -319,6 +351,7 @@ class ResourceSpace:
                 {'project_id':project, 'id':identity, 'revision':ref['revision']})}
         message_fields = {'kind', 'chat_id', 'channel', 'message_id', 'revision', 'text_sha256'}
         if ref.get('kind') == 'message' and set(ref) in (message_fields, message_fields | {'start', 'end'}):
+            from . import memory_privacy
             from .discussion_rooms import text_hash
             from .discussion_references import workspace_message_href
             if not all(isinstance(ref[k], str) for k in message_fields - {'revision'}):
@@ -337,6 +370,15 @@ class ResourceSpace:
                         or not message['text'][start:end].strip()):
                     raise ValueError('聊天选段无效，请重新选择。')
                 origin.update(start=start, end=end)
+            # A subsequent turn can tighten permissions without changing the
+            # original message's text, digest or revision. Check its reply chain too.
+            marker = memory_privacy.room_markers(room).get(message['id'])
+            if marker:
+                if marker.get('pending'):
+                    raise ValueError('伙伴还在确认这条消息的共享范围，请稍后从原会话重新选择。')
+                if ('start' not in ref or not memory_privacy.project(message, marker)
+                        or any(s['start'] < end and s['end'] > start for s in marker['spans'])):
+                    raise ValueError('所选原文含受限内容，无法收录到知识库。请重新选择可共享的部分。')
             return origin
         raise ValueError('知识来源无效。')
 

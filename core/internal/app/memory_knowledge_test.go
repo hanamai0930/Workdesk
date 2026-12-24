@@ -78,6 +78,49 @@ func TestMemoryKnowledgeProjectGrantAndRevocation(t *testing.T) {
 		}
 	}
 	check(hits, true)
+	// A restriction on the source may change while page, grant and text stay
+	// identical. The transcript and the user's copy must remain intact.
+	const chat = "41000000-eaa3-4000-8000-000000000042"
+	const room = "ebfc703e-6cc8-5a73-9f30-c3117f26997a" // Python uuid5(NAMESPACE_URL, ...)
+	source := str(hits[0]["source_id"])
+	text := "公开🔎段落私密信息"
+	message := map[string]any{"id": "original", "revision": 1, "role": "user", "text": text, "privacy_review": "resolved"}
+	origin := map[string]any{"kind": "message", "href": "#workspace/" + chat + "/codex/chat/message/original", "revision": 1, "text_sha256": textMemoryHash(text)}
+	store := func() {
+		t.Helper()
+		if err := a.write(func(s *storage.Session) error {
+			if err := putMemoryObject(s, "discussion_room", room, map[string]any{
+				"location": map[string]any{"chat_id": chat, "channel": "codex"}, "messages": []any{message},
+			}); err != nil {
+				return err
+			}
+			return putMemoryObject(s, "knowledge_origin_v1", "knowledge_origin_v1:"+source, origin)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	store()
+	check(hits, true)
+	for _, policy := range []map[string]any{{"forbidden": true}, {"partner_id": "codex"}, {"pending": true}} {
+		message["memory_privacy"] = policy
+		store()
+		check(hits[:1], false)
+		check(hits[1:], true)
+		for _, page := range get(memoryTestProject, topic, hits[:1]) {
+			if page["source_id"] == source {
+				t.Fatal("restricted source in fresh recall")
+			}
+		}
+	}
+	message["memory_privacy"] = map[string]any{"partner_id": "codex", "version": 2, "spans": []map[string]any{{"mode": "private", "start": 5, "end": 9}}}
+	origin["start"], origin["end"] = 0, 5
+	store()
+	check(hits, true)
+	origin["end"] = 6
+	store()
+	check(hits[:1], false)
+	delete(message, "memory_privacy")
+	store()
 	write("UPDATE resource_space_items SET revision=2 WHERE id=?", hits[0]["source_id"])
 	check(hits[:1], false)
 	check(hits[1:], true)

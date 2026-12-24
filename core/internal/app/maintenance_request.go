@@ -72,6 +72,17 @@ func maintenanceGit(root, input string, args ...string) (string, error) {
 
 var maintenanceRoute = regexp.MustCompile(`^#(?:chat|work|work-items|discussion|collab|control|results|settings|operations|projects|resources|monitor|records)(?:/[a-zA-Z0-9_.%~-]+)*$`)
 
+// The main workspace links only to a group pane or its generic entry.
+// Never accept private channels, individual messages, tasks or selections.
+func maintenanceWorkspaceRoute(route string) bool {
+	if route == "#workspace" {
+		return true
+	}
+	parts := strings.Split(route, "/")
+	return len(parts) == 4 && parts[0] == "#workspace" && uuidPattern.MatchString(parts[1]) &&
+		parts[2] == "group" && (parts[3] == "chat" || parts[3] == "work")
+}
+
 func (a *App) maintenanceCommand(s *storage.Session, id, kind string, p map[string]any) (map[string]any, error) {
 
 	root := a.Profile.ProgramRoot
@@ -96,7 +107,7 @@ func (a *App) maintenanceCommand(s *storage.Session, id, kind string, p map[stri
 		if request == "" || len([]rune(request)) > 4000 {
 			return nil, errors.New("请填写具体需求（最多 4000 字）")
 		}
-		if key != "" || (route != "" && (!maintenanceRoute.MatchString(route) || len(route) > 512 || strings.Contains(route, ".."))) || len([]rune(label)) > 160 {
+		if key != "" || (route != "" && (len(route) > 512 || strings.Contains(route, "..") || !(maintenanceRoute.MatchString(route) || maintenanceWorkspaceRoute(route)))) || len([]rune(label)) > 160 {
 			return nil, errors.New("维护来源无效")
 		}
 		row = maintenanceRequest{ID: id, Request: request, State: "REPORTED", Resolution: "open", SourceRoute: route, SourceLabel: label}

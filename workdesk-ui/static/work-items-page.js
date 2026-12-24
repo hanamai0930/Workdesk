@@ -2970,7 +2970,7 @@
       if(work&&(data.partnerRunId||data.partnerNative)){
         compactProject=data.projectId||null;
         $('#main').innerHTML=window.WorkdeskConversationDetail.render({...fallback,...data,...back,tabs:[],
-          panelContent:`<section class="wd-detail-panel"><p>${data.partnerRunId?'此工作的原生结果、工具请求与用量保存在同一运行记录中。':'原生运行归属待核对，保留原记录，没有重新发送。'}</p><a class="wk-button" href="${data.partnerRunId?'#work/task/'+encodeURIComponent(id):'#settings/operations'}">${data.partnerRunId?'打开原生运行':'运行与恢复'}</a></section>`});
+          panelContent:`<section class="wd-detail-panel"><p>${data.partnerRunId?'此工作的原生结果、工具请求与用量保存在同一运行记录中。':'原生运行归属待核对，保留原记录，没有重新发送。'}</p><a class="wk-button" href="${data.partnerRunId?'#work/partners/run/'+encodeURIComponent(data.partnerRunId):'#settings/operations'}">${data.partnerRunId?'打开原生运行':'运行与恢复'}</a></section>`});
         return;
       }
       compactProject=data.projectId||null;

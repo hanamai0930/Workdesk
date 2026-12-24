@@ -569,7 +569,7 @@ func (walk *memoryWalk) references(refs []map[string]any, depth int) error {
 			return errors.New("派生来源的记忆引用身份不完整")
 		}
 		if strings.HasPrefix(id, "knowledge:") || ref["record_type"] == "knowledge" {
-			if !knowledgeAvailable(s, str(ref["project_id"]), ref) {
+			if !walk.knowledgeAvailable(str(ref["project_id"]), ref) {
 				return errors.New("派生回复引用的项目知识已撤回或变更")
 			}
 			continue
@@ -1023,13 +1023,14 @@ func (a *App) memoryCallback(method string, p map[string]any) (any, error) {
 	}
 	if e == nil && policy.Recall && p["include_knowledge"] == true {
 		project := q.Get("project_id")
-		result["knowledge"] = authorizedKnowledge(s, project, q.Get("topic"))
+		walk := newMemoryWalk(s)
+		result["knowledge"] = walk.authorizedKnowledge(project, q.Get("topic"))
 		valid := []string{}
 		for i, ref := range anyRows(p["check_knowledge"]) {
 			if i >= 32 {
 				break
 			}
-			if knowledgeAvailable(s, project, ref) {
+			if walk.knowledgeAvailable(project, ref) {
 				valid = append(valid, str(ref["id"]))
 			}
 		}

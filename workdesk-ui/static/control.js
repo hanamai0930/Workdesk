@@ -53,7 +53,7 @@
     catch(error){toast('命令未完成或回执未知：'+error.message+'。命令身份 '+id+'；先刷新核对，不会自动重发。');throw error;}
   }
   async function catalog(){view.catalog=await call('workspace?view=control');return view.catalog;}
-  const newWorkHref=()=>document.documentElement.dataset.workdeskChannel==='development'?'#workspace//group/work':'#work';
+  const newWorkHref=()=>document.body.hasAttribute('data-v21-chrome')?'#workspace//group/work':'#work';
   function actions(){return `<div class="heading-actions">${button('刷新后端','refresh')}<a class="button secondary" href="#control/receipts">操作回执</a><a class="button secondary" href="#control/profiles">工作端配置</a><a class="button primary" href="${newWorkHref()}">新建工作</a></div>`;}
   function index(){
     const data=view.catalog;
@@ -316,7 +316,9 @@
     view.detail=data;
     if(partnerRunId||data.task.spec.execution==='partner_native'){
       clearTimeout(view.timer);
-      root.innerHTML=`<section class="ctl-embedded-summary"><h2>${h(data.task.title||'伙伴工作')}</h2><p>${partnerRunId?'此工作使用伙伴的原生运行记录。审批、补充输入、停止与状态核对均在同一运行中处理。':'原生运行归属待核对，保留原记录，没有重新发送。'}</p><a class="button" href="${partnerRunId?'#work/task/'+encodeURIComponent(id):'#settings/operations'}">${partnerRunId?'打开原生运行':'运行与恢复'}</a></section>`;
+      const owner=/^#(maintenance|workspace)\//.exec(data.record_href||'');
+      const record=owner?`<a class="button" href="${h(data.record_href)}">${owner[1]==='maintenance'?'查看维护单':'查看工作台记录'}</a>`:'';
+      root.innerHTML=`<section class="ctl-embedded-summary"><h2>${h(data.task.title||'伙伴工作')}</h2><p>${partnerRunId?'此工作使用伙伴的原生运行记录。审批、补充输入、停止与状态核对均在同一运行中处理。':'原生运行归属待核对，保留原记录，没有重新发送。'}</p><a class="button" href="${partnerRunId?'#work/partners/run/'+encodeURIComponent(partnerRunId):'#settings/operations'}">${partnerRunId?'打开原生运行':'运行与恢复'}</a>${record}</section>`;
       return;
     }
     view.events=initial?data.events:[...view.events,...data.events].slice(-500);

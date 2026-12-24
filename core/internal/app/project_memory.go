@@ -210,6 +210,7 @@ func restrictedMaterialTask(s *storage.Session, task string) bool {
 func validateMemorySources(s *storage.Session, project string, refs []memorySource) ([]memorySource, error) {
 	result := make([]memorySource, 0, len(refs))
 	seen := map[string]bool{}
+	walk := newMemoryWalk(s)
 	for _, ref := range refs {
 		if blockedMemorySource(s, ref) {
 			return nil, errors.New("来源已撤回，不能重新提炼或合并")
@@ -241,6 +242,9 @@ func validateMemorySources(s *storage.Session, project string, refs []memorySour
 			args := []any{ref.ID, project}
 			href := "#work-items/item/" + url.PathEscape(ref.ID)
 			if ref.Kind == "resource" {
+				if !walk.knowledgeShareable(ref.ID) {
+					return nil, errRestricted
+				}
 				if project != "" {
 					return nil, errors.New("项目知识来源须携带集合授权、段落定位和版本")
 				}
@@ -260,6 +264,9 @@ func validateMemorySources(s *storage.Session, project string, refs []memorySour
 			c := ref.Citation
 			if c == nil || project == "" || c.Project != project || c.Locator == "" || c.Revision < 1 {
 				return nil, errors.New("项目知识引用无效")
+			}
+			if !walk.knowledgeShareable(c.Source) {
+				return nil, errRestricted
 			}
 			rows, err := s.Execute(`SELECT r.title,json_extract(chunk.value,'$.text') FROM resource_space_items r
                 JOIN collaboration grantScope ON grantScope.kind='knowledge_scope_v1' AND grantScope.id='knowledge_scope_v1:'||?

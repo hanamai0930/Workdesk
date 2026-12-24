@@ -236,11 +236,11 @@ export function Shell() {
     return ()=>window.removeEventListener('workdesk:route-commit',onRoute);
   },[]);
   const section=hash.slice(1).split('/')[0];
-  const chrome=development;
+  const chrome=document.body.hasAttribute('data-v21-chrome');
   const conversation=['work','chat'].includes(section);
   const recordsSection=conversation||['files','records','drafts','work-items','projects','planning','results','monitor'].includes(section);
   const settingsParent=({libraries:'storage',management:'records',connect:'chat',archives:'records',providers:'partners'} as Record<string,string>)[section];
-  const singleRail=development&&!recordsSection&&!['settings','management','libraries','discussion'].includes(section);
+  const singleRail=chrome&&!recordsSection&&!['settings','management','libraries','discussion'].includes(section);
   const nav=[
     ['资料',[['files','文件与版本',Folder]]],
     ['工作',[['records','对话记录',MessageSquare],['drafts','草稿箱',SquarePen],['work-items','任务',ClipboardList],['projects','项目与工作区',Folder],['planning','计划与预约',Clock3],
@@ -248,7 +248,7 @@ export function Shell() {
   ] as const;
   return <>
     <div className="wk-topbar">
-      {development&&<span className="wk-v21-brand"><WorkspaceBrand/></span>}
+      {chrome&&<span className="wk-v21-brand"><WorkspaceBrand/></span>}
       {chrome&&<button type="button" className="wk-icon wk-compact-menu" data-wb-menu="compact" aria-label="工作台菜单" aria-haspopup="menu"><Menu/></button>}
       <Button variant="ghost" size="icon" className="wk-icon" data-wb="back" aria-label="后退" title="后退"><ArrowLeft/></Button>
       <Button variant="ghost" size="icon" className="wk-icon" data-wb="forward" aria-label="前进" title="前进"><ArrowRight/></Button>
@@ -260,7 +260,7 @@ export function Shell() {
         <div className="wk-mode-tabs" aria-label="对话模式"><a href="#chat" id="wb-chat-tab">Chat</a><a href="#work" id="wb-work-tab">Work</a></div>
         <div className="wk-header-actions" id="wb-header-actions"><Button variant="ghost" size="icon" className="wk-icon" data-wb="new" aria-label="新建对话" title="新建对话"><Plus/></Button></div>
       </div>}
-      {development&&<nav className="wk-v21-tabs" aria-label="Chat 与 Work">
+      {chrome&&<nav className="wk-v21-tabs" aria-label="Chat 与 Work">
         <a href={tabs.chat}><ModeLabel side="chat"/></a>
         <a href={tabs.work} aria-disabled={!tabs.work||undefined} title={tabs.work?undefined:'请从项目聊天进入 Work'}><ModeLabel side="work"/></a>
       </nav>}
@@ -309,7 +309,7 @@ export function Shell() {
             <a href="#settings/storage" aria-current={settingsParent==='storage'?'page':undefined}><Folder/>本地存储与恢复</a>
           </section>
         </nav>}
-        {development&&recordsSection&&<nav className="wk-v21-sidebar" aria-label="工作与记录">
+        {chrome&&recordsSection&&<nav className="wk-v21-sidebar" aria-label="工作与记录">
           <h2>工作与记录</h2>
           {nav.map(([group,items])=><section key={group}><div>{group}</div>
             {items.map(([path,label,Icon])=><a key={path} href={'#'+path} aria-current={hash==='#'+path||hash.startsWith('#'+path+'/')||(conversation&&path==='records')?'page':undefined}>
@@ -324,7 +324,7 @@ export function Shell() {
         <main id="main" tabIndex={-1}><div className="loading">正在读取工作台…</div></main>
       </section>
     </div>
-    {development&&<footer className="wk-v21-footer"><span>Workdesk · 开发</span><span>本地工作台</span></footer>}
+    {chrome&&<footer className="wk-v21-footer"><span>{development?'Workdesk · 开发':'Workdesk'}</span><span>本地工作台</span></footer>}
     <div hidden aria-hidden="true"><span id="task-count"/><div id="recent-nav"/><span id="breadcrumb"/><span id="load-status"/><button data-action="theme"/></div>
     <dialog id="search-dialog" className="search-dialog" aria-label="搜索已保存记录"><div className="search-field"><Search/><input id="search-input" placeholder="搜索已保存记录…" aria-label="搜索已保存记录"/><kbd>Esc</kbd></div><div id="search-results" className="search-results"/><div className="search-foot">仅搜索本地记录</div></dialog>
     <dialog id="confirm-dialog" className="confirm-dialog" aria-labelledby="wd-stop-confirm-title"><h2 id="wd-stop-confirm-title">停止所选任务？</h2><p>提交请求后，可在任务详情查看进程退出状态。</p><div className="dialog-actions"><Button variant="outline" data-action="cancel-stop">取消</Button><Button variant="destructive" data-action="confirm-stop">请求停止</Button></div></dialog>

@@ -774,6 +774,22 @@
     color:inherit;
     transition:color .13s ease,background-color .13s ease;
   }
+  .workspace-frame .msg .actions > .wd-compare-pick {
+    width:auto;
+    padding-inline:6px;
+    gap:4px;
+    border-radius:8px;
+    font-size:12px;
+    white-space:nowrap;
+  }
+  .workspace-frame .wd-compare-hint {
+    flex:none;
+    padding:6px 12px;
+    background:var(--pale);
+    color:var(--ink);
+    font-size:12px;
+    line-height:1.5;
+  }
   .workspace-frame .msg .actions > .ico svg { width:17px;height:17px; }
   .workspace-frame .msg .actions > .ico svg.lucide { stroke-width:1.6; }
   .workspace-frame .msg .actions > .ico:is(:hover,:focus-visible):not(:disabled) {

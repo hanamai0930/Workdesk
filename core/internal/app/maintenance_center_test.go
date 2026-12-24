@@ -82,6 +82,35 @@ func TestMaintenanceIntakeAndPreparedIdentity(t *testing.T) {
 	}
 }
 
+func TestWorkspaceMaintenanceSource(t *testing.T) {
+	a := toolFixture(t)
+	link := "#workspace/" + ID()
+	for _, route := range []string{"#workspace", link + "/group/chat", link + "/group/work"} {
+		id := ID()
+		_, err := a.toolCommand(map[string]any{"id": id, "kind": "maintenance.report",
+			"payload": map[string]any{"request": "预览按钮未响应", "source_route": route, "source_label": "工作台"}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		view, err := a.maintenanceView(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		row := view.(maintenanceRequest)
+		if row.SourceRoute != route || row.TaskID != "" || row.State != "REPORTED" {
+			t.Fatal("report should save only the validated source and wait for explicit start")
+		}
+	}
+	for _, route := range []string{link + "/kimi/chat", link + "/group/chat/message/" + ID(),
+		link + "/group/work/task/" + ID(), "#workspace//group/chat", link + "/group/chat?text=hidden"} {
+		_, err := a.toolCommand(map[string]any{"id": ID(), "kind": "maintenance.propose",
+			"payload": map[string]any{"request": "预览快捷键", "source_route": route}})
+		if err == nil {
+			t.Fatal("invalid workspace route accepted", route)
+		}
+	}
+}
+
 func TestOpenEndedUpgradeIntake(t *testing.T) {
 	a := toolFixture(t)
 	id := ID()

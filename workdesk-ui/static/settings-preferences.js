@@ -54,7 +54,7 @@
     syncWindow();
     if(location.hash)return;
     let route=current.launch==='last'?current.lastLocation:current.launch;
-    if(document.documentElement.dataset.workdeskChannel==='development'){
+    if(document.body.hasAttribute('data-v21-chrome')){
       if(route==='work')route='workspace//group/work';
       if(route==='chat'||route==='home')route='workspace';
     }

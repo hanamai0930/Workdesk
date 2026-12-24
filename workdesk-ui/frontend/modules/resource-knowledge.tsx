@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
-import type {ChatRead} from './workspace-chat-data';
+import type {ChatRead, Message} from './workspace-chat-data';
 import {BookOpen, Plus} from 'lucide-react';
 import { Textarea } from '../components/ui/textarea';
 import {coreClient} from '../core/client';
@@ -152,6 +152,24 @@ export const writeHref=(collection_id='')=>'#resources/knowledge?'+new URLSearch
 type KnowledgeDraft = {category:string;target:string;direction:string;title:string;body:string};
 const pendingKnowledge = new Map<string,KnowledgeDraft>();
 
+// Reopening a draft from history can bypass the button on the original message.
+// Offsets into a question never grant permission to reuse part of its answer.
+function checkMessageScope(messages:Message[],message:Message,start:number,end:number,selected:boolean){
+  const question=message.role==='assistant'&&!message.memory_privacy
+    ?(message.source?.in_reply_to?messages.find(row=>row.id===message.source?.in_reply_to)
+      :messages.slice(0,messages.indexOf(message)).reverse().find(row=>row.role==='user')):undefined;
+  for(const source of [message,question]){
+    if(!source)continue;
+    if(source.privacy_review==='pending'||source.memory_privacy?.pending)
+      throw Error('伙伴还在确认这条消息的共享范围，请稍后从原会话重新选择。');
+    if(!source.memory_privacy&&!source.privacy_floor)continue;
+    const spans=source.memory_privacy?.spans;
+    if(source===message&&selected&&!source.privacy_floor&&spans?.length&&
+      spans.every(span=>span.end<=start||span.start>=end))continue;
+    throw Error('所选原文含受限内容，无法收录到知识库。请重新选择可共享的部分。');
+  }
+}
+
 export function KnowledgeEditor({route,collections,onSaved}:{route:string;collections:Collection[];onSaved:()=>void}) {
   const params=new URLSearchParams(route.split('?')[1]);
   const [draft,setDraft]=useState<KnowledgeDraft>({category:'专业知识',target:'',direction:'',title:'',body:''});
@@ -195,7 +213,8 @@ export function KnowledgeEditor({route,collections,onSaved}:{route:string;collec
         const chat_id=q.get('chat_id')||'',channel=q.get('channel')||'';
         const data=await coreClient.request<ChatRead>('v1/workspace-chats?'+new URLSearchParams({id:chat_id,channel,scope:'room'}),{signal:ctl.signal});
         if(ctl.signal.aborted)return;
-        const m=data.room?.messages.find(row=>row.id===q.get('message_id'));
+        const messages=data.room?.messages||[];
+        const m=messages.find(row=>row.id===q.get('message_id'));
         if(!m||!m.text_sha256||m.revision!==Number(q.get('revision'))||!['user','assistant'].includes(m.role))throw Error('此条消息已变更，请重新选择。');
         const selected=q.has('start')||q.has('end');
         const points=[...m.text];
@@ -203,6 +222,7 @@ export function KnowledgeEditor({route,collections,onSaved}:{route:string;collec
         if(selected&&(!q.get('start')||!q.get('end')||q.get('text_sha256')!==m.text_sha256||
           !Number.isInteger(start)||!Number.isInteger(end)||start<0||end<=start||end>points.length))
           throw Error('所选范围已失效，请从原会话重新选择。');
+        checkMessageScope(messages,m,start,end,selected);
         verified={kind:'message',chat_id,channel,message_id:m.id,revision:m.revision,text_sha256:m.text_sha256,
           ...(selected?{start,end}:{})};
         initial.body=points.slice(start,end).join('');

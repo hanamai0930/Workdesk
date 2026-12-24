@@ -1,7 +1,9 @@
 package app
 
 import (
+	"crypto/sha1"
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"regexp"
 	"strings"
@@ -192,7 +194,71 @@ func knowledgePointer(project string, row []any) map[string]any {
 	}
 }
 
-func authorizedKnowledge(s *storage.Session, project, topic string) []map[string]any {
+// WorkspaceChats._room uses UUIDv5(NAMESPACE_URL, ...). This is an
+// existing database key, independent of authorization and document digests.
+func workspaceRoomKey(chat, channel string) string {
+	const namespaceURL = "\x6b\xa7\xb8\x11\x9d\xad\x11\xd1\x80\xb4\x00\xc0\x4f\xd4\x30\xc8"
+	b := sha1.Sum([]byte(namespaceURL + "workdesk-workspace-chat:" + chat + ":" + channel))
+	b[6] = b[6]&0x0f | 0x50
+	b[8] = b[8]&0x3f | 0x80
+	return fmt.Sprintf("%x-%x-%x-%x-%x", b[:4], b[4:6], b[6:8], b[8:10], b[10:16])
+}
+
+// A knowledge page belongs to its author. Sharing it with a partner still
+// depends on the original turn, whose privacy can change without a new revision.
+func (walk *memoryWalk) knowledgeShareable(id string) bool {
+	rows, err := walk.session.Execute("SELECT data FROM collaboration WHERE kind='knowledge_origin_v1' AND id=?", []any{"knowledge_origin_v1:" + id})
+	if err != nil {
+		return false
+	}
+	if len(rows.Rows) == 0 {
+		return true
+	} // Independently written page.
+	var src struct {
+		Kind, Href string
+		Revision   int64
+		Digest     string `json:"text_sha256"`
+		Start, End *int
+	}
+	if json.Unmarshal([]byte(str(rows.Rows[0][0])), &src) != nil {
+		return false
+	}
+	if src.Kind != "message" {
+		return src.Kind == "memory"
+	}
+	path := strings.Split(src.Href, "/")
+	if len(path) != 6 || path[0] != "#workspace" || (path[3] != "chat" && path[3] != "work") || path[4] != "message" {
+		return false
+	}
+	room, err := walk.discussion(workspaceRoomKey(path[1], path[2]))
+	if err != nil || room.deleted || room.path != strings.Join(path[:3], "/")+"/" {
+		return false
+	}
+	messageID, err := url.PathUnescape(path[5])
+	msg := room.messages[messageID]
+	text := str(msg["text"])
+	if err != nil || msg == nil || number(msg["revision"]) != src.Revision || textMemoryHash(text) != src.Digest {
+		return false
+	}
+	segments, limited := sourceSegments(msg, text, room.channel)
+	if !limited {
+		return true
+	}
+	// A public selection in an otherwise restricted turn remains public.
+	if segments["shared"] == "" || src.Start == nil || src.End == nil || *src.Start < 0 || *src.Start >= *src.End || *src.End > len([]rune(text)) {
+		return false
+	}
+	policy, _ := msg["memory_privacy"].(map[string]any)
+	for _, span := range anyRows(policy["spans"]) {
+		if number(span["start"]) < int64(*src.End) && number(span["end"]) > int64(*src.Start) {
+			return false
+		}
+	}
+	return true
+}
+
+func (walk *memoryWalk) authorizedKnowledge(project, topic string) []map[string]any {
+	s := walk.session
 	result := []map[string]any{}
 	topic = strings.TrimSpace(topic)
 	if project == "" || (knowledgeStatus.MatchString(topic) && !knowledgeRequest.MatchString(topic)) {
@@ -218,7 +284,7 @@ func authorizedKnowledge(s *storage.Session, project, topic string) []map[string
 	seen := map[string]bool{}
 	for _, row := range rows.Rows {
 		body := memoryExcerpt(str(row[4]), str(row[8]), 300)
-		if seen[body] {
+		if seen[body] || !walk.knowledgeShareable(str(row[0])) {
 			continue
 		}
 		seen[body] = true
@@ -233,12 +299,13 @@ func authorizedKnowledge(s *storage.Session, project, topic string) []map[string
 	return result
 }
 
-func knowledgeAvailable(s *storage.Session, project string, ref map[string]any) bool {
+func (walk *memoryWalk) knowledgeAvailable(project string, ref map[string]any) bool {
+	s := walk.session
 	if project == "" || str(ref["project_id"]) != project || ref["record_type"] != "knowledge" || str(ref["source_id"]) == "" {
 		return false
 	}
 	rows, e := s.Execute(knowledgePagesSQL+" AND r.id=?", []any{project, str(ref["source_id"])})
-	if e != nil || len(rows.Rows) != 1 {
+	if e != nil || len(rows.Rows) != 1 || !walk.knowledgeShareable(str(ref["source_id"])) {
 		return false
 	}
 	current := knowledgePointer(project, rows.Rows[0])

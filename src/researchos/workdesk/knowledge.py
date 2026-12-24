@@ -269,7 +269,8 @@ def read(store, action, args):
         raise ValueError('未知知识库读操作。')
 
 
-def freeze_turn_sources(db, project_id, references):
+def freeze_turn_sources(service, db, project_id, references):
+    from .resource_space import ResourceSpace
     if not isinstance(references, list) or not 1 <= len(references) <= 16:
         raise ValueError('每轮请选择 1 至 16 处知识库原文。')
     sources, seen = [], set()
@@ -277,6 +278,9 @@ def freeze_turn_sources(db, project_id, references):
         match = verify_citation(db, project_id, reference)
         if match['state'] != 'CURRENT':
             raise ValueError('原文已变化或超出当前项目授权，请重新选择。')
+        origin = get_object(db, 'knowledge_origin_v1', reference['source_id'])
+        if origin and origin.get('kind') == 'message' and not ResourceSpace.origin_current(service, db, origin):
+            raise ValueError('知识条目的原文已变化或不再允许共享，请重新选择。')
         locator = (reference['source_id'], reference['locator'])
         if locator in seen:
             raise ValueError('已选择同一处原文。')

@@ -116,6 +116,50 @@ func notices(s *storage.Session, q url.Values) ([]map[string]any, error) {
 	return result, nil
 }
 
+// A task link follows the latest turn. Resolve only the visible inbox page,
+// leaving stored notices, handling history and non-partner routes unchanged.
+func bindInboxAttempts(s *storage.Session, items []map[string]any) error {
+	var keys [][2]string
+	var refs []map[string]any
+	for _, item := range items {
+		task, attempt := str(item["task_id"]), str(item["attempt_id"])
+		if item["source_kind"] == "attempt" && task != "" && attempt != "" && item["href"] == "#control/task/"+task {
+			keys = append(keys, [2]string{task, attempt})
+			refs = append(refs, item)
+		}
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	raw, err := json.Marshal(keys)
+	if err != nil {
+		return err
+	}
+	// Compare the two JSON values directly so SQLite can use core_partner_runs_attempt.
+	rows, err := s.Execute(`SELECT k.key, CASE WHEN count(r.id)=1
+		AND r.id=json_extract(r.data,'$.id') AND json_extract(r.data,'$.mode')='run'
+		AND json_extract(r.data,'$.parent_spec_hash')=t.spec_hash
+		AND coalesce(json_extract(a.result,'$.partner_run_id'),r.id)=r.id THEN r.id END
+		FROM json_each(?) k JOIN tasks t ON t.id=json_extract(k.value,'$[0]')
+		LEFT JOIN attempts a ON a.id=json_extract(k.value,'$[1]') AND a.task_id=t.id
+		LEFT JOIN core_partner_objects r ON r.kind='run' AND json_valid(r.data)
+			AND a.id IS NOT NULL AND json_extract(r.data,'$.parent_attempt_id')=json_extract(k.value,'$[1]')
+			AND json_extract(r.data,'$.parent_task_id')=t.id
+		WHERE json_extract(t.spec,'$.execution')='partner_native' GROUP BY k.key`, []any{string(raw)})
+	if err != nil {
+		return err
+	}
+	for _, r := range rows.Rows {
+		item := refs[number(r[0])]
+		// A missing or conflicting binding must not expose some newer run's controls.
+		item["href"] = ""
+		if id := str(r[1]); uuidPattern.MatchString(id) {
+			item["href"] = "#work/partners/run/" + id
+		}
+	}
+	return nil
+}
+
 func (a *App) inbox(q url.Values) (any, error) {
 	s, e := a.DB.OpenSession(false)
 	if e != nil {
@@ -125,6 +169,9 @@ func (a *App) inbox(q url.Values) (any, error) {
 	items, e := notices(s, q)
 	if e != nil {
 		return nil, e
+	}
+	if err := bindInboxAttempts(s, items); err != nil {
+		return nil, err
 	}
 	if q.Get("id") != "" {
 		if len(items) != 1 {

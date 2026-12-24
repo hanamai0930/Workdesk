@@ -35,6 +35,7 @@ import {WorkspaceApprovals,WorkspaceCollaboration,type CollaborationHandle} from
 import {WorkspaceRunSupplement,SupplementQueue} from './workspace-run-supplement';
 import {WorkspaceTurnConfig,TurnSettingsLabel,workSlot} from './workspace-turn-config';
 import {ComputerWindowPicker,type ComputerWindow} from './computer-window-picker';
+import {workspaceMaintenanceIntent,transferWorkspaceRequest} from './maintenance-handoff';
 import {revisionForChatSend,useChatSend} from './workspace-chat-send';
 import {useWorkspaceCatalog} from './workspace-catalog';
 import './workspace-chat.css';
@@ -273,7 +274,9 @@ function MessageCard({message,view,selected,focused,sourceSelection,onCompare,on
         </>}
         {renderMarkdown&&invalidSelection&&<small role="status">请切换到原文后选取这一段。</small>}
         {selection&&canQuoteSelection&&<IconButton label="引用选段" onClick={()=>{captureQuote(selection);setSelection(undefined);}}><TextQuote/></IconButton>}
-        {onCompare&&message.role==='assistant'&&!!message.text&&<IconButton label="选择消息以对比" className={selected?'on':''} aria-pressed={selected} onClick={onCompare}><MessageIcon name="compare"/></IconButton>}
+        {onCompare&&message.role==='assistant'&&!!message.text&&<IconButton label={selected?'取消选择此回复':'选作比较'} className="wd-compare-pick" aria-pressed={selected} onClick={onCompare}>
+          <MessageIcon name="compare"/>{selected?'已选':'选作比较'}
+        </IconButton>}
         {copyStatus&&<span role="status" className="trace">{copyStatus}</span>}
       </div>
       {!!(message.source?.context_sources?.length||message.source?.decision_refs?.length)&&<details
@@ -325,7 +328,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
   const [drafts,setDrafts]=useState<Record<string,Draft>>(restored?.drafts??{});
   const [answerDrafts,setAnswerDrafts]=useState<ComposerState['answerDrafts']>(restored?.answerDrafts??{});
   const [baselines,setBaselines]=useState<Record<string,FileTarget[]>>(restored?.baselines??{});
-  const [comparison,setComparison]=useState<{key:string;ids:string[];open:boolean}>();
+  const [comparison,setComparison]=useState<{key:string;ids:string[];open:boolean;hint?:boolean}>();
   const [pending,setPending]=useState(coreClient.uncertainCommands);
   const [split,setSplit]=useState(false);
   const [focusedSide,setFocusedSide]=useState<Side>(view.side);
@@ -519,6 +522,9 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
   const chatSend=useChatSend(key,messages,drafts,setDrafts,emptyDraft);
   const selected=comparison?.key===key?comparison.ids:[];
   const comparisonOpen=comparison?.key===key&&comparison.open;
+  const canCompare=messages.filter(message=>message.role==='assistant'&&message.text).length>=2;
+  const compareHint=selected.length===1?'已选 1 条，请再选一条伙伴回复。':'点击两条或更多伙伴回复下方的「选作比较」，再点「并排比较」。';
+  const showCompareHint=comparison?.key===key&&comparison.hint&&selected.length<2;
   const recentChannel=chat?.last_channel||'group';
   const recentSide=pure?'chat':chat?.last_side||'chat';
   const recentLink=chat&&!starting&&(view.channel!==recentChannel||view.side!==recentSide)&&
@@ -738,7 +744,8 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
     inputs.current[side]?.focus({preventScroll:true});
   }
   function toggleCompare(id:string) {
-    setComparison({key,ids:selected.includes(id)?selected.filter(value=>value!==id):[...selected,id],open:!!comparisonOpen});
+    const ids=selected.includes(id)?selected.filter(value=>value!==id):[...selected,id];
+    setComparison({key,ids,open:!!comparisonOpen&&ids.length>=2,hint:ids.length===1});
   }
   function openNew(projectId:string|null=null,fromOverview?:{source:string}) {
     if(blocked||fromOverview&&(draftOccupied||chatSend.sending||chatSend.syncing))return;
@@ -1021,6 +1028,23 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
     const {destination,entry,supplement,ambiguous,followup,unavailableFollowup,targets,selection:workSelection,connection,confirmed,windowOnly,discussion,basedOn,isWork}=workFields(side,prepared);
     const text=entry.text.trim();
     if(!text)return;
+    // Intercept before uploading attachments, creating a chat, queuing a
+    // supplement or choosing a partner. Keep the original draft in this window.
+    const maintenance=workspaceMaintenanceIntent(entry.text);
+    if(maintenance){
+      if(entry.memoryScope){
+        setActionError('仅两人可读或禁记内容不能转到维护中心。请单独写一份可共享的说明。草稿已保留。');return;
+      }
+      if(entry.localFiles.length||entry.quotes.length||entry.objects.length||entry.files.some(file=>file.trim())){
+        setActionError('维护草稿只接收本条文字。请先移除附件、引用和编辑目标。草稿已保留。');return;
+      }
+      if(Array.from(text).length>4000){
+        setActionError('维护说明最多 4000 字。请精简后再转交，草稿已保留。');return;
+      }
+      const source=view.channel==='group'?workspaceHref(chat.id,'group',side):'#workspace';
+      transferWorkspaceRequest(text,maintenance,side,source);
+      return;
+    }
     const memory=entry.memoryScope?{memory_scope:entry.memoryScope}:{};
     if(entry.memoryScope&&(supplement||entry.team||preparedTeam?.destination===destination||!starting&&isOpenChatRequest(text))){
       setActionError('受限内容请单独发送，不能用于协作、转交或运行中的补充。草稿已保留。');return;
@@ -1603,6 +1627,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
     if(!onWork&&room?.pending&&waiting(room.pending))requests.push({id:'current',reply:room.pending});
     const inFlight=!onWork&&mentions.length===1&&room?.replies?.find(r=>r.status==='running'&&r.member.provider===mentions[0].provider);
     const {entry,destination,supplement,ambiguous,followup,unavailableFollowup,files,targets,connection,confirmed,windowAvailable,windowOnly,discussion,isWork}=workFields(side);
+    const maintenance=workspaceMaintenanceIntent(entry.text);
     const usesTeam=preparedTeam?.destination===destination&&!entry.team&&!entry.followup;
     const discussionMentions=discussion?parseWorkspaceMentions(entry.text):undefined;
     const toolsOpen=toolsFor?.destination===destination&&!blocked;
@@ -1698,9 +1723,11 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
           <button type="button" className="trace wd-session-options" aria-label={split?(onWork?'Work 设置':'Chat 设置'):'会话设置'} title={split?(onWork?'Work 设置':'Chat 设置'):'会话设置'} aria-haspopup="dialog"
             disabled={blocked||!optionsReady} onClick={event=>openConfiguration(side,side,event.currentTarget)}><Settings2/><span>{split?(onWork?'Work 设置':'Chat 设置'):'会话设置'}</span></button>
           {onWork?<button type="button" className="chip" onClick={()=>newTask('work')}><Plus/>新任务</button>:
-          messages.filter(message=>message.role==='assistant').length>=2&&<button type="button" className="chip" disabled={selected.length<2}
-            onClick={()=>setComparison({key,ids:selected,open:!comparisonOpen})}>并排比较{selected.length>0?' '+selected.length:''}</button>}</div>
+          canCompare&&<button type="button" className="chip" title={selected.length<2?compareHint:undefined}
+            aria-expanded={selected.length<2?!!showCompareHint:!!comparisonOpen}
+            onClick={()=>setComparison({key,ids:selected,open:selected.length>=2&&!comparisonOpen,hint:selected.length<2&&!showCompareHint})}>并排比较{selected.length>0?' '+selected.length:''}</button>}</div>
       </header>
+      {!onWork&&canCompare&&showCompareHint&&<div className="wd-compare-hint" role="status">{compareHint}</div>}
       <div ref={element=>{viewport.current[side]=element;}} className="stream" role="log" aria-label={onWork?'Work 时间线':'Chat 时间线'}
         onScroll={event=>{const element=event.currentTarget;
         if(!onWork&&historyStart>0&&element.scrollTop<=32&&(scrollPositions.current[destination]?.top||0)>32)previousMessages();
@@ -1861,7 +1888,8 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
           placeholder={isWork?'交代任务，或补充本轮修改要求…':entry.localFiles.length?'写一句说明后发送'+(inherited?'给 '+partnerName(inherited):view.channel==='group'?'，句首 @ 可点名伙伴':'')+'…':inherited?'继续与 '+partnerName(inherited)+' 交流，句首 @ 可换人…':
             view.channel==='group'?'句首 @伙伴请其回复，直接发送可记在群里…':'给 '+roomName(view.channel)+' 发消息…'}
           update={(patch,edit)=>changeDraft(patch,side,edit)}/>
-        {inFlight&&!isWork&&entry.text.trim()&&<div className="sub" role="status">
+        {maintenance&&<p className="sub" role="status">只把本条文字带到{maintenance==='upgrade'?'升级需求':'报修'}草稿，确认提交后才会办理。</p>}
+        {!maintenance&&inFlight&&!isWork&&entry.text.trim()&&<div className="sub" role="status">
           {partnerName(inFlight.member.provider)} 正在回复，发送将排到下一轮。
           {inFlight.can_steer&&inFlight.source?.run_id&&!entry.memoryScope&&!entry.quotes.length&&!entry.localFiles.length&&!entry.objects.length&&
             <button className="chip" type="button" disabled={blocked} onClick={()=>void act(async()=>{
@@ -1872,8 +1900,8 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
             })}>补充当前回复</button>}
         </div>}
         {steerNotice&&focusedSide===side&&<p className="sub" role="status">{steerNotice}</p>}
-        {!usesTeam&&supplement&&entry.text.trim()&&<p className="sub" role="status">{supplement.can_steer?'补充本轮':'排到下一轮'} · {partnerName(supplement.partner_id)} · {supplement.title}</p>}
-        {!usesTeam&&ambiguous&&<div className="tabline" aria-label="选择要继续的任务">继续哪一项？
+        {!maintenance&&!usesTeam&&supplement&&entry.text.trim()&&<p className="sub" role="status">{supplement.can_steer?'补充本轮':'排到下一轮'} · {partnerName(supplement.partner_id)} · {supplement.title}</p>}
+        {!maintenance&&!usesTeam&&ambiguous&&<div className="tabline" aria-label="选择要继续的任务">继续哪一项？
           {ambiguous.map(item=><button type="button" className="chip" key={item.id} title={item.title} aria-label={[partnerName(item.partner_id),item.title,item.file,clock.format((item.delivery?.at||item.created)*1000)].filter(Boolean).join(' · ')} onClick={()=>selectFollowup(item,side)}>
             {partnerName(item.partner_id)} · {item.file?item.file+' · ':''}{Array.from(item.title).slice(0,24).join('')}{Array.from(item.title).length>24?'…':''} · {clock.format((item.delivery?.at||item.created)*1000)}</button>)}
           <button type="button" className="chip" onClick={()=>side==='chat'?newTask('chat'):setTaskSetup(destination)}>另开任务</button>
@@ -1993,10 +2021,12 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
             onChange={(method,presetName)=>changeDraft({method:method.preset||method.capabilities?.length?method:undefined},side,{presetName,caret:inputs.current[side]?.selectionStart})}
             work={isWork} disabled={blocked||!!followup}/>}
           <span className="spacer"/>
+          {maintenance?<button type="submit" formNoValidate className="chip" disabled={blocked||!optionsReady||!room||!onWork&&chatSend.syncing}>转到维护中心</button>:
           <IconButton className="send" type="submit" label={usesTeam?'发送协作委托':isWork?followup?'发送后续指令':'发送委托':'发送消息'}
             disabled={!optionsReady||blocked||!onWork&&chatSend.syncing||!room||!!ambiguous&&!usesTeam||!entry.text.trim()||discussion&&!usesTeam&&!confirmed||(!usesTeam&&!supplement&&!discussion&&(starting||entry.team||!isOpenChatRequest(entry.text))&&(isWork?unavailableFollowup||!targets||!followup&&(!connection||!confirmed):!!missingMention||privateNeedsConnection||!!awaitingConfirmation.length||
-              mentions.length>1&&entry.mode==='discussion'&&!entry.discussionRounds))}><ArrowUp/></IconButton>
+              mentions.length>1&&entry.mode==='discussion'&&!entry.discussionRounds))}><ArrowUp/></IconButton>}
         </div>
+        {!maintenance&&<>
         {!usesTeam&&!isWork&&!onWork&&!supplement&&!!awaitingConfirmation.length&&
           <p className="sub" role="status">请在操作权限中确认 {awaitingConfirmation.map(item=>partnerName(item.member.provider)).join('、')} 此次的完全访问权限。</p>}
         {(isWork||discussion)&&!followup&&!confirmed&&<p className="sub" role="status">请打开操作权限，确认此次的完全访问权限。</p>}
@@ -2012,6 +2042,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
         {!isWork&&!onWork&&missingMention&&<p className="sub" role="status">{members(missingMention).length?'请选择 '+partnerName(missingMention)+' 的回复连接。':partnerName(missingMention)+' 当前无可用连接。'}</p>}
         {optionsReady&&!onWork&&!isWork&&privateNeedsConnection&&!!members(view.channel).length&&<button type="button" className="trace" onClick={event=>openConfiguration(side,'chat',event.currentTarget)}>选择回复连接</button>}
            {!onWork&&!isWork&&privateNeedsConnection&&!members(view.channel).length&&<a className="trace" href={'#settings/partners/'+encodeURIComponent(view.channel)}>连接 {roomName(view.channel)}</a>}
+        </>}
       </form>}
 
     </section>;

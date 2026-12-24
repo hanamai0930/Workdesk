@@ -105,7 +105,8 @@ const workspaceStage=document.createElement('div');
 workspaceStage.id='workspace-stage';
 workspaceStage.dataset.uiModule='workspace-chat';
 // Preload the workspace without overriding the user's launch preference.
-const workspaceLaunch=(!location.hash&&document.documentElement.dataset.workdeskChannel==='development')||
+const workspaceChrome=['development','release'].includes(document.documentElement.dataset.workdeskChannel||'');
+const workspaceLaunch=(!location.hash&&workspaceChrome)||
   /^#(?:workspace|official-chat)(?:\/|$)/.test(location.hash);
 // Start independent reads before mounting the shell. Classic scripts still
 // evaluate in dependency order, after this synchronous module has finished.
@@ -124,7 +125,7 @@ legacySurface.style.display=workspaceLaunch?'none':'';
 legacySurface.after(workspaceStage);
 // Select the frame once, before mounting any menu or sidebar. It must not
 // depend on which detail URL was opened first.
-document.body.toggleAttribute('data-v21-chrome',document.documentElement.dataset.workdeskChannel==='development');
+document.body.toggleAttribute('data-v21-chrome',workspaceChrome);
 renderInto(legacySurface,<Shell/>);
 window.WorkdeskReact = {
   version: 'react19-assistant-ui-shadcn-v1',
