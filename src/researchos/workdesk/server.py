@@ -57,6 +57,9 @@ class Handler(BaseHTTPRequestHandler):
             if parsed.path=='/api/v1/instance':
                 from .instance import snapshot
                 value=snapshot(self.server.service.locations,self.server.service.instance,self.server.service.implementation)
+            elif parsed.path=='/api/v1/maintenance-readiness':
+                from .maintenance_center import readiness
+                value=readiness(self.server.service,*(args.get(k,[''])[0] for k in ('id','build_id','digest','action')))
             elif parsed.path=='/api/v1/connection-setup':
                 from .setup_keys import status
                 value=status(self.server.service)

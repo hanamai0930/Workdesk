@@ -82,7 +82,7 @@ func (a *App) createScheduledBackup(id string) (string, string) {
 	if a.retiring.Load() || a.verifySources() != nil || a.partnerBusy() {
 		return "BLOCKED", ""
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
+	ctx, cancel := context.WithTimeout(context.Background(), 9*time.Minute)
 	defer cancel()
 	status, body, err := a.legacyRequest(ctx, "POST", "/api/v1/command", map[string]any{"id": id, "kind": "backup.create", "payload": map[string]any{}})
 	if err != nil {

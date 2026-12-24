@@ -1246,8 +1246,16 @@ func (a *App) partnerCommandWithParent(command map[string]any, parent map[string
 			a.mu.Unlock()
 			if proc == nil {
 				if kind == "partner.stop" && str(run["state"]) == "QUEUED" {
+					if run["pid"] != nil || run["owned_process"] != nil || run["result"] != nil {
+						return errors.New("排队记录与已启动的运行不符，请核对原进程")
+					}
 					run["state"] = "CANCELLED"
 					run["stop_requested"] = true
+					// Admission is locked against process startup. A queued cancellation
+					// has no process to wait for and must not become SEND_UNKNOWN.
+					run["local_exit_confirmed"] = true
+					run["remote_state"] = "NOT_SENT"
+					run["cancelled_before_start"] = true
 					if e = a.putPartnerRun(s, run); e != nil {
 						return e
 					}

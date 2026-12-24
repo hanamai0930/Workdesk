@@ -93,3 +93,70 @@ def start(service, db, p):
         row.update(provider=p['provider'], model=p['model'], connection=p['connection_id'])
     db.execute('UPDATE core_meta SET value=? WHERE key=?', (canonical(row), key))
     return {**receipt, 'request_id': identity}
+
+
+def readiness(service, identity, build, digest, action):
+    """Inspect one saved build. A GET never reconciles history or creates a backup."""
+    from .instance import load_profile
+    from .maintenance_recovery import checked, file_bytes, file_steps, read, digest as checksum
+
+    def blocked(reason, rebuild=False):
+        return {'ready':False, 'rebuild':rebuild and action=='install', 'message':reason}
+
+    try:
+        if action not in ('install','rollback') or any(str(UUID(k))!=k for k in (identity,build)):
+            raise ValueError
+    except (ValueError,TypeError,AttributeError):
+        return blocked('候选编号或操作不符，请重新打开维护记录。')
+    with service.store.read() as db:
+        row=db.execute("""SELECT json_extract(value,'$.digest'),json_extract(value,'$.state'),
+                         json_extract(value,'$.resolution') FROM core_meta WHERE key=?""",
+                       ('maintenance_request/1/'+identity,)).fetchone()
+        raw=db.execute('SELECT value FROM core_meta WHERE key=?',('maintenance_update/1/'+identity,)).fetchone()
+        if not row or row[0]!=digest or not digest or not raw or (action=='install' and tuple(row)[1:]!=('APPLIED','open')):
+            return blocked('维护记录或补丁已变化，请重新打开记录。')
+        update=json.loads(raw[0])
+        if update.get('digest')!=digest or update.get('build_id')!=build:
+            return blocked('候选版本已经变化，请重新检查。')
+    forward=action=='install'
+    try:
+        # The core saves its intent before launching the helper. The helper's
+        # receipt is authoritative, including a failed install returning to READY.
+        area=checked(service.locations.user, 'runtime/maintenance-updates/'+identity)
+        op=update['operation_id']
+        if str(UUID(op))!=op:
+            raise ValueError
+        receipt=read(checked(area,op+'/result.json'))
+        if receipt.get('operation_id')!=op or receipt.get('state')!=('READY' if forward else 'INSTALLED'):
+            return blocked('维护操作还未结束或回执已变化，请重新检查。')
+        folder=checked(area,build)
+        raw_plan=file_bytes(checked(folder,'plan.json'))
+        if not raw_plan or checksum(raw_plan)!=(receipt.get('plan_sha256') or update.get('plan_sha256')):
+            return blocked('候选文件与验证记录不符，请重新验证。',True)
+        plan=json.loads(raw_plan)
+        profile=load_profile(service.locations.base)
+        if (not profile or plan.get('instance')!=profile['instance_id'] or plan.get('digest')!=digest
+                or Path(plan['data'])!=service.locations.data or plan['roots']!={
+                    'program':str(service.locations.base),'user':str(service.locations.user)}):
+            return blocked('候选的程序、资料库或补丁归属不符，请核对当前实例。')
+        if service.implementation!=plan['base_revision' if forward else 'revision']:
+            return blocked('当前程序版本已变化，请用原补丁重新验证。无需再次发送给伙伴。' if forward else
+                           '当前程序已变化，不能用这份候选恢复。',True)
+        file_steps(folder,plan,forward)
+    except (ValueError,OSError,KeyError,TypeError,AttributeError):
+        return blocked('候选或当前文件已变化，请重新验证后再安装。' if forward else
+                       '程序文件与原安装记录不符，已保留当前版本。',True)
+    try:
+        with service.store.read() as db:
+            pending=service.persistence.idle(db,allow_queue_cancellations=True)
+            capacity=service.persistence.check_capacity(db)
+    except ValueError as exc:
+        return blocked(str(exc))
+    mib=1024*1024
+    total=capacity['total_bytes']
+    size=f'{total/(1024*mib):.2f} GiB' if total>=1024*mib else f'{(total+mib-1)//mib} MiB'
+    message=f'预计备份 {size}。'
+    if pending:
+        message+=f'已核实 {len(pending)} 项历史工作在排队时取消，备份成功后将同步状态。'
+    message+='确认后将先备份再重启，可能需要几分钟。'
+    return {'ready':True,'rebuild':False,'database_bytes':capacity['database_bytes'],'message':message}

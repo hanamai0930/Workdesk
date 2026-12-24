@@ -263,6 +263,28 @@ func TestPartnerActiveAndUnknownRunProtectAccountAndRelease(t *testing.T) {
 	}
 }
 
+func TestPartnerQueuedStopConfirmsNoLaunch(t *testing.T) {
+	a := partnerFixture(t)
+	rid := ID()
+	putPartnerFixture(t, a, "run", map[string]any{"id": rid, "mode": "run", "state": "QUEUED"})
+	stop := func(id string) error {
+		_, err := a.partnerCommand(map[string]any{"id": ID(), "kind": "partner.stop", "payload": map[string]any{"run_id": id}})
+		return err
+	}
+	if err := stop(rid); err != nil {
+		t.Fatal(err)
+	}
+	run := readPartnerObject(t, a, "run", rid)
+	if run["state"] != "CANCELLED" || run["cancelled_before_start"] != true || run["local_exit_confirmed"] != true || run["remote_state"] != "NOT_SENT" {
+		t.Fatalf("missing queued cancellation evidence: %+v", run)
+	}
+	conflict := ID()
+	putPartnerFixture(t, a, "run", map[string]any{"id": conflict, "mode": "run", "state": "QUEUED", "pid": 47})
+	if err := stop(conflict); err == nil || readPartnerObject(t, a, "run", conflict)["local_exit_confirmed"] == true {
+		t.Fatal("a run with launch evidence was acknowledged as never started")
+	}
+}
+
 func TestPartnerRecoveryRetainsUnknownIdentityAndDoesNotReplay(t *testing.T) {
 	a := partnerFixture(t)
 	runID, operationID, commandID := ID(), ID(), ID()

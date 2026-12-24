@@ -11,12 +11,13 @@ import {TurnActivity} from './turn-activity';
 
 type RecordRow = {run_access?:string;pending_run?:PartnerRun;request_type?:string; acceptance?:string; context?:Record<string,unknown>; id:string; request:string; source_label?:string; source_route?:string; state:string; resolution:string; updated:number;
   turn?:number; task_id?:string; attempt_id?:string; task_state?:string; answer?:string; model?:string; digest?:string; files?:string; patch?:string};
-type Update = {state:string; message?:string; digest?:string};
+type Update = {state:string; message?:string; digest?:string; build_id?:string; operation_id?:string};
+type Readiness = {ready:boolean; rebuild:boolean; message:string; database_bytes?:number};
 type Issue = {state:string; title:string; body:string; url?:string; web_url?:string; message?:string};
 type Connection = {id:string;revision:number|string;provider:string;model:string;name:string;available:boolean;turn_models?:{id:string;name?:string}[]};
 type Choice = {id:string; provider:string; model:string; connection_id:string; connection_revision:string; connectionLabel:string; label:string; preferred:boolean};
 const labels:Record<string,string>={open:'处理中',resolved:'已解决',unresolved:'未解决',REPORTED:'已登记',DRAFT:'编辑副本已就绪',REVIEWED:'差异已核对',
-  REVERTED:'候选改动已撤回',APPLIED:'改动已写入候选',BUILDING:'正在构建和验证',READY:'可安装',INSTALLING:'正在安装',INSTALLED:'已安装',
+  REVERTED:'候选改动已撤回',APPLIED:'改动已写入候选',BUILDING:'正在构建和验证',READY:'候选已构建',INSTALLING:'正在安装',INSTALLED:'已安装',
   ROLLING_BACK:'正在恢复',ROLLED_BACK:'已恢复上一版',FAILED:'失败',FAILED_NO_SEND:'启动失败',COMPLETED:'已完成',INTERRUPTED:'已中断',
   CANCELLED:'已取消',WAITING_APPROVAL:'等待审批',WAITING_INPUT:'等待输入',RUNNING:'正在工作',RESERVED:'已排队',STOPPED_RUNTIME:'已停止',SEND_INTENT:'正在派发',SEND_UNKNOWN:'派发结果待核对',STOP_UNKNOWN:'停止结果待核对',ORPHANED_UNKNOWN:'运行结果待核对',STOP_REQUESTED:'正在停止'};
 const finished=(state?:string)=>!!state&&['COMPLETED','FAILED','FAILED_NO_SEND','INTERRUPTED','STOPPED_RUNTIME','CANCELLED','STOPPED'].includes(state);
@@ -38,6 +39,47 @@ function Feedback({notice}:{notice:Notice}){
   const message=useRef<HTMLParagraphElement>(null);
   useEffect(()=>{message.current?.scrollIntoView({block:'nearest'});},[notice]);
   return <p ref={message} role={notice.error?'alert':'status'} className={'mc-feedback'+(notice.error?' mc-error':'')}>{notice.text}</p>;
+}
+
+type CandidateProps={
+  query:string;install:boolean;upgrade:boolean;
+  refresh:()=>void;rebuild:()=>void;confirm:()=>void;
+};
+// The parent mounts this only for the exact reviewed build. A check never
+// issues a switch command, even when the user has asked to see confirmation.
+function CandidateCheck({query,install,upgrade,refresh,rebuild,confirm}:CandidateProps){
+  const [result,setResult]=useState<Readiness>();
+  const [confirming,setConfirming]=useState(false);
+  const [check,setCheck]=useState(0);
+  const verb=install?'安装':'恢复';
+  useEffect(()=>{
+    const controller=new AbortController(),{signal}=controller;
+    void core.request<Readiness>('v1/maintenance-readiness?'+query,{signal}).then(value=>{
+      if(signal.aborted)return;
+      if(typeof value?.ready!=='boolean'||typeof value.rebuild!=='boolean'||typeof value.message!=='string'||value.ready&&value.rebuild)
+        throw Error('检查结果不完整，请重新检查。');
+      setResult(value);
+    }).catch(e=>{if(!signal.aborted)setResult({ready:false,rebuild:false,message:errorText(e)});});
+    return()=>controller.abort();
+  },[query,check]);
+  if(!result)return <p role="status">正在检查{verb}条件…</p>;
+  if(!result.ready)return <div className="mc-readiness">
+    <p role="alert" className="mc-error">{result.message||'暂时无法'+verb+'，请重新检查。'}</p>
+    <div className="mc-actions">
+      {install&&result.rebuild&&<button type="button" onClick={rebuild}>{upgrade?'重新验证升级':'重新验证修复'}</button>}
+      <button type="button" onClick={refresh}>重新检查</button>
+    </div>
+  </div>;
+  return <div className="mc-readiness">
+    <p role="status">可{verb}{result.message&&' · '+result.message}</p>
+    {confirming?<><p>{install?'安装后将重启当前 Workdesk 实例。':'将恢复安装此修复前的程序并重启。'}</p>
+      <div className="mc-actions"><button type="button" onClick={confirm}>确认并重启</button>
+        <button type="button" onClick={()=>setConfirming(false)}>取消</button></div></>:
+      <button type="button" onClick={()=>{
+        // Long-lived pages may outlast the baseline or acquire a busy worker.
+        setResult(undefined);setConfirming(true);setCheck(n=>n+1);
+      }}>{install?(upgrade?'安装已验证的升级':'安装已验证的修复'):'恢复上一版'}</button>}
+  </div>;
 }
 
 type TaskPage={
@@ -162,7 +204,7 @@ function RequestPage({section,recordId,handoffId}:CenterProps){
   const edited=useRef(false);
   const [records,setRecords]=useState<RecordRow[]>(),[row,setRow]=useState<RecordRow>(),[update,setUpdate]=useState<Update>();
   const [catalogReady,setCatalogReady]=useState(false),[choices,setChoices]=useState<Choice[]>([]),[choice,setChoice]=useState(''),[projects,setProjects]=useState<{id:string;name:string}[]>([]),[source,setSource]=useState('');
-  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[note,setNote]=useState(''),[confirm,setConfirm]=useState('');
+  const [busy,setBusy]=useState(false),[error,setError]=useState(''),[note,setNote]=useState('');
   const alive=useRef(false), stableId=useRef(handoffId||crypto.randomUUID()), acting=useRef(false);
   const [notice,setNotice]=useState<Notice>(),[needsRefresh,setNeedsRefresh]=useState(false);
   const [showHistory,setShowHistory]=useState(false);
@@ -326,8 +368,15 @@ function RequestPage({section,recordId,handoffId}:CenterProps){
   const previousUpdate=!!update&&['FAILED','READY'].includes(update.state)&&
     (row?.state!=='APPLIED'||!!update.digest&&update.digest!==row.digest);
   const currentUpdate=update&&!previousUpdate&&update.state!=='NONE'?update:undefined;
-  const switchAction=currentUpdate?.state==='INSTALLED'?'rollback':
-    currentUpdate?.state==='READY'&&row?.state==='APPLIED'&&row.resolution==='open'?'install':'';
+  const switchAction=blocked||running||row?.state!=='APPLIED'?'':
+    currentUpdate?.state==='INSTALLED'?'rollback':currentUpdate?.state==='READY'&&row.resolution==='open'?'install':'';
+  const checkQuery=switchAction&&row?.digest&&currentUpdate?.digest===row.digest&&currentUpdate.build_id?
+    new URLSearchParams({id:row.id,build_id:currentUpdate.build_id,digest:row.digest,action:switchAction}).toString():'';
+  const refreshUpdate=()=>act('update',async()=>{},'正在核对当前记录…');
+  // A rejected install reuses READY, with the install operation's old error.
+  // Only a fresh readiness result may describe whether we can switch now.
+  const pastInstall=update?.state==='READY'&&update.message&&update.operation_id!==update.build_id&&
+    !update.message.startsWith('候选已构建');
   function choosePartner(provider:string){
     const family=choices.filter(c=>c.provider===provider);
     setChoice((family.find(c=>c.preferred)||family[0])?.id||'');
@@ -391,11 +440,13 @@ function RequestPage({section,recordId,handoffId}:CenterProps){
       {feedback('start')}
       {((row.task_id&&!running)||row.state==='APPLIED'||row.state==='REVIEWED'||!!row.patch)&&<div className="mc-update">
         <h3>程序更新</h3>
-        {previousUpdate&&<details><summary>上次验证{update?.state==='FAILED'?'失败':'通过'}</summary><p>{update?.message||'已保留上次验证记录。'}</p></details>}
+        {previousUpdate&&update?.state==='FAILED'&&<details><summary>上次验证失败</summary><p>{update.message||'已保留上次验证记录。'}</p></details>}
+        {pastInstall&&<details><summary>上次安装未完成</summary><p>{update.message}</p></details>}
+        {currentUpdate?.state==='INSTALLED'&&currentUpdate.message&&<details><summary>查看上次操作回执</summary><p>{currentUpdate.message}</p></details>}
         {row.files&&<details><summary>{row.state==='REVERTED'?'查看上次改动':'查看改动'}</summary><pre>{row.files}</pre><pre>{row.patch}</pre></details>}
         <p role={currentUpdate?.state==='FAILED'?'alert':'status'} className={currentUpdate?.state==='FAILED'?'mc-error':undefined}>
           {currentUpdate?label(currentUpdate.state):row.state==='REVERTED'?'已返回编辑副本，保留伙伴的改动。':label(row.state)}
-          {currentUpdate?.message&&' · '+currentUpdate.message}</p>
+          {currentUpdate?.message&&!['READY','INSTALLED'].includes(currentUpdate.state)&&' · '+currentUpdate.message}</p>
         {row.resolution==='open'&&!updating&&['NONE','FAILED','ROLLED_BACK'].includes(currentUpdate?.state||'NONE')&&<>
           <small>可更新界面、核心和业务代码。{row.files?.split('\n').some(line=>line.endsWith('\ttools/check_workspace_chat.cjs'))
             ?'聊天检查脚本 check_workspace_chat.cjs 只用于核对，不随修复安装。'
@@ -404,9 +455,12 @@ function RequestPage({section,recordId,handoffId}:CenterProps){
             <button disabled={blocked} onClick={()=>act('update',verify,'正在核对改动并提交验证…')}>{upgrade?'验证升级':'验证修复'}</button>
             {currentUpdate?.state==='FAILED'&&row.state==='APPLIED'&&<button disabled={blocked} onClick={()=>act('update',()=>command('undo',{digest:row.digest}),'正在返回编辑副本…')}>返回编辑副本继续修复</button>}
           </div></>}
-        {switchAction&&confirm!==switchAction&&<button disabled={blocked} onClick={()=>setConfirm(switchAction)}>{switchAction==='install'?(upgrade?'安装已验证的升级':'安装已验证的修复'):'恢复上一版'}</button>}
-        {confirm&&confirm===switchAction&&<div><p>{confirm==='install'?'安装后将重启当前 Workdesk 实例。':'将恢复安装此修复前的程序并重启。'}</p>
-          <button disabled={blocked} onClick={()=>act('update',async()=>{await command(confirm,{digest:row.digest,confirmed:true});setConfirm('');},'正在提交确认…')}>确认并重启</button> <button disabled={blocked} onClick={()=>setConfirm('')}>取消</button></div>}</div>}
+        {switchAction&&(checkQuery?<CandidateCheck key={checkQuery} query={checkQuery} install={switchAction==='install'} upgrade={upgrade}
+          refresh={refreshUpdate} rebuild={()=>act('update',verify,'正在重新验证现有改动…')}
+          confirm={()=>act('update',()=>command(switchAction,{digest:row.digest,build_id:currentUpdate?.build_id,confirmed:true}),'正在提交确认…')}/>:
+          <><p role="alert" className="mc-error">无法核对当前候选版本，请重新检查。</p>
+            <button type="button" onClick={refreshUpdate}>重新检查</button></>)}
+      </div>}
       {feedback('update')}
       {!running&&!updating&&<div className="mc-actions">{(row.resolution==='open'?[['resolved',upgrade?'验收完成':'标记已解决'],['unresolved',upgrade?'暂未达成':'标记未解决']]:[['open','重新打开']]).map(([value,title])=>
         <button key={value} disabled={blocked} onClick={()=>act('resolve',()=>command('resolve',{resolution:value}),'正在更新记录…',value==='open'?'已重新打开。':'已'+title+'。')}>{title}</button>)}</div>}

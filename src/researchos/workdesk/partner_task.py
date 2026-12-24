@@ -409,9 +409,69 @@ def normalize(run, task, attempt, *, stop_requested=False, db=None):
             'stop_requested': stopped, 'ended_at': time.time(), 'specification_sha256':task['spec_hash']}
 
 
+def _start_command(task, attempt):
+    # Same identity as taskPartnerCommandID("start", task, attempt) in the core.
+    from hashlib import sha256
+    raw = sha256(f"partner-task:start:{task['id']}:{attempt['id']}".encode()).hexdigest()
+    return f'{raw[:8]}-{raw[8:12]}-4{raw[13:16]}-a{raw[17:20]}-{raw[20:32]}'
+
+
+def queued_cancellation(db, task, attempt):
+    """Prove an old queue-only cancellation from the two immutable command receipts.
+
+    The core only returns CANCELLED to partner.stop before process admission.
+    A cancelled status, absence of a PID or elapsed time alone proves nothing.
+    """
+    result = attempt.get('result') or {}
+    rid = result.get('partner_run_id')
+    if (not selected(task) or task['state'] != attempt['state'] or attempt['state'] not in UNKNOWN
+            or attempt['task_id'] != task['id'] or attempt.get('turn_id') or attempt.get('pid')
+            or not rid or result.get('execution') != 'partner_native'
+            or result.get('state') != attempt['state'] or result.get('known_tools_exited') is not False
+            or any(result.get(k) for k in ('session_id', 'answer', 'manual_close', 'attachments', 'owned_job', 'native_result'))
+            or result.get('native_remote_state') not in (None, 'NOT_SENT')
+            or not result.get('implementation_revision')
+            or result.get('remote_model_state') != 'UNKNOWN'
+            or any(result.get(k) != v for k, v in (
+                ('owner', attempt['owner']), ('task_id', task['id']), ('attempt_id', attempt['id'])))):
+        return None
+    if db.execute("SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN "
+                  "('core_partner_objects','core_partner_events')").fetchone()[0] != 2:
+        return None
+    matches = db.execute("""SELECT id,data FROM core_partner_objects WHERE kind='run'
+        AND (id=? OR json_extract(data,'$.parent_attempt_id')=?) LIMIT 2""", (rid,attempt['id'])).fetchall()
+    if len(matches) != 1 or matches[0][0] != rid:
+        return None
+    run = json.loads(matches[0][1])
+    if (run.get('mode') != 'run' or run.get('state') != 'CANCELLED' or run.get('stop_requested') is not True
+            or run.get('revision') != 2 or run.get('workspace') != attempt['workspace']
+            or run.get('project_id') != task['project_id']
+            or run.get('implementation_revision') != result.get('implementation_revision')
+            or any(k in run for k in ('pid','owned_process','result','session_id','error','resume_session','pending_requests'))
+            or run.get('remote_state') not in (None, 'NOT_SENT')
+            or any(run.get(key,True) is not True for key in ('local_exit_confirmed','cancelled_before_start'))
+            or db.execute("SELECT 1 FROM core_partner_events WHERE run_id=? LIMIT 1", (rid,)).fetchone()):
+        return None
+    try:
+        _validate_run(run,task,attempt,task['spec']['partner_connection'],rid)
+    except (ValueError,KeyError,TypeError):
+        return None
+    start = _start_command(task,attempt)
+    receipts = db.execute("""SELECT id,kind,created,json_extract(receipt,'$.state'),json_extract(receipt,'$.account_id')
+        FROM commands WHERE kind IN ('partner.run','partner.stop') AND json_extract(receipt,'$.run_id')=?
+        ORDER BY created,kind LIMIT 3""", (rid,)).fetchall()
+    if len(receipts) != 2:
+        return None
+    first,last = receipts
+    if (first[0] != start or first[1] != 'partner.run' or first[3] != 'QUEUED' or first[4] != run['account_id']
+            or last[1] != 'partner.stop' or last[3] != 'CANCELLED' or last[2] < first[2]):
+        return None
+    return {'run_id':rid, 'queued_command':start, 'cancel_command':last[0], 'no_process_started':True,
+            'active_processes':0, 'source':'CORE_CANCELLED_BEFORE_START'}
+
+
 def _account_refused_before_run(db, task, attempt):
     """Read-only migration for the former Go guard's exact pre-admission rejection."""
-    from hashlib import sha256
     result = attempt.get('result') or {}
     binding = task['spec'].get('partner_connection') or {}
     identity = {'task_id':task['id'], 'attempt_id':attempt['id'], 'owner':attempt['owner']}
@@ -426,8 +486,7 @@ def _account_refused_before_run(db, task, attempt):
         return False
     # Same key as taskPartnerCommandID. A receipt, a bound run, or even an
     # observed run precludes treating an old failure as a rejected reservation.
-    raw = sha256(f"partner-task:start:{task['id']}:{attempt['id']}".encode()).hexdigest()
-    command = f'{raw[:8]}-{raw[8:12]}-4{raw[13:16]}-a{raw[17:20]}-{raw[20:32]}'
+    command = _start_command(task, attempt)
     if (db.execute("SELECT 1 FROM commands WHERE id=?", (command,)).fetchone()
             or db.execute("SELECT 1 FROM core_partner_objects WHERE kind='run' AND data->>'$.parent_attempt_id'=?",
                           (attempt['id'],)).fetchone()):
@@ -455,6 +514,15 @@ def inspect(service,task,attempt,db,active):
             'no_resend':True,'known_local_scopes_exited':False,'remote_model_state':'UNKNOWN',
             'arbitrary_external_processes':'UNKNOWN','protocol_terminal':None,
             'protocol':'GO_OWNED_OFFICIAL_PARTNER','source':'SAVED_CORE_PARTNER_RUN'}
+    cancellation = None if active else queued_cancellation(db,task,attempt)
+    if cancellation:
+        # Keep the original unknown result in the event ledger, including its time and errors.
+        report.update(source=cancellation['source'],partner_run_id=cancellation['run_id'],
+                      known_local_scopes_exited=True,remote_model_state='NOT_SENT',runtime_exit=cancellation,
+                      saved_partner_state='CANCELLED',recovered_frozen_result={
+                          **attempt['result'],'state':'CANCELLED','stop_requested':True,
+                          'known_tools_exited':True,'remote_model_state':'NOT_SENT','owned_job':cancellation})
+        return report
     matches=[r for r in objects(db,'run') if r.get('parent_task_id')==task['id'] and r.get('parent_attempt_id')==attempt['id']]
     if (not active and not matches and _account_refused_before_run(db, task, attempt)
             and not service.store.usage(task=task['id'],db=db)['unknown_requests']):

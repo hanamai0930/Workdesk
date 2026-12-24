@@ -17,6 +17,8 @@
   .mc-partner-title,.mc-input,.mc-update {border-top:1px solid var(--wk-line);padding-top:14px}
   .mc-input,.mc-update {display:grid;grid-template-columns:minmax(0,1fr);gap:10px}
   .mc-actions {flex-wrap:wrap;gap:8px}
+  .mc-readiness {display:grid;grid-template-columns:minmax(0,1fr);gap:9px;overflow-wrap:anywhere}
+  .mc-readiness>p[role=status] {color:var(--wk-action);font-weight:500}
   .mc-feedback,.mc-error {padding:9px 12px;border-radius:8px;scroll-margin-block:14px;font-size:13px;background:var(--wk-soft);overflow-wrap:anywhere}
   .mc-error {border-inline-start:3px solid var(--wk-danger);background:color-mix(in srgb,var(--wk-danger) 7%,var(--wk-bg))}
   .mc-page>.mc-error {margin-bottom:12px}

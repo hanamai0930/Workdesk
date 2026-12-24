@@ -275,7 +275,7 @@ def switch(folder, plan, profile, forward, operation_id):
     new = plan['revision'] if forward else plan['base_revision']
     owner = assert_origin(profile, plan, old)
     file_steps(folder, plan, forward)
-    backup = dev.command(profile, owner, 'backup.create', {})
+    backup = dev.command(profile, owner, 'backup.create', {'reconcile_cancelled': True})
     if backup.get('state')!='READY' or not backup.get('backup_id'):
         raise ValueError('资料备份未完成，请稍后再试')
     dev.stop(profile)
@@ -347,7 +347,7 @@ def run_action(action, profile, row, status, implementation, folder, report):
                 core_runtime.expected_implementation(loc)
                 make_plan(folder,profile,row,previous,implementation)
                 status['plan_sha256'] = digest(file_bytes(folder/'plan.json'))
-                report('READY','候选已构建，可确认更新当前实例')
+                report('READY','候选已构建，请核对安装条件。')
             else:
                 if action not in ('install','rollback'):
                     raise ValueError('更新操作无效')
@@ -355,6 +355,7 @@ def run_action(action, profile, row, status, implementation, folder, report):
                 plan=json.loads(raw_plan)
                 if digest(raw_plan)!=status.get('plan_sha256') or plan['digest']!=row['digest']:
                     raise ValueError('候选与已确认的补丁不同')
+                report(status['state'],'正在核对程序并备份资料，完成后将自动重启。资料较多时可能需要几分钟。')
                 state,msg=switch(folder,plan,profile,action=='install',status['operation_id'])
                 report(state,msg)
                 try:

@@ -4,11 +4,13 @@ Program runtimes and credential homes remain references. Restoring never rolls
 back consumption: missing newer usage becomes explicit additive budget debt.
 """
 from hashlib import sha256
-from contextlib import closing
+from contextlib import ExitStack,closing
 import json
 from pathlib import Path, PurePosixPath
+import shutil
 import sqlite3
 import re
+import stat
 import uuid
 from urllib.parse import quote
 import time
@@ -19,15 +21,103 @@ from .store import ACTIVE,UNKNOWN,Store,canonical,digest,uid
 
 
 MAX_TOTAL=2*1024*1024*1024
-DATABASE_FILE_LIMIT=128*1024*1024
+DATABASE_FILE_LIMIT=MAX_TOTAL
 ORDINARY_FILE_LIMIT=64*1024*1024
+SNAPSHOT_CHUNK=1024*1024
+FILE_COUNT_LIMIT=20000
+IMPLEMENTATION_FILE_LIMIT=50000
+MANIFEST_LIMIT=64*1024*1024
+BACKUP_SECONDS=480
 
 
 def snapshot_file_limit(name):
-    # The root ledger grows with immutable evidence; selected files keep their
-    # original limit. The total package remains bounded separately.
+    # Only the SQLite ledger at the package root shares the overall size limit.
     return DATABASE_FILE_LIMIT if name=='tasks.sqlite3' else ORDINARY_FILE_LIMIT
-BACKUP_SECONDS=120
+
+
+def check_file_count(names):
+    """Frozen implementation trees do not consume the ordinary file allowance."""
+    if len(names)<=min(FILE_COUNT_LIMIT,IMPLEMENTATION_FILE_LIMIT):return
+    frozen=sum(1 for name in names if isinstance(name,str) and re.match(r'^implementations/[0-9a-f]{64}/',name))
+    if len(names)-frozen>FILE_COUNT_LIMIT:
+        raise ValueError('备份普通文件数超过 20000 个（含根资料库）。')
+    if frozen>IMPLEMENTATION_FILE_LIMIT:
+        raise ValueError('备份冻结实现的文件数超过 50000 个。')
+
+
+def write_manifest(root,package):
+    raw=canonical(package).encode('utf-8')
+    if len(raw)>MANIFEST_LIMIT:raise ValueError('快照清单超过 64 MiB 上限。')
+    atomic_bytes(Path(root)/'manifest.json',raw)
+
+
+def snapshot_disk_bytes(name,size):
+    # A copy with thousands of tiny files uses more disk than its logical
+    # payload. Estimate a 4 KiB allocation unit plus the JSON file record.
+    return ((size+4095)//4096)*4096+len(canonical(name).encode('utf-8'))+100
+
+
+def check_space(directory, required):
+    """Check the volume which will contain the new package without creating it."""
+    directory=Path(directory)
+    while not directory.exists() and directory.parent!=directory:
+        directory=directory.parent
+    try:
+        free=shutil.disk_usage(directory).free
+    except OSError as exc:
+        raise ValueError('无法核对备份或恢复位置的可用空间。') from exc
+    if free<required:
+        mib=1024*1024
+        raise ValueError(f'磁盘空间不足，至少需要 {(required+mib-1)//mib} MiB，当前可用 {free//mib} MiB。')
+    return free
+
+
+def discard_unpublished(root,names):
+    # Only files written for this attempt, never a recursive tree deletion.
+    root=workspace.io_path(root)
+    for name in names:
+        path=root/safe_name(name)
+        if path.is_file():workspace.plain(path,root.parent).unlink()
+
+
+def snapshot_file(source, *, limit, target=None, expected=None, secrets=(), progress=None,
+                  mismatch='快照文件哈希或大小不符。'):
+    """Hash, check and optionally copy one file. Publish only a verified complete copy."""
+    source=workspace.io_path(source)
+    fingerprint=sha256()
+    total=0
+    overlap=max((len(value) for value in secrets), default=1)-1
+    tail=b''
+    temp=None
+    try:
+        with ExitStack() as stack:
+            stream=stack.enter_context(source.open('rb'))
+            if target is not None:
+                target=workspace.io_path(target)
+                target.parent.mkdir(parents=True,exist_ok=True)
+                temp=target.with_name('.'+uuid.uuid4().hex+'.tmp')
+                output=stack.enter_context(temp.open('xb'))
+            while chunk:=stream.read(SNAPSHOT_CHUNK):
+                if progress:progress()
+                total+=len(chunk)
+                if total>limit:raise ValueError(mismatch)
+                if secrets:
+                    block=tail+chunk
+                    if any(secret in block for secret in secrets):
+                        raise ValueError('快照发现指定供应商凭据，已停止操作，未输出值。')
+                    # A credential may straddle any pair of reads, even several short ones.
+                    tail=block[-overlap:] if overlap>0 else b''
+                fingerprint.update(chunk)
+                if target is not None:output.write(chunk)
+        record={'bytes':total,'sha256':fingerprint.hexdigest()}
+        if expected is not None and any(record.get(k)!=v for k,v in expected.items()):
+            raise ValueError(mismatch)
+        if target is not None:
+            temp.replace(target)
+            temp=None
+        return record
+    finally:
+        if temp is not None:temp.unlink(missing_ok=True)
 
 
 def safe_name(name):
@@ -114,7 +204,7 @@ class Persistence:
             db.execute('INSERT INTO core_meta VALUES(?,?)',(revision_key,canonical(plan)))
             db.execute('UPDATE core_meta SET value=? WHERE key=?',(canonical(plan),key))
 
-    def idle(self,db,*,selecting_codex=False):
+    def idle(self,db,*,selecting_codex=False,allow_queue_cancellations=False):
         self.coordination_idle(db)
         # The pending login itself has to commit the selected home. Backup,
         # restore, relocation and unrelated credential changes still wait.
@@ -134,10 +224,33 @@ class Persistence:
             blocked=('QUEUED','RUNNING','STOP_REQUESTED','ORPHANED_UNKNOWN','SEND_UNKNOWN','STOP_UNKNOWN','PAUSED')
             if db.execute('SELECT 1 FROM core_tool_jobs WHERE state IN ('+','.join('?' for _ in blocked)+') LIMIT 1',blocked).fetchone():
                 raise ValueError('本地工具仍在途、暂停或状态待核对，先处理原运行再备份或恢复。')
-        rows=db.execute('SELECT id,state FROM attempts a WHERE state IN ('+','.join('?' for _ in ACTIVE|UNKNOWN)+') AND started=(SELECT MAX(started) FROM attempts WHERE task_id=a.task_id)',tuple(ACTIVE|UNKNOWN)).fetchall()
-        if rows or self.store.usage(db=db)['unknown_requests']:raise ValueError('存在在途/未知状态，先对账；不通过恢复替代旧执行。')
-        latest=db.execute('SELECT * FROM attempts a WHERE started=(SELECT MAX(started) FROM attempts WHERE task_id=a.task_id)').fetchall()
-        if any(not self.s.operations.exit_proved(r) for r in latest):raise ValueError('终态不等于本地退出；已知工具/专属进程未核对，不能恢复/移动/备份。')
+        # An install can acknowledge a queue cancellation only when both core receipts
+        # prove no process was admitted. All other callers retain the ordinary idle gate.
+        pending=[]
+        latest="started=(SELECT MAX(started) FROM attempts WHERE task_id=a.task_id)"
+        rows=db.execute("SELECT id,task_id,state,owner,started FROM attempts a WHERE state IN ("+
+                        ','.join('?' for _ in ACTIVE|UNKNOWN)+") AND "+latest,tuple(ACTIVE|UNKNOWN)).fetchall()
+        for identity,task_id,state,owner,started in rows:
+            if allow_queue_cancellations and state in UNKNOWN and self.s.operations.is_current(db,task_id):
+                from .partner_task import queued_cancellation
+                if queued_cancellation(db,self.store.task(task_id,db),self.store.attempt(identity,db)):
+                    pending.append({'task_id':task_id,'attempt_id':identity,'owner':owner})
+                    continue
+            when=time.strftime('%m 月 %d 日 %H:%M',time.localtime(started))
+            problem='运行结果待核对' if state in UNKNOWN else '工作还未结束'
+            raise ValueError(f'{when} 的{problem}（任务 {task_id[:8]}）。请在「运行监控」核对原记录，再重新检查。')
+        # Nonterminal native runs have already been checked above. Only unmatched request
+        # receipts need the full accounting view. Do not fetch every prompt to test idleness.
+        if db.execute("SELECT 1 FROM requests WHERE state='UNKNOWN' LIMIT 1").fetchone() and self.store.usage(db=db)['unknown_requests']:
+            raise ValueError('有模型请求的回执待核对，请在运行监控中核对后重新检查。')
+        resolved={item['attempt_id'] for item in pending}
+        exits=db.execute("""SELECT id,task_id,json_extract(reconciliation,'$.known_local_scopes_exited'),
+            json_extract(result,'$.known_tools_exited'),json_extract(result,'$.owned_job.active_processes')
+            FROM attempts a WHERE """+latest)
+        for identity,task_id,confirmed,tools,active in exits:
+            if identity not in resolved and not (confirmed or tools and active==0):
+                raise ValueError(f'任务 {task_id[:8]} 已结束，但本地进程退出状态待核对。请在运行监控中核对后重新检查。')
+        return pending
 
     def secret_values(self):
         values={v.reveal_for_provider().encode() for v in self.s.profiles.credentials().values()}
@@ -149,36 +262,38 @@ class Persistence:
             values.update(v.reveal_for_provider().encode() for v in credentials.values())
         return list(values)
 
-    def files(self,db):
+    def files(self,db,*,versions=None):
         names=set()
-        for row in db.execute('SELECT * FROM tasks'):
-            task=self.store.task_row(row);base='tasks/'+task['id']+'/'
-            for name in task['spec']['materials']:names.add(base+'input/'+workspace.relative(name))
-            for name in task['spec'].get('integration_base',{}):names.add(base+'integration-base/'+workspace.relative(name))
+        # Project only file references. A managed cursor returns a whole result over the bridge.
+        for identity,inputs,prior,outputs in db.execute(
+                "SELECT id,json_extract(spec,'$.materials'),json_extract(spec,'$.integration_base'),"
+                "json_extract(spec,'$.writable') FROM tasks"):
+            base='tasks/'+identity+'/'
+            materials=json.loads(inputs)
+            for name in materials:names.add(base+'input/'+workspace.relative(name))
+            for name in json.loads(prior or '{}'):names.add(base+'integration-base/'+workspace.relative(name))
             work=self.s.locations.data/base/'worktree'
-            for name in set(task['spec']['materials'])|set(task['spec']['writable']):
+            for name in set(materials)|set(json.loads(outputs)):
                 if workspace.io_path(work/name).exists():names.add(base+'worktree/'+workspace.relative(name))
-        for row in db.execute('SELECT * FROM attempts'):
-            attempt=self.store.attempt_row(row);result=attempt['result'] or {};base='tasks/'+attempt['task_id']+'/attempts/'+attempt['id']+'/'
+        for identity,task,manifest,images in db.execute(
+                "SELECT id,task_id,json_extract(result,'$.manifest'),json_extract(result,'$.prepared_pdf_images') FROM attempts"):
+            base='tasks/'+task+'/attempts/'+identity+'/'
             if (self.s.locations.data/base/'result.json').is_file():names.add(base+'result.json')
-            for name in result.get('manifest',{}):names.add(base+'files/'+workspace.relative(name))
-            for image in result.get('prepared_pdf_images',[]):names.add(base+'prepared-files/'+workspace.relative(image['file']))
+            for name in json.loads(manifest or '{}'):names.add(base+'files/'+workspace.relative(name))
+            for image in json.loads(images or '[]'):names.add(base+'prepared-files/'+workspace.relative(image['file']))
         from .library_assets import required_assets
         names.update(required_assets(db,asset_root=self.s.locations.data))
         names.update(core_tool_assets(db))
         implementations=set()
-        for row in db.execute("SELECT payload FROM events WHERE kind='execution_reserved'"):
-            revision=json.loads(row[0]).get('implementation_revision')
+        for (revision,) in db.execute("SELECT DISTINCT json_extract(payload,'$.implementation_revision') FROM events WHERE kind='execution_reserved'"):
             if revision:implementations.add(revision)
         implementations.add(self.s.implementation)
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='core_partner_objects'").fetchone():
-            for row in db.execute("SELECT data FROM core_partner_objects WHERE kind='run'"):
-                revision=json.loads(row[0]).get('implementation_revision')
+            for (revision,) in db.execute("SELECT DISTINCT json_extract(data,'$.implementation_revision') FROM core_partner_objects WHERE kind='run'"):
                 if revision:implementations.add(revision)
         if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='core_tool_jobs'").fetchone():
             unversioned=False
-            for row in db.execute('SELECT data FROM core_tool_jobs'):
-                revision=json.loads(row[0]).get('implementation_revision')
+            for (revision,) in db.execute("SELECT DISTINCT json_extract(data,'$.implementation_revision') FROM core_tool_jobs"):
                 if revision:implementations.add(revision)
                 else:unversioned=True
             if unversioned:
@@ -188,20 +303,64 @@ class Persistence:
                     if folder.is_dir() and workspace.io_path(folder/'manifest.json').is_file():implementations.add(folder.name)
         for revision in implementations:
             if not isinstance(revision,str) or not re.fullmatch('[a-f0-9]{64}',revision):raise ValueError('实现引用不是合法冻结指纹。')
-            base='implementations/'+revision+'/';manifest=json.loads(workspace.io_path(self.s.locations.data/base/'manifest.json').read_text(encoding='utf-8'))
+            base='implementations/'+revision+'/'
+            path=workspace.io_path(workspace.plain(self.s.locations.data/base/'manifest.json',self.s.locations.data))
+            if path.stat().st_size>ORDINARY_FILE_LIMIT:raise ValueError('实现清单超过 64 MiB 普通文件上限。')
+            manifest=json.loads(path.read_text(encoding='utf-8'))
             names.add(base+'manifest.json')
             for name,expected in manifest.items():
-                path=workspace.io_path(self.s.locations.data/base/safe_name(name))
-                if sha256(path.read_bytes()).hexdigest()!=expected:raise ValueError('实现冻结代码不匹配，拒绝快照。')
-                names.add(base+name)
+                relative=base+safe_name(name)
+                if versions is not None:versions[relative]={'sha256':expected}
+                names.add(relative)
         for path in (self.s.locations.data/'integration-journals').glob('*.json'):
+            workspace.plain(path,self.s.locations.data)
+            if path.stat().st_size>ORDINARY_FILE_LIMIT:raise ValueError('整合日志超过 64 MiB 普通文件上限。')
             names.add(path.relative_to(self.s.locations.data).as_posix())
             journal=json.loads(path.read_text(encoding='utf-8'))
             for name,expected in self.displaced_files(journal).items():
-                raw=workspace.io_path(workspace.plain(self.s.locations.data/name,self.s.locations.data)).read_bytes()
-                if {'sha256':sha256(raw).hexdigest(),'bytes':len(raw)}!=expected:raise ValueError('整合保留版本证据字节不符，拒绝快照。')
+                if versions is not None:versions[name]=expected
                 names.add(name)
         return sorted(names)
+
+    def _capacity(self,db,versions=None):
+        # The owner's page count includes committed WAL pages and excludes obsolete WAL frames.
+        try:
+            pages=db.execute('PRAGMA page_count').fetchone()[0]
+            size=db.execute('PRAGMA page_size').fetchone()[0]
+            if type(pages) is not int or type(size) is not int or pages<=0 or size<=0:raise ValueError
+        except (TypeError,IndexError,ValueError,sqlite3.Error) as exc:
+            raise ValueError('无法核对资料库页数或页大小，未开始备份。') from exc
+        total=database_bytes=pages*size
+        if total>MAX_TOTAL:raise ValueError('资料库已超过 2 GiB 备份总量上限。')
+        required=snapshot_disk_bytes('tasks.sqlite3',database_bytes)
+        names=self.files(db,versions=versions)
+        check_file_count(['tasks.sqlite3',*names])
+        data=self.s.locations.data
+        # Only cache directories for this metadata pass. Recheck the entire path
+        # independently before reading each file during backup and verification.
+        checked=set()
+        for name in names:
+            path=data/safe_name(name)
+            if path.parent not in checked:
+                workspace.plain(path.parent,data)
+                checked.add(path.parent)
+            try:info=workspace.io_path(path).lstat()
+            except OSError as exc:raise ValueError('备份材料缺失或无法读取，未开始备份。') from exc
+            if not stat.S_ISREG(info.st_mode) or info.st_nlink!=1 or getattr(info,'st_file_attributes',0)&0x400:
+                raise ValueError('备份材料必须是普通文件，不支持链接或重解析点。')
+            size=info.st_size
+            if size>ORDINARY_FILE_LIMIT:raise ValueError(f'普通文件超过 64 MiB 备份上限，文件为 {name}。')
+            total+=size
+            required+=snapshot_disk_bytes(name,size)
+            if total>MAX_TOTAL:raise ValueError('资料库和文件合计超过 2 GiB 备份总量上限。')
+        free=check_space(data,required)
+        return {'database_bytes':database_bytes,'total_bytes':total,'file_count':len(names)+1,
+                'required_bytes':required,'free_bytes':free},names
+
+    def check_capacity(self,db):
+        """Estimate the next snapshot without creating a database copy or a backup record."""
+        try:return self._capacity(db)[0]
+        except OSError as exc:raise ValueError('无法核对备份材料的大小或可用磁盘空间。') from exc
 
     @staticmethod
     def displaced_files(journal):
@@ -213,12 +372,17 @@ class Persistence:
         return result
 
     def backup(self,db,p):
-        self.idle(db);identity=uid();root=self.s.locations.data/'backups'/identity
-        workspace.plain(root,self.s.locations.data,missing=True);root.mkdir(parents=True)
-        state=root/'state';state.mkdir();manifest={};total=0;secrets=self.secret_values()
+        sync=p.get('reconcile_cancelled') is True
+        pending=self.idle(db,allow_queue_cancellations=sync)
+        identity=uid();root=self.s.locations.data/'backups'/identity
         deadline=time.monotonic()+BACKUP_SECONDS
         def progress(*unused):
             if time.monotonic()>=deadline:raise TimeoutError('本地备份等待/复制超过时限，保留失败记录，未切换数据。')
+        versions={}
+        _,names=self._capacity(db,versions)
+        progress()
+        workspace.plain(root,self.s.locations.data,missing=True);root.mkdir(parents=True)
+        state=root/'state';state.mkdir();manifest={};total=0;secrets=self.secret_values()
         try:
             if self.store.managed:
                 from .bridge import call
@@ -227,21 +391,14 @@ class Persistence:
                 source=sqlite3.connect(self.store.path,timeout=.05);target=sqlite3.connect(state/'tasks.sqlite3')
                 try:source.backup(target,pages=256,sleep=.01,progress=progress)
                 finally:source.close();target.close()
-            names=self.files(db)
-            if len(names)>20000:raise ValueError('快照文件数超过有界上限。')
             for name in ['tasks.sqlite3',*names]:
                 progress()
-                safe_name(name)
-                if name=='tasks.sqlite3':raw=(state/name).read_bytes()
-                else:
-                    source=workspace.plain(self.s.locations.data/name,self.s.locations.data)
-                    raw=workspace.io_path(source).read_bytes()
-                total+=len(raw)
-                if len(raw)>snapshot_file_limit(name) or total>MAX_TOTAL:raise ValueError('快照超过128MiB根数据库、64MiB普通文件或2GiB总量上限。')
-                if any(secret in raw for secret in secrets):raise ValueError('快照发现指定供应商凭据，拒绝导出；未输出值。')
-                if name!='tasks.sqlite3':
-                    destination=workspace.io_path(state/name);destination.parent.mkdir(parents=True,exist_ok=True);destination.write_bytes(raw)
-                manifest[name]={'bytes':len(raw),'sha256':sha256(raw).hexdigest()}
+                ledger=name=='tasks.sqlite3'
+                source=state/name if ledger else workspace.plain(self.s.locations.data/name,self.s.locations.data)
+                manifest[name]=snapshot_file(source,limit=min(snapshot_file_limit(name),MAX_TOTAL-total),
+                    target=None if ledger else state/name,secrets=secrets,progress=progress,expected=versions.get(name),
+                    mismatch='备份文件版本不一致，或超过 64 MiB 普通文件、2 GiB 总量上限。')
+                total+=manifest[name]['bytes']
             with closing(sqlite3.connect(state/'tasks.sqlite3')) as connection:
                 if connection.execute('PRAGMA integrity_check').fetchone()[0]!='ok':raise ValueError('快照数据库完整性检查失败。')
                 self.cross_check(connection,manifest,asset_root=state)
@@ -250,27 +407,30 @@ class Persistence:
             for name,item in manifest.items():
                 if name=='tasks.sqlite3':continue
                 progress();source=workspace.io_path(workspace.plain(self.s.locations.data/name,self.s.locations.data))
-                if sha256(source.read_bytes()).hexdigest()!=item['sha256']:raise ValueError('备份期间本地文件发生改变；未发布快照。')
+                snapshot_file(source,limit=item['bytes'],expected=item,progress=progress,
+                              mismatch='备份期间本地文件发生改变；未发布快照。')
+            progress()
             value={'id':identity,'schema':1,'created':time.time(),'store_id':db.execute("SELECT value FROM meta WHERE key='store_id'").fetchone()[0],
                    'files':manifest,'total_bytes':total,'credential_files_included':False,'provider_native_homes_included':False,
                    'dependencies':'existing Python/Node/SDK and same-machine credential references; no runtime installers or auth copied',
                    'snapshot_point':'committed ledger plus per-file hashes; declared input/output versions cross-checked; not an OS-wide atomic snapshot','usage':self.store.usage(db=db)}
-            value['manifest_hash']=digest(value);atomic_json(root/'manifest.json',value)
+            value['manifest_hash']=digest(value);write_manifest(root,value)
             if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='core_partner_objects'").fetchone():
                 release_ids=set()
-                for item in db.execute("SELECT data FROM core_partner_objects WHERE kind IN ('connection','run')"):
-                    release=json.loads(item[0]).get('release_id')
+                for (release,) in db.execute("SELECT DISTINCT json_extract(data,'$.release_id') FROM core_partner_objects WHERE kind IN ('connection','run')"):
                     if release:release_ids.add(release)
                 reference={'id':identity,'state':'PROTECTED','release_ids':sorted(release_ids),
                            'backup_root':str(root),'manifest_hash':value['manifest_hash'],'revision':1,'updated':time.time()}
                 db.execute("INSERT INTO core_partner_objects VALUES(?,?,?,?,?)",('recovery',identity,1,canonical(reference),reference['updated']))
+            # The snapshot retains the original observation. Reconcile only after a
+            # verified copy exists and under the same transaction as the backup receipt.
+            for item in pending:
+                if self.s._reconcile(db,item).get('recovered_state')!='CANCELLED':
+                    raise ValueError('原工作取消回执已变化，未切换程序。请重新核对状态。')
             self.c.put(db,'backup',{'id':identity,'root':str(root),'manifest_hash':value['manifest_hash'],'created':value['created'],'state':'READY'})
             return {'backup_id':identity,'root':str(root),'manifest_hash':value['manifest_hash'],'bytes':total,'state':'READY','no_dispatch':True}
         except Exception as exc:
-            # Remove only newly created unpublished files, never a user directory tree.
-            for name in ['tasks.sqlite3',*manifest]:
-                path=workspace.io_path(state/safe_name(name))
-                if path.is_file():workspace.plain(path,workspace.io_path(root)).unlink()
+            discard_unpublished(state,{'tasks.sqlite3',*manifest})
             atomic_json(root/'FAILED.json',{'state':'FAILED','error':type(exc).__name__+': '+str(exc),'no_activation':True});raise
 
     @classmethod
@@ -288,32 +448,58 @@ class Persistence:
             spec=json.loads(row[1]);prefix='tasks/'+row[0]+'/'
             for name,item in spec['materials'].items():required[prefix+'input/'+name]=item
             for name,item in spec.get('integration_base',{}).items():required[prefix+'integration-base/'+name]=item
-        for row in db.execute('SELECT id,task_id,result FROM attempts WHERE result IS NOT NULL'):
-            result=json.loads(row[2])
-            for name,item in result.get('manifest',{}).items():required['tasks/'+row[1]+'/attempts/'+row[0]+'/files/'+name]=item
-            for image in result.get('prepared_pdf_images',[]):
+        for identity,task,files,images in db.execute("SELECT id,task_id,json_extract(result,'$.manifest'),"
+                                                    "json_extract(result,'$.prepared_pdf_images') FROM attempts WHERE result IS NOT NULL"):
+            base='tasks/'+task+'/attempts/'+identity+'/'
+            for name,item in json.loads(files or '{}').items():required[base+'files/'+name]=item
+            for image in json.loads(images or '[]'):
                 name=workspace.relative(image['file'])
-                required['tasks/'+row[1]+'/attempts/'+row[0]+'/prepared-files/'+name]={k:image[k] for k in ('bytes','sha256')}
+                required[base+'prepared-files/'+name]={k:image[k] for k in ('bytes','sha256')}
         if any(manifest.get(name)!=item for name,item in required.items()):raise ValueError('备份文件与台账记录的准确材料/结果版本不一致，拒绝发布。')
 
-    def validate_package(self,root,expected=None):
+    @staticmethod
+    def _manifest(root,expected):
         root=Path(root).absolute();workspace.plain(root,root)
-        value=json.loads(workspace.io_path(workspace.plain(root/'manifest.json',root)).read_text(encoding='utf-8'))
+        path=workspace.io_path(workspace.plain(root/'manifest.json',root))
+        size=path.stat().st_size
+        if size>MANIFEST_LIMIT:raise ValueError('快照清单超过 64 MiB 上限。')
+        with path.open('rb') as stream:
+            raw=stream.read(size+1)
+        if len(raw)!=size:raise ValueError('读取期间快照清单已变化。')
+        value=json.loads(raw.decode('utf-8'))
+        del raw
         identity=value.get('manifest_hash');body={k:v for k,v in value.items() if k!='manifest_hash'}
         if value.get('schema')!=1 or digest(body)!=identity or expected and expected!=identity:raise ValueError('快照格式/清单指纹不匹配。')
         files=value.get('files')
-        if not isinstance(files,dict) or not 1<=len(files)<=20000 or 'tasks.sqlite3' not in files:raise ValueError('快照文件清单不支持。')
-        total=0;secrets=self.secret_values()
+        if not isinstance(files,dict) or 'tasks.sqlite3' not in files:raise ValueError('快照文件清单不支持。')
+        check_file_count(files)
+        total=0
         for name,item in files.items():
             safe_name(name)
             if name!='tasks.sqlite3' and not name.startswith(('tasks/','implementations/','integration-journals/','capabilities/','results/')):raise ValueError('快照文件不在状态允许范围。')
             if any(p.lower() in {'.env','auth.json','credentials.json','backend.json','home'} for p in PurePosixPath(name).parts):raise ValueError('快照包含凭据或运行时home，拒绝导入。')
-            path=workspace.io_path(workspace.plain(root/'state'/name,root/'state'))
-            if not path.is_file() or path.stat().st_size!=item['bytes'] or item['bytes']>snapshot_file_limit(name):raise ValueError('快照文件大小不符。')
-            raw=path.read_bytes();total+=len(raw)
-            if total>MAX_TOTAL or sha256(raw).hexdigest()!=item['sha256']:raise ValueError('快照文件哈希/总量不符。')
-            if any(secret in raw for secret in secrets):raise ValueError('快照包含指定凭据，拒绝导入。')
-        with closing(sqlite3.connect('file:'+quote(str(workspace.io_path(root/'state/tasks.sqlite3')))+'?mode=ro',uri=True)) as source:
+            if (not isinstance(item,dict) or type(item.get('bytes')) is not int or not 0<=item['bytes']<=snapshot_file_limit(name)
+                    or not isinstance(item.get('sha256'),str) or not re.fullmatch('[a-f0-9]{64}',item['sha256'])):
+                raise ValueError('快照文件大小或哈希不符。')
+            total+=item['bytes']
+            if total>MAX_TOTAL:raise ValueError('快照超过 2 GiB 总量上限。')
+        if value.get('total_bytes',total)!=total:raise ValueError('快照总量与文件清单不符。')
+        return value
+
+    def _verify_files(self,root,package,*,target=None,copied=None):
+        state=Path(root).absolute()/'state'
+        workspace.plain(state,state.parent)
+        files=package['files'];secrets=self.secret_values()
+        for name in ['tasks.sqlite3',*(n for n in files if n!='tasks.sqlite3')]:
+            item=files[name]
+            path=workspace.io_path(workspace.plain(state/name,state))
+            if not path.is_file() or path.stat().st_size!=item['bytes']:raise ValueError('快照文件大小不符。')
+            snapshot_file(path,limit=item['bytes'],secrets=secrets,expected=item,
+                          target=None if target is None else target/name)
+            if copied is not None:copied.append(name)
+        # When restoring, verify the bytes staged by this pass, never a reopened mutable source.
+        checked=target if target is not None else state
+        with closing(sqlite3.connect('file:'+quote(str(workspace.io_path(checked/'tasks.sqlite3')))+'?mode=ro',uri=True)) as source:
             if source.execute('PRAGMA integrity_check').fetchone()[0]!='ok':raise ValueError('快照数据库损坏。')
             versions={'1','2','3'} if self.store.managed else {'1'}
             if source.execute("SELECT value FROM meta WHERE key='schema'").fetchone()[0] not in versions:raise ValueError('不支持的快照数据库版本。')
@@ -323,13 +509,17 @@ class Persistence:
                     for identity in row:
                         try:uuid.UUID(identity)
                         except (ValueError,TypeError,AttributeError):raise ValueError('快照含非法任务/目录身份。') from None
-            self.cross_check(source,files,asset_root=root/'state')
+            self.cross_check(source,files,asset_root=checked)
         for name in files:
             if name.startswith('integration-journals/') and name.endswith('.json'):
-                journal=json.loads(workspace.io_path(root/'state'/name).read_text(encoding='utf-8'))
+                journal=json.loads(workspace.io_path(checked/name).read_text(encoding='utf-8'))
                 for evidence,expected in self.displaced_files(journal).items():
                     if files.get(evidence)!=expected:raise ValueError('快照整合日志缺少保留版本字节。')
-        return value
+
+    def validate_package(self,root,expected=None):
+        package=self._manifest(root,expected)
+        self._verify_files(root,package)
+        return package
 
     def restore(self,db,p):
         self.idle(db)
@@ -337,17 +527,19 @@ class Persistence:
             backup=self.c.get(db,'backup',p['backup_id']);root=Path(backup['root']);expected=backup['manifest_hash']
         else:root=Path(p.get('source',''));expected=p.get('manifest_hash')
         if not expected:raise ValueError('恢复需要明确备份清单指纹。')
-        package=self.validate_package(root,expected)
+        package=self._manifest(root,expected)
         known=db.execute("SELECT data FROM collaboration WHERE kind='backup' AND json_extract(data,'$.manifest_hash')=?",(expected,)).fetchone()
         if not known or json.loads(known[0])['id']!=package['id']:raise ValueError('只能导入当前台账已登记且指纹匹配的本机备份副本。')
         store_id=db.execute("SELECT value FROM meta WHERE key='store_id'").fetchone()[0]
         if package['store_id']!=store_id:raise ValueError('当前只恢复同一台账身份的阶段快照，不能混入另一套预算历史。')
         restore_root=self.restore_root
+        check_space(restore_root,sum(snapshot_disk_bytes(n,item['bytes']) for n,item in package['files'].items()))
         identity=uid();target=restore_root/identity;target.mkdir(parents=True,exist_ok=False)
-        for name,item in package['files'].items():
-            raw=workspace.io_path(workspace.plain(root/'state'/name,root/'state')).read_bytes()
-            if len(raw)!=item['bytes'] or sha256(raw).hexdigest()!=item['sha256']:raise ValueError('快照在复制前发生变化，暂存不激活。')
-            path=workspace.io_path(target/name);path.parent.mkdir(parents=True,exist_ok=True);path.write_bytes(raw)
+        copied=[]
+        try:self._verify_files(root,package,target=target,copied=copied)
+        except Exception:
+            discard_unpublished(target,copied)
+            raise
         restored=Store(target,offline=True)
         with restored.write() as connection:
             self.c.put(connection,'backup',{'id':package['id'],'root':str(root),'manifest_hash':package['manifest_hash'],'created':package['created'],'state':'READY'})
@@ -377,7 +569,7 @@ class Persistence:
                 connection.execute('UPDATE collaboration SET data=? WHERE id=?',(canonical(previous),row['id']))
             self.c.put(connection,'restored_history',{'id':'restored-history:'+identity,'attempt_ids':attempts,'qwen_native_history':'NOT_IN_BACKUP','credential_reference':'existing same-machine profile'})
         value={'id':identity,'backup_id':package['id'],'target':str(target),'state':'STAGED','files':package['files'],
-               'db_sha256':sha256(restored.path.read_bytes()).hexdigest(),'created':time.time(),'source_store_id':store_id,
+               'db_sha256':snapshot_file(restored.path,limit=MAX_TOTAL)['sha256'],'created':time.time(),'source_store_id':store_id,
                'grants_revoked':True,'no_dispatch':True,'activation_requires_current_budget_reconciliation':True}
         self.c.put(db,'restore',value);return {'restore_id':identity,'target':str(target),'state':'STAGED','no_dispatch':True,'grants_revoked':True}
 
@@ -403,22 +595,29 @@ class Persistence:
         if not self.s.engine:validate_locations(self.s.locations.base,target,self.s.locations.user)
         if self.s.locations.data==target:raise ValueError('恢复目标已是当前数据目录。')
         preimage=target/'activation-original.sqlite3';journal=target/'activation-recovery.json'
+        ledger=workspace.plain(target/'tasks.sqlite3',target)
+        expected={'sha256':restore['db_sha256']}
+        def recover_preimage():
+            snapshot_file(workspace.plain(preimage,target),limit=MAX_TOTAL,target=ledger,expected=expected,
+                          mismatch='恢复激活前镜像不匹配，保留待核对。')
         # Recover any SQLite hot journal before checking the application image.
         with closing(sqlite3.connect((target/'tasks.sqlite3').as_uri()+'?mode=rw',uri=True)) as connection:connection.execute('SELECT 1 FROM sqlite_master LIMIT 1').fetchone()
         if journal.exists() and preimage.exists():
             state=json.loads(journal.read_text(encoding='utf-8'))
             if state.get('state')=='TARGET_PREPARED' and state.get('source')==str(self.s.locations.data) and state.get('restore_id')==restore['id']:
-                raw=preimage.read_bytes()
-                if sha256(raw).hexdigest()!=restore['db_sha256']:raise ValueError('恢复激活前镜像不匹配，保留待核对。')
-                atomic_bytes(target/'tasks.sqlite3',raw)
-        if sha256(workspace.plain(target/'tasks.sqlite3',target).read_bytes()).hexdigest()!=restore['db_sha256']:raise ValueError('暂存数据库在准备后变化，拒绝切换。')
+                recover_preimage()
+        saved=preimage.exists()
+        if saved:
+            snapshot_file(workspace.plain(preimage,target),limit=MAX_TOTAL,expected=expected,
+                          mismatch='激活前镜像冲突，不覆盖历史。')
+        else:
+            check_space(target,ledger.stat().st_size)
+        snapshot_file(ledger,limit=MAX_TOTAL,expected=expected,target=None if saved else preimage,
+                      mismatch='暂存数据库在准备后变化，拒绝切换。')
         for name,item in restore['files'].items():
             if name=='tasks.sqlite3':continue
             path=workspace.io_path(workspace.plain(target/safe_name(name),target))
-            if sha256(path.read_bytes()).hexdigest()!=item['sha256']:raise ValueError('暂存文件已变化，拒绝切换。')
-        raw=(target/'tasks.sqlite3').read_bytes()
-        if preimage.exists() and sha256(preimage.read_bytes()).hexdigest()!=restore['db_sha256']:raise ValueError('激活前镜像冲突，不覆盖历史。')
-        if not preimage.exists():atomic_bytes(preimage,raw)
+            snapshot_file(path,limit=ORDINARY_FILE_LIMIT,expected=item,mismatch='暂存文件已变化，拒绝切换。')
         activation={'state':'TARGET_PREPARED','source':str(self.s.locations.data),'restore_id':restore['id'],
                     'activation_id':self.s.command_identity,'before_db_sha256':restore['db_sha256'],'no_dispatch':True}
         atomic_json(journal,activation)
@@ -473,7 +672,7 @@ class Persistence:
                 self.s.retiring=True
                 raise ValueError('数据切换已落盘但回执异常；核对新实例，不重放原激活。') from None
             location_fence(self.s.locations.base,self.s.locations.data,self.pointer)
-            atomic_bytes(target/'tasks.sqlite3',preimage.read_bytes())
+            recover_preimage()
             activation['state']='ROLLED_BACK_NO_SWITCH';atomic_json(journal,activation)
             raise
         self.s.retiring=True

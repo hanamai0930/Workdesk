@@ -51,10 +51,16 @@ func TestMaintenanceInstallRequiresReviewedDigestAndUIConfirmation(t *testing.T)
 	if err = os.WriteFile(path, []byte(receipt), 0600); err != nil {
 		t.Fatal(err)
 	}
+	payload["build_id"] = built.Status.Build
 	if _, err = queue("maintenance.install", memoryUIAccess); err == nil {
 		t.Fatal("installation without confirmation")
 	}
 	payload["confirmed"] = true
+	payload["build_id"] = ID()
+	if _, err = queue("maintenance.install", memoryUIAccess); err == nil {
+		t.Fatal("accepted confirmation for another build with the same patch")
+	}
+	payload["build_id"] = built.Status.Build
 	install, err := queue("maintenance.install", memoryUIAccess)
 	if err != nil || install.Status.State != "INSTALLING" || install.Status.PlanHash != plan {
 		t.Fatalf("incorrect installation receipt: %+v %v", install, err)

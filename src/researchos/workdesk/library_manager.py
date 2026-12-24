@@ -3,7 +3,6 @@ from pathlib import Path
 import json
 
 from . import workspace
-from .paths import atomic_json
 from .store import uid
 
 
@@ -15,17 +14,18 @@ class Libraries:
           'excluded':['项目文件夹全部内容','官方原生会话目录和网页登录','账号凭据与运行程序'],'restore':'暂存核对后单独激活；不合并不同台账的费用历史'}
         return value
     def export(self,db,p):
+        from .persistence import check_space,snapshot_disk_bytes,snapshot_file,write_manifest
         self.s.persistence.idle(db);row=self.c.get(db,'backup',p.get('backup_id'));package=self.s.persistence.validate_package(row['root'],row['manifest_hash'])
         parent=Path(p.get('directory',''))
         if not parent.is_absolute() or not workspace.io_path(parent).is_dir():raise ValueError('请选择备份导出文件夹。')
         workspace.plain(parent,parent);target=parent/('Workdesk-backup-'+package['id'])
+        check_space(parent,sum(snapshot_disk_bytes(n,item['bytes']) for n,item in package['files'].items()))
         workspace.plain(target,parent,missing=True);workspace.io_path(target).mkdir(exist_ok=False)
+        state=Path(row['root'])/'state'
         for name,item in package['files'].items():
-            raw=workspace.io_path(workspace.plain(Path(row['root'])/'state'/name,Path(row['root'])/'state')).read_bytes()
-            from hashlib import sha256
-            if len(raw)!=item['bytes'] or sha256(raw).hexdigest()!=item['sha256']:raise ValueError('复制时备份已变化。')
-            dest=workspace.io_path(target/'state'/name);dest.parent.mkdir(parents=True,exist_ok=True);dest.write_bytes(raw)
-        atomic_json(target/'manifest.json',package);self.s.persistence.validate_package(target,row['manifest_hash'])
+            snapshot_file(workspace.plain(state/name,state),limit=item['bytes'],target=target/'state'/name,
+                          expected=item,mismatch='复制时备份已变化。')
+        write_manifest(target,package);self.s.persistence.validate_package(target,row['manifest_hash'])
         return {'directory':str(target),'no_dispatch':True,'credentials_copied':False}
     def import_package(self,db,p):
         self.s.persistence.idle(db);source=Path(p.get('directory',''))

@@ -901,13 +901,15 @@ def close_desktop(profile, pid, *, probe=False, pause_running=False):
     return {'state': 'STOPPED'}
 
 
-def package_files(root, manifest):
-    from researchos.workdesk.persistence import MAX_TOTAL, snapshot_file_limit
+def package_files(root, manifest, *, target=None):
+    """Verify and optionally copy the same stream. Yield metadata, never a whole database."""
+    from researchos.workdesk.persistence import MAX_TOTAL, check_file_count, snapshot_file_limit, snapshot_file
     if manifest.get('schema') != 1 or not isinstance(manifest.get('files'), dict):
         raise ValueError('开发备份清单格式无效。')
     body = {k: v for k, v in manifest.items() if k != 'manifest_hash'}
     digest = sha256(json.dumps(body, ensure_ascii=False, sort_keys=True, separators=(',', ':'), allow_nan=False).encode()).hexdigest()
-    if digest != manifest.get('manifest_hash') or not 1 <= len(manifest['files']) <= 20000:
+    check_file_count(manifest['files'])
+    if digest != manifest.get('manifest_hash') or 'tasks.sqlite3' not in manifest['files']:
         raise ValueError('开发备份清单摘要无效。')
     total = 0
     for name, item in manifest['files'].items():
@@ -931,10 +933,10 @@ def package_files(root, manifest):
         size = physical.stat().st_size; total += size
         if size > limit or total > MAX_TOTAL:
             raise ValueError('开发备份超过文件或总量上限。')
-        raw = physical.read_bytes()
-        if len(raw) != item['bytes'] or sha256(raw).hexdigest() != item['sha256']:
+        if not isinstance(item,dict) or item.get('bytes')!=size or not item.get('sha256'):
             raise ValueError('开发备份文件与清单不符。')
-        yield name, raw
+        yield name, snapshot_file(physical, limit=size, expected=item, target=target/name if target else None,
+                                  mismatch='开发备份文件与清单不符。')
 
 
 def recovery_root(profile):
@@ -960,18 +962,16 @@ def export_ready_backup(profile, receipt):
     source = Path(receipt.get('root', '')).resolve()
     if receipt.get('state') != 'READY' or source.parent != Path(profile['data_root']) / 'backups':
         raise ValueError('开发备份回执位置或状态无效。')
-    manifest = read_json(source / 'manifest.json', max_bytes=8 * 1024 * 1024)
+    from researchos.workdesk.persistence import MANIFEST_LIMIT, write_manifest
+    manifest = read_json(source / 'manifest.json', max_bytes=MANIFEST_LIMIT)
     if manifest.get('manifest_hash') != receipt.get('manifest_hash'):
         raise ValueError('开发备份回执和清单不符。')
     recovery = recovery_root(profile)
     target = recovery / ('data-' + datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ') + '-' + str(uuid.uuid4()))
     io_path(target).mkdir(parents=True, exist_ok=False)
-    for name, raw in package_files(source, manifest):
-        destination = target / 'state' / name
-        io_path(destination.parent).mkdir(parents=True, exist_ok=True)
-        with io_path(destination).open('xb') as stream:
-            stream.write(raw)
-    atomic_json(target / 'manifest.json', manifest)
+    for unused in package_files(source, manifest, target=target/'state'):
+        pass
+    write_manifest(target,manifest)
     atomic_json(target / 'development-export.json', {'schema': 1, 'instance_id': profile['instance_id'],
                 'source_data': profile['data_root'], 'backup_id': receipt['backup_id'],
                 'manifest_hash': receipt['manifest_hash'], 'source_backup': str(source), 'created': time.time()})
@@ -984,7 +984,8 @@ def restore_check(profile, source):
     source = Path(source).resolve()
     if not source.is_relative_to(recovery.resolve()) or source == recovery.resolve():
         raise ValueError('恢复检查只接受开发 recovery 内的明确备份副本。')
-    exported, manifest = read_json(source / 'development-export.json'), read_json(source / 'manifest.json', max_bytes=8 * 1024 * 1024)
+    from researchos.workdesk.persistence import MANIFEST_LIMIT
+    exported, manifest = read_json(source / 'development-export.json'), read_json(source / 'manifest.json', max_bytes=MANIFEST_LIMIT)
     if exported.get('instance_id') != profile['instance_id'] or exported.get('manifest_hash') != manifest.get('manifest_hash'):
         raise ValueError('恢复副本不属于此开发实例。')
     for unused in package_files(source, manifest):

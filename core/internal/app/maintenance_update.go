@@ -130,6 +130,11 @@ func (a *App) queueMaintenanceUpdate(s *storage.Session, op, kind string, p map[
 	if err != nil {
 		return nil, err
 	}
+	if kind == "maintenance.install" || kind == "maintenance.rollback" {
+		if !uuidPattern.MatchString(status.Build) || str(p["build_id"]) != status.Build {
+			return nil, errors.New("候选版本已经变化，请重新检查安装条件")
+		}
+	}
 	switch kind {
 	case "maintenance.build":
 		if row.State != "APPLIED" || (status.State != "NONE" && status.State != "FAILED" && status.State != "ROLLED_BACK" && status.State != "READY") {
