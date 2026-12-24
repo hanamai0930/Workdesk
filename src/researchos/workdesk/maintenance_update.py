@@ -16,7 +16,7 @@ from researchos.workdesk import core_runtime
 from researchos.workdesk.instance import configure_environment
 from researchos.workdesk.paths import Locations, clean_env
 from researchos.workdesk.workspace import io_path
-from researchos.workdesk.maintenance_source import maintenance_source_hash
+from researchos.workdesk.maintenance_source import maintenance_source_hash, source_kind
 from researchos.workdesk.maintenance_recovery import (
     change, checked, digest, encoded, exclusive, file_bytes, file_steps, install_files, read, write,
 )
@@ -98,33 +98,35 @@ def frozen_source(folder, row, profile, revision):
     return source, names, git(source,'rev-parse','HEAD').decode().strip()
 
 
-def source_kind(name):
-    if name.startswith(('tests/','docs/')) or name.endswith('_test.go'):
-        return 'auxiliary'
-    if name.startswith('core/') and name.endswith(('.go','.mod','.sum')):
-        return 'go'
-    if name.startswith('workdesk-ui/frontend/') or name in ('workdesk-ui/index.html','workdesk-ui/vite.config.ts',
-            'workdesk-ui/tsconfig.json','workdesk-ui/package.json','workdesk-ui/pnpm-lock.yaml','workdesk-ui/pnpm-workspace.yaml'):
-        return 'ui'
-    if name.startswith(('src/researchos/', 'workdesk-ui/static/', 'contracts/', 'workdesk-ui/archive_sources/')) or (
-            name.startswith('workdesk-ui/') and name.count('/') == 1 and name.endswith('.py')):
-        return 'runtime'
-    raise ValueError('此改动涉及启动器、安装或其他组件，请使用完整发行包更新：' + name)
-
-
 def build_ui(source):
+    env = clean_env()
+    bundled = Path.home() / '.cache/codex-runtimes/codex-primary-runtime/dependencies/node'
+    node = shutil.which('node')
+    if not node:
+        # A desktop launch does not inherit a developer terminal's PATH. The package
+        # manager and its tsc/vite children need the same Node executable.
+        node = shutil.which('node', path=str(bundled/'bin'))
+        if node:
+            env['PATH'] = str(Path(node).parent) + os.pathsep + env.get('PATH', '')
     pnpm = shutil.which('pnpm.exe') or shutil.which('pnpm.cmd') or shutil.which('pnpm')
-    runner = [pnpm] if pnpm else []
-    if not runner:
-        bundled = Path.home() / '.cache/codex-runtimes/codex-primary-runtime/dependencies/node/node_modules/pnpm/bin/pnpm.cjs'
-        if bundled.is_file() and shutil.which('node'):
-            runner = [shutil.which('node'), str(bundled)]
-    if not runner:
+    entry = bundled / 'node_modules/pnpm/bin/pnpm.cjs'
+    if pnpm:
+        runner = [pnpm]
+    elif node and entry.is_file():
+        runner = [node, str(entry)]
+    else:
         raise ValueError('此界面修复需要 Node.js 和 pnpm，请安装后重试构建')
     ui = source / 'workdesk-ui'
     try:
-        execute([*runner, 'install', '--frozen-lockfile'], ui)
-        execute([*runner, 'run', 'build'], ui)
+        execute([*runner, 'install', '--frozen-lockfile'], ui, env=env)
+        if os.name == 'nt':
+            # Node may not start esbuild under a long ticket/operation path.
+            # Use the same locked binary, scoped to this build only.
+            binaries = list(io_path(ui / 'node_modules/.pnpm').glob(
+                '@esbuild+win32-*@*/node_modules/@esbuild/win32-*/esbuild.exe'))
+            if len(binaries) == 1 and len(str(binaries[0])) >= 260:
+                env = {**env, 'ESBUILD_BINARY_PATH': str(binaries[0])}
+        execute([*runner, 'run', 'build'], ui, env=env)
     finally:
         # Only this fresh, disposable checkout's dependency tree belongs to the build.
         dependencies = checked(source, 'workdesk-ui/node_modules')

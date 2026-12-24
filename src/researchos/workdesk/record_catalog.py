@@ -1,5 +1,7 @@
 """Unified read-only conversation directory with bounded keyset pagination."""
 from collections import Counter
+from pathlib import Path
+from uuid import UUID
 import base64
 import json
 import math
@@ -95,17 +97,50 @@ def project_record_counts(db):
     return counts
 
 
+def _workspace_links(db, tasks):
+    """Resolve only the recorded origin. Branches sharing a project or title are unrelated."""
+    if not tasks:
+        return {}
+    links = {}
+    for task, chat, channel, work in db.execute("""
+            SELECT json_extract(w.data,'$.task_id'),c.id,json_extract(w.data,'$.origin.channel'),w.id
+            FROM collaboration w JOIN collaboration c
+              ON c.kind='workspace_chat' AND c.id=json_extract(w.data,'$.origin.chat_id')
+            WHERE w.kind=? AND w.id IN (SELECT 'workspace-work:' || value FROM json_each(?))
+              AND w.id=json_extract(w.data,'$.id')""", (WORKSPACE_WORK_KIND, json.dumps(tasks))):
+        if task and channel and work == 'workspace-work:' + task:
+            route = (chat, channel, 'work', 'task', work)
+            links[task] = '#workspace/' + '/'.join(quote(part, safe='') for part in route)
+    return links
+
+
+def task_destination(db, user, task_id, workspace):
+    """Return a current destination for a historical task link, without dispatching it."""
+    if workspace:
+        folder = Path(workspace)
+        if folder.name == 'edit' and folder.parent.parent == Path(user) / 'maintenance-candidates':
+            ticket = folder.parent.name
+            try:
+                if str(UUID(ticket)) != ticket:
+                    return None
+            except ValueError:
+                return None
+            if db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='core_meta'").fetchone():
+                bound = db.execute("""SELECT 1 FROM core_meta WHERE key=? AND json_extract(value,'$.id')=?
+                     AND json_extract(value,'$.task_id')=?""", ('maintenance_request/1/' + ticket, ticket, task_id))
+                if bound.fetchone():
+                    return '#maintenance/' + ticket
+    return _workspace_links(db, [task_id]).get(task_id)
+
+
 def _page_metadata(service, db, rows, scope):
     """Only the bounded page needs revision inputs. Keep them in one read transaction."""
     tasks = [row['id'] for row in rows if row['kind'] == 'task']
     ids = ['display:' + row['kind'] + ':' + row['id'] for row in rows if row['kind'] in ('task','dialogue')]
-    if scope == 'directory':
-        ids.extend('workspace-work:' + identity for identity in tasks)
-    objects = {(kind, identity): json.loads(data) for kind, identity, data in db.execute(
-        """SELECT kind,id,CASE WHEN kind=? THEN json_object('id',json_extract(data,'$.id'),
-                  'origin',json_extract(data,'$.origin')) ELSE data END
-           FROM collaboration WHERE id IN (SELECT value FROM json_each(?)) AND kind IN ('display',?)""",
-        (WORKSPACE_WORK_KIND, json.dumps(ids), WORKSPACE_WORK_KIND))} if ids else {}
+    links = _workspace_links(db, tasks) if scope == 'directory' else {}
+    objects = {identity: json.loads(data) for identity, data in db.execute(
+        "SELECT id,data FROM collaboration WHERE kind='display' AND id IN (SELECT value FROM json_each(?))",
+        (json.dumps(ids),))} if ids else {}
     sources = {t['id']: t for t in service.work_records.task_rows(db, identities=tasks)} if tasks else {}
     projects = dict(db.execute('SELECT id,name FROM projects')) if scope == 'directory' else {}
     for row in rows:
@@ -124,16 +159,12 @@ def _page_metadata(service, db, rows, scope):
             # Legacy dialogue revisions hash the original text. Keep large
             # transcripts separate to avoid exceeding a single bridge frame.
             source = sources[identity] if kind == 'task' else service.work_records.source(db, kind, identity)
-            display = objects.get(('display', 'display:' + kind + ':' + identity), {})
+            display = objects.get('display:' + kind + ':' + identity, {})
             row['revision'] = service.work_records.revision(kind, source, display)
             if scope in {'project','directory'} and kind == 'task':
                 row['independent_work'] = source.get('work_mode') == 'independent'
-            if scope == 'directory' and kind == 'task':
-                work = objects.get((WORKSPACE_WORK_KIND, 'workspace-work:' + identity))
-                if work:
-                    origin = work['origin']
-                    route = (origin['chat_id'], origin['channel'], 'work', 'task', work['id'])
-                    row['workspace_href'] = '#workspace/' + '/'.join(quote(part,safe='') for part in route)
+            if kind == 'task' and identity in links:
+                row['workspace_href'] = links[identity]
 
 
 def _cooperation_fields(service, db, row):

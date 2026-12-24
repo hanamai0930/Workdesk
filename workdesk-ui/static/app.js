@@ -111,11 +111,22 @@ function showWorkspaceSurface(active){
 async function loadRouteCode(page){
   try{await window.WorkdeskLegacyModules?.(page);}catch(error){return error;}
 }
+// Existing links can identify an exact conversation, draft or execution.
+// Only generic entry points should follow the current workspace.
+function resolveEntry(hash){
+  if(hash==='connect/web')return 'official-chat';
+  if(!hash||/^(?:chat\/?|chat\/api(?:\/.*)?|home)$/.test(hash))return 'workspace';
+  if(document.documentElement.dataset.workdeskChannel==='development'){
+    if(/^work(?:\/new)?\/?$/.test(hash))return 'workspace//group/work';
+    if(/^(?:chat|work)\/records\/?$/.test(hash))return 'records';
+    if(hash==='work/archives')return 'archives';
+  }
+  return hash;
+}
 async function route(){
   const request=++routeRequest;
   const hash=location.hash.slice(1);
-  const requested=hash==='connect/web'?'official-chat':
-    !hash||/^(?:chat\/?|chat\/api(?:\/.*)?|home)$/.test(hash)?'workspace':hash;
+  const requested=resolveEntry(hash);
   if(requested!==hash)history.replaceState(history.state,'','#'+requested);
   const official=/^official-chat(?:\/|$)/.test(requested);
   const localResources=official||/^(?:resources|workspace|discussion|maintenance|chat)(?:\/|$)/.test(requested);
@@ -148,9 +159,6 @@ async function route(){
   else delete document.body.dataset.connectionRequired;
   showWorkspaceSurface(!loadError&&(official||parts[0]==='workspace'));
   document.body.dataset.activePage=parts[0];
-  document.body.toggleAttribute('data-v21-chrome',document.documentElement.dataset.workdeskChannel==='development'&&
-    ['settings','resources','extensions','records','drafts','work-items','results','monitor','files','planning','projects','maintenance','libraries','management',
-     'connect','archives','operations','control','history','collab','tasks','task','providers','schedules'].includes(parts[0]));
   const token=window.WorkdeskModules.activate(parts[0]);
   window.dispatchEvent(new Event('workdesk:route-commit'));
   window.WorkdeskSupport?.renderManagementNavigation(location.hash);

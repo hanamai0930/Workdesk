@@ -45,7 +45,23 @@
   const display=(kind,id)=>v.co?.display_records?.find(r=>r.kind===kind&&r.record_id===id)||{};
   const title=()=>v.activeChat?v.chats.find(c=>c.id===v.activeChat)?.title:v.dialogue?display('dialogue',v.dialogue.id).title||v.dialogue.title:task()?display('task',task().id).title||task().title:'';
   function href(kind,id){return '#work/'+kind+'/'+encodeURIComponent(id);}
-  function go(target,newWork=false){if(['files','records','results','monitor','projects','planning','libraries','settings','work-items'].includes(target.slice(1).split('/')[0])){closeMenu();if(location.hash===target)return route();location.hash=target;return;}if(location.hash!==target){window.history.pushState(null,'',target);state.route=target.slice(1);}closeMenu();if($('#wb-dialog').open)$('#wb-dialog').close();return render(target.slice(1).split('/').slice(1),undefined,undefined,newWork);}
+  function go(target,newWork=false){
+    closeMenu();
+    if($('#wb-dialog').open)$('#wb-dialog').close();
+    if(document.body.hasAttribute('data-v21-chrome')){
+      // The URL, menu and active module must always change together, even for
+      // commands issued inside a saved conversation rather than an <a>.
+      const next=resolveEntry(target.slice(1));
+      if(location.hash!=='#'+next)window.history.pushState(null,'','#'+next);
+      return route();
+    }
+    if(['files','records','results','monitor','projects','planning','libraries','settings','work-items'].includes(target.slice(1).split('/')[0])){
+      if(location.hash===target)return route();
+      location.hash=target;return;
+    }
+    if(location.hash!==target){window.history.pushState(null,'',target);state.route=target.slice(1);}
+    return render(target.slice(1).split('/').slice(1),undefined,undefined,newWork);
+  }
   function leave(){fullSend=null;cooperationSend=null;clearTimeout(v.timer);v.timer=null;v.generation++;closeMenu();features.leave();chatRecords.leave();workRecords.leave();}
   async function command(kind,payload){
     if(kind==='independent.send'&&!payload.task_id){
@@ -110,9 +126,7 @@
     el.style.overflowY=el.scrollHeight>max?'auto':'hidden';
     composerSizes.set(el,signature);
   }
-  function shell(){
-    const inDiscussion=/^#discussion(?:\/|$)/.test(location.hash);
-    document.body.dataset.discussion=inDiscussion?'true':'false';
+  function legacyHeader(inDiscussion){
     $('#wb-new-label').textContent=/^#maintenance(?:\/|$)/.test(location.hash)?(location.hash.startsWith('#maintenance/upgrades')?'提出升级需求':'报告问题'):inDiscussion?'新讨论':v.mode==='chat'?'新聊天':'新工作';
     const showing=['work','chat','home'].includes(location.hash.slice(1).split('/')[0]);
     const conversationPage=showing||/^#work-items\/view-(?:chat|work)\//.test(location.hash);
@@ -130,12 +144,18 @@
     const resourceLabel=resourceName?(v.detail?`<a class="wk-button" href="#control/profiles">成员：${h(resourceName)}</a>`:b('成员：'+h(resourceName)+' ×','clear-resource','title="清除成员选择，使用当前模型配置"')):'';
     $('#wb-header-actions').innerHTML=document.body.dataset.activePage==='settings'?ib('退出设置','exit-settings','close'):
       (localHeader||/^#maintenance(?:\/|$)/.test(location.hash))?'':resourceLabel+(active?`${itemLinks}<button class="wk-icon" data-wb-menu="conversation" aria-label="对话操作">${icon('more')}</button>${v.mode==='work'?ib('工作详情','details','panel'):''}`:ib('新建对话','new','plus'));
+  }
+  function shell(){
+    const inDiscussion=/^#discussion(?:\/|$)/.test(location.hash);
+    document.body.dataset.discussion=inDiscussion?'true':'false';
+    const modern=document.body.hasAttribute('data-v21-chrome');
+    if(!modern)legacyHeader(inDiscussion);
     document.body.dataset.sidebar=(matchMedia('(max-width:640px)').matches?v.mobileSidebar:v.sidebar)?'open':'closed';
     document.querySelectorAll('[data-wb="sidebar"]').forEach(button=>button.setAttribute('aria-expanded',String(document.body.dataset.sidebar==='open')));
     const managementSection=window.WorkdeskSupport?.managementRoute();
     const inResources=/^#resources(?:\/|$)/.test(location.hash);
     const inSettings=/^#(?:management|libraries|settings)(?:\/|$)/.test(location.hash);
-    $('#sidebar').setAttribute('aria-label',inSettings?'设置分类':inResources?'资料导航':'项目与对话');
+    $('#sidebar').setAttribute('aria-label',inSettings?'设置分类':inResources?'资料导航':inDiscussion?'讨论室':modern?'工作与记录':'项目与对话');
     const section=$('#wb-section-label');
     const page=location.hash.slice(1).split('/')[0];
     const sectionNames={maintenance:'维护中心',settings:'设置',resources:'资料空间',discussion:'讨论室',operations:'恢复工具与诊断',control:'工作端与执行控制',collab:'协作队列',history:'历史交接',libraries:'资料库管理',extensions:'扩展管理'};
@@ -163,11 +183,23 @@
   }
   const insideProjectChat=()=>v.chats.some(c=>c.id===v.activeChat&&c.list_project);
   function usesRecordSidebar(){
-    return !document.body.hasAttribute('data-v21-chrome')&&
+    return !!$('#wb-sidebar')&&
       !['resources','settings','maintenance','workspace','official-chat'].includes(document.body.dataset.activePage);
   }
+  function renderDiscussionRooms(target){
+    const rooms=v.co?.discussion_rooms||[];
+    target.innerHTML='<nav class="wk-records" aria-label="讨论房间">'+
+      (rooms.length?rooms.map(room=>`<a class="wk-record ${location.hash==='#discussion/'+encodeURIComponent(room.id)?'active':''}" data-discussion-room-link href="#discussion/${encodeURIComponent(room.id)}" ${location.hash==='#discussion/'+encodeURIComponent(room.id)?'aria-current="page"':''}>${icon('chat')}<span class="wk-discussion-room-label"><strong>${h(room.title)}</strong><span class="wk-discussion-members">${(room.participants||[]).map(member=>{const label=window.WorkdeskReact.partnerModelLabel(member.provider,member.model);return `<small title="${h(label)}">${h(label)}</small>`;}).join('')}</span>${room.pending?'<small>回复中</small>':''}</span></a>`).join(''):'<p class="sp-note">选择伙伴后即可开始聊天。</p>')+'</nav>';
+  }
   function renderSidebar(){
-    if(!$('#wb-sidebar')||/^#workspace(?:\/|$)/.test(location.hash))return;
+    if(document.getElementById('root')?.inert)return;
+    const legacy=$('#wb-sidebar');
+    if(!legacy){
+      shell();
+      const rooms=$('#wb-discussion-rooms');
+      if(rooms)renderDiscussionRooms(rooms);
+      return;
+    }
     if(!usesRecordSidebar()&&document.body.dataset.activePage!=='maintenance'){shell();return;}
     if(/^#maintenance(?:\/|$)/.test(location.hash)){
       shell();window.WorkdeskReact?.release($('#wb-sidebar'));
@@ -180,10 +212,8 @@
     if(/^#discussion(?:\/|$)/.test(location.hash)){
       shell();
       window.WorkdeskReact?.release($('#wb-sidebar'));
-      const rooms=v.co?.discussion_rooms||[];
-      $('#wb-sidebar').title='讨论室';
-      $('#wb-sidebar').innerHTML='<nav class="wk-records" aria-label="讨论房间">'+
-        (rooms.length?rooms.map(room=>`<a class="wk-record ${location.hash==='#discussion/'+encodeURIComponent(room.id)?'active':''}" data-discussion-room-link href="#discussion/${encodeURIComponent(room.id)}" ${location.hash==='#discussion/'+encodeURIComponent(room.id)?'aria-current="page"':''}>${icon('chat')}<span class="wk-discussion-room-label"><strong>${h(room.title)}</strong><span class="wk-discussion-members">${(room.participants||[]).map(member=>{const label=window.WorkdeskReact.partnerModelLabel(member.provider,member.model);return `<small title="${h(label)}">${h(label)}</small>`;}).join('')}</span>${room.pending?'<small>回复中</small>':''}</span></a>`).join(''):'<p class="sp-note">选择伙伴后即可开始聊天。</p>')+'</nav>';
+      legacy.title='讨论室';
+      renderDiscussionRooms(legacy);
       return;
     }
     const projectTree=v.mode==='work'||insideProjectChat();
@@ -243,7 +273,16 @@
       const [kind,id,scene]=parts;
       if((kind==='task'||kind==='dialogue')&&display(kind,id).deleted){toast('该Work记录已删除，执行审计仍保留。');await go('#work');return;}
       if(kind==='task'){
-        const detail=await independent.readTask(id,true);if(generation!==v.generation)return;if(detail.task.spec.cooperative&&detail.task.spec.execution!=='partner_native'&&!detail.partner_run_id&&!detail.task.partner_run_id&&!detail.task.spec.partner_run_id){location.hash='#control/task/'+encodeURIComponent(id);return;}v.detail=detail;const t=detail.task;v.scene=t.spec.work_scene||'legacy';v.project=t.project_id;v.provider=t.spec.provider;v.model=t.spec.model;v.workAccess=!t.spec.access||t.spec.access==='inherit'?'workspace':t.spec.access;v.workEffort=t.spec.effort;v.workTier=t.spec.tier;v.type=t.spec.work_mode||'independent';v.files=Object.keys(t.spec.materials||{}).join('\n');v.attachments=t.spec.attachments||[];
+        const origin=location.hash;
+        const detail=await independent.readTask(id,true);
+        if(generation!==v.generation||location.hash!==origin)return;
+        if(detail.task.id!==id)throw Error('任务记录已变化，请从对话记录重新打开。');
+        if(document.body.hasAttribute('data-v21-chrome')&&/^#(?:workspace|maintenance)\//.test(detail.record_href||'')){
+          // Replacing this history entry makes Back return to the caller, not the old alias.
+          location.replace(detail.record_href);
+          return;
+        }
+        if(detail.task.spec.cooperative&&detail.task.spec.execution!=='partner_native'&&!detail.partner_run_id&&!detail.task.partner_run_id&&!detail.task.spec.partner_run_id){location.hash='#control/task/'+encodeURIComponent(id);return;}v.detail=detail;const t=detail.task;v.scene=t.spec.work_scene||'legacy';v.project=t.project_id;v.provider=t.spec.provider;v.model=t.spec.model;v.workAccess=!t.spec.access||t.spec.access==='inherit'?'workspace':t.spec.access;v.workEffort=t.spec.effort;v.workTier=t.spec.tier;v.type=t.spec.work_mode||'independent';v.files=Object.keys(t.spec.materials||{}).join('\n');v.attachments=t.spec.attachments||[];
       }else if(kind==='dialogue'){
         v.dialogue=v.co.dialogues.find(d=>d.id===id);if(!v.dialogue)throw Error('讨论记录不存在。');v.scene=v.dialogue.work_scene||'research';v.project=v.dialogue.project_id;v.type='cooperative';v.roles={...v.roles,...v.dialogue.work_roles};v.provider=v.dialogue.config.provider;v.files=v.dialogue.files.join('\n');v.attachments=v.dialogue.attachments||[];v.dialogueRuntime=v.dialogue.pending?await call('task?id='+encodeURIComponent(v.dialogue.pending)):null;
       }else if(kind==='records'||kind==='project'||kind==='archives'){
@@ -1082,6 +1121,7 @@
     closeMenu();
     if(await features.act(action,el))return;
     if(action==='close'){fullSend=null;$('#wb-dialog').close();return;}
+    if(action==='new'&&document.body.hasAttribute('data-v21-chrome')){location.hash=v.mode==='work'?'#workspace//group/work':'#workspace//group/chat';return;}
     if(action==='new'&&v.mode==='chat'){location.hash='#workspace//group/chat';return;}
     if(action==='clear-resource'){delete v.formDraft.resourceSelection;delete v.formDraft.resourceName;features.autosave();draw();return;}
     if(action==='new'){const selected=v.mode==='chat'?{chatProvider:v.chatProvider,chatRoute:v.chatRoute,chatApiProvider:v.chatApiProvider,chatApiModel:v.chatApiModel,chatThinking:v.chatThinking,chatSearch:v.chatSearch}:null;v.input='';v.chatInput='';v.detail=null;v.dialogue=null;v.activeChat=null;if(v.mode==='chat'){v.chatEmbedded=false;v.chatFiles=[];v.chatSearchQuery='';}await go(v.mode==='work'?'#work':'#chat',v.mode==='work');if(selected){Object.assign(v,selected,chatDefaults());v.chatInput='';draw();}return;}

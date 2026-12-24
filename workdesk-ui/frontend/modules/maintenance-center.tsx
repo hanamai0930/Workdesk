@@ -1,14 +1,16 @@
 import {useCallback, useEffect, useRef, useState} from 'react';
 import './maintenance-center.css';
 import {Wrench, ChevronRight} from 'lucide-react';
+import {SafeMarkdown} from '../components/safe-markdown';
 import {coreClient as core} from '../core/client';
 import {partnerIds,partnerName,modelName} from '../lib/partner-labels';
 import {PartnerRequests,type PartnerPerform,type PartnerRun} from '../core/partner-runtime';
 import {OfficialUpdates} from './official-updates';
 import {readMaintenanceHandoff} from './maintenance-handoff';
+import {TurnActivity} from './turn-activity';
 
 type RecordRow = {run_access?:string;pending_run?:PartnerRun;request_type?:string; acceptance?:string; context?:Record<string,unknown>; id:string; request:string; source_label?:string; source_route?:string; state:string; resolution:string; updated:number;
-  turn?:number; task_id?:string; task_state?:string; answer?:string; model?:string; digest?:string; files?:string; patch?:string};
+  turn?:number; task_id?:string; attempt_id?:string; task_state?:string; answer?:string; model?:string; digest?:string; files?:string; patch?:string};
 type Update = {state:string; message?:string; digest?:string};
 type Issue = {state:string; title:string; body:string; url?:string; web_url?:string; message?:string};
 type Connection = {id:string;revision:number|string;provider:string;model:string;name:string;available:boolean;turn_models?:{id:string;name?:string}[]};
@@ -21,8 +23,88 @@ const finished=(state?:string)=>!!state&&['COMPLETED','FAILED','FAILED_NO_SEND',
 const label=(state:string)=>labels[state]||state;
 const accessLabels:Record<string,string>={full:'完全访问',workspace:'请求批准',auto:'自动审核',read_only:'只读',computer_only:'仅操作选定窗口'};
 const messages=new Map<string,string>();
+// Draft text never leaves this window and belongs to the exact ticket turn.
+const notes=new Map<string,string>();
+function noteKey(row:RecordRow){
+  const identity=core.identity();
+  return JSON.stringify([identity?.instance_id,identity?.process_instance,identity?.data_root,row.id,row.task_id,row.turn,row.attempt_id]);
+}
 const detailUrl=(name:string,id:string)=>'v2/maintenance-'+name+'?id='+encodeURIComponent(id);
 const errorText=(error:unknown)=>error instanceof Error?error.message:String(error);
+
+type ActionArea='file'|'partner'|'start'|'update'|'resolve';
+type Notice={area:ActionArea;text:string;error?:boolean};
+function Feedback({notice}:{notice:Notice}){
+  const message=useRef<HTMLParagraphElement>(null);
+  useEffect(()=>{message.current?.scrollIntoView({block:'nearest'});},[notice]);
+  return <p ref={message} role={notice.error?'alert':'status'} className={'mc-feedback'+(notice.error?' mc-error':'')}>{notice.text}</p>;
+}
+
+type TaskPage={
+  task:{id:string;partner_run_id?:string};
+  attempts:{id:string;task_id?:string;state:string;result?:{partner_run_id?:string;answer?:string;native_result?:{text?:string}}}[];
+  events?:{kind:string;attempt_id:string;payload:{human_note?:string;user_message?:string;resume_mode?:string}}[];
+  cursor:number;has_more_events?:boolean;
+};
+type Turn={id:string;state:string;note?:string;answer?:string;run?:string;handoff?:boolean};
+async function readTurns(task:string,attempt:string|undefined,signal:AbortSignal):Promise<Turn[]>{
+  let after=0;
+  const notesByTurn=new Map<string,string>(),handoffs=new Set<string>();
+  for(;;){
+    const page=await core.request<TaskPage>('v1/task?id='+encodeURIComponent(task)+'&after='+after,{signal});
+    const last=page.attempts?.at(-1);
+    if(page.task?.id!==task||!last||(attempt&&last.id!==attempt)||page.attempts.some(a=>a.task_id&&a.task_id!==task))
+      throw Error('工作记录与当前维护轮次不符，请重新打开维护记录。');
+    for(const {kind,attempt_id:id,payload} of page.events||[]){
+      if(kind==='single_task_continued'&&payload.user_message)notesByTurn.set(id,payload.user_message);
+      if(kind==='execution_reserved'){
+        if(payload.human_note&&!notesByTurn.has(id))notesByTurn.set(id,payload.human_note);
+        if(payload.resume_mode==='handoff')handoffs.add(id);
+      }
+    }
+    if(!page.has_more_events)return page.attempts.map((a,index)=>({
+      id:a.id,state:a.state,note:index?notesByTurn.get(a.id):undefined,handoff:handoffs.has(a.id),
+      run:a.result?.partner_run_id||(a===last?page.task.partner_run_id:undefined),
+      answer:a.result?.answer||a.result?.native_result?.text,
+    }));
+    if(!Number.isSafeInteger(page.cursor)||page.cursor<=after)throw Error('工作记录读取中断，请重新读取。');
+    after=page.cursor;
+  }
+}
+
+function WorkHistory({row}:{row:RecordRow}){
+  const [turns,setTurns]=useState<Turn[]>(),[error,setError]=useState(''),[retry,setRetry]=useState(0);
+  const task=row.task_id!,attempt=row.attempt_id,active=!finished(row.task_state);
+  useEffect(()=>{
+    const ctl=new AbortController();
+    let timer:ReturnType<typeof setTimeout>;
+    async function load(){
+      try{
+        const data=await readTurns(task,attempt,ctl.signal);
+        if(ctl.signal.aborted)return;
+        setTurns(data);setError('');
+        // Once the run is attached, TurnActivity follows its own event cursor.
+        if(active&&!data.at(-1)?.run)timer=setTimeout(load,2500);
+      }catch(e){if(!ctl.signal.aborted)setError(errorText(e));}
+    }
+    void load();return()=>{ctl.abort();clearTimeout(timer);};
+  },[task,attempt,active,retry]);
+  return <section id="mc-history" className="mc-turns" aria-label="维护工作过程">
+    {error?<p role="alert" className="mc-error">{error} <button type="button" onClick={()=>{setError('');setRetry(v=>v+1);}}>重新读取</button></p>
+      :!turns?<p role="status">正在读取工作过程…</p>:turns.map((turn,i)=>{
+        const latest=i===turns.length-1;
+        const title='第 '+(i+1)+' 轮 · '+label(latest&&row.task_state||turn.state)+(turn.handoff?' · 新会话接续':'');
+        const body=<>
+          {turn.note&&<p className="mc-answer mc-turn-note">{turn.note}</p>}
+          {turn.run?<TurnActivity runId={turn.run} active={latest&&active} deferred={!latest}/>
+            :<small>{latest&&active?'等待工作端报告进度':'这一轮没有执行记录'}</small>}
+          {turn.answer&&(!latest||!row.answer)&&<SafeMarkdown text={turn.answer}/>}
+        </>;
+        return latest?<div key={turn.id} className="mc-turn"><h4>{title}</h4>{body}</div>
+          :<details key={turn.id} className="mc-turn"><summary>{title}</summary>{body}</details>;
+      })}
+  </section>;
+}
 
 function IssueFeedback({id}:{id:string}){
   const [issue,setIssue]=useState<Issue>(),[title,setTitle]=useState(''),[body,setBody]=useState(''),[error,setError]=useState(''),[sending,setSending]=useState(false);
@@ -82,7 +164,8 @@ function RequestPage({section,recordId,handoffId}:CenterProps){
   const [catalogReady,setCatalogReady]=useState(false),[choices,setChoices]=useState<Choice[]>([]),[choice,setChoice]=useState(''),[projects,setProjects]=useState<{id:string;name:string}[]>([]),[source,setSource]=useState('');
   const [busy,setBusy]=useState(false),[error,setError]=useState(''),[note,setNote]=useState(''),[confirm,setConfirm]=useState('');
   const alive=useRef(false), stableId=useRef(handoffId||crypto.randomUUID()), acting=useRef(false);
-  const [receiptMessage,setReceiptMessage]=useState('');
+  const [notice,setNotice]=useState<Notice>(),[needsRefresh,setNeedsRefresh]=useState(false);
+  const [showHistory,setShowHistory]=useState(false);
   const reads=useRef(core.createReadScope());
   const selected=choices.find(c=>c.id===choice);
   const upgrade=section==='upgrades'||row?.request_type==='upgrade';
@@ -92,7 +175,11 @@ function RequestPage({section,recordId,handoffId}:CenterProps){
     const current=reads.current.begin();
     try{
       const [r,u]=await Promise.all([core.request<RecordRow>(detailUrl('request',recordId),{signal:current.signal}),core.request<Update>(detailUrl('update',recordId),{signal:current.signal})]);
-      if(current.isCurrent()){setRow(r);setUpdate(u);}
+      if(r.id!==recordId)throw Error('读取到的维护记录编号不符，请重新打开。');
+      if(current.isCurrent()){
+        setRow(r);setUpdate(u);setNeedsRefresh(false);
+        setNote(notes.get(noteKey(r))||'');
+      }
     }catch(e){if(current.isCurrent())throw e;}
   },[recordId]);
   useEffect(()=>{
@@ -111,7 +198,7 @@ function RequestPage({section,recordId,handoffId}:CenterProps){
         setRecords(requests||[]);
       }else{
         await read();if(!alive.current)return;
-        const pending=messages.get(recordId);if(pending){setError(pending);messages.delete(recordId);}
+        const pending=messages.get(recordId);if(pending){setNotice({area:'start',text:pending,error:true});messages.delete(recordId);}
       }
     }
     void load().catch(e=>{if(!signal.aborted)setError(errorText(e));});
@@ -119,7 +206,8 @@ function RequestPage({section,recordId,handoffId}:CenterProps){
   },[recordId,handoffId,read]);
   const running=!!row?.task_id&&!finished(row?.task_state);
   const updating=['BUILDING','INSTALLING','ROLLING_BACK'].includes(update?.state||'');
-  const canStart=row?.resolution==='open'&&!running&&!updating&&['REPORTED','DRAFT','REVIEWED','REVERTED'].includes(row.state);
+  const editable=row?.resolution==='open'&&!running&&!updating&&['REPORTED','DRAFT','REVIEWED','REVERTED'].includes(row.state);
+  const canStart=editable&&(!row.task_id||row.task_state==='COMPLETED');
   const needProjects=canStart&&row.state==='REPORTED'&&core.identity()?.channel==='release';
   const needPartner=!recordId||(canStart&&!row.task_id);
   useEffect(()=>{
@@ -149,28 +237,49 @@ function RequestPage({section,recordId,handoffId}:CenterProps){
     return()=>controller.abort();
   },[needPartner]);
   useEffect(()=>{
-    if(!running&&!updating)return;
+    if(busy||!running&&!updating)return;
     let stopped=false,timer:ReturnType<typeof setTimeout>;
     const poll=async()=>{try{await read();if(!stopped)setError('');}catch(e){if(!stopped)setError(errorText(e));}if(!stopped)timer=setTimeout(poll,2500);};
     timer=setTimeout(poll,1800);return()=>{stopped=true;clearTimeout(timer);};
-  },[read,running,updating]);
-  async function act(fn:()=>Promise<void>){
+  },[read,running,updating,busy]);
+  async function act(area:ActionArea,fn:()=>Promise<unknown>,pending='',done=''){
     if(acting.current)return;acting.current=true;setError('');setBusy(true);
-    try{await fn();}catch(e){if(alive.current)setError(errorText(e));}finally{acting.current=false;if(alive.current)setBusy(false);}
+    setNotice(pending?{area,text:pending}:undefined);
+    let result:Notice|undefined;
+    try{
+      const response=await fn();
+      const text=typeof response==='string'?response:done;
+      if(text)result={area,text};
+    }catch(e){
+      result={area,error:true,text:errorText(e)};
+      if(alive.current)setNotice(result);
+    }
+    if(recordId&&alive.current){
+      // A failed read does not invalidate a command receipt or allow a repeat.
+      try{await read();}
+      catch(e){
+        if(alive.current)setNeedsRefresh(true);
+        result={area,error:true,text:[result?.text,'状态更新失败。',errorText(e)].filter(Boolean).join(' ')};
+      }
+    }
+    acting.current=false;
+    if(alive.current){setBusy(false);setNotice(result);}
   }
-  const command=(kind:string,payload:object)=>core.command('maintenance.'+kind,{request_id:recordId,...payload});
+  const command=(kind:string,payload:object)=>core.command('maintenance.'+kind,{request_id:recordId,...payload},undefined,recordId);
   async function start(id:string,current?:RecordRow){
-    if(!current||current.state==='REPORTED')await core.command('maintenance.prepare',{request_id:id,source_project_id:source});
-    if(!selected&&!current?.task_id)throw Error('已保存维护记录。请在「账号与模型」接通维护伙伴，再开始诊断。');
+    if(!current||current.state==='REPORTED')await core.command('maintenance.prepare',{request_id:id,source_project_id:source},undefined,id);
+    if(!selected&&!current?.task_id)throw Error('已保存维护记录。请在「伙伴连接」接通维护伙伴，再开始诊断。');
+    const key=current?.task_id?noteKey(current):undefined;
     const model=selected?{provider:selected.provider,model:selected.model,connection_id:selected.connection_id,connection_revision:selected.connection_revision}:{};
-    await core.command('repair-center.start',{request_id:id,expected_turn:current?.turn||0,...model,note:current?.task_id?note:''});
+    await core.command('repair-center.start',{request_id:id,expected_turn:current?.turn||0,...model,note:current?.task_id?note:''},undefined,id);
+    if(key&&notes.get(key)===note)notes.delete(key);
     if(alive.current)setNote('');
   }
   async function file(){
     const id=stableId.current;
     const payload={request:request.trim(),source_label:handoff?.source_label||'',source_route:handoff?.source_route||''};
-    if(upgrade)await core.command('maintenance.propose',{...payload,acceptance:acceptance.trim()},id);
-    else await core.command('maintenance.report',payload,id);
+    if(upgrade)await core.command('maintenance.propose',{...payload,acceptance:acceptance.trim()},id,id);
+    else await core.command('maintenance.report',payload,id,id);
     if(selected){try{await start(id);}catch(e){messages.set(id,errorText(e));}}
     if(alive.current)location.hash='#maintenance/'+id;
   }
@@ -183,22 +292,42 @@ function RequestPage({section,recordId,handoffId}:CenterProps){
     if(row.state!=='APPLIED')await command('apply',{digest});
     await command('build',{digest});
   }
-  async function doRefresh(action:()=>Promise<unknown>){
-    try{await action();}finally{await read();}
+  const owner=recordId||stableId.current;
+  const uncertain=core.uncertainCommands().filter(c=>c.owner===owner||
+    (row?.task_id&&c.owner===row.task_id&&['partner.approve','partner.input'].includes(c.kind)));
+  const blocked=busy||needsRefresh||!!uncertain.length;
+  function feedback(area:ActionArea){
+    return <>
+      {notice?.area===area&&<Feedback notice={notice}/>}
+      {needsRefresh&&notice?.area===area&&<button disabled={busy} onClick={()=>act(area,async()=>{},'正在读取…')}>重新读取记录</button>}
+      {!busy&&uncertain.map(c=>{
+        const place=!recordId?'file':c.owner===row?.task_id?'partner':c.kind==='repair-center.start'||c.kind==='maintenance.prepare'?'start':c.kind==='maintenance.resolve'?'resolve':'update';
+        return place===area&&<button type="button" key={c.id} onClick={()=>act(area,async()=>{
+          const receipt=await core.receipt(c.id);
+          if(receipt.state!=='RECORDED')return '尚未查到原操作回执，请稍后核对。';
+          if(!recordId)location.hash='#maintenance/'+owner;
+          return '已核对原操作回执。';
+        })}>核对原操作回执</button>;
+      })}
+    </>;
   }
-  const uncertain=row?.task_id?core.uncertainCommands(row.task_id).filter(c=>c.owner===row.task_id&&['partner.approve','partner.input'].includes(c.kind)):[];
-  const respond:PartnerPerform=(kind,payload,success,after)=>act(async()=>{
-    if(!row?.task_id||uncertain.length)return;
-    setReceiptMessage('');
-    try{
-      await core.command(kind,payload,undefined,row.task_id);
-      if(alive.current){after?.();setReceiptMessage(success);}
-    }finally{await read();}
+  const respond:PartnerPerform=(kind,payload,success,after)=>act('partner',async()=>{
+    if(!row?.task_id||blocked)return;
+    await core.command(kind,payload,undefined,row.task_id);
+    if(alive.current)after?.();
+    return success;
   });
   const familyChoices=choices.filter(c=>c.provider===selected?.provider);
   const models=new Map(familyChoices.map(c=>[c.model,c.label]));
   const connections=familyChoices.filter(c=>c.model===selected?.model);
   const partnerLabel=upgrade?'升级伙伴':'维护伙伴';
+  // Returning to the editable copy keeps the previous build receipt, not its
+  // authority to install or describe the current draft.
+  const previousUpdate=!!update&&['FAILED','READY'].includes(update.state)&&
+    (row?.state!=='APPLIED'||!!update.digest&&update.digest!==row.digest);
+  const currentUpdate=update&&!previousUpdate&&update.state!=='NONE'?update:undefined;
+  const switchAction=currentUpdate?.state==='INSTALLED'?'rollback':
+    currentUpdate?.state==='READY'&&row?.state==='APPLIED'&&row.resolution==='open'?'install':'';
   function choosePartner(provider:string){
     const family=choices.filter(c=>c.provider===provider);
     setChoice((family.find(c=>c.preferred)||family[0])?.id||'');
@@ -218,46 +347,70 @@ function RequestPage({section,recordId,handoffId}:CenterProps){
   return <main className="mc-page">
     <CenterHeader section={upgrade?'upgrades':'repair'}/>
     {error&&<p role="alert" className="mc-error">{error}</p>}
-    {!recordId?<><form className="mc-card" onSubmit={e=>{e.preventDefault();void act(file);}}>
+    {!recordId?<><form className="mc-card" onSubmit={e=>{e.preventDefault();if(!blocked)void act('file',file);}}>
       <h2>{upgrade?'提出升级需求':'报告问题'}</h2>{handoff&&<a href={handoff.source_route}>来自{handoff.source_label}</a>}
       <label htmlFor="wd-maint-request">{upgrade?'希望 Workdesk 增加或改变什么？':'遇到了什么问题？'}</label>
       <textarea id="wd-maint-request" rows={4} maxLength={4000} value={request} placeholder={upgrade?'例如，希望在任务结果里直接预览仪器导出的数据，并显示单位。':'描述出现问题的位置、当时的操作和看到的结果…'} onChange={e=>{edited.current=true;setRequest(e.target.value);}}/>
       {upgrade&&<details><summary>添加验收方式</summary><label>怎样算完成？<textarea rows={2} maxLength={2000} value={acceptance} onChange={e=>setAcceptance(e.target.value)}/></label></details>}
-      <div className="mc-compose">{partner}<button className="mc-primary" disabled={busy||!catalogReady||!request.trim()}>{busy?'正在登记…':selected?(upgrade?'提交并开始升级':'提交并诊断'):(upgrade?'登记升级需求':'登记问题')}</button></div>
+      <div className="mc-compose">{partner}<button className="mc-primary" disabled={blocked||!catalogReady||!request.trim()}>{busy?'正在登记…':selected?(upgrade?'提交并开始升级':'提交并诊断'):(upgrade?'登记升级需求':'登记问题')}</button></div>
+      {feedback('file')}
     </form><section className="mc-history"><h2>{upgrade?'升级记录':'维护记录'}</h2>{!history?!error&&<p role="status">正在读取记录…</p>:!history.length?<p>{upgrade?'暂无升级记录':'暂无维护记录'}</p>:history.map(r=><a key={r.id} href={'#maintenance/'+r.id}>
       <span>{r.request}</span><small>{upgrade&&r.resolution==='resolved'?'已验收':upgrade&&r.resolution==='unresolved'?'暂未达成':label(r.resolution)}</small><ChevronRight size={15}/></a>)}</section></>:row?<><section className="mc-card">
       <div className="mc-title"><h2>{upgrade?'升级需求':'问题记录'}</h2><small>{upgrade&&row.resolution==='resolved'?'已验收':upgrade&&row.resolution==='unresolved'?'暂未达成':label(row.resolution)}</small></div><p className="mc-answer">{row.request}</p>
       {row.acceptance&&<div><h3>验收方式</h3><p className="mc-answer">{row.acceptance}</p></div>}
       {row.context&&<details><summary>查看参考资料</summary><pre>{JSON.stringify(row.context,null,2)}</pre></details>}
       {row.source_route&&<a href={row.source_route}>返回{row.source_label||'来源'}</a>}
-      {row.task_id&&<><div className="mc-title"><h3>{row.model||'维护伙伴'}</h3><a href={'#work/task/'+row.task_id}>查看工作过程</a></div>
-        <small role="status">{label(row.task_state||'RESERVED')}{row.run_access&&' · '+(accessLabels[row.run_access]||row.run_access)}</small>{row.answer&&<p className="mc-answer">{row.answer}</p>}</>}
+      {row.task_id&&<><div className="mc-title mc-partner-title">
+        <div><h3>{row.model||'维护伙伴'}</h3>
+          <small role="status">{label(row.task_state||'RESERVED')}{row.run_access&&' · '+(accessLabels[row.run_access]||row.run_access)}</small></div>
+        <button type="button" className="mc-history-toggle" aria-expanded={showHistory} aria-controls={showHistory?'mc-history':undefined} onClick={()=>setShowHistory(!showHistory)}>
+          <ChevronRight size={15} aria-hidden="true"/>{showHistory?'收起工作过程':'查看工作过程'}
+        </button></div>
+        {showHistory&&<WorkHistory key={row.attempt_id||row.turn} row={row}/>}
+        {row.answer&&<div className="mc-reply"><SafeMarkdown text={row.answer}/></div>}</>}
       {row.pending_run&&<section className="mc-input" aria-label="待处理请求">
         <h3>{row.pending_run.pending_requests?.some(r=>r.kind==='approval')?'待审批操作':'待补充输入'}</h3>
-        <PartnerRequests key={row.pending_run.id} run={row.pending_run} blocked={busy||!!uncertain.length} perform={respond}/>
+        <PartnerRequests key={row.pending_run.id} run={row.pending_run} blocked={blocked} perform={respond}/>
       </section>}
-      {receiptMessage&&<p role="status">{receiptMessage}</p>}
-      {uncertain.map(c=><button key={c.id} disabled={busy} onClick={()=>act(async()=>{
-        const receipt=await core.receipt(c.id);
-        setReceiptMessage(receipt.state==='RECORDED'?'已核对原操作回执。':'尚未查到原操作回执，请稍后核对。');
-        await read();
-      })}>核对原操作回执</button>)}
+      {feedback('partner')}
+      {editable&&!canStart&&<p role="status">上轮没有正常完成。请先查看工作过程，核对运行状态后再接续。 <a href="#settings/operations">运行与恢复</a></p>}
       {canStart&&<div className="mc-input">
-        {!row.task_id?partner:<label>补充说明<textarea rows={2} value={note} onChange={e=>setNote(e.target.value)} placeholder="还需要伙伴检查什么？"/></label>}
+        {!row.task_id?partner:<><label>补充说明<textarea rows={2} maxLength={4000} value={note} readOnly={blocked} aria-describedby="mc-note-help"
+          onChange={e=>{
+            const value=e.target.value,key=noteKey(row);
+            if(value)notes.set(key,value);else notes.delete(key);
+            setNote(value);
+            if(notice?.area==='start')setNotice(undefined);
+          }} placeholder="还需要伙伴检查什么？"/></label>
+          <small id="mc-note-help">沿用原任务和编辑副本。若无法恢复原会话，核对上轮已完成后可另开会话接续。</small></>}
         {row.state==='REPORTED'&&projects.length>0&&<details><summary>选择对应版本的源码项目</summary><select aria-label="源码项目" value={source} onChange={e=>setSource(e.target.value)}><option value="">使用随程序提供的源码</option>
           {projects.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></details>}
         {!row.task_id&&catalogReady&&!selected&&<a href="#settings/accounts">接通维护伙伴</a>}
-        <button disabled={busy||(row.task_id?!note.trim():!catalogReady||!selected)} onClick={()=>act(()=>doRefresh(()=>start(row.id,row)))}>{row.task_id?'发送补充说明':upgrade?'开始升级':'开始诊断'}</button></div>}
+        <button disabled={blocked||(row.task_id?!note.trim():!catalogReady||!selected)} onClick={()=>act('start',()=>start(row.id,row),
+          row.task_id?'正在提交补充说明…':'正在准备工作…',row.task_id?'补充说明已提交。':'已提交给'+partnerLabel+'。')}>{row.task_id?'发送补充说明':upgrade?'开始升级':'开始诊断'}</button></div>}
+      {feedback('start')}
       {((row.task_id&&!running)||row.state==='APPLIED'||row.state==='REVIEWED'||!!row.patch)&&<div className="mc-update">
-        <h3>程序更新</h3><p role="status">{label(update?.state&&update.state!=='NONE'?update.state:row.state)}{update?.message?' · '+update.message:''}</p>
-        {row.files&&<details><summary>查看改动</summary><pre>{row.files}</pre><pre>{row.patch}</pre></details>}
-        {row.resolution==='open'&&!updating&&(['NONE','FAILED','ROLLED_BACK'].includes(update?.state||'NONE')||(update?.state==='READY'&&row.state!=='APPLIED'))&&<button disabled={busy} onClick={()=>act(()=>doRefresh(verify))}>{upgrade?'验证升级':'验证修复'}</button>}
-        {update?.state==='FAILED'&&row.state==='APPLIED'&&<button disabled={busy} onClick={()=>act(()=>doRefresh(()=>command('undo',{digest:row.digest})))}>返回编辑副本继续修复</button>}
-        {(update?.state==='INSTALLED'||(update?.state==='READY'&&row.state==='APPLIED'&&row.resolution==='open'))&&!confirm&&<button disabled={busy} onClick={()=>setConfirm(update?.state==='READY'?'install':'rollback')}>{update?.state==='READY'?(upgrade?'安装已验证的升级':'安装已验证的修复'):'恢复上一版'}</button>}
-        {confirm&&<div><p>{confirm==='install'?'安装后将重启当前 Workdesk 实例。':'将恢复安装此修复前的程序并重启。'}</p>
-          <button disabled={busy} onClick={()=>act(()=>doRefresh(async()=>{await command(confirm,{digest:row.digest,confirmed:true});setConfirm('');}))}>确认并重启</button> <button onClick={()=>setConfirm('')}>取消</button></div>}</div>}
+        <h3>程序更新</h3>
+        {previousUpdate&&<details><summary>上次验证{update?.state==='FAILED'?'失败':'通过'}</summary><p>{update?.message||'已保留上次验证记录。'}</p></details>}
+        {row.files&&<details><summary>{row.state==='REVERTED'?'查看上次改动':'查看改动'}</summary><pre>{row.files}</pre><pre>{row.patch}</pre></details>}
+        <p role={currentUpdate?.state==='FAILED'?'alert':'status'} className={currentUpdate?.state==='FAILED'?'mc-error':undefined}>
+          {currentUpdate?label(currentUpdate.state):row.state==='REVERTED'?'已返回编辑副本，保留伙伴的改动。':label(row.state)}
+          {currentUpdate?.message&&' · '+currentUpdate.message}</p>
+        {row.resolution==='open'&&!updating&&['NONE','FAILED','ROLLED_BACK'].includes(currentUpdate?.state||'NONE')&&<>
+          <small>可更新界面、核心和业务代码。{row.files?.split('\n').some(line=>line.endsWith('\ttools/check_workspace_chat.cjs'))
+            ?'聊天检查脚本 check_workspace_chat.cjs 只用于核对，不随修复安装。'
+            :'测试和文档只用于核对。'}其他工具、启动器和安装组件需完整发行包。</small>
+          <div className="mc-actions">
+            <button disabled={blocked} onClick={()=>act('update',verify,'正在核对改动并提交验证…')}>{upgrade?'验证升级':'验证修复'}</button>
+            {currentUpdate?.state==='FAILED'&&row.state==='APPLIED'&&<button disabled={blocked} onClick={()=>act('update',()=>command('undo',{digest:row.digest}),'正在返回编辑副本…')}>返回编辑副本继续修复</button>}
+          </div></>}
+        {switchAction&&confirm!==switchAction&&<button disabled={blocked} onClick={()=>setConfirm(switchAction)}>{switchAction==='install'?(upgrade?'安装已验证的升级':'安装已验证的修复'):'恢复上一版'}</button>}
+        {confirm&&confirm===switchAction&&<div><p>{confirm==='install'?'安装后将重启当前 Workdesk 实例。':'将恢复安装此修复前的程序并重启。'}</p>
+          <button disabled={blocked} onClick={()=>act('update',async()=>{await command(confirm,{digest:row.digest,confirmed:true});setConfirm('');},'正在提交确认…')}>确认并重启</button> <button disabled={blocked} onClick={()=>setConfirm('')}>取消</button></div>}</div>}
+      {feedback('update')}
       {!running&&!updating&&<div className="mc-actions">{(row.resolution==='open'?[['resolved',upgrade?'验收完成':'标记已解决'],['unresolved',upgrade?'暂未达成':'标记未解决']]:[['open','重新打开']]).map(([value,title])=>
-        <button key={value} disabled={busy} onClick={()=>act(()=>doRefresh(()=>command('resolve',{resolution:value})))}>{title}</button>)}</div>}
+        <button key={value} disabled={blocked} onClick={()=>act('resolve',()=>command('resolve',{resolution:value}),'正在更新记录…',value==='open'?'已重新打开。':'已'+title+'。')}>{title}</button>)}</div>}
+      {feedback('resolve')}
     </section>{!upgrade&&row.resolution==='unresolved'&&<IssueFeedback id={row.id}/>}</>:!error&&<p role="status">正在读取维护记录…</p>}
   </main>;
 }

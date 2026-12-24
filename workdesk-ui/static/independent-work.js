@@ -75,6 +75,7 @@ window.WorkdeskIndependent = function(B) {
     if(reset||!current||current.id!==id)current={id,cursor:0,events:new Map()};
     for(let page=0;page<8;page++){
       const detail=await call('task?id='+encodeURIComponent(id)+'&after='+current.cursor);
+      if(reset&&document.body.hasAttribute('data-v21-chrome')&&/^#(?:workspace|maintenance)\//.test(detail.record_href||''))return detail;
       for(const e of detail.events)current.events.set(e.seq,e);
       const before=current.cursor;current.cursor=detail.cursor;
       current.detail={...detail,events:[...current.events.values()].sort((a,b)=>a.seq-b.seq)};

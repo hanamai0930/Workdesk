@@ -122,6 +122,9 @@ workspaceStage.hidden=!workspaceLaunch;
 legacySurface.inert=workspaceLaunch;
 legacySurface.style.display=workspaceLaunch?'none':'';
 legacySurface.after(workspaceStage);
+// Select the frame once, before mounting any menu or sidebar. It must not
+// depend on which detail URL was opened first.
+document.body.toggleAttribute('data-v21-chrome',document.documentElement.dataset.workdeskChannel==='development');
 renderInto(legacySurface,<Shell/>);
 window.WorkdeskReact = {
   version: 'react19-assistant-ui-shadcn-v1',
@@ -189,7 +192,10 @@ window.WorkdeskReact = {
     </Suspense>);
   },
 };
-for(const id of ['wb-sidebar','wb-header-actions','wb-dialog','wb-overlays','search-results']) ownHost(document.getElementById(id)!);
+for(const id of ['wb-sidebar','wb-header-actions','wb-dialog','wb-overlays','search-results']){
+  const host=document.getElementById(id);
+  if(host)ownHost(host);
+}
 
 // Retain audited command/state controllers as classic scripts during the view
 // migration. They cannot render before React and the module boundary exist.

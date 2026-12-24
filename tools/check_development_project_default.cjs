@@ -13,7 +13,7 @@ async function render({channel='development',defaultId='repo',selected='',draft=
   const projects=[{id:'repo',name:'Development repo',root:'C:/development/repo',scene:'development'},
     {id:'other',name:'Other project',root:'C:/selected-project',scene:'documents'}];
   const sandbox={
-    document:{documentElement:{dataset:{workdeskChannel:channel,workdeskDefaultProject:defaultId}},body:{dataset:{}},querySelectorAll:()=>[],addEventListener(){}},
+    document:{documentElement:{dataset:{workdeskChannel:channel,workdeskDefaultProject:defaultId}},body:{dataset:{},hasAttribute:key=>channel==='development'&&key==='data-v21-chrome'},getElementById:()=>null,querySelector:()=>null,querySelectorAll:()=>[],addEventListener(){}},
     location:{hash:task?'#work/task/history':'#work'},state:{},addEventListener(){},setTimeout(){},clearTimeout(){},
     matchMedia:()=>({matches:false}),esc:value=>String(value??''),icon:()=>'',getLocal:(_,fallback)=>fallback,setLocal(){},
     errorPage:message=>{lastError=message;return message;},toast(){},copyText(){},structuredClone,

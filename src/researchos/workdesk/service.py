@@ -196,6 +196,11 @@ class Service(TaskDraftCommands, TaskExecutionCommands):
             attempts=[self.store.attempt_row(r) for r in db.execute('SELECT * FROM attempts WHERE task_id=? ORDER BY started',(identity,))]
             from .maintenance_referral import attempt_referrals
             referrals=attempt_referrals(db,identity)
+            # Old bookmarks and external links to a task may have a more specific destination.
+            # Keep ownership separate from a referral filed *from* an unrelated task.
+            from .record_catalog import task_destination
+            destination = task_destination(db, self.locations.user, identity,
+                                           attempts[0].get('workspace') if attempts else None) if not cursor else None
             reverted={a for r in db.execute("SELECT payload FROM events WHERE task_id=? AND kind='native_history_reverted'",(identity,)) for a in json.loads(r[0]).get('attempt_ids',[])}
             for attempt in attempts:
                 if attempt['id'] in referrals:attempt['maintenance_request_id']=referrals[attempt['id']]
@@ -239,7 +244,8 @@ class Service(TaskDraftCommands, TaskExecutionCommands):
                 linked=db.execute("SELECT id FROM core_partner_objects WHERE kind='run' AND json_extract(data,'$.parent_task_id')=? AND json_extract(data,'$.parent_attempt_id')=?",(identity,attempts[-1]['id'] if attempts else None)).fetchone()
             if linked:
                 task['partner_run_id']=linked[0]
-        return {'task':task,'work_items':work_items,'attempts':attempts,'events':events,'cursor':events[-1]['seq'] if events else int(cursor),
+        return {**({'record_href':destination} if destination else {}),
+                'task':task,'work_items':work_items,'attempts':attempts,'events':events,'cursor':events[-1]['seq'] if events else int(cursor),
                 'native_controls':self._native_control_rows(identity),
                 'independent_service':independent_service,
                 'has_more_events':bool(latest>(events[-1]['seq'] if events else int(cursor))),

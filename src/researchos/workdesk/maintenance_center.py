@@ -4,7 +4,8 @@ from pathlib import Path
 import time
 from uuid import UUID
 
-from .store import TERMINAL, canonical
+from .maintenance_source import DELIVERY_SCOPE
+from .store import canonical
 
 
 def start(service, db, p):
@@ -30,12 +31,26 @@ def start(service, db, p):
     note = p.get('note', '')
     if not isinstance(note, str) or len(note) > 4000:
         raise ValueError('补充说明最多 4000 字。')
+    same_access_followup = False
+    needs_delivery_note = False
     if row.get('task_id'):
-        prior = db.execute('SELECT id,owner,state FROM attempts WHERE task_id=? ORDER BY started DESC LIMIT 1', (row['task_id'],)).fetchone()
-        if not prior or prior['state'] not in TERMINAL or prior['id'] != row.get('attempt_id'):
-            raise ValueError('原回合仍在运行或已变化，请到原工作核对。')
+        prior = db.execute('SELECT id,owner,state,workspace FROM attempts WHERE task_id=? '
+                           'ORDER BY started DESC,rowid DESC LIMIT 1', (row['task_id'],)).fetchone()
+        if not prior or prior['state'] != 'COMPLETED' or prior['id'] != row.get('attempt_id'):
+            raise ValueError('原回合未正常完成或已变化，请查看工作过程。')
+        if Path(prior['workspace']) != expected:
+            raise ValueError('原回合所在目录与维护编辑副本不一致，未发送。')
         if not note.strip():
             raise ValueError('请说明要继续检查什么。')
+        spec = service.store.task(row['task_id'], db)['spec']
+        binding = spec.get('partner_connection') or {}
+        for field, current in (('connection', binding.get('id')), ('model', spec['model']), ('provider', spec['provider'])):
+            if row.get(field) and row[field] != current:
+                raise ValueError('维护记录与原伙伴连接或型号不一致，未发送。')
+        # The ordinary Work path verifies the prior receipt and exits before reserving a new
+        # session. It prefers native resume and never retries an ambiguous dispatch.
+        same_access_followup = spec.get('access') == 'full'
+        needs_delivery_note = DELIVERY_SCOPE not in spec['goal']
         payload = {'task_id': row['task_id'], 'owner': prior['owner'], 'attempt_id': prior['id'], 'goal': note.strip()}
     else:
         if not all(isinstance(p.get(k),str) and p[k].strip() for k in ('model','provider','connection_id','connection_revision')):
@@ -58,16 +73,20 @@ def start(service, db, p):
             goal += ('请诊断所报告的 Workdesk 问题，说明依据。需要改动时在当前编辑副本修复、运行相关检查，'
                      '暂存要交付的新文件。')
         goal += '请在答复中给出结果或具体阻碍。切换正在使用的程序由维护中心处理。'
-        payload = {'project_id': project['project_id'], 'work_scene': 'development', 'goal': goal,
+        payload = {'project_id': project['project_id'], 'work_scene': 'development', 'goal': goal + '\n\n' + DELIVERY_SCOPE,
                    'connection_id':p['connection_id'], 'connection_revision':p['connection_revision'],
                    'provider':p['provider'], 'model':p['model']}
     payload['access'] = 'full'
     service.monitor.guard(db, payload)
     payload, selection = service.resources.before(db, 'independent.send', payload)
-    receipt = service.file_inspector.send(db, payload)
+    receipt = service.file_inspector.send(db, payload, workspace_followup=same_access_followup)
     # Service.command records the ordinary resource receipt and launches after this transaction commits.
     if selection is not None:
         raise ValueError('维护会话应绑定所选连接。')
+    if needs_delivery_note:
+        # Legacy tickets lack the delivery policy in their goal. Supply it to the worker
+        # without attributing it to the user in execution_reserved or single_task_continued.
+        receipt['note'] += '\n\n' + DELIVERY_SCOPE
     row.update(task_id=receipt['task_id'], attempt_id=receipt['launch_attempt'], turn=turn + 1,
                state='DRAFT', digest='', patch='', files='', updated=int(time.time()*1000))
     if not turn:
