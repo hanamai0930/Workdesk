@@ -1,10 +1,12 @@
-# Workdesk 2.0
+# Workdesk 2.1
 
 ![Workdesk 的白色 W 标志与项目空间示意。可以讨论目标、执行项目、整理资料并核对成果。](docs/assets/handbook/cover.png)
 
 Workdesk 是面向 Windows 的本地 AI 工作台。你可以带着材料向模型提问，和不同伙伴讨论目标，把明确的工作交给官方工作端，再回到同一项目核对文件和验收结果。
 
-**[下载 Workdesk 2.0.0](https://github.com/hanamai0930/Workdesk/releases/tag/v2.0.0)** · [安装与升级](docs/INSTALL.md) · [使用指南](docs/USER_GUIDE.md) · [参与贡献](CONTRIBUTING.md)
+**[发行记录](https://github.com/hanamai0930/Workdesk/releases)** · [安装与升级](docs/INSTALL.md) · [使用指南](docs/USER_GUIDE.md) · [参与贡献](CONTRIBUTING.md)
+
+2.1 将 Chat 和 Work 放在同一个工作区，私聊、群聊和工作记录可从同一位置切换。资料空间可按话题、项目和伙伴查看记忆、追溯原文并更正内容。
 
 ## 你可以用它做什么
 
@@ -21,11 +23,11 @@ Workdesk 组织项目和协作。模型服务负责推理，各模型的官方�
 
 ## 在 Windows 上开始
 
-1. 打开[正式发行页](https://github.com/hanamai0930/Workdesk/releases/tag/v2.0.0)，从百度网盘统一入口进入 `v2.0.0`。解压完整包并运行 `Workdesk-Setup-2.0.0-x64.exe`。
-2. 从开始菜单打开 **Workdesk**。先做本机文档可以直接进入 **资料空间**。要使用模型，打开 **设置 → 账号与模型** 配置自己的连接。
+1. 解压 Windows x64 完整包，核对 SHA-256 后运行 `Workdesk-Setup-2.1.0-x64.exe`。按名称和版本选装所需伙伴。
+2. 从开始菜单打开 **Workdesk**。先做本机文档可以直接进入 **资料空间**。要使用模型，打开 **设置 → 伙伴连接** 配置自己的连接。
 3. 需要暂时离开时，关窗口会把程序收进系统托盘，手头的任务继续运行。要关闭程序，从托盘菜单选择 **退出 Workdesk**。
 
-安装目标为 **Windows 10 1809 或更新版本 x64、Windows 11 x64**。本次 Windows 11 的实测范围见[正式发行页](https://github.com/hanamai0930/Workdesk/releases/tag/v2.0.0)。升级、卸载、校验文件和运行库说明见[安装指南](docs/INSTALL.md)。
+安装目标为 **Windows 10 1809 或更新版本 x64、Windows 11 x64**。升级、卸载、校验文件和运行库说明见[安装指南](docs/INSTALL.md)。
 
 ## 读指南，选你需要的一卷
 

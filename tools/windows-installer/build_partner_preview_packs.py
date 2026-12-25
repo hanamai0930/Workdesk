@@ -1,4 +1,4 @@
-"""Build Windows x64 offline .wdpa v1 packages for the Workdesk 1.2 local installer preview."""
+"""Build and verify the eight versioned Windows x64 offline Workdesk packages."""
 from __future__ import annotations
 
 import argparse
@@ -14,8 +14,20 @@ import tempfile
 
 REPOSITORY = Path(__file__).resolve().parents[2]
 FEATURES = REPOSITORY / "src/researchos/workdesk/partners/native_features.json"
-NAMES = {"codex": "Codex", "deepseek": "DeepSeek", "qwen": "Qwen", "claude": "Claude",
+NAMES = {"codex": "ChatGPT (Codex)", "deepseek": "DeepSeek", "qwen": "Qwen", "claude": "Claude",
          "grok": "Grok", "gemini": "Gemini", "kimi": "Kimi", "glm": "GLM"}
+# An explicit release identity, independent of the version of Workdesk and of
+# which authentication routes have qualified for automatic thread resumption.
+RELEASES = (
+    "codex-0.174.0-windows-amd64-347f30bf0aec023d",
+    "deepseek-0.2.2-rc.5-windows-amd64-c4b343ff0602332a",
+    "qwen-0.28.4-windows-amd64-2a195c80308ee3de",
+    "claude-2.1.332-windows-amd64-081538ebd1276b11",
+    "grok-2.0.9-windows-amd64-06e305fc890b800c",
+    "gemini-1.5.25-windows-amd64-78b68aa31b0ad7f5",
+    "kimi-2.8.0-windows-amd64-94a3c94be41b0d78",
+    "glm-4.0.0-windows-amd64-be5b481588eb2cc6",
+)
 MAGIC = b"WDPARTNER\x01"
 # node.exe and its LICENSE match the pinned upstream Windows x64 v24.14.0 ZIP.
 NODE_ID = "node-v24.14.0-windows-amd64"
@@ -182,18 +194,18 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--components", type=Path, required=True)
     parser.add_argument("--out", type=Path, required=True)
+    parser.add_argument("--workers", type=int, choices=(1, 2, 3), default=2)
     args = parser.parse_args()
     root, output = args.components.resolve(), args.out.resolve()
     checked(not output.is_relative_to(root), "Package output must be outside the component store")
     output.mkdir(parents=True, exist_ok=True)
     releases = load(FEATURES)["releases"]
-    # The previous GLM variant lacked account support. Select the verified release supporting both routes.
-    selected = [(r, f) for r, f in releases.items() if set(f["resume"]["routes"]) == {"account", "api"}]
+    selected = [(r, releases[r]) for r in RELEASES]
     checked(len(selected) == len(NAMES) and {f["partner_id"] for _, f in selected} == set(NAMES),
-            "Expected exactly one dual-interface release for each partner")
+            "Expected exactly one qualified release for each partner")
     selected.sort(key=lambda item: item[1]["partner_id"] != "deepseek")
     results = {}
-    with ThreadPoolExecutor(max_workers=3) as pool:
+    with ThreadPoolExecutor(max_workers=args.workers) as pool:
         jobs = [pool.submit(build_one, root, output, r, f) for r, f in selected]
         for job in as_completed(jobs):
             item = job.result()

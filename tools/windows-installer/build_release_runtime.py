@@ -84,11 +84,12 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--output', type=Path, required=True)
     parser.add_argument('--runtime-source', type=Path, required=True)
+    parser.add_argument('--desktop-root', type=Path, default=BASE, help='Isolated build root containing runtime/workdesk-desktop')
     parser.add_argument('--core', type=Path, required=True)
     parser.add_argument('--ui-dist', type=Path, default=BASE / 'workdesk-ui/dist',
                         help='Production UI build to include, including its Vite manifest.')
-    parser.add_argument('--version', default='1.2.1')
-    parser.add_argument('--file-version', default='1.2.1.0')
+    parser.add_argument('--version', default='2.1.0')
+    parser.add_argument('--file-version', default='2.1.0.0')
     parser.add_argument('--document-site', type=Path)
     parser.add_argument('--tex', type=Path)
     args = parser.parse_args()
@@ -130,13 +131,14 @@ def main():
     if helper.exists():
         copy_file(helper, target / 'tools/partner_command.py')
     pointer = Path('runtime/workdesk-desktop/current.json')
-    desktop = json.loads((BASE / pointer).read_text(encoding='utf-8-sig'))['executable']
-    binary = (BASE / pointer.parent / desktop).resolve()
-    if not binary.is_relative_to(BASE / pointer.parent) or binary.name != 'Workdesk.Desktop.exe':
+    host = args.desktop_root.resolve()
+    desktop = json.loads((host / pointer).read_text(encoding='utf-8-sig'))['executable']
+    binary = (host / pointer.parent / desktop).resolve()
+    if not binary.is_relative_to(host / pointer.parent) or binary.name != 'Workdesk.Desktop.exe':
         raise ValueError('Desktop selection invalid.')
-    copy_file(BASE / pointer, target / pointer)
+    copy_file(host / pointer, target / pointer)
     for name in ('Workdesk.Desktop.exe', 'Microsoft.Web.WebView2.Core.dll', 'Microsoft.Web.WebView2.WinForms.dll', 'WebView2Loader.dll'):
-        copy_file(binary.parent / name, target / binary.parent.relative_to(BASE) / name)
+        copy_file(binary.parent / name, target / binary.parent.relative_to(host) / name)
     core = target / 'runtime/workdesk-core/workdesk-core.exe'
     copy_file(args.core, core)
     with tempfile.TemporaryDirectory(prefix='workdesk-build-') as temp:
@@ -150,7 +152,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='workdesk-launcher-') as temp:
         launcher = Path(temp) / 'WorkdeskReleaseLauncher.cs'
         source_text = (BASE / 'tools/windows-installer/WorkdeskReleaseLauncher.cs').read_text(encoding='utf-8-sig')
-        launcher.write_text(source_text.replace('1.2.1.0', args.file_version), encoding='utf-8-sig')
+        launcher.write_text(source_text.replace('2.1.0.0', args.file_version), encoding='utf-8-sig')
         subprocess.run([compiler, '/nologo', '/target:winexe', '/platform:x64', '/optimize+', '/reference:System.Windows.Forms.dll',
                     '/win32icon:' + str(BASE / 'workdesk-ui/desktop/workdesk.ico'), '/out:' + str(target / 'Workdesk.exe'), launcher], check=True)
     print(manifest['implementation_revision'])

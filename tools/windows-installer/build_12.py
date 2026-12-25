@@ -1,4 +1,4 @@
-"""Build the Windows 1.2 installer from the verified standalone release tree and selector."""
+"""Build the Windows installer from the verified standalone release tree and selector."""
 from __future__ import annotations
 
 import argparse
@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 
 REPO = Path(__file__).resolve().parents[2]
-VERSION = "1.2.1"
+VERSION = "2.1.0"
 NAME = f"Workdesk-Setup-{VERSION}-x64.exe"
 WEBVIEW = "MicrosoftEdgeWebView2RuntimeInstallerX64.exe"
 WEBVIEW_HASH = "47bc51387aff95c1275ce38cfbbb5fbab99b43b33214049877bbcdbcc7a970d5"
@@ -59,7 +59,12 @@ def notices(previous, frontend_lock, modcache, go, destination, inventory_file=N
     libs = re.findall(r"^\s*([\w./-]+)\s+(v[\w.+-]+)(?:\s+//.*)?$", (REPO / "core/go.mod").read_text("utf-8"), re.M)
     for module, version in libs:
         name = module + "@" + version
-        files = [f for f in (modcache / name).iterdir() if f.is_file() and NOTICE.match(f.name)]
+        src = modcache / name
+        # Some indirect modules are not downloaded for the Windows build.
+        # Only accept an archived notice with the exact same module and version.
+        if not src.is_dir():
+            src = previous / "Go" / name.replace("/", "+")
+        files = [f for f in src.iterdir() if f.is_file() and NOTICE.match(f.name)]
         if not files:
             raise ValueError("Missing Go module notice: " + name)
         target = destination / "Go" / name.replace("/", "+")
@@ -96,6 +101,19 @@ def build(args):
     catalog = json.loads((root / "partners/catalog.json").read_text(encoding="utf-8-sig"))
     if len(catalog["partners"]) != 8 or any(not p["file"].endswith(".wdpa") for p in catalog["partners"]):
         raise ValueError("Eight current .wdpa partners required.")
+    from build_partner_preview_packs import RELEASES
+    if tuple(p["release_id"] for p in catalog["partners"]) != RELEASES:
+        raise ValueError("Unexpected release identity or ordering in partner catalog.")
+    pins = (REPO / "core/internal/components/bundle_pins.go").read_text("utf-8")
+    for p in catalog["partners"]:
+        if (p["file"] != "Workdesk-Partner-" + p["release_id"] + ".wdpa" or
+                not p["release_id"].startswith(p["id"] + "-" + p["version"] + "-windows-amd64-")):
+            raise ValueError("Partner name or version mismatch: " + p["file"])
+        path = root / "partners" / p["file"]
+        fields = ", ".join(json.dumps(p[k]) for k in ("version", "release_id", "sha256", "bytes", "component_bytes"))
+        if (not re.search(re.escape(json.dumps(p["id"])) + r":\s*\{" + re.escape(fields) + r"\}", pins)
+                or path.stat().st_size != p["bytes"] or digest(path) != p["sha256"]):
+            raise ValueError("Offline package does not match the core pin: " + p["file"])
     filename = f"Workdesk-Setup-{args.version}-x64.exe"
     tmpdir = root / "setup-build"
     tmpdir.mkdir(exist_ok=True)
@@ -134,7 +152,7 @@ if __name__ == "__main__":
     parser.add_argument("--frontend-lock", type=Path)
     parser.add_argument("--frontend-inventory", type=Path, help="Verified output of build-release-ui.mjs")
     parser.add_argument("--version", default=VERSION)
-    parser.add_argument("--file-version", default="1.2.1.0")
+    parser.add_argument("--file-version", default="2.1.0.0")
     args = parser.parse_args()
     if not args.previous_inputs and not (args.license_inputs and args.frontend_lock):
         parser.error("supply --license-inputs and --frontend-lock or --previous-inputs")

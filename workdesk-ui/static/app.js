@@ -134,8 +134,11 @@ async function route(){
   }
   const official=/^official-chat(?:\/|$)/.test(requested);
   // Keep the installed app's initial connection check for the generic Work entry.
-  const startWork=requested==='workspace//group/work'&&document.documentElement.dataset.workdeskChannel==='release';
-  const localResources=!startWork&&(official||/^(?:resources|workspace|discussion|maintenance|chat)(?:\/|$)/.test(requested));
+  const installed=document.documentElement.dataset.workdeskChannel==='release';
+  const startWork=requested==='workspace//group/work'&&installed;
+  // A local-only installation must be able to back up and update before sign-in.
+  const localSettings=installed&&/^(?:settings|libraries)(?:\/|$)/.test(requested);
+  const localResources=!startWork&&(localSettings||official||/^(?:resources|workspace|discussion|maintenance|chat)(?:\/|$)/.test(requested));
   const partnerAccess=/^settings\/(?:accounts|partners)(?:\/|$)|^work\/partners(?:\/|$)/.test(requested);
   let current=requested,connectionStatus=null,requireSetup=false;
   // Resolve code alongside the connection check. Only the final authorised

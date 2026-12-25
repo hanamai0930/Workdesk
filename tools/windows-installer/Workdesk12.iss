@@ -1,10 +1,10 @@
-; Workdesk 1.2 per-user installer. Build with build_12.py.
+; Per-user installer. Keep the registration ID for existing installations.
 #define ProductId "Workdesk-1.2-Windows-x64"
 #define OfflineWebView "MicrosoftEdgeWebView2RuntimeInstallerX64.exe"
 
 #ifndef DisplayVersion
-#define DisplayVersion "1.2.1"
-#define FileVersion "1.2.1.0"
+#define DisplayVersion "2.1.0"
+#define FileVersion "2.1.0.0"
 #endif
 #if Int(Copy(FileVersion, 1, Pos(".", FileVersion) - 1)) >= 2
 #define CurrentBrand
@@ -28,7 +28,8 @@ DefaultGroupName={#VisibleName}
 UninstallDisplayName=Workdesk {#DisplayVersion}
 #endif
 AppPublisher=Workdesk
-DefaultDirName={localappdata}\Programs\Workdesk-1.2
+DefaultDirName={localappdata}\Programs\Workdesk
+UsePreviousAppDir=yes
 UninstallDisplayIcon={app}\Workdesk.exe
 VersionInfoVersion={#FileVersion}
 VersionInfoDescription=Workdesk {#DisplayVersion} Windows x64 Installer
@@ -250,7 +251,7 @@ begin
   end else if DuringUninstall and LegacyLinkLog and (SavedForeign.IndexOf(Path) < 0) then begin
     { RC3 and earlier uninstall logs delete by pathname even after a user retargets a link. }
     CopyName := ExpandConstant('{tmp}\wd-shortcut-') + IntToStr(SavedForeign.Count) + '.lnk';
-    if not FileCopy(Path, CopyName, True) then RaiseException('无法保留已有快捷方式：' + Path);
+    if not CopyFile(Path, CopyName, True) then RaiseException('无法保留已有快捷方式：' + Path);
     SavedForeign.Add(Path);
   end;
 end;
@@ -362,7 +363,7 @@ begin
     Path := SavedForeign[I];
     if not FileExists(Path) then begin
       Backup := ExpandConstant('{tmp}\wd-shortcut-') + IntToStr(I) + '.lnk';
-      if not ForceDirectories(ExtractFileDir(Path)) or not FileCopy(Backup, Path, True) then
+      if not ForceDirectories(ExtractFileDir(Path)) or not CopyFile(Backup, Path, True) then
         Log('Could not restore shortcut from ' + Backup + ' to ' + Path);
     end;
   end;
@@ -529,13 +530,30 @@ begin
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
-var Code: Integer; Folder: String;
+var Code: Integer; Folder, Previous, Identity, Profile: String;
 begin
   Result := '';
   Folder := ExpandConstant('{app}');
   if not DestinationAllowed(Folder) then begin Result := '安装目标目录不适用。'; Exit; end;
   if not AppStopped(Folder) then begin Result := '请先退出正在运行的 {#VisibleName}，再到原安装位置更新。当前版本从系统托盘退出；较早版本请使用原开始菜单中的停止入口。'; Exit; end;
 #ifdef CurrentBrand
+  if not RegQueryStringValue(HKCU64, UninstallKey, 'InstallLocation', Previous) then begin
+    Identity := Copy(GetSHA256OfString(UTF8Encode(Lowercase(RemoveBackslashUnlessRoot(ExpandFileName(Folder))))), 1, 16);
+    Profile := ExpandConstant('{localappdata}\Workdesk-v1.2\instances\') + Identity;
+    if DirExists(Profile) then begin
+      if HasReparseParent(Profile) or not FileExists(AddBackslash(Profile) + 'instance.json') then begin
+        Result := '此位置有未能核对的旧资料。请选择新的空目录，或先核对原安装资料。'; Exit;
+      end;
+      if not WizardSilent then begin
+        if MsgBox('此安装位置保留了以前的 Workdesk 资料。继续安装将沿用原资料和设置。' + #13#10 +
+          Profile + #13#10 + '要继续吗？如需空白工作台，请选“否”并更换安装目录。', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) <> IDYES then begin
+          Result := '请返回选择其他空目录。原资料已保留。'; Exit;
+        end;
+      end else if (ExpandConstant('{param:RESUME|0}') <> '1') then begin
+        Result := '此位置有保留的实例资料。请使用交互安装确认沿用，或指定 /RESUME=1。'; Exit;
+      end;
+    end;
+  end;
   if not PreservePreviousCaches(Folder) then begin
     Result := '未能移存上次安装留下的 Python 缓存。请核对原目录后重试。'; Exit;
   end;
@@ -576,7 +594,7 @@ begin
     if not FileExists(Target) then begin
       Stage := Target + '.' + IntToStr(InstallerProcessId) + '.partial';
       try
-        if not FileCopy(Original, Stage, False) then RaiseException('更新恢复包复制失败。');
+        if not CopyFile(Original, Stage, False) then RaiseException('更新恢复包复制失败。');
         if CompareText(Hash,GetSHA256OfFile(Stage)) <> 0 then RaiseException('暂存的恢复包摘要不符。');
         if not RenameFile(Stage,Target) and not FileExists(Target) then RaiseException('保存更新恢复包失败。');
       finally

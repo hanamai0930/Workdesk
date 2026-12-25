@@ -118,7 +118,10 @@ namespace Workdesk.Installation
             partners = order.Select(id => catalog[id]).ToArray();
             foreach (var p in partners)
             {
-                if (!IsPartnerFile(p.file) || p.file != Path.GetFileName(p.file) ||
+                if (String.IsNullOrWhiteSpace(p.version) || String.IsNullOrWhiteSpace(p.release_id) ||
+                    !p.release_id.StartsWith(p.id + "-" + p.version + "-windows-amd64-", StringComparison.Ordinal) ||
+                    p.file != "Workdesk-Partner-" + p.release_id + PackageExtension ||
+                    !IsPartnerFile(p.file) || p.file != Path.GetFileName(p.file) ||
                     p.bytes <= PackageHeader.Length || p.component_bytes <= 0 || p.dependencies == null ||
                     p.installed_bytes != p.component_bytes + p.dependencies.Sum(d => d.bytes) ||
                     String.IsNullOrEmpty(p.sha256) || p.sha256.Length != 64)
@@ -199,7 +202,9 @@ namespace Workdesk.Installation
         void AddRow(Partner p)
         {
             var grid = Columns();
-            var name = new TextBlock { Text = p.name, FontWeight = FontWeights.SemiBold, VerticalAlignment = VerticalAlignment.Center };
+            var name = new StackPanel { VerticalAlignment = VerticalAlignment.Center, ToolTip = p.file };
+            name.Children.Add(new TextBlock { Text = p.name, FontWeight = FontWeights.SemiBold, FontSize = 13 });
+            name.Children.Add(new TextBlock { Text = "v" + p.version, Foreground = muted, FontSize = 12 });
             if (!confirming)
             {
                 var label = new StackPanel { Orientation = Orientation.Horizontal };
@@ -210,10 +215,10 @@ namespace Workdesk.Installation
                 var check = new CheckBox {
                     Content = label, IsChecked = selected.Contains(p.id), IsEnabled = !importing && !completed.Contains(p.id), Cursor = Cursors.Hand,
                     VerticalAlignment = VerticalAlignment.Stretch, VerticalContentAlignment = VerticalAlignment.Center,
-                    ToolTip = p.name + " " + p.version
+                    ToolTip = p.file
                 };
                 boxes.Add(p.id, check);
-                AutomationProperties.SetName(check, p.name);
+                AutomationProperties.SetName(check, p.name + " " + p.version);
                 check.Click += delegate {
                     if (check.IsChecked == true) selected.Add(p.id); else selected.Remove(p.id);
                     Totals();
@@ -551,6 +556,7 @@ namespace Workdesk.Installation
         public static int Main(string[] args)
         {
             bool test = args.Contains("--check");
+            if (test) RenderOptions.ProcessRenderMode = System.Windows.Interop.RenderMode.SoftwareOnly;
             string dir = AppDomain.CurrentDomain.BaseDirectory;
             try
             {
