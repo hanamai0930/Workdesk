@@ -3,8 +3,8 @@
 #define OfflineWebView "MicrosoftEdgeWebView2RuntimeInstallerX64.exe"
 
 #ifndef DisplayVersion
-#define DisplayVersion "2.1.2"
-#define FileVersion "2.1.2.0"
+#define DisplayVersion "2.1.3"
+#define FileVersion "2.1.3.0"
 #endif
 #if Int(Copy(FileVersion, 1, Pos(".", FileVersion) - 1)) >= 2
 #define CurrentBrand
@@ -20,6 +20,9 @@ AppVersion={#DisplayVersion}
 AppVerName=Workdesk
 UninstallDisplayName=Workdesk
 SetupIconFile=..\..\workdesk-ui\desktop\workdesk.ico
+; DestinationAllowed validates the folder. Relocation and reuse of saved
+; profiles have their own explicit confirmations in PrepareToInstall.
+DirExistsWarning=no
 UsePreviousGroup=no
 DefaultGroupName={code:StartGroup}
 #else
@@ -55,6 +58,11 @@ Name: "zhcn"; MessagesFile: "{#DependencyRoot}\ChineseSimplified.isl"
 
 #ifdef CurrentBrand
 [Messages]
+SetupAppTitle=Workdesk
+SetupWindowTitle=%1
+ExitSetupTitle=退出 Workdesk 向导
+ExitSetupMessage=操作尚未完成。确定退出向导吗？
+CannotContinue=无法继续。请返回上一步或点击“取消”退出。
 ConfirmUninstall=要卸载 %1 吗？%n%n请先保存窗口中的编辑。继续后将安全停止这份安装，再移除程序。正在执行的工作需要先结束或核对；项目和个人资料将保留。
 #endif
 
@@ -86,7 +94,12 @@ Name: "{group}\停止 {#VisibleName}"; Filename: "{app}\Workdesk.exe"; Parameter
 #endif
 
 [Run]
+#ifdef CurrentBrand
+Filename: "{app}\Workdesk-Partners.exe"; Parameters: "--package-dir ""{src}\partners"""; WorkingDir: "{app}"; Description: "管理工作伙伴（可选）"; Flags: postinstall skipifsilent unchecked; Check: OfferPartnerManagement
+Filename: "{app}\Workdesk-Partners.exe"; Parameters: "--package-dir ""{src}\partners"""; WorkingDir: "{app}"; Description: "选择要安装的工作伙伴"; Flags: postinstall skipifsilent; Check: OfferPartnerSetup
+#else
 Filename: "{app}\Workdesk-Partners.exe"; Parameters: "--package-dir ""{src}\partners"""; WorkingDir: "{app}"; Description: "选择要安装的工作伙伴"; Flags: postinstall skipifsilent; Check: ImportSucceeded
+#endif
 Filename: "{app}\Workdesk.exe"; WorkingDir: "{app}"; Description: "打开 {#VisibleName}"; Flags: postinstall nowait skipifsilent; Check: ImportSucceeded
 
 [UninstallDelete]
@@ -101,6 +114,8 @@ var
   MoveFrom, RecoveryExe, RecoveryHash, OldUninstaller: String;
   RemovedPrevious, BindingComplete: Boolean;
 #ifdef CurrentBrand
+  DetectedDir, DetectedVersion, OperationName, VersionSummary: String;
+  ExistingInstall: Boolean;
   PreviousGroup, PreviousGroupHistory, EffectiveSuffix: String;
   GroupChosen, LegacyLinkLog: Boolean;
   SavedForeign, OwnedLinks, OwnedKinds, EmptyGroups: TStringList;
@@ -120,6 +135,109 @@ begin
 end;
 
 #ifdef CurrentBrand
+{ Use the same per-user registration as the copy and relocation checks. A folder
+  with retained user data alone is not an installed copy. }
+function ReadRegistration(var Folder, Version: String): Boolean;
+begin
+  Folder := '';
+  Version := '';
+  Result := RegQueryStringValue(HKCU64, UninstallKey, 'InstallLocation', Folder);
+  if not Result then Exit;
+  Folder := RemoveBackslashUnlessRoot(Folder);
+  RegQueryStringValue(HKCU64, UninstallKey, 'DisplayVersion', Version);
+end;
+
+procedure InitializeWizard;
+var Installed, Target: Int64; Current: String; Order: Integer;
+begin
+  ExistingInstall := ReadRegistration(DetectedDir, DetectedVersion);
+  OperationName := '安装';
+  VersionSummary := '首次安装 Workdesk {#DisplayVersion}';
+  if not ExistingInstall then Exit;
+  OperationName := '更新';
+  Current := DetectedVersion;
+  Order := -1;
+  if (DetectedDir <> '') and GetPackedVersion(AddBackslash(DetectedDir) + 'Workdesk.exe', Installed) then begin
+    if Current = '' then Current := VersionToStr(Installed);
+    if StrToVersion('{#FileVersion}', Target) then Order := ComparePackedVersion(Installed, Target);
+  end;
+  if Current = '' then Current := '未知';
+  if Order > 0 then OperationName := '回退';
+  if Order = 0 then
+    VersionSummary := '已安装 Workdesk ' + Current + '，本次为同版本覆盖。'
+  else
+    VersionSummary := '当前版本 ' + Current + '    →    目标版本 {#DisplayVersion}';
+end;
+
+function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo,
+  MemoComponentsInfo, MemoGroupInfo, MemoTasksInfo: String): String;
+var TargetDir: String;
+begin
+  TargetDir := RemoveBackslashUnlessRoot(WizardDirValue);
+  Result := '';
+  if ExistingInstall then begin
+    if CompareText(DetectedDir, TargetDir) = 0 then
+      Result := '原位置' + OperationName + NewLine + Space + TargetDir
+    else
+      Result := '原位置' + NewLine + Space + DetectedDir + NewLine + NewLine +
+        '新位置' + NewLine + Space + TargetDir;
+    Result := Result + NewLine + NewLine + '保留当前资料、账号设置和已安装的工作伙伴。';
+  end else Result := MemoDirInfo;
+  if MemoTasksInfo <> '' then Result := Result + NewLine + NewLine + MemoTasksInfo;
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  WizardForm.Caption := OperationName + ' Workdesk';
+  case CurPageID of
+    wpSelectDir: begin
+      WizardForm.PageNameLabel.Caption := OperationName + ' Workdesk';
+      WizardForm.PageDescriptionLabel.Caption := VersionSummary;
+      if ExistingInstall then begin
+        WizardForm.SelectDirLabel.Caption := '已检测到 Workdesk。现有资料、账号设置和工作伙伴将保留。';
+        if OperationName = '回退' then
+          WizardForm.SelectDirLabel.Caption := '当前版本更高。请先备份资料，确认需要回退后再继续。';
+        WizardForm.SelectDirBrowseLabel.Caption := '确认下方的程序目录。如需更换位置，请点击“浏览”。';
+      end;
+    end;
+    wpSelectTasks: begin
+      WizardForm.PageNameLabel.Caption := OperationName + '选项';
+      WizardForm.PageDescriptionLabel.Caption := VersionSummary;
+      WizardForm.SelectTasksLabel.Caption := '选择本次' + OperationName + '时需要执行的附加操作。';
+    end;
+    wpReady: begin
+      WizardForm.PageNameLabel.Caption := '准备' + OperationName + ' Workdesk';
+      WizardForm.PageDescriptionLabel.Caption := VersionSummary;
+      WizardForm.ReadyLabel.Caption := '请核对以下信息，然后点击“' + OperationName + '”。';
+      if OperationName = '更新' then WizardForm.NextButton.Caption := '更新(&U)'
+      else if OperationName = '回退' then WizardForm.NextButton.Caption := '回退(&R)';
+    end;
+    wpPreparing: begin
+      WizardForm.PageNameLabel.Caption := '正在准备' + OperationName;
+      WizardForm.PageDescriptionLabel.Caption := VersionSummary;
+    end;
+    wpInstalling: begin
+      WizardForm.PageNameLabel.Caption := '正在' + OperationName + ' Workdesk';
+      WizardForm.PageDescriptionLabel.Caption := VersionSummary;
+    end;
+    wpFinished: begin
+      WizardForm.FinishedHeadingLabel.Caption := 'Workdesk ' + OperationName + '完成';
+      if not WizardForm.YesRadio.Visible then
+        WizardForm.FinishedLabel.Caption := 'Workdesk {#DisplayVersion} 已' + OperationName + '完成。点击“完成”退出向导。';
+    end;
+  end;
+end;
+
+function OfferPartnerManagement: Boolean;
+begin
+  Result := ExistingInstall and not ImportFailed;
+end;
+
+function OfferPartnerSetup: Boolean;
+begin
+  Result := not ExistingInstall and not ImportFailed;
+end;
+
 function SafeGroup(const Name: String): Boolean;
 var P: String;
 begin
@@ -656,13 +774,24 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var Code: Integer; Folder, Previous, Identity, Profile, Link, Info: String; Slot: AnsiString;
+    HasPrevious: Boolean;
 begin
   Result := '';
   MoveFrom := '';
+#ifdef CurrentBrand
+  HasPrevious := ReadRegistration(Previous, Info);
+  if (HasPrevious <> ExistingInstall) or
+     (CompareText(Previous, DetectedDir) <> 0) or (Info <> DetectedVersion) then begin
+    Result := 'Workdesk 的安装位置或版本已变化。请退出向导，重新打开此程序。';
+    Exit;
+  end;
+#else
+  HasPrevious := RegQueryStringValue(HKCU64, UninstallKey, 'InstallLocation', Previous);
+#endif
   Folder := RemoveBackslashUnlessRoot(ExpandFileName(ExpandConstant('{app}')));
   Log('Workdesk destination: ' + Folder);
   if not DestinationAllowed(Folder) then begin Result := '安装目标目录不适用。'; Exit; end;
-  if RegQueryStringValue(HKCU64, UninstallKey, 'InstallLocation', Previous) then begin
+  if HasPrevious then begin
     Previous := RemoveBackslashUnlessRoot(Previous);
     Result := InstalledStatus(Previous);
     if Result <> '' then Exit;
@@ -684,7 +813,7 @@ begin
     end;
   end;
 #ifdef CurrentBrand
-  if not RegQueryStringValue(HKCU64, UninstallKey, 'InstallLocation', Previous) then begin
+  if not HasPrevious then begin
     Identity := Copy(GetSHA256OfString(UTF8Encode(Lowercase(RemoveBackslashUnlessRoot(ExpandFileName(Folder))))), 1, 16);
     Link := ExpandConstant('{localappdata}\Workdesk-v1.2\bindings\') + Identity + '.slot';
     if FileExists(Link) then begin
