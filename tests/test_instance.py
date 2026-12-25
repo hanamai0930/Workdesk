@@ -14,9 +14,57 @@ from uuid import uuid4
 from types import SimpleNamespace
 
 sys.path.insert(0,str(Path(__file__).resolve().parents[1]/'src'))
-from researchos.workdesk.instance import load_profile,configure_environment,validate_locations
+from researchos.workdesk.instance import (
+    load_profile, configure_environment, validate_locations, release_binding, release_state_root,
+)
 from researchos.workdesk.paths import Locations
 from researchos.workdesk.client import Client
+
+
+class ReleaseMoveTests(unittest.TestCase):
+    def test_moving_preserves_active_instance_and_does_not_take_over_retained_profile(self):
+        from importlib.util import module_from_spec, spec_from_file_location
+        spec = spec_from_file_location('move', Path(__file__).resolve().parents[1]/'tools/release_relocate.py')
+        move = module_from_spec(spec)
+        spec.loader.exec_module(move)
+        with tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, {'LOCALAPPDATA': tmp}):
+            parent = Path(tmp).resolve() / 'Programs'
+            old, new, custom = parent/'Workdesk-1.2', parent/'Workdesk', parent/'自选 位置'
+            for app in (old, new, custom):
+                app.mkdir(parents=True)
+                (app/'release.json').write_text(json.dumps(dict(schema=1, channel='release',
+                    profile_layout=1, product='Workdesk')), encoding='utf8')
+            for app in (old, new):
+                root = release_state_root(app)
+                user = root/'user'
+                user.mkdir(parents=True)
+                (root/'instance.json').write_text(json.dumps(dict(schema=1, channel='release',
+                    instance_id=str(uuid4()), development_root=str(root), program_root=str(app),
+                    user_root=str(user), data_root=str(user/'libraries/main'), ui_port=23550,
+                    python_executable=str(app/'runtime/python/python.exe'))), encoding='utf8')
+            active, retained = load_profile(old), load_profile(new)
+            self.assertNotEqual(active['instance_id'], retained['instance_id'])
+            desktop = Path(active['user_root'])/'runtime/desktop/launch-identity.json'
+            desktop.parent.mkdir(parents=True)
+            desktop.write_bytes(b'old receipt')
+            move.prepare(old, new)
+            with patch.object(move, 'load_profile', side_effect=ValueError('verification failed')):
+                with self.assertRaises(ValueError):
+                    move.apply(old, new)
+            self.assertEqual(load_profile(old), active)
+            self.assertEqual(load_profile(new), retained)
+            self.assertEqual(desktop.read_bytes(), b'old receipt')
+            move.apply(old, new)
+            self.assertFalse(desktop.exists())
+            self.assertEqual(load_profile(new)['instance_id'], active['instance_id'])
+            move.prepare(new, custom)
+            move.apply(new, custom)
+            self.assertEqual(load_profile(custom)['user_root'], active['user_root'])
+            self.assertEqual(load_profile(new), retained)
+            for invalid in ('..', 'z'*16, 'a'*16):
+                release_binding(custom).write_text(invalid, encoding='ascii')
+                with self.assertRaises(ValueError):
+                    release_state_root(custom)
 
 
 class InstanceTests(unittest.TestCase):

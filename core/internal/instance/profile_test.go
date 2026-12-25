@@ -1,11 +1,52 @@
 package instance
 
 import (
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
 )
+
+func TestReleaseMoveKeepsOnlyBoundInstance(t *testing.T) {
+	local := t.TempDir()
+	t.Setenv("LOCALAPPDATA", local)
+	_, p := profileFixture(t)
+	app := filepath.Join(local, "Programs", "Workdesk")
+	p.Channel, p.ProgramRoot = "release", app
+	p.PythonExecutable = filepath.Join(app, "runtime", "python", "python.exe")
+	slot := "1111222233334444"
+	p.DevelopmentRoot = filepath.Join(local, "Workdesk-v1.2", "instances", slot)
+	p.UserRoot = filepath.Join(p.DevelopmentRoot, "user")
+	p.DataRoot = filepath.Join(p.UserRoot, "libraries", "main")
+	config := filepath.Join(p.DevelopmentRoot, "instance.json")
+	if err := os.MkdirAll(p.DataRoot, 0700); err != nil {
+		t.Fatal(err)
+	}
+	writeProfile(t, config, p)
+	hash := sha256.Sum256([]byte(comparable(app)))
+	link := filepath.Join(local, "Workdesk-v1.2", "bindings", fmt.Sprintf("%x.slot", hash[:8]))
+	if err := os.MkdirAll(filepath.Dir(link), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Load(config, app); err == nil {
+		t.Fatal("unbound instance accepted")
+	}
+	for _, value := range []string{"../../other", "1111222233334445", slot} {
+		if err := os.WriteFile(link, []byte(value), 0600); err != nil {
+			t.Fatal(err)
+		}
+		got, err := Load(config, app)
+		if value == slot {
+			if err != nil || got.InstanceID != p.InstanceID || got.UserRoot != p.UserRoot {
+				t.Fatalf("bound instance: %v", err)
+			}
+		} else if err == nil {
+			t.Fatal("foreign or malformed binding accepted")
+		}
+	}
+}
 
 func profileFixture(t *testing.T) (string, *Profile) {
 	t.Helper()

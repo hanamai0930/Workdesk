@@ -3,8 +3,8 @@
 #define OfflineWebView "MicrosoftEdgeWebView2RuntimeInstallerX64.exe"
 
 #ifndef DisplayVersion
-#define DisplayVersion "2.1.0"
-#define FileVersion "2.1.0.0"
+#define DisplayVersion "2.1.1"
+#define FileVersion "2.1.1.0"
 #endif
 #if Int(Copy(FileVersion, 1, Pos(".", FileVersion) - 1)) >= 2
 #define CurrentBrand
@@ -28,8 +28,8 @@ DefaultGroupName={#VisibleName}
 UninstallDisplayName=Workdesk {#DisplayVersion}
 #endif
 AppPublisher=Workdesk
-DefaultDirName={localappdata}\Programs\Workdesk
-UsePreviousAppDir=yes
+DefaultDirName={code:PreferredInstallDir}
+UsePreviousAppDir=no
 UninstallDisplayIcon={app}\Workdesk.exe
 VersionInfoVersion={#FileVersion}
 VersionInfoDescription=Workdesk {#DisplayVersion} Windows x64 Installer
@@ -64,9 +64,10 @@ Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: 
 
 [Files]
 Source: "{#ProgramRoot}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
-Source: "{#ToolsRoot}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs
 Source: "{#NoticesRoot}\*"; DestDir: "{app}\第三方许可与源码"; Flags: ignoreversion recursesubdirs
 Source: "{#DependencyRoot}\{#OfflineWebView}"; Flags: dontcopy nocompression
+; The old installation stays usable until all new program files have been copied.
+Source: "{#ToolsRoot}\Workdesk-Partners.exe"; DestDir: "{app}"; Flags: ignoreversion; AfterInstall: FinishProgramCopy
 
 [Icons]
 #ifdef CurrentBrand
@@ -97,12 +98,28 @@ const
   WebViewKey = 'Software\Microsoft\EdgeUpdate\Clients\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}';
 var
   ImportFailed: Boolean;
-
+  MoveFrom, RecoveryExe, RecoveryHash, OldUninstaller: String;
+  RemovedPrevious, BindingComplete: Boolean;
 #ifdef CurrentBrand
   PreviousGroup, PreviousGroupHistory, EffectiveSuffix: String;
   GroupChosen, LegacyLinkLog: Boolean;
   SavedForeign, OwnedLinks, OwnedKinds, EmptyGroups: TStringList;
+#endif
 
+function PreferredInstallDir(Param: String): String;
+var Previous, Leaf: String;
+begin
+  Result := ExpandConstant('{localappdata}\Programs\Workdesk');
+  if not RegQueryStringValue(HKCU64, UninstallKey, 'InstallLocation', Previous) then Exit;
+  Previous := RemoveBackslashUnlessRoot(Previous);
+  if Previous = '' then Exit;
+  Leaf := ExtractFileName(Previous);
+  if (CompareText(Leaf, 'Workdesk-1.2') = 0) or (CompareText(Leaf, 'Workdesk-1.3') = 0) then
+    Result := AddBackslash(ExtractFileDir(Previous)) + 'Workdesk'
+  else Result := Previous;
+end;
+
+#ifdef CurrentBrand
 function SafeGroup(const Name: String): Boolean;
 var P: String;
 begin
@@ -492,15 +509,123 @@ begin
 #endif
 end;
 
-function AppStopped(const Folder: String): Boolean;
-var Code: Integer; Previous, Exe: String;
+function InstalledStatus(const Folder: String): String;
+var Code, I: Integer; Exe: String; Output: TExecOutput;
 begin
-  Result := True;
-  if not RegQueryStringValue(HKCU64, UninstallKey, 'InstallLocation', Previous) then Exit;
-  Result := CompareText(AddBackslash(Folder),AddBackslash(Previous)) = 0;
-  if not Result then Exit;
+  Result := '';
   Exe := AddBackslash(Folder) + 'Workdesk.exe';
-  Result := FileExists(Exe) and Exec(Exe, '--check-stopped', Folder, SW_HIDE, ewWaitUntilTerminated, Code) and (Code = 0);
+  if HasReparseParent(Exe) or not FileExists(Exe) or not FileExists(AddBackslash(Folder) + 'release.json') then begin
+    Result := '无法核对原安装目录，请检查原程序文件。' + #13#10 + Folder;
+    Exit;
+  end;
+  if not ExecAndCaptureOutput(Exe, '--verify-uninstall', Folder, SW_HIDE, ewWaitUntilTerminated, Code, Output) then begin
+    Result := '无法检查原安装的状态。' + #13#10 + Folder + #13#10 + SysErrorMessage(Code);
+    Exit;
+  end;
+  if Code = 2 then begin
+    if not Exec(Exe, '--check-stopped', Folder, SW_HIDE, ewWaitUntilTerminated, Code) then begin
+      Result := '无法启动原版状态检查。' + #13#10 + Folder;
+      Exit;
+    end;
+  end;
+  Log('Workdesk stopped check at ' + Folder + ', exit ' + IntToStr(Code));
+  if Code = 0 then Exit;
+  Result := '无法确认原版已安全停止，请核对原版状态。' + #13#10 + Folder;
+  for I := GetArrayLength(Output.StdErr) - 1 downto 0 do
+    if Trim(Output.StdErr[I]) <> '' then begin
+      Result := Result + #13#10 + Trim(Output.StdErr[I]);
+      if Pos('仍在运行', Output.StdErr[I]) > 0 then
+        Result := Result + #13#10 + '请从系统托盘退出 Workdesk 后重试。';
+      Break;
+    end;
+end;
+
+function ValidHex(const Value: String; Size: Integer): Boolean;
+var I: Integer;
+begin
+  Result := Length(Value) = Size;
+  if not Result then Exit;
+  for I := 1 to Size do
+    if Pos(Value[I], '0123456789abcdef') = 0 then begin Result := False; Exit; end;
+end;
+
+function CheckMove(const Previous, Folder: String): String;
+var Version, Saved: String; Hash: AnsiString; I: Integer;
+begin
+  Result := '请选择原目录之外的空目录，不能把新程序装在原程序内部。';
+  if Within(Folder, Previous) or Within(Previous, Folder) then Exit;
+  if DirExists(Folder) and not IsEmptyDirectory(Folder) then Exit;
+  Result := '无法核对原版卸载入口，原安装已保留。' + #13#10 + Previous;
+  OldUninstaller := AddBackslash(Previous) + 'unins000.exe';
+  if not RegQueryStringValue(HKCU64, UninstallKey, 'UninstallString', Saved) or
+     (CompareText(RemoveQuotes(Saved), OldUninstaller) <> 0) or
+     HasReparseParent(OldUninstaller) or not FileExists(OldUninstaller) then Exit;
+  Result := '原版恢复安装包缺失或校验失败。请先修复原安装，再更改位置。';
+  if not RegQueryStringValue(HKCU64, UninstallKey, 'DisplayVersion', Version) or (Version = '') then Exit;
+  for I := 1 to Length(Version) do
+    if Pos(Version[I], '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.-') = 0 then Exit;
+  if (Pos('..', Version) <> 0) or not LoadStringFromFile(AddBackslash(Previous) + 'installer.sha256', Hash) then Exit;
+  RecoveryHash := Lowercase(Trim(String(Hash)));
+  if not ValidHex(RecoveryHash, 64) then Exit;
+  RecoveryExe := AddBackslash(GetEnv('LOCALAPPDATA')) + 'Workdesk-v1.2\installer-cache\' + Version + '\' + RecoveryHash + '.exe';
+  if HasReparseParent(RecoveryExe) or not FileExists(RecoveryExe) or
+     (CompareText(GetSHA256OfFile(RecoveryExe), RecoveryHash) <> 0) then Exit;
+  Result := '';
+end;
+
+procedure RelocateProfile(const Action: String);
+var Code, I: Integer; Params, Failure: String; Output: TExecOutput;
+begin
+  Params := '-I -B -X utf8 "' + ExpandConstant('{app}\tools\release_relocate.py') + '" ' + Action + ' "' + MoveFrom + '"';
+  Failure := '无法核对安装位置与原资料。';
+  if not ExecAndCaptureOutput(ExpandConstant('{app}\runtime\python\python.exe'), Params,
+    ExpandConstant('{app}'), SW_HIDE, ewWaitUntilTerminated, Code, Output) then RaiseException(Failure + SysErrorMessage(Code));
+  if Code = 0 then Exit;
+  for I := GetArrayLength(Output.StdErr) - 1 downto 0 do
+    if Trim(Output.StdErr[I]) <> '' then begin
+      Failure := Failure + #13#10 + Trim(Output.StdErr[I]);
+      Break;
+    end;
+  RaiseException(Failure);
+end;
+
+procedure CacheSetupForRecovery; forward;
+
+procedure FinishProgramCopy;
+var Reason, Registered: String; Code, I: Integer;
+begin
+  if MoveFrom = '' then Exit;
+  { A lack of space on the cache drive must never remove the old installation. }
+  CacheSetupForRecovery;
+  if not RegQueryStringValue(HKCU64, UninstallKey, 'InstallLocation', Registered) or
+     (CompareText(RemoveBackslashUnlessRoot(Registered), MoveFrom) <> 0) then
+    RaiseException('安装登记已变化，请退出后重试。');
+  CreateMutex('Local\Workdesk.Uninstall.' + GetSHA256OfUnicodeString(Lowercase(MoveFrom)));
+  Reason := InstalledStatus(MoveFrom);
+  if Reason <> '' then RaiseException(Reason);
+  RelocateProfile('prepare');
+  Log('Removing the previous program via its registered uninstaller; user data stays in place.');
+  if not Exec(OldUninstaller, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER',
+    ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
+    RaiseException('原程序未能安全移除，已停止更换安装位置。');
+  for I := 1 to 300 do begin
+    if not RegKeyExists(HKCU64, UninstallKey) and not FileExists(OldUninstaller) then Break;
+    Sleep(100);
+  end;
+  RemovedPrevious := not FileExists(AddBackslash(MoveFrom) + 'Workdesk.exe');
+  if not RemovedPrevious or RegKeyExists(HKCU64, UninstallKey) then
+    RaiseException('原程序仍在使用或卸载未完成。请核对原安装。');
+end;
+
+procedure DeinitializeSetup;
+var Code: Integer;
+begin
+  if not RemovedPrevious or BindingComplete then Exit;
+  Log('Relocation interrupted. Restoring the verified previous installer.');
+  if not FileExists(RecoveryExe) or (CompareText(GetSHA256OfFile(RecoveryExe), RecoveryHash) <> 0) or
+     not Exec(RecoveryExe, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /RESUME=1 /DIR="' + MoveFrom + '"',
+       ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
+    SuppressibleMsgBox('原资料已保留。请使用已核验的原安装包恢复至 ' + MoveFrom + #13#10 + RecoveryExe, mbError, MB_OK, IDOK);
 end;
 
 function WebViewReady: Boolean;
@@ -530,15 +655,47 @@ begin
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
-var Code: Integer; Folder, Previous, Identity, Profile: String;
+var Code: Integer; Folder, Previous, Identity, Profile, Link, Info: String; Slot: AnsiString;
 begin
   Result := '';
-  Folder := ExpandConstant('{app}');
+  MoveFrom := '';
+  Folder := RemoveBackslashUnlessRoot(ExpandFileName(ExpandConstant('{app}')));
+  Log('Workdesk destination: ' + Folder);
   if not DestinationAllowed(Folder) then begin Result := '安装目标目录不适用。'; Exit; end;
-  if not AppStopped(Folder) then begin Result := '请先退出正在运行的 {#VisibleName}，再到原安装位置更新。当前版本从系统托盘退出；较早版本请使用原开始菜单中的停止入口。'; Exit; end;
+  if RegQueryStringValue(HKCU64, UninstallKey, 'InstallLocation', Previous) then begin
+    Previous := RemoveBackslashUnlessRoot(Previous);
+    Result := InstalledStatus(Previous);
+    if Result <> '' then Exit;
+    if CompareText(Previous, Folder) <> 0 then begin
+      Result := CheckMove(Previous, Folder);
+      if Result <> '' then Exit;
+      Info := '更改 Workdesk 安装位置？' + #13#10 + #13#10 + '原位置　' + Previous + #13#10 +
+        '新位置　' + Folder + #13#10 + #13#10 +
+        '新程序复制完成后将移除原程序。当前资料、账号设置和已装伙伴继续留在原资料位置。' +
+        '新位置以前保留的其他资料不会合并或覆盖。';
+      if WizardSilent then begin
+        if ExpandConstant('{param:RELOCATE|0}') <> '1' then begin
+          Result := '静默更换安装位置需要明确指定 /RELOCATE=1。'; Exit;
+        end;
+      end else if MsgBox(Info, mbConfirmation, MB_YESNO or MB_DEFBUTTON2) <> IDYES then begin
+        Result := '已保留原安装。请返回选择安装目录，或取消安装。'; Exit;
+      end;
+      MoveFrom := Previous;
+    end;
+  end;
 #ifdef CurrentBrand
   if not RegQueryStringValue(HKCU64, UninstallKey, 'InstallLocation', Previous) then begin
     Identity := Copy(GetSHA256OfString(UTF8Encode(Lowercase(RemoveBackslashUnlessRoot(ExpandFileName(Folder))))), 1, 16);
+    Link := ExpandConstant('{localappdata}\Workdesk-v1.2\bindings\') + Identity + '.slot';
+    if FileExists(Link) then begin
+      if HasReparseParent(Link) or not LoadStringFromFile(Link, Slot) or not ValidHex(String(Slot), 16) then begin
+        Result := '安装位置登记无效，未改动保留资料。'; Exit;
+      end;
+      Identity := String(Slot);
+      if not FileExists(ExpandConstant('{localappdata}\Workdesk-v1.2\instances\') + Identity + '\instance.json') then begin
+        Result := '更换位置后的资料登记缺失，请先核对原资料。'; Exit;
+      end;
+    end;
     Profile := ExpandConstant('{localappdata}\Workdesk-v1.2\instances\') + Identity;
     if DirExists(Profile) then begin
       if HasReparseParent(Profile) or not FileExists(AddBackslash(Profile) + 'instance.json') then begin
@@ -612,8 +769,13 @@ begin
 #ifdef CurrentBrand
   if CurStep = ssInstall then ReadPreviousShortcutState;
 #endif
-  if CurStep = ssPostInstall then
-    CacheSetupForRecovery;
+  if CurStep = ssPostInstall then begin
+    if MoveFrom = '' then CacheSetupForRecovery;
+    if MoveFrom <> '' then begin
+      RelocateProfile('apply');
+      BindingComplete := True;
+    end;
+  end;
   if (CurStep = ssPostInstall) and WizardIsTaskSelected('import101') then
   begin
     ImportFailed := not Exec(ExpandConstant('{app}\runtime\python\python.exe'),
@@ -680,7 +842,7 @@ end;
 #else
 function InitializeUninstall: Boolean;
 begin
-  Result := AppStopped(ExpandConstant('{app}'));
+  Result := InstalledStatus(ExpandConstant('{app}')) = '';
   if not Result then SuppressibleMsgBox('请先通过开始菜单停止 {#VisibleName}，再卸载。', mbError, MB_OK, IDOK);
 end;
 #endif

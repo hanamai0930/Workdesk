@@ -113,6 +113,7 @@
     "tools/check_development_instance.cjs",
     "tools/dev_instance.py",
     "tools/release_instance.py",
+    "tools/release_relocate.py",
     "tools/release_upgrade.py",
     "tools/github-public-files.json",
     "tools/stage_cooperation_repair.py",

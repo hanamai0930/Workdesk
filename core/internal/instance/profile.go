@@ -128,7 +128,22 @@ func (p *Profile) validate() error {
 		if err != nil {
 			return err
 		}
-		expected := filepath.Join(local, "Workdesk-v1.2", "instances", fmt.Sprintf("%x", digest[:8]))
+		slot := fmt.Sprintf("%x", digest[:8])
+		binding := filepath.Join(local, "Workdesk-v1.2", "bindings", slot+".slot")
+		if info, lookup := os.Lstat(binding); lookup == nil {
+			resolved, err := resolvePath(binding, "installation binding")
+			if err != nil || !SamePath(resolved, binding) || !info.Mode().IsRegular() || info.Size() != 16 {
+				return errors.New("invalid installation binding")
+			}
+			value, err := os.ReadFile(binding)
+			if err != nil || !regexp.MustCompile("^[a-f0-9]{16}$").Match(value) {
+				return errors.New("invalid installed profile slot")
+			}
+			slot = string(value)
+		} else if !os.IsNotExist(lookup) {
+			return lookup
+		}
+		expected := filepath.Join(local, "Workdesk-v1.2", "instances", slot)
 		if !SamePath(p.DevelopmentRoot, expected) || !SamePath(p.UserRoot, filepath.Join(expected, "user")) ||
 			!SamePath(p.ConfigPath, filepath.Join(expected, "instance.json")) ||
 			!SamePath(p.PythonExecutable, filepath.Join(p.ProgramRoot, "runtime", "python", "python.exe")) {

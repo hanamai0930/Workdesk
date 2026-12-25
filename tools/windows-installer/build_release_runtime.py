@@ -88,8 +88,8 @@ def main():
     parser.add_argument('--core', type=Path, required=True)
     parser.add_argument('--ui-dist', type=Path, default=BASE / 'workdesk-ui/dist',
                         help='Production UI build to include, including its Vite manifest.')
-    parser.add_argument('--version', default='2.1.0')
-    parser.add_argument('--file-version', default='2.1.0.0')
+    parser.add_argument('--version', default='2.1.1')
+    parser.add_argument('--file-version', default='2.1.1.0')
     parser.add_argument('--document-site', type=Path)
     parser.add_argument('--tex', type=Path)
     args = parser.parse_args()
@@ -123,7 +123,7 @@ def main():
     tree(ui_dist, target / 'workdesk-ui/dist')
     for script in (BASE / 'workdesk-ui').glob('*.py'):
         copy_file(script, target / 'workdesk-ui' / script.name)
-    for name in ('dev_instance.py', 'release_instance.py', 'release_upgrade.py'):
+    for name in ('dev_instance.py', 'release_instance.py', 'release_relocate.py', 'release_upgrade.py'):
         src = BASE / 'tools' / name
         if src.is_file() or name != 'release_upgrade.py':
             copy_file(src, target / 'tools' / name)
@@ -152,7 +152,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix='workdesk-launcher-') as temp:
         launcher = Path(temp) / 'WorkdeskReleaseLauncher.cs'
         source_text = (BASE / 'tools/windows-installer/WorkdeskReleaseLauncher.cs').read_text(encoding='utf-8-sig')
-        launcher.write_text(source_text.replace('2.1.0.0', args.file_version), encoding='utf-8-sig')
+        launcher.write_text(source_text.replace('2.1.1.0', args.file_version), encoding='utf-8-sig')
         subprocess.run([compiler, '/nologo', '/target:winexe', '/platform:x64', '/optimize+', '/reference:System.Windows.Forms.dll',
                     '/win32icon:' + str(BASE / 'workdesk-ui/desktop/workdesk.ico'), '/out:' + str(target / 'Workdesk.exe'), launcher], check=True)
     print(manifest['implementation_revision'])

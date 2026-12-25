@@ -4,6 +4,7 @@ from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import re
 import subprocess
 import uuid
 
@@ -21,14 +22,37 @@ def _marks(base, stamp):
     return dict(line.split(None, 1) for line in result.stdout.splitlines() if len(line.split(None, 1)) == 2)
 
 
-def release_state_root(base):
+def installation_key(base):
+    return sha256(os.path.normcase(str(Path(base).resolve())).encode('utf-8')).hexdigest()[:16]
+
+
+def release_binding(base):
     local = os.environ.get('LOCALAPPDATA')
     if not local or not Path(local).is_absolute():
         raise ValueError('无法确定当前用户的安装版资料目录。')
-    identity = sha256(os.path.normcase(str(Path(base).resolve())).encode('utf-8')).hexdigest()[:16]
-    root = Path(local).resolve() / 'Workdesk-v1.2' / 'instances' / identity
+    path = Path(local).resolve() / 'Workdesk-v1.2' / 'bindings' / (installation_key(base) + '.slot')
+    if path.resolve() != path or path.is_symlink():
+        raise ValueError('安装位置登记不能重定向。')
+    return path
+
+
+def release_state_root(base):
+    # A moved installation keeps the original library and component paths. Only a
+    # local slot name is accepted. load_profile still verifies the program owner.
+    binding = release_binding(base)
+    identity = binding.stem
+    if binding.exists():
+        if not binding.is_file() or binding.stat().st_size != 16:
+            raise ValueError('安装位置登记无效，未新建资料。')
+        identity = binding.read_text('ascii')
+        if not re.fullmatch('[0-9a-f]{16}', identity):
+            raise ValueError('安装资料标识无效。')
+    root = binding.parent.parent / 'instances' / identity
     if root.resolve() != root:
         raise ValueError('安装版资料根不能重定向。')
+    config = root / 'instance.json'
+    if config.is_symlink() or config.resolve() != config or (binding.exists() and not config.is_file()):
+        raise ValueError('迁移后的实例登记缺失或被重定向，未新建资料。')
     return root
 
 
