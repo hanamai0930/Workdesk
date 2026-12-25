@@ -3,8 +3,8 @@
 #define OfflineWebView "MicrosoftEdgeWebView2RuntimeInstallerX64.exe"
 
 #ifndef DisplayVersion
-#define DisplayVersion "2.1.3"
-#define FileVersion "2.1.3.0"
+#define DisplayVersion "2.1.4"
+#define FileVersion "2.1.4.0"
 #endif
 #if Int(Copy(FileVersion, 1, Pos(".", FileVersion) - 1)) >= 2
 #define CurrentBrand
@@ -71,6 +71,7 @@ Name: "import101"; Description: "从已停止的 Workdesk 1.0.1 安装版复制�
 Name: "desktopicon"; Description: "创建桌面快捷方式"; GroupDescription: "快捷方式"; Flags: unchecked
 
 [Files]
+Source: "{#ProgramRoot}\tools\release_reset.py"; Flags: dontcopy
 Source: "{#ProgramRoot}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 Source: "{#NoticesRoot}\*"; DestDir: "{app}\第三方许可与源码"; Flags: ignoreversion recursesubdirs
 Source: "{#DependencyRoot}\{#OfflineWebView}"; Flags: dontcopy nocompression
@@ -115,7 +116,12 @@ var
   RemovedPrevious, BindingComplete: Boolean;
 #ifdef CurrentBrand
   DetectedDir, DetectedVersion, OperationName, VersionSummary: String;
-  ExistingInstall: Boolean;
+  ExistingInstall, Reinstall, UnknownVersion, LegacyBinary: Boolean;
+  ResetSource, ResetSlot: String;
+  OriginalFileVersion: Int64;
+  ResetWarning: TNewStaticText;
+  ResetConsent: TNewCheckBox;
+  NormalMemoHeight: Integer;
   PreviousGroup, PreviousGroupHistory, EffectiveSuffix: String;
   GroupChosen, LegacyLinkLog: Boolean;
   SavedForeign, OwnedLinks, OwnedKinds, EmptyGroups: TStringList;
@@ -147,26 +153,81 @@ begin
   RegQueryStringValue(HKCU64, UninstallKey, 'DisplayVersion', Version);
 end;
 
+function ValidHex(const Value: String; Size: Integer): Boolean; forward;
+function HasReparseParent(Directory: String): Boolean; forward;
+
+function ProfileFolder(const Folder: String): String;
+var Identity, Link: String; Slot: AnsiString;
+begin
+  Result := '';
+  Identity := Copy(GetSHA256OfString(UTF8Encode(Lowercase(RemoveBackslashUnlessRoot(ExpandFileName(Folder))))), 1, 16);
+  Link := ExpandConstant('{localappdata}\Workdesk-v1.2\bindings\') + Identity + '.slot';
+  if HasReparseParent(Link) then Exit;
+  if FileExists(Link) then begin
+    if not LoadStringFromFile(Link, Slot) or not ValidHex(String(Slot), 16) then Exit;
+    Identity := String(Slot);
+  end;
+  Result := ExpandConstant('{localappdata}\Workdesk-v1.2\instances\') + Identity;
+  if HasReparseParent(Result) then Result := '';
+end;
+
+procedure RefreshMode(const Folder: String);
+var Profile, Source: String;
+begin
+  Source := Folder;
+  if ExistingInstall then Source := DetectedDir;
+  Profile := ProfileFolder(Source);
+  Reinstall := LegacyBinary or ((not ExistingInstall) and (Profile <> '') and
+    FileExists(Profile + '\instance.json') and not FileExists(Profile + '\task-format-214'));
+  if not ExistingInstall then begin
+    OperationName := '安装';
+    VersionSummary := '首次安装 Workdesk {#DisplayVersion}';
+    if (Profile <> '') and FileExists(Profile + '\instance.json') then
+      VersionSummary := '此位置有保留资料    →    Workdesk {#DisplayVersion}';
+  end;
+  if Reinstall then OperationName := '卸载并重装';
+  if Reinstall and not ExistingInstall then OperationName := '重装';
+end;
+
 procedure InitializeWizard;
-var Installed, Target: Int64; Current: String; Order: Integer;
+var Installed, Target, Boundary: Int64; Current: String; Order: Integer;
 begin
   ExistingInstall := ReadRegistration(DetectedDir, DetectedVersion);
-  OperationName := '安装';
-  VersionSummary := '首次安装 Workdesk {#DisplayVersion}';
-  if not ExistingInstall then Exit;
-  OperationName := '更新';
-  Current := DetectedVersion;
-  Order := -1;
-  if (DetectedDir <> '') and GetPackedVersion(AddBackslash(DetectedDir) + 'Workdesk.exe', Installed) then begin
-    if Current = '' then Current := VersionToStr(Installed);
-    if StrToVersion('{#FileVersion}', Target) then Order := ComparePackedVersion(Installed, Target);
+  if ExistingInstall then begin
+    OperationName := '更新';
+    Current := DetectedVersion;
+    UnknownVersion := (DetectedDir = '') or not GetPackedVersion(AddBackslash(DetectedDir) + 'Workdesk.exe', Installed);
+    if UnknownVersion then begin
+      OperationName := '核对';
+      VersionSummary := '无法核对原版，请先修复原安装。';
+    end else begin
+      OriginalFileVersion := Installed;
+      if Current = '' then Current := VersionToStr(Installed);
+      if not StrToVersion('{#FileVersion}', Target) or not StrToVersion('2.1.4.0', Boundary) then
+        RaiseException('安装版本无效。');
+      LegacyBinary := ComparePackedVersion(Installed, Boundary) < 0;
+      Order := ComparePackedVersion(Installed, Target);
+      if Order > 0 then OperationName := '回退';
+      if Order = 0 then OperationName := '修复';
+      VersionSummary := '当前版本 ' + Current + '    →    目标版本 {#DisplayVersion}';
+    end;
   end;
-  if Current = '' then Current := '未知';
-  if Order > 0 then OperationName := '回退';
-  if Order = 0 then
-    VersionSummary := '已安装 Workdesk ' + Current + '，本次为同版本覆盖。'
-  else
-    VersionSummary := '当前版本 ' + Current + '    →    目标版本 {#DisplayVersion}';
+  RefreshMode(WizardDirValue);
+  NormalMemoHeight := WizardForm.ReadyMemo.Height;
+  ResetWarning := TNewStaticText.Create(WizardForm);
+  ResetWarning.Parent := WizardForm.ReadyPage;
+  ResetWarning.AutoSize := False;
+  ResetWarning.WordWrap := True;
+  ResetWarning.Font.Color := $0000BB;
+  ResetWarning.Font.Style := [fsBold];
+  ResetWarning.Caption := '警告：旧版任务格式不兼容。请先另存需要的资料。' + #13#10 +
+    '将永久清空任务、聊天、项目登记、成果记录、草稿和其他设置。';
+  ResetConsent := TNewCheckBox.Create(WizardForm);
+  ResetConsent.Parent := WizardForm.ReadyPage;
+  ResetConsent.Caption := '我已了解并同意清空上述旧资料，仅保留账号和可用工作端';
+  ResetConsent.Font.Color := $0000BB;
+  ResetWarning.Visible := False;
+  ResetConsent.Visible := False;
 end;
 
 function UpdateReadyMemo(Space, NewLine, MemoUserInfoInfo, MemoDirInfo, MemoTypeInfo,
@@ -181,19 +242,27 @@ begin
     else
       Result := '原位置' + NewLine + Space + DetectedDir + NewLine + NewLine +
         '新位置' + NewLine + Space + TargetDir;
-    Result := Result + NewLine + NewLine + '保留当前资料、账号设置和已安装的工作伙伴。';
+    if not Reinstall then Result := Result + NewLine + NewLine + '保留当前资料、账号设置和已安装的工作伙伴。';
   end else Result := MemoDirInfo;
+  if Reinstall then Result := Result + NewLine + NewLine +
+    '仅保留账号和连接。已装工作端及外部项目文件不会被移除。';
   if MemoTasksInfo <> '' then Result := Result + NewLine + NewLine + MemoTasksInfo;
 end;
 
 procedure CurPageChanged(CurPageID: Integer);
 begin
+  if (CurPageID = wpSelectDir) or (CurPageID = wpSelectTasks) or (CurPageID = wpReady) then
+    RefreshMode(WizardDirValue);
   WizardForm.Caption := OperationName + ' Workdesk';
   case CurPageID of
     wpSelectDir: begin
       WizardForm.PageNameLabel.Caption := OperationName + ' Workdesk';
       WizardForm.PageDescriptionLabel.Caption := VersionSummary;
-      if ExistingInstall then begin
+      if Reinstall then begin
+        WizardForm.SelectDirLabel.Font.Color := $0000BB;
+        WizardForm.SelectDirLabel.Caption := '旧版任务格式不兼容。重装会清空旧任务和其他资料，仅保留账号和工作端。';
+        WizardForm.SelectDirBrowseLabel.Caption := '只卸载 Workdesk 本体，不卸载工作端。可在下方选择安装目录。';
+      end else if ExistingInstall then begin
         WizardForm.SelectDirLabel.Caption := '已检测到 Workdesk。现有资料、账号设置和工作伙伴将保留。';
         if OperationName = '回退' then
           WizardForm.SelectDirLabel.Caption := '当前版本更高。请先备份资料，确认需要回退后再继续。';
@@ -209,7 +278,19 @@ begin
       WizardForm.PageNameLabel.Caption := '准备' + OperationName + ' Workdesk';
       WizardForm.PageDescriptionLabel.Caption := VersionSummary;
       WizardForm.ReadyLabel.Caption := '请核对以下信息，然后点击“' + OperationName + '”。';
-      if OperationName = '更新' then WizardForm.NextButton.Caption := '更新(&U)'
+      ResetWarning.Visible := Reinstall;
+      ResetConsent.Visible := Reinstall;
+      ResetConsent.Checked := False;
+      WizardForm.ReadyMemo.Height := NormalMemoHeight;
+      if Reinstall then begin
+        WizardForm.ReadyLabel.Caption := '核对安装位置，确认清空旧资料后点击“重装”。';
+        WizardForm.ReadyMemo.Height := NormalMemoHeight - ScaleY(88);
+        ResetWarning.SetBounds(WizardForm.ReadyMemo.Left, WizardForm.ReadyMemo.Top + WizardForm.ReadyMemo.Height + ScaleY(8),
+          WizardForm.ReadyMemo.Width, ScaleY(51));
+        ResetConsent.SetBounds(ResetWarning.Left, ResetWarning.Top + ResetWarning.Height, ResetWarning.Width, ScaleY(24));
+        WizardForm.NextButton.Caption := '重装(&R)';
+      end else if OperationName = '修复' then WizardForm.NextButton.Caption := '修复(&F)'
+      else if OperationName = '更新' then WizardForm.NextButton.Caption := '更新(&U)'
       else if OperationName = '回退' then WizardForm.NextButton.Caption := '回退(&R)';
     end;
     wpPreparing: begin
@@ -230,12 +311,12 @@ end;
 
 function OfferPartnerManagement: Boolean;
 begin
-  Result := ExistingInstall and not ImportFailed;
+  Result := (ExistingInstall or Reinstall) and not ImportFailed;
 end;
 
 function OfferPartnerSetup: Boolean;
 begin
-  Result := not ExistingInstall and not ImportFailed;
+  Result := not ExistingInstall and not Reinstall and not ImportFailed;
 end;
 
 function SafeGroup(const Name: String): Boolean;
@@ -509,6 +590,11 @@ end;
 function HasOldData: Boolean;
 var Root: String;
 begin
+#ifdef CurrentBrand
+  { Importing a 1.0.1 task library would bypass the clean format boundary. }
+  Result := False;
+  Exit;
+#endif
   Root := GetEnv('WORKDESK_RELEASE_DATA_HOME');
   if Root = '' then Root := AddBackslash(GetEnv('USERPROFILE')) + '.workdesk-release';
   Root := AddBackslash(Root);
@@ -671,14 +757,16 @@ function CheckMove(const Previous, Folder: String): String;
 var Version, Saved: String; Hash: AnsiString; I: Integer;
 begin
   Result := '请选择原目录之外的空目录，不能把新程序装在原程序内部。';
-  if Within(Folder, Previous) or Within(Previous, Folder) then Exit;
-  if DirExists(Folder) and not IsEmptyDirectory(Folder) then Exit;
+  if CompareText(Folder, Previous) <> 0 then begin
+    if Within(Folder, Previous) or Within(Previous, Folder) then Exit;
+    if DirExists(Folder) and not IsEmptyDirectory(Folder) then Exit;
+  end;
   Result := '无法核对原版卸载入口，原安装已保留。' + #13#10 + Previous;
   OldUninstaller := AddBackslash(Previous) + 'unins000.exe';
   if not RegQueryStringValue(HKCU64, UninstallKey, 'UninstallString', Saved) or
      (CompareText(RemoveQuotes(Saved), OldUninstaller) <> 0) or
      HasReparseParent(OldUninstaller) or not FileExists(OldUninstaller) then Exit;
-  Result := '原版恢复安装包缺失或校验失败。请先修复原安装，再更改位置。';
+  Result := '原版恢复安装包缺失或校验失败。请先修复原安装，再重试。';
   if not RegQueryStringValue(HKCU64, UninstallKey, 'DisplayVersion', Version) or (Version = '') then Exit;
   for I := 1 to Length(Version) do
     if Pos(Version[I], '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.-') = 0 then Exit;
@@ -709,11 +797,26 @@ end;
 
 procedure CacheSetupForRecovery; forward;
 
+procedure RemoveRegisteredProgram(const OldFolder: String);
+var Code, I: Integer;
+begin
+  Log('Removing the previous Workdesk program via its registered uninstaller.');
+  if not Exec(OldUninstaller, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER',
+    ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
+    RaiseException('原程序未能安全移除，已停止安装。');
+  for I := 1 to 300 do begin
+    if not RegKeyExists(HKCU64, UninstallKey) and not FileExists(OldUninstaller) then Break;
+    Sleep(100);
+  end;
+  RemovedPrevious := not FileExists(AddBackslash(OldFolder) + 'Workdesk.exe');
+  if not RemovedPrevious or RegKeyExists(HKCU64, UninstallKey) then
+    RaiseException('原程序仍在使用或卸载未完成。请核对原安装。');
+end;
+
 procedure FinishProgramCopy;
-var Reason, Registered: String; Code, I: Integer;
+var Reason, Registered: String;
 begin
   if MoveFrom = '' then Exit;
-  { A lack of space on the cache drive must never remove the old installation. }
   CacheSetupForRecovery;
   if not RegQueryStringValue(HKCU64, UninstallKey, 'InstallLocation', Registered) or
      (CompareText(RemoveBackslashUnlessRoot(Registered), MoveFrom) <> 0) then
@@ -722,24 +825,40 @@ begin
   Reason := InstalledStatus(MoveFrom);
   if Reason <> '' then RaiseException(Reason);
   RelocateProfile('prepare');
-  Log('Removing the previous program via its registered uninstaller; user data stays in place.');
-  if not Exec(OldUninstaller, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER',
-    ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
-    RaiseException('原程序未能安全移除，已停止更换安装位置。');
-  for I := 1 to 300 do begin
-    if not RegKeyExists(HKCU64, UninstallKey) and not FileExists(OldUninstaller) then Break;
-    Sleep(100);
-  end;
-  RemovedPrevious := not FileExists(AddBackslash(MoveFrom) + 'Workdesk.exe');
-  if not RemovedPrevious or RegKeyExists(HKCU64, UninstallKey) then
-    RaiseException('原程序仍在使用或卸载未完成。请核对原安装。');
+  RemoveRegisteredProgram(MoveFrom);
 end;
+
+#ifdef CurrentBrand
+function ResetLibrary(const Action, ProgramDir, Script: String): String;
+var Params: String; Code, I: Integer; Output: TExecOutput;
+begin
+  Result := '无法核对旧资料及账号，请检查安装目录和资料位置。';
+  Params := '-I -B -X utf8 "' + Script + '" ' + Action + ' "' + ResetSource + '" "' +
+    RemoveBackslashUnlessRoot(ExpandConstant('{app}')) + '" "' + ResetSlot + '"';
+  if not ExecAndCaptureOutput(AddBackslash(ProgramDir) + 'runtime\python\python.exe', Params,
+    ProgramDir, SW_HIDE, ewWaitUntilTerminated, Code, Output) then Exit;
+  if Code = 0 then begin Result := ''; Exit; end;
+  for I := GetArrayLength(Output.StdErr) - 1 downto 0 do
+    if Trim(Output.StdErr[I]) <> '' then begin
+      Result := Result + #13#10 + Trim(Output.StdErr[I]);
+      Break;
+    end;
+  if (Action = 'reset') and (Code = 2) then begin
+    BindingComplete := True;
+    SuppressibleMsgBox('重装完成，但旧资料清理未完成。' + #13#10 + Result, mbError, MB_OK, IDOK);
+    Result := '';
+  end;
+end;
+#endif
 
 procedure DeinitializeSetup;
 var Code: Integer;
 begin
   if not RemovedPrevious or BindingComplete then Exit;
-  Log('Relocation interrupted. Restoring the verified previous installer.');
+#ifdef CurrentBrand
+  if Reinstall then MoveFrom := DetectedDir;
+#endif
+  Log('Installation interrupted. Restoring the verified previous installer.');
   if not FileExists(RecoveryExe) or (CompareText(GetSHA256OfFile(RecoveryExe), RecoveryHash) <> 0) or
      not Exec(RecoveryExe, '/VERYSILENT /SUPPRESSMSGBOXES /NORESTART /CURRENTUSER /RESUME=1 /DIR="' + MoveFrom + '"',
        ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, Code) or (Code <> 0) then
@@ -758,6 +877,14 @@ end;
 function NextButtonClick(PageID: Integer): Boolean;
 begin
   Result := True;
+#ifdef CurrentBrand
+  if PageID = wpSelectDir then RefreshMode(WizardDirValue);
+  if (PageID = wpReady) and Reinstall and not WizardSilent and not ResetConsent.Checked then begin
+    MsgBox('请先另存需要的资料。确认清空旧资料后，勾选红色提示下的确认框再继续。', mbError, MB_OK);
+    Result := False;
+    Exit;
+  end;
+#endif
   if (PageID = wpSelectDir) and not DestinationAllowed(WizardDirValue) then begin
     SuppressibleMsgBox('请选择空目录，或已有 {#VisibleName} 的安装目录。',mbError,MB_OK,IDOK);
     Result := False;
@@ -774,7 +901,7 @@ end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var Code: Integer; Folder, Previous, Identity, Profile, Link, Info: String; Slot: AnsiString;
-    HasPrevious: Boolean;
+    HasPrevious: Boolean; Installed: Int64;
 begin
   Result := '';
   MoveFrom := '';
@@ -790,11 +917,41 @@ begin
 #endif
   Folder := RemoveBackslashUnlessRoot(ExpandFileName(ExpandConstant('{app}')));
   Log('Workdesk destination: ' + Folder);
+#ifdef CurrentBrand
+  if HasPrevious and (UnknownVersion or not GetPackedVersion(AddBackslash(Previous) + 'Workdesk.exe', Installed) or
+    (Installed <> OriginalFileVersion)) then begin
+    Result := '原版文件版本不明或已变化，未清理资料。请修复原版后重试。'; Exit;
+  end;
+  RefreshMode(Folder);
+  if Reinstall then begin
+    if WizardSilent or not ResetConsent.Checked then begin
+      Result := '旧版任务格式不兼容。请双击安装包，阅读红色警告并确认重装。禁止静默清空资料。'; Exit;
+    end;
+    ResetSource := Folder;
+    if HasPrevious then ResetSource := Previous;
+    ResetSlot := ProfileFolder(ResetSource);
+    if (ResetSlot = '') or HasReparseParent(ResetSource) or (Length(ResetSource) <= 3) then begin
+      Result := '无法核对旧版路径，未清理资料。'; Exit;
+    end;
+  end;
+#endif
   if not DestinationAllowed(Folder) then begin Result := '安装目标目录不适用。'; Exit; end;
   if HasPrevious then begin
     Previous := RemoveBackslashUnlessRoot(Previous);
     Result := InstalledStatus(Previous);
     if Result <> '' then Exit;
+#ifdef CurrentBrand
+    if Reinstall then begin
+      Result := CheckMove(Previous, Folder);
+      if Result <> '' then Exit;
+      if Within(ExpandConstant('{srcexe}'), Previous) then begin
+        Result := '请先把安装包移到原程序目录之外。'; Exit;
+      end;
+      if not FileExists(ExpandConstant('{tmp}\release_reset.py')) then ExtractTemporaryFile('release_reset.py');
+      Result := ResetLibrary('inspect', Previous, ExpandConstant('{tmp}\release_reset.py'));
+      if Result <> '' then Exit;
+    end else
+#endif
     if CompareText(Previous, Folder) <> 0 then begin
       Result := CheckMove(Previous, Folder);
       if Result <> '' then Exit;
@@ -830,7 +987,9 @@ begin
       if HasReparseParent(Profile) or not FileExists(AddBackslash(Profile) + 'instance.json') then begin
         Result := '此位置有未能核对的旧资料。请选择新的空目录，或先核对原安装资料。'; Exit;
       end;
-      if not WizardSilent then begin
+      if Reinstall then begin
+        if CompareText(Profile, ResetSlot) <> 0 then begin Result := '旧资料位置已变化，请重试。'; Exit; end;
+      end else if not WizardSilent then begin
         if MsgBox('此安装位置保留了以前的 Workdesk 资料。继续安装将沿用原资料和设置。' + #13#10 +
           Profile + #13#10 + '要继续吗？如需空白工作台，请选“否”并更换安装目录。', mbConfirmation, MB_YESNO or MB_DEFBUTTON2) <> IDYES then begin
           Result := '请返回选择其他空目录。原资料已保留。'; Exit;
@@ -893,13 +1052,34 @@ begin
 end;
 
 procedure CurStepChanged(CurStep: TSetupStep);
-var Code: Integer;
+var Code: Integer; Reason, Registered, Version: String;
 begin
 #ifdef CurrentBrand
-  if CurStep = ssInstall then ReadPreviousShortcutState;
+  if CurStep = ssInstall then begin
+    ReadPreviousShortcutState;
+    if Reinstall then begin
+      if WizardSilent or not ResetConsent.Checked or
+         (CompareText(ProfileFolder(ResetSource), ResetSlot) <> 0) then RaiseException('未确认重装或资料已变化。');
+      CreateMutex('Local\Workdesk.Uninstall.' + GetSHA256OfUnicodeString(Lowercase(ResetSource)));
+      if ExistingInstall then begin
+        if not ReadRegistration(Registered, Version) or (CompareText(Registered, ResetSource) <> 0) or
+            (Version <> DetectedVersion) then RaiseException('原安装已变化。');
+        Reason := InstalledStatus(ResetSource);
+        if Reason <> '' then RaiseException(Reason);
+        RemoveRegisteredProgram(ResetSource);
+      end;
+    end;
+  end;
 #endif
   if CurStep = ssPostInstall then begin
     if MoveFrom = '' then CacheSetupForRecovery;
+#ifdef CurrentBrand
+    if Reinstall then begin
+      Reason := ResetLibrary('reset', ExpandConstant('{app}'), ExpandConstant('{app}\tools\release_reset.py'));
+      if Reason <> '' then RaiseException(Reason);
+      BindingComplete := True;
+    end;
+#endif
     if MoveFrom <> '' then begin
       RelocateProfile('apply');
       BindingComplete := True;

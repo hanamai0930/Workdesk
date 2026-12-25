@@ -2440,6 +2440,28 @@
     return item.mode||item.cooperation_conversation?teamworkHref(item,tab,origin):
       `#work-items/item/${encodeURIComponent(item.id)}/from-${origin}`;
   }
+  const deleteTaskButton=item=>S.button('删除任务',
+    `type="button" class="wi-delete-task" data-task-delete="${h(item.id)}" data-revision="${h(item.revision)}"`);
+  document.addEventListener('click',async e=>{
+    const button=e.target.closest('[data-task-delete]');
+    if(!button||!current().active||v.busy)return;
+    const item=v.data?.work_items?.find(i=>i.id===button.dataset.taskDelete&&i.revision===Number(button.dataset.revision));
+    if(!item)return;
+    const route=location.hash, c=current(), {id,revision,title,project_id}=item;
+    const note=item.cooperation_conversation?'任务和对应的合作对话将从列表移除。':'将从任务列表和所属项目中移除这项任务。';
+    if(!await S.confirm('删除任务？',projectName(project_id)+' · '+title+'。'+note,
+      '独立保存的聊天、执行记录、成果和磁盘文件会保留。此操作无法在界面中撤销。',
+      {tone:'danger',confirmLabel:'删除任务'}))return;
+    if(route!==location.hash||!button.isConnected)return;
+    await act(async()=>{
+      await S.command('work-item.delete',{id,revision,confirm:true});
+      if(route===location.hash){
+        if(c.id)location.hash=c.origin==='project'&&project_id?projectHref(project_id):'#work-items';
+        else await load();
+      }
+      await S.refreshChrome();
+    });
+  });
   function taskDirectoryRows(){
     const {project,state}=taskFilters;
     const rows=v.data.work_items.filter(item=>(project==='all'||(item.project_id||'unfiled')===project)&&
@@ -2455,7 +2477,7 @@
           <p class="wi-directory-meta">${h(projectName(item.project_id))}${mode?` · ${h(mode)}`:''}</p>
           ${goal?`<p class="wi-directory-goal">${h(goal)}</p>`:''}</div>
           <div class="wi-directory-status"><span class="wi-project-state">${h(item.needs_acceptance?'待验收':projectTaskStatus(item))}</span>
-          ${acceptance?`<a href="${acceptance}">查看成果</a>`:''}</div>
+          ${acceptance?`<a href="${acceptance}">查看成果</a>`:''}${deleteTaskButton(item)}</div>
         </article>`;
       }).join('')}</div>`:'<p class="sp-empty">没有匹配的任务。</p>'}`;
   }
@@ -2514,8 +2536,8 @@
         ${task.next_step||task.goal?`<p>${h(task.next_step||task.goal)}</p>`:''}</div>
       <span class="wi-project-state" data-delivered="${task.delivery_saved||task.state==='ACCEPTED'}">${h(projectTaskStatus(task))}</span>
       <span class="wi-project-arrow" aria-hidden="true">›</span></a>
-      ${task.cooperation_conversation?`<a class="wi-project-task-detail" href="${contextualTaskHref(task,'project')}"
-        aria-label="任务详情 · ${h(task.title)}">任务详情</a>`:''}</div>`).join('');
+      <div class="wi-directory-status">${task.cooperation_conversation?`<a class="wi-project-task-detail" href="${contextualTaskHref(task,'project')}"
+        aria-label="任务详情 · ${h(task.title)}">任务详情</a>`:''}${deleteTaskButton(task)}</div></div>`).join('');
     return `<section class="sp-page wi-project-page" aria-label="项目概览">
       <div class="wi-project-links"><a class="wi-project-back" href="#projects">‹ 所有项目</a>${workReturnLink(returnTo)}</div>
       <header class="wi-project-hero"><div><p>项目概览</p><h1>${h(name)}</h1></div><div class="wi-project-actions">
@@ -2599,6 +2621,7 @@
       <header class="sp-heading"><div><h1>${h(item.title)}</h1><p>保存目标、要求和进度，关联对话与执行记录。</p></div></header>
       ${v.error?`<p class="sp-error" role="alert">${h(v.error)}</p>`:''}
       ${workItemControls(item,project,sourceTask,c.origin)}
+      ${deleteTaskButton(item)}
     </section>`;
     busy(v.busy);
   }

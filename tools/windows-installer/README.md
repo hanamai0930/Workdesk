@@ -1,10 +1,14 @@
 # Windows 安装包构建
 
-## v2.1.3 Windows x64 正式版
+## v2.1.4 Windows x64 正式版
 
-2.1.3 的安装器和启动器使用 Windows 文件版本 `2.1.3.0`，高于 2.1.2 的 `2.1.2.0`。更新工具按四段式文件版本判断升级顺序，并以摘要核对安装程序。原位升级沿用当前路径。更换位置时先验证旧版停机、恢复包和卸载入口，最后修改当前资料的安装登记。用户操作见[安装与使用](../../docs/CANDIDATE_USAGE.md)。
+**从 2.1.3 或更早版本重装会永久清空旧任务。** 旧任务格式不兼容。先把需要的资料和成果另存到 Workdesk 资料库以外，处理运行中的工作，再从系统托盘退出。双击安装包，核对版本和目录，读完红色提示并勾选确认后点击「重装」。向导先卸载旧版 Workdesk 本体，再安装新版。不会静默清空资料。
 
-交互向导根据当前用户的正式版安装登记显示安装或更新，用已安装启动器的四段式文件版本识别同版本覆盖和回退。更换目标目录仍按原登记更新。仅残留资料时继续走重新安装的资料确认流程。开始复制前重新核对安装登记。更新完成后默认不打开伙伴选装窗口。
+本次只保留账号、密钥引用及账号连接。旧任务、聊天、项目登记、草稿、程序内成果记录和其他设置会清空。原有工作端及其登录资料、外部项目文件和另存的备份不受影响。已手动卸载但原位置留有旧资料时，同样需要确认。其他安装的资料不会合并。
+
+**首次安装与后续更新**　新用户选择「安装」。从 2.1.4 开始，使用更高版本的兼容安装包时选择「更新」，同版本选择「修复」。这两种方式都保留资料和工作端。安装到较低版本会提示「回退」。需要换目录时，选择另一个空目录。更新前仍建议先备份。日常从 Windows 卸载只移除 Workdesk 本体和所属快捷方式，兼容资料可在原目录重装时沿用。
+
+安装器与启动器文件版本为 2.1.4.0。兼容性分界固定在 2.1.4.0。启动器版本、用户安装登记和实例资料目录共同决定操作。旧版重装必须从交互向导明确确认。新格式标志为实例目录的 task-format-214 文件。旧版没有该标志，旧格式安装即使已卸载也不能用 /RESUME=1 绕过清空确认。旧版 1.0.1 的资料导入入口已停用。
 
 在独立的发行工作目录下准备已核验的运行组件、Go 二进制、生产前端（含 Vite 清单）、八个伙伴包及其目录。用当前源码构建桌面宿主，生成的多尺寸图标同时用于安装器、启动器、桌面宿主和伙伴选择器。以环境中实际的路径替换下列 PowerShell 变量。
 
@@ -12,12 +16,12 @@
 ./tools/build_desktop.ps1
 python tools/windows-installer/build_partner_preview_packs.py --components $components --out "$rc/partners"
 node workdesk-ui/tools/build-release-ui.mjs "$rc/ui-build"
-python tools/windows-installer/build_release_runtime.py --output "$rc/program" --runtime-source $runtime --core $core --ui-dist "$rc/ui-build/dist" --document-site $documentSite --tex $tex --version 2.1.3 --file-version 2.1.3.0
+python tools/windows-installer/build_release_runtime.py --output "$rc/program" --runtime-source $runtime --core $core --ui-dist "$rc/ui-build/dist" --document-site $documentSite --tex $tex --version 2.1.4 --file-version 2.1.4.0
 ./tools/windows-installer/partner-preview/build.ps1 -Catalog "$rc/partners/catalog.json" -OutputDirectory "$rc/selector"
-python tools/windows-installer/build_12.py --root $rc --dependency-root $installerTools --previous-inputs $licensedInputs --frontend-inventory "$rc/ui-build/inventory.json" --go-cache $goModCache --go-home $goRoot --version 2.1.3 --file-version 2.1.3.0
+python tools/windows-installer/build_12.py --root $rc --dependency-root $installerTools --previous-inputs $licensedInputs --frontend-inventory "$rc/ui-build/inventory.json" --go-cache $goModCache --go-home $goRoot --version 2.1.4 --file-version 2.1.4.0
 ```
 
-每位伙伴在 `build_partner_preview_packs.py` 固定一个发行标识。更新伙伴须同步 `core/internal/components/bundle_pins.go`、重编核心与选装器。安装包构建时核对目录、版本、文件大小和摘要。新装默认目录为 `%LOCALAPPDATA%\Programs\Workdesk`。保留资料的原址重装需确认沿用，静默重装使用 `/RESUME=1`。更换位置时交互安装显示新旧目录供确认。静默迁移必须显式提供 /RELOCATE=1，应用内更新使用已登记的 /DIR。旧实例资料路径保持稳定，新位置通过当前用户的 bindings 记录定位原实例，Python 与 Go 同时校验归属。
+每位伙伴在 `build_partner_preview_packs.py` 固定一个发行标识。更新伙伴须同步 `core/internal/components/bundle_pins.go`、重编核心与选装器。安装包构建时核对目录、版本、文件大小和摘要。新装默认目录为 `%LOCALAPPDATA%\Programs\Workdesk`。兼容资料的原址重装需确认沿用，静默修复使用 `/RESUME=1`。更换位置时交互安装显示新旧目录供确认。静默迁移必须显式提供 /RELOCATE=1，应用内更新使用已登记的 /DIR。旧实例资料路径保持稳定，新位置通过当前用户的 bindings 记录定位原实例，Python 与 Go 同时校验归属。
 
 安装包包含离线指南的四个 HTML 入口、对应 Markdown 和插图。使用独立的测试资料目录验证新装、原位升级、版本记录与卸载后资料保留。验收记录附最终 EXE 的 SHA-256。
 

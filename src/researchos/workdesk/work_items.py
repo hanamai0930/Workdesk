@@ -40,7 +40,40 @@ class WorkItems:
     def handlers(self):
         return {'work-item.create':self.create,'work-item.update':self.update,
                 'work-item.link':self.link,'work-item.chat-create':self.chat_create,
-                'work-item.prepare':self.prepare}
+                'work-item.prepare':self.prepare,'work-item.delete':self.delete}
+
+    def delete(self, db, p):
+        """Remove just the selected objective. Records and execution evidence have separate owners."""
+        if set(p) != {'id', 'revision', 'confirm'} or p['confirm'] is not True:
+            raise ValueError('请确认要删除的任务。')
+        item = self.checked(db, p)
+        identity = item['id']
+        self.s.work_runtime.guard(db, identity)
+        flow = self.s.work_flows.current(db, identity)
+        if (flow and flow['state'] in {'RUNNING', 'SCHEDULED'} or
+                db.execute("""SELECT 1 FROM collaboration WHERE kind='cooperative_job'
+                    AND data->>'$.item_id'=? AND data->>'$.state' NOT IN ('COMPLETE','CANCELLED')""",
+                           (identity,)).fetchone()):
+            raise ValueError('任务仍有协作或计划在途，请先停止或取消计划。')
+        if self.s.cooperation_conversation.exists(db, identity):
+            conversation = self.s.cooperation_conversation.row(db, identity)
+            if (conversation.get('pending') or conversation.get('queued_followup')
+                    or conversation.get('state') == 'PREPARING'):
+                raise ValueError('合作任务仍在准备或等待执行，暂不能删除。')
+        for row in self.s.work_runtime.rows(db, item, state_only=True):
+            if row['blocked'] or row['native_operations'] or row['pending_requests']:
+                raise ValueError('任务仍在执行或等待处理，暂不能删除。')
+        for task_id in self.s.work_drivers.tasks(db, identity):
+            if self.s.store.task(task_id, db)['state'] in ACTIVE | UNKNOWN:
+                raise ValueError('任务仍在执行或状态未知，暂不能删除。')
+            for attempt, state in db.execute('SELECT id,state FROM attempts WHERE task_id=?', (task_id,)):
+                worker = self.s.workers.get(attempt)
+                if state in ACTIVE | UNKNOWN or worker and worker['thread'].is_alive():
+                    raise ValueError('任务尚未完全停止，暂不能删除。')
+        self.s.work_records.update_display(db, 'item', identity, {
+            'deleted': True, 'deleted_at': time.time(), 'deleted_command': self.s.command_identity})
+        return {'deleted_item': identity, 'project_id': item['project_id'], 'no_dispatch': True,
+                'project_files_unchanged': True, 'execution_audit_retained': True}
 
     def project(self,db,identity):
         if identity is not None:
@@ -541,7 +574,7 @@ class WorkItems:
 
     def directory(self, db):
         """Summaries of saved, visible business tasks across projects."""
-        rows = db.execute("""SELECT i.id, i.title, i.state, i.goal, i.next_step, i.project_id,
+        rows = db.execute("""SELECT i.id, i.revision, i.title, i.state, i.goal, i.next_step, i.project_id,
                    i.updated, COALESCE(plan.item_mode, json_extract(chat.data,'$.mode')) AS mode,
                    chat.id IS NOT NULL AS cooperation_conversation
             FROM work_items i
@@ -601,7 +634,7 @@ class WorkItems:
                 return self.directory(db)
             if not identity:
                 self.project(db, project_id)
-                rows = db.execute("""SELECT id, title, state, goal, next_step FROM work_items
+                rows = db.execute("""SELECT id, revision, title, state, goal, next_step FROM work_items
                     WHERE project_id IS ? AND """+self.s.work_records.visible('item','work_items.id')+
                     ' ORDER BY updated DESC, id', (project_id,))
                 items = [{**dict(row),'cooperation_conversation':self.s.cooperation_conversation.exists(db,row['id'])} for row in rows]

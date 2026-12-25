@@ -42,6 +42,7 @@ def require_profile():
                 os.fsync(out.fileno())
             try:
                 os.link(temp, config)
+                (root / 'task-format-214').write_bytes(b'1')
             except FileExistsError:
                 pass
         finally:

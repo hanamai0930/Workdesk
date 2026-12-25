@@ -294,6 +294,7 @@
   .wi-directory-meta,.wi-directory-goal{margin:3px 0 0;font-size:12px;color:var(--muted);line-height:1.5}
   .wi-directory-goal{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;overflow:hidden}
   .wi-directory-status{display:flex;align-items:center;flex-wrap:wrap;gap:7px;font-size:12px}
+  button.wi-delete-task{color:var(--danger,#b42318);font-size:12px;padding:5px 9px}
   .wi-directory-create.sp-card{margin:0}
   .wi-directory-create summary{cursor:pointer;font-size:14px}
   .wi-cooperation-surface{display:flex;flex-direction:column;flex:1;min-width:0;min-height:0;

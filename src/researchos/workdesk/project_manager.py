@@ -81,7 +81,7 @@ class Projects:
         if links['project_conversations']:
             return '项目仍有聊天' + advice
         if links['work_items']:
-            return '项目仍有工作任务' + advice
+            return f"项目有 {links['work_items']} 个工作任务，含历史任务。请到「工作与记录 → 任务」查看。"
         if links['records'] or links['drafts'] or links['goals']:
             return '项目仍有记录或草稿，或被目标使用' + advice
         if links['workspace_records'] or links['resources']:

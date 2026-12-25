@@ -6,8 +6,8 @@ using System.Windows.Forms;
 
 [assembly: System.Reflection.AssemblyTitle("Workdesk")]
 [assembly: System.Reflection.AssemblyProduct("Workdesk")]
-[assembly: System.Reflection.AssemblyVersion("2.1.3.0")]
-[assembly: System.Reflection.AssemblyFileVersion("2.1.3.0")]
+[assembly: System.Reflection.AssemblyVersion("2.1.4.0")]
+[assembly: System.Reflection.AssemblyFileVersion("2.1.4.0")]
 
 class WorkdeskReleaseLauncher {
     [STAThread]
