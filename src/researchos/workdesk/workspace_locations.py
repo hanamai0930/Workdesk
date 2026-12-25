@@ -170,7 +170,7 @@ class WorkspaceLocations:
         rows = []
         problems = dict(db.execute("SELECT id,json_extract(data,'$.problem') FROM collaboration WHERE kind=?", (MIGRATION,)))
         for row, meta in self.s.work_records.project_rows(db):
-            project = {key: row[key] for key in ('id', 'name', 'root', 'pinned', 'revision')}
+            project = {key: row[key] for key in ('id', 'name', 'root', 'pinned', 'archived', 'revision')}
             kind = meta.get('workspace_kind', 'formal')
             project.update(kind=kind, parent_id=meta.get('workspace_parent_id'))
             project['directory_execution_only']=bool(meta.get('directory_execution_only'))
@@ -185,6 +185,17 @@ class WorkspaceLocations:
                 except (OSError, ValueError):
                     project['local_bytes'] = None
             rows.append(project)
+        # Archiving a parent changes only navigation. Keep child and chat flags intact.
+        by_id = {p['id']: p for p in rows}
+        for project in rows:
+            parent = project['parent_id']
+            seen = {project['id']}
+            while parent in by_id and parent not in seen:
+                if by_id[parent]['archived']:
+                    project['archived_by_parent'] = True
+                    break
+                seen.add(parent)
+                parent = by_id[parent]['parent_id']
         return sorted(rows, key=lambda project: not project['pinned'])
 
     @staticmethod

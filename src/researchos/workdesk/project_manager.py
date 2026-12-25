@@ -4,7 +4,7 @@ from pathlib import Path
 import time
 
 from . import workspace
-from .store import digest,uid
+from .store import ACTIVE, UNKNOWN, digest,uid
 
 
 class Projects:
@@ -38,21 +38,85 @@ class Projects:
                 names[project].add(name)
         return names
 
-    def catalog(self):
+    def usage(self, db):
+        """One snapshot for the project manager, sidebar preview and atomic removal."""
         from .record_catalog import project_record_counts
+        usage = defaultdict(Counter)
+        for identity, count in project_record_counts(db).items():
+            usage[identity]['records'] = count
+        for identity, count in db.execute('SELECT project_id,COUNT(*) FROM work_items WHERE ' +
+                self.s.work_records.visible('item','work_items.id') + ' GROUP BY project_id'):
+            usage[identity]['work_items'] = count
+        for identity, kind in db.execute("""
+                SELECT s.project_id,'project_conversations' FROM record_scopes s
+                JOIN collaboration c ON c.kind='ui_chat' AND c.id=s.record_id WHERE s.kind='chat'
+                UNION ALL SELECT data->>'$.value.project','drafts' FROM collaboration WHERE kind='ui_draft'
+                UNION ALL SELECT data->>'$.project_id','goals' FROM collaboration
+                    WHERE kind='goal_job' AND data->>'$.state'!='CANCELLED'
+                UNION ALL SELECT data->>'$.workspace_parent_id','children' FROM collaboration
+                    WHERE kind='work_project' AND NOT coalesce(data->>'$.removed',0)
+                UNION ALL SELECT data->>'$.project_id','workspace_records' FROM collaboration
+                    WHERE kind IN ('workspace_work','workspace_collaboration','workspace_decision')
+                UNION ALL SELECT project_id,'resources' FROM resource_space_workspaces
+                UNION ALL SELECT data->>'$.project_id','migration' FROM collaboration
+                    WHERE kind='workspace_location_migration' AND data->>'$.problem' IS NOT NULL"""):
+            if identity:
+                usage[identity][kind] += 1
+        # Chats can appear under one project while executing in a different directory.
+        # Their own archive flag does not detach them from either registration.
+        for project, owner in db.execute("""SELECT data->>'$.project_id',data->>'$.workspace_owner_id'
+                                           FROM collaboration WHERE kind='workspace_chat'"""):
+            for identity in {project, owner} - {None}:
+                usage[identity]['project_conversations'] += 1
+        return usage
+
+    def removal_reason(self, db, project, usage):
+        identity = project['id']
+        links = usage[identity]
+        meta = self.s.work_records.project_meta(db, identity)
+        # A child can already be grouped under an archived ancestor.
+        advice = '，无法删除。' if project['archived'] or meta.get('workspace_parent_id') else '，请归档。'
+        if links['children']:
+            return '项目仍有子项目' + advice
+        if links['project_conversations']:
+            return '项目仍有聊天' + advice
+        if links['work_items']:
+            return '项目仍有工作任务' + advice
+        if links['records'] or links['drafts'] or links['goals']:
+            return '项目仍有记录或草稿，或被目标使用' + advice
+        if links['workspace_records'] or links['resources']:
+            return '项目仍有关联任务、约定或资料' + advice
+        if links['migration']:
+            return '项目仍有待核对的迁移文件' + advice
+        if meta.get('workspace_kind') in ('temporary', 'pure'):
+            # A managed folder has no independent user-selected location to return to.
+            try:
+                if any(Path(project['root']).iterdir()):
+                    return '临时工作区仍有文件' + advice
+            except OSError:
+                return '无法核对临时工作区文件' + advice
+        states = ACTIVE | UNKNOWN
+        for task in db.execute('SELECT id,state FROM tasks WHERE project_id=?',(identity,)):
+            if task['state'] in states:
+                return '工作区仍有运行或未知任务，不能清理。'
+            for attempt in db.execute('SELECT id,state FROM attempts WHERE task_id=?',(task['id'],)):
+                worker = self.s.workers.get(attempt['id'])
+                if attempt['state'] in states or worker and worker['thread'].is_alive():
+                    return '工作区仍有在途执行，不能清理。'
+        return ''
+
+    def removal_preview(self, db, identity):
+        project = next((p for p in self.s.work_records.projects(db) if p['id'] == identity), None)
+        if not project:
+            raise ValueError('项目已变化，请刷新。')
+        return {'revision': project['revision'], 'reason': self.removal_reason(db, project, self.usage(db)),
+                'no_dispatch': True}
+
+    def catalog(self):
         with self.s.store.read() as db:
             projects = self.s.work_records.projects(db)
-            records = project_record_counts(db)
+            usage = self.usage(db)
             names = self.identity_names(db)
-            drafts = Counter(row[0] for row in db.execute(
-                "SELECT json_extract(data,'$.value.project') FROM collaboration WHERE kind='ui_draft'"))
-            goals = Counter(row[0] for row in db.execute("""SELECT json_extract(data,'$.project_id')
-                FROM collaboration WHERE kind='goal_job' AND json_extract(data,'$.state')!='CANCELLED'"""))
-            items = dict(db.execute('SELECT project_id,COUNT(*) FROM work_items WHERE ' +
-                self.s.work_records.visible('item','work_items.id') + ' GROUP BY project_id'))
-            chats = dict(db.execute("""SELECT s.project_id,COUNT(*) FROM record_scopes s
-                JOIN collaboration c ON c.kind='ui_chat' AND c.id=s.record_id
-                WHERE s.kind='chat' GROUP BY s.project_id"""))
             for p in projects:
                 identity = p['id']
                 p['exists'] = Path(p['root']).is_dir()
@@ -64,8 +128,9 @@ class Projects:
                     except (ValueError,OSError) as exc:
                         p['file_listing_status'] = 'UNAVAILABLE'
                         p['file_listing_error'] = str(exc)
-                p.update(identity_files=sorted(names[identity]), goals=goals[identity], records=records[identity],
-                         drafts=drafts[identity], work_items=items.get(identity,0), project_conversations=chats.get(identity,0))
+                p.update(identity_files=sorted(names[identity]), removal_reason=self.removal_reason(db, p, usage),
+                         **{key:usage[identity][key] for key in
+                            ('goals','records','drafts','work_items','project_conversations')})
             return {'projects':projects,'relocations':self.c.all(db,'project_location'),'no_dispatch':True,'project_files_moved':False}
 
     def prepare(self,db,p):

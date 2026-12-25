@@ -387,6 +387,9 @@
     font:inherit;font-size:13px;border-radius:4px;text-align:left;
   }
   .workspace-frame .wd-row-menu button:is(:focus-visible,:hover) {background:var(--workspace-hover);}
+  .workspace-frame .wd-row-menu button:disabled {color:var(--muted);cursor:default;}
+  .workspace-frame .wd-project-delete-error {color:var(--ink);line-height:1.6;}
+  .workspace-frame .wd-row-menu > small {display:block;padding:0 9px 6px;max-inline-size:15em;line-height:1.5;color:var(--muted);}
   .workspace-frame .wd-row-menu svg {width:15px;height:15px;color:var(--muted);flex:none;}
   .workspace-frame .wd-row-menu hr {margin:3px 5px;border:0;border-top:1px solid var(--border);}
   .workspace-frame .wd-row-error {color:var(--ink);overflow-wrap:anywhere;}

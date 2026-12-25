@@ -1,7 +1,7 @@
 import {useEffect,useLayoutEffect,useMemo,useRef,useState,type KeyboardEvent,type MouseEvent,type ReactNode} from 'react';
 import {ExternalLink,Copy,Share2,GitBranch,FolderInput,ListTree,Trash2,Archive,ArchiveRestore,Check,ChevronDown,ChevronRight,ChevronsDownUp,ChevronsUpDown,Ellipsis,Eye,FolderClock,FolderClosed,FolderOpen,Layers,ListPlus,LibraryBig,MessageSquare,Pencil,Pin,PinOff,Plus,X} from 'lucide-react';
 import {coreClient} from '../core/client';
-import {workspaceHref,type ChatRead,type Project,type View,type WorkspaceChat} from './workspace-chat-data';
+import {projectArchived,workspaceHref,type ChatRead,type Project,type View,type WorkspaceChat} from './workspace-chat-data';
 import {WorkspaceChatActions,type SidebarChatAction} from './workspace-chat-actions';
 import {ProjectDirectory} from './workspace-directory';
 import {WorkspaceList} from './workspace-frame';
@@ -14,7 +14,7 @@ type MenuTarget=Target|{category:Category};
 type Menu=MenuTarget&{x:number;y:number;trigger:HTMLElement};
 type Edit={title:string}|{pinned:boolean}|{unread:boolean}|{archived:boolean};
 type Props={data:ChatRead;view:View;busy:boolean;onNew:(id:string)=>void;onLocation:(action:LocationDialog)=>void;
-  onOverview:(id:string)=>void;
+  onOverview:(id:string)=>void;draftProject:string|null;onProjectRemoved:(id:string)=>void;
   onRelease:(project:Project)=>void;onOrganized:(chat:WorkspaceChat)=>void;onDeleted:(id:string)=>void;refresh:()=>void};
 const rowHeight=34;
 
@@ -39,8 +39,10 @@ function buildNavigation(projects:Project[],chats:WorkspaceChat[],categories:Cat
     owned.get(owner)!.push(chat);
   }
   const projectsShown=projects.filter(p=>p.kind!=='pure'&&(!p.directory_execution_only||direct.has(p.id)));
+  const archivedRoots:Project[]=[];
   const visibleIds=new Set(projectsShown.map(p=>p.id));
   for(const project of projectsShown){
+    if(project.archived&&!project.archived_by_parent){archivedRoots.push(project);continue;}
     const parent=project.parent_id&&visibleIds.has(project.parent_id)?project.parent_id:'';
     if(!children.has(parent))children.set(parent,[]);
     children.get(parent)!.push(project);
@@ -108,6 +110,12 @@ function buildNavigation(projects:Project[],chats:WorkspaceChat[],categories:Cat
       addProjects(list,['projects',key],10);
     }
   }
+  if(archivedRoots.length){
+    const key='archived-projects';
+    initiallyClosed.add(key);
+    projectRows.push({kind:'group',key,title:'已归档项目（'+archivedRoots.length+'）',parents:['projects'],indent:0});
+    addProjects(archivedRoots,['projects',key],10);
+  }
   addChats(independentRows,standalone,['standalone'],0);
   if(legacy.length){
     initiallyClosed.add('legacy');
@@ -130,7 +138,9 @@ function RowMenu({menu,close,children}:{menu:Menu;close:()=>void;children:ReactN
     place();
     node.querySelector<HTMLElement>('[role="menuitem"]:not(:disabled)')?.focus({preventScroll:true});
     window.addEventListener('resize',place);
-    return ()=>{window.removeEventListener('resize',place);};
+    const observer=new ResizeObserver(place);
+    observer.observe(node);
+    return ()=>{observer.disconnect();window.removeEventListener('resize',place);};
   },[menu]);
   function handleKey(event:KeyboardEvent<HTMLDivElement>){
     const items=Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)'));
@@ -147,6 +157,26 @@ function RowMenu({menu,close,children}:{menu:Menu;close:()=>void;children:ReactN
     onKeyDown={handleKey} onToggle={e=>{if(e.newState==='closed')close();}}>{children}</div>;
 }
 
+function ProjectDeleteItem({project,disabled,hasDraft,choose}:{
+  project:Project;disabled:boolean;hasDraft:boolean;choose:()=>void;
+}){
+  // Only the open menu needs this read. A paged sidebar can omit older chats and tasks.
+  const [check,setCheck]=useState('正在核对项目内容…');
+  useEffect(()=>{
+    const ctl=new AbortController();
+    void coreClient.request<{revision:string;reason:string}>('v1/workspace-chats?scope=project-removal&id='+encodeURIComponent(project.id),{signal:ctl.signal})
+      .then(result=>{if(!ctl.signal.aborted)setCheck(result.revision===project.revision?result.reason:'项目已变化，请重新打开菜单。');})
+      .catch(()=>{if(!ctl.signal.aborted)setCheck('未能核对项目内容，请重试。');});
+    return ()=>ctl.abort();
+  },[project]);
+  const reason=hasDraft?'项目有未发送的草稿，请归档。':check;
+  return <>
+    <button type="button" role="menuitem" tabIndex={-1} disabled={disabled||!!reason} aria-describedby={reason?'wd-project-delete-reason':undefined}
+      onClick={choose}><Trash2/>删除项目</button>
+    {reason&&<small id="wd-project-delete-reason" role="status">{reason}</small>}
+  </>;
+}
+
 export function WorkspaceNavigation(props:Props){
   const identity=coreClient.identity();
   const scope=identity?JSON.stringify([identity.instance_id,identity.data_root]):'';
@@ -160,7 +190,7 @@ function readFolds(key:string):Map<string,boolean>{
   }catch{return new Map();}
 }
 
-function LibraryNavigation({scope,data,view,busy,onNew,onLocation,onOverview,onRelease,onOrganized,onDeleted,refresh}:Props&{scope:string}){
+function LibraryNavigation({scope,data,view,busy,draftProject,onProjectRemoved,onNew,onLocation,onOverview,onRelease,onOrganized,onDeleted,refresh}:Props&{scope:string}){
   const {categories,save:saveCategories}=useCategories(scope);
   const [categoryAction,setCategoryAction]=useState<CategoryAction>();
   const catalog=useMemo(()=>buildNavigation(data.projects,data.chats,categories),[data.projects,data.chats,categories]);
@@ -227,6 +257,7 @@ function LibraryNavigation({scope,data,view,busy,onNew,onLocation,onOverview,onR
   const [directoryId,setDirectoryId]=useState('');
   const directory=catalog.byId.get(directoryId);
   const [rename,setRename]=useState<Target>();
+  const [remove,setRemove]=useState<Project>();
   const [title,setTitle]=useState('');
   const [error,setError]=useState('');
   const [saving,setSaving]=useState(false);
@@ -237,16 +268,23 @@ function LibraryNavigation({scope,data,view,busy,onNew,onLocation,onOverview,onR
   const owner='workspace-sidebar';
   useEffect(()=>{setUnknown(coreClient.uncertainCommands(owner)[0]?.id||'');},[saving]);
   useEffect(()=>{
-    setMenu(undefined);setChatAction(undefined);setCategoryAction(undefined);setDirectoryId('');setRename(undefined);setError('');
+    setMenu(undefined);setChatAction(undefined);setCategoryAction(undefined);setDirectoryId('');setRename(undefined);setRemove(undefined);setError('');
   },[view.chatId,view.channel,view.side]);
   useLayoutEffect(()=>{if(rename){dialog.current?.showModal();input.current?.select();}},[rename]);
+  useLayoutEffect(()=>{if(remove)dialog.current?.showModal();},[remove]);
   const disabled=busy||saving||!!unknown;
-  async function save(target:Target,edit:Edit){
+  async function save(target:Target,edit:Edit|'remove'){
     if(disabled||operation.current)return;
     operation.current=true;setSaving(true);setError('');
     try{
       const chat=target.chat;
-      if(chat){
+      if(edit==='remove'){
+        if(chat||!target.project||draftProject===target.project.id)throw Error('项目有未发送的草稿，请归档。');
+        const {id,revision}=target.project;
+        await coreClient.command('work.projects-remove',{projects:[{id,revision}],confirm:true},undefined,owner);
+        setRemove(undefined);
+        onProjectRemoved(id);
+      }else if(chat){
         const result=await coreClient.command<{chat:WorkspaceChat}>('workspace-chat.organize',{chat_id:chat.id,revision:chat.organize_revision??0,...edit},undefined,owner);
         onOrganized(result.receipt.chat);
       }else await coreClient.command('work.project-record',{project_id:target.project.id,revision:target.project.revision,...edit},undefined,owner);
@@ -323,8 +361,8 @@ function LibraryNavigation({scope,data,view,busy,onNew,onLocation,onOverview,onR
     </button>;
   }
   const foldLabel=canFold?'折叠所有项目':'展开所有项目';
-  const issue=<>{error&&<p className="wd-row-error" role="alert">{error}</p>}{unknown&&<button type="button" className="chip" onClick={async()=>{
-    try{const receipt=await coreClient.receipt(unknown);if(receipt.state!=='RECORDED')throw Error('原操作仍待核对');setUnknown('');setError('');setRename(undefined);refresh();}
+  const issue=<>{error&&<p className={remove?'wd-project-delete-error':'wd-row-error'} role="alert">{error}</p>}{unknown&&<button type="button" className="chip" onClick={async()=>{
+    try{const receipt=await coreClient.receipt(unknown);if(receipt.state!=='RECORDED')throw Error('原操作仍待核对');setUnknown('');setError('');setRename(undefined);setRemove(undefined);refresh();}
     catch(e){setError(e instanceof Error?e.message:String(e));}
   }}>核对原操作</button>}</>;
   return <>
@@ -345,7 +383,7 @@ function LibraryNavigation({scope,data,view,busy,onNew,onLocation,onOverview,onR
       {independent.length?<WorkspaceList items={independent} height={rowHeight} keyOf={row=>row.key} selected={independentIndex} render={renderRow}/>
         :<span className="sub wd-independent-empty">暂无独立聊天</span>}
     </div>}
-    {!rename&&issue}
+    {!rename&&!remove&&issue}
     {menu&&<RowMenu menu={menu} close={()=>setMenu(undefined)}>
       {'category' in menu?<>{action('编辑分类',<Pencil/>,()=>setCategoryAction({kind:'edit',category:menu.category}))}
         {action('删除分类',<Trash2/>,()=>setCategoryAction({kind:'remove',category:menu.category}))}</>:<>
@@ -355,12 +393,12 @@ function LibraryNavigation({scope,data,view,busy,onNew,onLocation,onOverview,onR
           window.open(href,'_blank','noopener');
         })}
       </>:<>
-        {action('在这里新建聊天',<Plus/>,()=>onNew(menu.project.id),disabled)}
+        {!projectArchived(menu.project)&&action('在这里新建聊天',<Plus/>,()=>onNew(menu.project.id),disabled)}
         {hasOverview(menu.project)&&action('项目总览',<ListTree/>,()=>onOverview(menu.project.id))}
         {action('查看工作区',<FolderOpen/>,()=>setDirectoryId(menu.project.id))}
         {action('文件与版本',<LibraryBig/>,()=>{location.hash='#files/'+encodeURIComponent(menu.project.id);})}
       </>}
-      {categoryRoot&&action('设置项目分类',<Layers/>,()=>setCategoryAction({kind:'assign',project:categoryRoot}))}
+      {categoryRoot&&!projectArchived(categoryRoot)&&action('设置项目分类',<Layers/>,()=>setCategoryAction({kind:'assign',project:categoryRoot}))}
       <hr/>
       {action('重命名',<Pencil/>,()=>{setTitle(menu.chat?.title||menu.project?.name||'');setRename(menu);},disabled)}
       {(menu.chat||menu.project).pinned? action('取消置顶',<PinOff/>,()=>void save(menu,{pinned:false}),disabled):action('置顶',<Pin/>,()=>void save(menu,{pinned:true}),disabled)}
@@ -369,6 +407,12 @@ function LibraryNavigation({scope,data,view,busy,onNew,onLocation,onOverview,onR
         {chatActionEntry('创建聊天分支',<GitBranch/>,'branch')}<hr/>{chatActionEntry('分享',<Share2/>,'share')}{chatActionEntry('复制',<Copy/>,'copy')}</>}
       {(menu.project?.kind==='temporary'||menu.project?.kind==='pure')&&action('转为正式工作区',<FolderOpen/>,()=>onLocation({kind:'migrate',project:menu.project!,chat:menu.chat}),disabled)}
       {!menu.chat&&menu.project.migration_problem&&action('核对并释放原临时文件',<FolderOpen/>,()=>onRelease(menu.project),disabled)}
+      {!menu.chat&&<><hr/>
+        {!menu.project.archived_by_parent&&action(menu.project.archived?'恢复项目':'归档项目',menu.project.archived?<ArchiveRestore/>:<Archive/>,
+          ()=>void save(menu,{archived:!menu.project.archived}),disabled)}
+        <ProjectDeleteItem key={menu.project.id} project={menu.project} disabled={disabled} hasDraft={draftProject===menu.project.id}
+          choose={()=>{setMenu(undefined);menu.trigger.focus({preventScroll:true});setRemove(menu.project);}}/>
+      </>}
       {menu.chat&&<><hr/>{action(menu.chat.archived?'恢复聊天':'归档',menu.chat.archived?<ArchiveRestore/>:<Archive/>,()=>void save(menu,{archived:!menu.chat!.archived}),disabled)}{chatActionEntry('永久删除',<Trash2/>,'delete')}</>}
       </>}
     </RowMenu>}
@@ -376,6 +420,21 @@ function LibraryNavigation({scope,data,view,busy,onNew,onLocation,onOverview,onR
     {chatAction&&<WorkspaceChatActions key={chatAction.chat.id+chatAction.action} {...chatAction} data={data} onDeleted={onDeleted} onOrganized={onOrganized}
       refresh={refresh} onClose={()=>setChatAction(undefined)}/>}
     {directory&&<ProjectDirectory key={directory.id} project={directory} refresh={refresh} onClose={()=>setDirectoryId('')}/>}
+    {remove&&<dialog ref={dialog} className="wd-chat-new wd-chat-actions-dialog" aria-label="删除项目"
+      onCancel={e=>{if(saving)e.preventDefault();}} onClose={()=>{setRemove(undefined);setError('');}}>
+      <header><h2>删除项目</h2></header>
+      <div className="wd-chat-action-body">
+        <strong>{remove.name}</strong><small>{remove.root}</small>
+        {!error&&<p>只从 Workdesk 移除这个空项目的登记。文件夹和磁盘文件都会保留。</p>}
+        {issue}
+        {draftProject===remove.id&&<p role="alert">项目有未发送的草稿，请归档。</p>}
+        <div className="wd-chat-confirm">
+          <button type="button" className="chip" disabled={saving} onClick={()=>dialog.current?.close()}>{error?'关闭':'取消'}</button>
+          {!error&&<button type="button" className="wd-danger" disabled={disabled||draftProject===remove.id}
+            onClick={()=>void save({project:remove},'remove')}><Trash2/>确认删除项目</button>}
+        </div>
+      </div>
+    </dialog>}
     {rename&&<dialog className="wd-chat-new" ref={dialog} aria-label={rename.chat?'重命名聊天':'重命名项目'} onClose={()=>setRename(undefined)}>
       <form onSubmit={e=>{e.preventDefault();if(title.trim())void save(rename,{title:title.trim()});}}>
         <header><h2>{rename.chat?'重命名聊天':'重命名项目'}</h2><button type="button" className="ico" aria-label="取消重命名" onClick={()=>setRename(undefined)}><X/></button></header>

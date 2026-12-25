@@ -1,7 +1,7 @@
 import {useEffect,useLayoutEffect,useRef,useState} from 'react';
 import {Archive,Check,ChevronRight,Copy,Download,Folder,GitBranch,Link,Plus,Trash2,X} from 'lucide-react';
 import {coreClient} from '../core/client';
-import {roomName,workspaceHref,type ChatRead,type WorkspaceChat,type Side} from './workspace-chat-data';
+import {projectArchived,roomName,workspaceHref,type ChatRead,type WorkspaceChat,type Side} from './workspace-chat-data';
 import {workspaceReference} from './workspace-chat-link';
 
 export type SidebarChatAction='move'|'section'|'branch'|'share'|'copy'|'delete';
@@ -22,7 +22,7 @@ export function WorkspaceChatActions({action,chat,channel,side,data,onOrganized,
   const transcriptPath='v1/workspace-chats-transcript?id='+encodeURIComponent(chat.id);
   const latest=data.chats.find(c=>c.id===chat.id);
   const sourceProject=data.projects.find(p=>p.id===chat.project_id);
-  const targets=data.projects.filter(p=>!p.directory_execution_only&&p.id!==chat.project_id&&p.kind!=='pure');
+  const targets=data.projects.filter(p=>!projectArchived(p)&&!p.directory_execution_only&&p.id!==chat.project_id&&p.kind!=='pure');
   const sections=data.sections||[...new Set(data.chats.flatMap(c=>c.section?[c.section]:[]))];
   useLayoutEffect(()=>{ref.current?.showModal();},[]);
   useEffect(()=>{

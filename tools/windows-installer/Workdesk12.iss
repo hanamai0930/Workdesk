@@ -3,8 +3,8 @@
 #define OfflineWebView "MicrosoftEdgeWebView2RuntimeInstallerX64.exe"
 
 #ifndef DisplayVersion
-#define DisplayVersion "2.1.1"
-#define FileVersion "2.1.1.0"
+#define DisplayVersion "2.1.2"
+#define FileVersion "2.1.2.0"
 #endif
 #if Int(Copy(FileVersion, 1, Pos(".", FileVersion) - 1)) >= 2
 #define CurrentBrand

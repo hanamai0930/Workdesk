@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 
 REPO = Path(__file__).resolve().parents[2]
-VERSION = "2.1.1"
+VERSION = "2.1.2"
 NAME = f"Workdesk-Setup-{VERSION}-x64.exe"
 WEBVIEW = "MicrosoftEdgeWebView2RuntimeInstallerX64.exe"
 WEBVIEW_HASH = "47bc51387aff95c1275ce38cfbbb5fbab99b43b33214049877bbcdbcc7a970d5"
@@ -152,7 +152,7 @@ if __name__ == "__main__":
     parser.add_argument("--frontend-lock", type=Path)
     parser.add_argument("--frontend-inventory", type=Path, help="Verified output of build-release-ui.mjs")
     parser.add_argument("--version", default=VERSION)
-    parser.add_argument("--file-version", default="2.1.1.0")
+    parser.add_argument("--file-version", default="2.1.2.0")
     args = parser.parse_args()
     if not args.previous_inputs and not (args.license_inputs and args.frontend_lock):
         parser.error("supply --license-inputs and --frontend-lock or --previous-inputs")

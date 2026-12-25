@@ -1,8 +1,8 @@
-# Workdesk 2.1.1 安装与升级
+# Workdesk 2.1.2 安装与升级
 
 ## 第一次安装
 
-1. 适用目标为 Windows 10 1809 及以上 x64、Windows 11 x64。完整解压分发包，保留 partners 文件夹。比对 SHA256SUMS.txt 后运行 Workdesk-Setup-2.1.1-x64.exe。
+1. 适用目标为 Windows 10 1809 及以上 x64、Windows 11 x64。完整解压分发包，保留 partners 文件夹。比对 SHA256SUMS.txt 后运行 Workdesk-Setup-2.1.2-x64.exe。
 2. 安装到当前用户的空目录，默认位置为 %LOCALAPPDATA%\Programs\Workdesk。安装器检查 Visual C++ v14 x64，缺少 WebView2 时调用随附离线安装程序。
 3. 在「选择工作伙伴」中按需勾选，或点「导入本地补充包…」选择 .wdpa。可跳过选装，以后从开始菜单打开「伙伴管理」。请使用自己的模型账号或 API Key。
 4. 打开 Workdesk，在「设置 → 伙伴连接」核对可用连接。用 Chat 与伙伴讨论，切到 Work 发出委托。没有模型连接时可先使用资料空间和本地文档功能。Office 转 PDF 和工作簿重算可自行安装「文档组件」中的 LibreOffice。

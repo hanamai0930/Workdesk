@@ -14,6 +14,7 @@ from urllib.parse import urlsplit,parse_qs
 
 from .paths import Locations,atomic_json
 from .service import Service
+from .work_records import ProjectChangeRejected
 from . import workspace
 from .persistence import location_fence
 from .loopback import FetchSafeHTTPServer
@@ -270,6 +271,8 @@ class Handler(BaseHTTPRequestHandler):
             else:self.reply(404,{'error':'接口不存在。'});return
             self.reply(200,result)
             if self.server.service.retiring:threading.Thread(target=self.server.shutdown,daemon=True).start()
+        except ProjectChangeRejected as exc:
+            self.reply(409, {'error':str(exc), 'state':'REJECTED', 'explicit_rejection':True, 'no_dispatch':True})
         except (ValueError,KeyError,TypeError,LookupError,OSError) as exc:
             self.reply(409,{'error':str(exc),'state':'UNKNOWN'})
             if self.server.service.retiring:threading.Thread(target=self.server.shutdown,daemon=True).start()

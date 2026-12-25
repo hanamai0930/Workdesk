@@ -9,7 +9,8 @@ export type WorkspaceSpaceRead = {configuration:SpaceConfiguration;used_bytes:nu
   volumes:{path:string;label:string;free_bytes:number|null;state:SpaceState}[];
   records_bytes:number|null; resources_bytes:number; trash_bytes:number; backups_bytes:number|null};
 export type ProjectDirectoryEntry = {id:string;path:string;primary:boolean};
-export type Project = {directory_execution_only?:boolean;directories?:ProjectDirectoryEntry[];pinned?:boolean; revision?:string; id:string; name:string; root:string; kind?:'formal'|'temporary'|'pure'; parent_id?:string|null; local_bytes?:number|null; migration_problem?:string};
+export type Project = {archived?:boolean;archived_by_parent?:boolean;directory_execution_only?:boolean;directories?:ProjectDirectoryEntry[];pinned?:boolean; revision?:string; id:string; name:string; root:string; kind?:'formal'|'temporary'|'pure'; parent_id?:string|null; local_bytes?:number|null; migration_problem?:string};
+export const projectArchived=(project:Project)=>!!(project.archived||project.archived_by_parent);
 export type WorkspaceChat = {workspace_owner_id?:string;section?:string;organize_revision?:number; pinned?:boolean; unread?:boolean; archived?:boolean; last_channel?:string; last_side?:Side; id:string; project_id:string|null; title:string; created:number; updated:number;
   initial_turn?:Member&{side:Side};
   handoff?:{chat_id:string;title:string;note:string;href:string;references:Original[];decision_refs?:DecisionProof[];pending_work?:ChapterTask[]}};

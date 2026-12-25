@@ -10,6 +10,10 @@ from .store import ACTIVE, UNKNOWN, digest
 from .workbench import SCENES
 
 
+class ProjectChangeRejected(ValueError):
+    """A project guard refused the request before any registration was changed."""
+
+
 class WorkRecords:
     def __init__(self,service):self.s=service;self.c=service.collaboration
 
@@ -41,6 +45,7 @@ class WorkRecords:
             meta = json.loads(project.pop('metadata') or '{}')
             if not meta.get('removed'):
                 yield {**project, 'scene': meta.get('scene'), 'pinned': meta.get('pinned', False),
+                       'archived': meta.get('archived', False),
                        'revision': digest({'project': project, 'display': meta})}, meta
 
     def projects(self,db):
@@ -226,9 +231,9 @@ class WorkRecords:
                 'reason':reason,'no_dispatch':True,'schedules_not_restarted':True,'execution_audit_unchanged':True}
 
     def project_record(self,db,p):
-        if set(p)-{'project_id','revision','title','pinned','scene','records'} or not ({'title','pinned','scene'}&set(p)):raise ValueError('项目整理字段无效。')
+        if set(p)-{'project_id','revision','title','pinned','archived','scene','records'} or not ({'title','pinned','archived','scene'}&set(p)):raise ValueError('项目整理字段无效。')
         project=next((x for x in self.projects(db) if x['id']==p.get('project_id')),None)
-        if not project or project['revision']!=p.get('revision'):raise ValueError('项目在确认期间已变化，请刷新。')
+        if not project or project['revision']!=p.get('revision'):raise ProjectChangeRejected('项目在确认期间已变化，请刷新。')
         changes={}
         if 'scene' in p:
             from .workbench import scene
@@ -244,51 +249,16 @@ class WorkRecords:
         if 'pinned' in p:
             if type(p['pinned']) is not bool:raise ValueError('置顶设置须为布尔值。')
             changes['pinned']=p['pinned']
+        if 'archived' in p:
+            if type(p['archived']) is not bool:
+                raise ValueError('项目归档设置须为布尔值。')
+            changes['archived'] = p['archived']
         if changes:self.save_project_meta(db,project['id'],changes)
         return {'project_id':project['id'],'no_dispatch':True,'project_files_unchanged':True}
 
     def delete_project_history(self, db, p):
-        if set(p) != {'projects', 'items', 'records', 'confirm'} or p['confirm'] is not True:
-            raise ValueError('请确认项目及其全部历史条目。')
-        if (not isinstance(p['projects'], list) or not 1 <= len(p['projects']) <= 1000
-                or not isinstance(p['items'], list) or not isinstance(p['records'], list)
-                or any(not isinstance(ref, dict) or not isinstance(ref.get('id'), str) for ref in p['projects'])):
-            raise ValueError('项目历史清单无效。')
-        projects = {ref['id'] for ref in p['projects']}
-        if len(projects) != len(p['projects']):
-            raise ValueError('项目历史清单存在重复或无效身份。')
-        slots = ','.join('?' for _ in projects)
-        rows = db.execute(f"SELECT id,revision FROM work_items WHERE project_id IN ({slots}) AND "
-                          + self.visible('item', 'work_items.id'), tuple(projects))
-        items = sorted((dict(row) for row in rows), key=lambda row: row['id'])
-        if not items or any(not isinstance(ref, dict) or set(ref) != {'id','revision'}
-                            or not isinstance(ref['id'], str) or type(ref['revision']) is not int for ref in p['items']):
-            raise ValueError('请提供项目中全部历史任务的准确版本。')
-        if sorted(p['items'], key=lambda ref: ref['id']) != items:
-            raise ValueError('项目中的任务清单已变化。')
-        identities = {item['id'] for item in items}
-        for identity in identities:
-            flow = self.s.work_flows.current(db, identity)
-            driver = self.s.work_drivers.current(db, identity)
-            if (flow and flow['state'] in {'RUNNING','SCHEDULED'} or driver and driver['state'] == 'RESERVED'
-                    or db.execute("""SELECT 1 FROM collaboration WHERE kind='cooperative_job'
-                        AND json_extract(data,'$.item_id')=? AND json_extract(data,'$.state') NOT IN ('COMPLETE','CANCELLED')""",
-                        (identity,)).fetchone()):
-                raise ValueError('项目仍有合作责任或计划在途，请先处理。')
-        references = self.checked(db, {'records': p['records']}) if p['records'] else []
-        for kind, source, view in references:
-            if view['project'] not in projects or view['execution_project'] not in projects:
-                raise ValueError('所选记录与要删除的项目范围不一致。')
-            if any(row[0] not in identities for row in db.execute(
-                   'SELECT item_id FROM work_item_records WHERE kind=? AND record_id=?', (kind, source['id']))):
-                raise ValueError('所选记录仍被其他任务引用。')
-        result = self.delete(db, {'records':p['records'], 'confirm':True, 'mode':'selected',
-                                 'selection_count':len(references)}) if references else {'deleted': []}
-        for identity in sorted(identities):
-            self.update_display(db,'item',identity,{'deleted':True,'deleted_at':time.time(),
-                                                    'deleted_command':self.s.command_identity})
-        removal = self.remove_projects(db, {'projects':p['projects'], 'confirm':True})
-        return {**removal, 'deleted':result['deleted'], 'deleted_items':sorted(identities)}
+        # Fail closed for older clients which used to hide tasks before removing a project.
+        raise ProjectChangeRejected('不能连同历史任务删除项目。已有内容的项目请归档。')
 
     def remove_projects(self,db,p):
         if set(p)-{'projects','confirm'} or p.get('confirm') is not True:raise ValueError('请确认准确的闲置工作区清单。')
@@ -297,21 +267,14 @@ class WorkRecords:
         visible={x['id']:x for x in self.projects(db)};chosen=[]
         for item in expected:
             if not isinstance(item,dict) or set(item)!={'id','revision'}:raise ValueError('工作区身份或修订号无效。')
+            if not isinstance(item['id'],str):raise ValueError('工作区身份无效。')
             project=visible.get(item['id'])
-            if db.execute('SELECT 1 FROM work_items WHERE project_id=? AND '+self.visible('item','work_items.id'),(item['id'],)).fetchone() or db.execute("SELECT 1 FROM record_scopes s JOIN collaboration c ON c.kind='ui_chat' AND c.id=s.record_id WHERE s.project_id=? AND s.kind='chat'",(item['id'],)).fetchone():
-                raise ValueError('项目仍有工作任务或项目对话，不能移除登记。')
-            if not project or project['revision']!=item['revision'] or item['id'] in chosen:raise ValueError('工作区清单已变化，未清理。')
+            if not project or project['revision']!=item['revision'] or item['id'] in chosen:raise ProjectChangeRejected('工作区清单已变化，未清理。')
             chosen.append(item['id'])
-        used={r[k] for r in self.catalog(db,all_records=True)['records'] for k in ('project','execution_project') if r.get(k)}
-        used.update(d.get('value',{}).get('project') for d in self.c.all(db,'ui_draft'))
-        used.update(g['project_id'] for g in self.c.all(db,'goal_job') if g['state']!='CANCELLED')
+        usage = self.s.projects_manager.usage(db)
         for identity in chosen:
-            if identity in used:raise ValueError('工作区仍有记录或草稿，或被目标使用，未清理任何登记。')
-            states=ACTIVE|UNKNOWN
-            for task in db.execute('SELECT id,state FROM tasks WHERE project_id=?',(identity,)):
-                if task['state'] in states:raise ValueError('工作区仍有运行或未知任务，不能清理。')
-                for attempt in db.execute('SELECT id,state FROM attempts WHERE task_id=?',(task['id'],)):
-                    worker=self.s.workers.get(attempt['id'])
-                    if attempt['state'] in states or worker and worker['thread'].is_alive():raise ValueError('工作区仍有在途执行，不能清理。')
-        for identity in chosen:self.save_project_meta(db,identity,{'removed':True,'removed_at':time.time(),'removed_command':self.s.command_identity})
+            reason = self.s.projects_manager.removal_reason(db, visible[identity], usage)
+            if reason:
+                raise ProjectChangeRejected(reason)
+        for identity in chosen:self.save_project_meta(db,identity,{'removed':True,'archived':False,'removed_at':time.time(),'removed_command':self.s.command_identity})
         return {'removed':chosen,'no_dispatch':True,'project_files_unchanged':True,'execution_audit_retained':True}

@@ -7,7 +7,7 @@
   function removalReason(p){
     const links=[['任务',p.work_items],['项目对话',p.project_conversations],['执行记录',p.records],['草稿',p.drafts],['自动目标',p.goals]]
       .filter(([,count])=>count>0).map(([label,count])=>`${count} 项${label}`);
-    return links.length?'仍关联 '+links.join('、')+'，暂不能移除登记。':'';
+    return links.length?'仍关联 '+links.join('、')+'，暂不能移除登记。':p.removal_reason||'';
   }
   function relocation(p){
     if(v.relocate!==p.id)return '';

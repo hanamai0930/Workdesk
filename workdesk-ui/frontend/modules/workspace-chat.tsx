@@ -3,13 +3,13 @@ import {TeamActions,TeamReply,TeamRequest} from './workspace-partner-stream';
 import {useReceiptStyle} from './workspace-receipt-preference';
 import {DeliveryReceipt} from './workspace-delivery-receipt';
 import {DeliveryReader} from './workspace-delivery-preview';
-import {Fragment, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type FormEvent, type ReactNode} from 'react';
+import {Fragment, useEffect, useLayoutEffect, useMemo, useRef, useState, type ButtonHTMLAttributes, type FormEvent, type ReactNode} from 'react';
 import {ArrowUp, ArrowUpRight, AtSign, ChevronDown, ChevronRight, ClipboardList, CodeXml, Columns2, Download, Ellipsis, FileText, FolderClosed, Globe2, LibraryBig, ListPlus, MessagesSquare, MessageSquare, PanelLeftClose, PanelRight, Plus, Quote as QuoteIcon, ScrollText, Settings2, Shield, Text, TextQuote, Users, X} from 'lucide-react';
 import {Button} from '../components/ui/button';
 import {OutputImages} from '../components/output-images';
 import {hasReplyMarkdown,replySelection,WorkspaceReplyMarkdown} from './workspace-reply-markdown';
 import {coreClient,CoreRequestError} from '../core/client';
-import {draftHref,isOpenChatRequest,reviewPending,restrictedMessage,type WorkspaceChat,type Room,type ReplyActivity,type HandoffReceipt} from './workspace-chat-data';
+import {draftHref,projectArchived,isOpenChatRequest,reviewPending,restrictedMessage,type WorkspaceChat,type Room,type ReplyActivity,type HandoffReceipt} from './workspace-chat-data';
 import {useWorkspaceQuota,PartnerQuota,QuotaHint} from './workspace-quota';
 import {connectionName,modelName,partnerIds,partnerName as officialName,partnerDisplayName as partnerName} from '../lib/partner-labels';
 import {chatAddresses,continuingPartner,delegationLabel,deliverySourceLine,parseWorkspaceMentions,retainWorkspaceMentions,stageLabel} from './workspace-mentions';
@@ -425,8 +425,10 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
   const sideKey=(side:Side)=>draftKey({...view,side});
   const uncertain=pending.filter(item=>[key,workOwner(view),decisionOwner(view),'workspace-collaboration:'+view.chatId+':'+view.channel,'workspace-chat:new'].includes(item.owner||''));
   const blocked=busy||!!uncertain.length;
+  const archivedProjects=useMemo(()=>new Set(data?.projects.filter(projectArchived).map(p=>p.id)),[data?.projects]);
+  const canResume=(item:WorkspaceChat)=>!item.archived&&!archivedProjects.has(item.workspace_owner_id||item.project_id||'');
   // Only an explicit draft or an empty workspace should show the new-chat composer.
-  const recentTarget=resumeRecent&&!blocked&&data?data.chats.filter(item=>!item.archived&&
+  const recentTarget=resumeRecent&&!blocked&&data?data.chats.filter(item=>canResume(item)&&
     (view.side==='chat'||item.project_id&&data.projects.some(p=>p.id===item.project_id&&p.kind!=='pure')))
     .sort((a,b)=>b.updated-a.updated)[0]:undefined;
   const starting=!view.chatId&&view.side==='chat'&&!!data&&!recentTarget;
@@ -1281,7 +1283,11 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
 
   const projectRows=data?.projects||[];
   const navigation=data&&<WorkspaceNavigation data={data} view={view} busy={blocked} onNew={openNew}
-    onOverview={setOverviewId}
+    onOverview={setOverviewId} draftProject={draftOccupied?intendedProject:null}
+    onProjectRemoved={id=>{
+      if(id===intendedProject&&!draftOccupied)setIntendedProject(null);
+      if(id===overviewId)setOverviewId('');
+    }}
     onOrganized={row=>setDirectory(current=>{
       if(!current)return current;
       const chats=current.chats.map(item=>item.id===row.id&&(item.organize_revision??0)<=(row.organize_revision??0)
@@ -1292,7 +1298,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
     onDeleted={id=>{
       setDirectory(current=>current&&({...current,chats:current.chats.filter(item=>item.id!==id)}));
       if(location.hash.split('/')[1]===encodeURIComponent(id)){
-        const next=data.chats.find(item=>item.id!==id&&!item.archived);
+        const next=data.chats.find(item=>item.id!==id&&canResume(item));
         location.hash=next?workspaceHref(next.id,next.last_channel,next.last_side):'#workspace';
       }
     }}
@@ -1872,7 +1878,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
         </div>}
         {entry.handoff&&entry.files.map(file=><div className="quotechip" key={file}><FolderClosed/><span className="cut">编辑 {file}</span>
           <IconButton label="移除编辑目标" onClick={()=>changeDraft({files:entry.files.filter(item=>item!==file)},side)}><X/></IconButton></div>)}
-        {starting&&<WorkspaceProjectPicker projects={projectRows} intended={intendedProject} disabled={blocked}
+        {starting&&<WorkspaceProjectPicker projects={projectRows.filter(p=>p.id===intendedProject||!projectArchived(p))} intended={intendedProject} disabled={blocked}
           select={chooseProject} create={()=>openLocation({kind:'create',forDraft:true})}/>}
         {starting&&resumedDraft&&draftOccupied&&!switchProject&&<p className="sub" role="status">已保留未发送的草稿和原归属。可在上方选择其他项目。</p>}
         {starting&&switchProject&&<div className="tabline" role="alert">切换到{projectRows.find(p=>p.id===switchProject.id)?.name||'独立聊天'}会移除草稿中的文件和聊天引用。
@@ -2067,7 +2073,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
       session={configuringWork?.discussion?{[workSlot]:configuringWork.workDefault}:sessionFor(configuration.logical)}
       confirmation={drafts[sideKey(configuration.side)]?.fullConfirmation} defaultChoice={defaultConnection}
       onCancel={closeConfiguration} onSave={saveConfiguration}/>}
-    {locationDialog&&<WorkspaceLocationDialog action={locationDialog} projects={projectRows} busy={busy}
+    {locationDialog&&<WorkspaceLocationDialog action={locationDialog} projects={projectRows.filter(p=>!projectArchived(p))} busy={busy}
       pending={uncertain.filter(item=>String(item.kind).startsWith('workspace-location.')).map(item=>item.id)}
       check={id=>void check(id)} error={actionError} onClose={()=>setLocationDialog(undefined)} onSubmit={saveLocation}/>}
     {!chat&&!readError&&!actionError&&!uncertain.length&&(!data||view.chatId||recentTarget)?

@@ -757,12 +757,13 @@ class WorkspaceChats:
         if more and scope == 'recent':
             # A recent archive or a pure chat must not hide the actual resume target.
             for work in (False, True):
-                eligible = {p['id'] for p in projects if not work or p['kind'] != 'pure'}
+                eligible = {p['id'] for p in projects if not p['archived'] and not p.get('archived_by_parent')
+                            and (not work or p['kind'] != 'pure')}
                 if work and not eligible:
                     continue
                 latest = db.execute("""SELECT data FROM collaboration INDEXED BY chat_by_activity WHERE kind='workspace_chat'
                     AND coalesce(data->>'$.archived',0)=0 AND
-                    ((?=0 AND data->>'$.project_id' IS NULL) OR data->>'$.project_id' IN (SELECT value FROM json_each(?)))
+                    ((?=0 AND data->>'$.project_id' IS NULL) OR coalesce(data->>'$.workspace_owner_id',data->>'$.project_id') IN (SELECT value FROM json_each(?)))
                     ORDER BY data->>'$.updated' DESC,updated DESC LIMIT 1""",
                     (int(work),json.dumps(sorted(eligible)))).fetchone()
                 if latest:
@@ -776,7 +777,7 @@ class WorkspaceChats:
         return result
 
     def catalog(self, identity=None, channel=None, *, scope=None, version=None, offset=0):
-        if scope not in (None, 'room', 'recent', 'directory', 'options', 'projects', 'space'):
+        if scope not in (None, 'room', 'recent', 'directory', 'options', 'projects', 'project-removal', 'space'):
             raise ValueError('请选择有效的工作区内容。')
         if scope == 'room' and not identity:
             raise ValueError('请选择工作区聊天。')
@@ -788,6 +789,8 @@ class WorkspaceChats:
             if scope in ('recent', 'directory'):
                 return self._directory(db, scope, version, offset)
             value = {'no_dispatch': True}
+            if scope == 'project-removal':
+                return self.s.projects_manager.removal_preview(db, identity)
             if scope == 'projects':
                 return {**value, 'projects': self.locations.catalog(db, measure=False)}
             if scope is None:

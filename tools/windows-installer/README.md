@@ -1,8 +1,8 @@
 # Windows 安装包构建
 
-## v2.1.1 Windows x64 正式版
+## v2.1.2 Windows x64 正式版
 
-2.1.1 的安装器和启动器使用 Windows 文件版本 `2.1.1.0`，高于 2.0.0 的 `2.0.0.4`。更新工具按四段式文件版本判断升级顺序，并以摘要核对安装程序。原位升级沿用当前路径。更换位置时先验证旧版停机、恢复包和卸载入口，最后修改当前资料的安装登记。用户操作见[安装与使用](../../docs/CANDIDATE_USAGE.md)。
+2.1.2 的安装器和启动器使用 Windows 文件版本 `2.1.2.0`，高于 2.1.1 的 `2.1.1.0`。更新工具按四段式文件版本判断升级顺序，并以摘要核对安装程序。原位升级沿用当前路径。更换位置时先验证旧版停机、恢复包和卸载入口，最后修改当前资料的安装登记。用户操作见[安装与使用](../../docs/CANDIDATE_USAGE.md)。
 
 在独立的发行工作目录下准备已核验的运行组件、Go 二进制、生产前端（含 Vite 清单）、八个伙伴包及其目录。用当前源码构建桌面宿主，生成的多尺寸图标同时用于安装器、启动器、桌面宿主和伙伴选择器。以环境中实际的路径替换下列 PowerShell 变量。
 
@@ -10,9 +10,9 @@
 ./tools/build_desktop.ps1
 python tools/windows-installer/build_partner_preview_packs.py --components $components --out "$rc/partners"
 node workdesk-ui/tools/build-release-ui.mjs "$rc/ui-build"
-python tools/windows-installer/build_release_runtime.py --output "$rc/program" --runtime-source $runtime --core $core --ui-dist "$rc/ui-build/dist" --document-site $documentSite --tex $tex --version 2.1.1 --file-version 2.1.1.0
+python tools/windows-installer/build_release_runtime.py --output "$rc/program" --runtime-source $runtime --core $core --ui-dist "$rc/ui-build/dist" --document-site $documentSite --tex $tex --version 2.1.2 --file-version 2.1.2.0
 ./tools/windows-installer/partner-preview/build.ps1 -Catalog "$rc/partners/catalog.json" -OutputDirectory "$rc/selector"
-python tools/windows-installer/build_12.py --root $rc --dependency-root $installerTools --previous-inputs $licensedInputs --frontend-inventory "$rc/ui-build/inventory.json" --go-cache $goModCache --go-home $goRoot --version 2.1.1 --file-version 2.1.1.0
+python tools/windows-installer/build_12.py --root $rc --dependency-root $installerTools --previous-inputs $licensedInputs --frontend-inventory "$rc/ui-build/inventory.json" --go-cache $goModCache --go-home $goRoot --version 2.1.2 --file-version 2.1.2.0
 ```
 
 每位伙伴在 `build_partner_preview_packs.py` 固定一个发行标识。更新伙伴须同步 `core/internal/components/bundle_pins.go`、重编核心与选装器。安装包构建时核对目录、版本、文件大小和摘要。新装默认目录为 `%LOCALAPPDATA%\Programs\Workdesk`。保留资料的原址重装需确认沿用，静默重装使用 `/RESUME=1`。更换位置时交互安装显示新旧目录供确认。静默迁移必须显式提供 /RELOCATE=1，应用内更新使用已登记的 /DIR。旧实例资料路径保持稳定，新位置通过当前用户的 bindings 记录定位原实例，Python 与 Go 同时校验归属。
