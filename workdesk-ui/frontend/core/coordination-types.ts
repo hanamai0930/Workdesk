@@ -13,9 +13,9 @@ export type View = {plan:Plan|null;planner?:Planner|null};
 export type Mutate = (action:string, fields?:Record<string,unknown>, revision?:number)=>Promise<boolean>;
 export const modeLabels:Record<string,string> = {independent:'独立 Work',fixed:'固定流程',leader:'负责人带队',host_experts:'主持人—专家'};
 export const levelLabels:Record<string,string> = {more:'较多决策',necessary:'必要决策',least:'最少决策'};
-export const states:Record<string,string> = {DRAFT:'草案',CONFIRMED:'已确认路线',ACTIVE:'推进中',PAUSED:'已暂停',DELIVERED:'待最终验收',ACCEPTED:'已接受',RETURNED:'已退回',PENDING:'等待派发',READY:'可派发',BLOCKED:'等待条件',DISPATCHING:'正在派发',RUNNING:'正在执行',DONE:'已交接',COMPLETED:'已完成',SKIPPED:'分支已跳过',FAILED:'执行失败',UNKNOWN:'待核实',WAITING:'等待中',WAITING_HANDOFF:'待登记成果'};
+export const states:Record<string,string> = {DRAFT:'草案',CONFIRMED:'已确认路线',ACTIVE:'推进中',PAUSED:'已暂停',DELIVERED:'已交付',ACCEPTED:'已结束',RETURNED:'已暂停',PENDING:'等待派发',READY:'可派发',BLOCKED:'等待条件',DISPATCHING:'正在派发',RUNNING:'正在执行',DONE:'已交接',COMPLETED:'已完成',SKIPPED:'分支已跳过',FAILED:'执行失败',UNKNOWN:'待核实',WAITING:'等待中',WAITING_HANDOFF:'待登记成果'};
 export const labelState=(s?:string)=>states[s||'']||s||'待安排';
-Object.assign(states,{AWAITING_HANDOFF:'待选择交接版本',RECONCILE:'待核对原运行',STOPPED:'已停止',STOP_REQUESTED:'停止请求已登记',AWAITING_RECEIPT:'待核对回执',INVALID:'规划建议格式有误',REJECTED:'已拒绝',STOPPED_RUNTIME:'已停止',CANCELLED:'已取消',FAILED_NO_SEND:'发送失败'});
+Object.assign(states,{AWAITING_HANDOFF:'待选择交接文件',RECONCILE:'待核对原运行',STOPPED:'已停止',STOP_REQUESTED:'停止请求已登记',AWAITING_RECEIPT:'待核对回执',INVALID:'规划建议格式有误',REJECTED:'已拒绝',STOPPED_RUNTIME:'已停止',CANCELLED:'已取消',FAILED_NO_SEND:'发送失败'});
 export function frozenNode(n?:Node){
   return !!n&&n.state!=='PENDING'&&n.state!=='SKIPPED'&&!(n.state==='BLOCKED'&&!n.task_id&&!n.item_id);
 }

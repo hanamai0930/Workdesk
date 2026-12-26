@@ -1,7 +1,7 @@
 (()=>{
   'use strict';const $=WorkdeskModules.dom('planning'),S=WorkdeskSupport,{h}=S;
   const v={data:null,error:'',busy:false,seq:0,timer:null,forms:{},open:{}};const active=()=>location.hash.split('/')[0]==='#planning';
-  const state=r=>({RUNNING:'自动运行中',PAUSED:'已暂停',CANCELLED:'已取消',COMPLETE:'已结束',MODEL_COMPLETE_REVIEW:'模型报告完成，待验收',ACCEPTED:'Human 已验收'}[r.state]||r.state);
+  const state=r=>({RUNNING:'自动运行中',PAUSED:'已暂停',CANCELLED:'已取消',COMPLETE:'已结束',MODEL_COMPLETE_REVIEW:'历史目标已停止',ACCEPTED:'已结束'}[r.state]||r.state);
   function planSection(key,title,description,records,action,empty){
     return `<section class="wd-plan-section ${records?'':'wd-plan-idle'}" aria-labelledby="wd-plan-${key}">
       <header><h2 id="wd-plan-${key}">${title}</h2><p>${description}</p></header>
@@ -43,15 +43,14 @@
       cards,target&&!chosen?(jobs.some(j=>['RUNNING','PAUSED'].includes(j.state))?'':`<p>当前任务还没有可用于重复执行的固定方案和有限派发授权。</p><a href="#work-items/item/${encodeURIComponent(target)}/controls">查看任务方案与授权</a>`):form,'暂无重复计划');
   }
   function goalControls(r){
-    if(['MODEL_COMPLETE_REVIEW','COMPLETE'].includes(r.state))return `<div class="sp-actions">${S.button('确认验收',`data-plan="goal-review" data-id="${h(r.id)}" data-accepted="true"`)}${S.button('退回继续处理',`data-plan="goal-review" data-id="${h(r.id)}" data-accepted="false"`)}</div>`;
-    if(['ACCEPTED','CANCELLED'].includes(r.state))return '';
+    if(['MODEL_COMPLETE_REVIEW','COMPLETE','ACCEPTED','CANCELLED'].includes(r.state))return '';
     return `<details><summary>目标阻碍</summary>${S.text('当前阻碍','blocker',r.blocker||'','maxlength="1000"')}${S.button('保存阻碍并暂停',`data-plan="goal-blocker" data-id="${h(r.id)}"`)}${r.blocker?S.button('清除阻碍',`data-plan="goal-blocker" data-clear="true" data-id="${h(r.id)}"`):''}</details>`;
   }
   function scheduledTime(r){
     try{return new Intl.DateTimeFormat('zh-CN',{timeZone:r.timezone,dateStyle:'short',timeStyle:'short',hourCycle:'h23'}).format(new Date(r.due*1000));}
     catch{return S.when(r.due)+'（本机时间）';}
   }
-  function card(r,kind){return `<article class="sp-card" data-plan-record="${h(r.id)}" tabindex="-1"><div class="sp-row"><h3>${h(r.title)}</h3><span class="sp-badge">${kind==='scheduled_job'?({COMPLETE:'计划已派发完',RUNNING:'已启用'})[r.state]||state(r):state(r)}</span></div><p>${h(r.reason||'')}</p>${kind==='goal_job'?`<p class="sp-note">${h(r.provider)} · ${h(r.config.model)} · ${r.access==='full'?'完全访问权限':'请求批准'}</p>`:''}<p class="sp-note">${kind==='goal_job'?`已派发 ${r.rounds.length} 回合 · 上限 ${r.max_rounds||'持续到完成'}`:`${h({once:'一次',daily:'每天',weekly:'每周'}[r.frequency])} · ${h(r.timezone)} · 下次 ${h(scheduledTime(r))} · 已派发 ${r.runs.length}/${r.max_runs} 次`}</p>${kind==='goal_job'?`<details><summary>目标与完成依据</summary><p>${h(r.goal)}</p><p>${h(r.criteria)}</p>${S.raw(r.last_check||r.checks)}${r.dispatch_before?'<p>派发截止 '+h(S.when(r.dispatch_before))+'</p>':''}${r.origin_command_id?'<p>创建命令 '+h(r.origin_command_id)+'</p>':''}${r.source_handoff_id?'<p>已关联项目接续材料</p>':''}${r.result_id?'<p>待核成果版本 '+h(r.result_id)+'</p>':''}${r.task_usage?'<p>原任务累计已记录模型请求 '+h(r.task_usage.model_requests)+' 次 · 已知输入 / 输出 Token '+h(r.task_usage.api_known_input_tokens)+' / '+h(r.task_usage.api_known_output_tokens)+' · 缺少 Token 回执 '+h(r.task_usage.api_requests_without_token_receipt)+' 次 · 未知回执 '+h(r.task_usage.unknown_requests)+' 次</p>':''}${r.rounds.length?S.raw(r.rounds):''}</details>${goalControls(r)}`:''}<div class="sp-actions">${r.task_id?`<a href="#work/task/${h(r.task_id)}">查看工作</a><a href="#results/${h(r.task_id)}">成果与验收</a>`:''}${!['COMPLETE','MODEL_COMPLETE_REVIEW','CANCELLED','ACCEPTED'].includes(r.state)?S.button(r.state==='RUNNING'?'暂停后续派发':'启动 / 继续',`data-plan="state" data-kind="${kind}" data-id="${h(r.id)}" data-state="${r.state==='RUNNING'?'PAUSED':'RUNNING'}"`)+S.button('取消计划',`data-plan="state" data-kind="${kind}" data-id="${h(r.id)}" data-state="CANCELLED"`):''}</div></article>`;}
+  function card(r,kind){return `<article class="sp-card" data-plan-record="${h(r.id)}" tabindex="-1"><div class="sp-row"><h3>${h(r.title)}</h3><span class="sp-badge">${kind==='scheduled_job'?({COMPLETE:'计划已派发完',RUNNING:'已启用'})[r.state]||state(r):state(r)}</span></div><p>${h(r.state==='MODEL_COMPLETE_REVIEW'||(r.state==='COMPLETE'&&r.result_id)?'历史目标已停止，不会自动续跑。':r.reason||'')}</p>${kind==='goal_job'?`<p class="sp-note">${h(r.provider)} · ${h(r.config.model)} · ${r.access==='full'?'完全访问权限':'请求批准'}</p>`:''}<p class="sp-note">${kind==='goal_job'?`已派发 ${r.rounds.length} 回合 · ${r.max_rounds?'上限 '+r.max_rounds+' 回合':'未设回合上限'}`:`${h({once:'一次',daily:'每天',weekly:'每周'}[r.frequency])} · ${h(r.timezone)} · 下次 ${h(scheduledTime(r))} · 已派发 ${r.runs.length}/${r.max_runs} 次`}</p>${kind==='goal_job'?`<details><summary>目标与完成依据</summary><p>${h(r.goal)}</p><p>${h(r.criteria)}</p>${S.raw(r.last_check||r.checks)}${r.dispatch_before?'<p>派发截止 '+h(S.when(r.dispatch_before))+'</p>':''}${r.origin_command_id?'<p>创建命令 '+h(r.origin_command_id)+'</p>':''}${r.source_handoff_id?'<p>已关联项目接续材料</p>':''}${r.task_usage?'<p>原任务累计已记录模型请求 '+h(r.task_usage.model_requests)+' 次 · 已知输入 / 输出 Token '+h(r.task_usage.api_known_input_tokens)+' / '+h(r.task_usage.api_known_output_tokens)+' · 缺少 Token 回执 '+h(r.task_usage.api_requests_without_token_receipt)+' 次 · 未知回执 '+h(r.task_usage.unknown_requests)+' 次</p>':''}${r.rounds.length?S.raw(r.rounds):''}</details>${goalControls(r)}`:''}<div class="sp-actions">${r.task_id?`<a href="#work/task/${h(r.task_id)}">查看工作</a>`:''}${!['COMPLETE','MODEL_COMPLETE_REVIEW','CANCELLED','ACCEPTED'].includes(r.state)?S.button(r.state==='RUNNING'?'暂停后续派发':'启动 / 继续',`data-plan="state" data-kind="${kind}" data-id="${h(r.id)}" data-state="${r.state==='RUNNING'?'PAUSED':'RUNNING'}"`)+S.button('取消计划',`data-plan="state" data-kind="${kind}" data-id="${h(r.id)}" data-state="CANCELLED"`):''}</div></article>`;}
   const connectionKey=row=>JSON.stringify([row.id,String(row.revision)]);
   function brief(text, max=42){
     const normalized=String(text||'').replace(/\s+/g,' ').trim();
@@ -84,7 +83,7 @@
           <div class="wd-plan-pair">${S.field('核对文件','file','','placeholder="例如 周报.md"')}${S.field('文件应包含','contains','','maxlength="4000" placeholder="留空仅核对文件"')}</div>
         </details>
       </details>
-      <details data-part="limits"><summary>自动回合与截止时间</summary><div class="wd-plan-pair">${S.field('最多回合（0 表示持续到完成）','max_rounds','3','type="number" min="0" max="1000" required')}${S.field('最晚派发时间','dispatch_before_local','','type="datetime-local"')}</div></details>`;
+      <details data-part="limits"><summary>自动回合与截止时间</summary><div class="wd-plan-pair">${S.field('最多回合（0 表示不限）','max_rounds','0','type="number" min="0" max="1000" required')}${S.field('最晚派发时间','dispatch_before_local','','type="datetime-local"')}</div></details>`;
     const choices=choiceList(rows,row=>[row.choice_label.split(' · ')[0],row.route==='api'?'API':'官方账号',row.account_label].filter(Boolean).join(' · ')).map(([,label],i)=>[connectionKey(rows[i]),label]);
     const form=rows.length?`<details class="wd-plan-create"><summary>新建自动目标</summary><form id="planning-goal">
       ${S.text('工作目标','goal','','required maxlength="12000" placeholder="希望伙伴完成什么？"')}
@@ -92,9 +91,9 @@
         ${S.select('工作区','project_id',[['','选择工作区'],...choiceList(projects,p=>p.name)],projects.length===1?projects[0].id:'')}
         ${S.select('执行伙伴','work_connection',[['','选择执行伙伴'],...choices],chosen)}
       </div>
-      <p class="sp-note" data-goal-terms></p><details class="wd-plan-options"><summary>调整验收与执行条件</summary>${options}</details>
+      <p class="sp-note" data-goal-terms></p><details class="wd-plan-options"><summary>调整检查与执行条件</summary>${options}</details>
       <button type="submit" disabled>保存自动目标</button></form></details>`:'<a class="wd-plan-link" href="#settings/accounts">配置支持自动接续的连接</a>';
-    return planSection('goal','自动目标','说出目标，伙伴分轮完成并提交验收。',
+    return planSection('goal','自动目标','仅在伙伴明确安排下一步时自动接续。交付即结束。',
       v.data.goals.map(row=>card(row,'goal_job')).join(''),form,'暂无自动目标');
   }
   function updateGoalSources(form){
@@ -186,7 +185,7 @@
     return [
       ['fixed','固定流程预约','给已授权的固定合作任务约一个时间，到点启动一次。'],
       ['cooperation','合作重复计划','每天或每周重跑同一套已授权的固定合作方案，每次分别保存成果。'],
-      ['goal','自动目标','说出目标，伙伴分轮完成并提交验收。'],
+      ['goal','自动目标','仅在伙伴明确安排下一步时自动接续。交付即结束。'],
       ['schedule','定时计划','给已完成的独立工作定时发一条后续指令，沿用原对话。']
     ].map(([key,title,description])=>planSection(key,title,description,
       v.error?'<p class="wd-plan-empty">读取后可查看已有计划和创建入口。</p>':'<div class="wd-plan-skeleton" aria-hidden="true"></div>','','')).join('');
@@ -205,7 +204,7 @@
       const connection=(v.data.partner_connections||[]).find(row=>connectionKey(row)===selector.value);
       form.querySelector('[type=submit]').disabled=!(connection?.available&&connection.auto_goal_supported&&form.elements.project_id.value);
       const fields=form.elements;
-      const rounds=fields.max_rounds.value==='0'?'直到完成':'最多 '+fields.max_rounds.value+' 回合';
+      const rounds=fields.max_rounds.value==='0'?'未设回合上限，按实际调用计费':'最多 '+fields.max_rounds.value+' 回合';
       updateGoalSources(form);
       const project=v.data.projects.find(p=>p.id===fields.project_id.value);
       const hiddenLabels=[project?.name!==brief(project?.name,34)?project?.name:'',
@@ -349,14 +348,12 @@
     }
     const c=v.data?.cooperative_candidates.find(c=>c.id===f.elements.namedItem('item_id').value),el=f.querySelector('[data-cooperative-limits]');if(el)el.textContent=c?`原授权累计最多 ${c.max_attempts_total} 次尝试，截止 ${S.when(c.dispatch_before)}`:'选择任务后显示原授权累计上限与截止。';});
   document.addEventListener('submit',async e=>{const f=e.target;if(!active()||!['planning-goal','planning-schedule','planning-cooperation'].includes(f.id))return;e.preventDefault();if(v.busy)return;v.busy=true;try{const p=Object.fromEntries(new FormData(f));v.forms[f.id]={...p};v.open[f.id]=true;if(f.id==='planning-cooperation'){const candidate=v.data.cooperative_candidates.find(c=>c.id===p.item_id);if(!candidate)throw Error('请选择当前已授权且就绪的固定任务。');await S.command('planning.cooperation-save',{...candidate.request,frequency:p.frequency.startsWith('weekday-')?'weekly':p.frequency,timezone:p.timezone,local_time:p.local_time,max_cycles:Number(p.max_cycles),confirm:true,...(p.long_term?{long_term:true,confirm_long_term:true,dispatch_before_local:p.dispatch_before_local}:p.dispatch_before_local?{dispatch_before_local:p.dispatch_before_local}:{})});}else if(f.id==='planning-goal'){p.title=p.title.trim()||brief(p.goal,64);p.file=p.file.trim();p.checks=p.file?[{file:p.file,contains:p.contains}]:[];delete p.file;delete p.contains;p.max_rounds=Number(p.max_rounds);if(p.dispatch_before_local)p.dispatch_before=new Date(p.dispatch_before_local).getTime()/1000;delete p.dispatch_before_local;if(!p.source_handoff_id)delete p.source_handoff_id;const connection=(v.data.partner_connections||[]).find(row=>connectionKey(row)===p.work_connection&&row.available&&row.auto_goal_supported);if(!connection)throw Error('请选择支持自动接续的连接。');delete p.work_connection;p.provider=connection.partner_id;p.connection_id=connection.id;p.connection_revision=connection.revision;p.confirm=true;await S.command('planning.goal-save',p);}else{const task=v.data.tasks.find(row=>row.id===p.task_id);if(!task?.can_schedule)throw Error(task?.reason||'此工作的原会话自动接续尚未接通。');delete p.preset;p.local_time=p.due;delete p.due;p.max_runs=p.frequency==='once'?1:Number(p.max_runs);p.confirm=true;await S.command('planning.schedule-save',p);}delete v.forms[f.id];delete v.open[f.id];delete v.open[f.id+'-parts'];v.error='';await load(f.id);}catch(e){v.error=e.message;draw();}finally{v.busy=false;}});
-  document.addEventListener('click',async e=>{const el=e.target.closest('[data-plan]');if(!active()||!el||v.busy)return;v.busy=true;try{if(el.dataset.plan==='refresh'){el.textContent='正在刷新…';el.setAttribute('aria-busy','true');return await load();}if(el.dataset.plan==='goal-blocker'||el.dataset.plan==='goal-review'){
+  document.addEventListener('click',async e=>{const el=e.target.closest('[data-plan]');if(!active()||!el||v.busy)return;v.busy=true;try{if(el.dataset.plan==='refresh'){el.textContent='正在刷新…';el.setAttribute('aria-busy','true');return await load();}if(el.dataset.plan==='goal-blocker'){
       const row=v.data.goals.find(r=>r.id===el.dataset.id);if(!row)return;
       const payload={id:row.id,revision:row.revision};
-      if(el.dataset.plan==='goal-blocker'){
         payload.blocker=el.dataset.clear?'':el.closest('[data-plan-record]').querySelector('[name=blocker]').value.trim();
         if(!payload.blocker&&!el.dataset.clear)throw Error('请填写当前阻碍。');
-      }else{payload.accepted=el.dataset.accepted==='true';if(!await S.confirm('确认目标验收决定？',row.title,payload.accepted?'将记录 Human 已确认完成。':'退回后等待手动启动。'))return;}
       await S.command('planning.'+el.dataset.plan,payload);v.error='';await load();return;
-    }if(el.dataset.plan==='cooperative-state'){const r=v.data.cooperative_jobs.find(r=>r.id===el.dataset.id),state=el.dataset.state;if(state==='RUNNING'&&!await S.confirm('继续合作重复计划？',r.title,'将继续原任务的重复周期，沿用原累计次数和最初截止。未知回合须先核对。'))return;await S.command('planning.cooperation-state',{id:r.id,revision:r.revision,state,confirm:state==='RUNNING'});v.error='';await load();return;}const kind=el.dataset.kind,r=v.data[kind==='goal_job'?'goals':'schedules'].find(r=>r.id===el.dataset.id),state=el.dataset.state;if(state==='RUNNING'&&!await S.confirm('启动自动任务？',r.title,'将按已保存的目标或时间规则调用官方工作端。失败或未知时暂停，不自动重发。'))return;await S.command('planning.state',{kind,id:r.id,revision:r.revision,state,confirm:state==='RUNNING'});v.error='';await load();}catch(e){v.error=e.message;draw();}finally{v.busy=false;}});
+    }if(el.dataset.plan==='cooperative-state'){const r=v.data.cooperative_jobs.find(r=>r.id===el.dataset.id),state=el.dataset.state;if(state==='RUNNING'&&!await S.confirm('继续合作重复计划？',r.title,'将继续原任务的重复周期，沿用原累计次数和最初截止。未知回合须先核对。'))return;await S.command('planning.cooperation-state',{id:r.id,revision:r.revision,state,confirm:state==='RUNNING'});v.error='';await load();return;}const kind=el.dataset.kind,r=v.data[kind==='goal_job'?'goals':'schedules'].find(r=>r.id===el.dataset.id),state=el.dataset.state;if(state==='RUNNING'&&!await S.confirm('启动自动任务？',r.title,(kind==='goal_job'&&!r.max_rounds?'未设回合上限，会按实际调用计费。':'')+'将按已保存的目标或时间规则调用官方工作端。失败或未知时暂停，不自动重发。'))return;await S.command('planning.state',{kind,id:r.id,revision:r.revision,state,confirm:state==='RUNNING'});v.error='';await load();}catch(e){v.error=e.message;draw();}finally{v.busy=false;}});
   WorkdeskModules.onLeave('planning',()=>{++v.seq;v.focusGoal='';clearTimeout(v.timer);});window.WorkdeskPlanningPage={render:load};
 })();

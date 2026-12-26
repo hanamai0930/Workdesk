@@ -1,8 +1,10 @@
-"""Versioned working copies and Work projections, including older read-only handoffs."""
+"""Locate current working files by content and retain older read-only handoffs."""
+from datetime import datetime
 from pathlib import Path
 import json
 
 from . import workspace
+from .store import digest
 
 FILES = 'workspace_delegation_files'
 
@@ -39,12 +41,27 @@ def catalog_records(db, chat_id):
     return [item for raw, in rows for item in work_records(json.loads(raw))]
 
 
-def directory(message_id, step, provider):
-    return f'协作成果/{message_id[:12]}/{step + 1:02d}-{provider}'
+def directory(created, step, provider):
+    stamp = datetime.fromtimestamp(created).strftime('%Y-%m-%d %H时%M分%S秒 %f')
+    name = {'codex':'ChatGPT','deepseek':'DeepSeek','kimi':'Kimi','claude':'Claude',
+            'gemini':'Gemini','grok':'Grok','qwen':'Qwen','glm':'GLM'}.get(provider, '伙伴')
+    return f'协作成果/协作 {stamp}/{step + 1:02d} {name}'
+
+
+def file_root(service, baseline):
+    if baseline.get('reference'):
+        return Path(baseline['root'])
+    return service.work_file_rework_applications.folder(baseline)
+
+
+def check_record(service, baseline):
+    if not baseline.get('reference'):
+        service.work_file_rework_applications.require_baseline(baseline)
+    elif digest({k:v for k,v in baseline.items() if k != 'version'}) != baseline['version']:
+        raise ValueError('交接文件记录不一致。')
 
 
 def check_prior(service, db, project_id, root, info):
-    checks = service.work_file_rework_applications
     latest = None
     for reply_id in info['previous']:
         saved = service.collaboration.get(db, FILES, FILES + ':' + reply_id)
@@ -52,9 +69,9 @@ def check_prior(service, db, project_id, root, info):
         if saved['project_id'] != project_id or saved['message_id'] not in (info['message_id'], info.get('base_message_id')):
             raise ValueError('交接文件所属任务已变化。')
         workspace.plain(Path(baseline['root']), root)
-        checks.require_baseline(baseline)
+        check_record(service, baseline)
         if workspace.current_manifest(baseline['root'], baseline['paths']) != baseline['manifest']:
-            raise ValueError('前序成果已改动或缺失，已保留交接版本。请核对后再继续。')
+            raise ValueError('前序成果已改动或缺失，请核对项目中的原文件。')
         # A reviewer's scratch changes are evidence, never the new integration base.
         if saved['stage'] != 'review':
             latest = baseline
@@ -72,16 +89,16 @@ def prepare_directory(service, db, task, root, info):
     growth += sum(f['bytes'] for ref in references for f in ref['manifest'].values())
     service.workspace_chats.locations.space.guard(db, task['project_id'], root, workspace_growth=growth)
     if prior:
-        workspace.copy_manifest(service.work_file_rework_applications.folder(prior), target, prior['manifest'])
+        workspace.copy_manifest(file_root(service, prior), target, prior['manifest'])
     else:
         target.mkdir(parents=True, exist_ok=False)
     for i,ref in enumerate(references,1):
         destination = workspace.plain(target / SOURCE_FOLDER / str(i), target, missing=True)
-        workspace.copy_manifest(service.work_file_rework_applications.folder(ref),destination,ref['manifest'])
+        workspace.copy_manifest(file_root(service, ref),destination,ref['manifest'])
     return workspace.plain(target, root)
 
 
-def capture(service, db, row, task, attempt, info, reply_id):
+def capture(service, db, row, task, attempt, info, reply_id, outputs=None):
     checks = service.work_file_rework_applications
     root = Path(checks.root(db, row))
     base = root / info['directory']
@@ -97,6 +114,10 @@ def capture(service, db, row, task, attempt, info, reply_id):
     names, _ = workspace.select_files(base, [f.name for f in base.iterdir()
         if f.name.lower() not in workspace.PRIVATE | workspace.SKIP_DIRS and
         not f.name.lower().startswith(('.env.', workspace.TURN_INPUT_PREFIX))], service.locations.data)
+    if outputs is not None and (not isinstance(outputs, list) or len(outputs)>64
+                                or any(not isinstance(n,str) or n not in names for n in outputs)
+                                or len(set(outputs)) != len(outputs)):
+        raise ValueError('伙伴列出的交付文件有重复、缺失或超出本步目录，请核对原答复。')
     if not names:
         if info['previous'] and info['stage'] != 'review':
             raise ValueError('本步未保留任何前序文件，已暂停交接。')
@@ -105,12 +126,13 @@ def capture(service, db, row, task, attempt, info, reply_id):
     if baseline['missing']:
         raise ValueError('交接期间有成果文件缺失。')
     manifest = baseline['manifest']
-    service.workspace_chats.locations.space.guard(db, row['project_id'], root,
-                                                 record_growth=sum(f['bytes'] for f in manifest.values()))
-    checks.preserve(baseline)
+    # Working copies serve the actual handoff. Save only paths and fingerprints here.
+    baseline['reference'] = True
+    baseline['outputs'] = outputs or []
+    baseline['version'] = digest({k:v for k,v in baseline.items() if k != 'version'})
     service.collaboration.put(db, FILES, {'id': FILES + ':' + reply_id, 'project_id': row['project_id'],
         'message_id': info['message_id'], 'stage': info['stage'], 'baseline': baseline})
-    return {'directory': info['directory'], 'count': len(names), 'version': baseline['version']}, manifest
+    return {'directory': info['directory'], 'count': len(names), 'outputs': baseline['outputs'], 'version': baseline['version']}, manifest
 
 
 def preview_directory(user, reply_id, version):
@@ -141,7 +163,7 @@ def preview_images(user, reply_id, version):
 
 
 def handoff_view(service, chat_id, channel, reply_id, version, *, file=None, sha256=None, sheet=None, mode=None, local=False):
-    """Read one reply's frozen files, never a model-supplied path in the live project."""
+    """Resolve only registered files, then verify their identities before returning bytes."""
     from .store import digest
     from .workspace_objects import checked_blob, present_blob
 
@@ -162,10 +184,11 @@ def handoff_view(service, chat_id, channel, reply_id, version, *, file=None, sha
                 or not any(r.get('reply_id') == reply_id and r['message_id'] == saved['message_id']
                            and r.get('attempt_id') == source['attempt_id'] for r in room.get('replies', []))):
             raise ValueError('交付版本与原任务不一致。')
-        folder = service.work_file_rework_applications.folder(baseline)
-        if local:
+        folder = file_root(service, baseline)
+        if local or baseline.get('reference'):
             project = service.file_inspector.project(db, room['project_id'])
             root = Path(project['root']) / workspace.relative(meta['directory'])
+            workspace.plain(root, Path(project['root']))
             if root != Path(baseline['root']):
                 raise ValueError('交付目录和原记录不一致。')
         if not mode and file is None:
@@ -184,7 +207,7 @@ def handoff_view(service, chat_id, channel, reply_id, version, *, file=None, sha
             images = [{k:v for k,v in image.items() if k != 'raw'}
                       for image in preview_images(service.locations.user, reply_id, version)]
             return {'version':version, 'root':baseline['root'], 'previews':images,
-                    'files':[{'file':name, **details, 'inherited':previous.get(name) == details}
+                    'files':[{'file':name, **details, 'declared':name in baseline.get('outputs', []), 'inherited':previous.get(name) == details}
                              for name, details in sorted(manifest.items())]}
 
     if mode == 'preview':
@@ -200,7 +223,7 @@ def handoff_view(service, chat_id, channel, reply_id, version, *, file=None, sha
         with ZipFile(payload, 'w', compression=ZIP_DEFLATED, compresslevel=3) as package:
             for name, expected in sorted(manifest.items()):
                 package.writestr(name, checked_blob(folder, name, expected)['raw'])
-        return {'file':'交付文件-' + version[:8] + '.zip', 'kind':'binary', 'version':version,
+        return {'file':'协作文件.zip', 'kind':'binary', 'version':version,
                 'mime':'application/zip', 'data':base64.b64encode(payload.getvalue()).decode('ascii')}
     name = workspace.relative(file)
     expected = manifest.get(name)

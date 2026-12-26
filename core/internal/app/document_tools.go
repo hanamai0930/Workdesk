@@ -311,7 +311,7 @@ func resourceDocumentInput(s *storage.Session, id string, revision int64, digest
 // Resolve a project artifact version to its immutable job result. The caller
 // supplies the version identity from the materials read model, never a disk path.
 func (a *App) priorDocumentInput(s *storage.Session, project string, ref map[string]any) (Artifact, error) {
-	invalid := errors.New("成果版本不属于本项目或已变化")
+	invalid := errors.New("交付文件不属于本项目或已变化")
 	idx, e := strconv.Atoi(str(ref["entry"]))
 	if ref["kind"] != "job" || e != nil || idx < 0 {
 		return Artifact{}, invalid
@@ -493,44 +493,6 @@ func (a *App) documentRequest(job *Job) (map[string]any, func(), error) {
 	return map[string]any{"project_root": dir, "input_files": files, "output_dir": job.OutputDir, "parameters": g.Parameters}, clean, nil
 }
 
-func (a *App) toolDecision(s *storage.Session, id string, p map[string]any) (map[string]any, *Job, error) {
-	decision := str(p["decision"])
-	if p["confirm"] != true || (decision != "accept" && decision != "revise") || len(str(p["note"])) > 4000 {
-		return nil, nil, errors.New("请选择明确版本并确认验收意见")
-	}
-	rows, e := s.Execute("SELECT data FROM core_tool_jobs WHERE id=? AND state='COMPLETED'", []any{str(p["invocation_id"])})
-	if e != nil {
-		return nil, nil, e
-	}
-	var job Job
-	if len(rows.Rows) != 1 || json.Unmarshal([]byte(str(rows.Rows[0][0])), &job) != nil {
-		return nil, nil, errors.New("成果未完成")
-	}
-	// Resolve paths on a copy for restored libraries; preserve original stored locators.
-	resolved := job
-	resolved.Artifacts = append([]Artifact(nil), job.Artifacts...)
-	if e = a.resolveJob(&resolved); e != nil {
-		return nil, nil, e
-	}
-	for _, f := range resolved.Artifacts {
-		if f.Path != str(p["path"]) || f.SHA256 != str(p["sha256"]) {
-			continue
-		}
-		if e = verifyArtifact(resolved.OutputDir, f); e != nil {
-			return nil, nil, e
-		}
-		d := map[string]any{"command_id": id, "invocation_id": job.ID, "decision": decision, "note": str(p["note"]), "at": now(), "path": f.Path, "relative_path": f.RelativePath, "sha256": f.SHA256, "actor": "Human control command"}
-		job.Decisions = append(job.Decisions, d)
-		job.Updated = now()
-		data, e := json.Marshal(job)
-		if e != nil {
-			return nil, nil, e
-		}
-		_, e = s.Execute("UPDATE core_tool_jobs SET data=?,updated=? WHERE id=?", []any{string(data), job.Updated, job.ID})
-		return d, &job, e
-	}
-	return nil, nil, errors.New("成果路径或版本不匹配")
-}
 func (a *App) documentJobs(q url.Values, id string) (any, error) {
 	limit := bounded(q.Get("limit"), 50, 100)
 	offset := 0

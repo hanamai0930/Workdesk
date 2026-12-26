@@ -461,7 +461,7 @@ class WorkLeader:
                                 return self.next_round(db,plan,auth,runs)
                     return 'BLOCKED', '；'.join(issues), None
                 if state == 'DELIVERY_READY':
-                    return 'RESULTS_AVAILABLE', '负责人已核对整合交付；Human使用验收另列', self.delivery(db, plan, runs)
+                    return 'RESULTS_AVAILABLE', '负责人已核对并交付', self.delivery(db, plan, runs)
                 if state in {'ADJUSTMENT_READY','REWORK_PREVIEW','UNIT_REVISION_PREVIEW','FILE_REWORK_PREVIEW'}:
                     return 'REVISION_READY', '应用准确负责人修订并按原授权继续', {'proposal':proposals.reference(proposal)}
                 if state != 'VALID':

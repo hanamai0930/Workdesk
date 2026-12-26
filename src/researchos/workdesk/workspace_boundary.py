@@ -8,12 +8,27 @@ from . import workspace
 from .store import canonical, digest
 
 
+def direct_execution(current, request):
+    """Only the original, explicitly authorized owner can work in the initial turn."""
+    flow = current.get('flow') or {}
+    member = request.get('member') or {}
+    owner = member.get('provider')
+    person = flow.get('people', {}).get(owner) or {}
+    return (request.get('mode') == 'action' and not request.get('stage') and not flow.get('pure')
+            and current.get('location', {}).get('side', 'chat') in ('chat', 'work')
+            and request.get('access') == person.get('access') == 'full'
+            and person.get('scope') == 'execute' and person.get('member') == member
+            and flow.get('lead') == owner and current.get('mentions') == [member])
+
+
 def reading(service, db, room, request, current):
     """Use the scheduled role, never guess from the user's wording."""
     if request.get('copy'):
         return None
     if service.workspace_chats.locations.kind(db, room['project_id']) == 'pure':
         return 'chat'
+    if direct_execution(current, request):
+        return None
     if request.get('mode') in ('action', 'discussion') or current.get('location', {}).get('side') == 'work':
         return 'plan'
     return None

@@ -6,8 +6,8 @@ import './workspace-categories.css';
 
 // Categories are a view of top-level projects. No directories, project parents
 // or chat ownership change when a project moves between categories.
-export type Category={id:string;name:string;projects:string[]};
-export type CategoryAction={kind:'create'}|{kind:'edit'|'remove';category:Category}|{kind:'assign';project:Project};
+export type Category={id:string;name:string;projects:string[];sort?:'name'|'recent'};
+export type CategoryAction={kind:'create'}|{kind:'edit'|'rename'|'remove';category:Category}|{kind:'assign';project:Project};
 
 function parseCategories(raw:string|null):Category[]{
   if(!raw)return [];
@@ -46,7 +46,7 @@ export function useCategories(scope:string){
   return {categories,save};
 }
 
-const groupTitles={create:'新建分类',edit:'编辑分类',remove:'删除分类',assign:'设置项目分类',move:'移到新分类'};
+const groupTitles={create:'新建分类',edit:'编辑分类',rename:'重命名分区',remove:'移除分区',assign:'设置项目分类',move:'移到新分类'};
 export function CategoryDialog({action,categories,roots,onSave,onClose}:{
   action:CategoryAction;categories:Category[];roots:Project[];onSave:(next:Category[],target?:string)=>void;onClose:()=>void;
 }){
@@ -90,7 +90,7 @@ export function CategoryDialog({action,categories,roots,onSave,onClose}:{
     if(mode==='move'){assign(id,{id,name:name.trim(),projects:[]});return;}
     // Keep existing IDs even if a project is temporarily absent from the directory.
     const projects=[...checked].filter(p=>!owner.has(p)||owner.get(p)===current);
-    const entry={id,name:name.trim(),projects};
+    const entry={...current,id,name:name.trim(),projects};
     apply(current?categories.map(c=>c===current?entry:c):[...categories,entry],id);
   }
   function choose(items:Project[],value:boolean){
@@ -100,7 +100,7 @@ export function CategoryDialog({action,categories,roots,onSave,onClose}:{
   }
   return <dialog ref={dialog} className="wd-chat-new wd-categories" aria-label={title} onClose={onClose}
     onKeyDown={event=>{if(event.key==='Escape')event.stopPropagation();}}>
-    <form onSubmit={e=>{e.preventDefault();if(mode==='create'||mode==='edit'||mode==='move')save();}}>
+    <form onSubmit={e=>{e.preventDefault();if(mode==='create'||mode==='edit'||mode==='rename'||mode==='move')save();}}>
       <header><h2>{title}</h2><button type="button" className="ico" aria-label="关闭分类设置" onClick={close}><X/></button></header>
       {mode==='assign'&&project?<><div className="wd-category-project"><strong>{project.name}</strong>
         <small>整个项目及其子项目、聊天将一起切换分类。</small></div>
@@ -114,16 +114,16 @@ export function CategoryDialog({action,categories,roots,onSave,onClose}:{
           <Plus/>{assigned?'移到新分类':'新建分类'}
         </button>
       </>:mode==='remove'?<>
-        <p>删除“{current?.name}”后，其中的项目会回到未分类。所有文件和聊天都会保留。</p>
+        <p>移除“{current?.name}”后，其中的项目会回到未分类。所有文件和聊天都会保留。</p>
         <div className="wd-chat-confirm">
           <button type="button" className="secondary" onClick={close}>取消</button>
-          <button type="button" className="wd-danger" disabled={conflict} onClick={()=>apply(categories.filter(c=>c!==current))}>删除分类</button>
+          <button type="button" className="wd-danger" disabled={conflict} onClick={()=>apply(categories.filter(c=>c!==current))}>移除分区</button>
         </div>
       </>:<>
         {mode==='move'&&<p>将“{project?.name}”及其子项目、聊天从“{assigned?.name}”移到新分类。</p>}
         <label>分类名称<input autoFocus required maxLength={40} value={name} placeholder="例如  论文与研究" onChange={e=>setName(e.target.value)}/></label>
         {invalid&&<small role="alert">这个分类名称已被使用，请换个名称。</small>}
-        {mode!=='move'&&<>
+        {mode!=='move'&&mode!=='rename'&&<>
         {choices.length>0?<div className="wd-category-picker">
           <div className="wd-category-filter"><Search aria-hidden="true"/><input type="search" value={query} aria-label="搜索项目名称或路径"
             placeholder={current?'搜索本分类和未分类项目':'搜索未分类项目'} onChange={e=>setQuery(e.target.value)}
@@ -143,7 +143,7 @@ export function CategoryDialog({action,categories,roots,onSave,onClose}:{
         </>}
         <div className="wd-chat-confirm">
           <button type="button" className="secondary" onClick={close}>取消</button>
-          <button type="submit" className="primary" disabled={conflict||!name.trim()||invalid}>{mode==='edit'?'保存修改':mode==='move'?'创建并移入':'创建分类'}</button>
+          <button type="submit" className="primary" disabled={conflict||!name.trim()||invalid}>{mode==='edit'||mode==='rename'?'保存修改':mode==='move'?'创建并移入':'创建分类'}</button>
         </div>
       </>}
       {(error||conflict)&&<small role="alert">{conflict?'项目或分类已更新，请重新打开后再试。':error}</small>}

@@ -8,7 +8,7 @@ from .contracts import bounded_text
 from .store import ACTIVE, UNKNOWN, canonical, digest, uid
 
 
-STATES={'OPEN','PAUSED','READY_FOR_ACCEPTANCE','ACCEPTED','CANCELLED'}
+STATES={'OPEN','PAUSED','CANCELLED'}
 TEXT_FIELDS={'title':160,'goal':16000,'constraints_text':16000,'acceptance':16000,'progress':16000,'next_step':16000}
 TOOL_PAGE_SIZE = 20
 TOOL_LABEL = """COALESCE(json_extract(e.payload,'$.item.name'),
@@ -462,17 +462,8 @@ class WorkItems:
         return list(notes.values())
 
     def acceptance_notices(self):
-        with self.s.store.read() as db:
-            rows = db.execute("""SELECT item.id, item.title, item.state, item.updated
-                FROM work_items AS item
-                LEFT JOIN projects AS project ON project.id = item.project_id
-                LEFT JOIN collaboration AS meta
-                    ON meta.kind = 'work_project' AND meta.id = 'work-project:' || project.id
-                WHERE item.state = 'READY_FOR_ACCEPTANCE' AND """+self.s.work_records.visible('item','item.id')+"""
-                    AND (item.project_id IS NULL OR (project.id IS NOT NULL
-                        AND NOT COALESCE(json_extract(meta.data, '$.removed'), 0)))
-                ORDER BY item.updated DESC, item.id LIMIT 24""")
-            return {'work_items': [dict(row) for row in rows]}
+        # Keep a harmless response for older clients without generating reminders.
+        return {'work_items': []}
 
     def project_entry(self, db, project_id, items):
         """Summarize project tasks and resolve its single-task landing when available."""
@@ -596,24 +587,24 @@ class WorkItems:
         # Saved versions are navigable without assigning an acceptance task.
         snapshots = db.execute("""WITH latest AS (
             SELECT json_extract(data,'$.task_id') AS task_id,
-                   json_extract(data,'$.decision.value') AS decision,
                    row_number() OVER (PARTITION BY json_extract(data,'$.task_id')
                        ORDER BY json_extract(data,'$.created') DESC,id DESC) AS position
             FROM collaboration WHERE kind='work_result'
         )
-        SELECT ref.item_id, latest.task_id, latest.decision FROM work_item_records AS ref
+        SELECT ref.item_id, latest.task_id FROM work_item_records AS ref
         JOIN latest ON latest.task_id=ref.record_id
         JOIN tasks AS execution ON execution.id=ref.record_id
         WHERE ref.kind='task' AND latest.position=1
             AND json_extract(execution.spec,'$.cooperative') IS NULL
             AND """+self.s.work_records.visible('task','ref.record_id')+
             ' ORDER BY ref.created,ref.record_id')
-        available_snapshots = {item: (task, decision) for item, task, decision in snapshots}
+        available_snapshots = dict(snapshots)
         for item in items:
-            item['needs_acceptance'] = item['state'] == 'READY_FOR_ACCEPTANCE'
+            if item['state'] == 'READY_FOR_ACCEPTANCE':
+                item.update(state='PAUSED', pause_reason='旧任务已暂停，可查看交付或重新打开。')
             if result := available_snapshots.get(item['id']):
-                item['result_task_id'], item['result_decision'] = result
-            if item['state'] not in {'OPEN','READY_FOR_ACCEPTANCE'}:
+                item['result_task_id'] = result
+            if item['state'] != 'OPEN':
                 continue
             if item['mode']:
                 flow = self.s.work_flows.current(db, item['id'])

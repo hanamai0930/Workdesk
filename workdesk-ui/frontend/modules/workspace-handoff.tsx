@@ -7,7 +7,7 @@ import {FileObjectContents,type WorkspaceFilePreview} from './workspace-file-sid
 import type {Message} from './workspace-chat-data';
 import './workspace-handoff.css';
 
-type FileEntry={file:string;sha256:string;bytes:number;inherited?:boolean;preview?:boolean};
+type FileEntry={file:string;declared?:boolean;sha256:string;bytes:number;inherited?:boolean;preview?:boolean};
 type Listing={version:string;root:string;files:FileEntry[];previews?:FileEntry[]};
 type Preview=WorkspaceFilePreview & {page_path?:string};
 type Index={files:FileEntry[];previews:FileEntry[];mentioned:Set<FileEntry>;lookup:(path:string)=>FileEntry|undefined;scan:(text:string)=>IterableIterator<RegExpMatchArray>};
@@ -16,7 +16,6 @@ const Context=createContext<Access|null>(null);
 export const useHandoff=()=>useContext(Context);
 const pictures=/\.(png|jpe?g|webp|gif)$/i;
 const sites=/\.html?$/i;
-const programs=/\.exe$/i;
 const books=/\.(md|markdown|pdf|docx|csv|xlsx|txt)$/i;
 const basename=(file:string)=>file.split('/').at(-1)!;
 const slash=(s:string)=>s.replaceAll('\\','/');
@@ -80,7 +79,7 @@ function requestListing(query:string){
 async function load(query:string,entry:FileEntry,signal:AbortSignal,sheet?:string){
   const file=new URLSearchParams({file:entry.file,sha256:entry.sha256,...(entry.preview?{mode:'preview'}:{}),...(sheet===undefined?{}:{sheet})});
   const data=await coreClient.request<Preview>(query+'&'+file,{signal});
-  if(data.file!==entry.file||data.sha256!==entry.sha256)throw Error('交付文件版本不一致。');
+  if(data.file!==entry.file||data.sha256!==entry.sha256)throw Error('交付文件已变化。');
   return data;
 }
 
@@ -92,7 +91,7 @@ function useFile(entry:FileEntry,data?:Preview):FileActions{
     read:async()=>fileBlob(data||await load(query,entry,new AbortController().signal)),
     pack:files.length>1?async()=>{
       const archive=await coreClient.request<Preview & {version:string}>(query+'&mode=zip');
-      if(archive.version!==identity.version||!archive.data)throw Error('交付版本不一致。');
+      if(archive.version!==identity.version||!archive.data)throw Error('交付文件不一致。');
       downloadBlob(fileBlob(archive),archive.file);
     }:undefined
   };
@@ -125,27 +124,18 @@ function Picture({entry}:{entry:FileEntry}){
 function Links(){
   const {files,previews,mentioned}=useHandoff()!;
   const [expanded,setExpanded]=useState(false);
-  const byDepth=[...files].sort((a,b)=>a.file.split('/').length-b.file.split('/').length);
-  const home=byDepth.find(f=>/(^|\/)index\.html?$/i.test(f.file))||byDepth.find(f=>sites.test(f.file));
-  const program=[...mentioned].find(f=>programs.test(f.file)&&!f.inherited);
-  const doc=byDepth.filter(f=>books.test(f.file)).sort((a,b)=>
-    Number(!!a.inherited)-Number(!!b.inherited)||Number(mentioned.has(b))-Number(mentioned.has(a))||
-    a.file.split('/').length-b.file.split('/').length||
-    Number(/(readme|使用指南)\.md$/i.test(b.file))-Number(/(readme|使用指南)\.md$/i.test(a.file)))[0];
-  const photos=previews.length?[]:byDepth.filter(f=>pictures.test(f.file)).sort((a,b)=>Number(a.inherited)-Number(b.inherited)).slice(0,3);
-  const images=previews.length?previews:photos;
-  const featured=[...new Set([home,program,doc].filter((x):x is FileEntry=>!!x))];
-  if(!featured.length&&!photos.length)featured.push(...byDepth.slice(0,2));
-  const visible=featured.filter(f=>!mentioned.has(f));
-  return <div className="wd-handoff-files" aria-label="本次成果">
+  const declared=files.filter(f=>f.declared);
+  const visible=declared.filter(f=>!mentioned.has(f));
+  const images=previews.length?previews:declared.filter(f=>pictures.test(f.file)).slice(0,3);
+  return <div className="wd-handoff-files" aria-label="本步文件">
     {visible.length>0&&<div className="wd-handoff-row">
       {visible.map(f=><HandoffLink key={f.file} entry={f} lead/>)}
     </div>}
     {images.length>0&&<div className="wd-result-pictures">
       {images.map(file=><Picture key={file.file} entry={file}/>)}
     </div>}
-    {files.length>1&&<details onToggle={event=>setExpanded(event.currentTarget.open)}>
-      <summary>查看全部 {files.length} 个文件</summary>
+    {(files.length>1||!declared.length)&&<details onToggle={event=>setExpanded(event.currentTarget.open)}>
+      <summary>工作目录 · {files.length} 个文件</summary>
       {expanded&&<div className="wd-handoff-list">{files.map(entry=><HandoffLink key={entry.file} entry={entry}/>)}</div>}
     </details>}
   </div>;
@@ -183,7 +173,7 @@ function Viewer({entry,onClose}:{entry:FileEntry;onClose:()=>void}){
     </header>
     <FileSurface file={file} className={'wd-chat-file-preview wd-result-contents'+(page&&!source?' wd-result-web':'')}>
       {error?<p role="alert">{error} <button type="button" className="trace" onClick={()=>retry(n=>n+1)}>重新读取</button></p>:
-        !data?<p role="status">正在读取此版本…</p>:page&&!source?
+        !data?<p role="status">正在读取文件…</p>:page&&!source?
         <iframe title={'网页预览 '+entry.file} sandbox="allow-scripts" referrerPolicy="no-referrer" src={page}/>:
         data.kind==='image'&&data.image?<ImageViewport src={data.image} name={data.file}/>:
         <FileObjectContents preview={data} onSheet={setSheet}/>}
@@ -206,7 +196,7 @@ export function Handoff({message,children}:{message:Message;children:ReactNode})
       if(!entries.some(i=>i.isIntersecting))return;
       observer.disconnect();
       requestListing(query).then(value=>{
-        if(value.version!==version)throw Error('文件列表与交付版本不符。');
+        if(value.version!==version)throw Error('文件列表与交付文件不符。');
         if(live)setResult(value);
       }).catch(e=>{if(live)setError(failure(e));});
     },{rootMargin:'240px'});

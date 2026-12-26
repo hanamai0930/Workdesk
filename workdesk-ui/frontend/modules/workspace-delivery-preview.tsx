@@ -19,7 +19,7 @@ function load(source:Source,signal:AbortSignal,sheet?:string){
     id:source.work,attempt_id:source.attempt,file:source.file,tab:'after',...extra
   });
   return coreClient.request<WorkspaceFilePreview>('v1/'+query,{signal}).then(value=>{
-    if(value.file!==source.file||source.sha256&&value.sha256!==source.sha256)throw Error('交付版本已变化。');
+    if(value.file!==source.file||source.sha256&&value.sha256!==source.sha256)throw Error('交付文件已变化，请查看项目文件。');
     return value;
   });
 }
@@ -64,7 +64,7 @@ function ReadOnOpen({source,modal}:{source:Source;modal?:boolean}){
   },[source,attempt]);
   if(preview)return <Expanded source={source} preview={preview} modal={modal}/>;
   if(error)return <p role="alert">{error} <button type="button" className="trace" onClick={()=>{setError('');retry(n=>n+1);}}>重新读取</button></p>;
-  return <p role="status">正在读取此版本…</p>;
+  return <p role="status">正在读取文件…</p>;
 }
 
 function useReader(source:Source,preview?:WorkspaceFilePreview){
@@ -149,7 +149,7 @@ export function DeliveryFiles({files,children,versionHref}:{files:Source[];child
 }
 
 export function UnarchivedFiles({work,attempt,files}:{work:string;attempt:string;files:string[]}){
-  return <div className="wd-unarchived-files"><small>{files.length?'本轮未保存文件版本，以下是工作区当前文件。':'本轮未保存文件版本。'}</small>
+  return <div className="wd-unarchived-files"><small>{files.length?'原回复中的文件链接，仅供参考。':'原回复含有文件链接，当前无法在工作区打开。'}</small>
     {files.length>0&&(files.some(name=>archiveFile.test(name))?
       <DeliveryFiles files={files.map(file=>({work,attempt,file,current:true}))}/>:
       files.map(file=><DeliveryFileLink key={file} work={work} attempt={attempt} file={file} current/>))}

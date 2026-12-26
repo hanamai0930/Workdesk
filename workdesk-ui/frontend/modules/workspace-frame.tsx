@@ -80,8 +80,6 @@ type FrameProps = {
   projects?: readonly Project[];
   localRecordsBytes?: number|null;
   space?: WorkspaceSpaceRead;
-  onSpaceRefresh?: () => void;
-  onSpaceMigrate?: (id:string) => void;
   chatOnly?: boolean;
   draftChannel?:string;
   onNewChat: () => void;
@@ -99,7 +97,7 @@ function IconButton({icon: Glyph,label,onClick,className='',pressed,expanded}: {
 }
 
 export function WorkspaceFrame({view,navigation,children,folder,chats=[],projects=[],localRecordsBytes,space,
-  onSpaceRefresh,onSpaceMigrate,chatOnly,draftChannel,onNewChat,newChatVersion,onRegisterWorkspace,mode,onModeChange}:FrameProps) {
+  chatOnly,draftChannel,onNewChat,newChatVersion,onRegisterWorkspace,mode,onModeChange}:FrameProps) {
   const [navOpen,setNavOpen]=useState(true);
   const [compactSplit,setCompactSplit]=useState(false);
   const [drawer,setDrawer]=useState(false);
@@ -178,7 +176,7 @@ export function WorkspaceFrame({view,navigation,children,folder,chats=[],project
       <button type="button" onClick={()=>selectAction(showSearch)}>搜索工作区</button>
       {help}
     </>,
-    more:<><a href="#files">文件与版本</a><a href="#results">成果与验收</a></>,
+    more:<a href="#files">项目文件</a>,
     account:<><a href="#settings/partners">伙伴连接</a><a href="#settings/usage">余额与用量</a><a href="#settings">设置总览</a></>,
   };
   const localUse=useMemo(()=>space?null:projects.reduce<number|null>((total,p)=>
@@ -231,7 +229,7 @@ export function WorkspaceFrame({view,navigation,children,folder,chats=[],project
           {space.state!=='available'||space.volumes.some(volume=>volume.state!=='available')?
             <small role="status">{space.state==='blocked'?'临时额度已满':space.volumes.some(volume=>volume.state==='blocked')?
               '磁盘空间不足':space.state==='unknown'?'占用待核对':'空间预警'}</small>:<i aria-hidden="true"/>}
-        </button>:<a className="workspace-local-space" href="#settings/storage" title="活动资料库记录与临时工作区文件占用">
+        </button>:<a className="workspace-local-space" href="#settings/storage/space" title="活动资料库记录与临时工作区文件占用">
           <span><HardDrive aria-hidden="true"/>本地空间</span><small>{localSpace(localUse)}</small><i aria-hidden="true"/>
         </a>}</div>
       </aside>
@@ -243,8 +241,7 @@ export function WorkspaceFrame({view,navigation,children,folder,chats=[],project
       {folder&&<><HardDrive aria-hidden="true"/><span className="cut" title={folder}>{folder}</span></>}
     </footer>
 
-    {spaceOpen&&space&&<WorkspaceSpaceDialog data={space} onClose={()=>setSpaceOpen(false)} onRefresh={onSpaceRefresh}
-      onMigrate={onSpaceMigrate?id=>{setSpaceOpen(false);onSpaceMigrate(id);}:undefined}/>}
+    {spaceOpen&&space&&<WorkspaceSpaceDialog data={space} onClose={()=>setSpaceOpen(false)}/>}
 
     {searchOpen&&<WorkspaceSearch chats={chats} projects={projects} onClose={()=>setSearchOpen(false)}/>}
   </div></WorkspacePaneSizing.Provider>;
@@ -323,7 +320,7 @@ function SearchResults({keyword,matches,projectNames,chatNames,close}:{keyword:s
     {keyword&&!expanded&&matches.length>3&&<button type="button" className="chip" onClick={()=>setExpanded(true)}>展开全部 {matches.length} 条聊天</button>}
     {hits.map(hit=><a key={hit.href} href={hit.href} onClick={close} className="hit">
       <span><small>{chatNames.get(hit.chat_id)} · {roomName(hit.channel)} · {hit.side==='work'?'Work':'Chat'} {label[hit.kind]}
-        {hit.version?' · 第 '+hit.version+' 版':''}{hit.author&&hit.channel!==hit.author?' · '+partnerName(hit.author):''} · {stamp.format(hit.at*1000)}</small>
+        {hit.author&&hit.channel!==hit.author?' · '+partnerName(hit.author):''} · {stamp.format(hit.at*1000)}</small>
         {hit.before}<mark>{hit.match}</mark>{hit.after}</span>
     </a>)}
     {data?.more&&<p>优先显示文件，最多列出 40 条命中，请补充关键词缩小范围。</p>}

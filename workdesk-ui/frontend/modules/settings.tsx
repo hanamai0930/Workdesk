@@ -20,6 +20,7 @@ import { SettingsExtensions, SettingsManagementSummary } from './settings-extens
 import { connectionName, partnerIds, partnerName } from '../lib/partner-labels';
 import type { TurnConnection } from './task-model-picker';
 import { KitEditor } from './workspace-kit';
+import { ArchivedWorkspace, LocalWorkspaceStorage } from './settings-workspace';
 
 type Destination = { name: string; href: string; Icon: ComponentType; aliases: string };
 type NoticeKind = 'approval' | 'failure' | 'review';
@@ -79,7 +80,7 @@ const groups: { title: string; items: Destination[] }[] = [
     { name: '常规', href: '#settings/general', Icon: Settings, aliases: '启动 关闭窗口 确认 文件 打开方式 对话昵称 称呼' },
     { name: '外观', href: '#settings/appearance', Icon: Sun, aliases: '浅色 深色 主题 色彩 区域配色 工作台 字体 字号 密度' },
     { name: '键盘快捷键', href: '#settings/shortcuts', Icon: Keyboard, aliases: 'Enter Ctrl K Esc 发送 关闭 搜索' },
-    { name: '通知', href: '#settings/notifications', Icon: Bell, aliases: '审批 失败 成果 验收 提醒 连接提示时长 浮层' },
+    { name: '通知', href: '#settings/notifications', Icon: Bell, aliases: '审批 失败 提醒 连接提示时长 浮层' },
   ] },
   { title: '执行', items: [
     { name: '执行与权限', href: '#settings/access', Icon: ShieldCheck, aliases: '审批 文件 网络 命令 PowerShell 默认 工作端' },
@@ -88,6 +89,7 @@ const groups: { title: string; items: Destination[] }[] = [
   { title: '资料', items: [
     { name: '资料空间', href: '#settings/resources', Icon: LibraryBig, aliases: '默认视图 卡片 列表 知识库 来源 资料库' },
     { name: '数据与记录', href: '#settings/records', Icon: Archive, aliases: '归档 恢复 导入 导出 Markdown JSON 项目外 工作目录 自然语言管理 管理记录 请求' },
+    { name: '已归档的聊天与项目', href: '#settings/archives', Icon: MessageSquare, aliases: '归档 聊天 项目 恢复 取消归档 删除' },
     { name: '本地存储与恢复', href: '#settings/storage', Icon: Database, aliases: '备份 恢复 迁移 资料库 工作台配置' },
   ] },
   { title: '资料与扩展', items: [
@@ -112,6 +114,7 @@ const searchable = [
   { name: '记忆整理与取用设置', href: '#resources/memory?settings=1', Icon: LibraryBig, group: '资料空间', aliases: '记忆设置 记忆与项目接续 空闲整理 取用权限' },
   { name: '任务收件箱', href: '#settings/notifications/inbox', Icon: Bell, group: '通知', aliases: '待办 待处理 任务提醒' },
   { name: '工作台配置包与恢复', href: '#settings/storage/kit', Icon: Archive, group: '本地存储与恢复', aliases: '导入工具配置包 自定义工具 导出' },
+  { name: '空间管理', href: '#settings/storage/space', Icon: Database, group: '本地存储与恢复', aliases: '本地空间 临时工作区 磁盘 占用 清理 阈值' },
   { name: 'Chat 接入', href: '#settings/chat', Icon: MessageSquare, group: '伙伴连接', aliases: '渠道 DeepSeek API 官网 聊天 历史' },
   { name: '伙伴默认模型', href: '#settings/models', Icon: Users, group: '伙伴连接', aliases: '思考强度 推理 官方工作端 默认型号' },
   { name: '默认审批方式', href: '#settings/access/default', Icon: ShieldCheck, group: 'Work 权限', aliases: '默认权限 自动审核 请求批准' },
@@ -119,7 +122,7 @@ const searchable = [
   { name: '查看与导出记录', href: '#settings/records/export', Icon: Archive, group: '数据与记录', aliases: '导出 Markdown JSON 下载' },
 ];
 const overview: Destination = { name: '总览', href: '#settings', Icon: LayoutGrid, aliases: '设置 概览' };
-const noticeLabels: Record<NoticeKind, string> = { approval: '需要我审批', failure: '运行失败', review: '成果待验收' };
+const noticeLabels: Record<NoticeKind, string> = { approval: '需要我审批', failure: '运行失败', review: '历史记录' };
 const shortcutRows = [
   ['在设置中搜索', ['Ctrl', 'K']],
   ['在工作台搜索记录', ['Ctrl', 'K']],
@@ -468,7 +471,7 @@ function ConnectionAccess({ option }: { option: WorkAccessOption }) {
 }
 
 function StorageSettings({focus}: {focus?: string}) {
-  const tab = focus === 'backups' || focus === 'restore' || focus === 'kit' ? focus : 'catalog';
+  const tab = focus === 'backups' || focus === 'restore' || focus === 'kit' || focus === 'space' ? focus : 'catalog';
   const { data, status, refresh } = useSettingsRead<{
     current_data: string; backups: { id: string; created: number }[];
     restores: { state: string }[];
@@ -499,16 +502,17 @@ function StorageSettings({focus}: {focus?: string}) {
   const staged = data?.restores.filter(entry => entry.state === 'STAGED').length;
   return <>
     <nav className="wd-settings-tabs" aria-label="存储分页">
-      {([['catalog','资料库'],['backups','备份'],['restore','恢复与迁移'],['kit','工作台配置包']] as const).map(([id,label])=>
+      {([['catalog','资料库'],['space','空间管理'],['backups','备份'],['restore','恢复与迁移'],['kit','工作台配置包']] as const).map(([id,label])=>
         <a key={id} href={'#settings/storage'+(id==='catalog'?'':'/'+id)} aria-current={tab===id?'page':undefined}>{label}</a>)}
     </nav>
     {tab==='kit' && <div data-settings-target="kit" tabIndex={-1}><KitEditor section="storage"/></div>}
+    {tab==='space' && <div data-settings-target="space" tabIndex={-1}><LocalWorkspaceStorage/></div>}
     {tab==='catalog' && <Group title="当前资料库" inside>
       <Row label="资料库名称"><span>{data?.current_data.split(/[\\/]/).filter(Boolean).at(-1) || 'Workdesk 资料库'}</span></Row>
       {data && <details className="wd-settings-path-disclosure"><summary>查看保存位置</summary><p>{data.current_data}</p></details>}
       <Row label="备份与迁移"><LinkButton href="#libraries">查看备份与恢复记录</LinkButton></Row>
     </Group>}
-    {tab!=='kit' && status && <div className="wd-settings-empty" role="status">{status}
+    {tab!=='kit' && tab!=='space' && status && <div className="wd-settings-empty" role="status">{status}
       {!status.startsWith('正在') && <div className="wd-settings-actions"><Button className="wd-settings-button" variant="outline" onClick={refresh}>重试</Button></div>}
     </div>}
     {tab==='backups' && <>
@@ -733,7 +737,7 @@ export function SettingsPage(props: SettingsProps) {
         : <NoticeList bridge={bridge} choices={preferences.notifications}/>);
       content = bridge && preferences ? <>
         {focus==='inbox' && inbox}
-        <Group title="任务通知">{Object.entries(noticeLabels).map(([kind, label]) =>
+        <Group title="任务通知">{Object.entries(noticeLabels).filter(([kind])=>kind!=='review').map(([kind, label]) =>
           <Row key={kind} label={label}><input className="wd-settings-switch" type="checkbox" role="switch" aria-label={label}
             checked={preferences.notifications[kind as NoticeKind]} disabled={blocked}
             onChange={event => void save('notifications', { ...preferences.notifications, [kind]: event.currentTarget.checked })}/></Row>
@@ -778,13 +782,15 @@ export function SettingsPage(props: SettingsProps) {
         </Group>
       </> : <p role="status">暂无可用的权限偏好。</p>;
       break;
+    case 'archives': content=<ArchivedWorkspace/>; break;
     case 'records':
       content = <>
         <Group title="记录显示">
           <SelectRow label="每页记录数" value={String(preferences?.recordsPageSize ?? 12)} onChange={value=>void save('recordsPageSize',Number(value))} values={{6:'6 条',12:'12 条',24:'24 条'}} disabled={blocked}/>
         </Group>
         <Group title="对话与任务记录">
-          <Row label="已归档记录" target="archives"><LinkButton href="#archives">查看与恢复归档</LinkButton></Row>
+          <Row label="已归档的聊天与项目"><LinkButton href="#settings/archives">管理归档</LinkButton></Row>
+          <Row label="其他已归档记录" target="archives"><LinkButton href="#archives">查看与恢复归档</LinkButton></Row>
           <Row label="当前记录" target="export"><LinkButton href="#records">查看与导出</LinkButton></Row>
         </Group>
         <SettingsManagementSummary/>

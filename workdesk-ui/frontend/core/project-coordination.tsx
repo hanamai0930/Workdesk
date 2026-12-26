@@ -11,7 +11,7 @@ type Props={context:{project_id:string;name?:string};onClose:()=>void};
 type MaterialsPage={materials:Material[];cursor:string;has_more:boolean};
 type Budget={reserved_dispatches:number;settled_dispatches:number;policy:{max_dispatches:number|null;max_concurrent:number|null;unknown_cost_policy:string}};
 type Usage={record_count:number;cost:{known_model_cny:string|null;estimated_cny:string|null;unknown_records:number}};
-const tabs={plan:'计划',work:'执行与检查',delivery:'交付与验收'};
+const tabs={plan:'计划',work:'执行与检查',delivery:'交付文件'};
 type Tab=keyof typeof tabs;
 export default function ProjectCoordination(props:Props){return <Panel key={props.context.project_id} {...props}/>;}
 function Panel({context,onClose}:Props){
@@ -91,7 +91,7 @@ function Panel({context,onClose}:Props){
       {plan.state==='CONFIRMED'&&control('start','授权并开始项目')}
       {plan.state==='ACTIVE'&&control('pause','暂停后续派发')}
       {plan.state==='PAUSED'&&control('resume','核对并恢复项目')}
-      {plan.state==='ACCEPTED'&&control('continue','从已验收版续作')}</div>
+      {['DELIVERED','ACCEPTED'].includes(plan.state)&&control('continue','继续工作')}</div>
       <PlanHistory project={project} current={plan.revision}/></div>}
     {view&&<nav aria-label="统筹视图" className="coord-tabs">{Object.entries(tabs).map(([k,l])=><button type="button" key={k} aria-pressed={tab===k} disabled={!plan&&k!=='plan'} onClick={()=>switchTab(k as Tab)}>{l}</button>)}</nav>}
     {view&&(!plan||tab==='plan')&&(!plan||['DRAFT','PAUSED','CONFIRMED'].includes(plan.state)?<PlanEditor key={editorEpoch} project={project} plan={plan||null} planner={view.planner}

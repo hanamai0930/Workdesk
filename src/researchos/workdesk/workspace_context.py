@@ -6,7 +6,7 @@ from urllib.parse import quote
 
 from . import memory_privacy
 from .discussion_references import workspace_message_href
-from .discussion_rooms import KIND, excerpt, text_hash, topic_terms
+from .discussion_rooms import KIND, excerpt, term_position, text_hash, topic_terms
 from .result_records import delivered_answer
 from .work_records import WorkRecords
 
@@ -131,12 +131,14 @@ def locate(place, message, href):
             'author': (message.get('member') or {}).get('provider'), 'role': message['role']}
 
 
-def context_for(db, room, provider, topic, excluded, *, inherited=(), historical=()):
+def context_for(db, room, provider, topic, excluded, *, inherited=(), historical=(), message_id=None):
     terms = topic_terms(topic)
     named_channel = focus_channel(topic)
     chapter = (room.get('chapters') or [None])[-1]
     found = []
     for place, message, href in originals(db, room):
+        if message_id and message['id'] != message_id:
+            continue
         if message['id'] in excluded or message['id'] in historical or message['role'] not in ('user', 'assistant'):
             continue
         if (message.get('source') or {}).get('in_reply_to') in excluded and place==room['location']:
@@ -148,13 +150,13 @@ def context_for(db, room, provider, topic, excluded, *, inherited=(), historical
         own = author == provider or message.get('addressed_to')==provider or provider in named or (author is None and place['channel'] == provider)
         layer = (0 if same_session else 2) + (0 if own else 1)
         sample = message['text'].lower()
-        score = sum(term in sample for term in terms)
+        score = sum(term_position(sample,term) >= 0 for term in terms)
         if named_channel and place['channel']==named_channel:
             score+=8
-        if score:
+        if score or message_id:
             found.append((layer, -score, -message['at'], place, message, href))
     result = []
-    if chapter or inherited:
+    if not message_id and (chapter or inherited):
         saved=[*inherited, *(chapter.get('handoff',[]) if chapter else [])]
         # Check current visibility and exact originals. A moved/deleted record cannot be
         # pulled back into the prompt just because it was once in a chapter's handoff.
@@ -175,7 +177,7 @@ def context_for(db, room, provider, topic, excluded, *, inherited=(), historical
         if message['id'] in seen:
             continue
         seen.add(message['id'])
-        body, cut = excerpt(message['text'],terms,950)
+        body, cut = excerpt(message['text'],terms,8192 if message_id else 950)
         result.append({**locate(place,message,href), 'text':body, 'layer':layer + 1,
                        **({'excerpt':cut} if cut else {})})
         if len(result)==12:
@@ -202,7 +204,7 @@ def handoff_sources(related, topic, enabled):
     inline, originals = [], []
     for item in related:
         text = item['text']
-        matches = any(term in text.casefold() for term in terms)
+        matches = any(term_position(text.casefold(),term) >= 0 for term in terms)
         cut = item.get('excerpt')
         length = cut['original_length'] if cut else len(text)
         if (not cut and matches or length * 4 > HANDOFF_ORIGINAL_BYTES

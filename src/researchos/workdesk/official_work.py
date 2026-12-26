@@ -412,6 +412,9 @@ def run(service, identity, stop, resume_mode, note):
     if result['state']=='COMPLETED' and (task.get('_memory_writing') or cooperation.get('room_id')):
         from .privacy_trigger import separate_receipt
         review = separate_receipt(result)
+    if task['spec'].get('work_mode') == 'independent':
+        from .workspace_receipt_outcome import separate_delivery
+        separate_delivery(result)
     try:atomic_json(service.locations.data/'tasks'/task['id']/'attempts'/identity/'result.json',result)
     except OSError as exc:
         result['state']='SEND_UNKNOWN';result.setdefault('errors',[]).append({'artifact_save_error':str(exc)})

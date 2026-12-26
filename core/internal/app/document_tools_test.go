@@ -161,7 +161,7 @@ func TestDocumentGrantChecksOriginalInputAndParentBeforeDispatch(t *testing.T) {
 	}
 }
 
-func TestDocumentDecisionRejectsChangedBytes(t *testing.T) {
+func TestDocumentDeliveryRejectsDecisionsAndChangedBytes(t *testing.T) {
 	a := toolFixture(t)
 	j := Job{ID: ID(), ProjectID: "project", State: "COMPLETED", TaskID: "task", AttemptID: "attempt", DataRoot: a.Profile.DataRoot}
 	j.OutputDir = filepath.Join(j.DataRoot, "results", j.ID)
@@ -182,18 +182,23 @@ func TestDocumentDecisionRejectsChangedBytes(t *testing.T) {
 		t.Fatal(err)
 	}
 	payload := map[string]any{"confirm": true, "decision": "accept", "sha256": f.SHA256, "path": path, "invocation_id": j.ID}
-	status, r := postToolCommand(t, a, "tool.decide", payload)
-	if status != 200 {
-		t.Fatalf("accept: %v", r)
+	if err := verifyArtifact(j.OutputDir, f); err != nil {
+		t.Fatal(err)
+	}
+	if status, _ := postToolCommand(t, a, "tool.decide", payload); status == 200 {
+		t.Fatal("obsolete decision accepted")
 	}
 	if err := os.WriteFile(path, []byte("new version"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	if status, _ = postToolCommand(t, a, "tool.decide", payload); status == 200 {
+	if err := verifyArtifact(j.OutputDir, f); err == nil {
+		t.Fatal("changed delivery passed content verification")
+	}
+	if status, _ := postToolCommand(t, a, "tool.decide", payload); status == 200 {
 		t.Fatal("accepted changed artifact")
 	}
 	rows, e := a.query("SELECT task_id,attempt_id FROM events WHERE kind='tool.decide'")
-	if e != nil || len(rows) != 1 || rows[0]["attempt_id"] != "attempt" || rows[0]["task_id"] != "task" {
-		t.Fatalf("unbound decision: %v %v", rows, e)
+	if e != nil || len(rows) != 0 {
+		t.Fatalf("unexpected decision: %v %v", rows, e)
 	}
 }

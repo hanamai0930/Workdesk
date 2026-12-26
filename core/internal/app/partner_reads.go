@@ -31,6 +31,51 @@ func (a *App) partnerSettingsRuns() ([]map[string]any, error) {
 	return rows, nil
 }
 
+// Use only the bound task/attempt. Never turn the raw prompt into a history label.
+func (a *App) partnerWorkLabels(runs []map[string]any) error {
+	keys := make([][]string, 0, len(runs))
+	for _, run := range runs {
+		task, attempt := str(run["parent_task_id"]), str(run["parent_attempt_id"])
+		if task != "" && attempt != "" && str(run["parent_spec_hash"]) != "" {
+			keys = append(keys, []string{str(run["id"]), task, attempt, str(run["parent_spec_hash"])})
+		}
+	}
+	if len(keys) == 0 {
+		return nil
+	}
+	raw, err := json.Marshal(keys)
+	if err != nil {
+		return err
+	}
+	rows, err := a.query(`SELECT k.value->>'$[0]' AS run,p.name AS project,
+        coalesce(d.data->>'$.title',
+            CASE WHEN coalesce(w.data->>'$.automatic_title',0)=0 THEN w.data->>'$.title' END,
+            a.result->>'$.delivery_report.title',w.data->>'$.file') AS title,
+        a.result->>'$.delivery_report.summary' AS summary,a.result->>'$.delivery_report.limitations' AS limitations
+        FROM json_each(?) k JOIN tasks t ON t.id=k.value->>'$[1]' AND t.spec_hash=k.value->>'$[3]'
+        JOIN attempts a ON a.id=k.value->>'$[2]' AND a.task_id=t.id
+        LEFT JOIN projects p ON p.id=t.project_id
+        LEFT JOIN collaboration d ON d.kind='display' AND d.id='display:task:'||t.id
+        LEFT JOIN collaboration w ON w.kind='workspace_work' AND w.id='workspace-work:'||t.id
+        WHERE coalesce(a.result->>'$.partner_run_id',k.value->>'$[0]')=k.value->>'$[0]'
+          AND coalesce(d.data->>'$.deleted',0)=0 AND w.data->>'$.memory_privacy' IS NULL
+          AND coalesce(w.data->>'$.privacy_review','')!='pending'
+          AND NOT EXISTS (SELECT 1 FROM json_each(w.data,'$.instructions') i WHERE i.value->>'$.memory_privacy' IS NOT NULL)`, string(raw))
+	if err != nil {
+		return err
+	}
+	labels := map[string]map[string]any{}
+	for _, row := range rows {
+		labels[str(row["run"])] = row
+	}
+	for _, run := range runs {
+		if label, ok := labels[str(run["id"])]; ok {
+			run["work_label"] = label
+		}
+	}
+	return nil
+}
+
 // Read decoration keeps both management and work views on the same run IDs.
 func (a *App) decoratePartnerRuns(runs, accounts []map[string]any) error {
 	if len(runs) == 0 {

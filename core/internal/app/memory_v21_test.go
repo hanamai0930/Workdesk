@@ -208,7 +208,7 @@ func TestV21MemoryRelationsTopicsAndUnansweredQuestion(t *testing.T) {
 	reviewMessage(t, a, "group", "codex", "", "请把长夜设为长期话题。", now(), topic)
 	topic.TopicID = reviewed(t, a, "personal")[0].ID
 	topic.Title = "长夜的结尾"
-	topic.Status = "decided"
+	topic.Status = "idea" // The two contributors classify their alternatives.
 	for name, body := range map[string]string{"claude": "备选结尾是团聚。", "codex": "备选结尾是分别。"} {
 		topic.Body = body
 		reviewMessage(t, a, "group", name, "", "两个都是备选，没定。", now(), topic)
@@ -313,6 +313,29 @@ func TestV21MemoryLegacyPrivateTranscriptAndWithdrawal(t *testing.T) {
 	check(0)
 }
 
+func TestV21MemoryPartnerMeaningWithUserSource(t *testing.T) {
+	a := reviewFixture(t)
+	for _, draft := range []memoryDraft{
+		{Category: "project", Title: "方案选定", Body: "最终采用乙。", Status: "decided"},
+		{Category: "project", Title: "旧路线", Body: "甲路线不再继续。", Lifecycle: "abandoned"},
+		{Category: "experience", Title: "图像尺寸", Body: "实际尺寸与预期相符。", Status: "verified"},
+	} {
+		original := map[string]string{"方案选定": "考虑过甲乙两个方案，最终确定用乙。", "旧路线": "甲这条路线到此为止。",
+			"图像尺寸": "我实际量过，边长确实是十厘米。"}[draft.Title]
+		reviewMessage(t, a, "group", "codex", memoryTestProject, original, now(), draft)
+		var saved memoryRecord
+		for _, row := range reviewed(t, a, "project") {
+			if row.Title == draft.Title {
+				saved = row
+			}
+		}
+		if saved.Body != draft.Body || saved.Status != draft.Status || draft.Lifecycle != "" && saved.Lifecycle != draft.Lifecycle ||
+			saved.Author != "codex" || len(saved.Sources) == 0 || saved.Sources[0].Role != "user" {
+			t.Errorf("lost the original classification or attribution: %+v", saved)
+		}
+	}
+}
+
 func TestV21MemoryWorkMayReviseItsOwnBaseline(t *testing.T) {
 	a := reviewFixture(t)
 	d := memoryDraft{Category: "experience", Title: "对照图", Body: "这次要再看图例。", Status: "pending"}
@@ -346,7 +369,7 @@ func TestV21MemoryWorkMayReviseItsOwnBaseline(t *testing.T) {
 		t.Fatal(err)
 	}
 	rows := reviewed(t, a, "project")
-	if len(rows) != 1 || rows[0].Revision != 2 || rows[0].Body != d.Body {
+	if len(rows) != 1 || rows[0].Revision != 2 || rows[0].Body != d.Body || rows[0].Status != "reference" {
 		t.Fatalf("update disappeared: %+v", rows)
 	}
 }

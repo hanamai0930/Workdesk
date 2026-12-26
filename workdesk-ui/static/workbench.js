@@ -431,7 +431,7 @@
     else if(kind==='app')body=`<div class="wk-menu-item">${icon('cpu')}<span>Workdesk<small>本地工作台</small></span></div><div class="wk-menu-divider"></div>${link('伙伴连接','#settings/partners','cpu')}${link('额度与用量','#settings/usage','history')}${link('插件与 Skills','#extensions','plug')}${item('切换明暗主题','theme','sun')}${link('设置','#settings','settings')}<div class="wk-menu-divider"></div>${diagnosticsLink()}${link('运行与恢复','#settings/operations','refresh')}`;
     else if(kind==='compact')body=newChat()+item('搜索对话','search','search')+link('草稿箱','#drafts','file')+
       item('切换明暗主题','theme','sun')+item('使用说明','help','circle')+diagnosticsLink()+item('开发实例详情','instance-details','panel');
-    else if(kind==='more'&&chrome)body=link('文件与版本','#files','folder')+link('成果与验收','#results','check');
+    else if(kind==='more'&&chrome)body=link('项目文件','#files','folder');
     else if(kind==='more')body=item('新建页面','more-tool','edit','data-tool="page"')+
       item('新建演示文稿','more-tool','panel','data-tool="presentation"')+item('打开文件','more-tool','folder','data-tool="files"')+
       (v.mode==='chat'?'':item('侧边聊天','sidechat','chat'));
@@ -760,7 +760,7 @@
     return '<div class="wk-pdca-settings"><div class="wk-field"><div class="wk-pdca-mode-heading"><label for="wb-pdca-mode">合作方式</label>'+
       '<button type="button" class="wk-pdca-guide-button" aria-label="合作方式选择指南" popovertarget="wb-pdca-guide">?</button></div>'+
       '<dl id="wb-pdca-guide" class="wk-pdca-guide" popover="auto">'+
-      '<div><dt>固定流程</dt><dd>目标、交付物和验收条件已明确，可以直接交给计划阶段。</dd></div>'+
+      '<div><dt>固定流程</dt><dd>目标、交付物和完成要求已明确，可以直接交给计划阶段。</dd></div>'+
       '<div><dt>负责人带队</dt><dd>目标已明确，交付形式或优先级还需梳理。先与负责人讨论，再交给计划阶段。</dd></div>'+
       '<div><dt>主持人—专家</dt><dd>主持人汇总专家意见，与用户共同确定任务说明。</dd></div>'+
       '</dl><select id="wb-pdca-mode" class="wk-input" name="mode">'+modes+'</select></div>'+
@@ -880,7 +880,7 @@
       '<div><dt>准备</dt><dd>整理材料、固定分工，备好交给计划阶段的输入。仅计入单独派发的准备任务。</dd></div>'+
       '<div><dt>阶段执行</dt><dd>每轮包含计划、执行、检查和改进，通常每个阶段各派发一次。第 0 轮需求讨论另计。</dd></div>'+
       '<div><dt>协调</dt><dd>负责人或主持人根据上一步结果判断要继续、补做还是暂停。所选方式安排了协调才列出这一项。</dd></div>'+
-      '<div><dt>最终核对</dt><dd>交付前检查成品是否齐全、版本是否正确，以及是否满足你确认过的验收条件。</dd></div>'+
+      '<div><dt>最终核对</dt><dd>由伙伴核对交付文件及你指定的完成要求。</dd></div>'+
       '<div><dt>派发时限</dt><dd>默认 24 小时，从正式工作开始计算。到期后暂停新增派发，已开始的回合可以继续。</dd></div></dl></section>'+
       '<p class="wk-pdca-estimate" id="wb-pdca-estimate" role="status"></p><p class="wk-pdca-hint" id="wb-pdca-deadline"></p></div>'+
       '<label class="wk-field"><span>本机工具权限</span><select class="wk-input" name="access">'+
@@ -950,7 +950,7 @@
     modal(context.plan_only?'确认生成合作方案':'确认开始合作',
       '<div class="wk-pdca-request"><p class="wb-goal">'+h(context.goal)+'</p><p class="wk-pdca-hint" data-pdca-next-step></p></div>'+
       '<form id="wb-start-form" class="wk-cooperation-form">'+projectField+cooperationFields(config)+
-      '<label class="wk-field" data-fixed-acceptance><span>验收条件（可选）</span><textarea class="wk-input" name="acceptance" rows="2" maxlength="16000" placeholder="需要交付什么，如何确认完成">'+h(v.formDraft.acceptance||'')+'</textarea></label>'+
+      '<label class="wk-field" data-fixed-acceptance><span>完成要求（可选）</span><textarea class="wk-input" name="acceptance" rows="2" maxlength="16000" placeholder="需要交付什么，如何满足你的要求">'+h(v.formDraft.acceptance||'')+'</textarea></label>'+
       (context.plan_only?'':cooperationAuthorization(config.authorization))+
       '<label class="wk-check wk-pdca-confirmation"><input type="checkbox" name="host_permission" required><span data-pdca-confirmation></span></label></form>',
       b('返回修改','close')+'<button class="wk-button primary" type="submit" form="wb-start-form" >确认并开始</button>');

@@ -6,6 +6,7 @@ import { coreClient } from './client';
 
 type PendingRequest = { id: string; kind: string; message?: string; options?: unknown; details?: unknown; native?: unknown; params?: unknown; sensitive?: boolean; input_type?: string };
 export type PartnerRun = {
+  work_label?: {project?:string;title?:string;summary?:string;limitations?:string};
   id: string; partner_id?: string; project_id?: string; workspace?: string; connection_id?: string; state: string; mode?: string;
   model?: string; reported_model?:string; resolved_model?:string; account_label?: string; output?: string; error?: string; pending_requests?: PendingRequest[];
   local_exit_confirmed?: boolean; remote_state?: string; explicit_local_tracking_closed?: boolean;
@@ -96,7 +97,9 @@ function PartnerRunCard({run,busy,blocked,perform,label,apiProviders}: {run:Part
     {unknown(run.state)&&run.result&&Object.keys(run.result).length>0&&<Button variant="outline" className="wd-settings-button" disabled={busy} onClick={()=>void perform('partner.reconcile',{run_id:run.id,resolution:'accept_received_result'},'已核对原有官方结果，没有重新发送任务。')}>核对并接纳原结果</Button>}
   </div>
   <p className="wd-partners-note">{connection.route==='api'?`API：${apiName}`:'官方账号'}{run.account_label?` · 账号：${run.account_label}`:''}{version?` · 端版本：${version}`:''}</p>
-  {(run.project_id||run.workspace)&&<p className="wd-partners-note">项目：{run.project_id} {run.workspace}</p>}
+  {run.work_label?.project&&<p className="wd-partners-note">项目 · {run.work_label.project}</p>}
+  {run.work_label?.summary&&<p>{run.work_label.summary}</p>}
+  {run.work_label?.limitations&&<p className="wd-partners-error">{run.work_label.limitations}</p>}
   {run.prompt&&<details><summary>本次工作要求</summary><p className="wd-partners-output">{run.prompt}</p></details>}
   {run.output&&<div className="wd-partners-output">{run.output}</div>}{run.error&&<p className="wd-partners-error">{run.error}</p>}
   <Usage run={run}/>

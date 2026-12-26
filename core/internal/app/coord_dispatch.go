@@ -308,7 +308,7 @@ func (a *App) coordObserve(p *coordPlan, n *coordNode) (bool, error) {
 		}
 	}
 	if len(outputs) == 0 && reason == "" {
-		reason = "成员已结束，请从原回合选择交付版本。"
+		reason = "成员已结束，请从原回合选择交付文件。"
 	}
 	return true, a.coordChange(p, n, func(x *coordNode) {
 		if len(outputs) > 0 {

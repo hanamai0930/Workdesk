@@ -1,6 +1,7 @@
 import {useEffect,useLayoutEffect,useMemo,useRef,useState,type KeyboardEvent,type MouseEvent,type ReactNode} from 'react';
 import {ExternalLink,Copy,Share2,GitBranch,FolderInput,ListTree,Trash2,Archive,ArchiveRestore,Check,ChevronDown,ChevronRight,ChevronsDownUp,ChevronsUpDown,Ellipsis,Eye,FolderClock,FolderClosed,FolderOpen,Layers,ListPlus,LibraryBig,MessageSquare,Pencil,Pin,PinOff,Plus,X} from 'lucide-react';
 import {coreClient} from '../core/client';
+import {ArrowUpDown,CheckCheck,SquarePen} from 'lucide-react';
 import {projectArchived,workspaceHref,type ChatRead,type Project,type View,type WorkspaceChat} from './workspace-chat-data';
 import {WorkspaceChatActions,type SidebarChatAction} from './workspace-chat-actions';
 import {ProjectDirectory} from './workspace-directory';
@@ -32,17 +33,16 @@ function buildNavigation(projects:Project[],chats:WorkspaceChat[],categories:Cat
   const standalone:WorkspaceChat[]=[],legacy:WorkspaceChat[]=[];
   for(const chat of chats){
     const owner=chat.workspace_owner_id||chat.project_id;
+    if(chat.archived||(owner&&byId.has(owner)&&projectArchived(byId.get(owner)!)))continue;
     if(!owner||!byId.has(owner)){standalone.push(chat);continue;}
     if(byId.get(owner)?.kind==='pure'){legacy.push(chat);continue;}
     if(!chat.workspace_owner_id)direct.add(owner);
     if(!owned.has(owner))owned.set(owner,[]);
     owned.get(owner)!.push(chat);
   }
-  const projectsShown=projects.filter(p=>p.kind!=='pure'&&(!p.directory_execution_only||direct.has(p.id)));
-  const archivedRoots:Project[]=[];
+  const projectsShown=projects.filter(p=>!projectArchived(p)&&p.kind!=='pure'&&(!p.directory_execution_only||direct.has(p.id)));
   const visibleIds=new Set(projectsShown.map(p=>p.id));
   for(const project of projectsShown){
-    if(project.archived&&!project.archived_by_parent){archivedRoots.push(project);continue;}
     const parent=project.parent_id&&visibleIds.has(project.parent_id)?project.parent_id:'';
     if(!children.has(parent))children.set(parent,[]);
     children.get(parent)!.push(project);
@@ -50,8 +50,8 @@ function buildNavigation(projects:Project[],chats:WorkspaceChat[],categories:Cat
   const projectRows:NavRow[]=[],independentRows:NavRow[]=[],initiallyClosed=new Set<string>();
   const chatRows=new Map<string,NavRow>();
   function addChats(rows:NavRow[],list:WorkspaceChat[],parents:string[],indent:number){
-    const pinned:WorkspaceChat[]=[],other:WorkspaceChat[]=[],archived:WorkspaceChat[]=[];
-    for(const chat of list)(chat.archived?archived:chat.pinned?pinned:other).push(chat);
+    const pinned:WorkspaceChat[]=[],other:WorkspaceChat[]=[];
+    for(const chat of list)(chat.pinned?pinned:other).push(chat);
     const sections=new Map<string,WorkspaceChat[]>();
     function append(items:WorkspaceChat[],path:string[],left:number){
       for(const chat of items){
@@ -72,12 +72,6 @@ function buildNavigation(projects:Project[],chats:WorkspaceChat[],categories:Cat
       rows.push({kind:'group',key,title,parents,indent});
       append(items,[...parents,key],indent+16);
     }
-    if(archived.length){
-      const key='a:'+(parents.at(-1)||'');
-      initiallyClosed.add(key);
-      rows.push({kind:'group',key,title:'已归档（'+archived.length+'）',parents,indent});
-      append(archived,[...parents,key],indent+16);
-    }
   }
   const roots=children.get('')||[];
   const rootByProject=new Map<string,Project>();
@@ -94,7 +88,12 @@ function buildNavigation(projects:Project[],chats:WorkspaceChat[],categories:Cat
   }
   if(!categories.length)addProjects(roots,['projects'],0);
   else{
-    // Preserve catalogue order (including pinned projects) within each category.
+    function lastActivity(project:Project):number{
+      let latest=0;
+      for(const chat of owned.get(project.id)||[])latest=Math.max(latest,chat.updated||0);
+      for(const child of children.get(project.id)||[])latest=Math.max(latest,lastActivity(child));
+      return latest;
+    }
     const membership=new Map(categories.flatMap(c=>c.projects.map(id=>[id,c.id] as const)));
     const buckets=new Map<string,Project[]>();
     for(const p of roots){
@@ -105,16 +104,15 @@ function buildNavigation(projects:Project[],chats:WorkspaceChat[],categories:Cat
     for(const category of [...categories,undefined]){
       const id=category?.id||'',list=buckets.get(id)||[],key='g:'+id;
       if(!list.length&&!category)continue;
+      if(category?.sort){
+        const activity=category.sort==='recent'?new Map(list.map(p=>[p.id,lastActivity(p)])):null;
+        list.sort((a,b)=>Number(!!b.pinned)-Number(!!a.pinned)||(activity?
+          activity.get(b.id)!-activity.get(a.id)!:a.name.localeCompare(b.name,'zh-CN',{numeric:true})));
+      }
       projectRows.push({kind:'category',key,category,count:list.length,parents:['projects'],indent:0});
       if(!list.length&&category)projectRows.push({kind:'add',key:'add:'+id,category,parents:['projects',key],indent:0});
       addProjects(list,['projects',key],10);
     }
-  }
-  if(archivedRoots.length){
-    const key='archived-projects';
-    initiallyClosed.add(key);
-    projectRows.push({kind:'group',key,title:'已归档项目（'+archivedRoots.length+'）',parents:['projects'],indent:0});
-    addProjects(archivedRoots,['projects',key],10);
   }
   addChats(independentRows,standalone,['standalone'],0);
   if(legacy.length){
@@ -143,7 +141,8 @@ function RowMenu({menu,close,children}:{menu:Menu;close:()=>void;children:ReactN
     return ()=>{observer.disconnect();window.removeEventListener('resize',place);};
   },[menu]);
   function handleKey(event:KeyboardEvent<HTMLDivElement>){
-    const items=Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)'));
+    const items=Array.from(event.currentTarget.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)'))
+      .filter(item=>item.getClientRects().length>0);
     const index=items.indexOf(document.activeElement as HTMLElement);
     if(event.key==='Escape'||event.key==='Tab'){
       if(event.key==='Escape')event.preventDefault();
@@ -192,6 +191,7 @@ function readFolds(key:string):Map<string,boolean>{
 
 function LibraryNavigation({scope,data,view,busy,draftProject,onProjectRemoved,onNew,onLocation,onOverview,onRelease,onOrganized,onDeleted,refresh}:Props&{scope:string}){
   const {categories,save:saveCategories}=useCategories(scope);
+  const working=useMemo(()=>new Set(data.working_chat_ids),[data.working_chat_ids]);
   const [categoryAction,setCategoryAction]=useState<CategoryAction>();
   const catalog=useMemo(()=>buildNavigation(data.projects,data.chats,categories),[data.projects,data.chats,categories]);
   const foldKey='workdesk.workspace.folds.v1:'+scope;
@@ -249,6 +249,7 @@ function LibraryNavigation({scope,data,view,busy,draftProject,onProjectRemoved,o
     if(closed.length)setExpanded(old=>new Map([...old,...closed.map(id=>[id,true] as const)]));
   },[selected,expanded]);
   const [menu,setMenu]=useState<Menu>();
+  const [archiveGroup,setArchiveGroup]=useState<{name:string;chats:WorkspaceChat[]}>();
   // Classify the workspace shown in the tree, even when a chat uses a
   // different execution directory. Independent chats have no project action.
   const menuOwner=menu&&!('category' in menu)&&(menu.chat?menu.chat.workspace_owner_id||menu.chat.project_id:menu.project.id);
@@ -268,11 +269,22 @@ function LibraryNavigation({scope,data,view,busy,draftProject,onProjectRemoved,o
   const owner='workspace-sidebar';
   useEffect(()=>{setUnknown(coreClient.uncertainCommands(owner)[0]?.id||'');},[saving]);
   useEffect(()=>{
-    setMenu(undefined);setChatAction(undefined);setCategoryAction(undefined);setDirectoryId('');setRename(undefined);setRemove(undefined);setError('');
+    setMenu(undefined);setChatAction(undefined);setCategoryAction(undefined);setDirectoryId('');setRename(undefined);setRemove(undefined);setArchiveGroup(undefined);setError('');
   },[view.chatId,view.channel,view.side]);
   useLayoutEffect(()=>{if(rename){dialog.current?.showModal();input.current?.select();}},[rename]);
   useLayoutEffect(()=>{if(remove)dialog.current?.showModal();},[remove]);
+  useLayoutEffect(()=>{if(archiveGroup)dialog.current?.showModal();},[archiveGroup]);
   const disabled=busy||saving||!!unknown;
+  async function organizeMany(chats:WorkspaceChat[],action:'read'|'archive'){
+    if(disabled||operation.current||!chats.length)return;
+    operation.current=true;setSaving(true);setError('');
+    try{
+      await coreClient.command('workspace-chat.organize-many',{action,chats:chats.map(chat=>({
+        chat_id:chat.id,revision:chat.organize_revision??0
+      }))},undefined,owner);
+    }catch(e){setError(e instanceof Error?e.message:String(e));}
+    finally{operation.current=false;setSaving(false);setArchiveGroup(undefined);refresh();}
+  }
   async function save(target:Target,edit:Edit|'remove'){
     if(disabled||operation.current)return;
     operation.current=true;setSaving(true);setError('');
@@ -320,7 +332,12 @@ function LibraryNavigation({scope,data,view,busy,draftProject,onProjectRemoved,o
       <a className={'chatrow'+(chat.id===view.chatId?' active':'')} href={chatHref(chat,project)} title={chat.title}
         onClick={e=>{if(chat.unread&&!e.ctrlKey&&!e.metaKey&&!e.shiftKey&&!e.altKey)void save(target,{unread:false});}}
         aria-current={chat.id===view.chatId?'page':undefined}><MessageSquare aria-hidden="true"/><span className="cut">{chat.title===project?.name&&chat.last_side?<>{chat.last_side==='work'?'Work':'Chat'} · </>:null}{chat.title}</span>
-        {chat.pinned&&<Pin className="wd-row-pin" aria-label="已置顶"/>}{chat.unread&&<i className="wd-unread" aria-label="未读"/>}</a>{more(target)}
+        {chat.unread&&<i className="wd-unread" aria-label="未读"/>}
+        {working.has(chat.id)&&<i className="wd-chat-working animate-spin" role="img" aria-label="正在工作" title="正在工作"/>}
+      </a>{more(target)}
+      <button type="button" className="ico wd-row-quick" aria-pressed={!!chat.pinned} disabled={disabled}
+        title={chat.pinned?'取消置顶':'置顶'} aria-label={(chat.pinned?'取消置顶':'置顶')+'「'+chat.title+'」'}
+        onClick={()=>void save(target,{pinned:!chat.pinned})}><Pin aria-hidden="true"/></button>
     </div>;
   }
   function renderRow(row:NavRow){
@@ -344,7 +361,10 @@ function LibraryNavigation({scope,data,view,busy,draftProject,onProjectRemoved,o
     return <div className="wsrow" data-current={active||undefined} style={{paddingInlineStart:row.indent}} {...events({project})}><button type="button" aria-expanded={open} title={project.name+' · '+project.root} onClick={flip}>
       {open?<ChevronDown/>:<ChevronRight/>}{temporary?<FolderClock/>:<FolderClosed/>}<span className="cut">{project.name}</span>
       {project.pinned&&<Pin className="wd-row-pin" aria-label="已置顶"/>}{temporary&&<small title="临时工作区文件占用">{localSpace(project.local_bytes)}</small>}
-    </button>{more({project})}</div>;
+    </button>{more({project})}
+      <button type="button" className="ico wd-row-quick" title="在这里新建聊天" disabled={disabled}
+        aria-label={'在「'+project.name+'」新建聊天'} onClick={()=>onNew(project.id)}><SquarePen aria-hidden="true"/></button>
+    </div>;
   }
   function chatActionEntry(label:string,icon:ReactNode,kind:SidebarChatAction){
     return action(label,icon,()=>{if(menu&&'chat' in menu&&menu.chat)setChatAction({action:kind,chat:menu.chat,channel:menu.chat.id===view.chatId?view.channel:menu.chat.last_channel||'group',
@@ -352,6 +372,32 @@ function LibraryNavigation({scope,data,view,busy,draftProject,onProjectRemoved,o
   }
   function action(label:string,icon:ReactNode,run:()=>void,unavailable=false){
     return <button type="button" role="menuitem" tabIndex={-1} disabled={unavailable} onClick={()=>{setMenu(undefined);menu?.trigger.focus({preventScroll:true});run();}}>{icon}{label}</button>;
+  }
+  function categoryMenu(category:Category){
+    const chats=catalog.projectRows.flatMap(row=>row.kind==='chat'&&row.parents.includes('g:'+category.id)?[row.chat]:[]);
+    const unread=chats.filter(chat=>chat.unread);
+    const blocked=disabled||!!data.directoryPartial||!categories.includes(category);
+    function sortBy(sort:Category['sort']){
+      try{organize(categories.map(c=>c===category?{...c,sort}:c),category.id);}
+      catch(e){setError(e instanceof Error?e.message:String(e));}
+    }
+    return <>
+      {action('重命名',<Pencil/>,()=>setCategoryAction({kind:'rename',category}))}
+      {action('编辑分类',<Layers/>,()=>setCategoryAction({kind:'edit',category}))}
+      <details className="wd-sort-options">
+        <summary role="menuitem" tabIndex={-1}><ArrowUpDown/>排序方式<ChevronRight/></summary>
+        {([['默认顺序',undefined],['最近活动','recent'],['项目名称','name']] as const).map(([label,value])=>
+          <button key={label} type="button" role="menuitem" tabIndex={-1} disabled={!categories.includes(category)}
+            onClick={()=>{setMenu(undefined);menu?.trigger.focus({preventScroll:true});sortBy(value);}}>
+            <Check style={{visibility:category.sort===value?'visible':'hidden'}}/>{label}
+          </button>)}
+      </details><hr/>
+      {action('全部标为已读',<CheckCheck/>,()=>void organizeMany(unread,'read'),blocked||!unread.length)}
+      {action('归档聊天',<Archive/>,()=>setArchiveGroup({name:category.name,chats}),blocked||!chats.length)}
+      <hr/>
+      {action('新建分区',<Plus/>,()=>setCategoryAction({kind:'create'}))}
+      {action('移除分区',<X/>,()=>setCategoryAction({kind:'remove',category}))}
+    </>;
   }
   function heading(id:string,label:string,count:number){
     const open=isOpen(id);
@@ -385,8 +431,7 @@ function LibraryNavigation({scope,data,view,busy,draftProject,onProjectRemoved,o
     </div>}
     {!rename&&!remove&&issue}
     {menu&&<RowMenu menu={menu} close={()=>setMenu(undefined)}>
-      {'category' in menu?<>{action('编辑分类',<Pencil/>,()=>setCategoryAction({kind:'edit',category:menu.category}))}
-        {action('删除分类',<Trash2/>,()=>setCategoryAction({kind:'remove',category:menu.category}))}</>:<>
+      {'category' in menu?categoryMenu(menu.category):<>
       {menu.chat? <>
         {action('在新窗口中打开',<ExternalLink/>,()=>{
           const chat=menu.chat!,href=chat.id===view.chatId?workspaceHref(chat.id,view.channel,view.side):chatHref(chat,menu.project);
@@ -396,7 +441,7 @@ function LibraryNavigation({scope,data,view,busy,draftProject,onProjectRemoved,o
         {!projectArchived(menu.project)&&action('在这里新建聊天',<Plus/>,()=>onNew(menu.project.id),disabled)}
         {hasOverview(menu.project)&&action('项目总览',<ListTree/>,()=>onOverview(menu.project.id))}
         {action('查看工作区',<FolderOpen/>,()=>setDirectoryId(menu.project.id))}
-        {action('文件与版本',<LibraryBig/>,()=>{location.hash='#files/'+encodeURIComponent(menu.project.id);})}
+        {action('项目文件',<LibraryBig/>,()=>{location.hash='#files/'+encodeURIComponent(menu.project.id);})}
       </>}
       {categoryRoot&&!projectArchived(categoryRoot)&&action('设置项目分类',<Layers/>,()=>setCategoryAction({kind:'assign',project:categoryRoot}))}
       <hr/>
@@ -416,6 +461,17 @@ function LibraryNavigation({scope,data,view,busy,draftProject,onProjectRemoved,o
       {menu.chat&&<><hr/>{action(menu.chat.archived?'恢复聊天':'归档',menu.chat.archived?<ArchiveRestore/>:<Archive/>,()=>void save(menu,{archived:!menu.chat!.archived}),disabled)}{chatActionEntry('永久删除',<Trash2/>,'delete')}</>}
       </>}
     </RowMenu>}
+    {archiveGroup&&<dialog ref={dialog} className="wd-chat-new wd-chat-actions-dialog" aria-label="归档分区聊天"
+      onCancel={e=>{if(saving)e.preventDefault();}} onClose={()=>setArchiveGroup(undefined)}>
+      <header><h2>归档分区聊天</h2></header>
+      <div className="wd-chat-action-body">
+        <p>归档「{archiveGroup.name}」下的 {archiveGroup.chats.length} 条聊天？项目会保留，聊天可在设置中恢复。</p>
+        <div className="wd-chat-confirm">
+          <button type="button" className="chip" disabled={saving} onClick={()=>dialog.current?.close()}>取消</button>
+          <button type="button" className="primary" disabled={disabled} onClick={()=>void organizeMany(archiveGroup.chats,'archive')}>确认归档</button>
+        </div>
+      </div>
+    </dialog>}
     {categoryAction&&<CategoryDialog action={categoryAction} categories={categories} roots={catalog.roots} onSave={organize} onClose={()=>setCategoryAction(undefined)}/>}
     {chatAction&&<WorkspaceChatActions key={chatAction.chat.id+chatAction.action} {...chatAction} data={data} onDeleted={onDeleted} onOrganized={onOrganized}
       refresh={refresh} onClose={()=>setChatAction(undefined)}/>}

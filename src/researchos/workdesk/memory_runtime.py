@@ -15,6 +15,8 @@ def context(db, spec, topic, *, frozen_refs=None, knowledge=False, history=()):
         params['multi'] = bool(spec.get('multi'))
     if knowledge and params['project_id']:
         params['include_knowledge'] = True
+        if spec.get('knowledge_lookup'):
+            params['knowledge_lookup'] = spec['knowledge_lookup']
         if history:
             params['check_knowledge'] = history[:32]
     if spec.get('dialogue_id'):
@@ -84,6 +86,9 @@ def room_reservation(db, row, request, current, messages, fallback):
     history = {ref['id']: ref for m in reversed(messages)
                for ref in (m.get('source') or {}).get('knowledge_references', [])}
     spec = {'provider': request['member']['provider'], 'project_id': row.get('project_id'), 'room_id': row['id']}
+    lookup = request.get('lookup') or {}
+    if lookup.get('query') or lookup.get('source_id'):
+        spec['knowledge_lookup'] = {k: lookup[k] for k in ('query', 'source_id') if k in lookup}
     from .memory_privacy import private_reader
     if not private_reader(row, request, current):
         spec['multi'] = True
@@ -178,7 +183,7 @@ def prompt(text, selected):
 
 # The optional tail is part of an existing turn. No tool, second completion or
 # user confirmation is needed. The core accepts it only after durable delivery.
-READING = ('记忆只用于定位。先读本轮要求和材料，再核对来源选段、当前决定和实际文件版本。'
+READING = ('记忆只用于定位，首次未命中不能推断资料不存在。先读本轮要求和材料，再核对来源选段、当前决定和实际文件版本。'
            'unavailable 或缺少原件时说明哪些仍待核实，不能从摘要复原数值、授权、恢复或验收。'
            'applies_to 只适用于指定伙伴。private_partner 内容只限两人，不可转述或交接。')
 WRITING = (
@@ -189,7 +194,8 @@ WRITING = (
     '按内容选 profile 个人资料，preference 稳定偏好（condition 适用条件，专属关系 relation=true），'
     'topic 仅用户明确开启长期话题或附已开启的 topic_id，project 项目进度和理由，experience 实际经验和局限，'
     'recent 近期事项。status 区分 idea 备选、decided 已决定、tried 已试、verified 已核验、pending 待办、'
-    'done 完成、reference 仅回顾。暂缓 lifecycle=deferred，明确放弃才记 abandoned。'
+    'done 完成、reference 仅回顾。结合完整原文判断，用户明确决定才记 decided，暂缓 lifecycle=deferred，明确放弃才记 abandoned。'
+    '只在用户原文确有核验依据时记 verified，伙伴自述只记 reference，保留来源和待核实之处。'
     '日常闲聊不追踪，论文问过不等于用户读完。只记有依据的变化，不复制文件、日志或旧命令。'
     '一时要求或沉默不是偏好。存疑只留 proposal=true，工作中不提问，未获答复不当同意。'
     '自然结束可在外层加 closing=true 并给每项附本会话 source_id 原用户消息号。'

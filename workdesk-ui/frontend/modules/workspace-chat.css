@@ -1795,6 +1795,10 @@
   .workspace-frame .workspace-space > form > * { min-width:0; }
   .workspace-frame .workspace-space .workspace-location-actions { align-items:center; }
   .workspace-frame .workspace-space .workspace-location-actions a { display:inline-flex;align-items:center;min-height:32px; }
+  .workspace-frame .workspace-space-manage {
+    justify-self:end;display:inline-flex;align-items:center;min-height:32px;padding-inline:12px;border-radius:7px;
+    background:var(--accent);color:#fff;font-weight:550;
+  }
   .workspace-frame .workspace-space-usage { display:grid;gap:6px; }
   .workspace-frame .workspace-space-usage > div {
     display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;

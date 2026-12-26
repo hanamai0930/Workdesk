@@ -1,6 +1,7 @@
 package app
 
 import (
+	"strings"
 	"testing"
 
 	"workdesk/core/internal/storage"
@@ -63,6 +64,49 @@ func TestMemoryKnowledgeParaphraseAndStatus(t *testing.T) {
 		check(archive, "")
 		check(label, "")
 		check("木箱编码怎么写？", "box")
+		if _, err := s.Execute("INSERT INTO resource_space_collections VALUES ('denied')", nil); err != nil {
+			return err
+		}
+		if _, err := s.Execute(`INSERT INTO resource_space_items VALUES
+			('false',1,'here','POST 请求','portfolio IPO MOMENT','page','["专业知识"]',NULL),
+			('private',1,'denied','PO','未获授权的受照条件','page','["专业知识"]',NULL),
+			('optics',1,'here','物理光学',?,'page','["专业知识"]',NULL),
+			('mom',1,'here','MOM','矩量法','page','["专业知识"]',NULL)`,
+			[]any{"Post " + strings.Repeat("背景介绍", 400) + "新PO算法与遮挡"}); err != nil {
+			return err
+		}
+		check("PO", "optics")
+		check("请问po是什么", "optics")
+		check("MOM", "mom")
+		walk := newMemoryWalk(s)
+		got := walk.lookupKnowledge(memoryTestProject, "旧词", map[string]any{"query": "PO"})
+		if len(got) != 1 || !strings.Contains(str(got[0]["body"]), "新PO算法") {
+			t.Fatalf("lookup missed the actual term: %v", got)
+		}
+		for _, id := range []string{"private", "optics"} {
+			pages := walk.lookupKnowledge(memoryTestProject, "", map[string]any{"source_id": id})
+			if id == "private" && len(pages) != 0 || id == "optics" && (len(pages) != 1 || !walk.knowledgeAvailable(memoryTestProject, pages[0])) {
+				t.Fatalf("direct lookup grant: %s %v", id, pages)
+			}
+		}
+		source := memoryRecord{ID: "memory:po", Project: memoryTestProject, Revision: 1, State: "ACTIVE", Body: "新PO算法"}
+		origin := map[string]any{"kind": "memory", "href": "#resources/memory?project_id=" + memoryTestProject + "&id=memory%3Apo&revision=1"}
+		if err := putMemoryObject(s, "knowledge_origin_v1", "knowledge_origin_v1:optics", origin); err != nil {
+			return err
+		}
+		check("PO", "")
+		if err := putMemoryObject(s, memoryKind, source.ID, source); err != nil {
+			return err
+		}
+		check("PO", "optics")
+		source.PrivatePartner = "codex"
+		if err := putMemoryObject(s, memoryKind, source.ID, source); err != nil {
+			return err
+		}
+		check("PO", "")
+		if pages := newMemoryWalk(s).lookupKnowledge(memoryTestProject, "", map[string]any{"source_id": "optics"}); len(pages) > 0 {
+			t.Fatal("direct lookup bypassed memory privacy")
+		}
 		return nil
 	})
 	if err != nil {

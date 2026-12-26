@@ -32,8 +32,8 @@ const projectMaterialRows = `WITH native_results AS (
  json_extract(f.value,'$.bytes'),coalesce(nullif(json_extract(f.value,'$.relative_path'),''),json_extract(f.value,'$.path')),json_extract(j.data,'$.task_id'),
  json_extract(j.data,'$.attempt_id'),j.updated FROM core_tool_jobs j,json_each(j.data,'$.input_versions') f WHERE j.project_id=?
  UNION ALL
- SELECT 'result',c.id,f.key,f.key,json_extract(f.value,'$.sha256'),json_extract(f.value,'$.bytes'),
- 'results/'||substr(c.id,8)||'/files/'||f.key,c.task_id,json_extract(c.data,'$.attempt_id'),c.updated
+ SELECT CASE WHEN json_extract(c.data,'$.snapshot.storage')='project' THEN 'project_result' ELSE 'result' END,c.id,f.key,f.key,json_extract(f.value,'$.sha256'),json_extract(f.value,'$.bytes'),
+ CASE WHEN json_extract(c.data,'$.snapshot.storage')='project' THEN coalesce((SELECT loc.value FROM json_each(c.data,'$.locations') loc WHERE loc.key=f.key),f.key) ELSE 'results/'||substr(c.id,8)||'/files/'||f.key END,c.task_id,json_extract(c.data,'$.attempt_id'),c.updated
  FROM native_results c, json_each(c.data,'$.snapshot.manifest') f
  UNION ALL
  SELECT 'reply',c.id,'answer','回复.txt','',length(CAST(json_extract(c.data,'$.snapshot.answer') AS BLOB)),
@@ -166,14 +166,14 @@ func (a *App) projectVersionBytes(project, projectRoot string, v projectVersion,
 	}
 	row := rows[0]
 	root := projectRoot
-	if v.Kind != "selection" && v.Kind != "input" {
+	if v.Kind != "selection" && v.Kind != "input" && v.Kind != "project_result" {
 		root = a.Profile.DataRoot
 	}
 	rel := filepath.FromSlash(str(row["relative_path"]))
 	if !filepath.IsLocal(rel) || !inside(filepath.Join(root, rel), root) {
 		return nil, nil, errors.New("材料引用已失效")
 	}
-	if v.Kind != "selection" && v.Kind != "input" && !inside(filepath.Join(root, rel), filepath.Join(root, "results")) {
+	if v.Kind != "selection" && v.Kind != "input" && v.Kind != "project_result" && !inside(filepath.Join(root, rel), filepath.Join(root, "results")) {
 		return nil, nil, errors.New("成果位置不属于活动库")
 	}
 	size := number(row["bytes"])

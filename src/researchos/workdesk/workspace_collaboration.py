@@ -538,7 +538,10 @@ def partner_turns(service, db, item, *, full_answers=False):
             if artifact and artifact['snapshot']['check_status'] != 'FAIL':
                 entry = artifact['snapshot']['manifest'].get(file)
                 if entry:
-                    turn.update(file=file, sha256=entry['sha256'], outcome=outcome(answer, has_files=True))
+                    turn.update(file=file, sha256=entry['sha256'])
+                    summary = outcome(answer, has_files=True, report=result.get('delivery_report'))
+                    if summary:
+                        turn['outcome'] = summary
         turns.append(turn)
     return sorted(turns, key=lambda turn: turn['at'])
 

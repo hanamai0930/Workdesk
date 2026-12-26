@@ -12,9 +12,14 @@ type exitAction struct {
 }
 
 type exitActivity struct {
-	Active  bool         `json:"active"`
-	Actions []exitAction `json:"actions"`
-	Waiting []string     `json:"waiting"`
+	Active  bool             `json:"active"`
+	Actions []exitAction     `json:"actions"`
+	Waiting []string         `json:"waiting"`
+	Details []map[string]any `json:"details"`
+}
+
+func (v *exitActivity) describe(label, href string, started any) {
+	v.Details = append(v.Details, map[string]any{"label": label, "href": href, "started": started})
 }
 
 func (v *exitActivity) action(kind, key string, payload map[string]any) {
@@ -37,9 +42,10 @@ func (a *App) coreExitActivity(result exitActivity) (exitActivity, error) {
 	}
 	for _, p := range plans {
 		key := taskPartnerCommandID("exit-coordination", str(p["project_id"]), strconv.FormatInt(number(p["revision"]), 10))
+		result.describe("项目统筹 · 等待暂停", "#projects", nil)
 		result.action("coordination.pause", key, map[string]any{"project_id": p["project_id"], "revision": p["revision"], "confirm": true})
 	}
-	jobs, err := a.query(`SELECT id,state,json_extract(data,'$.owner_epoch') owner FROM core_tool_jobs
+	jobs, err := a.query(`SELECT id,state,json_extract(data,'$.owner_epoch') owner,json_extract(data,'$.tool_name') tool FROM core_tool_jobs
 		WHERE state IN ('QUEUED','RUNNING','STOP_REQUESTED','STOP_UNKNOWN','ORPHANED_UNKNOWN') ORDER BY id`)
 	if err != nil {
 		return result, err
@@ -47,9 +53,10 @@ func (a *App) coreExitActivity(result exitActivity) (exitActivity, error) {
 	for _, j := range jobs {
 		id := str(j["id"])
 		if number(j["owner"]) == a.Epoch && (j["state"] == "QUEUED" || j["state"] == "RUNNING") {
+			result.describe("本地工具 · 执行中", "#control", nil)
 			result.action("tool.cancel", id, map[string]any{"invocation_id": id})
 		} else if number(j["owner"]) == a.Epoch || j["state"] == "STOP_REQUESTED" {
-			result.Waiting = append(result.Waiting, "等待本地工具退出或核对原运行："+id)
+			result.Waiting = append(result.Waiting, "等待本地工具退出或核对原运行")
 		}
 	}
 	a.mu.Lock()
@@ -75,7 +82,8 @@ func (a *App) coreExitActivity(result exitActivity) (exitActivity, error) {
 	}
 	if schema == "3" {
 		rows, err := a.query(`SELECT p.id,p.kind,json_extract(p.data,'$.state') state,json_extract(p.data,'$.stop_requested') stopped,
-			json_extract(p.data,'$.process_instance') process,json_extract(p.data,'$.local_exit_confirmed') exited,a.state parent_state
+			json_extract(p.data,'$.partner_id') partner,json_extract(p.data,'$.created') started,
+        json_extract(p.data,'$.process_instance') process,json_extract(p.data,'$.local_exit_confirmed') exited,a.state parent_state
 			FROM core_partner_objects p LEFT JOIN attempts a ON a.id=json_extract(p.data,'$.parent_attempt_id')
 			WHERE p.kind IN ('run','operation') AND json_extract(p.data,'$.state') NOT IN ('COMPLETED','FAILED','FAILED_NO_SEND','CANCELLED','STOPPED_RUNTIME') ORDER BY p.kind,p.id`)
 		if err != nil {
@@ -93,10 +101,20 @@ func (a *App) coreExitActivity(result exitActivity) (exitActivity, error) {
 			case "RESERVED", "SEND_INTENT", "RUNNING", "STOP_REQUESTED", "WAITING_APPROVAL", "WAITING_INPUT":
 				controlledByParent = true
 			}
+			if !controlledByParent {
+				label, href := "工作端操作", "#settings/operations"
+				if r["kind"] == "run" {
+					href = "#work/partners/run/" + id
+					if name := str(r["partner"]); name != "" {
+						label = "伙伴工作 · " + name
+					}
+				}
+				result.describe(label, href, r["started"])
+			}
 			if r["kind"] == "run" && !controlledByParent && r["state"] != "STOP_REQUESTED" && number(r["stopped"]) == 0 && (partnerLive[id] || (r["state"] == "QUEUED" && r["process"] == a.Process)) {
 				result.action("partner.stop", id, map[string]any{"run_id": id})
 			} else {
-				result.Waiting = append(result.Waiting, "等待伙伴操作结束或核对原运行："+id)
+				result.Waiting = append(result.Waiting, "等待工作端结束或核实本机退出")
 			}
 		}
 	}

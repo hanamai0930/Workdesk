@@ -84,7 +84,7 @@ function ModuleRow({chat,query,disabled,onStart,preview,onPreview}:{
     {!!chat.pending.length&&<div className="workspace-reading-actions">待处理
       {chat.pending.map((item,i)=><Original key={item.href+i} href={item.href}>{item.label}</Original>)}
     </div>}
-    {!expanded&&recent&&<p className="workspace-reading-meta">最近交付 · {recent.files.join('、')||recent.message.handoff?.version?.slice(0,12)}</p>}
+    {!expanded&&recent&&<p className="workspace-reading-meta">最近交付 · {recent.files.join('、')||stamp.format(recent.message.at*1000)}</p>}
     <div className="workspace-reading-actions">
       <Original href={chat.href}>打开群聊</Original>
       <button type="button" className="chip" aria-expanded={expanded} onClick={()=>setExpanded(!expanded)}>
@@ -94,7 +94,7 @@ function ModuleRow({chat,query,disabled,onStart,preview,onPreview}:{
     {expanded&&<>
       {!!chat.depends_on.length&&<div className="workspace-reading-actions">依赖
         {chat.depends_on.map((item,i)=><Original key={item.href+i} href={item.href}>
-          {item.title}{item.version&&<span title={item.version}> · {item.version.slice(0,12)}</span>}
+          {item.title}
         </Original>)}
       </div>}
       {!!chat.tasks.length&&<div className="workspace-reading-actions">原任务
@@ -102,7 +102,7 @@ function ModuleRow({chat,query,disabled,onStart,preview,onPreview}:{
           {[task.title,task.partner&&partnerName(task.partner),task.state].filter(Boolean).join(' · ')}
         </Original>)}
       </div>}
-      {matching.length>0&&matching.length<chat.deliveries.length&&<small>只列出匹配的 {matching.length} 次交付，清空搜索可查看全部版本。</small>}
+      {matching.length>0&&matching.length<chat.deliveries.length&&<small>只列出匹配的 {matching.length} 次交付，清空搜索可查看全部交付。</small>}
       {deliveries.map(({message,current,href,files,paths})=>{
         const matched=query?paths.filter(path=>path.toLowerCase().includes(query)):[];
         const handoff=message.handoff,version=handoff?.version;
@@ -111,7 +111,6 @@ function ModuleRow({chat,query,disabled,onStart,preview,onPreview}:{
         return <section key={message.id} className="workspace-original-row" aria-label={current?'本会话最近交付':'历史交付'}>
           <div className="workspace-reading-meta">
             <b>{current?'本会话最近交付':'历史交付'}</b>
-            {version&&<span title={version}>版本 {version.slice(0,12)}</span>}
             <time>{stamp.format(message.at*1000)}</time>
           </div>
           {!!files.length&&<p>{matched.length?'匹配文件 · '+matched.slice(0,12).join('、'):files.join('、')}</p>}
@@ -122,7 +121,7 @@ function ModuleRow({chat,query,disabled,onStart,preview,onPreview}:{
                 {opened?'收起交付':'查看交付'}
               </button>
               {deliverySourceLine.test(source)&&<button className="chip" type="button" disabled={disabled} title="只把这次交付的来源填入群聊草稿"
-                onClick={()=>onStart(source)}>从此版开新聊天</button>}
+                onClick={()=>onStart(source)}>引用交付开新聊天</button>}
             </>}
           </div>
           {opened&&version&&handoff?.directory&&<div className="msg"><div className="body">
@@ -205,10 +204,10 @@ export function WorkspaceProjectOverview({project,busy,draftOccupied,onStart,onC
         }}>刷新总览</button>
       </div>
       {draftOccupied?<p role="status">已有未发送的新聊天草稿，请先处理草稿。</p>:
-        <small>仅显示群聊及相关工作。从历史版本开新聊天只会填入交付来源，补充要求并选择伙伴后再发送。</small>}
+        <small>仅显示群聊及相关工作。引用历史交付只会带入来源，补充要求并选择伙伴后再发送。</small>}
       {error&&<p role="alert">{error}</p>}
       {!overview?loading&&<p role="status">正在读取项目总览…</p>:<>
-        <label>搜索项目记录<input type="search" placeholder="约定、会话目标、伙伴、任务、依赖、文件或版本"
+        <label>搜索项目记录<input type="search" placeholder="约定、会话目标、伙伴、任务、依赖或文件"
           value={input} onChange={e=>(e.nativeEvent as InputEvent).isComposing?setInput(e.target.value):search(e.target.value)}
           onCompositionEnd={e=>search(e.currentTarget.value)}/></label>
         <div className="workspace-location-actions">

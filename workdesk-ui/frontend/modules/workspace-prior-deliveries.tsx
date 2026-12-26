@@ -36,10 +36,10 @@ export function PriorDeliveries({chat,chosen,onChange,reveal,onUseCurrent}:{chat
           return <label key={JSON.stringify([item.version,item.file])} title={item.title}>
             <input type="checkbox" checked={index>=0} disabled={index<0&&chosen.length>=8} onChange={()=>onChange(index>=0?
               chosen.filter((_,i)=>i!==index):[...chosen,{kind:'delivery',file:item.file,sha256:item.sha256,version:item.version}])}/>
-            <span>{item.file} · 第 {item.number} 版<small>{new Date(item.at*1000).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})} · {item.project} · {item.title}</small></span>
+            <span>{item.file}<small>{new Date(item.at*1000).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})} · {item.project} · {item.title}</small></span>
           </label>;
         })}
-        {!options.files.length&&<p>没有匹配的已保存文件版本</p>}
+        {!options.files.length&&<p>没有匹配的交付文件</p>}
         {options.more&&<p>输入文件或任务名可缩小范围</p>}
       </>}
     </div>}

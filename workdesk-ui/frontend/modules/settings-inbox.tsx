@@ -7,15 +7,14 @@ import { coreClient } from '../core/client';
 type Notice={id:string;project_id?:string;category:string;title:string;state:string;revision:number;at:number;reason?:string;
   href:string;source_kind:string;source_state:string;task_id?:string;attempt_id?:string;job_id?:string;round_id?:string;
   source_command_id?:string;handling_command_id?:string;handling_note?:string;due_at?:number;due?:boolean};
-const labels:Record<string,string>={todo:'待办',reminder:'提醒',approval:'待审批',failure:'未完成',completion:'已完成',acceptance:'待验收',review:'待核对'};
+const labels:Record<string,string>={todo:'待办',reminder:'提醒',approval:'待审批',failure:'未完成',completion:'已完成',review:'待核对'};
 const date=(at:number)=>new Date(at*1000).toLocaleString('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false});
 function shortTitle(title:string){
-  const first=title.trim().split(/[\r\n]/)[0].replace(/\s*·\s*(审批请求|原生请求|等待验收)$/,'').trim();
+  const first=title.trim().split(/[\r\n]/)[0].replace(/\s*·\s*(审批请求|原生请求)$/,'').trim();
   const chars=[...first];
   return chars.length>48?chars.slice(0,47).join('')+'…':first||'任务通知';
 }
 function statusLabel(n:Notice){
-  if(n.source_kind==='work_item'&&['review','approval'].includes(n.category))return '待验收';
   if(n.due_at)return n.due?'已到期':'预约提醒';
   return labels[n.category]||n.category;
 }

@@ -23,13 +23,13 @@ function Config({n,rows,change}:{n:Node;rows:Connection[];change:(p:Preset)=>voi
   const current=rows.find(c=>c.id===p.connection_id);
   return <><div className="coord-cols"><ConnectionPick name="执行连接" rows={rows} value={p} change={setDefault}/>
     <label>工作场景<select value={p.work_scene||'documents'} onChange={e=>patch({work_scene:e.target.value})}>{Object.entries(scenes).map(([v,label])=><option key={v} value={v}>{label}</option>)}</select></label></div>
-    <label className="coord-check"><input type="checkbox" checked={!!p.manual_handoff} onChange={e=>patch({manual_handoff:e.target.checked})}/>运行完成后由我选择交接版本</label>
+    <label className="coord-check"><input type="checkbox" checked={!!p.manual_handoff} onChange={e=>patch({manual_handoff:e.target.checked})}/>运行完成后由我选择交接文件</label>
     {n.mode==='independent'&&<details><summary>权限、交付文件与检查方式</summary>
       <label>工作端权限<select disabled={p.parallel_readonly} value={p.access||'workspace'} onChange={e=>patch({access:e.target.value})}>
         {(current?.permission_modes?.filter(m=>m.supported&&!m.requires_computer_window&&m.id!=='computer_only')||[{id:'workspace',name:'工作端默认审批'}]).map(m=><option key={m.id} value={m.id}>{m.name}</option>)}</select></label>
       {p.provider==='codex'&&<label className="coord-check"><input type="checkbox" checked={!!p.parallel_readonly} onChange={e=>patch({parallel_readonly:e.target.checked,...(e.target.checked?{access:'workspace'}:{})})}/>只读，可与其他账号的只读任务并行</label>}
       {!p.parallel_readonly&&<label>交付文件（相对路径，每行一项）<textarea value={(p.deliverable_files||[]).join('\n')} onChange={e=>patch({deliverable_files:e.target.value.split('\n')})}/></label>}
-      {!!n.depends?.length&&<><label className="coord-check"><input type="checkbox" checked={!!p.review_dependencies} onChange={e=>patch({review_dependencies:e.target.checked})}/>独立检查所收到的前置版本，按实际结果登记结论</label>
+      {!!n.depends?.length&&<><label className="coord-check"><input type="checkbox" checked={!!p.review_dependencies} onChange={e=>patch({review_dependencies:e.target.checked})}/>独立检查所收到的前置文件，按实际结果登记结论</label>
         {p.review_dependencies&&<label>最少决策档允许的自动返工次数<select value={p.auto_rework_limit||0} onChange={e=>patch({auto_rework_limit:Number(e.target.value)})}>{[0,1,2].map(v=><option key={v} value={v}>{v} 次</option>)}</select></label>}</>}
     </details>}
     {n.mode!=='independent'&&<details open={n.mode==='host_experts'||undefined}><summary>成员分工及授权回合</summary>
@@ -65,7 +65,7 @@ export function PlanEditor({project,plan,planner,rows,materials,mutate,busy,more
       if(task.task?.spec?.work_mode!=='independent')throw Error('合作成果请在前置任务中选择对应节点，交接后将自动带入。');
       await core.request('v2/projects/'+encodeURIComponent(project)+'/scene-member-input?'+new URLSearchParams({task_id:m.task_id,attempt_id:m.attempt_id,snapshot_hash:hash,version:JSON.stringify(m.version)}));
       node(n.id,{inputs:[...n.inputs,{task_id:m.task_id,attempt_id:m.attempt_id,snapshot_hash:hash,version:m.version}]});
-    }catch(e){setError(e instanceof Error?e.message:'版本读取失败');}finally{setAdding(false);}
+    }catch(e){setError(e instanceof Error?e.message:'文件读取失败');}finally{setAdding(false);}
   }
   async function save(){
     setError('');
@@ -106,20 +106,20 @@ export function PlanEditor({project,plan,planner,rows,materials,mutate,busy,more
         <div className="coord-cols"><label>任务名称<input required value={n.title} onChange={e=>node(n.id,{title:e.target.value})}/></label>
         <label>所属里程碑<input required value={n.milestone} onChange={e=>node(n.id,{milestone:e.target.value})}/></label></div>
         <label>任务目标<textarea required value={n.goal} onChange={e=>node(n.id,{goal:e.target.value})}/></label>
-        <label>任务验收条件<input required value={n.criteria} onChange={e=>node(n.id,{criteria:e.target.value})}/></label>
+        <label>任务完成要求<input required value={n.criteria} onChange={e=>node(n.id,{criteria:e.target.value})}/></label>
         {n.role&&<small>建议分工 · {n.role}</small>}
         <label>工作方式<select value={n.mode} onChange={e=>node(n.id,{mode:e.target.value,preset:{...n.preset,parallel_readonly:false}})}>{Object.entries(modeLabels).map(([v,l])=><option key={v} value={v}>{l}</option>)}</select></label>
         <Config n={n} rows={rows} change={preset=>node(n.id,{preset})}/>
         {draft.nodes.length>1&&<div>前置任务{draft.nodes.filter(x=>x.id!==n.id).map((x,j)=><label className="coord-check" key={x.id}><input type="checkbox" checked={n.depends.includes(x.id)} onChange={e=>node(n.id,{depends:e.target.checked?[...n.depends,x.id]:n.depends.filter(d=>d!==x.id)})}/>{x.title||'待命名任务 '+(j+1)}</label>)}</div>}
-        <details><summary>输入版本、写入范围与分支条件</summary>
+        <details><summary>输入文件、写入范围与分支条件</summary>
           <label>决策节点<select value={n.review_point||''} onChange={e=>node(n.id,{review_point:e.target.value})}><option value="">按现有安排</option><option value="choice">重要取舍</option><option value="required">须由用户决定</option></select></label>
           {n.review_point&&<label>推荐及影响<input required value={n.recommendation||''} onChange={e=>node(n.id,{recommendation:e.target.value})}/></label>}
           <label>允许写入的位置（每行一项）<textarea value={n.write_paths.join('\n')} onChange={e=>node(n.id,{write_paths:e.target.value.split('\n')})}/></label>
           <div className="coord-cols"><label>决定名称<input value={n.condition?.key||''} onChange={e=>node(n.id,{condition:{value:n.condition?.value||'',key:e.target.value}})}/></label>
           <label>执行此分支的决定值<input value={n.condition?.value||''} onChange={e=>node(n.id,{condition:{key:n.condition?.key||'',value:e.target.value}})}/></label></div>
-          <p>选定独立任务的成果版本</p>{materials.map(m=><label className="coord-check" key={vkey(m.version)}><input type="checkbox" checked={n.inputs.some(x=>vkey(x.version)===vkey(m.version))} onChange={()=>void addInput(n,m)}/>{m.name} · {m.version.sha256.slice(0,10)}</label>)}
-          {!materials.length&&<small>尚无可选版本。</small>}{moreMaterials&&<button type="button" onClick={moreMaterials}>更多项目版本</button>}
-          {n.inputs.filter(x=>!materials.some(m=>vkey(m.version)===vkey(x.version))).map(x=><label key={vkey(x.version)} className="coord-check"><input type="checkbox" checked onChange={()=>node(n.id,{inputs:n.inputs.filter(i=>vkey(i.version)!==vkey(x.version))})}/>{x.version.entry} · {x.version.sha256.slice(0,10)}</label>)}
+          <p>选定独立任务的交付文件</p>{materials.map(m=><label className="coord-check" key={vkey(m.version)}><input type="checkbox" checked={n.inputs.some(x=>vkey(x.version)===vkey(m.version))} onChange={()=>void addInput(n,m)}/><span title={m.version.sha256}>{m.name}</span></label>)}
+          {!materials.length&&<small>尚无可选文件。</small>}{moreMaterials&&<button type="button" onClick={moreMaterials}>更多项目文件</button>}
+          {n.inputs.filter(x=>!materials.some(m=>vkey(m.version)===vkey(x.version))).map(x=><label key={vkey(x.version)} className="coord-check"><input type="checkbox" checked onChange={()=>node(n.id,{inputs:n.inputs.filter(i=>vkey(i.version)!==vkey(x.version))})}/><span title={x.version.sha256}>{x.version.entry}</span></label>)}
         </details>
         <button type="button" disabled={draft.nodes.length<2||!!old?.dispatch?.rework||draft.nodes.some(o=>o.depends.includes(n.id))} onClick={()=>field({nodes:draft.nodes.filter(o=>o.id!==n.id)})}>移除此任务</button>
       </fieldset>;})}

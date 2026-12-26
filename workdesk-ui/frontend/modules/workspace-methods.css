@@ -54,6 +54,10 @@
     grid-template-columns:minmax(0,1fr);
   }
   .workspace-frame .wd-team-settings select { min-width:0; width:100%; }
+  .workspace-frame .wd-team-settings .wd-autonomous {display:grid;gap:10px;min-width:0;overflow-wrap:anywhere;}
+  .workspace-frame .wd-team-settings .wd-autonomous p {margin:0;color:var(--muted);font-size:13px;line-height:1.5;}
+  .workspace-frame .wd-team-settings .wd-autonomous button {justify-self:end;}
+  .workspace-frame .wd-team-settings .wd-autonomous details label {display:flex;align-items:flex-start;gap:5px;font-size:13px;}
   .workspace-frame .wd-team-settings details > summary {
     cursor:pointer; overflow-wrap:anywhere;
   }

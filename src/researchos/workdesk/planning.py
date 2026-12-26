@@ -1,6 +1,7 @@
 """Opt-in scheduled continuation and durable automatic goals; never replay unknown sends."""
 from datetime import datetime,timedelta
 import json
+import re
 from pathlib import Path
 import time
 import uuid
@@ -37,6 +38,28 @@ def next_due(locations,row,after):
     return value.timestamp()
 
 
+def goal_direction(answer,token):
+    """No action, malformed output or a quoted instruction never schedules work."""
+    lines=answer.rstrip().splitlines() if isinstance(answer,str) else []
+    if not lines:return None,''
+    if lines[-1]==MARKER:return 'complete',''  # legacy stop-only signal
+    if not token:return None,''
+    prefix='WD-GOAL/'+token+' '
+    if not lines[-1].startswith(prefix) or sum(prefix in line for line in lines)!=1:
+        return None,''
+    if any(line.strip()==MARKER for line in lines[:-1]):
+        return None,''
+    if sum(bool(re.match(r'^\s*(?:```|~~~)',line)) for line in lines[:-1])%2:
+        return None,''
+    command=lines[-1][len(prefix):]
+    if command=='complete':return 'complete',''
+    verb,_,step=command.partition(' ')
+    step=step.strip()
+    if verb in ('continue','pause') and 0<len(step)<=800:
+        return verb,step
+    return None,''
+
+
 class Planning:
     def __init__(self,service):
         self.s=service;self.c=service.collaboration
@@ -49,7 +72,7 @@ class Planning:
                         row.update(state='PAUSED',revision=uid(),reason='服务重启，核对后手动继续；不补发旧回合。');self.c.put(db,kind,row)
                         if kind=='goal_job':self.notice(db,row,'review',row.get('last_state_command_id'))
 
-    def handlers(self):return {'planning.schedule-save':self.schedule_save,'planning.goal-save':self.goal_save,'planning.goal-blocker':self.goal_blocker,'planning.goal-review':self.goal_review,'planning.state':self.state,'planning.advance':self.advance,**self.cooperative.handlers()}
+    def handlers(self):return {'planning.schedule-save':self.schedule_save,'planning.goal-save':self.goal_save,'planning.goal-blocker':self.goal_blocker,'planning.state':self.state,'planning.advance':self.advance,**self.cooperative.handlers()}
 
     @staticmethod
     def task_title(db, task):
@@ -198,7 +221,7 @@ class Planning:
             if not isinstance(check.get('contains',''),str) or len(check.get('contains',''))>4000:raise ValueError('检查文字过长。')
         row={'id':uid(),'revision':uid(),'title':bounded_text(p.get('title'),'目标名称',160),'goal':bounded_text(p.get('goal'),'目标',12000),
              'criteria':bounded_text(p.get('criteria'),'完成标准',8000),'project_id':project,'provider':provider,'config':defaults,'access':access,
-             'max_rounds':integer(p.get('max_rounds',20),0,1000,'最多自动回合'),'checks':checks,'state':'PAUSED','reason':'尚未启动',
+             'max_rounds':integer(p.get('max_rounds',0),0,1000,'最多自动回合'),'checks':checks,'state':'PAUSED','reason':'尚未启动',
              'rounds':[],'task_id':None,'created':time.time()}
         deadline=p.get('dispatch_before')
         if deadline is not None and (type(deadline) not in (float,int) or not time.time()<deadline<253402300799):
@@ -253,7 +276,8 @@ class Planning:
         row.update(state=state,revision=uid(),reason='' if state=='RUNNING' else '仅暂停后续派发；已运行回合请在运行监控中停止。')
         if kind=='goal_job':
             row.update(human_paused=state=='PAUSED',last_state_command_id=self.s.command_identity)
-            if state=='PAUSED':self.notice(db,row,'todo',self.s.command_identity)
+            if state=='RUNNING' and row.pop('awaiting_direction',False):
+                row['reviewed_attempt_id']=row['attempt_id']
         self.c.put(db,kind,row);return {'job':row,'no_dispatch':True}
 
     def notice(self,db,row,category,command=None):
@@ -268,7 +292,7 @@ class Planning:
     def goal_blocker(self,db,p):
         _,row=self.checked(db,{**p,'kind':'goal_job'})
         if row['state'] in {'ACCEPTED','CANCELLED','COMPLETE','MODEL_COMPLETE_REVIEW'}:
-            raise ValueError('该目标已结束或等待验收。')
+            raise ValueError('该目标已结束。')
         blocker=p.get('blocker','')
         if not isinstance(blocker,str) or len(blocker)>1000:raise ValueError('阻碍说明最多1000字。')
         row.update(blocker=blocker.strip(),state='PAUSED',human_paused=True,revision=uid(),last_state_command_id=self.s.command_identity,
@@ -276,24 +300,56 @@ class Planning:
         self.c.put(db,'goal_job',row);self.notice(db,row,'todo',self.s.command_identity)
         return {'job':row,'no_dispatch':True}
 
-    def goal_review(self,db,p):
-        _,row=self.checked(db,{**p,'kind':'goal_job'})
-        if row['state'] not in {'MODEL_COMPLETE_REVIEW','COMPLETE'} or type(p.get('accepted')) is not bool:
-            raise ValueError('请核对等待验收的目标与决定。')
-        if row.get('result_id'):
-            result=self.c.get(db,'work_result',row['result_id'])
-            if result['task_id']!=row['task_id'] or result['attempt_id']!=row['attempt_id']:raise ValueError('目标成果归属已变化。')
-            self.s.results.decide(db,{'id':result['id'],'revision':result['revision'],'snapshot_hash':result['snapshot_hash'],
-                 'decision':'accept' if p['accepted'] else 'return','confirm':True,'note':p.get('note','')})
-            row.update(reviewed_result_id=result['id'],reviewed_snapshot_hash=result['snapshot_hash'])
-        row.update(state='ACCEPTED' if p['accepted'] else 'PAUSED',revision=uid(),last_state_command_id=self.s.command_identity,
-                   human_paused=not p['accepted'],reviewed_attempt_id=row.get('attempt_id'),review_command_id=self.s.command_identity,
-                   reason='Human 已确认完成。' if p['accepted'] else 'Human 要求继续处理，已暂停等待启动。')
-        self.c.put(db,'goal_job',row);self.notice(db,row,'completion' if p['accepted'] else 'todo',self.s.command_identity)
-        return {'job':row,'no_dispatch':True}
-
     def prompt(self,row):
-        return row['goal']+'\n\n完成标准：'+row['criteria']+'\n继续完成目标，核对实际结果。仅在确认完成上述目标后，在回复最后单独一行输出 '+MARKER+'。未完成则报告进度并继续下一步。不要用完成标记代替实际操作或检查。'
+        # Only a fresh request from the active turn can spend another round.
+        row['goal_token']=uid()
+        previous=row.get('next_step')
+        return (row['goal']+'\n\n完成标准：'+row['criteria']+
+                ('\n上轮建议的下一步：'+previous if previous else '')+
+                '\n在本轮内自主完成工作并检查。只在确需 Workdesk 接续时申请另一轮。'
+                '末行单独写 WD-GOAL/'+row['goal_token']+
+                ' 加一个空格，再写 complete（目标已完成）、continue 加空格和下一步具体内容、'
+                '或 pause 加空格和阻碍。不要复述本说明。没有明确下一步将暂停。')
+
+    def goal_progress(self,db,row,a):
+        if row.get('reviewed_attempt_id')==a['id']:
+            return
+        answer=(a.get('result') or {}).get('answer') or ''
+        action,step=goal_direction(answer,row.get('goal_token'))
+        checks=[]
+        for item in row['checks']:
+            try:
+                data=workspace.read_blob(a['workspace'],item['file'])
+                passed=not item.get('contains') or item['contains'] in data['raw'].decode('utf8')
+                checks.append({'file':item['file'],'passed':passed,'sha256':data['sha256']})
+            except (ValueError,OSError,UnicodeError):
+                checks.append({'file':item['file'],'passed':False})
+        row['last_check']=checks
+        failed=[c['file'] for c in checks if not c['passed']]
+        if action=='complete' and not failed:
+            row.update(state='COMPLETE',reason='伙伴已完成工作。'+('指定的文件检查已通过。' if checks else ''),
+                       completed_attempt_id=a['id'],revision=uid())
+            category='completion'
+        elif action=='continue' and not ((row.get('next_step') or '').casefold()==step.casefold()
+                                         and row.get('progress_check')==checks):
+            row.update(next_step=step,progress_check=checks)
+            return
+        else:
+            if action=='complete':
+                reason='伙伴报告已完成，但文件检查未通过：'+'、'.join(failed)
+            elif action=='continue':
+                reason='伙伴重复请求同一步骤，检查结果没有变化。已暂停。'
+            elif action=='pause':
+                reason=step
+            else:
+                reason='本轮已结束，伙伴没有明确安排下一步。已暂停自动派发。'
+            row.update(state='PAUSED',awaiting_direction=True,reason=reason,revision=uid())
+            category='review'
+        row.pop('next_step',None)
+        row.pop('progress_check',None)
+        self.notice(db,row,category,self.s.command_identity)
+        self.c.put(db,'goal_job',row)
+        return {'job':row,'no_dispatch':True}
 
     def advance(self,db,p):
         kind,row=self.checked(db,p)
@@ -319,20 +375,8 @@ class Planning:
             if Path(project['root']).resolve()!=Path(a['workspace']).resolve():raise ValueError('项目目录已重新定位，请在新目录新建工作再安排自动任务。')
             scope={'task_id':task['id'],'attempt_id':a['id'],'owner':a['owner']}
             if kind=='goal_job':
-                answer=(a.get('result') or {}).get('answer','');declared=isinstance(answer,str) and answer.rstrip().splitlines()[-1:]==[MARKER]
-                checks=[]
-                for item in row['checks']:
-                    try:
-                        data=workspace.read_blob(a['workspace'],item['file']);passed=not item.get('contains') or item['contains'] in data['raw'].decode('utf8')
-                        checks.append({'file':item['file'],'passed':passed,'sha256':data['sha256']})
-                    except (ValueError,OSError,UnicodeError):checks.append({'file':item['file'],'passed':False})
-                row['last_check']=checks
-                if declared and row.get('reviewed_attempt_id')!=a['id'] and all(c['passed'] for c in checks):
-                    saved=self.s.results.capture(db,{**scope,'files':[c['file'] for c in row['checks']]})
-                    if any(saved['result']['snapshot']['manifest'][c['file']]['sha256']!=c['sha256'] for c in checks):raise ValueError('完成检查后文件版本发生变化，未记录目标完成。')
-                    row.update(state='COMPLETE' if checks else 'MODEL_COMPLETE_REVIEW',reason='完成文件条件通过；待人工验收。' if checks else '模型报告完成；未提供机器可核对条件，待人工验收。',result_id=saved['result']['id'],revision=uid())
-                    self.notice(db,row,'approval',self.s.command_identity)
-                    self.c.put(db,kind,row);return {'job':row,'no_dispatch':True}
+                outcome=self.goal_progress(db,row,a)
+                if outcome:return outcome
         if kind=='goal_job' and row.get('dispatch_before') and time.time()>=row['dispatch_before']:
             raise ValueError('已到目标的派发截止，未再启动回合。')
         if kind=='goal_job' and row['max_rounds'] and len(row['rounds'])>=row['max_rounds']:raise ValueError('已达到目标任务的自动回合上限，未继续派发。')

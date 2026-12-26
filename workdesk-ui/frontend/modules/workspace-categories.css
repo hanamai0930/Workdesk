@@ -29,10 +29,29 @@
   }
   @media (hover:hover) {
     .workspace-frame .wd-nav-list :is(.wsrow,.wd-chat-row) {position:relative;}
-    .workspace-frame .wd-nav-list :is(.wsrow,.wd-chat-row):not(:hover,:focus-within) .wd-row-more {
-      position:absolute;inset-inline-end:0;
+    .workspace-frame .wd-nav-list :is(.wsrow,.wd-chat-row):not(:hover,:focus-within)
+      :is(.wd-row-more,.wd-row-quick:not([aria-pressed="true"])) {
+      position:absolute;inset-inline-end:0;opacity:0;pointer-events:none;
     }
   }
+  .workspace-frame .wd-nav-list .wd-row-quick {flex:none;width:23px;height:23px;color:var(--muted);}
+  .workspace-frame .wd-nav-list .wd-row-quick svg {width:14px;height:14px;}
+  .workspace-frame .wd-nav-list .wd-row-quick[aria-pressed="true"] {color:var(--accent);}
+  .workspace-frame .wd-row-quick[aria-pressed="true"] svg {fill:currentColor;}
+  .workspace-frame .wd-chat-row .wd-chat-working {
+    width:13px;height:13px;flex:none;margin-inline-start:auto;border:2px solid var(--border);
+    border-top-color:var(--accent);border-inline-end-color:var(--accent);border-radius:50%;
+  }
+  @media (prefers-reduced-motion:reduce) {
+    .workspace-frame .wd-chat-row .wd-chat-working {animation:none;}
+  }
+  .workspace-frame .wd-row-menu .wd-sort-options summary {
+    display:flex;align-items:center;gap:9px;padding:5px 9px;min-height:30px;cursor:pointer;font-size:13px;border-radius:4px;
+  }
+  .workspace-frame .wd-sort-options summary:is(:hover,:focus-visible) {background:var(--workspace-hover);}
+  .workspace-frame .wd-sort-options summary svg:last-child {margin-inline-start:auto;}
+  .workspace-frame .wd-sort-options[open] summary svg:last-child {transform:rotate(90deg);}
+  .workspace-frame .wd-row-menu .wd-sort-options button {padding-inline-start:22px;}
   .workspace-frame .wd-nav-list .wsrow > button:first-child {min-height:31px;gap:5px;border-radius:6px;padding:4px;}
   .workspace-frame .wd-nav-list .wsrow > button:first-child svg:first-child {width:13px;height:13px;}
   .workspace-frame .wd-nav-list .wsrow > button:first-child svg:nth-child(2) {color:var(--muted);}

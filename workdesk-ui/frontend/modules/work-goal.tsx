@@ -12,7 +12,7 @@ export function WorkGoalButton({taskId,defaults={},triggerRef,inline=false}:{tas
  const [catalog,setCatalog]=useState<Catalog|null>(null),[detail,setDetail]=useState<any>(null),[error,setError]=useState(''),[busy,setBusy]=useState(false),[pending,setPending]=useState('');
  const [initial,setInitial]=useState<Defaults>({});
  const [saved,setSaved]=useState<Goal|null>(null);
- const [criteria,setCriteria]=useState(''),[limit,setLimit]=useState('3');
+ const [criteria,setCriteria]=useState(''),[limit,setLimit]=useState('0');
  const draftId=location.hash.startsWith('#work/draft/')?location.hash.split('/')[2]:'';
  const owner=taskId||(draftId?'draft:'+draftId:undefined);
  const pendingGoal=()=>coreClient.uncertainCommands(owner).find(c=>['planning.goal-save','planning.state','project.scratch'].includes(c.kind))?.id||'';
@@ -20,7 +20,7 @@ export function WorkGoalButton({taskId,defaults={},triggerRef,inline=false}:{tas
  function savedGoal(goal:Goal){setSaved(goal);dialog.current?.close();}
  async function open(){
    setCatalog(null);setError('');setDetail(null);setInitial(structuredClone(defaults));
-   setCriteria('逐项核对工作目标中的要求，交付结果并说明可复查的依据。');setLimit('3');
+   setCriteria('逐项核对工作目标中的要求，交付结果并说明可复查的依据。');setLimit('0');
    if(inline)dialog.current?.show();else dialog.current?.showModal();
    try{await coreClient.loadIdentity();setPending(pendingGoal());
     const [data,d]=await Promise.all([coreClient.request<Catalog>('v1/planning'),taskId?coreClient.request('v1/task?id='+encodeURIComponent(taskId)):null]);
@@ -67,7 +67,7 @@ export function WorkGoalButton({taskId,defaults={},triggerRef,inline=false}:{tas
  const chosenConnection=knownConnection?initial.connection:!initial.connection&&connections.length===1?connections[0].id:'';
  return <><Button ref={triggerRef} hidden={!!triggerRef} style={triggerRef?{display:'none'}:undefined} type="button" variant="outline" size="sm" onClick={open}>按完成条件继续</Button>
  {saved&&<div className="wd-goal-status" role="status"><strong>{saved.title}</strong> · {saved.state==='PAUSED'?'已暂停':saved.state==='RUNNING'?'已启用':'状态已更新'}
-   <p>{saved.criteria} · 最多 {saved.max_rounds} 回合</p>
+   <p>{saved.criteria} · {saved.max_rounds?'最多 '+saved.max_rounds+' 回合':'未设回合上限'}</p>
    {(saved.blocker||saved.reason)&&<p>{saved.blocker||saved.reason}</p>}
    {['PAUSED','RUNNING'].includes(saved.state)&&<Button type="button" size="sm" variant="outline" disabled={busy||!!pending} onClick={()=>void changeState(saved)}>{saved.state==='PAUSED'?'确认启用自动运行':'暂停后续运行'}</Button>}
    {' '}<a href={'#planning/goal/'+saved.id}>目标详情</a>
@@ -80,10 +80,10 @@ export function WorkGoalButton({taskId,defaults={},triggerRef,inline=false}:{tas
    <Button asChild size="sm"><a href="#settings/accounts" onClick={()=>dialog.current?.close()}>配置账号与模型</a></Button>
  </div>:catalog?<form onSubmit={e=>{e.preventDefault();void save(e.currentTarget);}}>
  {initial.goal&&<p>{initial.goal.length>180?initial.goal.slice(0,179)+'…':initial.goal}</p>}
- <p>{criteria} · 最多 {limit} 回合{initial.access==='full'?' · 沿用完全访问权限':''}</p>
+ <p>{criteria} · {Number(limit)?'最多 '+limit+' 回合':'未设回合上限'}{initial.access==='full'?' · 沿用完全访问权限':''}</p>
  <details open={!initial.goal||!chosenConnection}><summary>调整目标与执行条件</summary>
  <label>完成标准<textarea name="criteria" required maxLength={8000} value={criteria} onChange={e=>setCriteria(e.target.value)}/></label>
- <label>最多后续回合<input name="limit" type="number" required min={1} max={1000} value={limit} onChange={e=>setLimit(e.target.value)}/></label>
+ <label>最多后续回合（0 表示不限）<input name="limit" type="number" required min={0} max={1000} value={limit} onChange={e=>setLimit(e.target.value)}/></label>
  <label>工作目标<textarea name="goal" required maxLength={12000} defaultValue={initial.goal}/></label>
  <label>目标名称<input name="title" maxLength={160} defaultValue={(initial.title||initial.goal||'').slice(0,100)}/></label>
  <label>目标项目<select name="project" disabled={!!taskId||!!initial.files?.length||!!initial.selection} defaultValue={initial.project||''}><option value="">项目外工作目录</option>{catalog.projects.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select></label>
@@ -91,7 +91,7 @@ export function WorkGoalButton({taskId,defaults={},triggerRef,inline=false}:{tas
  {connections.map(c=><option key={c.id} value={c.id}>{c.choice_label}</option>)}</select></label>
  {initial.files?.length?<details><summary>沿用的材料（{initial.files.length}）</summary>{initial.files.map(file=><div key={file}>{file}</div>)}</details>:null}
  <label>最晚派发时间（可选）<input name="deadline" type="datetime-local"/></label>
- </details><p>保存后可手动启动。运行时按所选连接计费。</p>
+ </details><p>需手动启动。仅按伙伴明确的下一步接续，按实际调用计费。</p>
  <Button disabled={busy||!!pending} type="submit">保存持续目标</Button></form>:!error&&<p role="status">正在读取工作端与任务…</p>}
  {pending&&<Button type="button" onClick={async()=>{try{const r=await coreClient.receipt(pending);if(r.state==='RECORDED'){setPending('');if(r.receipt?.job?.id)savedGoal(r.receipt.job);}else setError('无操作回执，请稍后查询。');}catch(e){setError(String(e));}}}>核对原目标命令</Button>}
  <Button type="button" variant="outline" onClick={()=>dialog.current?.close()}>关闭</Button></dialog></>;

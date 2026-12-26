@@ -1,6 +1,6 @@
 import { createPortal, flushSync } from 'react-dom';
 import {WorkspaceViews} from './workspace-views';
-import { ArrowLeft, ArrowRight, PanelLeft, House, LibraryBig, ClipboardList, MessageSquare, Plug, Wrench, MoreHorizontal, Search, SquarePen, Plus, Bell, Settings, CircleHelp, Gauge, RefreshCw, Clock3, Check, Folder, Shield, MessagesSquare, Menu } from 'lucide-react';
+import { ArrowLeft, ArrowRight, PanelLeft, House, LibraryBig, ClipboardList, MessageSquare, Plug, Wrench, MoreHorizontal, Search, SquarePen, Plus, Bell, Settings, CircleHelp, Gauge, RefreshCw, Clock3, Folder, Shield, MessagesSquare, Menu } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { Separator } from '../components/ui/separator';
 import { type ReactNode, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
@@ -8,6 +8,7 @@ import type { Usage } from './settings-usage';
 import { formatMoney } from '../lib/format';
 import { coreClient, type InstanceIdentity } from '../core/client';
 import { initialIdentity } from '../core/launch';
+import { Download } from 'lucide-react';
 
 const quotaNumber=new Intl.NumberFormat('zh-CN');
 
@@ -191,6 +192,44 @@ export function ModeLabel({side}:{side:'chat'|'work'}){
 }
 
 // Both roots must expose the same destinations, order, icons and accessible names.
+type UpdateSummary={last_check_id?:string;agents?:{name:string;state:string;current_version?:string;latest_version?:string;message?:string}[]};
+
+function AvailableUpdates({className}:{className:string}){
+  const [summary,setSummary]=useState('');
+  useEffect(()=>{
+    const abort=new AbortController();
+    let sequence=0;
+    function show(view:UpdateSummary){
+      const updates=view?.last_check_id?view.agents?.filter(agent=>agent.state==='AVAILABLE'):[];
+      setSummary((updates||[]).map(agent=>[
+        agent.name,[agent.current_version,agent.latest_version].filter(Boolean).join(' → '),agent.message
+      ].filter(Boolean).join(' · ')).join('\n'));
+    }
+    // Read the saved schedule only. Checks, downloads and installs belong to
+    // the maintenance page and the user's own configured policy.
+    async function read(){
+      if(document.hidden)return;
+      const ticket=++sequence;
+      try{
+        const view=await coreClient.request<UpdateSummary>('v2/official-updates',{signal:abort.signal});
+        if(!abort.signal.aborted&&ticket===sequence)show(view);
+      }catch{if(!abort.signal.aborted&&ticket===sequence)setSummary('');}
+    }
+    function changed(event:Event){++sequence;show((event as CustomEvent<UpdateSummary>).detail);}
+    window.addEventListener('workdesk:official-updates',changed);
+    document.addEventListener('visibilitychange',read);
+    const timer=window.setInterval(read,30000);
+    void read();
+    return ()=>{
+      abort.abort();window.clearInterval(timer);
+      document.removeEventListener('visibilitychange',read);
+      window.removeEventListener('workdesk:official-updates',changed);
+    };
+  },[]);
+  return summary?<a className={className} href="#maintenance/updates" aria-label="查看可用更新"
+    title={'可用更新\n'+summary}><Download aria-hidden="true"/></a>:null;
+}
+
 export function WorkspaceRail({home=false,more,account}:{home?:boolean;more:ReactNode;account:ReactNode}){
   const button=home?'ico':'wk-rail-button';
   function link(Glyph:typeof House,label:string,href:string,entry?:'resource'|'management'){
@@ -209,6 +248,7 @@ export function WorkspaceRail({home=false,more,account}:{home?:boolean;more:Reac
     {link(Shield,'维护中心','#maintenance')}
     {more}
     <span className={home?'spacer':'wk-rail-spacer'}/>
+    <AvailableUpdates className={button}/>
     {link(CircleHelp,'帮助与诊断','#settings/diagnostics')}
     {link(Bell,'任务通知','#settings/notifications/inbox')}
     <QuotaPopup id={home?'workspace-quota-popup':'wd-quota-popup'} className={button} label="余额与用量"/>
@@ -242,9 +282,9 @@ export function Shell() {
   const settingsParent=({libraries:'storage',management:'records',connect:'chat',archives:'records',providers:'partners'} as Record<string,string>)[section];
   const singleRail=chrome&&!recordsSection&&!['settings','management','libraries','discussion'].includes(section);
   const nav=[
-    ['资料',[['files','文件与版本',Folder]]],
+    ['资料',[['files','项目文件',Folder]]],
     ['工作',[['records','对话记录',MessageSquare],['drafts','草稿箱',SquarePen],['work-items','任务',ClipboardList],['projects','项目与工作区',Folder],['planning','计划与预约',Clock3],
-      ['results','成果与验收',Check],['monitor','运行监控',Gauge]]],
+      ['monitor','运行监控',Gauge]]],
   ] as const;
   return <>
     <div className="wk-topbar">
@@ -281,6 +321,7 @@ export function Shell() {
         <div className="wk-rail-group"><a className="wk-rail-button" href="#settings/extensions" aria-label="插件与 Skills" title="插件与 Skills"><Plug/></a>
           <a className="wk-rail-button" href="#maintenance" aria-label="维护中心" title="维护中心"><Wrench/></a><Button variant="ghost" className="wk-rail-button wk-v21-replaced" data-wb-menu="more" aria-label="更多功能" title="更多功能" aria-haspopup="menu" aria-expanded="false"><MoreHorizontal/></Button></div>
         <div className="wk-rail-footer">
+          <AvailableUpdates className="wk-rail-button"/>
           <a className="wk-rail-button" href="#settings/diagnostics" aria-label="帮助与诊断" title="帮助与诊断"><CircleHelp/></a>
           <a className="wk-rail-button" href="#settings/notifications" aria-label="任务通知" title="任务通知"><Bell/></a>
           <QuotaPopup/>
@@ -306,6 +347,7 @@ export function Shell() {
           <section><div>资料</div>
             <a href="#settings/resources"><LibraryBig/>资料空间</a>
             <a href="#settings/records" aria-current={settingsParent==='records'?'page':undefined}><ClipboardList/>数据与记录</a>
+            <a href="#settings/archives"><MessagesSquare/>已归档的聊天与项目</a>
             <a href="#settings/storage" aria-current={settingsParent==='storage'?'page':undefined}><Folder/>本地存储与恢复</a>
           </section>
         </nav>}

@@ -11,7 +11,7 @@ export async function versionPackage(project:string,versions:Version[],signal?:A
   const q=new URLSearchParams({encoding:'base64'});
   versions.forEach(v=>q.append('version',JSON.stringify(v)));
   const response=await fetch('api/v2/projects/'+encodeURIComponent(project)+'/export?'+q,{cache:'no-store',credentials:'omit',signal});
-  if(!response.ok){const error=await response.json().catch(()=>({}));throw Error(error.error||'成果版本导出失败。');}
+  if(!response.ok){const error=await response.json().catch(()=>({}));throw Error(error.error||'交付文件导出失败。');}
   const {mime,bytes,data}=await response.json();
   if(mime!=='application/zip'||!Number.isSafeInteger(bytes)||bytes<=0||typeof data!=='string'||data.length!==4*Math.ceil(bytes/3))throw Error('未收到完整的项目导出包。');
   const binary=atob(data);
@@ -24,7 +24,7 @@ export function ExportVersion({project,version,children}:{project:string;version
   const [busy,setBusy]=useState(false),[error,setError]=useState('');
   async function download(){
     setBusy(true);setError('');
-    try{saveBlob(await versionPackage(project,[version]),'Workdesk-成果版本.zip');}
+    try{saveBlob(await versionPackage(project,[version]),'Workdesk-交付文件.zip');}
     catch(e){setError(e instanceof Error?e.message:'下载失败。');}
     finally{setBusy(false);}
   }

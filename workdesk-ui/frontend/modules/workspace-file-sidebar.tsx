@@ -40,7 +40,7 @@ export function objectReferenceLabel(value:WorkspaceObjectReference) {
 export function objectReferenceDetail(value:WorkspaceObjectReference) {
   switch(value.kind){
     case 'file':return '完整文件';
-    case 'delivery':return '已选交付版本';
+    case 'delivery':return '已选交付文件';
     case 'text':return `字符 ${value.start+1}–${value.end}`;
     case 'page':return `第 ${value.page} 页`;
     case 'paragraph':return `第 ${value.paragraph} 段`;
@@ -191,7 +191,7 @@ export function useObjectPreview(object:FrozenWorkspaceObject,open:boolean){
     const params=new URLSearchParams({id:object.snapshot_id,...(sheet?{sheet}:{})});
     coreClient.request<WorkspaceFilePreview>('v1/workspace-object-version?'+params,{signal:ctl.signal})
       .then(value=>{if(ctl.signal.aborted)return;
-        if(value.sha256!==object.sha256||value.file!==object.file)throw Error('原文件版本与引文不符。');
+        if(value.sha256!==object.sha256||value.file!==object.file)throw Error('原文件已变化，请重新引用。');
         setPreview(value);
       }).catch(cause=>{if(!ctl.signal.aborted)setError(cause.message);});
     return ()=>ctl.abort();
@@ -206,9 +206,9 @@ export function WorkspaceObjectSource({object}:{object:FrozenWorkspaceObject}) {
   const {show,menu}=useFileMenu(file,open?undefined:element=>element.click());
   if(!object.snapshot_id)return <blockquote><strong>{label}</strong>{object.text&&<p>{object.text}</p>}</blockquote>;
   return <details className="detailbox wd-chat-file-preview" onToggle={event=>setOpen(event.currentTarget.open)}>
-    <summary onContextMenu={show}>{label} · 查看引用版本</summary>{menu}
+    <summary onContextMenu={show}>{label} · 查看引用文件</summary>{menu}
     {object.text&&<blockquote>{object.text}</blockquote>}
-    {error?<p role="alert">{error}</p>:open&&(!preview?<p role="status">正在读取引用版本…</p>:<>
+    {error?<p role="alert">{error}</p>:open&&(!preview?<p role="status">正在读取引用文件…</p>:<>
       <FileSurface file={file}>
         <FileTools file={file}/>
         <FileObjectContents preview={preview} onSheet={setSheet} selected={object}/>

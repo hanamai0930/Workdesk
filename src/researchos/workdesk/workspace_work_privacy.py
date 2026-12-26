@@ -99,6 +99,7 @@ def complete(service, db, task, attempt_id, review):
         for row in work['instructions']:
             privacy.inherit(work, privacy.rules(row, row['origin']['channel']))
         if work.get('automatic_title'):
-            work['title'] = '工作任务' if work.get('memory_privacy') else work['instructions'][0]['text'][:100]
+            from .workspace_work import display_title
+            work['title'] = display_title(work)
     service.collaboration.put(db, 'workspace_work', work)
     return True

@@ -55,7 +55,7 @@ def discussion_reply(answer, *, allow_prose):
 
 def brief_value(value):
     if not isinstance(value, dict) or set(value) != set(BRIEF_FIELDS):
-        raise ValueError('请核对目标、交付物、约束和验收条件。')
+        raise ValueError('请核对目标、交付物、约束和完成要求。')
     if any(not isinstance(text, str) or len(text)>4000 for text in value.values()):
         raise ValueError('每项任务说明须为最多 4,000 字的文字。')
     return {**{field: value[field].strip() for field in BRIEF_FIELDS},
@@ -234,7 +234,7 @@ class CooperationConversation:
             context['round_goals'] = [r['goal'] for r in row['formal']['round_configs']]
         if expert:
             prompt = ('WORKDESK_COOPERATION_EXPERT_V1\n作为主持人邀请的第 '+str(index+1)+
-                      ' 位讨论专家，提供独立建议。前两位分别着重任务范围与成果结构、证据与验收，'
+                      ' 位讨论专家，提供独立建议。前两位分别着重任务范围与成果结构、证据与检查要求，'
                       '其他专家补充交叉领域、可行性和遗漏。说明需用户决定的关键取舍。'
                       '只提交内部建议，不执行任务、不写文件。\n'+canonical(context))
         else:
@@ -247,7 +247,7 @@ class CooperationConversation:
                       '，直接和用户对话。只问会改变目标或交付的重要问题，保持用户已经明确的要求。'
                       '面向用户的 message 用几句自然对话说清结论和待决定的问题。用户交由你决定的做法自行选择。'
                       '你根据目标制定具体交付物和可核对的完成条件，写入 brief 的 deliverables 与 acceptance。仅当关键取舍需要用户决定时追问。专家意见作为内部依据。'
-                      '信息足够时给出可以执行和验收的任务说明，否则 brief 为 null。当前只讨论需求，不执行任务、不写文件。'
+                      '信息足够时给出可以执行和核对的任务说明，否则 brief 为 null。当前只讨论需求，不执行任务、不写文件。'
                       'brief 的约束只写正式执行也适用的用户要求。当前预讨论的行为限制只用于本回合，不得写进 brief。'
                       '\n只返回 JSON，格式为：\n'+canonical({'protocol':PROTOCOL,'message':'直接发给用户的完整消息',
                         'brief':{field:'' for field in BRIEF_FIELDS}})+'\n输入：\n'+canonical(context))
@@ -575,7 +575,7 @@ class CooperationConversation:
                 finally:
                     db.execute('RELEASE start_approved_cooperation')
             else:
-                row['problem']='还需补充交付物或验收条件，才能开始正式执行。'
+                row['problem']='还需补充交付物或完成要求，才能开始正式执行。'
         self.save(db,row)
         return {'no_dispatch':True}
 

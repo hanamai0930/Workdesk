@@ -246,6 +246,7 @@ export function KnowledgeEditor({route,collections,onSaved}:{route:string;collec
     try{
       const result=await support().command<{item:Entry}>('knowledge.capture',{
         category,title:title.trim(),body:body.trim(),...(target?{collection_id:target}:{direction:direction.trim()}),
+        ...(!source&&!body.trim()?{title_only:true}:{}),
         ...(origin?{source:origin}:{}),
       });
       if(pendingKnowledge.get(key)===draft)pendingKnowledge.delete(key);
@@ -255,7 +256,7 @@ export function KnowledgeEditor({route,collections,onSaved}:{route:string;collec
     }catch(e){setError(errorText(e));}finally{lock.current=false;setBusy(false);}
   }}>
     <fieldset disabled={busy||!ready}>
-      <legend>{source?'整理后收录':'新增知识条目'}</legend>
+      <legend>{source?'整理后收录':'新增知识标题'}</legend>
       {ready&&<p role="status">{restored?'已恢复未收录的草稿。':''}草稿仅保留在本窗口，取消、刷新或关闭后清除。</p>}
       <div className="wd-resource-filter">{['专业知识','长期共识'].map(label=><button type="button" key={label}
         aria-pressed={category===label} onClick={()=>update({category:label})}>{label}</button>)}</div>
@@ -265,13 +266,13 @@ export function KnowledgeEditor({route,collections,onSaved}:{route:string;collec
       </select></label>
       {missingTarget&&<p role="alert">请重新选择所属方向。</p>}
       {!target&&<label>方向名称<Input required value={direction} maxLength={160} placeholder="例如 电磁学算法、科研写作" onChange={e=>update({direction:e.target.value})}/></label>}
-      <label>标题<Input required maxLength={160} value={title} placeholder="给这条知识一个便于检索的标题" onChange={e=>update({title:e.target.value})}/></label>
-      <label>{category==='专业知识'?'方法与适用条件':'共识与适用范围'}
-        <Textarea required rows={8} value={body} maxLength={262144} onChange={e=>update({body:e.target.value})}/></label>
+      <label>标题<Input required maxLength={160} value={title} placeholder="例如 PO、MOM" onChange={e=>update({title:e.target.value})}/></label>
+      <label>{!source?'概述（可选）':category==='专业知识'?'方法与适用条件':'共识与适用范围'}
+        <Textarea required={!!source} rows={source?8:4} placeholder={source?'':'保存后可在这个标题下新增多条内容。'} value={body} maxLength={262144} onChange={e=>update({body:e.target.value})}/></label>
       {origin&&<p>来源将关联到{origin.kind==='memory'?'这条项目记忆':'原会话消息'}。请只保留以后还会用到的内容。</p>}
     </fieldset>
     {error&&<p role="alert">{error}</p>}
-    <div><Button disabled={busy||!ready||missingTarget||!title.trim()||!body.trim()||(!target&&!direction.trim())} type="submit">保存到知识库</Button>
+    <div><Button disabled={busy||!ready||missingTarget||!title.trim()||(!!source&&!body.trim())||(!target&&!direction.trim())} type="submit">保存到知识库</Button>
       <Button variant="ghost" type="button" disabled={busy} onClick={()=>{if(key)pendingKnowledge.delete(key);location.hash=back;}}>取消</Button></div>
   </form>;
 }

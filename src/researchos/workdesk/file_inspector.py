@@ -101,9 +101,9 @@ class FileInspector:
                 raise ValueError('材料清单无效。')
             files=texts+[item['file'] for item in attachments]
             selection,expected=self.delivery_selection(db,reference,payload.get('project_id'),files)
-        feedback=payload.pop('feedback_command_id',None)
+        artifact=payload.pop('selected_artifact',None)
         guidance=payload.pop('guidance_command_id',None)
-        snapshot=payload.pop('feedback_snapshot',None)
+        snapshot=payload.pop('selected_result',None)
         source={}
         turn_files=payload.pop('turn_files',None)
         if turn_files is not None:
@@ -119,36 +119,34 @@ class FileInspector:
             source['turn_selection']={k:selection[k] for k in ('id','revision')}
             source['turn_files']=turn_files
             payload['goal']=payload.get('goal','')+'\n本条消息随附的项目文件，请使用官方工作端的文件工具读取：\n'+json.dumps(list(by_path),ensure_ascii=False)
-        if snapshot:
-            if feedback or not isinstance(snapshot,dict):raise ValueError('请一次选择一个退修版本。')
-            result=self.s.results.checked(db,snapshot)
-            decision=result.get('decision') or {}
-            if (result['task_id']!=payload.get('task_id') or result['attempt_id']!=payload.get('attempt_id')
-                or decision.get('value')!='return' or decision.get('snapshot_hash')!=result['snapshot_hash']
-                or self.s.results.inspect(db,result)['state']!='CURRENT'):
-                raise ValueError('原任务、退修决定或快照已变化，请重新核对。')
-            source={**source,'feedback_snapshot':{**{k:result[k] for k in ('id','revision','snapshot_hash')},'decision_command_id':decision.get('command_id')}}
-            payload['goal']=payload.get('goal','')+'\n退修原成果 '+result['id']+'，版本 '+result['snapshot_hash']+'：'+(decision.get('note') or '请复核并修订所交成果。')
+        if snapshot is not None:
+            if artifact is not None or not isinstance(snapshot, dict):
+                raise ValueError('请一次选择一项交付。')
+            result = self.s.results.checked(db, snapshot)
+            if (result['task_id'] != payload.get('task_id') or result['attempt_id'] != payload.get('attempt_id')
+                    or self.s.results.inspect(db, result)['state'] != 'CURRENT'):
+                raise ValueError('项目文件或工作已变化，请重新选择。')
+            source['selected_result'] = {k: result[k] for k in ('id', 'revision', 'snapshot_hash')}
             if result['snapshot']['manifest']:
-                payload['goal']+='\n对应的项目文件：'+json.dumps(list(result['snapshot']['manifest']),ensure_ascii=False)
-        if feedback or guidance:
-            task_id,attempt_id=payload.get('task_id'),payload.get('attempt_id')
+                payload['goal'] += '\n用户选定的项目文件：' + json.dumps([self.s.results.location(result, name) for name in result['snapshot']['manifest']], ensure_ascii=False)
+        if artifact is not None or guidance:
+            task_id, attempt_id = payload.get('task_id'), payload.get('attempt_id')
             if not task_id or not attempt_id:
                 raise ValueError('请选择原任务与尝试。')
-            if feedback:
-                row=db.execute("SELECT receipt FROM commands WHERE id=? AND kind='tool.decide'",(feedback,)).fetchone()
-                decision=json.loads(row[0]) if row else {}
-                jobrow=db.execute('SELECT data FROM core_tool_jobs WHERE id=?',(decision.get('invocation_id'),)).fetchone()
-                job=json.loads(jobrow[0]) if jobrow else {}
-                if job.get('task_id')!=task_id or job.get('attempt_id')!=attempt_id or decision.get('decision')!='revise':
-                    raise ValueError('退修意见与原任务版本不符。')
-                selected=[d for d in job.get('decisions',[]) if d['path']==decision['path'] and d['sha256']==decision['sha256']]
-                if not selected or selected[-1]['command_id']!=feedback:
-                    raise ValueError('该成果已有新的验收决定，请重新选择。')
-                index=next((i for i,f in enumerate(job['artifacts']) if (f['path']==decision['path'] or decision.get('relative_path') and f['relative_path']==decision['relative_path']) and f['sha256']==decision['sha256']),None)
-                if index is None:raise ValueError('退修版本已无法定位。')
-                source={**source,'feedback_command_id':feedback,'input_version':{'kind':'job','source':job['id'],'entry':str(index),'sha256':decision['sha256']}}
-                payload['goal']=payload.get('goal','')+'\n退修意见：'+decision['note']+'\n请以此准确版本作为文档工具 input_files 的输入：'+json.dumps([source['input_version']],ensure_ascii=False)
+            if artifact is not None:
+                if not isinstance(artifact, dict) or not isinstance(artifact.get('invocation_id'), str):
+                    raise ValueError('请选择文档工具交付的文件。')
+                row = db.execute('SELECT data FROM core_tool_jobs WHERE id=?', (artifact['invocation_id'],)).fetchone()
+                job = json.loads(row[0]) if row else {}
+                if (job.get('task_id') != task_id or job.get('attempt_id') != attempt_id
+                        or job.get('state') != 'COMPLETED'):
+                    raise ValueError('所选文件与原任务不符。')
+                index = next((i for i, f in enumerate(job.get('artifacts') or [])
+                              if f['path'] == artifact.get('path') and f['sha256'] == artifact.get('sha256')), None)
+                if index is None:
+                    raise ValueError('交付文件已变化，请重新选择。')
+                source['input_version'] = {'kind':'job', 'source':job['id'], 'entry':str(index), 'sha256':artifact['sha256']}
+                payload['goal'] += '\n用户选定的文件，使用文档工具时可作为 input_files 输入：' + json.dumps([source['input_version']], ensure_ascii=False)
             if guidance:
                 row=db.execute("SELECT json_extract(payload,'$.receipt') FROM events WHERE task_id=? AND attempt_id=? AND kind='work.guidance' ORDER BY seq DESC LIMIT 1",(task_id,attempt_id)).fetchone()
                 draft=json.loads(row[0]) if row else {}

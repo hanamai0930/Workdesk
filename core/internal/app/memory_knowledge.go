@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/url"
 	"regexp"
+	"strconv"
 	"strings"
 	"unicode"
 	"workdesk/core/internal/storage"
@@ -44,8 +45,8 @@ func knowledgeTerms(topic string) map[string]int {
 			}
 			if !han {
 				word := string(chars[i:end])
-				if end-i >= 3 && end-i <= 48 && strings.Trim(word, "0123456789") != "" &&
-					!strings.Contains(" the how why are can and for you that what this with please about ", " "+word+" ") {
+				if end-i >= 2 && end-i <= 48 && strings.Trim(word, "0123456789") != "" &&
+					!strings.Contains(" an as at be by do he if in is it me my of on or so to up us we the how why are can and for you that what this with please about ", " "+word+" ") {
 					terms[word] = 4
 				}
 			} else {
@@ -223,8 +224,25 @@ func (walk *memoryWalk) knowledgeShareable(id string) bool {
 	if json.Unmarshal([]byte(str(rows.Rows[0][0])), &src) != nil {
 		return false
 	}
+	if src.Kind == "memory" && strings.HasPrefix(src.Href, "#resources/memory?") {
+		q, err := url.ParseQuery(strings.TrimPrefix(src.Href, "#resources/memory?"))
+		if err != nil || len(q) != 3 || q.Get("id") == "" || q.Get("project_id") == "" {
+			return false
+		}
+		revision, err := strconv.ParseInt(q.Get("revision"), 10, 64)
+		if err != nil || revision <= 0 {
+			return false
+		}
+		row, err := getMemory(walk.session, q.Get("project_id"), q.Get("id"), revision, false)
+		if err != nil || row.ID != q.Get("id") || row.State != "ACTIVE" || row.PrivatePartner != "" ||
+			memoryHistoryOnly(row) || blockedMemorySource(walk.session, memorySource{Kind: "memory", ID: row.ID}) {
+			return false
+		}
+		superseded, err := walk.session.Execute("SELECT 1 FROM collaboration WHERE kind=? AND json_extract(data,'$.supersedes')=? AND json_extract(data,'$.state')='ACTIVE' LIMIT 1", []any{memoryKind, row.ID})
+		return err == nil && len(superseded.Rows) == 0
+	}
 	if src.Kind != "message" {
-		return src.Kind == "memory"
+		return false
 	}
 	path := strings.Split(src.Href, "/")
 	if len(path) != 6 || path[0] != "#workspace" || (path[3] != "chat" && path[3] != "work") || path[4] != "message" {
@@ -258,10 +276,36 @@ func (walk *memoryWalk) knowledgeShareable(id string) bool {
 }
 
 func (walk *memoryWalk) authorizedKnowledge(project, topic string) []map[string]any {
+	return walk.lookupKnowledge(project, topic, nil)
+}
+
+// An explicit lookup can replace the query or focus one page. It uses the
+// same grant, provenance, revision and withdrawal checks as initial recall.
+func (walk *memoryWalk) lookupKnowledge(project, topic string, lookup map[string]any) []map[string]any {
 	s := walk.session
 	result := []map[string]any{}
 	topic = strings.TrimSpace(topic)
-	if project == "" || (knowledgeStatus.MatchString(topic) && !knowledgeRequest.MatchString(topic)) {
+	if project == "" {
+		return result
+	}
+	limit := 300
+	if lookup != nil {
+		topic = strings.TrimSpace(str(lookup["query"]))
+		if len([]rune(topic)) > 160 {
+			return result
+		}
+		if source := str(lookup["source_id"]); source != "" {
+			rows, err := s.Execute(knowledgePagesSQL+" AND r.id=?", []any{project, source})
+			if err != nil || len(rows.Rows) != 1 || !walk.knowledgeShareable(source) {
+				return result
+			}
+			page := knowledgePointer(project, rows.Rows[0])
+			page["title"] = str(rows.Rows[0][3])
+			page["body"] = memoryExcerpt(str(rows.Rows[0][4]), topic, 8192)
+			return append(result, page)
+		}
+		limit = 1500
+	} else if knowledgeStatus.MatchString(topic) && !knowledgeRequest.MatchString(topic) {
 		return result
 	}
 	terms := knowledgeTerms(topic)
@@ -272,7 +316,9 @@ func (walk *memoryWalk) authorizedKnowledge(project, topic string) []map[string]
 	query := `WITH pages AS (` + knowledgePagesSQL + `)
     SELECT p.*, SUM(t.value) score, MAX(t.key) FILTER (WHERE instr(lower(p.body),t.key)>0) anchor
     FROM pages p JOIN json_each(?) t
-    WHERE instr(lower(p.title),t.key)>0 OR instr(lower(p.body),t.key)>0
+    WHERE CASE WHEN t.key GLOB '[a-z0-9][a-z0-9]' OR t.key GLOB '[a-z0-9][a-z0-9][a-z0-9]'
+          THEN (' '||lower(p.title)||' '||lower(p.body)||' ') GLOB ('*[^a-z0-9]'||t.key||'[^a-z0-9]*')
+          ELSE instr(lower(p.title),t.key)>0 OR instr(lower(p.body),t.key)>0 END
     GROUP BY p.id HAVING SUM(t.value)>=2 ORDER BY score DESC,p.id LIMIT 5`
 	rows, e := s.Execute(query, []any{project, string(jsonTerms)})
 	if e != nil {
@@ -283,7 +329,7 @@ func (walk *memoryWalk) authorizedKnowledge(project, topic string) []map[string]
 	}
 	seen := map[string]bool{}
 	for _, row := range rows.Rows {
-		body := memoryExcerpt(str(row[4]), str(row[8]), 300)
+		body := memoryExcerpt(str(row[4]), str(row[8]), limit)
 		if seen[body] || !walk.knowledgeShareable(str(row[0])) {
 			continue
 		}

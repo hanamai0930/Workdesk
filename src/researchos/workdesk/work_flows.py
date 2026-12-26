@@ -229,7 +229,7 @@ class WorkFlows:
                     return 'BLOCKED', '单元 ' + unit['title'] + '：' + str(exc) + '；暂停后保存并检查文件，再明确启动', None
             delivered.append(self.delivered_unit(unit, run, evidence['result_version'], evidence['file_artifacts']))
         if not unfinished:
-            return 'RESULTS_AVAILABLE', '全部单元准确结果及声明产物证据齐备；独立审查与使用验收分别记录', delivered
+            return 'RESULTS_AVAILABLE', '各单元已交付，可查看伙伴回复和文件', delivered
         blocked = self.dispatch_block(auth, runs)
         if blocked:
             return 'BLOCKED', blocked, None
@@ -445,7 +445,7 @@ class WorkFlows:
                             raise ValueError('；'.join(problems))
                         self.s.work_artifacts.require(evidence, gate)
                         if self.delivered_unit(unit, run, evidence['result_version'], evidence['file_artifacts']) != exact.get(unit['key']):
-                            raise ValueError('当前结果与原交付版本不同')
+                            raise ValueError('当前结果与原交付记录不同')
                     except ValueError as exc:
                         result_issues.append(unit['title'] + '：' + str(exc))
             if entries:

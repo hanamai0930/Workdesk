@@ -56,6 +56,57 @@ def fold(value):
     return unicodedata.normalize('NFKC', value).casefold()
 
 
+def read_sections(item, index):
+    """Keep one canonical, searchable Markdown page. User Markdown is never parsed for boundaries."""
+    body = item['body']
+    if index['digest'] != sha256(body.encode()).hexdigest():
+        # A client predating sections may have edited the Markdown. Always
+        # show its full text instead of cutting it at obsolete offsets.
+        return
+    start = index['intro']
+    item['intro'] = body[:start]
+    sections = []
+    for identity, title_size, body_size in index['sections']:
+        start += len('\n\n## ' if start else '## ')
+        title = body[start:start + title_size]
+        start += title_size + 2
+        sections.append({'id': identity, 'title': title, 'body': body[start:start + body_size]})
+        start += body_size
+    item['sections'] = sections
+
+
+def edit_sections(db, item, changes):
+    from .knowledge import put_object
+    sections = list(item.get('sections', ()))
+    if 'section' in changes:
+        entry = changes['section']
+        if (set(changes) != {'section'} or not isinstance(entry, dict)
+                or set(entry) not in ({'title', 'body'}, {'id', 'title', 'body'})
+                or not (item.get('collection_id') or sections)):
+            raise ValueError('请在知识标题下单独新增或编辑内容。')
+        title = checked_text(entry['title'], '内容标题', MAX_TITLE, required=True)
+        text = checked_text(entry['body'], '知识内容', MAX_BODY, trim=False)
+        if not text.strip():
+            raise ValueError('请输入知识内容。')
+        if '\n' in title or '\r' in title:
+            raise ValueError('内容标题须为单行。')
+        if 'id' in entry:
+            index = next((i for i, old in enumerate(sections) if old['id'] == entry['id']), None)
+            if index is None:
+                raise ValueError('未找到该标题下的内容，请刷新后重试。')
+            sections[index] = {'id': entry['id'], 'title': title, 'body': text}
+        else:
+            sections.append({'id': uid(), 'title': title, 'body': text})
+    intro = checked_text(changes.get('intro', item.get('intro', item['body'])), '概述', MAX_BODY, trim=False)
+    body = '\n\n'.join(([intro] if intro else []) + ['## ' + s['title'] + '\n\n' + s['body'] for s in sections])
+    checked_text(body, '本标题下的全部内容', MAX_BODY, trim=False)
+    put_object(db, 'knowledge_sections_v1', item['id'], {
+        'intro': len(intro), 'digest': sha256(body.encode()).hexdigest(),
+        'sections': [[s['id'], len(s['title']), len(s['body'])] for s in sections],
+    })
+    return body
+
+
 def checked_tags(value):
     if not isinstance(value, list) or len(value) > 24:
         raise ValueError('每项资料最多保存 24 个标签。')
@@ -210,6 +261,9 @@ class ResourceSpace:
             origin = get_object(db, 'knowledge_origin_v1', identity)
             if origin:
                 result['knowledge_origin'] = origin
+            index = get_object(db, 'knowledge_sections_v1', identity)
+            if index:
+                read_sections(result, index)
         return result
 
     def item(self, identity):
@@ -266,13 +320,15 @@ class ResourceSpace:
     def capture_knowledge(self, service, db, payload):
         """Publish a user-edited note, never grant a project access as a side effect."""
         from .knowledge import put_object
-        if set(payload) - {'title', 'body', 'category', 'collection_id', 'direction', 'source'}:
+        if set(payload) - {'title', 'body', 'category', 'collection_id', 'direction', 'source', 'title_only'}:
             raise ValueError('知识条目字段无效。')
         category = payload.get('category')
         if category not in ('专业知识', '长期共识'):
             raise ValueError('请选择知识条目的类型。')
         title = checked_text(payload.get('title'), '标题', MAX_TITLE, required=True)
-        body = checked_text(payload.get('body'), '正文', MAX_BODY, required=True)
+        if 'title_only' in payload and (payload['title_only'] is not True or 'source' in payload or payload.get('body')):
+            raise ValueError('收录已有资料时请保留正文。')
+        body = checked_text(payload.get('body'), '正文', MAX_BODY, required='title_only' not in payload)
         origin = self.knowledge_origin(service, db, payload['source']) if 'source' in payload else None
         if payload.get('collection_id'):
             if payload.get('direction'):
@@ -434,9 +490,15 @@ class ResourceSpace:
         if row['trashed']:
             raise ValueError('请从回收站恢复后再编辑。')
         allowed = COMMON_FIELDS | ({CONTENT_FIELDS[row['kind']]} if row['kind'] != 'file' else set())
+        if row['kind'] == 'page':
+            allowed.add('section')
+            if row.get('sections'):
+                allowed = (allowed - {'body'}) | {'intro'}
         if set(payload['changes']) - allowed:
             raise ValueError('该资料类型不支持这些更新。')
         changes = self.fields(db, payload['changes'])
+        if 'section' in payload['changes'] or 'intro' in payload['changes']:
+            changes['body'] = edit_sections(db, row, payload['changes'])
         changes['search_text'] = item_index({**row, **changes}, row.get('filename'))
         if 'tags' in changes:
             changes['tags'] = canonical(changes['tags'])

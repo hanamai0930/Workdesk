@@ -200,7 +200,7 @@ func (a *App) proposeDocument(run, args map[string]any) (map[string]any, error) 
 		if len(feedback.Rows) > 0 {
 			var wanted map[string]any
 			if json.Unmarshal([]byte(str(feedback.Rows[0][0])), &wanted) != nil {
-				return errors.New("退修所指版本不可读")
+				return errors.New("历史任务指定的文件不可读")
 			}
 			matched := false
 			for _, v := range files {
@@ -211,7 +211,7 @@ func (a *App) proposeDocument(run, args map[string]any) (map[string]any, error) 
 				}
 			}
 			if !matched {
-				return errors.New("退修必须以原决定指定的成果版本作为输入")
+				return errors.New("请使用原任务指定的交付文件作为输入")
 			}
 		}
 		g := toolGrant{}

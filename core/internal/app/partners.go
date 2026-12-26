@@ -580,6 +580,9 @@ func (a *App) partnerSnapshot(path, view string) (any, error) {
 		runs, e = a.partnerObjects("run")
 		if e == nil {
 			e = a.decoratePartnerRuns(runs, accounts)
+			if e == nil {
+				e = a.partnerWorkLabels(runs)
+			}
 		}
 	}
 	if e != nil {

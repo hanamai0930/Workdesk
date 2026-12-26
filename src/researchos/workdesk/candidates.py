@@ -58,8 +58,8 @@ class CandidateCommands:
         if c.get('checks'):
             link=self.get(db,'link',c['checks'][-1])
             return self.link_current_complete(db,link) and link.get('applicable') is True and link.get('outcome')=='CHECKS_PASSED_PENDING_REVIEW'
-        # No configured command is not an automatic pass: a technical judgment must explicitly assess acceptance.
-        return bool(passed or not checks and (c.get('technical_judgment') or {}).get('verdict')=='pass')
+        # No test was requested. This allows handoff without reporting a test as passed.
+        return bool(passed or (not checks and original['status']=='NOT_FULLY_CHECKED'))
 
     def review_pass(self,db,c):
         if not c['reviews']:return False
@@ -86,7 +86,8 @@ class CandidateCommands:
         value=dict(c)
         try:self.candidate_current(db,c);value['current']=True
         except (ValueError,OSError,LookupError) as exc:value.update(current=False,stale_reason=str(exc))
-        value['checks_passed']=value['current'] and self.checks_pass(db,c)
+        value['checks_required']=bool(c.get('checks') or self.store.task(c['task_id'],db)['spec']['checks'])
+        value['checks_passed']=value['checks_required'] and value['current'] and self.checks_pass(db,c)
         value['independent_review_passed']=value['current'] and self.review_pass(db,c)
         value['review_details']=[self.get(db,'link',r) for r in c['reviews']]
         value['check_details']=[self.get(db,'link',r) for r in c.get('checks',[])]
@@ -135,7 +136,7 @@ class CandidateCommands:
 
     def request_review(self,db,p):
         c=self.get(db,'candidate',p.get('candidate_id'));self.candidate_current(db,c)
-        if not self.checks_pass(db,c):raise ValueError('实际检查/技术验收尚未通过，先检查或返工。')
+        if not self.checks_pass(db,c):raise ValueError('实际检查尚未通过，先检查或返工。')
         policies=self.review_policy(db,c)
         item=policies[0][1] if policies else None
         if not item or not item.get('reviewer'):raise ValueError('该任务没有方案绑定的指定审查者；先修订并确认范围。')
@@ -179,14 +180,8 @@ class CandidateCommands:
         from .cooperation import launch
         return self.s._start(db,launch(self.store.task(row['task_id'],db)['spec'],row))
 
-    def judge(self,db,p):
-        c=self.get(db,'candidate',p.get('candidate_id'));self.candidate_current(db,c)
-        if p.get('verdict') not in {'pass','return'}:raise ValueError('技术判断须为pass或return。')
-        c['technical_judgment']={'actor':'Human responsible technical judgment','verdict':p['verdict'],'note':text(p.get('note')),
-                                 'candidate_id':c['id'],'at':time.time()}
-        self.put(db,'candidate',c);return {'candidate':self.candidate_view(db,c),'independent_review_replaced':False,'human_acceptance':False}
-
     def gate(self,db,item):
+        if item.get('gate') == 'accepted':return False,self.legacy_hold(db,{'items':[item]})
         task=self.store.task(item['task_id'],db);c=self.latest_candidate(db,task['id'])
         for plan,entry in self.review_policy(db,{'task_id':task['id']}):
             try:self.current_plan(db,{'plan_id':plan['id'],'version':plan['version']})
@@ -197,11 +192,10 @@ class CandidateCommands:
         if not c:return False,'待执行/捕获候选'
         view=self.candidate_view(db,c)
         if not view['current']:return False,view['stale_reason']
-        if not view['checks_passed']:return False,'实际检查/技术验收未通过'
+        if not self.checks_pass(db,c):return False,'实际检查未通过'
         if item['reviewer'] and not view['independent_review_passed']:return False,'等待指定独立审查'
-        if (c.get('technical_judgment') or {}).get('verdict')=='return':return False,'技术判断退回'
-        if item['gate'] in {'integrated','accepted'} and not c['integration']:return False,'等待准确版本整合'
-        if item['gate']=='accepted' and not (c.get('human_acceptance') or {}).get('accepted'):return False,'等待Human阶段接受'
+        if (c.get('technical_judgment') or {}).get('verdict')=='return':return False,'旧记录要求修改，请先核对并重新执行。'
+        if item['gate']=='integrated' and not c['integration']:return False,'等待准确版本整合'
         return True,'成果门槛满足'
 
     def preview(self,db,c):
@@ -211,7 +205,7 @@ class CandidateCommands:
         if not self.checks_pass(db,c):raise ValueError('检查失败或尚未完成。')
         policies=self.review_policy(db,c)
         if any(i.get('reviewer') for _,i in policies) and not self.review_pass(db,c):raise ValueError('缺当前候选的指定独立审查。')
-        if not c.get('technical_judgment') or c['technical_judgment']['verdict']!='pass':raise ValueError('缺该版本的负责人技术判断。')
+        if (c.get('technical_judgment') or {}).get('verdict') == 'return':raise ValueError('旧记录要求修改，请先核对并重新执行。')
         if c['integration']:raise ValueError('该候选已有整合记录，不能重复整合。')
         if any(a['state'] in ACTIVE|UNKNOWN for a in self.store.attempts(task['id'])):raise ValueError('该任务有在途/未知尝试。')
         project=Path(db.execute('SELECT root FROM projects WHERE id=?',(task['project_id'],)).fetchone()[0]);workspace.plain(project,project)
@@ -227,7 +221,7 @@ class CandidateCommands:
         value={'candidate_id':c['id'],'project_id':task['project_id'],'baseline':expected,'observed':current,
                'files':files,'operations':{name:'delete' if name not in c['manifest'] else 'create' if name not in expected else 'write' for name in files},
                'manifest':c['manifest'],'conflicts':sorted(conflicts),'no_dispatch':True,
-               'checks_passed':True,'independent_review_passed':self.review_pass(db,c),'research_state_changed':False}
+               'checks_passed':bool(c.get('checks') or task['spec']['checks']),'independent_review_passed':self.review_pass(db,c),'research_state_changed':False}
         value['preview_hash']=digest(value);return value
 
     def integration_preview(self,identity):
@@ -301,14 +295,3 @@ class CandidateCommands:
         self.put(db,'candidate',c);self.put(db,'integration',journal)
         self.store.event(task['id'],attempt['id'],'candidate_integration',journal,db)
         return {'integration':journal,'research_state_changed':False,'human_stage_acceptance':False}
-
-    def accept(self,db,p):
-        c=self.get(db,'candidate',p.get('candidate_id'));self.candidate_current(db,c)
-        if type(p.get('accepted')) is not bool:raise ValueError('阶段决定须明确接受/退回。')
-        if p['accepted']:
-            if not self.checks_pass(db,c):raise ValueError('实际检查未通过。')
-            if (c.get('technical_judgment') or {}).get('verdict')!='pass':raise ValueError('缺负责人对该版本的技术判断。')
-            if any(i.get('reviewer') for _,i in self.review_policy(db,c)) and not self.review_pass(db,c):raise ValueError('缺当前版本独立审查。')
-        c['human_acceptance']={'candidate_id':c['id'],'accepted':p['accepted'],'note':text(p.get('note')),
-                               'actor':'Human control command','at':time.time(),'scope':'ordinary engineering stage only'}
-        self.put(db,'candidate',c);return {'candidate':self.candidate_view(db,c),'research_state_changed':False}

@@ -18,24 +18,25 @@
   const remoteLabels = {UNKNOWN:'待核对',UNREPORTED:'未记录',NOT_SENT:'未发送',completed:'已完成',failed:'失败',interrupted:'已中断'};
   const flowLabels = {RUNNING:'运行中',PAUSED:'已暂停',RESULTS_AVAILABLE:'文字结果已具备'};
   const groups = [
-    ['attention','需要处理','待审批、待补充输入或待核对的回合'],
+    ['attention','需要处理','可直接答复的审批和输入请求'],
     ['live','进行中','准备、执行或正在停止的回合'],
     ['manual','人工接管','已暂停程序派发，等待人工处理'],
+    ['uncertain','结果待核对','远端状态不明，不会自动重发'],
     ['recent','已结束','最近一次已结束的回合']
   ];
   const ref = r => ({task_id:r.task_id,attempt_id:r.attempt_id,owner:r.owner});
   const hasManual = r => r.manual_control?.state === 'MANUAL' || (r.work_items || []).some(item => item.manual);
 
   function status(r) {
+    if((r.pending_approvals>0||r.pending_inputs>0)&&!r.stop_requested&&
+       ['RUNNING','WAITING_APPROVAL','WAITING_INPUT'].includes(r.state))
+      return ['attention',r.pending_inputs>0||r.state==='WAITING_INPUT'?'等待补充输入':'等待审批'];
     if(hasManual(r))return ['manual','人工处理中'];
-    if(r.state==='WAITING_APPROVAL')return ['attention','等待审批'];
-    if(r.state==='WAITING_INPUT')return ['attention','等待补充输入'];
-    if(r.pending_approvals>0||r.pending_inputs>0)return ['attention','有待处理请求'];
+    if(r.local_worker_alive||live.has(r.state)&&!r.known_tools_exited)return ['live',
+      r.state==='WAITING_INPUT'||r.state==='WAITING_APPROVAL'?'正在同步状态':runState(r.state)];
     const reasons=r.block_reasons||[];
-    if(unknown.has(r.state))return ['attention',runState(r.state)];
-    if(reasons.some(reason=>reconciliationReasons.has(reason))||(!live.has(r.state)&&reasons.length))
-      return ['attention','状态待核对'];
-    if(live.has(r.state))return ['live',runState(r.state)];
+    if(unknown.has(r.state)||reasons.some(reason=>reconciliationReasons.has(reason))||(r.remote_state==='UNKNOWN'&&!['COMPLETED','SUCCEEDED','FAILED_NO_SEND','CANCELLED'].includes(r.state)))
+      return ['uncertain','结果待核对'];
     return ['recent',runState(r.state)];
   }
 
@@ -67,7 +68,7 @@
     const steer = working&&r.can_steer&&!c&&!handling;
     const steerKey = 'message:'+r.attempt_id;
     const commandAttrs = action => `data-monitor="${action}" data-id="${h(r.task_id)}"`;
-    const reviewLabel = r.state==='WAITING_APPROVAL'?'查看审批':r.state==='WAITING_INPUT'?'补充输入':'运行详情／审批';
+    const reviewLabel = group==='attention'?label==='等待补充输入'?'补充输入':'查看审批':'运行详情';
     return `<article class="sp-card wd-monitor-card" data-run="${h(r.task_id)}">
       <div class="wd-monitor-row"><h3>${h(r.title)}</h3><span class="wd-monitor-badge" data-monitor-state="${group}">${h(label)}</span></div>
       <p class="wd-monitor-meta">${c?'合作 Work':'Work'} · ${h(providerLabels[r.provider]||r.provider||'工作端')} · ${h(S.when(r.started))}
@@ -81,7 +82,6 @@
         任务：${h(item.title)}${item.manual?'（人工接管，进入任务页结束）':''}</a></p>`).join('')}
       <div class="sp-actions">
         <a class="wd-monitor-action" href="#control/task/${h(r.task_id)}">${reviewLabel}</a>
-        <a href="#results/${h(r.task_id)}">成果与验收</a>
         ${working?S.button('停止此回合',commandAttrs('stop')):''}
         ${unconfirmed?S.button('核对此回合',commandAttrs('reconcile')):''}
         ${manual?S.button('结束人工接管',commandAttrs('release')):
@@ -120,12 +120,25 @@
     const api=r.api_name||apiLabels[r.api_provider]||r.api_provider||'所选 API';
     const source=r.source_label||(r.route==='api'?api+' API':r.route==='account'?'官方账号':'来源待核对');
     return `<article class="sp-card wd-monitor-card" data-partner-run="${h(id)}">
-      <div class="wd-monitor-row"><h3>${h(r.title||r.prompt?.slice(0,120)||'伙伴工作')}</h3><span class="wd-monitor-badge" data-monitor-state="${group}">${h(label)}</span></div>
+      <div class="wd-monitor-row"><h3>${h(r.title||'伙伴工作')}</h3><span class="wd-monitor-badge" data-monitor-state="${group}">${h(label)}</span></div>
       <p class="wd-monitor-meta">Work · ${h(providerLabels[r.partner_id||r.provider]||r.partner_id||r.provider)} · ${h(source)}${r.account_label?' · '+h(r.account_label):''}${r.model?' · '+h(r.model):''}</p>
       <p class="wd-monitor-meta">${h(S.when(r.started||r.created))}${r.project_name?' · '+h(r.project_name):''}${r.pending_approvals>0?' · '+h(r.pending_approvals)+' 项待审批':''}${r.pending_inputs>0?' · '+h(r.pending_inputs)+' 项待补充':''}</p>
       ${r.partner_binding_problem?`<p class="sp-note">${h(r.partner_binding_problem)}</p>`:''}
-      <div class="sp-actions"><a class="wd-monitor-action" href="${h(href)}">${r.partner_binding_problem?'核对运行归属':'查看原生运行与请求'}</a></div>
+      <div class="sp-actions"><a class="wd-monitor-action" href="${h(href)}">${r.partner_binding_problem?'核对运行归属':group==='attention'?(r.pending_inputs?'补充输入':'处理审批'):group==='live'?'查看当前运行':'查看运行记录'}</a></div>
     </article>`;
+  }
+
+  function occupancy(activity) {
+    if(!activity)return '<p class="sp-note">未取得本机占用信息，请刷新重试。</p>';
+    if(!activity.active)return '<p class="sp-note">本机没有阻止退出的活动。远端结果未知的记录可在「全部最近回合」查看。</p>';
+    const rows=(activity.details||[]).map(item=>{
+      const text=h(item.label), href=item.href;
+      const elapsed=item.started?Math.floor(Math.max(0,Date.now()/1000-item.started)):-1;
+      const age=elapsed<0?'':elapsed<60?' · '+elapsed+' 秒':' · '+Math.floor(elapsed/60)+' 分钟';
+      return '<li>'+(typeof href==='string'&&href.startsWith('#')?'<a href="'+h(href)+'">'+text+'</a>':text)+age+'</li>';
+    });
+    for(const item of activity.waiting||[])rows.push('<li>'+h(item)+'</li>');
+    return '<section class="sp-card wd-monitor-card"><h2>影响本机退出</h2><ul>'+rows.join('')+'</ul><p class="sp-note">退出时可暂停正在运行的工作。写入或收尾完成后，本页会自动刷新。</p></section>';
   }
 
   function draw() {
@@ -137,7 +150,7 @@
       ...(v.data.runs||[]).map(row=>({row,group:status(row),kind:row.kind==='partner_run'||row.partner_run_id||row.partner_binding_problem?'partner_run':'task'})),
       ...(v.data.partner_runs||[]).map(row=>({row,group:status(row),kind:'partner_run'})),
       ...(v.data.api_chats||[]).map(row=>({row,group:status(row),kind:'api'}))
-    ].sort((a,b)=>(b.row.started??b.row.created??0)-(a.row.started??a.row.created??0));
+    ].filter(item=>v.scope==='all'||!['uncertain','recent'].includes(item.group[0])).sort((a,b)=>(b.row.started??b.row.created??0)-(a.row.started??a.row.created??0));
     const buckets = new Map(groups.map(([key])=>[key,[]]));
     for(const entry of rows)buckets.get(entry.group[0]).push(entry);
     const highlights = groups.slice(0,3).map(([key,title,description])=>`<div class="wd-monitor-count" data-monitor-state="${key}">
@@ -157,6 +170,7 @@
         </div>
         ${S.button('刷新状态','data-monitor="refresh"')}</header>
       ${v.error?`<p class="sp-error" role="alert">${h(v.error)}</p>`:''}
+      ${occupancy(v.data.activity)}
       <dl class="wd-monitor-counts" aria-label="运行状态摘要">${highlights}</dl>
       <div class="wd-monitor-list-controls">
         <p class="sp-note">${rows.length} 条记录 · 更新于 ${h(S.when(v.data.checked_at))}
@@ -178,7 +192,8 @@
     if(!$('#main').childElementCount)$('#main').innerHTML=`<section class="sp-page wd-monitor-page">${S.nav('monitor')}${S.subnav('monitor')}
       <header class="sp-heading"><div><h1>运行监控与人工接管</h1></div></header><p role="status">正在读取运行状态…</p></section>`;
     try{
-      const data=await S.request('monitor?scope='+v.scope);
+      const [data,activity]=await Promise.all([S.request('monitor?scope='+v.scope),S.request('exit-activity').catch(()=>null)]);
+      data.activity=activity;
       if(seq!==v.seq||!active())return;
       v.data=data;draw();
     }catch(e){

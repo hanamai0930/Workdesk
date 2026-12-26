@@ -220,11 +220,14 @@ def search(db, payload):
             scores.extend((offset + idx, score) for idx, score in semantic_scores(query, model))
     if method == 'keyword':
         terms = set(fold(query).split())
+        exact = {term: re.compile(r'(?<![a-z0-9])' + term + r'(?![a-z0-9])')
+                 for term in terms if re.fullmatch(r'[a-z0-9]{2,3}', term) and not term.isdigit()}
         scores = []
         for idx, chunk in enumerate(chunks):
             text = fold(chunk['text'])
-            if all(t in text for t in terms):
-                scores.append((idx, sum(text.count(t) for t in terms)))
+            hits = [len(exact[t].findall(text)) if t in exact else text.count(t) for t in terms]
+            if all(hits):
+                scores.append((idx, sum(hits)))
     results = []
     for idx, score in sorted(scores, key=lambda pair: (-pair[1], pair[0]))[:25]:
         chunk = chunks[idx]
@@ -279,7 +282,7 @@ def freeze_turn_sources(service, db, project_id, references):
         if match['state'] != 'CURRENT':
             raise ValueError('原文已变化或超出当前项目授权，请重新选择。')
         origin = get_object(db, 'knowledge_origin_v1', reference['source_id'])
-        if origin and origin.get('kind') == 'message' and not ResourceSpace.origin_current(service, db, origin):
+        if origin and not ResourceSpace.origin_current(service, db, origin):
             raise ValueError('知识条目的原文已变化或不再允许共享，请重新选择。')
         locator = (reference['source_id'], reference['locator'])
         if locator in seen:

@@ -13,6 +13,7 @@ import {
 } from './project-memory-reading';
 import './project-memory.css';
 import './project-memory-brief.css';
+import {memoryText} from './memory-paths';
 
 type Change={proposal_id:string;proposal_hash:string;operation:string;targets:{id:string;title:string;revision:number;project_id:string}[];effects:string[];parameters?:Record<string,any>;state?:string};
 type Handoff = {id:string; sections:Record<string,{text:string;source:Source}[]>;updated:number};
@@ -378,8 +379,8 @@ function MemoryContent({route,nav,position}:{route:string;nav:Navigation;positio
       </p>
       {row.project_id&&<p>项目　<a href={'#resources/memory?project_id='+encodeURIComponent(row.project_id)}>{projectNames.get(row.project_id)||'关联项目'}</a></p>}
       {row.applies_to&&<p>适用伙伴　{partnerLabel(row.applies_to)}</p>}
-      {row.condition&&<p className="wd-memory-text">适用条件与原因　{row.condition}</p>}
-      {row.reason&&<p className="wd-memory-text">更正依据　{row.reason}</p>}
+      {row.condition&&<p className="wd-memory-text">适用条件与原因　{memoryText(row.condition,[row])}</p>}
+      {row.reason&&<p className="wd-memory-text">更正依据　{memoryText(row.reason,[row])}</p>}
       {relations(row)}
       {row.source_quote&&<details><summary>用户原话</summary><blockquote>{row.source_quote}</blockquote></details>}
       {!!row.sources?.length&&<details className="wd-memory-sources" open>
@@ -414,9 +415,9 @@ function MemoryContent({route,nav,position}:{route:string;nav:Navigation;positio
     const href=currentLink(row.id,row.revision,row.project_id||'');
     const rememberPosition=()=>{position.current={href:location.hash,filters,expanded,id:row.id,limits,materials:showMaterials};};
     return <section className="wd-memory-record" key={refKey(ref)}>
-      {showText&&<><h4><a href={href} onClick={rememberPosition}>{row.title}</a></h4>
-        <p className="wd-memory-text">{row.body}</p>
-        {row.condition&&<p className="wd-memory-meta">{row.condition}</p>}</>}
+      {showText&&<><h4><a href={href} onClick={rememberPosition}>{memoryText(row.title)}</a></h4>
+        <p className="wd-memory-text">{memoryText(row.body,[row])}</p>
+        {row.condition&&<p className="wd-memory-meta">{memoryText(row.condition,[row])}</p>}</>}
       <div className="wd-memory-record-info">
         {active&&!row.private_partner&&<label className="wd-memory-check">
           <input aria-label={'选择 '+row.title} type="checkbox" disabled={writing||!!chosen.length&&selectedProject!==(row.project_id||'')}
@@ -524,9 +525,9 @@ function MemoryContent({route,nav,position}:{route:string;nav:Navigation;positio
       </div>
     </form>}
     {detail&&<section className="wd-resource-detail-card wd-memory-detail">
-      <h2>{detail.memory.title}</h2>
-      <p className="wd-memory-text">{detail.memory.body}</p>
-      {detail.memory.detail&&<p className="wd-memory-text">{detail.memory.detail}</p>}
+      <h2>{memoryText(detail.memory.title,[detail.memory])}</h2>
+      <p className="wd-memory-text">{memoryText(detail.memory.body,[detail.memory])}</p>
+      {detail.memory.detail&&<p className="wd-memory-text">{memoryText(detail.memory.detail,[detail.memory])}</p>}
       {detail.history_only&&<p className="wd-memory-meta">仅供回查，伙伴不会自动取用这条记录。</p>}
       {detail.memory.supersedes&&<p><a href={currentLink(detail.memory.supersedes)}>查看此前结论</a></p>}
       {metadata(detail.memory)}
@@ -642,15 +643,15 @@ function MemoryContent({route,nav,position}:{route:string;nav:Navigation;positio
                 if(e.ctrlKey||e.metaKey||e.altKey||e.shiftKey)return;
                 e.preventDefault();setExpanded(open?'':first.id);
               }}>
-                <span>{title}{context&&<small>{context}</small>}
+                <span>{memoryText(title)}{context&&<small>{context}</small>}
                   {first.private_partner&&<small className="wd-memory-private"><LockKeyhole size={12}/>{readerName(first.private_partner)}</small>}
                 </span>{open?<ChevronDown size={17}/>:<ChevronRight size={17}/>}
               </a></h3>
-              <p className="wd-memory-preview">{summary}</p>
-              {when&&<p className="wd-memory-when"><span>适用条件</span>{when}</p>}
+              <p className="wd-memory-preview">{memoryText(summary,entries)}</p>
+              {when&&<p className="wd-memory-when"><span>适用条件</span>{memoryText(when,entries)}</p>}
               {open&&<div className="wd-memory-topic-detail">
-                {first.detail&&<p className="wd-memory-text">{first.detail}</p>}
-                {!!details?.length&&<ul>{details.map((text,i)=><li key={i}>{text}</li>)}</ul>}
+                {first.detail&&<p className="wd-memory-text">{memoryText(first.detail,[first])}</p>}
+                {!!details?.length&&<ul>{details.map((text,i)=><li key={i}>{memoryText(text,entries)}</li>)}</ul>}
                 {entries.length>1&&<h4>相关记录 · {entries.length}</h4>}
                 {entries.map(row=>renderRecord(row,entries.length>1&&!first.category))}
               </div>}

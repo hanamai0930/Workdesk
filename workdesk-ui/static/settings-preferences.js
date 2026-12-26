@@ -80,23 +80,16 @@
   }
   async function getAttention(signal){
     const flags=current.notifications;
-    const [runtime,taskData]=await Promise.all([
-      flags.approval||flags.failure?api('v1/monitor?scope='+(flags.failure?'notices':'attention'),{signal}):null,
-      flags.review?api('v1/work-items/acceptance-notices',{signal}):null
-    ]);
+    const runtime=flags.approval||flags.failure?await api('v1/monitor?scope='+(flags.failure?'notices':'attention'),{signal}):null;
     const items=[];
     for(const run of [...runtime?.runs||[],...runtime?.partner_runs||[]]){
       const id=run.partner_run_id||run.run_id||run.id;
       const href=run.partner_href||((run.kind==='partner_run'||run.partner_run_id)?run.href||'#work/partners/run/'+encodeURIComponent(id):'#control/task/'+encodeURIComponent(run.task_id));
-      if(flags.approval&&(run.pending_approvals>0||run.pending_inputs>0||['WAITING_APPROVAL','WAITING_INPUT'].includes(run.state)))items.push({kind:'approval',title:run.title,href,at:run.started||run.created});
-      else if(flags.approval&&['UNKNOWN','SEND_UNKNOWN','STOP_UNKNOWN','ORPHANED_UNKNOWN'].includes(run.state))items.push({kind:'approval',title:run.title+' · 状态待核对',href,at:run.started||run.created});
+      if(flags.approval&&(run.pending_approvals>0||run.pending_inputs>0))items.push({kind:'approval',title:run.title,href,at:run.started||run.created});
       if(flags.failure&&failed.has(run.state))items.push({kind:'failure',title:run.title,href,at:run.started});
     }
     for(const chat of runtime?.api_chats||[]){
       if(flags.failure&&failed.has(chat.state))items.push({kind:'failure',title:chat.title,href:'#chat/'+encodeURIComponent(chat.chat_id),at:chat.created});
-    }
-    for(const item of taskData?.work_items||[]){
-      if(item.state==='READY_FOR_ACCEPTANCE')items.push({kind:'review',title:item.title,href:'#work-items/item/'+encodeURIComponent(item.id)+'/delivery',at:item.updated});
     }
     return {items:items.sort((a,b)=>(b.at||0)-(a.at||0)).slice(0,24)};
   }

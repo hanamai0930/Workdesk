@@ -3,19 +3,19 @@ import json
 from pathlib import Path
 
 from . import workspace
-from .result_records import answer_names, delivered_answer, delivered_files
+from .result_records import answer_names, delivered_answer, eligible_files
 from .workspace_objects import present_blob
 from .workspace_receipt_outcome import outcome
 from .workspace_collaboration import for_item, RECEIPT
 from .workspace_work import baseline_manifest, delivery_attempts, delivery_manifest, KIND
 
 
-def summary(requirement, provider, answer, steps, files):
+def summary(requirement, provider, answer, steps, files, report=None):
     if not answer or not answer.strip():
         return None
     answer = answer.strip()
     return {'requirement': requirement, 'provider': provider, 'answer': answer[:3200],
-            'outcome': outcome(answer, has_files=bool(files)),
+            'outcome': outcome(answer, has_files=bool(files), report=report),
             'truncated': len(answer) > 3200, 'steps': steps, 'files': files}
 
 
@@ -56,11 +56,11 @@ def independent(service, db, work, attempt_id):
             steps.append({'provider': provider, 'label': ('更新' if original else '新建') + ' ' + name,
                           'at': version['at']})
     answer = delivered_answer(db, attempt)
-    unarchived = not files and any(answer_names(Path(attempt['workspace']), answer))
+    unarchived = any(name not in manifest for name in answer_names(Path(attempt['workspace']), answer))
     if not files:
-        steps.append({'provider': provider, 'label': '原回复列有文件，本轮未保存文件版本' if unarchived else '交付文字结果', 'at': version['at']})
+        steps.append({'provider': provider, 'label': '原回复包含文件链接，仅供参考' if unarchived else '交付文字结果', 'at': version['at']})
     steps.sort(key=lambda step: step['at'])
-    preview = summary(instruction['text'], provider, answer, steps, files)
+    preview = summary(instruction['text'], provider, answer, steps, files, (attempt.get('result') or {}).get('delivery_report'))
     if preview and unarchived:
         preview['unarchived'] = True
         preview['current_files'] = current_names(service, db, work, attempt, answer)
@@ -77,8 +77,9 @@ def current_names(service, db, work, attempt, answer):
     if Path(project['root']) != Path(attempt['workspace']):
         return []
     task = service.store.task(work['task_id'], db)
-    names, _ = delivered_files(db, task, attempt, answer)
-    return names
+    names, _ = eligible_files(task, attempt, list(answer_names(Path(attempt['workspace']), answer)), reference=True)
+    manifest = delivery_manifest(work, work['delivery'])
+    return [name for name in names if name not in manifest]
 
 
 def current_file(service, work_id, attempt_id, name):
@@ -119,16 +120,16 @@ def cooperative(service, db, work_id, attempt_id):
         steps.append({'provider': task['spec']['provider'], 'label': entry['title'],
                       'at': result.get('ended_at') or run['created']})
         if entry['key'] == 'deliver' and attempt['id'] == attempt_id:
-            final = (task['spec']['provider'], delivered_answer(db, attempt),
+            final = (task['spec']['provider'], delivered_answer(db, attempt), result.get('delivery_report'),
                      [{'file': name, 'sha256': row['sha256'], 'run_id': run['id']}
                       for name, row in entry['manifest'].items() if name == contract.get('output')])
     if not final:
         return None
     original = db.execute("SELECT json_extract(snapshot,'$.goal') FROM work_item_versions WHERE item_id=? AND revision=1",
                           (work_id,)).fetchone()
-    provider, answer, files = final
+    provider, answer, report, files = final
     return summary(original[0] if original else contract['title'], provider, answer,
-                   sorted(steps, key=lambda row: row['at']), files)
+                   sorted(steps, key=lambda row: row['at']), files, report)
 
 
 def view(service, work_id, attempt_id):

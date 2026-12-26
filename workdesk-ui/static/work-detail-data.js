@@ -70,16 +70,14 @@ window.WorkdeskWorkDetail=(()=>{
     const usageInfo=knownTokens.length
       ?[{label:'用量回执',value:covered+' / '+attempts.length+' 个运行回合'},...knownTokens]
       :[{label:'Token',value:accounting?'暂无用量回执':'暂时无法读取'}];
-    const results=catalog.results.filter(result=>result.task_id===id);
-    const accepted=results.filter(result=>result.decision?.value==='accept').length;
-    const returned=results.filter(result=>result.decision?.value==='return').length;
+    const results=catalog.results.filter(result=>result.task_id===id&&!result.snapshot?.round_only);
 
     const savedFiles=[...new Set(results.flatMap(result=>Object.keys(result.snapshot?.manifest||{})))];
     const summaries=[];
     if(results.length){
-      summaries.push({title:'已保存成果',rows:savedFiles.length
+      summaries.push({title:'交付内容',rows:savedFiles.length
         ?savedFiles.map(file=>({label:'文件',value:file}))
-        :[{label:'成果',value:'已保存 '+results.length+' 个回复版本'}]});
+        :[{label:'成果',value:results.length+' 条回复'}]});
     }
     const attachments=new Set((spec.attachments||[]).map(item=>item.file).filter(Boolean));
     const materials=[...new Set([...Object.keys(spec.materials||{}),...attachments])];
@@ -99,11 +97,7 @@ window.WorkdeskWorkDetail=(()=>{
       backHref:'#work/task/'+recordId,projectId:task.project_id,workItems:items,
       metadata:[
         {label:'最近回合',value:last?state(last.state):'尚未开始'},
-        {label:'成果保存',value:results.length?'已保存 '+results.length+' 个版本':'尚未保存成果版本'},
-        {label:'成果验收',value:results.length?[
-          accepted?'已接受 '+accepted+' 个版本':'',returned?'已退回 '+returned+' 个版本':'',
-          !accepted&&!returned?'未登记决定':''
-        ].filter(Boolean).join(' · '):'保存成果版本后可验收'},
+        {label:'交付记录',value:results.length?results.length+' 条':'暂无交付'},
         {label:current.model?'最近回合模型':'任务登记模型',value:label(current.provider||spec.provider,current.model||spec.model)},
         {label:'工作目录',value:last?.workspace||spec.workspace},
         {label:'权限',value:accessNames[current.access||(!last&&spec.access)]},

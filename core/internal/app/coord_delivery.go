@@ -46,9 +46,6 @@ func (a *App) coordDeliveryCommand(s *storage.Session, id, kind string, p map[st
 	if len([]rune(note)) > 4000 {
 		return nil, errors.New("意见超过 4000 字")
 	}
-	if kind == "coordination.decide" {
-		return a.coordDecideManifest(plan, root, id, p, note)
-	}
 	if plan.State != "ACTIVE" && plan.State != "PAUSED" {
 		return nil, errors.New("请在已启动的项目计划中处理成果")
 	}
@@ -255,12 +252,12 @@ func (a *App) coordMakeManifest(plan *coordPlan, root, id string, p map[string]a
 	}
 	var entries []map[string]any
 	var report strings.Builder
-	fmt.Fprintf(&report, "# 项目交付说明\n\n%s\n\n验收条件：%s\n\n", plan.Goal, plan.Criteria)
+	fmt.Fprintf(&report, "# 项目交付说明\n\n%s\n\n完成要求：%s\n\n", plan.Goal, plan.Criteria)
 	seen := map[projectVersion]bool{}
 	for _, key := range ids {
 		n := plan.node(key)
 		if n == nil || n.State != "DONE" || len(n.Outputs) == 0 {
-			return nil, errors.New("所选节点没有冻结的成果")
+			return nil, errors.New("所选节点没有可用的交付记录")
 		}
 		for _, output := range n.Outputs {
 			v, e := coordReadVersion(output["version"])
@@ -268,94 +265,33 @@ func (a *App) coordMakeManifest(plan *coordPlan, root, id string, p map[string]a
 				return nil, e
 			}
 			if seen[v] {
-				return nil, errors.New("多个交付项重复指向同一版本")
+				return nil, errors.New("多个交付项重复指向同一份文件")
 			}
 			seen[v] = true
-			checked := coordPassingReview(n, v)
-			if checked == nil {
-				return nil, fmt.Errorf("节点 %s 的成果还没有该版本的独立检查", n.Title)
-			}
-			reviewer := plan.node(str(checked["node_id"]))
-			pv, e := a.coordReviewEvidence(plan, root, checked)
-			if e != nil {
-				return nil, e
-			}
 			entry, e := a.coordOutput(plan.ProjectID, root, n, v)
 			if e != nil {
 				return nil, e
 			}
-			entry["review_id"], entry["reviewer_node_id"], entry["review_version"], entry["criteria"] = checked["id"], reviewer.ID, pv, n.Criteria
+			entry["criteria"] = n.Criteria
+			fmt.Fprintf(&report, "- %s · %s\n", n.Title, str(entry["name"]))
+			// Independent checks are additional evidence. They do not
+			// create a mandatory acceptance step for an existing output.
+			if checked := coordPassingReview(n, v); checked != nil {
+				reviewer := plan.node(str(checked["node_id"]))
+				if pv, err := a.coordReviewEvidence(plan, root, checked); err == nil && reviewer != nil {
+					entry["review_id"], entry["reviewer_node_id"], entry["review_version"] = checked["id"], reviewer.ID, pv
+					fmt.Fprintf(&report, "  - 独立检查：%s。%s\n", reviewer.Title, str(checked["note"]))
+				}
+			}
 			entries = append(entries, entry)
-			fmt.Fprintf(&report, "- %s · %s\n  - 成果摘要：%s\n  - 独立检查：%s。%s\n", n.Title, str(entry["name"]), v.SHA256, reviewer.Title, str(checked["note"]))
 		}
 	}
 	if note != "" {
 		fmt.Fprintf(&report, "\n使用与交付说明：%s\n", note)
 	}
 	manifest := map[string]any{"manifest_id": id, "plan_revision": plan.Revision, "project_id": plan.ProjectID, "criteria": plan.Criteria,
-		"goal": plan.Goal, "entries": entries, "node_ids": ids, "note": note, "report_markdown": report.String(), "state": "PENDING", "at": now()}
+		"goal": plan.Goal, "entries": entries, "node_ids": ids, "note": note, "report_markdown": report.String(), "state": "DELIVERED", "at": now()}
 	manifest["sha256"] = coordDigest(manifest)
 	plan.Delivery, plan.State = manifest, "DELIVERED"
 	return map[string]any{"manifest_id": id, "sha256": manifest["sha256"], "state": plan.State}, nil
-}
-
-func (a *App) coordDecideManifest(plan *coordPlan, root, id string, p map[string]any, note string) (map[string]any, error) {
-	m := plan.Delivery
-	if plan.State != "DELIVERED" || str(m["manifest_id"]) == "" || p["manifest_id"] != m["manifest_id"] || m["state"] != "PENDING" {
-		return nil, errors.New("待验收清单已改变，请重新查看")
-	}
-	switch str(p["decision"]) {
-	case "accept":
-		for _, entry := range coordRows(m["entries"]) {
-			v, e := coordReadVersion(entry["version"])
-			if e != nil {
-				return nil, e
-			}
-			n := plan.node(str(entry["node_id"]))
-			if n == nil {
-				return nil, errors.New("找不到交付节点")
-			}
-			if _, e = a.coordOutput(plan.ProjectID, root, n, v); e != nil {
-				return nil, e
-			}
-			review := coordPassingReview(n, v)
-			if review == nil || review["id"] != entry["review_id"] {
-				return nil, errors.New("交付清单的检查证据已改变")
-			}
-			if _, e = a.coordReviewEvidence(plan, root, review); e != nil {
-				return nil, e
-			}
-		}
-		plan.State = "ACCEPTED"
-		m["state"] = "ACCEPTED"
-	case "return":
-		if note == "" {
-			return nil, errors.New("请说明退回原因")
-		}
-		keys, e := coordNodeIDs(p["node_ids"])
-		if e != nil {
-			return nil, e
-		}
-		allowed, e := coordNodeIDs(m["node_ids"])
-		if e != nil {
-			return nil, e
-		}
-		scope := map[string]bool{}
-		for _, key := range allowed {
-			scope[key] = true
-		}
-		for _, key := range keys {
-			if !scope[key] {
-				return nil, errors.New("只能退回清单中的成果节点")
-			}
-		}
-		if e = coordReopenNodes(plan, keys, id, note); e != nil {
-			return nil, e
-		}
-		m["state"], m["returned_nodes"] = "RETURNED", keys
-	default:
-		return nil, errors.New("请选择接受或退回")
-	}
-	m["decision"] = map[string]any{"id": id, "value": p["decision"], "note": note, "actor": "Human", "at": now(), "manifest_sha256": m["sha256"]}
-	return map[string]any{"manifest_id": m["manifest_id"], "state": plan.State, "decision": m["decision"]}, nil
 }

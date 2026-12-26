@@ -11,7 +11,6 @@ DECIDE = 'workspace-chat.decide-action'
 RETRY = 'workspace-chat.retry-arrangement'
 PROFILE = 'workspace-chat.profile'
 CARD = 'workspace_model_profile'
-LIMIT = 20
 REQUESTS = {'ask', 'delegate', 'review', 'rework', 'transfer'}
 LABELS = {'ask': '邀请讨论', 'delegate': '委托', 'review': '独立复核', 'rework': '返工',
           'transfer': '移交负责', 'work': '接手执行', 'return': '交回', 'stop': '停止',
@@ -70,7 +69,7 @@ def initialize(service, db, room, msg, roster, pure, bindings):
         if partner in people or candidate['connection_id'] not in selected:
             raise ValueError('邀请对象重复或无原生连接。')
         access = 'workspace' if pure else message_permissions(
-            {'partner_access': {partner: item['permission']}}, [candidate], selected, None)[partner]
+            {'partner_access': {partner: item['permission']}}, [candidate], selected)[partner]
         people[partner] = {'member': candidate, 'access': access,
                            'scope': 'discuss' if pure and item['scope'] == 'execute' else item['scope']}
     msg['flow'] = {'people': people, 'lead': owner, 'pure': pure, 'policy': enabled['revision'],
@@ -137,7 +136,7 @@ def prepare(service, db, row, current, request):
     if request.get('copy'):
         service.workspace_chats.locations.require_work(db, row['project_id'])
         info = {'message_id': current['id'], 'stage': stage, 'order': request['order'],
-                'directory': versions.directory(current['id'], request['order'], partner),
+                'directory': versions.directory(current['at'], request['order'], partner),
                 'previous': list(flow['previous']), 'base_message_id': flow.get('base_message_id')}
         info.update({k:flow[k] for k in ('project_base','project_sources') if k in flow})
     cards = profiles(db)
@@ -151,12 +150,16 @@ def prepare(service, db, row, current, request):
     prompt = ['\n你是 ' + partner + '。交流可以止于质疑、讨论或建议。意图不清时先交流，尊重用户保留的决定权。',
               '伙伴及型号（简介只供选择参考，confirm 要等用户批准，discuss 仅讨论，execute 可按用户授权执行）' + canonical(roster),
               '只有决定实际调用时，在最终回复末尾独占一行写 ' + marker +
-              ' {"action":"动作","to":"伙伴ID","brief":"具体问题、约束和验收要求"}。'
+              ' {"action":"动作","to":"伙伴ID","brief":"具体问题、约束和交付要求"}。'
               '只写一个动作，前面自然说明。普通提名、建议、举例、无关闲聊不触发。'
               '仅按用户授权选择参与者、执行范围和裁决方式，不能自行扩大。勿另开工作端。'
               'Workdesk 在本轮结束后才派发，未收到结果前勿声称已经执行。只把 brief 和必要的当前版本交给受邀者，勿转发无关私聊。',
               'ask 邀请讨论（可用 to 数组并行征求多位意见，等全部返回后你再继续）。'
               'pause 等用户，stop 结束安排，二者只写 action。']
+    if current.get('mentions') and partner == current['mentions'][0]['provider']:
+        prompt.append('首次未命中不代表资料不存在。确需 work、ask、delegate、review 或 rework 时可另附 '
+                      '"lookup":{"query":"PO"} 换词回查，或指定 message_id 查可见原文、source_id 查已授权知识页。'
+                      '资料只在你自己下一步执行或接回时提供，不给受邀者。不要为了查询而发起工作或邀请。')
     if not stage:
         from .workspace_turn_choices import PROMPT
         prompt.append(PROMPT + ' 选择题和协作动作不能同时发出。')
@@ -181,15 +184,23 @@ def prepare(service, db, row, current, request):
         prompt.append('delegate 委托一人，review 请一人独立核对，rework 退回修正，都会等对方交回后再由你接手。'
                       'transfer 将负责人职责移交一人。交接需要文件成果时加 "files":true。'
                       '接到明确协作分工时实际发动作并等待，勿代做别人的部分。')
-        if not info:
+        from .workspace_boundary import direct_execution
+        if direct_execution(current, request):
+            service.workspace_chats.locations.require_work(db, row['project_id'])
+            root = service.file_inspector.project(db, row['project_id'])['root']
+            prompt.append('本轮可直接用工作端原生能力完成用户委托。项目目录 ' + canonical(str(root)) +
+                          '。根据用户要求决定讨论、动手、分工和检查方式。只讨论时不要改动文件。'
+                          '亲自完成后直接交付，说明实际结果、文件和限制，无需再派工或等待验收。'
+                          '仅在需要另备工作副本时使用 work 动作。')
+        elif not info:
             prompt.append('要亲自创建或修改项目成果时，先用 work 动作（省略 to，brief 写执行要求，files 为 true），'
                           '下一步在工作副本中实施。此轮只交流、安排或查看资料。')
         else:
             root = service.file_inspector.project(db, row['project_id'])['root']
             prompt.append('本步直接使用官方工具执行。项目资料根 ' + canonical(str(root)) +
-                          '。当前目录已带入前序工作版本，只在当前目录内创建、修改、运行和测试。禁止改动或清理其他目录。'
-                          '交接时用 Markdown 链接标出主要成果和入口文件的相对路径，说明已做的核对和剩余问题。'
-                          '界面类成果如有最终版实测截图，用图片链接展示，勿用旧版截图冒充。复核目录的修改不会并入正式成果。')
+                          '。当前目录已带入前序工作文件，只在当前目录内创建、修改、运行和测试。禁止改动或清理其他目录。'
+                          '交付时可在 done 或 return 动作中用 outputs 数组明确列出本步目录中的成品相对路径。正文中的链接仅作参考。说明已做的核对和剩余问题。'
+                          '界面类成果如有本轮实测截图，用图片链接展示。复核目录的修改不会并入正式成果。')
             if info.get('project_base'):
                 prompt.append('本次接续的项目底稿版本 '+info['project_base']['version'])
             if info.get('project_sources'):
@@ -239,7 +250,7 @@ def split(text, request):
     return '\n'.join(lines[:-1]).strip(), action
 
 
-def enqueue(service, row, current, target, stage, sender, brief, stack, *, results=None, copy=False, files=False):
+def enqueue(service, row, current, target, stage, sender, brief, stack, *, results=None, copy=False, files=False, lookup=None):
     flow = current['flow']
     person = flow['people'][target]
     flow['sequence'] += 1
@@ -248,6 +259,8 @@ def enqueue(service, row, current, target, stage, sender, brief, stack, *, resul
                'status': 'queued', 'after': None, 'round': 1, 'rounds': 1, 'access': person['access'],
                'stage': stage, 'sender': sender, 'brief': brief, 'results': results or [],
                'stack': stack, 'copy': copy, 'files': files}
+    if lookup:
+        request['lookup'] = lookup
     memory_privacy.inherit(request, flow.get('memory_privacy'))
     row['reply_queue'].append(request)
     row['replies'].append({k: request[k] for k in ('id','mode','member','at','status','stage','sender','brief')}
@@ -401,7 +414,7 @@ def collect(replies, db, row):
 
 def resume(service, row, current, frame, sender, results):
     return enqueue(service, row, current, frame['partner'], 'resume', sender, frame['brief'], frame['stack'],
-                   results=results, copy=bool(current['flow'].get('work')), files=frame['files'])
+                   results=results, copy=bool(current['flow'].get('work')), files=frame['files'], lookup=frame.get('lookup'))
 
 
 def dispatch(service, row, current, action, targets, frame):
@@ -414,11 +427,13 @@ def dispatch(service, row, current, action, targets, frame):
         return
     stack = frame['stack']
     if kind == 'transfer':
+        flow.setdefault('former_leads', []).append(sender)
         flow['lead'] = targets[0]
     elif kind != 'work':
-        stack = [*stack, {k: frame[k] for k in ('partner','brief','files')}]
+        stack = [*stack, {k: frame[k] for k in ('partner','brief','files','lookup') if k in frame}]
     enqueue(service, row, current, targets[0], kind, sender, action['brief'], stack,
-            copy=True, files=action.get('files', False) or kind == 'work')
+            copy=True, files=action.get('files', False) or kind == 'work',
+            lookup=frame.get('lookup') if kind == 'work' else None)
 
 
 def decide(replies, db, payload):
@@ -462,23 +477,26 @@ def finish(replies, db, row, current, request, task, attempt, message, entry):
     can_correct = False
     try:
         validate(replies.s, db, flow)
+        from .workspace_boundary import direct_execution
+        can_correct = (not stage and not direct_execution(current, request) and not message.get('choice')
+                       and request.get('instance')==replies.s.instance)
+        answer, action = split(message['text'], request)
         if request.get('copy'):
             info = task['spec']['cooperative']['room_delegation']
-            files, manifest = versions.capture(replies.s, db, row, task, attempt, info, message['id'])
+            files, manifest = versions.capture(replies.s, db, row, task, attempt, info, message['id'], (action or {}).get('outputs'))
             meta.update(files)
             if files:
                 flow['previous'].append(message['id'])
         else:
             manifest = {}
-        can_correct = not stage and request.get('instance')==replies.s.instance
-        answer, action = split(message['text'], request)
-        can_correct = can_correct and not message.get('choice')
         if action is None and stage == 'ask':
             action = {'action': 'return'}
         if action is None:
-            if not stack and not flow.get('work'):
+            if stack:
+                raise ValueError('已保存回复，未收到明确交接，后续未执行。')
+            if not flow.get('work') or message.get('choice'):
                 return
-            raise ValueError('已保存回复，未收到明确交接，后续未执行。')
+            action = {'action': 'done'}
         kind = action['action']
         message['text'] = answer or (action.get('brief') if isinstance(action.get('brief'),str) else '') or LABELS[kind]
         if request.get('instance') != replies.s.instance and kind not in ('done','pause','stop'):
@@ -491,6 +509,8 @@ def finish(replies, db, row, current, request, task, attempt, message, entry):
             elif kind == 'work':
                 memory_privacy.inherit(flow, message['memory_privacy'])
         fields = {'action'}
+        if request.get('copy') and kind in ('return','done'):
+            fields.add('outputs')
         if kind in REQUESTS:
             fields.add('to')
         if kind in REQUESTS | {'work','forward','profile'}:
@@ -499,6 +519,13 @@ def finish(replies, db, row, current, request, task, attempt, message, entry):
                 raise ValueError('缺少明确交接内容或内容过长，未派发。')
         if kind in (REQUESTS - {'ask'}) | {'work'}:
             fields.update(('base','files','sources'))
+        if ('lookup' in action and kind in {'work','ask','delegate','review','rework'}
+                and current.get('mentions') and sender == current['mentions'][0]['provider']):
+            fields.add('lookup')
+            lookup = action['lookup']
+            if (not isinstance(lookup,dict) or not lookup or set(lookup)-{'query','message_id','source_id'}
+                    or any(not isinstance(v,str) or not v.strip() or len(v)>160 or '\0' in v for v in lookup.values())):
+                raise ValueError('请用简短查询词或原文、知识条目标识回查。')
         if set(action) - fields or type(action.get('files', False)) is not bool or message.get('choice'):
             raise ValueError('动作参数冲突或需要用户决定，未派发。')
         can_correct = False
@@ -560,9 +587,15 @@ def finish(replies, db, row, current, request, task, attempt, message, entry):
                 action['base'] = base['id']
             if sources:
                 action['sources'] = [s['id'] for s in sources]
-        fingerprint = digest([sender, action, meta.get('version')])
-        if fingerprint in flow['events'] or flow['sequence'] + len(targets) + len(stack) + 1 > LIMIT:
-            raise ValueError('重复动作或连续协作已达上限，已暂停。')
+        if kind == 'transfer' and targets[0] in flow.get('former_leads', ()):
+            raise ValueError('负责人之间形成循环移交，已暂停。')
+        normalized = {**action, 'brief': ' '.join(action['brief'].split())}
+        normalized.pop('lookup', None)  # Changing search terms never authorizes another dispatch.
+        if kind == 'ask':
+            normalized['to'] = sorted(targets)
+        fingerprint = digest([sender, normalized, meta.get('version')])
+        if fingerprint in flow['events'] or digest([sender, action, meta.get('version')]) in flow['events']:
+            raise ValueError('同一工作重复派发，已暂停。')
         flow['events'].append(fingerprint)
         if base:
             flow.update(previous=[base['id']],base_message_id=base['source']['in_reply_to'])
@@ -578,6 +611,8 @@ def finish(replies, db, row, current, request, task, attempt, message, entry):
         message['handoff'] = meta
         frame = {'partner': sender, 'brief': request.get('brief', current['text']), 'stack': stack,
                  'files': request.get('files', False) or action.get('files', False)}
+        if 'lookup' in action:
+            frame['lookup'] = action['lookup']
         if any(flow['people'][t]['scope'] == 'confirm' and not (
                 kind == 'ask' and flow['people'][t].get('approved_discussion')) for t in targets):
             meta['status'] = 'pending'

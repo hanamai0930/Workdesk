@@ -3,9 +3,9 @@
   'use strict';const $=WorkdeskModules.dom('workitems'),S=WorkdeskSupport,{h}=S;
   const v={data:null,projects:[],records:[],available:[],recordsLoad:0,resources:null,presets:[],teamDraft:null,handoffDraft:null,handoffOpen:false,textDraft:null,textOpen:false,unitDraft:null,unitOpen:false,fileDraft:null,fileOpen:false,deliveryPreview:null,taskUsage:null,error:'',busy:false,loadingControls:null,controls:null,seq:0};
   let compactProject=null,compactHeading=null,compactSettings=null;
-  const independentTabs={overview:'概览',runtime:'运行与控制',delivery:'成果与验收',settings:'任务设置',usage:'额度消耗'};
+  const independentTabs={overview:'概览',runtime:'运行与控制',delivery:'交付记录',settings:'任务设置',usage:'额度消耗'};
   const taskFilters={project:'all',state:'all'};
-  const states=[['OPEN','进行中'],['PAUSED','已暂停'],['READY_FOR_ACCEPTANCE','待使用验收'],['ACCEPTED','已接受'],['CANCELLED','已取消']];
+  const states=[['OPEN','进行中'],['PAUSED','已暂停'],['CANCELLED','已取消']];
   const current=()=>{
     const p=location.hash.split('/');
     const origin=['item','view-chat','view-work'].includes(p[1])&&/^from-(records|tasks|project)$/.test(p.at(-1))
@@ -320,7 +320,7 @@
   function teamwork(item,compact=false){const d=teamDraft(item),t=item.teamwork,options=[['','请选择成员'],...d.options.map(m=>[m.id,m.label])],labels={fixed:'固定流程',leader:'负责人带队',host_experts:'主持人—专家'},blocks={COOPERATIVE_DISPATCH_NOT_CONNECTED:'请先配置由负责人／主持人承担的提案单元',RESOURCE_CHANGED_OR_UNAVAILABLE:'成员或连接已变化／不可用',WORK_ITEM_CHANGED:'任务要求或版本已变化',WORK_ITEM_NOT_OPEN:'任务当前未处于进行中',HARD_CASH_LIMIT_UNSUPPORTED:'当前无法强制落实硬费用上限'};
     const operations=`${driverView(item)}${cooperation(item,compact)}${fileHandoffView(item)}${handoffRevisionView(item)}${handoffTextView(item)}${handoffUnitView(item)}${handoffFileView(item)}`;
     const section=(key,title,content)=>compact?controlDisclosure(key,title,content):content;
-    const editor=`${t?`<p data-team-plan="${h(t.plan.id)}">已保存：${h(labels[t.plan.mode])} · ${t.plan.units.length} 项工作${t.stale?' · 要求已变化，请修订':''}</p><p>待满足：${t.blockers.length?t.blockers.map(b=>h(blocks[b]||b)).join('；'):'方案静态条件已具备，实际运行另行核对'}。</p><p>结构批次：${t.structure_batches.map(w=>w.map(k=>h(t.plan.units.find(u=>u.key===k)?.title||k)).join('、')).join(' → ')}。</p><p class="sp-note">按依赖、写入范围和同连接限制推演；实际派发仍需运行、资源和权限核对。共享额度来源 ${t.quota_sources.length} 个，余额信息不作为硬保证。</p>`:'<p>尚未保存合作方案。</p>'}<form id="work-item-teamwork">${S.select('合作模式','mode',Object.entries(labels),d.mode)}<div data-team-fixed-access ${d.mode==='fixed'?'':'hidden'}>${fixedAccessField(d.access)}</div>${S.select('负责人／主持人','coordinator',options,d.coordinator)}${S.select('成果整合者','integrator',options,d.integrator)}${section('team-limits','并发、费用与文件交接',`${S.select('最多同时工作数','max_parallel',[1,2,3,4].map(n=>[String(n),String(n)]),String(d.max_parallel))}${S.field('硬费用上限（元，可留空）','hard_cash_limit_cny',d.hard_cash_limit_cny,'type="number" min="0" max="1000000" step="0.01"')}<p class="sp-note">填写硬上限后，无法强制落实的执行路线将保持阻塞。</p>${handoffConfig(d)}`)}${d.units.map((u,i)=>section('team-unit-'+u.key,`工作 ${i+1} · ${u.title||'未命名工作'}`,`<fieldset class="wi-unit" data-team-unit="${i}"><legend>工作 ${i+1}</legend>${S.field('工作名称',`unit_${i}_title`,u.title,'required maxlength="160"')}${S.text('单元目标',`unit_${i}_goal`,u.goal,'required maxlength="4000"')}${S.text('单元完成要求',`unit_${i}_acceptance`,u.acceptance,'required maxlength="4000"')}${S.select('职责',`unit_${i}_role`,[['plan','方案'],['execute','执行'],['review','检查审查'],['integrate','整合'],['coordinate','负责人／主持人提案']],u.role)}${S.select('承担成员',`unit_${i}_member_id`,options,u.member_id)}${section('unit-rules-'+u.key,'能力、前置依赖与文件权限',`${S.select('任务能力预设',`unit_${i}_scene_preset`,presetOptions(u.scene_preset),presetValue(u.scene_preset))}<p class="sp-note">所选预设及依赖版本绑定到本单元；派发前发生变化时停止新派发。加载记录见扩展页。</p><div class="wi-dependencies"><p class="sp-note">前置工作</p>${d.units.filter(other=>other.key!==u.key).map(other=>`<label><input type="checkbox" name="unit_${i}_depends" value="${h(other.key)}" ${u.depends.includes(other.key)?'checked':''}>${h(other.title||'未命名工作')}</label>`).join('')||'<p class="sp-note">目前只有这一项。</p>'}</div>${S.text('产物文件相对路径（每行一项）',`unit_${i}_outputs`,(u.outputs||[]).join('\n'))}${S.select('前置依赖解除条件',`unit_${i}_dependency_gate`,[['result','准确回答可用'],['files','准确文件版本齐备'],['checked','准确文件及本地检查通过']],u.dependency_gate||'result')}${S.select('产物本地检查',`unit_${i}_check_preset`,[['none','不设置'],['saved','保留已保存检查'],['nonempty','每项文件非空'],['json_parse','每项文件可解析为 JSON'],['utf8_contains','每项 UTF-8 文件包含指定文字']],u.check_preset||'none')}${S.text('检查所需包含文字',`unit_${i}_check_text`,u.check_text||'','maxlength="4000"')}${u.checks?.length?`<details><summary>已声明检查</summary>${S.raw(u.checks)}</details>`:''}<p class="sp-note">不同单元使用不同产物文件名；明确交接关系的准确两端可复用已核对的完整文件集合。文件检查作用于准确字节版本；独立审查与使用验收另行记录。</p>${S.text('允许写入的相对路径（每行一项，空为只读）',`unit_${i}_write_paths`,u.write_paths.join('\n'))}<p class="sp-note">“.” 表示整个工作目录；路径声明用于安排工作，实际限制由执行路线落实。提案单元须由所选负责人／主持人承担，写入意图为空，无文件产物和检查。</p>`)}</fieldset>`)).join('')}<div class="sp-row">${S.button('增加工作单元',`type="button" data-team-action="add" ${d.units.length>=20?'disabled':''}`)}${S.button('移除末项',`type="button" data-team-action="remove" ${d.units.length<=1?'disabled':''}`)}<button type="submit" ${d.options.length&&!item.driver?.held&&!(d.handoff_locked&&(t?.plan.file_handoffs?.length||d.handoff_enabled))?'':'disabled'}>保存合作方案</button>${S.button('重新载入方案','type="button" data-team-action="reload"')}</div>${!d.options.length?'<p>请先在成员与连接中登记可用成员。</p>':''}</form>`;
+    const editor=`${t?`<p data-team-plan="${h(t.plan.id)}">已保存：${h(labels[t.plan.mode])} · ${t.plan.units.length} 项工作${t.stale?' · 要求已变化，请修订':''}</p><p>待满足：${t.blockers.length?t.blockers.map(b=>h(blocks[b]||b)).join('；'):'方案静态条件已具备，实际运行另行核对'}。</p><p>结构批次：${t.structure_batches.map(w=>w.map(k=>h(t.plan.units.find(u=>u.key===k)?.title||k)).join('、')).join(' → ')}。</p><p class="sp-note">按依赖、写入范围和同连接限制推演；实际派发仍需运行、资源和权限核对。共享额度来源 ${t.quota_sources.length} 个，余额信息不作为硬保证。</p>`:'<p>尚未保存合作方案。</p>'}<form id="work-item-teamwork">${S.select('合作模式','mode',Object.entries(labels),d.mode)}<div data-team-fixed-access ${d.mode==='fixed'?'':'hidden'}>${fixedAccessField(d.access)}</div>${S.select('负责人／主持人','coordinator',options,d.coordinator)}${S.select('成果整合者','integrator',options,d.integrator)}${section('team-limits','并发、费用与文件交接',`${S.select('最多同时工作数','max_parallel',[1,2,3,4].map(n=>[String(n),String(n)]),String(d.max_parallel))}${S.field('硬费用上限（元，可留空）','hard_cash_limit_cny',d.hard_cash_limit_cny,'type="number" min="0" max="1000000" step="0.01"')}<p class="sp-note">填写硬上限后，无法强制落实的执行路线将保持阻塞。</p>${handoffConfig(d)}`)}${d.units.map((u,i)=>section('team-unit-'+u.key,`工作 ${i+1} · ${u.title||'未命名工作'}`,`<fieldset class="wi-unit" data-team-unit="${i}"><legend>工作 ${i+1}</legend>${S.field('工作名称',`unit_${i}_title`,u.title,'required maxlength="160"')}${S.text('单元目标',`unit_${i}_goal`,u.goal,'required maxlength="4000"')}${S.text('单元完成要求',`unit_${i}_acceptance`,u.acceptance,'required maxlength="4000"')}${S.select('职责',`unit_${i}_role`,[['plan','方案'],['execute','执行'],['review','检查审查'],['integrate','整合'],['coordinate','负责人／主持人提案']],u.role)}${S.select('承担成员',`unit_${i}_member_id`,options,u.member_id)}${section('unit-rules-'+u.key,'能力、前置依赖与文件权限',`${S.select('任务能力预设',`unit_${i}_scene_preset`,presetOptions(u.scene_preset),presetValue(u.scene_preset))}<p class="sp-note">所选预设及依赖版本绑定到本单元；派发前发生变化时停止新派发。加载记录见扩展页。</p><div class="wi-dependencies"><p class="sp-note">前置工作</p>${d.units.filter(other=>other.key!==u.key).map(other=>`<label><input type="checkbox" name="unit_${i}_depends" value="${h(other.key)}" ${u.depends.includes(other.key)?'checked':''}>${h(other.title||'未命名工作')}</label>`).join('')||'<p class="sp-note">目前只有这一项。</p>'}</div>${S.text('产物文件相对路径（每行一项）',`unit_${i}_outputs`,(u.outputs||[]).join('\n'))}${S.select('前置依赖解除条件',`unit_${i}_dependency_gate`,[['result','准确回答可用'],['files','准确文件版本齐备'],['checked','准确文件及本地检查通过']],u.dependency_gate||'result')}${S.select('产物本地检查',`unit_${i}_check_preset`,[['none','不设置'],['saved','保留已保存检查'],['nonempty','每项文件非空'],['json_parse','每项文件可解析为 JSON'],['utf8_contains','每项 UTF-8 文件包含指定文字']],u.check_preset||'none')}${S.text('检查所需包含文字',`unit_${i}_check_text`,u.check_text||'','maxlength="4000"')}${u.checks?.length?`<details><summary>已声明检查</summary>${S.raw(u.checks)}</details>`:''}<p class="sp-note">不同单元使用不同产物文件名；明确交接关系的准确两端可复用已核对的完整文件集合。文件检查作用于文件内容。</p>${S.text('允许写入的相对路径（每行一项，空为只读）',`unit_${i}_write_paths`,u.write_paths.join('\n'))}<p class="sp-note">“.” 表示整个工作目录；路径声明用于安排工作，实际限制由执行路线落实。提案单元须由所选负责人／主持人承担，写入意图为空，无文件产物和检查。</p>`)}</fieldset>`)).join('')}<div class="sp-row">${S.button('增加工作单元',`type="button" data-team-action="add" ${d.units.length>=20?'disabled':''}`)}${S.button('移除末项',`type="button" data-team-action="remove" ${d.units.length<=1?'disabled':''}`)}<button type="submit" ${d.options.length&&!item.driver?.held&&!(d.handoff_locked&&(t?.plan.file_handoffs?.length||d.handoff_enabled))?'':'disabled'}>保存合作方案</button>${S.button('重新载入方案','type="button" data-team-action="reload"')}</div>${!d.options.length?'<p>请先在成员与连接中登记可用成员。</p>':''}</form>`;
     if(compact)return `${controlDisclosure('cooperation','运行合作与派发授权',operations)}
       ${controlDisclosure('plan-editor','编辑合作方案',editor)}`;
     return `<section class="sp-card wi-teamwork"><h2>合作方案准备</h2><p class="sp-note">${item.cooperation?.continuous_supported&&item.teamwork.plan.mode==='host_experts'?'专家共同形成方案，主持人收束分工与交付；异议、协助请求和修订均保留准确记录。':item.cooperation?.continuous_supported&&item.teamwork.plan.mode==='leader'?'负责人根据任务目标和准确成果持续组织工作；修订沿用原授权，并保留成果来源。':'保存分工和依赖，不启动成员。固定流程支持逐项或连续串行派发；负责人和主持人模式可配置提案单元，先检查提案再单步派发。'}</p>${operations}${editor}</section>`;
@@ -414,9 +414,9 @@
     return `<section data-coordinator-stage="${h(s.phase)}" data-v3-saved-stage><h4>已保存的依赖调整</h4><p data-v3-integrity="${h(s.historical_integrity)}">完整当前记录：${s.full_current_tree_verified?'已核对':'受阻'}；当前文件阶段：${h(phases[s.phase]||s.phase)}</p>${s.problems.map(x=>`<p>${h(x)}</p>`).join('')}${saved?`<details data-v3-saved-records><summary>原保存命令、完整回执与有序祖先</summary><p>命令身份 ${h(saved.command.id)}<br>应用 ${h(saved.application.version)}<br>登记 ${h(saved.registration.version)}</p>${S.raw(saved.command)}${S.raw(saved.receipt)}${S.raw(saved.saved_path)}</details>`:''}${responsibilityView(v.data.work_items[0],s.v3_responsibility)}${successorView(v.data.work_items[0],s.v3_successor)}</section>`;
   }
   function coordinatorStageView(s){if(!s)return '';
-    if(s.protocol==='COORDINATOR_FILE_HANDOFF_TEXT_REWORK_CURRENT_V1')return `<section data-coordinator-stage="${h(s.phase)}" data-text-rework-file-history><h4>原文件交接记录</h4><p>${s.historical_integrity==='VERIFIED'?'原交付与完成记录已核对':'原文件交接记录核对受阻'}</p>${(s.problems||[]).map(h).join('；')}<details><summary>原A/B正式记录</summary>${(s.delivery||[]).map(r=>`<p>正式交付 ${h(r.id)}<br>版本 ${h(r.version)}</p>`).join('')}${(s.completion||[]).map(r=>`<p>正式完成 ${h(r.id)}<br>版本 ${h(r.version)}</p>`).join('')}</details></section>`;
+    if(s.protocol==='COORDINATOR_FILE_HANDOFF_TEXT_REWORK_CURRENT_V1')return `<section data-coordinator-stage="${h(s.phase)}" data-text-rework-file-history><h4>原文件交接记录</h4><p>${s.historical_integrity==='VERIFIED'?'原交付与完成记录已核对':'原文件交接记录核对受阻'}</p>${(s.problems||[]).map(h).join('；')}<details><summary>原A/B正式记录</summary>${(s.delivery||[]).map(r=>`<p>已交付${r.at?' · '+h(S.when(r.at)):''}</p>`).join('')}${(s.completion||[]).map(r=>`<p>已完成${r.at?' · '+h(S.when(r.at)):''}</p>`).join('')}</details></section>`;
     if(s.saved_v3)return coordinatorSavedV3View(s);const labels={BEFORE_A:'等待前版运行与捕获',A_CAPTURED:'前版已捕获，可按提案交付后继',B_IN_FLIGHT:'后继在途，等待准确退出',B_EXITED_UNCAPTURED:'后继已退出，等待保存并检查文件',B_COMPLETED:'后继已准确完成，前版保留为历史',BLOCKED:'交接受阻，核对准确记录'};
-    return `<section data-coordinator-stage="${h(s.phase)}"><h4>同路径交接阶段</h4><p>${h(labels[s.phase]||s.phase)}</p><p>历史完整性：${s.historical_integrity==='VERIFIED'?'已核对':'受阻'}</p>${s.problems.map(h).join('；')}<details data-coordinator-records><summary>交接原方案与正式记录</summary><p>原方案 ${h(s.root.id)}<br>版本 ${h(s.root.version)}</p>${s.plan?`<p data-current-adjustment-plan>当前方案 ${h(s.plan.id)}<br>版本 ${h(s.plan.version)}</p><p>已保存调整 ${h((s.adjustment_saved_path||s.saved_path)?.edges?.length||0)} 条；调整能力 ${h(s.post_round_adjustment==='NOT_OPEN'?'后续调整待接入':s.adjustment_capability?.version||'尚未启用')}</p>${((s.adjustment_saved_path||s.saved_path)?.edges||[]).map(e=>`<p data-adjustment-edge>原方案 ${h(e.parent_plan.id)} → ${h(e.child_plan.id)}<br>应用 ${h(e.application.version)}<br>消费 ${h(e.consumption.version)}</p>`).join('')}${(s.adjustment_records||[]).map(r=>`<details data-adjustment-asset><summary>${h(({COORDINATOR_FILE_HANDOFF_ADJUSTMENT_PREVIEW_V1:'调整预览',COORDINATOR_FILE_HANDOFF_ADJUSTMENT_CHECKPOINT_V1:'保存前检查点',COORDINATOR_FILE_HANDOFF_ADJUSTMENT_SAVED_CANDIDATE_V1:'已核保存候选',COORDINATOR_FILE_HANDOFF_ADJUSTMENT_APPLICATION_V1:'正式应用',COORDINATOR_FILE_HANDOFF_ADJUSTMENT_CONSUMPTION_V1:'提案消费'})[r.snapshot.protocol]||r.snapshot.protocol)}</summary><p>${h(r.id)}<br>版本 ${h(r.version)}</p></details>`).join('')}`:'<p>下一次可派发的首次协调回合可提出依赖调整；应用另行确认。</p>'}${coordinatorRoundRecords(s)}${s.delivery.map(r=>`<p>正式交付 ${h(r.id)}<br>版本 ${h(r.version)}</p>`).join('')}${s.completion.map(r=>`<p>正式完成 ${h(r.id)}<br>版本 ${h(r.version)}</p>`).join('')}</details></section>`;
+    return `<section data-coordinator-stage="${h(s.phase)}"><h4>同路径交接阶段</h4><p>${h(labels[s.phase]||s.phase)}</p><p>历史完整性：${s.historical_integrity==='VERIFIED'?'已核对':'受阻'}</p>${s.problems.map(h).join('；')}<details data-coordinator-records><summary>交接原方案与正式记录</summary><p>原方案 ${h(s.root.id)}<br>版本 ${h(s.root.version)}</p>${s.plan?`<p data-current-adjustment-plan>当前方案 ${h(s.plan.id)}<br>版本 ${h(s.plan.version)}</p><p>已保存调整 ${h((s.adjustment_saved_path||s.saved_path)?.edges?.length||0)} 条；调整能力 ${h(s.post_round_adjustment==='NOT_OPEN'?'后续调整待接入':s.adjustment_capability?.version||'尚未启用')}</p>${((s.adjustment_saved_path||s.saved_path)?.edges||[]).map(e=>`<p data-adjustment-edge>原方案 ${h(e.parent_plan.id)} → ${h(e.child_plan.id)}<br>应用 ${h(e.application.version)}<br>消费 ${h(e.consumption.version)}</p>`).join('')}${(s.adjustment_records||[]).map(r=>`<details data-adjustment-asset><summary>${h(({COORDINATOR_FILE_HANDOFF_ADJUSTMENT_PREVIEW_V1:'调整预览',COORDINATOR_FILE_HANDOFF_ADJUSTMENT_CHECKPOINT_V1:'保存前检查点',COORDINATOR_FILE_HANDOFF_ADJUSTMENT_SAVED_CANDIDATE_V1:'已核保存候选',COORDINATOR_FILE_HANDOFF_ADJUSTMENT_APPLICATION_V1:'正式应用',COORDINATOR_FILE_HANDOFF_ADJUSTMENT_CONSUMPTION_V1:'提案消费'})[r.snapshot.protocol]||r.snapshot.protocol)}</summary><p>${h(r.id)}<br>版本 ${h(r.version)}</p></details>`).join('')}`:'<p>下一次可派发的首次协调回合可提出依赖调整；应用另行确认。</p>'}${coordinatorRoundRecords(s)}${s.delivery.map(r=>`<p>已交付${r.at?' · '+h(S.when(r.at)):''}</p>`).join('')}${s.completion.map(r=>`<p>已完成${r.at?' · '+h(S.when(r.at)):''}</p>`).join('')}</details></section>`;
   }
   const textReworkKey=item=>'workdesk.text-rework.pending.'+item.id;
   function textReworkPending(item){const raw=sessionStorage.getItem(textReworkKey(item));if(!raw)return null;try{return JSON.parse(raw);}catch{return {invalid:true};}}
@@ -458,8 +458,8 @@
     return auth.run_until_complete?'运行至完成':'派发上限 '+h(auth.max_attempts_total)+' 次，截止 '+h(S.when(auth.dispatch_before));
   }
   function cooperation(item,compact=false){const c=item.cooperation;if(!c?.supported)return '';const a=c.authorization,used=c.usage.attempts,fixed=item.teamwork.plan.mode==='fixed'||c.continuous_supported;
-    const unitControls=`${c.units.map((u,i)=>`<article class="wi-cooperative-unit" data-cooperative-unit="${h(u.key)}"><h4>${h(u.title)} · ${h(u.member_name)}</h4>${u.qualification?`<p data-stage-qualification="${h(u.qualification)}">${h({HISTORICAL_RETIRED:'历史退役前版：保留原快照，当前附件资格已退役',CURRENT_COMPLETED:'后继已准确完成：当前文件来源',HISTORICAL_COORDINATOR:'已登记准确协调结果',ELIGIBLE_RESULT:'准确成果可沿用',RECORDED:'已登记准确运行',NOT_RUN:'尚未运行',UNVERIFIED:'历史核对受阻'}[u.qualification]||u.qualification)}</p>`:''}${u.lineage?.inherited?`<p data-result-lineage="${h(u.key)}">${u.result?.state==='HISTORICAL_RETIRED'?'历史退役前版':'沿用原成果'} · ${u.result?.state==='HISTORICAL_RETIRED'?'保留原历史，当前输入资格已退役':u.lineage.problems.length?'来源已失效':'来源仍有效'} · 原尝试 ${h(u.lineage.source?.attempt_id||u.result?.attempt_id||'无准确回执')}</p>${u.lineage.source?`<details data-lineage-identity="${h(u.key)}"><summary>准确原成果与当前消费者</summary><p>来源方案 ${h(u.lineage.source.plan_id)}<br>版本 ${h(u.lineage.source.plan_version)}</p><p>原运行 ${h(u.lineage.source.run_id)}</p><p>当前消费者方案 ${h(u.lineage.consumer_plan.id)}<br>版本 ${h(u.lineage.consumer_plan.version)}</p></details>`:''}`:''}<p>${u.result?h(u.result.state==='HISTORICAL_RETIRED'?'历史退役前版':S.state(u.result.state))+' · '+(u.result.result_available?'准确文字结果可用':'结果尚不可用'):u.ready?'前置结果已具备':'等待前置准确结果'} · ${h(u.qualification==='HISTORICAL_RETIRED'?'历史快照已核对':u.result?.check_status||'NOT_RECORDED')}</p>${u.blocked_reason&&(!c.handoff_stage||!u.latest_run_id)?`<p>${h(u.blocked_reason)}</p>`:''}${u.frozen_history?`<p data-frozen-history="${h(u.key)}">冻结历史核对：${u.frozen_history.state==='VERIFIED'?'已通过':'受阻'}。${u.frozen_history.problems.map(h).join('；')}</p>${u.frozen_history.state==='VERIFIED'?`<details data-handoff-records><summary>正式交付与完成记录</summary><p>交付版本 ${h(u.frozen_history.delivery.version)}</p><p>完成版本 ${h(u.frozen_history.completion?.version||'尚未捕获完成')}</p></details>`:''}`:''}${u.dispatch_blocked_reason&&(!c.handoff_stage||!u.latest_run_id)&&u.dispatch_blocked_reason!==u.blocked_reason?`<p data-dispatch-blocked="${h(u.key)}">新派发条件：${h(u.dispatch_blocked_reason)}</p>`:''}${artifactView(u,i)}${u.result?`<p><a href="#control/task/${h(u.result.task_id)}">核对准确执行</a> · 尝试 ${h(u.result.attempt_id)}</p><details><summary>本次文字结果</summary><pre class="wi-unit-answer">${h(u.result.answer)}</pre><p class="sp-note">会话 ${h(u.result.session_id)} · 回合 ${h(u.result.turn_id||'尚无回执')} · 独立审查未开展 · Human 未验收</p></details>`:''}<div class="sp-row">${u.role==='coordinate'?S.button('检查提案',`data-proposal-check="${i}" ${u.can_check_proposal?'':'disabled'}`):''}${S.button(u.role==='coordinate'?'派发提案回合':'派发本单元',`data-coop-send="${i}" ${u.can_send&&!(c.handoff_stage?.saved_v3&&(successorPending(item)||proposalPending(item)))?'':'disabled'}`)}${u.latest_run_id&&!item.teamwork.plan.file_handoffs?.length?S.button('明确重试本单元',`data-coop-send="${i}" data-coop-retry="true" ${u.can_retry?'':'disabled'}`):''}</div></article>`).join('')}`;
-    return `<div class="wi-cooperation"><h3>${c.organization_mode==='host_experts'&&c.continuous_supported?'主持人—专家连续合作':c.organization_mode==='leader'&&c.continuous_supported?'负责人连续组织':fixed?'固定流程单元派发':'提案与单步派发'}</h3>${hostDiscussionView(c)}${leaderRevisionHistory(c)}${coordinatorStageView(c.handoff_stage)}${postRoundSaveView(item)}${textReworkView(item)}${fixed?(c.continuous_supported?flowView(c):'<p data-handoff-limits>同路径交接支持明确单步派发；完成后可在下方细化保护范围外的文字职责。连续流程和同修订重试尚未开放。</p>'):(c.closed_reason?'':fileAppliedView(item)+unitRevisionAppliedView(item)+reworkRevisionView(item)+proposalView(c)+roundRevisionView(c)+diagnosticView(c)+fileDiagnosticView(c))}<p class="sp-note">${fixed?(c.continuous_supported?(c.organization_mode==='host_experts'?'专家共同讨论方案与分工；主持人回应异议、协调协助并核对交付，讨论和执行共用累计授权。':c.organization_mode==='leader'?'负责人根据当前准确成果安排下一项工作；协调和执行共用累计授权。':'可逐项派发或明确启动连续串行流程。'):'按前版、后继、下游依次单步派发并保存文件。'):(c.closed_reason?'原累计授权、准确输入与历史记录已保留。':c.handoff_stage?'先检查负责人／主持人提案，再单步派发；A捕获后交付B，B准确完成后作为当前文件来源。依赖调整可检查预览并明确应用；保存后暂停，须恢复责任并取得新提案。可在接续提案回合区明确登记；保存后须恢复责任。':'提案单元返回安排，程序检查后单步派发所选工作。依赖调整经影响预览后可明确应用，切换后暂停并重新核对责任。连续组织后续接入。')}前置准确回答随输入版本交接；回答可用、检查、独立审查和使用验收分别记录。</p><p data-cooperative-usage="${used}">本任务合作累计 ${used} 次尝试 · 费用与订阅余额未知。释放责任、修订方案或重试均保留累计次数。</p>${a?`<p>当前授权：${authorizationTerm(a)}。</p>`:'<p>尚无本驱动的明确派发授权。</p>'}<form id="work-item-cooperation-auth">${S.field('累计尝试上限','max_attempts_total',a?.max_attempts_total||Math.min(1000,used+Math.max(2,c.units.length)),'type="number" min="1" max="1000" required')}${S.field('允许新增派发的时长（分钟）','minutes','30','type="number" min="1" max="10080" required')}${c.continuous_supported?fixedReworkOption(a?.auto_rework_checks):''}<button type="submit" ${c.can_authorize?'':'disabled'}>保存合作派发授权</button><p class="sp-note">保存授权不发送模型。截止时间只阻止新增派发；在途回合沿用官方工作端配置，可在运行区停止。尚不支持硬费用上限。</p></form>${compact?controlDisclosure('unit-controls','单步操作与文件检查',unitControls):unitControls}</div>`;
+    const unitControls=`${c.units.map((u,i)=>`<article class="wi-cooperative-unit" data-cooperative-unit="${h(u.key)}"><h4>${h(u.title)} · ${h(u.member_name)}</h4>${u.qualification?`<p data-stage-qualification="${h(u.qualification)}">${h({HISTORICAL_RETIRED:'历史退役前版：保留原快照，当前附件资格已退役',CURRENT_COMPLETED:'后继已准确完成：当前文件来源',HISTORICAL_COORDINATOR:'已登记准确协调结果',ELIGIBLE_RESULT:'准确成果可沿用',RECORDED:'已登记准确运行',NOT_RUN:'尚未运行',UNVERIFIED:'历史核对受阻'}[u.qualification]||u.qualification)}</p>`:''}${u.lineage?.inherited?`<p data-result-lineage="${h(u.key)}">${u.result?.state==='HISTORICAL_RETIRED'?'历史退役前版':'沿用原成果'} · ${u.result?.state==='HISTORICAL_RETIRED'?'保留原历史，当前输入资格已退役':u.lineage.problems.length?'来源已失效':'来源仍有效'} · 原尝试 ${h(u.lineage.source?.attempt_id||u.result?.attempt_id||'无准确回执')}</p>${u.lineage.source?`<details data-lineage-identity="${h(u.key)}"><summary>准确原成果与当前消费者</summary><p>来源方案 ${h(u.lineage.source.plan_id)}<br>版本 ${h(u.lineage.source.plan_version)}</p><p>原运行 ${h(u.lineage.source.run_id)}</p><p>当前消费者方案 ${h(u.lineage.consumer_plan.id)}<br>版本 ${h(u.lineage.consumer_plan.version)}</p></details>`:''}`:''}<p>${u.result?h(u.result.state==='HISTORICAL_RETIRED'?'历史退役前版':S.state(u.result.state))+' · '+(u.result.result_available?'准确文字结果可用':'结果尚不可用'):u.ready?'前置结果已具备':'等待前置准确结果'} · ${h(u.qualification==='HISTORICAL_RETIRED'?'历史快照已核对':u.result?.check_status||'NOT_RECORDED')}</p>${u.blocked_reason&&(!c.handoff_stage||!u.latest_run_id)?`<p>${h(u.blocked_reason)}</p>`:''}${u.frozen_history?`<p data-frozen-history="${h(u.key)}">冻结历史核对：${u.frozen_history.state==='VERIFIED'?'已通过':'受阻'}。${u.frozen_history.problems.map(h).join('；')}</p>${u.frozen_history.state==='VERIFIED'?`<details data-handoff-records><summary>交付记录</summary><p>${u.frozen_history.completion?'此轮已完成':'已记录本轮交付'}</p></details>`:''}`:''}${u.dispatch_blocked_reason&&(!c.handoff_stage||!u.latest_run_id)&&u.dispatch_blocked_reason!==u.blocked_reason?`<p data-dispatch-blocked="${h(u.key)}">新派发条件：${h(u.dispatch_blocked_reason)}</p>`:''}${artifactView(u,i)}${u.result?`<p><a href="#control/task/${h(u.result.task_id)}">核对准确执行</a> · 尝试 ${h(u.result.attempt_id)}</p><details><summary>本次文字结果</summary><pre class="wi-unit-answer">${h(u.result.answer)}</pre><p class="sp-note">会话 ${h(u.result.session_id)} · 回合 ${h(u.result.turn_id||'尚无回执')} · 独立审查未开展</p></details>`:''}<div class="sp-row">${u.role==='coordinate'?S.button('检查提案',`data-proposal-check="${i}" ${u.can_check_proposal?'':'disabled'}`):''}${S.button(u.role==='coordinate'?'派发提案回合':'派发本单元',`data-coop-send="${i}" ${u.can_send&&!(c.handoff_stage?.saved_v3&&(successorPending(item)||proposalPending(item)))?'':'disabled'}`)}${u.latest_run_id&&!item.teamwork.plan.file_handoffs?.length?S.button('明确重试本单元',`data-coop-send="${i}" data-coop-retry="true" ${u.can_retry?'':'disabled'}`):''}</div></article>`).join('')}`;
+    return `<div class="wi-cooperation"><h3>${c.organization_mode==='host_experts'&&c.continuous_supported?'主持人—专家连续合作':c.organization_mode==='leader'&&c.continuous_supported?'负责人连续组织':fixed?'固定流程单元派发':'提案与单步派发'}</h3>${hostDiscussionView(c)}${leaderRevisionHistory(c)}${coordinatorStageView(c.handoff_stage)}${postRoundSaveView(item)}${textReworkView(item)}${fixed?(c.continuous_supported?flowView(c):'<p data-handoff-limits>同路径交接支持明确单步派发；完成后可在下方细化保护范围外的文字职责。连续流程和同修订重试尚未开放。</p>'):(c.closed_reason?'':fileAppliedView(item)+unitRevisionAppliedView(item)+reworkRevisionView(item)+proposalView(c)+roundRevisionView(c)+diagnosticView(c)+fileDiagnosticView(c))}<p class="sp-note">${fixed?(c.continuous_supported?(c.organization_mode==='host_experts'?'专家共同讨论方案与分工；主持人回应异议、协调协助并核对交付，讨论和执行共用累计授权。':c.organization_mode==='leader'?'负责人根据当前准确成果安排下一项工作；协调和执行共用累计授权。':'可逐项派发或明确启动连续串行流程。'):'按前版、后继、下游依次单步派发并保存文件。'):(c.closed_reason?'原累计授权、准确输入与历史记录已保留。':c.handoff_stage?'先检查负责人／主持人提案，再单步派发；A捕获后交付B，B准确完成后作为当前文件来源。依赖调整可检查预览并明确应用；保存后暂停，须恢复责任并取得新提案。可在接续提案回合区明确登记；保存后须恢复责任。':'提案单元返回安排，程序检查后单步派发所选工作。依赖调整经影响预览后可明确应用，切换后暂停并重新核对责任。连续组织后续接入。')}前置准确回答随输入版本交接；回答可用、检查、独立审查分别记录。</p><p data-cooperative-usage="${used}">本任务合作累计 ${used} 次尝试 · 费用与订阅余额未知。释放责任、修订方案或重试均保留累计次数。</p>${a?`<p>当前授权：${authorizationTerm(a)}。</p>`:'<p>尚无本驱动的明确派发授权。</p>'}<form id="work-item-cooperation-auth">${S.field('累计尝试上限','max_attempts_total',a?.max_attempts_total||Math.min(1000,used+Math.max(2,c.units.length)),'type="number" min="1" max="1000" required')}${S.field('允许新增派发的时长（分钟）','minutes','30','type="number" min="1" max="10080" required')}${c.continuous_supported?fixedReworkOption(a?.auto_rework_checks):''}<button type="submit" ${c.can_authorize?'':'disabled'}>保存合作派发授权</button><p class="sp-note">保存授权不发送模型。截止时间只阻止新增派发；在途回合沿用官方工作端配置，可在运行区停止。尚不支持硬费用上限。</p></form>${compact?controlDisclosure('unit-controls','单步操作与文件检查',unitControls):unitControls}</div>`;
   }
   function adjustmentView(a,p){
     if(a.protocol==='COORDINATOR_FILE_HANDOFF_POST_ROUND_SUCCESSOR_ADJUSTMENT_PREVIEW_V2'){
@@ -472,19 +472,19 @@
     }
     const labels={AFFECTED:'需要重新处理',ELIGIBLE_RESULT:'具备沿用条件',NOT_RUN:'尚无运行',HISTORICAL_COORDINATOR:'历史提案来源'},reasons={DEPENDENCIES_CHANGED:'前置关系调整',RESULT_UNAVAILABLE:'准确结果不可用',ARTIFACT_UNAVAILABLE:'文件或检查证据不足',FROZEN_INPUT_CHANGED:'原冻结前置版本已变化',AFFECTED_DEPENDENCY:'依赖受影响工作'};
     const name=key=>a.candidate_units.find(u=>u.key===key)?.title||key,names=keys=>keys.map(name).join('、')||'无';
-    return `<div data-adjustment-preview="${h(a.candidate_version)}"><h4>依赖调整影响预览</h4><p>直接调整：${h(names(a.direct_changes))}。受影响：${h(names(a.affected_units))}。具备沿用条件：${h(names(a.eligible_results))}。</p><p>本任务合作累计 ${h(a.usage.attempts)} 次尝试；派发授权：${authorizationTerm(a.authorization)}。费用及原生内部请求总量未知。</p>${a.units.map(u=>`<details data-adjustment-unit="${h(u.key)}"><summary>${h(u.title)} · ${h(labels[u.state])}</summary><p>原前置：${h(names(u.old_depends))}。候选前置：${h(names(u.candidate_depends))}。</p>${u.reasons.map(r=>`<p>${h(reasons[r]||r)}</p>`).join('')}${u.source?`<p>准确尝试 ${h(u.source.attempt_id)} · 文件检查 ${h(u.source.check_status)}</p><p>结果版本 ${h(u.source.version)}</p>${u.source.artifact?`<p>产物版本 ${h(u.source.artifact.version)}</p>`:''}`:''}</details>`).join('')}<p class="sp-note">${p.transition?'调整已应用；原方案和来源保留为历史。继续前须明确重新选定合作责任。':'当前保存影响预览。应用将保存新方案并暂停责任，保留原累计次数与截止。'}历史负责人／主持人安排在切换后失效；沿用条件须在实际使用时重新核对。独立审查未开展，Human 未验收。</p></div>`;
+    return `<div data-adjustment-preview="${h(a.candidate_version)}"><h4>依赖调整影响预览</h4><p>直接调整：${h(names(a.direct_changes))}。受影响：${h(names(a.affected_units))}。具备沿用条件：${h(names(a.eligible_results))}。</p><p>本任务合作累计 ${h(a.usage.attempts)} 次尝试；派发授权：${authorizationTerm(a.authorization)}。费用及原生内部请求总量未知。</p>${a.units.map(u=>`<details data-adjustment-unit="${h(u.key)}"><summary>${h(u.title)} · ${h(labels[u.state])}</summary><p>原前置：${h(names(u.old_depends))}。候选前置：${h(names(u.candidate_depends))}。</p>${u.reasons.map(r=>`<p>${h(reasons[r]||r)}</p>`).join('')}${u.source?`<p>准确尝试 ${h(u.source.attempt_id)} · 文件检查 ${h(u.source.check_status)}</p><p>结果版本 ${h(u.source.version)}</p>${u.source.artifact?`<p>产物版本 ${h(u.source.artifact.version)}</p>`:''}`:''}</details>`).join('')}<p class="sp-note">${p.transition?'调整已应用；原方案和来源保留为历史。继续前须明确重新选定合作责任。':'当前保存影响预览。应用将保存新方案并暂停责任，保留原累计次数与截止。'}历史负责人／主持人安排在切换后失效；沿用条件须在实际使用时重新核对。独立审查未开展。</p></div>`;
   }
   function reworkView(a){const labels={AFFECTED:'需要重新处理',ELIGIBLE_RESULT:'具备沿用条件',NOT_RUN:'尚无运行',HISTORICAL_COORDINATOR:'历史提案来源'},reasons={EXPLICIT_REWORK:'明确提出返工',RESULT_UNAVAILABLE:'原准确结果不可用',LINEAGE_INVALID:'原成果沿用已失效',FROZEN_INPUT_CHANGED:'原冻结前置版本已变化',AFFECTED_DEPENDENCY:'依赖受影响工作',ARTIFACT_UNAVAILABLE:'文件或检查证据不足'};
     const names=keys=>keys.map(key=>a.candidate_units.find(u=>u.key===key)?.title||key).join('、')||'无';
-    return `<div data-rework-preview="${h(a.candidate_version)}"><h4>文字返工影响预览</h4><p>直接返工：${h(names(a.direct_changes))}。受影响：${h(names(a.affected_units))}。具备沿用条件：${h(names(a.eligible_results))}。</p><p>本任务合作累计 ${h(a.usage.attempts)} 次尝试；原授权：${authorizationTerm(a.authorization)}。</p>${a.execution_blockers.map(x=>`<p>${h(x)}</p>`).join('')}${a.units.map(u=>`<details data-rework-unit="${h(u.key)}"><summary>${h(u.title)} · ${h(labels[u.state])}</summary>${u.reasons.map(r=>`<p>${h(reasons[r]||r)}</p>`).join('')}${u.source?`<p>原状态 ${h(S.state(u.diagnostic.state))} · 准确尝试 ${h(u.source.attempt_id)}</p><p>原运行 ${h(u.source.run_id)} · 原输入 ${h(u.source.input_version)}</p><p>准确证据版本 ${h(u.source.version)}</p>${[...u.diagnostic.lineage_problems,...u.diagnostic.frozen_input_problems].map(x=>`<p>${h(x)}</p>`).join('')}`:''}</details>`).join('')}<p class="sp-note">已保存诊断与影响预览。应用文字返工会保存新方案并暂停，继续沿用原累计上限和截止；恢复后按新提案执行，原失败保留。独立审查未开展，Human 未验收。</p></div>`;
+    return `<div data-rework-preview="${h(a.candidate_version)}"><h4>文字返工影响预览</h4><p>直接返工：${h(names(a.direct_changes))}。受影响：${h(names(a.affected_units))}。具备沿用条件：${h(names(a.eligible_results))}。</p><p>本任务合作累计 ${h(a.usage.attempts)} 次尝试；原授权：${authorizationTerm(a.authorization)}。</p>${a.execution_blockers.map(x=>`<p>${h(x)}</p>`).join('')}${a.units.map(u=>`<details data-rework-unit="${h(u.key)}"><summary>${h(u.title)} · ${h(labels[u.state])}</summary>${u.reasons.map(r=>`<p>${h(reasons[r]||r)}</p>`).join('')}${u.source?`<p>原状态 ${h(S.state(u.diagnostic.state))} · 准确尝试 ${h(u.source.attempt_id)}</p><p>原运行 ${h(u.source.run_id)} · 原输入 ${h(u.source.input_version)}</p><p>准确证据版本 ${h(u.source.version)}</p>${[...u.diagnostic.lineage_problems,...u.diagnostic.frozen_input_problems].map(x=>`<p>${h(x)}</p>`).join('')}`:''}</details>`).join('')}<p class="sp-note">已保存诊断与影响预览。应用文字返工会保存新方案并暂停，继续沿用原累计上限和截止；恢复后按新提案执行，原失败保留。独立审查未开展。</p></div>`;
   }
   function fileSourceView(a){if(!a)return '';return `<details data-file-source-audit="${h(a.state)}"><summary>历史完整性与文件替代候选</summary><p>${a.state==='BLOCKED'?'历史来源核对受阻':'历史来源核对通过；替代候选尚未应用'}</p><p>旧运行、原输入与保存快照分别核对；当前依赖仍须满足实际文件版本及检查。本次没有执行许可。</p>${a.problems.map(x=>`<p>${h(x)}</p>`).join('')}${a.replacement_candidates.map(c=>`<p data-file-replacement-candidate>${h(c.unit_key)} · 文件 ${h(c.declarations.outputs.join('、'))}<br>准确原运行 ${h(c.run_id)} · 旧快照 ${c.saved_versions.length}版</p>`).join('')}${a.original_frontier_checks.map(c=>`<p>原方案 ${h(c.plan.id)} · ${c.state==='MATCHED'?'准确原前沿匹配':'原前沿受阻'}</p>`).join('')}</details>`;}
   function fileReworkView(a){const labels={AFFECTED:'需要重新处理',ELIGIBLE_RESULT:'具备沿用条件',NOT_RUN:'尚无运行',HISTORICAL_COORDINATOR:'历史提案来源'},reasons={EXPLICIT_FILE_REWORK:'明确提出文件返工',RESULT_UNAVAILABLE:'原准确结果不可用',LINEAGE_INVALID:'原成果沿用已失效',FROZEN_INPUT_CHANGED:'原冻结前置版本已变化',AFFECTED_DEPENDENCY:'依赖受影响工作',ARTIFACT_UNAVAILABLE:'当前项目文件或已声明检查不可用；旧保存版本另行核对'},names=keys=>keys.map(k=>a.units.find(u=>u.key===k)?.title||k).join('、')||'无';
-    return `<div data-file-rework-preview="${h(a.candidate_version)}"><h4>文件返工影响预览</h4><p>直接返工：${h(names(a.direct_changes))}。受影响：${h(names(a.affected_units))}。具备沿用条件：${h(names(a.eligible_results))}。</p><p>本任务合作累计 ${h(a.usage.attempts)} 次尝试；原授权：${authorizationTerm(a.authorization)}。</p>${a.execution_blockers.map(x=>`<p>${h(x)}</p>`).join('')}${fileSourceView(a.history_source_audit)}${a.units.map(u=>`<details data-file-rework-unit="${h(u.key)}"><summary>${h(u.title)} · ${h(labels[u.state])}</summary>${u.reasons.map(r=>`<p>${h(reasons[r]||r)}</p>`).join('')}${u.source?`<p>原状态 ${h(S.state(u.diagnostic.state))} · 准确尝试 ${h(u.source.attempt_id)}</p><p>原输入版本 ${h(u.source.input_version)}</p>${[...u.diagnostic.lineage_problems,...u.diagnostic.frozen_input_problems].map(x=>`<p>${h(x)}</p>`).join('')}`:''}${u.original_files?`<p>原实际输入：${u.original_files.input_state==='INTACT'?'保存字节核对通过':'需恢复准确历史'}；旧文件快照：${u.original_files.output_state==='INTACT'?'全部已登记版本完整':u.original_files.output_state==='NOT_RECORDED'?'尚无历史快照':'需恢复准确历史'}。</p><details><summary>原实际 input manifest</summary>${S.raw(u.original_files.actual_input_manifest)}</details>${u.original_files.snapshots.map(f=>`<p>旧快照版本 ${h(f.reference.version)} · ${h(f.state)} · 原检查 ${h(f.snapshot.check_status)}</p><details><summary>旧文件 manifest</summary>${S.raw(f.snapshot.manifest)}</details>`).join('')}`:''}${u.output_intents.map(o=>`<p data-file-output-intent>文件 ${h(o.path)} · 新身份待新方案和运行建立 · 新版本尚未产生</p>`).join('')}<p>下游依赖条件：${h(u.dependency_gate)}；按新方案完整依赖核对准确结果、文件与已声明检查。</p></details>`).join('')}<p class="sp-note">已保存只读文件返工预览，原文件声明、资源、累计上限和截止继续适用。变化的当前文件仅作诊断；旧快照与原输入分别保存，文件观察不能证明创作归属。应用后保存新方案并暂停；明确恢复后须按新提案执行，首次建立新运行和新文件版本。同路径整合另行处理。独立审查未开展，Human 未验收。</p></div>`;
+    return `<div data-file-rework-preview="${h(a.candidate_version)}"><h4>文件返工影响预览</h4><p>直接返工：${h(names(a.direct_changes))}。受影响：${h(names(a.affected_units))}。具备沿用条件：${h(names(a.eligible_results))}。</p><p>本任务合作累计 ${h(a.usage.attempts)} 次尝试；原授权：${authorizationTerm(a.authorization)}。</p>${a.execution_blockers.map(x=>`<p>${h(x)}</p>`).join('')}${fileSourceView(a.history_source_audit)}${a.units.map(u=>`<details data-file-rework-unit="${h(u.key)}"><summary>${h(u.title)} · ${h(labels[u.state])}</summary>${u.reasons.map(r=>`<p>${h(reasons[r]||r)}</p>`).join('')}${u.source?`<p>原状态 ${h(S.state(u.diagnostic.state))} · 准确尝试 ${h(u.source.attempt_id)}</p><p>原输入版本 ${h(u.source.input_version)}</p>${[...u.diagnostic.lineage_problems,...u.diagnostic.frozen_input_problems].map(x=>`<p>${h(x)}</p>`).join('')}`:''}${u.original_files?`<p>原实际输入：${u.original_files.input_state==='INTACT'?'保存字节核对通过':'需恢复准确历史'}；旧文件快照：${u.original_files.output_state==='INTACT'?'全部已登记版本完整':u.original_files.output_state==='NOT_RECORDED'?'尚无历史快照':'需恢复准确历史'}。</p><details><summary>原实际 input manifest</summary>${S.raw(u.original_files.actual_input_manifest)}</details>${u.original_files.snapshots.map(f=>`<p>旧快照版本 ${h(f.reference.version)} · ${h(f.state)} · 原检查 ${h(f.snapshot.check_status)}</p><details><summary>旧文件 manifest</summary>${S.raw(f.snapshot.manifest)}</details>`).join('')}`:''}${u.output_intents.map(o=>`<p data-file-output-intent>文件 ${h(o.path)} · 新身份待新方案和运行建立 · 新版本尚未产生</p>`).join('')}<p>下游依赖条件：${h(u.dependency_gate)}；按新方案完整依赖核对准确结果、文件与已声明检查。</p></details>`).join('')}<p class="sp-note">已保存只读文件返工预览，原文件声明、资源、累计上限和截止继续适用。变化的当前文件仅作诊断；旧快照与原输入分别保存，文件观察不能证明创作归属。应用后保存新方案并暂停；明确恢复后须按新提案执行，首次建立新运行和新文件版本。同路径整合另行处理。独立审查未开展。</p></div>`;
   }
   function unitRevisionView(a){const labels={AFFECTED:'需要重新处理',ELIGIBLE_RESULT:'具备沿用条件',NOT_RUN:'尚无运行',HISTORICAL_COORDINATOR:'历史提案来源'},reasons={UNIT_ADDED:'原职责内新增',DEFINITION_CHANGED:'局部定义修订',RESULT_UNAVAILABLE:'原准确结果不可用',LINEAGE_INVALID:'原成果沿用已失效',FROZEN_INPUT_CHANGED:'原冻结前置版本已变化',AFFECTED_DEPENDENCY:'依赖受影响工作',ARTIFACT_UNAVAILABLE:'文件或检查证据不足'};
     const names=keys=>keys.map(k=>a.candidate_units.find(u=>u.key===k)?.title||k).join('、')||'无';
-    return `<div data-unit-revision-preview="${h(a.candidate_version)}"><h4>普通单元局部修订预览</h4><p>新增：${h(names(a.added_units))}。修订：${h(names(a.revised_units))}。受影响：${h(names(a.affected_units))}。具备沿用条件：${h(names(a.eligible_results))}。</p><p>本任务合作累计 ${h(a.usage.attempts)} 次尝试；原授权：${authorizationTerm(a.authorization)}。</p>${a.execution_blockers.map(x=>`<p>${h(x)}</p>`).join('')}${a.units.map(u=>`<details data-unit-revision-unit="${h(u.key)}"><summary>${h(u.title)} · ${h(labels[u.state])}</summary>${u.reasons.map(r=>`<p>${h(reasons[r]||r)}</p>`).join('')}${u.basis?`<p>原职责依据：${h(u.basis.unit_key)} · ${h(u.basis.reason)}</p><p>原定义版本 ${h(u.basis.unit_revision)} · 原任务要求版本 ${h(u.basis.work_requirements_version)}</p><p>原局部目标：${h(u.original_definition?.goal||'新增单元，职责继承原依据')}</p><p>建议局部目标：${h(u.candidate_definition.goal)}</p><p>建议完成要求：${h(u.candidate_definition.acceptance)}</p><p>原资源成员：${h(u.candidate_definition.member.name)} · 职责 ${h(u.candidate_definition.role)}</p>`:''}<p>原前置：${h(names(u.old_depends))}。候选前置：${h(names(u.candidate_depends))}。</p>${u.source?`<p>原状态 ${h(S.state(u.diagnostic.state))} · 准确尝试 ${h(u.source.attempt_id)}</p><p>原运行 ${h(u.source.run_id)} · 原输入 ${h(u.source.input_version)}</p><p>准确证据版本 ${h(u.source.version)}</p>${[...u.diagnostic.lineage_problems,...u.diagnostic.frozen_input_problems].map(x=>`<p>${h(x)}</p>`).join('')}`:''}</details>`).join('')}<p class="sp-note">已保存原职责内的模型建议及完整影响预览；应用后保存新方案并暂停，恢复后先取得新提案。程序已核对结构与原资源，关键目标、范围、写入、资源、权限、预算或原截止变化须由 Human 明确管理。原累计上限和截止继续适用。独立审查未开展，Human 未验收。</p></div>`;
+    return `<div data-unit-revision-preview="${h(a.candidate_version)}"><h4>普通单元局部修订预览</h4><p>新增：${h(names(a.added_units))}。修订：${h(names(a.revised_units))}。受影响：${h(names(a.affected_units))}。具备沿用条件：${h(names(a.eligible_results))}。</p><p>本任务合作累计 ${h(a.usage.attempts)} 次尝试；原授权：${authorizationTerm(a.authorization)}。</p>${a.execution_blockers.map(x=>`<p>${h(x)}</p>`).join('')}${a.units.map(u=>`<details data-unit-revision-unit="${h(u.key)}"><summary>${h(u.title)} · ${h(labels[u.state])}</summary>${u.reasons.map(r=>`<p>${h(reasons[r]||r)}</p>`).join('')}${u.basis?`<p>原职责依据：${h(u.basis.unit_key)} · ${h(u.basis.reason)}</p><p>原定义版本 ${h(u.basis.unit_revision)} · 原任务要求版本 ${h(u.basis.work_requirements_version)}</p><p>原局部目标：${h(u.original_definition?.goal||'新增单元，职责继承原依据')}</p><p>建议局部目标：${h(u.candidate_definition.goal)}</p><p>建议完成要求：${h(u.candidate_definition.acceptance)}</p><p>原资源成员：${h(u.candidate_definition.member.name)} · 职责 ${h(u.candidate_definition.role)}</p>`:''}<p>原前置：${h(names(u.old_depends))}。候选前置：${h(names(u.candidate_depends))}。</p>${u.source?`<p>原状态 ${h(S.state(u.diagnostic.state))} · 准确尝试 ${h(u.source.attempt_id)}</p><p>原运行 ${h(u.source.run_id)} · 原输入 ${h(u.source.input_version)}</p><p>准确证据版本 ${h(u.source.version)}</p>${[...u.diagnostic.lineage_problems,...u.diagnostic.frozen_input_problems].map(x=>`<p>${h(x)}</p>`).join('')}`:''}</details>`).join('')}<p class="sp-note">已保存原职责内的模型建议及完整影响预览；应用后保存新方案并暂停，恢复后先取得新提案。程序已核对结构与原资源，关键目标、范围、写入、资源、权限、预算或原截止变化须由 Human 明确管理。原累计上限和截止继续适用。独立审查未开展。</p></div>`;
   }
   function unitRevisionAppliedView(item){const r=item.teamwork?.plan?.unit_revision_lineage;if(!r)return '';const labels={REVISED_EXISTING:'原单元局部修订',NEW_FROM_DECLARED_DUTY:'原职责内新增',DEPENDENCY_AFFECTED:'依赖受影响'};
     return `<details class="wi-artifacts" data-unit-revision-applied><summary>已应用普通单元局部修订 · 原来源</summary><p>${h(r.reason)}</p><p>重新选定合作责任后，先取得新提案，再按新方案完整依赖执行。原任务要求、累计上限、截止和权限继续适用。</p>${r.units.map(u=>`<details data-unit-revision-origin="${h(u.key)}"><summary>${h(u.title)} · ${h(labels[u.origin_kind])}</summary><p>原目标：${h(u.original_definition?.goal||'新增单元，无旧同名运行')}</p><p>当前局部目标：${h(u.candidate_definition.goal)}</p><p>当前完成要求：${h(u.candidate_definition.acceptance)}</p>${u.basis_origin?`<p>原职责依据：${h(u.basis_origin.basis.unit_key)} · ${h(u.basis_origin.basis.reason)}</p><p>依据单元原目标：${h(u.basis_origin.definition.goal)}</p>${u.basis_origin.source?`<p>依据单元原尝试 ${h(u.basis_origin.source.attempt_id)}</p>`:''}`:''}${u.source?`<p>原状态 ${h(S.state(u.diagnostic.state))} · 原尝试 ${h(u.source.attempt_id)}</p><p>原输入 ${h(u.source.input_version)}</p>`:'<p>无旧同名运行；来源独立记录，首次新方案执行不引用旧运行作为重试。</p>'}</details>`).join('')}</details>`;
@@ -506,8 +506,8 @@
   }
   function artifactView(u,i){const f=u.result?.file_artifacts;
     if(u.result?.state==='HISTORICAL_RETIRED'||u.qualification==='HISTORICAL_RETIRED')return `<div class="wi-artifacts" data-retired-artifact><p>原文件快照保留为历史，已退出当前输入。</p><details><summary>前版历史文件快照</summary><p>原快照版本 ${h(f?.reference?.version||'需核对准确历史记录')}</p>${Object.entries(f?.manifest||{}).map(([name,r])=>`<p>${h(name)} · ${h(r.bytes)} 字节<br>SHA-256 ${h(r.sha256)}</p>`).join('')}</details></div>`;
-    if(!f?.required_outputs?.length)return '';const labels={MISSING:'尚未保存文件证据',CURRENT:'文件版本仍有效',STALE:'文件证据已失效',HISTORICAL_RETIRED:'历史退役前版，保留原快照'};
-    return `<div class="wi-artifacts" data-artifact-state="${h(f.state)}"><p>${h(labels[f.state]||f.state)} · 本地检查 ${h(f.check_status)}</p>${f.problems.map(p=>`<p>${h(p)}</p>`).join('')}<details><summary>产物版本与检查记录</summary>${(f.missing_outputs||[]).map(name=>`<p>缺失声明产物：${h(name)}</p>`).join('')}${Object.entries(f.manifest).map(([name,r])=>`<p>${h(name)} · ${r.bytes} 字节<br>SHA-256 ${h(r.sha256)}</p>`).join('')}${f.checks.map(c=>`<p>${h(c.definition.file)} · ${c.definition.kind==='utf8_section_length'?'正文长度':h(c.definition.kind)} · ${c.passed?'通过':'未通过'}${c.definition.kind==='utf8_section_length'?` · 要求 ${h(c.definition.min_chars)}–${h(c.definition.max_chars)} 字符${Number.isInteger(c.observed_chars)?'，实测 '+h(c.observed_chars):'，无法统计'}`:''}${c.body_repeated_outside?' · 检测到边界外完整重复正文':''}${c.definition.kind==='utf8_section_length'?' · 计数口径：'+(c.definition.counting==='han_digits'?'汉字和数字':'字母和数字'):''}${c.definition.text?' · '+h(c.definition.text):''}</p>`).join('')}<p class="sp-note">保存的是准确回合后的所选字节；独立审查未开展，Human 未验收。</p></details>${u.can_check?S.button('保存并检查文件',`data-artifact-check="${i}"`):'<p class="sp-note">当前运行不能再次保存产物；原快照与检查记录仍保留。</p>'}<p class="sp-note">连续流程自动保存声明产物并执行本地检查，通过后再派发下游；手动保存须先暂停流程。</p></div>`;
+    if(!f?.required_outputs?.length)return '';const labels={MISSING:'尚未保存文件证据',CURRENT:'文件可用',STALE:'文件证据已失效',HISTORICAL_RETIRED:'历史退役前版，保留原快照'};
+    return `<div class="wi-artifacts" data-artifact-state="${h(f.state)}"><p>${h(labels[f.state]||f.state)} · 本地检查 ${h(f.check_status)}</p>${f.problems.map(p=>`<p>${h(p)}</p>`).join('')}<details><summary>产物版本与检查记录</summary>${(f.missing_outputs||[]).map(name=>`<p>缺失声明产物：${h(name)}</p>`).join('')}${Object.entries(f.manifest).map(([name,r])=>`<p>${h(name)} · ${r.bytes} 字节<br>SHA-256 ${h(r.sha256)}</p>`).join('')}${f.checks.map(c=>`<p>${h(c.definition.file)} · ${c.definition.kind==='utf8_section_length'?'正文长度':h(c.definition.kind)} · ${c.passed?'通过':'未通过'}${c.definition.kind==='utf8_section_length'?` · 要求 ${h(c.definition.min_chars)}–${h(c.definition.max_chars)} 字符${Number.isInteger(c.observed_chars)?'，实测 '+h(c.observed_chars):'，无法统计'}`:''}${c.body_repeated_outside?' · 检测到边界外完整重复正文':''}${c.definition.kind==='utf8_section_length'?' · 计数口径：'+(c.definition.counting==='han_digits'?'汉字和数字':'字母和数字'):''}${c.definition.text?' · '+h(c.definition.text):''}</p>`).join('')}<p class="sp-note">保存的是准确回合后的所选字节；独立审查未开展。</p></details>${u.can_check?S.button('保存并检查文件',`data-artifact-check="${i}"`):'<p class="sp-note">当前运行不能再次保存产物；原快照与检查记录仍保留。</p>'}<p class="sp-note">连续流程自动保存声明产物并执行本地检查，通过后再派发下游；手动保存须先暂停流程。</p></div>`;
   }
   const deliveryAction=(action,unit,name)=>`data-delivery-action="${action}" data-delivery-run="${h(unit.run_id)}" data-delivery-file="${h(name)}"`;
   const locateDeliveryButton=(unit,name)=>S.button('在资源管理器中显示',
@@ -543,7 +543,7 @@
     return `<section class="sp-card wi-delivery" data-fixed-delivery="${h(delivery.state)}">
       <div class="sp-row"><h2>${item.teamwork?.plan.mode==='host_experts'?'主持人—专家交付':item.teamwork?.plan.mode==='leader'?'负责人流程交付':'固定流程交付'}</h2><span class="sp-badge">${({CURRENT:'当前交付',SAVED:'已保存交付'})[delivery.state]||'历史交付'}</span></div>
       <p class="sp-note">保存于 ${h(S.when(delivery.recorded_at))}</p>
-      ${delivery.state==='HISTORICAL'?`<p>历史交付版本。${h(flow.result_evidence_issues.join('；'))}</p>`:''}
+      ${delivery.state==='HISTORICAL'?`<p>历史交付文件。${h(flow.result_evidence_issues.join('；'))}</p>`:''}
       ${delivery.units.filter(unit=>unit.final).map(deliveryUnit).join('')}
       ${materials.length?`<details><summary>过程材料与运行</summary>${materials.map(deliveryUnit).join('')}</details>`:''}
       ${deliveryPreview(item,delivery.units)}</section>`;
@@ -629,7 +629,7 @@
     return `<form data-fixed-capability="condition" data-index="${index}" data-condition-draft="${h(key)}">
       ${S.select('处理方式','kind',capabilityConditionKinds,draft.kind)}
       ${S.text('补充说明','note',draft.note,'required maxlength="4000" placeholder="填写资源或环境的实际信息、需要你配合的内容，或说明在哪个后续阶段核对。"')}
-      <p class="sp-note">说明会交给负责人重新规划；执行时仍需核对实际条件。后续核对保留原目标和验收要求。</p>
+      <p class="sp-note">说明会交给负责人重新规划；执行时仍需核对实际条件。后续核对保留原目标和完成要求。</p>
       <button type="submit">保存处理说明</button></form>`;
   }
   function fixedCapabilityRequests(row,presets,editable,used){
@@ -868,7 +868,7 @@
         <div class="wi-runtime-actions">${S.button('刷新运行状态','data-item-action="refresh"')}${compact?takeover:''}</div></div>
       ${compact?`<p class="wi-control-meta">最后核对 ${h(S.when(r.checked_at))}</p>`:
         `<p data-runtime-state="${h(r.state)}">${h(labels[r.state]||r.state)}</p>
-        <p class="sp-note">核对时间：${h(S.when(r.checked_at))}。回合结束与任务验收分别记录。停止后的实际状态请刷新核对。</p>`}
+        <p class="sp-note">核对时间：${h(S.when(r.checked_at))}。停止后的实际状态请刷新核对。</p>`}
       ${held?`<p>人工处理：${h(r.manual_control.note||'已接管')}</p>`:''}${compact?'':takeover}
       ${runControl||(!compact?'<p class="sp-empty">本任务尚无执行尝试。</p>':'')}
       ${compact?`<div class="wi-runtime-options">
@@ -931,7 +931,7 @@
           <details ${row.state==='NEEDS_CAPABILITY'?'open':''}><summary>准备与恢复</summary>${fixedPreparation(item,{allowStart:false})}</details></section></div>
     </section></section>`;
   }
-  const workTabs=[['controls','操作与配置'],['notes','执行纪要'],['trace','执行轨迹'],['delivery','成果与验收'],['usage','额度消耗']];
+  const workTabs=[['controls','操作与配置'],['notes','执行纪要'],['trace','执行轨迹'],['delivery','交付记录'],['usage','额度消耗']];
   function teamworkHref(item,tab='trace',origin){
     const route=current();
     const source=origin??(route.id===item.id?route.origin:null);
@@ -944,7 +944,7 @@
   const chatLink=item=>item.cooperation_conversation
     ?`<a class="wi-work-return" href="${cooperationHref(item.id)}">返回合作聊天</a>`:'';
   const cooperationStageNames={plan:'P · 计划',do:'D · 执行',check:'C · 检查',act:'A · 改进'};
-  const cooperationBriefFields={goal:'任务目标',deliverables:'交付物',constraints:'约束',acceptance:'验收条件'};
+  const cooperationBriefFields={goal:'任务目标',deliverables:'交付物',constraints:'约束',acceptance:'完成要求'};
   const cooperationDrafts=new Map();
   let cooperationView=null;
   const activeCooperation=view=>!!view&&view===cooperationView&&current().conversation===view.id;
@@ -983,9 +983,7 @@
     const referral=maintenanceId?'<a href="#maintenance/'+h(encodeURIComponent(maintenanceId))+'">查看维护记录</a>':'';
     const withImages=text=>images?.length?window.WorkdeskReact.markdownTemplate(text,images):markdown(text);
     if(value.length<=240)return withImages(value)+referral;
-    const end=value.slice(0,220).search(/[。！？!?](?:\s|$)|[。！？]|\n/);
-    const preview=end>0?value.slice(0,end+1):value.slice(0,140)+'…';
-    return withImages(preview)+'<details class="wi-message-more"><summary>'+h(label)+'</summary><div class="markdown">'+markdown(value)+'</div></details>'+referral;
+    return '<details class="wi-message-more"><summary>'+h(label)+'</summary><div class="markdown">'+withImages(value)+'</div></details>'+referral;
   }
 
   function cooperationDeliveries(data){
@@ -1382,7 +1380,7 @@
           <div class="wi-conversation-name"><details class="wi-chat-detail"><summary>任务详情</summary>
             <div class="wi-chat-detail-panel"><div data-cooperation-task-facts></div>
             <a href="${teamworkHref(view,'controls')}">操作与配置</a><a href="${teamworkHref(view,'notes')}">完整执行纪要</a>
-            <a href="${teamworkHref(view,'trace')}">执行轨迹</a><a href="${teamworkHref(view,'delivery')}">成果与验收</a></div></details><h1 data-cooperation-title>正在打开聊天…</h1></div>
+            <a href="${teamworkHref(view,'trace')}">执行轨迹</a><a href="${teamworkHref(view,'delivery')}">交付记录</a></div></details><h1 data-cooperation-title>正在打开聊天…</h1></div>
           <nav class="wi-conversation-actions" aria-label="当前聊天操作">
             <div class="wi-cooperation-toolbar" data-cooperation-toolbar></div>
             <div data-cooperation-summary-host></div>
@@ -1908,7 +1906,8 @@
   }
   function historyState(item){
     const runtime=item.runtime?.state, flow=item.cooperation?.flow;
-    if(item.state==='ACCEPTED')return '已验收';
+    if(item.state==='READY_FOR_ACCEPTANCE'||item.pause_reason)return item.pause_reason||'旧任务已暂停，可查看交付或重新打开。';
+    if(item.state==='ACCEPTED')return '已结束';
     if(item.state!=='OPEN')return states.find(([id])=>id===item.state)?.[1]||item.state;
     if(runtime==='NEEDS_RECONCILIATION'||runtime==='EXIT_UNPROVED')return '运行待核对';
     if(runtime==='WAITING_INPUT')return '等待审批或补充';
@@ -2177,12 +2176,8 @@
   function teamDelivery(item){
     const delivery=fixedDelivery(item), units=(item.cooperation?.units||[]).filter(unit=>
       unit.result?.result_available||Object.keys(unit.result?.file_artifacts?.manifest||{}).length);
-    const accepted=item.state==='ACCEPTED';
-    return `<section class="wi-delivery-intro"><div><h2>${accepted?'已验收':hasDelivery(item)?'交付已保存':'任务成果'}</h2>
-      <p>${accepted?'这项任务已标记验收完成。':hasDelivery(item)?'可预览或下载交付文件，检查后登记验收状态。':'无步骤成果。'}</p></div>
-      ${['OPEN','READY_FOR_ACCEPTANCE'].includes(item.state)&&!waitingRun(item)&&
-        !['RUNNING','WAITING_INPUT','NEEDS_RECONCILIATION','EXIT_UNPROVED'].includes(item.runtime?.state)&&!item.cooperation?.flow?.running&&
-        (hasDelivery(item)||item.state==='READY_FOR_ACCEPTANCE')?S.button('登记验收','data-team-acceptance'):''}</section>
+    return `<section class="wi-delivery-intro"><div><h2>${hasDelivery(item)?'伙伴交付':'任务成果'}</h2>
+      <p>${hasDelivery(item)?'可预览或下载交付文件。需要修改时，回到原工作继续。':'暂无交付。'}</p></div></section>
       ${delivery||`<section class="wi-note-card"><h2>已保存步骤成果</h2>${units.length?units.map(unit=>
         `<div class="wi-row-line"><strong>${h(unit.title)}</strong><span>${h(attemptLabel(unit.result))}</span>${S.button('查看来源','data-team-run="'+h(unit.latest_run_id||unit.lineage?.source?.run_id||'')+'"')}</div>`).join(''):
         '<p class="wi-empty">暂无已保存的文件或文字成果。</p>'}</section>`}`;
@@ -2347,7 +2342,7 @@
       ${stale?`<p role="status">任务已在别处更新，本次编辑已保留。请先核对修改。</p>
         ${S.button('放弃本次修改并读取最新设置','data-task-draft-reset')}`:''}
       <button type="submit" ${stale?'disabled':''}>保存任务</button>
-      <p class="sp-note">执行回复与任务验收分别记录。调整项目归属会保留历史执行与文件位置。</p>
+      <p class="sp-note">调整项目归属会保留历史执行与文件位置。</p>
     </form>`;
   }
   function recordEditor(item){
@@ -2428,10 +2423,9 @@
     </div>`;
   }
   function projectTaskStatus(item){
-    if(item.state==='ACCEPTED')return '已验收';
+    if(item.state==='READY_FOR_ACCEPTANCE'||item.pause_reason)return item.pause_reason||'旧任务已暂停，可查看交付或重新打开。';
+    if(item.state==='ACCEPTED')return '已结束';
     if(item.state==='OPEN'){
-      if(item.result_decision==='return')return '成果已退回';
-      if(item.result_decision==='accept')return '成果已接受';
       return item.delivery_saved||item.result_task_id?'已交付':item.mode?'方案已保存':'已登记';
     }
     return states.find(([key])=>key===item.state)?.[1]||'待查看';
@@ -2465,7 +2459,7 @@
   function taskDirectoryRows(){
     const {project,state}=taskFilters;
     const rows=v.data.work_items.filter(item=>(project==='all'||(item.project_id||'unfiled')===project)&&
-      (state==='all'||(state==='acceptance'?item.needs_acceptance:item.state===state)));
+      (state==='all'||item.state===state));
     return `<p class="wi-directory-count" role="status">${rows.length} 项任务</p>${rows.length?
       `<div class="wi-directory-list">${rows.map(item=>{
         const mode=teamworkModes[item.mode]||'';
@@ -2476,7 +2470,7 @@
           <div><a class="wi-directory-title" href="${contextualTaskHref(item,'tasks')}">${h(item.title)}</a>
           <p class="wi-directory-meta">${h(projectName(item.project_id))}${mode?` · ${h(mode)}`:''}</p>
           ${goal?`<p class="wi-directory-goal">${h(goal)}</p>`:''}</div>
-          <div class="wi-directory-status"><span class="wi-project-state">${h(item.needs_acceptance?'待验收':projectTaskStatus(item))}</span>
+          <div class="wi-directory-status"><span class="wi-project-state">${h(projectTaskStatus(item))}</span>
           ${acceptance?`<a href="${acceptance}">查看成果</a>`:''}${deleteTaskButton(item)}</div>
         </article>`;
       }).join('')}</div>`:'<p class="sp-empty">没有匹配的任务。</p>'}`;
@@ -2506,7 +2500,7 @@
     if(field.name==='goal')prepareTask(field.form);
     else delete field.dataset.suggested;
   });
-  const directoryHeading='<header class="sp-heading"><div><h1>任务</h1><p>查看普通任务和各个项目的进度及验收状态。</p></div></header>';
+  const directoryHeading='<header class="sp-heading"><div><h1>任务</h1><p>查看普通任务和各个项目的进度和交付记录。</p></div></header>';
   function taskDirectory(){
     const activeProjects=new Set(v.projects.map(p=>p.id));
     if(!['all','unfiled'].includes(taskFilters.project)&&!activeProjects.has(taskFilters.project))taskFilters.project='all';
@@ -2515,7 +2509,7 @@
       ${v.error?`<p class="sp-error" role="alert">${h(v.error)}</p>`:''}
       <div class="wi-directory-filters" data-task-directory-filters>
         ${S.select('项目','project',[['all','全部项目'],['unfiled','普通任务'],...v.projects.map(p=>[p.id,p.name])],taskFilters.project)}
-        ${S.select('任务状态','state',[['all','全部状态'],['acceptance','待验收'],...states.filter(([key])=>key!=='READY_FOR_ACCEPTANCE')],taskFilters.state)}
+        ${S.select('任务状态','state',[['all','全部状态'],...states],taskFilters.state)}
       </div>
       <div data-task-directory-results>${taskDirectoryRows()}</div>
       <details class="sp-card wi-directory-create" ${v.data.work_items.length?'':'open'}><summary>新建任务</summary>
@@ -2643,22 +2637,6 @@
       link.setAttribute('aria-current',link.dataset.teamTab===tab?'page':'false');
     if(tab==='usage')void loadTaskUsage(item.id,switching);
     if(tab==='record')mountTeamRecord(item);
-  }
-  async function acceptDelivery(item){
-    const seq=v.seq;
-    if(!await S.confirm('登记任务验收','确认你已检查交付成果，并将这个任务标为已验收。',item.title))return;
-    if(seq!==v.seq||current().id!==item.id||v.busy)return;
-    v.busy=true;busy(true);
-    try{
-      await S.command('work-item.update',{id:item.id,revision:item.revision,changes:{state:'ACCEPTED'}});
-    }catch(e){
-      if(seq===v.seq&&current().id===item.id)toast(e.message);
-      return;
-    }finally{
-      v.busy=false;
-      if(seq===v.seq&&current().id===item.id)busy(false);
-    }
-    if(seq===v.seq&&current().id===item.id)await load();
   }
 
   function runDetails(item,run){
@@ -2847,7 +2825,7 @@
     }
   }
   document.addEventListener('click',event=>{
-    const target=event.target.closest('[data-team-tab], [data-team-step], [data-team-run], [data-team-thoughts], [data-team-refresh], [data-team-more], [data-team-acceptance], [data-team-usage-refresh]');
+    const target=event.target.closest('[data-team-tab], [data-team-step], [data-team-run], [data-team-thoughts], [data-team-refresh], [data-team-more], [data-team-usage-refresh]');
     const route=current(),item=v.data?.work_items[0];
     if(!target||!route.active||route.id!==item?.id||!item?.teamwork||!$('#main').contains(target)||v.busy)return;
     if(target.hasAttribute('data-team-usage-refresh')){
@@ -2864,10 +2842,6 @@
     }
     if(target.hasAttribute('data-team-more')){
       showMoreTrace(item,target);
-      return;
-    }
-    if(target.hasAttribute('data-team-acceptance')){
-      acceptDelivery(item);
       return;
     }
     if(target.dataset.teamTab){
@@ -3129,7 +3103,7 @@
     if(!unit?.artifact||!Object.hasOwn(unit.manifest,name))throw Error('该文件不在已保存的交付里。');
     const query={item:item.id,run:unit.run_id,version:unit.artifact.version,file:name};
     const data=await S.request('fixed-artifact-preview?'+new URLSearchParams(query));
-    if(data.sha256!==unit.manifest[name].sha256)throw Error('返回的文件与交付版本不一致。');
+    if(data.sha256!==unit.manifest[name].sha256)throw Error('返回的文件与交付记录不一致。');
     return {...query,query,data};
   }
   function downloadDeliveryFile(preview){

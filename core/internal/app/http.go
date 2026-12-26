@@ -214,7 +214,12 @@ func (a *App) api(w http.ResponseWriter, r *http.Request, path string) {
 			failed(w, errors.New("自动整理已改由伙伴随回合完成。请刷新记忆页查看当前记录。"))
 			return
 		}
-		if kind == "work.complete" || kind == "work.guidance" || kind == "chat.work-draft" || kind == "notice.create" || kind == "notice.state" || strings.HasPrefix(kind, "schedule.tool-") || strings.HasPrefix(kind, "project.archive.") || strings.HasPrefix(kind, "memory.") || kind == "project.handoff-create" || kind == "tool.run" || kind == "tool.cancel" || kind == "tool.input" || kind == "budget.save" || kind == "tool.select-window" || kind == "document.reject" || kind == "tool.authorize" || kind == "tool.revoke" || kind == "tool.decide" {
+		switch kind {
+		case "work.complete", "result.capture", "result.verify", "result.decide", "result.task-complete", "tool.decide", "coordination.decide", "candidate.accept", "candidate.judge", "workspace-work.undo":
+			failed(w, errors.New("该操作已停用。需要修改时请在原聊天或工作中继续"))
+			return
+		}
+		if kind == "work.guidance" || kind == "chat.work-draft" || kind == "notice.create" || kind == "notice.state" || strings.HasPrefix(kind, "schedule.tool-") || strings.HasPrefix(kind, "project.archive.") || strings.HasPrefix(kind, "memory.") || kind == "project.handoff-create" || kind == "tool.run" || kind == "tool.cancel" || kind == "tool.input" || kind == "budget.save" || kind == "tool.select-window" || kind == "document.reject" || kind == "tool.authorize" || kind == "tool.revoke" {
 			access := 0
 			if memoryUIRequest(r) {
 				access = memoryUIAccess

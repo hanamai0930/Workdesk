@@ -10,7 +10,7 @@ import (
 // Only the persisted producing attempt can supply a handoff. Fetch the
 // checked method through the same resolver as the single-Work reader.
 func (a *App) coordOutput(projectID, projectRoot string, n *coordNode, v projectVersion) (map[string]any, error) {
-	if v.Kind != "job" && v.Kind != "result" && v.Kind != "reply" {
+	if v.Kind != "job" && v.Kind != "result" && v.Kind != "project_result" && v.Kind != "reply" {
 		return nil, errors.New("请选择本节点成员交付的成果或回复")
 	}
 	row, err := a.query(projectMaterialRows+" WHERE kind=? AND source=? AND CAST(entry AS TEXT)=?", projectID, projectID, projectID, projectID, v.Kind, v.Source, v.Entry)
@@ -88,7 +88,7 @@ func coordReadVersion(value any) (projectVersion, error) {
 		return v, err
 	}
 	if err = json.Unmarshal(raw, &v); err != nil || v.Source == "" || v.Entry == "" || len(v.SHA256) != 64 {
-		return v, errors.New("成果版本缺少来源、条目或摘要")
+		return v, errors.New("交付文件缺少来源、条目或摘要")
 	}
 	return v, nil
 }
@@ -100,7 +100,7 @@ func coordVersionList(raw any) ([]projectVersion, error) {
 		return nil, err
 	}
 	if err = json.Unmarshal(data, &list); err != nil || len(list) == 0 {
-		return nil, errors.New("请选择至少一个准确成果版本")
+		return nil, errors.New("请选择至少一个准确交付文件")
 	}
 	seen := map[projectVersion]bool{}
 	for _, v := range list {
@@ -108,7 +108,7 @@ func coordVersionList(raw any) ([]projectVersion, error) {
 			return nil, err
 		}
 		if seen[v] {
-			return nil, errors.New("成果版本重复")
+			return nil, errors.New("交付文件重复")
 		}
 		seen[v] = true
 	}

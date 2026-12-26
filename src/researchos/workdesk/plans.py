@@ -44,7 +44,7 @@ class PlanCommands:
                     self.s.profiles.selection_snapshot(**{k:reviewer[k] for k in ('provider','model','effort','tier')}),
                     item.get('review_budget',{'tools':12}))
             gate=item.get('gate','reviewed' if reviewer else 'validated')
-            if gate not in {'validated','reviewed','integrated','accepted'}:raise ValueError('依赖成果门槛不支持。')
+            if gate not in {'validated','reviewed','integrated'}:raise ValueError('依赖成果门槛不支持。')
             if gate=='reviewed' and not reviewer:raise ValueError('缺指定独立审查者。')
             input_from=item.get('input_from')
             if input_from and input_from not in edges[item['key']]:raise ValueError('材料来源必须是本项已声明的直接依赖。')
@@ -60,8 +60,8 @@ class PlanCommands:
         value={'id':uid(),'project_id':project,'chain_id':chain,'title':text(p.get('title','协作方案'),160),
                'dialogue_id':d['id'] if d else None,'dialogue_revision':d['revision'] if d else None,
                'items':items,'state':'PROPOSED','decision':None,'queue_state':'PAUSED','created':time.time(),
-               'previous_plan':prior['id'] if prior else None}
-        value['version']=digest({k:value[k] for k in ('project_id','chain_id','dialogue_id','dialogue_revision','items','previous_plan')})
+               'previous_plan':prior['id'] if prior else None,'delivery_mode':'partner'}
+        value['version']=digest({k:value[k] for k in ('project_id','chain_id','dialogue_id','dialogue_revision','items','previous_plan','delivery_mode')})
         if prior:
             prior.update(state='SUPERSEDED',queue_state='PAUSED');self.put(db,'plan',prior)
         self.put(db,'plan',value);return {'plan':value,'no_dispatch':True,'requires_new_decision':True}
@@ -80,10 +80,19 @@ class PlanCommands:
             visiting.remove(key);done.add(key)
         for key in edges:visit(key)
 
-    def current_plan(self,db,p):
+    def legacy_hold(self,db,plan):
+        # Legacy plans also used a manual verdict when no checks were configured.
+        if any(item.get('gate') == 'accepted' or (
+                plan.get('delivery_mode') != 'partner' and not self.store.task(item['task_id'],db)['spec']['checks'])
+                for item in plan['items']):
+            return '旧方案要求用户确认成果后继续，队列已暂停。请修订依赖条件并重新确认执行范围。'
+        return ''
+
+    def current_plan(self,db,p,*,pausing=False):
         plan=self.get(db,'plan',p.get('plan_id'))
         if plan['version']!=p.get('version'):raise ValueError('方案版本不一致。')
         if plan['state']=='SUPERSEDED':raise ValueError('方案已有修订，旧版本不能继续。')
+        if not pausing and (reason := self.legacy_hold(db,plan)):raise ValueError(reason)
         if plan['dialogue_id']:
             d=self.get(db,'dialogue',plan['dialogue_id'])
             if d['revision']!=plan['dialogue_revision']:raise ValueError('讨论目标/上下文已变化，需修订方案与决定。')
@@ -99,7 +108,7 @@ class PlanCommands:
         self.put(db,'plan',plan);return {'plan':plan,'no_dispatch':True,'human_stage_acceptance':False}
 
     def plan_queue(self,db,p):
-        plan=self.current_plan(db,p);action=p.get('action')
+        action=p.get('action');plan=self.current_plan(db,p,pausing=action=='pause')
         if 'activation' in p and p['activation']!=(plan.get('queue_activation') or plan['version']):
             raise ValueError('队列已再次启用，请核对当前运行。')
         if action not in {'enable','pause','tick'}:raise ValueError('队列操作不支持。')

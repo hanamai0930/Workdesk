@@ -10,7 +10,7 @@ export function CodePreview({file,data,start,blocked}:{file:ResultFile;data:Code
   useEffect(()=>{const ctl=new AbortController();setError('');
     if(!baseline&&!revision){setEvidence(data);return;}
     core.request(file.route+(baseline?'&'+new URLSearchParams({baseline_file:baseline}):''),{signal:ctl.signal}).then(v=>{
-      if(ctl.signal.aborted)return;if(v.sha256!==file.sha256)throw Error('成果版本已变化。');setEvidence(v);
+      if(ctl.signal.aborted)return;if(v.sha256!==file.sha256)throw Error('交付文件已变化。');setEvidence(v);
     }).catch(e=>{if(!ctl.signal.aborted)setError(e.message);});return()=>ctl.abort();
   },[baseline,revision,data,file.route,file.sha256]);
   useEffect(()=>{if(!job)return;const ctl=new AbortController();let timer:ReturnType<typeof setTimeout>;

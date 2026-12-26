@@ -10,7 +10,7 @@ import {UnarchivedFiles} from './workspace-delivery-preview';
 import './workspace-full-record.css';
 
 type VersionTab='before'|'after'|'diff';
-type Category='委托'|'分工'|'工作端事件'|'工具调用'|'审批'|'失败与重试'|'文件版本'|'交付与验收';
+type Category='委托'|'分工'|'工作端事件'|'工具调用'|'审批'|'失败与重试'|'工作文件'|'交付记录';
 type Entry={
   id:string;at?:number;round?:number;actor:string;type:Category;title:string;body?:string;
   legacy?:{work:string;attempt:string};delivered?:boolean;images?:OutputImage[];
@@ -49,7 +49,7 @@ function stage(event:TaskEvent,index:Map<string,number>,actor:string):Entry|unde
       return {...base,actor:event.kind==='native_human_response_recorded'?'你':actor,type:'审批',
         title:({'native_request_waiting':'等待工作端审批',approval_requested:'收到审批请求','tool.authorized':'工具授权已登记','extension.authorized':'扩展授权已登记','native_human_response_recorded':'已登记审批回复'} as Record<string,string>)[event.kind],
         body:body(p.response||p.parameters||p.method||p.reason)};
-    case 'work_result_capture_pending':return {...base,type:'失败与重试',title:'成果快照待保存',body:label};
+    case 'work_result_capture_pending':return {...base,type:'失败与重试',title:'交付文件未核实',body:label};
     case 'attachment_read_failed':
     case 'restart_requires_reconciliation':
     case 'model_request_http_error':
@@ -57,14 +57,14 @@ function stage(event:TaskEvent,index:Map<string,number>,actor:string):Entry|unde
       return {...base,type:'失败与重试',title:'运行需要核对',body:label||body(p.status||p.class)};
     case 'work_result_captured':{
       const files=Object.keys(object(p.files));
-      return {...base,type:files.length?'文件版本':'交付与验收',title:files.length?'成果快照已保存':'已保存回复 · 无文件快照',
+      return {...base,type:files.length?'工作文件':'交付记录',title:files.length?'已记录交付文件':'已记录伙伴回复',
         body:body(files.length?p.files:p.snapshot_hash),
         version:event.attempt_id&&files.length?{attempt:event.attempt_id,tab:'after'}:undefined};
     }
-    case 'workspace_work_undone':return {...base,actor:'你',type:'文件版本',title:'撤销本轮文件修改',
+    case 'workspace_work_undone':return {...base,actor:'你',type:'工作文件',title:'撤销本轮文件修改',
       body:body({'文件':p.file,'撤销前':p.before_undo,'恢复为':p.after_undo}),
       version:event.attempt_id?{attempt:event.attempt_id,tab:'before'}:undefined};
-    case 'work_result_human_decision':return {...base,actor:'你',type:'交付与验收',title:p.value==='accept'?'已验收交付版本':'已退回交付版本',body:body(p.note)};
+    case 'work_result_human_decision':return {...base,actor:'你',type:'交付记录',title:p.value==='accept'?'历史记录 · 已接受交付':'历史记录 · 已退回交付',body:body(p.note)};
     default:return undefined;
   }
 }
@@ -310,7 +310,6 @@ export function WorkspaceFullRecord({work,view,onVersion}:{
       links:[{label:'打开'+roomName(item.origin.channel)+' '+(item.origin.side==='chat'?'Chat':'Work'),href:workspaceHref(item.origin.chat_id,item.origin.channel,item.origin.side)},
         ...(item.references||[]).map(quote=>({label:'打开引用原文',href:quoteHref({...view,chatId:item.origin.chat_id,channel:item.origin.channel},quote)})),
         ...(item.context_sources||[]).map(source=>({label:'查看本轮参考原文',href:source.href}))],
-      version:work.file||work.files?.length?{attempt:item.attempt_id,tab:'before'}:undefined,
     }));
     for(const [i,round] of work.rounds.entries()){
       const actor=partnerName(work.partner_id);
@@ -322,8 +321,8 @@ export function WorkspaceFullRecord({work,view,onVersion}:{
       if(round.version){
         const files=round.version.manifest?Object.entries(round.version.manifest):work.file&&round.version.sha256?[[work.file,{sha256:round.version.sha256}]] as const:[];
         if(files.length)timeline.push({
-          id:round.attempt_id+'/version',round:i+1,at:round.version.at,actor,type:round.delivery?'交付与验收':'文件版本',
-          title:(round.delivery?'交付 · ':'文件版本 · ')+files[0][0]+(files.length>1?` 等 ${files.length} 个文件`:''),
+          id:round.attempt_id+'/version',round:i+1,at:round.version.at,actor,type:round.delivery?'交付记录':'工作文件',
+          title:(round.delivery?'交付 · ':'工作文件 · ')+files[0][0]+(files.length>1?` 等 ${files.length} 个文件`:''),
           body:files.map(([file,version])=>file+' · SHA-256 '+version.sha256).join('\n'),links,version:{attempt:round.attempt_id,tab:'after'},
         });
       }
@@ -344,7 +343,7 @@ function inScope(entry:Entry,scope:Scope){
   switch(scope){
     case '全部记录':return true;
     case '本轮回复':return entry.title.endsWith('本轮回复');
-    case '文件与交付':return !!entry.legacy||entry.type==='文件版本'||entry.type==='交付与验收';
+    case '文件与交付':return !!entry.legacy||entry.type==='工作文件'||entry.type==='交付记录';
     case '审批':return entry.type===scope;
     case '失败与重试':return entry.type===scope||entry.type==='工具调用'&&entry.title.endsWith(' · 失败');
     case '关键过程':
@@ -376,7 +375,7 @@ function keyEvents(entries:Entry[]){
 }
 
 function searchRank(entry:Entry){
-  return (entry.type==='交付与验收'||entry.type==='文件版本'&&entry.version)?0:
+  return (entry.type==='交付记录'||entry.type==='工作文件'&&entry.version)?0:
     entry.title.endsWith('本轮回复')?1:entry.type==='工具调用'?3:2;
 }
 
@@ -454,7 +453,7 @@ function RecordTimeline({entries,rounds,focus,loading,unavailable,onRefresh,onVe
       {!!entry.images?.length&&expanded.has(entry.id)&&<OutputImages images={entry.images}/>}
       {(entry.links||entry.version)&&<div className="tabline">
         {entry.links?.map((link,i)=><a className="chip" key={link.href+i} href={link.href}>{link.label}</a>)}
-        {entry.version&&onVersion&&<button className="chip" type="button" onClick={()=>onVersion(entry.version!.attempt,entry.version!.tab)}>查看文件版本</button>}
+        {entry.version&&onVersion&&<button className="chip" type="button" onClick={()=>onVersion(entry.version!.attempt,entry.version!.tab)}>查看工作文件</button>}
       </div>}
       {!entry.body&&!entry.links&&!entry.version&&<p>此事件已记录状态和时间。</p>}
     </details>)}</div>
@@ -495,8 +494,8 @@ function teamEntries(item:TeamRecord) {
         body:[revision.goal,revision.constraints_text,revision.acceptance].filter(Boolean).join('\n\n'),links:[origin]});
     }
     if(revision.state==='ACCEPTED'&&revision.state!==prior?.state)
-      add({id:'accept/'+revision.revision,at:revision.updated,actor:'你',type:'交付与验收',title:'已登记任务验收',
-        links:[{label:'查看交付与验收',href:taskHref+'/delivery'}]});
+      add({id:'accept/'+revision.revision,at:revision.updated,actor:'你',type:'交付记录',title:'历史记录 · 已接受交付',
+        links:[{label:'查看交付记录',href:taskHref+'/delivery'}]});
   }
   for(const [i,quote] of contract.quotes.entries())
     add({id:'quote/'+i,at:contract.created,actor:'你',type:'委托',title:'引用来源消息',body:quote.text,
@@ -521,8 +520,8 @@ function teamEntries(item:TeamRecord) {
     if(!result.exact_identity||/^(FAILED|INTERRUPTED|SEND_UNKNOWN|STOP_UNKNOWN|ORPHANED_UNKNOWN)/.test(result.state))
       add({id:run.id+'/problem',at:result.ended_at,...trace,type:'失败与重试',title:unit.title+' · '+workState(result.state),links});
     if(result.file_artifacts)
-      add({id:run.id+'/version',at:result.file_artifacts.created,...trace,type:'文件版本',
-        title:unit.title+' · 保存文件版本',body:Object.entries(result.file_artifacts.manifest).map(([file,value])=>file+' · SHA-256 '+value.sha256).join('\n'),links});
+      add({id:run.id+'/version',at:result.file_artifacts.created,...trace,type:'工作文件',
+        title:unit.title+' · 保存工作文件',body:Object.entries(result.file_artifacts.manifest).map(([file,value])=>file+' · SHA-256 '+value.sha256).join('\n'),links});
   }
   const flow=item.cooperation.flow.record;
   if(flow&&['PAUSED','BLOCKED'].includes(flow.state)){
@@ -535,8 +534,8 @@ function teamEntries(item:TeamRecord) {
     const links=Object.keys(unit.manifest||{}).map(file=>({label:'打开 '+file,
       href:taskHref+'/delivery/'+encodeURIComponent(unit.run_id)+'/'+encodeURIComponent(file)}));
     add({id:unit.run_id+'/delivery',at:delivery.recorded_at,actor:run?partnerName(run.input.unit.member.provider):'Workdesk',
-      type:'交付与验收',title:'已交付 · '+unit.title,body:visibleReply(run?.result.answer),
-      links:[...links,{label:'查看交付与验收',href:taskHref+'/delivery'}]});
+      type:'交付记录',title:'已交付 · '+unit.title,body:visibleReply(run?.result.answer),
+      links:[...links,{label:'查看交付记录',href:taskHref+'/delivery'}]});
   }
   return entries;
 }

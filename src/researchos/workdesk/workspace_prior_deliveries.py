@@ -4,7 +4,7 @@ from pathlib import PurePosixPath
 import re
 
 from . import memory_privacy, workspace
-from .workspace_work import delivery_attempts, delivery_manifest
+from .workspace_work import delivery_attempts, delivery_manifest, display_title
 
 
 def supported(file, size):
@@ -27,6 +27,7 @@ def catalog(service, chat_id, query=''):
             origin = work['origin']['chat_id']
             if project not in projects or chats.get(origin) != project or memory_privacy.protected_work(work):
                 continue
+            work['title'] = display_title(work)
             for number, attempt in enumerate(delivery_attempts(work), 1):
                 version = work['versions'].get(attempt)
                 if not version:

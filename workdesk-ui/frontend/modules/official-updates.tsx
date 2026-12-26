@@ -74,6 +74,9 @@ function VersionHistory({agent,disabled,change}:{agent:Agent;disabled:boolean;ch
 export function OfficialUpdates(){
   const [expanded,setExpanded]=useState('');
   const [snapshot,setSnapshot]=useState<Snapshot>(),[release,setRelease]=useState(false),[error,setError]=useState(''),[busy,setBusy]=useState(false);
+  useEffect(()=>{
+    if(snapshot)window.dispatchEvent(new CustomEvent('workdesk:official-updates',{detail:{last_check_id:snapshot.last_check_id,agents:snapshot.agents}}));
+  },[snapshot]);
   const active=useRef(false),version=useRef(0),editing=useRef(false);
   const retry=useRef<{key:string;id:string}|null>(null),wake=useRef<()=>void>(()=>{});
   useEffect(()=>{

@@ -1,5 +1,4 @@
-"""Workspace assignments with native results and verified file versions."""
-from difflib import unified_diff
+"""Workspace assignments with partner deliveries and verified file references."""
 from hashlib import sha256
 import json
 from pathlib import Path, PureWindowsPath
@@ -18,8 +17,8 @@ from .workspace_objects import NATIVE_LOCATORS, NATIVE_OBJECT_LIMIT, blob_path, 
 
 SEND = 'workspace-work.send'
 FOLLOW_UP = 'workspace-work.follow-up'
-UNDO = 'workspace-work.undo'
-COMMANDS = {SEND, FOLLOW_UP, UNDO, supplements.QUEUE, supplements.CANCEL, supplements.DRAIN}
+LOCATE = 'workspace-work.locate'
+COMMANDS = {SEND, FOLLOW_UP, LOCATE, supplements.QUEUE, supplements.CANCEL, supplements.DRAIN}
 KIND = 'workspace_work'
 INPUT_KIND = 'workspace_work_round_input'
 MAX_TARGETS = 8
@@ -67,6 +66,20 @@ def delivery_attempts(work):
     return [legacy['attempt_id']] if legacy else []
 
 
+def display_title(work):
+    if not work.get('automatic_title'):
+        return work['title']
+    if memory_privacy.protected_work(work):
+        return '工作任务'
+    # Older automatic titles were excerpts of the original request.
+    if work.get('partner_title'):
+        return work['partner_title']
+    files = work_files(work)
+    if not files and work.get('delivery'):
+        files = list(delivery_manifest(work, work['delivery']))
+    return Path(files[0]).name if files else '伙伴工作'
+
+
 def target_path(name):
     name = workspace.relative(name)
     if any(c in '<>"|?*' or ord(c) < 32 for c in name) or any(
@@ -83,27 +96,13 @@ def target_names(values):
     return names
 
 
-def compare_text(before, after, left, right):
-    if not before and not after:
-        return ''
-    if before and after and version_of(before) == version_of(after):
-        return ''
-    samples = [(item or {}).get('content', '' if item is None else None) for item in (before, after)]
-    if None in samples:
-        return '文件字节已变化，可分别打开或下载这两个版本。'
-    name = (before or after)['file']
-    lines = unified_diff(samples[0].splitlines(True), samples[1].splitlines(True),
-                         fromfile=f'{name}（{left}）', tofile=f'{name}（{right}）')
-    return ''.join(line if line.endswith('\n') else line + '\n\\ No newline at end of file\n' for line in lines)
-
-
 class WorkspaceWork:
     def __init__(self, service):
         self.s = service
         self.c = service.collaboration
 
     def handlers(self):
-        return {SEND: self.send, FOLLOW_UP: self.follow_up, UNDO: self.undo,
+        return {SEND: self.send, FOLLOW_UP: self.follow_up, LOCATE: self.locate,
                 supplements.QUEUE: lambda db, body: supplements.enqueue(self, db, body),
                 supplements.CANCEL: lambda db, body: supplements.cancel(self, db, body),
                 supplements.DRAIN: lambda db, body: supplements.drain(self, db, body)}
@@ -113,32 +112,7 @@ class WorkspaceWork:
 
     def follow_up(self, db, payload):
         work = self.c.get(db, KIND, payload.get('id'))
-        if 'chat_revision' not in payload:
-            return self.launch(db, payload, work)
-        from .workspace_chats import KIND as CHAT
-        room = self.s.workspace_chats.room(db, payload.get('chat_id'), payload.get('channel'))
-        revision = payload['chat_revision']
-        if payload.get('side') != 'chat' or type(revision) is not int or revision != room['revision']:
-            raise ValueError('聊天已更新，请查看最新消息后再发送。')
-        if 'source_message_id' in payload:
-            raise ValueError('续改消息已有来源，请核对后再发送。')
-        text = bounded_text(payload.get('text'), '委托指令')
-        message = {'id': uid(), 'revision': 1, 'role': 'user', 'text': text, 'at': time.time(),
-                   'command_id': self.s.command_identity, 'location': {**room['location'], 'side': 'chat'},
-                   'mentions': [], 'mode': 'parallel', 'work_id': work['id'], 'references': [],
-                   'quotes': self.s.workspace_chats.quotes(db, room, payload.get('references', []))}
-        memory_privacy.begin_review(message, payload['channel'], work['partner_id'],
-                                    scope=payload.get('memory_scope', 'auto'))
-        memory_privacy.inherit(message, work.get('memory_privacy'))
-        if payload.get('object_references'):
-            message['object_references'] = self.object_references(db, room['project_id'], payload['object_references'], allow_deliveries=True)
-        room['messages'].append(message)
-        self.s.discussion_rooms.save(db, room)
-        chat = self.s.workspace_chats.chat(db, payload['chat_id'])
-        chat['updated'] = room['updated']
-        self.c.put(db, CHAT, chat)
-        request = {key: value for key, value in payload.items() if key != 'chat_revision'}
-        return self.launch(db, {**request, 'text': text, 'source_message_id': message['id']}, work)
+        return self.launch(db, payload, work)
 
     def current_target(self, root, name):
         root = Path(root).absolute()
@@ -189,7 +163,7 @@ class WorkspaceWork:
     def launch(self, db, payload, work):
         if work and work.get('supplements'):
             raise ValueError('还有待处理的补充，请先查看或取消排队内容。')
-        fields = {'chat_id', 'channel', 'side', 'text', 'targets', 'sha256', 'references', 'object_references', 'deliver', 'source_message_id', 'memory_scope'}
+        fields = {'chat_id', 'channel', 'side', 'text', 'targets', 'sha256', 'references', 'object_references', 'deliver', 'source_message_id', 'memory_scope', 'chat_revision'}
         if work:
             fields.update({'id', 'based_on_attempt_id', 'base_mode'})
         else:
@@ -219,6 +193,14 @@ class WorkspaceWork:
                 item['id'] == source_message_id and item['role'] == 'user' and item['text'] == text and
                 item.get('command_id') == self.s.command_identity for item in room['messages'])):
             raise ValueError('请核对当前聊天指令。')
+        record_chat = 'chat_revision' in payload
+        if record_chat:
+            revision = payload['chat_revision']
+            if side != 'chat' or type(revision) is not int or revision != room['revision']:
+                raise ValueError('聊天已更新，请查看最新消息后再发送。')
+            if 'source_message_id' in payload:
+                raise ValueError('委托消息已有来源，请核对后再发送。')
+            source_message_id = uid()
         project_id = chat['project_id']
         self.s.workspace_chats.locations.require_work(db, project_id)
         project = self.s.file_inspector.project(db, project_id)
@@ -251,11 +233,11 @@ class WorkspaceWork:
         from .generated_images import image_title_prompt
         goal = text + image_title_prompt(text) + context
         if base_attempt:
-            goal += '\n\n本轮以已核对的上一版本为基础。'
+            goal += '\n\n请按当前工作区中的文件继续。'
         elif payload.get('base_mode') == 'current':
-            goal += '\n\n用户明确选择按当前文件版本继续。'
+            goal += '\n\n用户明确选择按当前文件继续。'
         if names:
-            goal += '\n\n本轮交付的工作区相对路径及改前版本（空值表示待新建）：\n' + json.dumps(baselines, ensure_ascii=False)
+            goal += '\n\n本轮交付的工作区相对路径及改前校验信息（空值表示待新建）：\n' + json.dumps(baselines, ensure_ascii=False)
         if excerpts:
             goal += '\n\n用户选定的素材：\n' + json.dumps(excerpts, ensure_ascii=False)
         goal += self.object_context(objects)
@@ -265,7 +247,7 @@ class WorkspaceWork:
             goal += ('\n在工作区中保存全部指定文件。完成后说明改动和交付文件。' if deliver else
                      '\n根据本轮指令处理上述文件并说明进展，整项工作在后续回合交付。')
         else:
-            goal += ('\n交付时请在最终回复中写明实际结果。有文件产物时，使用工作端的交付功能或给出以文件名为标签的工作区文件链接。' if deliver else
+            goal += ('\n交付时请在最终回复中写明实际结果。有文件产物时，使用工作端的交付功能或明确列入本轮交付清单，正文链接仅供参考。' if deliver else
                      '\n根据本轮指令执行并说明实际进展，整项工作在后续回合交付。')
 
         migration = None
@@ -399,9 +381,8 @@ class WorkspaceWork:
         instruction['configuration']={'model':spec['model'],'effort':spec['effort'],'work_access':access,
                                       'work_access_label':access_mode.get('label'),
                                       'source_label':binding.get('source_label')}
-        if work:
-            instruction['baseline_assets'] = {path: freeze_blob(self.s, db, value) for path, value in targets.items() if value is not None}
-        else:
+        instruction['file_reference'] = True
+        if not work:
             work = {'id': 'workspace-work:' + task['id'], 'task_id': task['id'], 'project_id': project_id,
                     'origin': origin, 'title': title, 'file': name, 'files': names, 'partner_id': task['spec']['provider'],
                     'created': instruction['at'], 'instructions': [], 'source_messages': [], 'versions': {}, 'delivery': None,
@@ -422,6 +403,21 @@ class WorkspaceWork:
                 work['source_messages'].append({**message, 'location': location,
                                                 'text_sha256': text_hash(message['text']),
                                                 'href': workspace_message_href(location, message['id'])})
+        if record_chat:
+            # The first explicit handoff and every follow-up get exactly one Chat
+            # anchor, in the same transaction as the work and its privacy review.
+            from .workspace_chats import KIND as CHAT
+            message = {'id': source_message_id, 'revision': 1, 'role': 'user', 'text': text,
+                       'at': instruction['at'], 'command_id': self.s.command_identity,
+                       'location': {**room['location'], 'side': 'chat'}, 'mentions': [],
+                       'mode': 'parallel', 'work_id': work['id'], 'references': [], 'quotes': references,
+                       **protected}
+            if objects:
+                message['object_references'] = objects
+            room['messages'].append(message)
+            self.s.discussion_rooms.save(db, room)
+            chat['updated'] = room['updated']
+            self.c.put(db, CHAT, chat)
         self.c.put(db, KIND, work)
         if objects or originals:
             from .workspace_objects import bind_native_inputs
@@ -433,7 +429,7 @@ class WorkspaceWork:
         selected = payload.get('based_on_attempt_id')
         if 'base_mode' in payload:
             if payload['base_mode'] != 'current' or 'based_on_attempt_id' in payload:
-                raise ValueError('请选择一个明确的续改基准版本。')
+                raise ValueError('请选择要继续使用的文件。')
             return None
         deliveries = delivery_attempts(work)
         if 'based_on_attempt_id' in payload:
@@ -446,7 +442,7 @@ class WorkspaceWork:
             version = work['versions'][selected]
             expected = delivery_manifest(work, version)
             if baselines != {name: expected.get(name) for name in baselines}:
-                raise ValueError('当前文件已有其他改动，请对比交付与当前版本，确认续改基准。')
+                raise ValueError('当前文件已有其他改动，请查看并确认按当前文件继续。')
         return selected
 
     def check_target_available(self, db, project_id, name, *, include_collaboration=True):
@@ -481,7 +477,7 @@ class WorkspaceWork:
                     raise ValueError('文件夹标记与所选项目文件不符。')
             prior = fields == {'kind': 'delivery'}
             if prior and (not allow_deliveries or not isinstance(archived, dict) or archived.get('tab') != 'after'):
-                raise ValueError('请选择 Work 的历史交付版本。')
+                raise ValueError('请选择 Work 的历史交付文件。')
             if archived is None:
                 workspace.select_files(project['root'], [file], self.s.locations.data, directories=False)
                 source = workspace.read_blob(project['root'], file)
@@ -489,10 +485,10 @@ class WorkspaceWork:
             else:
                 if (not isinstance(archived, dict) or set(archived) != {'id', 'attempt_id', 'tab'}
                         or archived['tab'] not in ('before', 'after')):
-                    raise ValueError('请选择已固定的任务文件版本。')
+                    raise ValueError('请选择已登记的任务文件。')
                 work = self.c.get(db, KIND, archived['id'])
                 if memory_privacy.protected_work(work):
-                    raise ValueError('受限任务的归档版本不能转作其他任务的引用。')
+                    raise ValueError('受限任务的交付文件不能转作其他任务的引用。')
                 if prior:
                     from .workspace_prior_deliveries import supported
                     self.s.work_records.guard_project(db, work['project_id'])
@@ -502,15 +498,15 @@ class WorkspaceWork:
                             or not version or not supported(file, delivery_manifest(work, version).get(file, {}).get('bytes', -1))):
                         raise ValueError('该文件不在所选交付内。')
                 elif work['project_id'] != project_id:
-                    raise ValueError('所选文件版本不属于这个工作区。')
+                    raise ValueError('所选文件不属于这个工作区。')
                 self.s.work_records.guard(db, 'task', work['task_id'])
-                before, after = self.version_pair(db, work, archived['attempt_id'], file)
+                before, after = self.version_pair(db, work, archived['attempt_id'], file, read_before=archived['tab']=='before')
                 source = before if archived['tab'] == 'before' else after
                 if source is None:
-                    raise ValueError('找不到所选交付版本。')
+                    raise ValueError('找不到所选交付文件。')
                 raw = source['raw']
             if source['sha256'] != expected:
-                raise ValueError('所选文件版本已变化，请重新选择。')
+                raise ValueError('所选文件已变化，请重新选择。')
             pending.append(({**reference, 'text': '完整交付文件' if prior else locator(raw, file, fields)}, source))
         return self._freeze_references(db, project_id, project['root'], pending)
 
@@ -559,7 +555,7 @@ class WorkspaceWork:
         if not objects:
             return ''
         files = [{key: value for key, value in ref.items() if key != 'folder'} for ref in objects]
-        return '\n\n用户引用的文件对象（按所选文件版本定位）：\n' + json.dumps(files, ensure_ascii=False)
+        return '\n\n用户引用的文件对象（按所选文件定位）：\n' + json.dumps(files, ensure_ascii=False)
 
     def linked(self, db, task, attempt):
         row = db.execute('SELECT data FROM collaboration WHERE kind=? AND id=?', (KIND, 'workspace-work:' + task['id'])).fetchone()
@@ -595,7 +591,7 @@ class WorkspaceWork:
         if (instruction['deliver'] and (missing or (names and set(expected) != set(names)))
                 or attempt.get('stop_requested') or result_data.get('stop_requested')):
             return
-        folder = self.s.locations.data / 'results' / result['id'].split(':')[1] / 'files'
+        folder = self.s.results.file_root(db, result)
         for name, check in expected.items():
             checked_blob(folder, name, check)
         version = {'at': result_data['ended_at'], 'result_id': result['id'], 'snapshot_hash': result['snapshot_hash'],
@@ -608,9 +604,12 @@ class WorkspaceWork:
             if verification:
                 version['verification'] = verification
         work['versions'][attempt['id']] = version
-        prior = (delivery_manifest(work, work['delivery']) if work['delivery']
-                 else baseline_manifest(work, work['instructions'][0]))
-        if instruction['deliver'] and (not names or expected != prior):
+        if work.get('automatic_title') and not memory_privacy.protected_work(work):
+            title = (result_data.get('delivery_report') or {}).get('title')
+            if title:
+                work['partner_title'] = title
+            work['title'] = display_title(work)
+        if instruction['deliver']:
             work['delivery_attempts'] = [*delivery_attempts(work), attempt['id']]
             work['delivery'] = version
             self.s.store.event(task['id'], attempt['id'], 'workspace_work_delivered',
@@ -628,6 +627,7 @@ class WorkspaceWork:
                               (KIND, chat_id, channel))
             for row in rows:
                 work = json.loads(row[0])
+                work['title'] = display_title(work)
                 if self.s.work_records.display(db, 'task', work['task_id']).get('deleted'):
                     continue
                 rounds = []
@@ -648,6 +648,7 @@ class WorkspaceWork:
         with self.s.store.read() as db:
             if identity:
                 work = self.c.get(db, KIND, identity)
+                work['title'] = display_title(work)
                 self.s.work_records.guard(db, 'task', work['task_id'])
                 rounds = [self.round(db, work, item) for item in work['instructions']]
                 from .workspace_compaction import observations
@@ -665,6 +666,7 @@ class WorkspaceWork:
                     (json_extract(c.data,'$.project_id')=? AND COALESCE(s.project_id, json_extract(c.data,'$.project_id'))=?))
                 ORDER BY c.updated DESC""", (KIND, chat_id, chat['project_id'], chat['project_id'])):
                 work = json.loads(raw)
+                work['title'] = display_title(work)
                 current_chat = work['origin']['chat_id'] == chat_id
                 if self.s.work_records.display(db, 'task', work['task_id']).get('deleted'):
                     continue
@@ -720,12 +722,13 @@ class WorkspaceWork:
                     if images:
                         row['output_images'] = images
                     if latest_delivery and latest_delivery['attempt_id'] == attempt['id']:
-                        if shown:
-                            row['outcome'] = outcome(answer, has_files=True)
-                        elif any(answer_names(Path(attempt['workspace']), answer)):
+                        report = (attempt.get('result') or {}).get('delivery_report')
+                        summary = outcome(answer, has_files=bool(shown), report=report)
+                        if summary:
+                            row['outcome'] = summary
+                        if any(name not in shown for name in answer_names(Path(attempt['workspace']), answer)):
                             from .workspace_delivery_receipt import current_names
                             row['unarchived_files'] = current_names(self.s, db, work, attempt, answer)
-                            row['outcome'] = outcome(answer, has_files=True)
                     row.update(answer=answer[:3200], truncated=len(answer) > 3200, answered_at=(attempt.get('result') or {}).get('ended_at'))
                 tasks.append({**row, 'requirement': work['instructions'][0]['text']})
                 for index, attempt_id in enumerate(delivery_attempts(work)):
@@ -739,9 +742,8 @@ class WorkspaceWork:
                     identity = 'delivery:' + work['id']
                     if index:
                         identity += ':' + attempt_id
-                        text += f'（第 {index + 1} 版）'
                     receipts.append({'id': identity, 'work_id': work['id'], 'channel': work['origin']['channel'],
-                                     'provider':work['partner_id'], 'at': delivery['at'], 'text': text, 'attempt_id': attempt_id, 'version': index + 1})
+                                     'provider':work['partner_id'], 'at': delivery['at'], 'text': text, 'attempt_id': attempt_id})
                     images = self.s.results.images.work(db, work, attempt_id, delivery_manifest(work, delivery))
                     if images:
                         receipts[-1]['output_images'] = images
@@ -843,7 +845,41 @@ class WorkspaceWork:
                 'version': version, 'can_steer': bool(supplements.available(attempt) and run and supports_current_supplement(run)),
                 'delivery': delivery, 'problem': problem, 'approvals': approvals}
 
-    def version_pair(self, db, work, attempt_id, name):
+    def locate(self, db, payload):
+        """Relink a moved file in the same project after explicit user selection."""
+        if set(payload) != {'id', 'attempt_id', 'file', 'location', 'sha256'}:
+            raise ValueError('请选择移动后的文件。')
+        work = self.c.get(db, KIND, payload['id'])
+        self.s.work_records.guard(db, 'task', work['task_id'])
+        attempt = payload['attempt_id']
+        version = work['versions'].get(attempt)
+        name, location = workspace.relative(payload['file']), workspace.relative(payload['location'])
+        if not version or attempt not in delivery_attempts(work):
+            raise ValueError('未找到该交付记录。')
+        expected = delivery_manifest(work, version).get(name)
+        result = self.c.get(db, 'work_result', version['result_id'])
+        if (not expected or expected['sha256'] != payload['sha256']
+                or result['snapshot'].get('storage') != 'project'
+                or result['snapshot_hash'] != version['snapshot_hash'] or result['attempt_id'] != attempt
+                or result['task_id'] != work['task_id'] or result['snapshot']['manifest'].get(name) != expected):
+            raise ValueError('交付记录已变化，请刷新后重试。')
+        root = self.s.results.file_root(db, result)
+        if Path(location).suffix.lower() != Path(name).suffix.lower():
+            raise ValueError('请选择与原文件相同格式的文件。')
+        original = self.s.results.location(result, name)
+        if self.current_target(root, original) is not None:
+            raise ValueError('原位置仍有文件，请刷新后查看。')
+        target = self.current_target(root, location)
+        if not target or version_of(target) != expected:
+            raise ValueError('所选文件与交付内容不一致，已保留原记录。')
+        result.setdefault('locations', {})[name] = location
+        result['revision'] = uid()
+        self.c.put(db, 'work_result', result)
+        receipt = {'work_id': work['id'], 'attempt_id': attempt, 'file': name, 'location': location}
+        self.s.store.event(work['task_id'], attempt, 'workspace_work_file_located', receipt, db)
+        return receipt
+
+    def version_pair(self, db, work, attempt_id, name, *, read_before=False):
         instruction = next((item for item in work['instructions'] if item['attempt_id'] == attempt_id), None)
         version = work['versions'].get(attempt_id)
         files = work_files(work) or (delivery_manifest(work, version) if version else {})
@@ -851,7 +887,7 @@ class WorkspaceWork:
             raise ValueError('此回合不属于该工作。')
         baseline = baseline_manifest(work, instruction).get(name)
         before = None
-        if baseline is not None:
+        if read_before and baseline is not None and (not instruction.get('file_reference') or instruction == work['instructions'][0]):
             if instruction == work['instructions'][0]:
                 before = checked_blob(self.s.locations.data / 'tasks' / work['task_id'] / 'input', name, baseline)
             elif instruction.get('baseline_assets'):
@@ -865,7 +901,7 @@ class WorkspaceWork:
                 if record['file'] != name or version_of(record) != expected or baseline != expected:
                     raise ValueError('保存的回合原稿与记录版本不符。')
                 before = {'file': name, **expected, 'raw': raw}
-        if not version:
+        if read_before or not version:
             return before, None
         expected = delivery_manifest(work, version).get(name)
         if expected is None:
@@ -876,7 +912,10 @@ class WorkspaceWork:
             raise ValueError('交付快照与记录版本不符。')
         if result['snapshot']['manifest'].get(name) != expected:
             raise ValueError('交付文件与记录版本不符。')
-        after = checked_blob(self.s.locations.data / 'results' / result['id'].split(':')[1] / 'files', name, expected)
+        location = self.s.results.location(result, name)
+        after = checked_blob(self.s.results.file_root(db, result), location, expected)
+        if location != name:
+            after.update(file=name, location=location)
         return before, after
 
     def version(self, identity, attempt_id, name=None, tab=None, sheet=None, sha256_expected=None):
@@ -886,61 +925,48 @@ class WorkspaceWork:
             version = work['versions'].get(attempt_id)
             files = work_files(work) or (list(delivery_manifest(work, version)) if version else [])
             name = name or next(iter(files), None)
-            raw_before, raw_after = self.version_pair(db, work, attempt_id, name)
-            if tab is not None:
-                if tab == 'current' and raw_after is not None and name in work_files(work):
+            # A file may have changed since delivery. Only the original bytes
+            # may be opened as the delivery. Current bytes have a separate label
+            # and require explicit confirmation before a follow-up.
+            if name not in files or not any(i['attempt_id'] == attempt_id for i in work['instructions']):
+                raise ValueError('未找到该回合的交付文件。')
+            current = None
+            result = self.c.get(db, 'work_result', version['result_id']) if version else None
+            direct = bool(result and result['snapshot'].get('storage') == 'project')
+            location = self.s.results.location(result, name) if result else name
+            expected = delivery_manifest(work, version).get(name) if version else None
+            if tab in (None, 'current'):
+                try:
                     project = self.s.file_inspector.project(db, work['project_id'])
-                    selected = self.current_target(project['root'], name)
-                    if selected is None or selected['sha256'] != sha256_expected:
-                        raise ValueError('当前文件已变化，请重新检查当前版本。')
-                else:
-                    selected = {'before': raw_before, 'after': raw_after}.get(tab)
+                    root = self.s.results.file_root(db, result) if direct else project['root']
+                    current = self.current_target(root, location)
+                except (OSError, ValueError):
+                    if direct or tab == 'current':
+                        raise
+            if tab == 'current':
+                if current is None or current['sha256'] != sha256_expected:
+                    raise ValueError('当前文件已变化，请刷新后查看。')
+                if location != name:
+                    current.update(file=name, location=location)
+                return present_blob(current, objects=True, sheet=sheet)
+            if version is None and tab is None:
+                return {'file': name, 'files': files,
+                        'current': present_blob(current, include_data=False) if current else None}
+            if tab is None and direct and expected:
+                if not current:
+                    return {'file': name, 'files': files, 'missing': expected['sha256'],
+                            'project_id': work['project_id'], 'location': location}
+                if current['sha256'] != expected['sha256']:
+                    if location != name:
+                        current.update(file=name, location=location)
+                    return {'file': name, 'files': files, 'current': present_blob(current, include_data=False),
+                            'location': location, 'changed': True}
+            raw_before, raw_after = self.version_pair(db, work, attempt_id, name, read_before=tab=='before')
+            if tab is not None:
+                selected = {'before': raw_before, 'after': raw_after}.get(tab)
                 if selected is None:
-                    raise ValueError('所选回合没有这个文件版本。')
+                    raise ValueError('所选回合没有这个文件。')
                 return present_blob(selected, objects=True, sheet=sheet)
-            before = present_blob(raw_before, include_data=False) if raw_before else None
-            after = present_blob(raw_after, include_data=False) if raw_after else None
-            value = {'file': name, 'files': files, 'before': before, 'after': after,
-                     'diff': compare_text(before, after, '改前', '交付') if after and work_files(work) else ''}
-            if after is None or not work_files(work):
-                return value
-            try:
-                project = self.s.file_inspector.project(db, work['project_id'])
-                raw_current = self.current_target(project['root'], name)
-                current = present_blob(raw_current, include_data=False) if raw_current else None
-                value.update(current=current,
-                             current_diff=compare_text(after, current, '交付', '当前'))
-                self.check_target_available(db, work['project_id'], name)
-            except (ValueError, OSError) as exc:
-                value['undo_block'] = str(exc)
-            else:
-                if current is None or after['sha256'] != current['sha256']:
-                    value['undo_block'] = '当前文件已有其他改动，请先查看交付与当前的差异。'
-                elif before and before['sha256'] == after['sha256']:
-                    value['undo_block'] = '本轮没有文件改动。'
-                else:
-                    value['can_undo'] = True
-            return value
-
-    def undo(self, db, payload):
-        required = {'id', 'attempt_id', 'sha256', 'confirm'}
-        if not required <= set(payload) <= required | {'file'} or payload.get('confirm') is not True:
-            raise ValueError('请确认要撤销的文件版本。')
-        work = self.c.get(db, KIND, payload.get('id'))
-        self.s.work_records.guard(db, 'task', work['task_id'])
-        if not work_files(work):
-            raise ValueError('此文件在执行前没有登记原稿，无法撤销。')
-        project = self.s.file_inspector.project(db, work['project_id'])
-        name = payload.get('file', work['file'])
-        before, after = self.version_pair(db, work, payload.get('attempt_id'), name)
-        self.check_target_available(db, work['project_id'], name)
-        if not after or after['sha256'] != payload.get('sha256') or before and version_of(before) == version_of(after):
-            raise ValueError('请重新核对要撤销的修改。')
-        current = self.current_target(project['root'], name)
-        if current is None or current['sha256'] != after['sha256']:
-            raise ValueError('当前文件已有其他改动，请查看差异。')
-        mutation = workspace.replace_blob(project['root'], name, before['raw'] if before else None, after['sha256'], [name])
-        receipt = {'work_id': work['id'], 'file': name, 'before_undo': version_of(after),
-                   'after_undo': version_of(before) if before else None, 'preserved': mutation['displaced_version']}
-        self.s.store.event(work['task_id'], payload['attempt_id'], 'workspace_work_undone', receipt, db)
-        return receipt
+            return {'file': name, 'files': files, 'location': location,
+                    'after': present_blob(raw_after, include_data=False) if raw_after else None,
+                    'current': present_blob(current, include_data=False) if current else None}

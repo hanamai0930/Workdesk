@@ -34,11 +34,13 @@ const noticeRows = `WITH rounds AS (
  UNION ALL SELECT json_object('id','notice:approval:'||r.id,'category','approval','title',t.title||' · 审批请求',
    'project_id',t.project_id,'task_id',r.task_id,'attempt_id',r.attempt_id,'approval_id',r.id,
    'source_kind','approval','source_state',r.state,'at',r.created,'href','#control/task/'||t.id)
- FROM approvals r JOIN tasks t ON t.id=r.task_id
+ FROM approvals r JOIN tasks t ON t.id=r.task_id JOIN attempts ar ON ar.id=r.attempt_id
+ WHERE r.state='PENDING' AND ar.state IN ('RUNNING','WAITING_APPROVAL','WAITING_INPUT') AND ar.stop_requested=0
  UNION ALL SELECT json_object('id','notice:native:'||r.id,'category','approval','title',t.title||' · 原生请求',
    'project_id',t.project_id,'task_id',r.task_id,'attempt_id',r.attempt_id,'request_id',r.id,
    'source_kind','native_request','source_state',r.state,'at',r.created,'href','#control/task/'||t.id)
- FROM native_requests r JOIN tasks t ON t.id=r.task_id
+ FROM native_requests r JOIN tasks t ON t.id=r.task_id JOIN attempts ar ON ar.id=r.attempt_id
+ WHERE r.state='PENDING' AND ar.state IN ('RUNNING','WAITING_APPROVAL','WAITING_INPUT') AND ar.stop_requested=0
  UNION ALL SELECT json_object('id','notice:attempt:'||a.id||':'||a.state,'category',
    CASE WHEN a.state IN ('COMPLETED','SUCCEEDED') THEN 'completion' WHEN a.state LIKE '%UNKNOWN%' THEN 'review' ELSE 'failure' END,
    'title',t.title,'project_id',t.project_id,'task_id',t.id,'attempt_id',a.id,'source_kind','attempt','source_state',a.state,
@@ -51,12 +53,14 @@ const noticeRows = `WITH rounds AS (
    'at',min(pe.at),'href','#work/partners/run/'||r.id)
  FROM core_partner_events pe JOIN core_partner_objects r ON r.kind='run' AND r.id=pe.run_id
  WHERE json_valid(pe.data) AND json_extract(pe.data,'$.type') IN ('approval','input') AND coalesce(json_extract(pe.data,'$.request_id'),'')!=''
+ AND json_extract(r.data,'$.state') IN ('RUNNING','WAITING_APPROVAL','WAITING_INPUT')
+ AND NOT coalesce(json_extract(r.data,'$.local_exit_confirmed'),0) AND NOT coalesce(json_extract(r.data,'$.stop_requested'),0)
+ AND EXISTS (SELECT 1 FROM json_each(r.data,'$.pending_requests') x WHERE x.value->>'$.id'=pe.data->>'$.request_id'
+    AND x.value->>'$.kind'=pe.data->>'$.type' AND coalesce(x.value->>'$.state','PENDING')='PENDING')
  GROUP BY r.id,json_extract(pe.data,'$.request_id')
- UNION ALL SELECT json_object('id','notice:item:'||w.id||':'||w.revision,'category','review','title',w.title||' · 等待验收',
-   'project_id',w.project_id,'item_id',w.id,'source_kind','work_item','source_state',w.state,'at',w.updated,
-   'href','#work-items/item/'||w.id||'/delivery') FROM work_items w WHERE w.state='READY_FOR_ACCEPTANCE'
 ), all_sources(data) AS (
  SELECT data FROM sources UNION ALL SELECT json_extract(m.data,'$.notice') FROM collaboration m WHERE m.kind='inbox_state_v1'
+ AND coalesce(json_extract(m.data,'$.notice.id'),'') NOT LIKE 'notice:item:%'
  AND NOT EXISTS(SELECT 1 FROM sources n WHERE json_extract(n.data,'$.id')=json_extract(m.data,'$.notice.id'))
 ) SELECT n.data,coalesce(json_extract(m.data,'$.state'),'OPEN'),coalesce(json_extract(m.data,'$.revision'),0),
  json_extract(m.data,'$.command_id'),json_extract(m.data,'$.note'),json_extract(m.data,'$.updated') FROM all_sources n

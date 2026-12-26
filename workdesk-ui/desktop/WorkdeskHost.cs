@@ -191,8 +191,13 @@ internal sealed partial class WorkdeskHost : Form {
             if(IsDisposed || allowClose)return;
             // A task can begin after the read-only probe. Only the explicit Yes authorizes pausing.
             if(state==20) {
-                if(!ConfirmExit("仍有任务正在运行。是否暂停任务并退出 Workdesk？")) {
-                    if(wasHidden && !IsDisposed && !allowClose){HideOwnedForms(this);Hide();}
+var decision=MessageBox.Show(this,"退出前需要处理以下活动\n\n"+exitReasons+
+                    "\n\n是否暂停可停止的工作，等待本地收尾后退出？\n选择“否”打开运行监控，选择“取消”继续使用。",
+                    "Workdesk · 本机活动",MessageBoxButtons.YesNoCancel,MessageBoxIcon.Question,MessageBoxDefaultButton.Button3);
+                if(decision!=DialogResult.Yes) {
+                    if(decision==DialogResult.No && shell.CoreWebView2!=null)
+                        await shell.CoreWebView2.ExecuteScriptAsync("location.hash='#monitor'");
+                    else if(wasHidden && !IsDisposed && !allowClose){HideOwnedForms(this);Hide();}
                     return;
                 }
                 if(IsDisposed || allowClose)return;
@@ -211,7 +216,8 @@ internal sealed partial class WorkdeskHost : Form {
             if(!IsDisposed)exitStatus.Visible=false;
         }
     }
-    async Task<int> RunExitController(string option) {
+    string exitReasons="";
+        async Task<int> RunExitController(string option) {
         string script=Path.Combine(programRoot,"tools",lifecycleChannel=="release"?"release_instance.py":"dev_instance.py");
         int pid;
         using(var host=Process.GetCurrentProcess())pid=host.Id;
@@ -233,7 +239,8 @@ internal sealed partial class WorkdeskHost : Form {
             var output=process.StandardOutput.ReadToEndAsync();
             var error=process.StandardError.ReadToEndAsync();
             await Task.WhenAll(output,error,Task.Run(()=>process.WaitForExit()));
-            if(process.ExitCode!=0 && process.ExitCode!=20) {
+            if(process.ExitCode==20)exitReasons=error.Result.Trim();
+                if(process.ExitCode!=0 && process.ExitCode!=20) {
                 string reason=error.Result.Trim();
                 throw new InvalidOperationException(reason.Length>0?reason:"未取得本实例的安全退出回执，请查看本机服务状态。");
             }

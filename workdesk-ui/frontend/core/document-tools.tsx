@@ -84,7 +84,7 @@ export function ArtifactPreview({job,file,onClose}:{job:string;file:Artifact;onC
     const ctl=new AbortController();let url='';
     (async()=>{
       const res=await fetch(artifactUrl(job,file),{signal:ctl.signal,cache:'no-store'});
-      if(!res.ok)throw Error('成果版本读取失败，请重新核对。');
+      if(!res.ok)throw Error('文件读取失败，请重新核对。');
       if(binary){const data=await res.blob();if(!ctl.signal.aborted){url=URL.createObjectURL(new Blob([data],{type:mime}));setBlob(url);}}
       else{const text=await res.text();if(!ctl.signal.aborted)setBody(text.slice(0,64000));}
     })().catch(e=>{if(!ctl.signal.aborted)setError(reason(e));});
@@ -98,7 +98,7 @@ export function ArtifactPreview({job,file,onClose}:{job:string;file:Artifact;onC
 
 const suggestions=[
   ['整理成表格','把本轮结果整理成 Excel，保留单位和来源，核对关键数值并交付新文件。'],
-  ['统一格式','统一本轮文档的标题、编号和图注格式，保留正文与数据，另存新版本并说明改动。'],
+  ['统一格式','统一本轮文档的标题、编号和图注格式，保留正文与数据，另存文件并说明改动。'],
   ['核对文档','核对本轮交付文档的数据、单位和引用，列出问题及其位置，先不修改原文件。']
 ];
 export default function DocumentTools({context,onClose}:{context:Target;onClose:()=>void}){
@@ -111,7 +111,6 @@ export default function DocumentTools({context,onClose}:{context:Target;onClose:
   const [template,setTemplate]=useState<VersionTemplate|null>(null);
   const formArea=useRef<HTMLDivElement>(null);
   const [preview,setPreview]=useState<{job:string;file:Artifact}|null>(null);
-  const [decision,setDecision]=useState<{job:string;file:Artifact;value:'accept'|'revise'}|null>(null),[note,setNote]=useState('');
   const alive=useRef(true),lock=useRef(false);
   const binding=contexts.find(c=>c.attempt_id===attempt);
   const taskId=context.task_id||binding?.task_id;
@@ -185,10 +184,10 @@ export default function DocumentTools({context,onClose}:{context:Target;onClose:
   const [projectOnly,setProjectOnly]=useState(false);
   if(projectOnly)return <DocumentTools context={{project_id:context.project_id,project_root:context.project_root,projectOnly:true}} onClose={onClose}/>;
   const manual=(
-    <>{context.project_id&&<label>关联任务<select disabled={blocked} value={attempt} onChange={e=>{setAttempt(e.target.value);setFocusId(context.focus_job||'');setFocusJob(null);setJobs([]);setDecision(null);setPreview(null);setTemplate(null);}}>
+    <>{context.project_id&&<label>关联任务<select disabled={blocked} value={attempt} onChange={e=>{setAttempt(e.target.value);setFocusId(context.focus_job||'');setFocusJob(null);setJobs([]);setPreview(null);setTemplate(null);}}>
       {!context.task_id&&<option value="">仅关联当前项目</option>}
       {context.task_id&&!contexts.length&&<option value="">当前任务暂无可绑定的尝试</option>}
-      {contexts.map(c=><option key={c.attempt_id} value={c.attempt_id}>{Array.from(c.title||c.task_id).slice(0,18).join('')} · {c.attempt_id.slice(0,8)}</option>)}</select></label>}
+      {contexts.map((c,index)=><option key={c.attempt_id} value={c.attempt_id}>{Array.from(c.title||'任务').slice(0,18).join('')} · 记录 {index+1}</option>)}</select></label>}
     <div ref={formArea}>{context.convert_file&&!template?
       <ConversionForm source={context.convert_file} disabled={blocked||!!context.task_id&&!binding} submit={submit} capabilities={catalog.capabilities||{}}/>:
       context.resource_merge?<><ResourceMergeForm merge={context.resource_merge} disabled={blocked||catalog.capabilities?.pdf?.ready===false} submit={submit}/>
@@ -222,26 +221,22 @@ export default function DocumentTools({context,onClose}:{context:Target;onClose:
       <details><summary>授权与执行记录</summary><dl>
         {[['作业',job.id],['授权',job.authorization_id],['项目',job.project_id],['任务',job.task_id],['执行尝试',job.attempt_id]].map(([k,v])=>v&&<div key={k}><dt>{k}</dt><dd>{v}</dd></div>)}</dl>
         {!!job.input_versions&&<pre>{JSON.stringify(job.input_versions,null,2)}</pre>}</details>
-      {Array.isArray(job.checks)&&job.checks.length>0&&<details open={job.checks.some(check=>check.state==='FAILED')}><summary>版本检查（{job.checks.length} 项）</summary><ul>{job.checks.map((check,i)=><li key={i}>
+      {Array.isArray(job.checks)&&job.checks.length>0&&<details open={job.checks.some(check=>check.state==='FAILED')}><summary>文件检查（{job.checks.length} 项）</summary><ul>{job.checks.map((check,i)=><li key={i}>
         {check.detail||check.kind} · {({PASSED:'通过',FAILED:'未通过',PENDING:'待检查',SKIPPED:'已跳过'} as Record<string,string>)[check.state]||check.state}
       </li>)}</ul></details>}
+      {!!job.decisions?.length&&<details><summary>历史处理记录</summary>{job.decisions.map((record,i)=><p key={i}>
+        {baseName(record.path||'文件')} · {record.decision==='accept'?'当时已接受':'当时已退回'}{record.note&&' · '+record.note}
+      </p>)}</details>}
       {job.artifacts?.map((file,index)=><div className="dt-file" key={file.path}><strong>{baseName(file.path)}</strong>
-        <small>{file.bytes.toLocaleString()} 字节 · SHA-256 {file.sha256.slice(0,12)}</small>
+        <small>{file.bytes.toLocaleString()} 字节</small>
         <div className="dt-actions"><a href={artifactUrl(job.id,file)} download>下载</a>
         {/^(text\/|application\/(pdf|json)|image\/(png|jpeg))/.test(file.mime)&&<button onClick={()=>setPreview({job:job.id,file})}>预览</button>}
         {context.project_id&&templateFormat(file.path)&&<button disabled={blocked} onClick={()=>{
           const format=templateFormat(file.path);if(!format)return;
           setTemplate({name:baseName(file.path),format,ref:{kind:'job',source:job.id,entry:String(index),sha256:file.sha256}});
           setError('');setNotice('');formArea.current?.scrollIntoView({block:'start'});
-        }}>以此版本继续修改</button>}
-        {(['accept','revise'] as const).map(value=><button key={value} disabled={blocked} onClick={()=>{setNote('');setDecision({job:job.id,file,value});}}>{value==='accept'?'验收':'退回修改'}</button>)}</div>
-        {job.decisions?.filter(d=>d.path===file.path&&d.sha256===file.sha256).map((d,i)=><p key={i}>{d.decision==='accept'?'已验收':'已退回'}{d.note&&' · '+d.note}</p>)}
+        }}>继续修改</button>}</div>
         {preview?.job===job.id&&preview.file.path===file.path&&<ArtifactPreview key={file.sha256} job={job.id} file={file} onClose={()=>setPreview(null)}/>}
-        {decision?.job===job.id&&decision.file.path===file.path&&<form onSubmit={e=>{e.preventDefault();void perform(async()=>{
-          await core.command('tool.decide',{invocation_id:job.id,path:file.path,sha256:decision.file.sha256,decision:decision.value,note,confirm:true});
-          if(alive.current)setDecision(null);return '已记录该版本的验收意见。';
-        });}}><label>版本意见<input value={note} maxLength={500} onChange={e=>setNote(e.target.value)}/></label>
-          <button disabled={blocked}>{decision.value==='accept'?'确认验收此版本':'确认退回此版本'}</button> <button type="button" onClick={()=>setDecision(null)}>取消</button></form>}
       </div>)}</article>)}
     {more&&!context.focus_job&&<button onClick={()=>showMore(n=>n+20)}>更多作业</button>}
   </section>;

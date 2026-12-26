@@ -824,6 +824,24 @@ EXIT_CONTROLS = {
 }
 
 
+def describe_exit(activity):
+    lines = []
+    for entry in activity.get('details') or []:
+        label = ' '.join(str(entry.get('label', '')).split())[:100]
+        started = entry.get('started')
+        if isinstance(started, (int, float)) and 0 < started <= time.time():
+            elapsed = int(time.time()-started)
+            label += f' · {elapsed//60} 分钟' if elapsed >= 60 else f' · {elapsed} 秒'
+        if label:
+            lines.append(label)
+    lines.extend(str(item) for item in activity['waiting'])
+    if not lines:
+        lines.append('工作台正在运行或收尾。')
+    if len(lines) > 5:
+        lines = lines[:5] + [f'另有 {len(lines)-5} 项，请查看运行监控。']
+    return '\n'.join(lines)
+
+
 def exit_activity(backend):
     activity = request_json(backend['origin'] + '/api/v1/exit-activity', token=backend['state']['viewer'])
     if (type(activity.get('active')) is not bool or not isinstance(activity.get('actions'), list)
@@ -856,7 +874,7 @@ def pause_for_exit(profile, backend, activity):
             time.sleep(.25)
         activity = exit_activity(backend)
         if activity['active'] and time.monotonic() >= deadline:
-            reasons = '、'.join(str(reason) for reason in activity['waiting'][:3])
+            reasons = describe_exit(activity)
             raise ValueError('仍在等待任务安全退出，请在工作台核对进度。' + reasons)
 
 
@@ -883,7 +901,7 @@ def close_desktop(profile, pid, *, probe=False, pause_running=False):
         activity = exit_activity(backend)
         if activity['active']:
             if probe or not pause_running:
-                raise DesktopWorkActive('仍有任务正在运行。')
+                raise DesktopWorkActive(describe_exit(activity))
             pause_for_exit(profile, backend, activity)
     if probe:
         return {'state': 'IDLE'}
@@ -891,8 +909,10 @@ def close_desktop(profile, pid, *, probe=False, pause_running=False):
         try:
             stop(profile, desktop_instance=owner['process_instance'])
         except RequestRejected:
-            if not pause_running and backend and exit_activity(backend)['active']:
-                raise DesktopWorkActive('仍有任务正在运行。') from None
+            if not pause_running and backend:
+                activity = exit_activity(backend)
+                if activity['active']:
+                    raise DesktopWorkActive(describe_exit(activity)) from None
             raise
     data_lock = Path(profile['data_root']) / 'backend.lock'
     if data_lock.exists():
@@ -1044,7 +1064,9 @@ def main(argv=None):
         if sys.stdout:
             print(json.dumps(result, ensure_ascii=False, indent=2))
         return 0
-    except DesktopWorkActive:
+    except DesktopWorkActive as exc:
+        if sys.stderr is not None:
+            print(str(exc), file=sys.stderr)
         return 20
     except (ValueError, OSError, RuntimeError, sqlite3.Error) as exc:
         message = str(exc)

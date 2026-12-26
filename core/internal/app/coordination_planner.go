@@ -45,7 +45,7 @@ func (a *App) coordPreparePlanner(s *storage.Session, id string, p map[string]an
 	}
 	// The bridge rechecks the frozen identity when it creates the native task.
 	cmd := taskPartnerCommandID("coord-plan", project, id)
-	prompt := "作为项目统筹，按用户目标提出近期可执行任务和远期里程碑。只规划和回复，不执行项目、不修改文件。回复单个 JSON 对象，格式为 {\"nodes\":[{\"id\":\"sources\",\"title\":\"任务名\",\"goal\":\"具体目标\",\"criteria\":\"可验证完成条件\",\"milestone\":\"里程碑名\",\"mode\":\"independent\",\"depends\":[],\"role\":\"推荐分工与理由\"}]}。每项 id 使用不同 ASCII 英文标识，depends 引用前置 id，mode 可选 independent、fixed、leader、host_experts；简单任务优先单人。成员身份、预算和权限由用户按实际连接选择。\n项目目标：" + goal + "\n范围及约束：" + scope + "\n交付与验收：" + criteria
+	prompt := "作为项目统筹，按用户目标提出近期可执行任务和远期里程碑。只规划和回复，不执行项目、不修改文件。回复单个 JSON 对象，格式为 {\"nodes\":[{\"id\":\"sources\",\"title\":\"任务名\",\"goal\":\"具体目标\",\"criteria\":\"可验证完成条件\",\"milestone\":\"里程碑名\",\"mode\":\"independent\",\"depends\":[],\"role\":\"推荐分工与理由\"}]}。每项 id 使用不同 ASCII 英文标识，depends 引用前置 id，mode 可选 independent、fixed、leader、host_experts；简单任务优先单人。成员身份、预算和权限由用户按实际连接选择。\n项目目标：" + goal + "\n范围及约束：" + scope + "\n交付与完成要求：" + criteria
 	plan, err := readCoordPlan(s, project)
 	if err != nil {
 		return nil, err

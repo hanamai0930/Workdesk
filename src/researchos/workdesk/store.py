@@ -111,6 +111,8 @@ class Store:
             CREATE INDEX IF NOT EXISTS event_task ON events(task_id,seq);
             CREATE INDEX IF NOT EXISTS event_attempt_kind ON events(attempt_id,kind,seq);
             CREATE INDEX IF NOT EXISTS attempt_task ON attempts(task_id,started);
+            CREATE INDEX IF NOT EXISTS workspace_running_attempts ON attempts(id,task_id)
+                WHERE stop_requested=0 AND state IN ('RESERVED','SEND_INTENT','RUNNING');
             CREATE INDEX IF NOT EXISTS task_usage_fields ON tasks(id,
                 coalesce(json_extract(spec,'$.provider'),NULL),coalesce(json_extract(spec,'$.interaction'),''),
                 coalesce(json_extract(spec,'$.budget.cny'),NULL),coalesce(json_extract(spec,'$.execution'),''),

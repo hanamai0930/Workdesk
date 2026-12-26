@@ -34,11 +34,10 @@ function Message({name,user=false,children}:{name:string;user?:boolean;children:
   return <article className={user?'wd-talk-user':'wd-talk-answer'}>{!user&&<span className="wd-talk-avatar" aria-hidden="true"><Sparkles size={15}/></span>}<span className="wk-byline">{name}</span><div className="wd-talk-body">{children}</div></article>;
 }
 function Text({value}:{value:string}){return <Template html={window.WorkdeskLegacy.markdown(value)}/>;}
-function Answer({value,files}:{value:string;files:Map<string,()=>void>}){
-  if(value.length<=580)return <SafeMarkdown text={value} fileLinks={files}/>;
-  const opening=value.split(/\n\s*\n/)[0].trim();
-  const short=opening.length<=300?opening:opening.slice(0,280)+'…';
-  return <><SafeMarkdown text={short} fileLinks={files}/><details><summary>查看完整回复</summary><SafeMarkdown text={value} fileLinks={files}/></details></>;
+function Answer({value,files,report}:{value:string;files:Map<string,()=>void>;report?:{summary?:string;limitations?:string}}){
+  if(!report?.summary&&!report?.limitations)return <SafeMarkdown text={value} fileLinks={files}/>;
+  return <>{report.summary&&<p>{report.summary}</p>}{report.limitations&&<p>{report.limitations}</p>}
+    <details><summary>查看伙伴原回复</summary><SafeMarkdown text={value} fileLinks={files}/></details></>;
 }
 function jobFile(job:Job, f:Version, round:number):ResultFile {
   return {name:fileName(f.path),path:f.path,round,sha256:f.sha256,mime:f.mime,source:'job',
@@ -69,9 +68,6 @@ function resultFiles(output:Output,round:number,request?:ToolRequest):ResultFile
     route:'v1/result-preview?'+new URLSearchParams({id:s.id,snapshot_hash:s.snapshot_hash,file})
   })):[];
 }
-function mutation(text:string){
-  return !/[?？]|^(为什么|请问|能否|是否|如何|怎么|解释|告诉我)|(?:吗|呢)[。！!]?$/u.test(text)&&/^(请|帮我|麻烦|再|请你|我想|我需要|可以)?\s*(?:只|仅)?(把|将|改第|改为|改成|修改|修订|调整|更新|换成|删除|添加|增加|去掉|重做)|^(?:请)?第[零〇一二三四五六七八九十百千两\d]+页[^。！？\n]{0,24}(?:修改|替换|调整)|^[^。！？\n]{1,36}(改成|改为|调成|调整为)/u.test(text);
-}
 function summary(r:ToolRequest){
   const p=r.parameters;
   const name=typeof p.name==='string'?fileName(p.name):'文档';
@@ -80,7 +76,7 @@ function summary(r:ToolRequest){
   const pptEdit = p.format==='pptx' && p.action==='edit';
   const replacement = p.replace && typeof p.replace==='object' ? p.replace as {from?:unknown;to?:unknown} : null;
   return <><p>请求使用文档工具{p.action==='edit'?'修改':'生成'} {name}。</p>
-    {pptEdit && <p>{typeof p.slide==='number'?'第 '+p.slide+' 页':'整份演示文稿（含备注）'}{replacement && typeof replacement.from==='string' && typeof replacement.to==='string' && <>：将“{replacement.from}”替换为“{replacement.to}”</>}。</p>}{r.input_files.length>0&&<p>使用材料：{r.input_files.map(v=>typeof v==='string'?fileName(v):typeof v==='object'&&v&&'kind' in v&&v.kind==='job'?'所选成果版本':'所选材料').join('、')}</p>}
+    {pptEdit && <p>{typeof p.slide==='number'?'第 '+p.slide+' 页':'整份演示文稿（含备注）'}{replacement && typeof replacement.from==='string' && typeof replacement.to==='string' && <>：将“{replacement.from}”替换为“{replacement.to}”</>}。</p>}{r.input_files.length>0&&<p>使用材料：{r.input_files.map(v=>typeof v==='string'?fileName(v):typeof v==='object'&&v&&'kind' in v&&v.kind==='job'?'所选交付文件':'所选材料').join('、')}</p>}
     {officeObject&&<p>{officeObject.kind==='picture'?'替换插图 '+officeObject.index:'修改图表 '+officeObject.index+' · 系列 '+officeObject.series+' 的第 '+officeObject.point+' 个值为 '+officeObject.value}</p>}
     {cells.length>0&&<p>{cells.slice(0,6).map(([cell,value])=>cell+' = '+String(value)).join('，')}{cells.length>6?' 等 '+cells.length+' 处':''}</p>}
     <details><summary>本次操作内容</summary><pre>{JSON.stringify(r.parameters,null,2)}</pre></details></>;
@@ -142,8 +138,6 @@ export function TaskChat(p:Props){
     ...snapshots.filter(s=>s.attempt_id===id).map(s=>({key:s.id+'/'+s.snapshot_hash,label:Object.keys(s.snapshot.manifest).map(fileName).join('、')||'本轮回复',snapshot:s})),
   ];
   const items=outputs(latest.id);
-  const fileItems=items.filter(i=>i.file||Object.keys(i.snapshot?.snapshot.manifest||{}).length);
-  const automatic=fileItems.length?fileItems:items;
   const scope={task_id:task.id,attempt_id:latest.id,run_id:run.id,spec_hash:task.spec_hash};
   const ended=p.turnEnded;
   const active=partnerRunning(run.state);
@@ -173,16 +167,8 @@ export function TaskChat(p:Props){
     if(active&&/^(?:请)?(?:先)?(?:停一下|停止|停止运行|停止当前工作|暂停当前工作)$/u.test(phrase)){
       void p.act(async()=>{await currentCommand('task.stop',{task_id:task.id,attempt_id:latest.id,owner:latest.owner});if(live.current)setText('');});return;
     }
-    const accepting=!methodIds.length&&!attachments.files.length&&!sources.local.length&&!sources.public.length&&!sources.bib?.length&&/^(?:我)?(?:确认)?(?:验收通过|验收(?:此|这|这个|该|最新)(?:一)?版(?:本)?|接受(?:此|这|该)版(?:本)?)$/u.test(phrase);
-    let chosen=selected;
+    const chosen=selected;
     if(target&&!chosen){setTarget('');setAskTarget(true);return;}
-    if(ended&&!chosen&&(accepting||mutation(content))&&automatic.length){
-      const previewed=workspace.open && preview && /\.pptx$/i.test(preview.name) ? preview : undefined;
-      chosen=previewed ? automatic.find(i=>i.key===previewed.outputKey) : undefined;
-      if(!chosen && (automatic.length>1 || previewed)){setAskTarget(true);return;}
-      chosen=chosen || automatic[0];
-    }
-    if(ended&&chosen&&accepting){accept(chosen,true);return;}
     void p.act(async()=>{
       let instruction=content;
       if(methodIds.length){
@@ -199,18 +185,9 @@ export function TaskChat(p:Props){
         if(!active||run.state==='STOP_REQUESTED')throw Error('当前运行尚未确认可接续，请先核对原运行。');
         await p.command('work.guidance',{...scope,previous:guidance?.command_id||'',note:guidance?.note?guidance.note+'\n'+instruction:instruction});
       }else{
-        let feedback:Record<string,unknown>={};
-        if(chosen?.job&&chosen.file){
-          const {job,file,decision}=chosen;
-          const id=decision?.decision==='revise'&&decision.note===content?decision.command_id:
-            (await p.command('tool.decide',{invocation_id:job.id,path:file.path,sha256:file.sha256,confirm:true,decision:'revise',note:content})).command_id;
-          feedback={feedback_command_id:id};
-        }else if(chosen?.snapshot){
-          const s=chosen.snapshot;
-          const decided=s.decision?.value==='return'&&s.decision.note===content?s:
-            ((await p.command('result.decide',{...snapshotRef(s),decision:'return',note:content,confirm:true})).receipt as {result:Snapshot}).result;
-          feedback={feedback_snapshot:snapshotRef(decided)};
-        }
+        const feedback=chosen?.job&&chosen.file?
+          {selected_artifact:{invocation_id:chosen.job.id,path:chosen.file.path,sha256:chosen.file.sha256}}:
+          chosen?.snapshot?{selected_result:snapshotRef(chosen.snapshot)}:{};
         if(!live.current)return;
         await p.command('independent.send',{task_id:task.id,attempt_id:latest.id,owner:latest.owner,goal:instruction+sourceNote(sources),...feedback,
           ...(sources.local.length?{knowledge_citations:sources.local.map(h=>h.citation)}:{}),
@@ -225,22 +202,15 @@ export function TaskChat(p:Props){
       if(live.current){setText('');setTarget('');setAskTarget(false);setMethodIds([]);setMethodOptions(null);}
     });
   }
-  function accept(i:Output,fromMessage=false){
-    void p.act(async()=>{
-      if(i.job&&i.file)await p.command('tool.decide',{invocation_id:i.job.id,path:i.file.path,sha256:i.file.sha256,decision:'accept',note:'',confirm:true});
-      else if(i.snapshot)await p.command('result.decide',{...snapshotRef(i.snapshot),decision:'accept',note:'',confirm:true});
-      if(fromMessage&&live.current){setText('');setTarget('');setAskTarget(false);}
-    });
-  }
   const missingModel=!!run.error && /No models are available|model catalog is empty/i.test(run.error);
   const state=modelRecovery?'本轮未能使用原型号。请在输入框下方选择型号，确认后可在此任务中重试。':missingModel?'工作端未返回可用型号。':run.state==='FAILED'?'工作端执行失败。':run.state==='FAILED_NO_SEND'?'工作端未能启动。':run.state==='STOP_REQUESTED'?'正在停止这项工作。':run.state.includes('UNKNOWN')?'上次运行缺少完成回执。':
     run.state==='WAITING_APPROVAL'?'正在等你确认本次操作。':run.state==='WAITING_INPUT'?'需要你补充信息。':active?'工作端运行中。':
-    ended?(info?.state==='COMPLETED'?'任务已完成。':items.length?'本轮已结束，成果可查看。':'本轮已结束。'):'本次工作已暂停。';
+    ended?(items.length?'本轮已结束，成果可查看。':'本轮已结束。'):'本次工作已暂停。';
   const missingFile=detail.events?.some(e=>e.kind==='work_result_capture_pending'&&e.attempt_id===latest.id);
-  const shortTitle=task.title.split(/[。！？\n]/u).find(part=>part.trim())||task.title;
+  const shortTitle=snapshots.find(s=>s.attempt_id===latest.id)?.title||p.projectName||p.speaker+' · 工作记录';
   return <div className="wd-task-layout" data-expanded={workspace.open&&workspace.expanded}>
     <section className="wd-task-chat" style={independentAppearance(run.partner_id||'') as CSSProperties} aria-label="工作对话" data-partner-work>
-    <header><button className="wd-talk-heading-details" type="button" aria-label="任务详情" title="任务详情" onClick={p.onDetails}><Folder size={16}/></button><strong title={task.title}>{shortTitle}</strong>
+    <header><button className="wd-talk-heading-details" type="button" aria-label="任务详情" title="任务详情" onClick={p.onDetails}><Folder size={16}/></button><strong>{shortTitle}</strong>
       <button ref={workspace.toggleRef} className="wd-task-side-toggle" aria-label="工作侧栏" title="工作侧栏" aria-expanded={workspace.open}
         aria-controls="wd-task-side" onClick={workspace.toggle}><PanelRight size={16}/></button></header>
     <aside className="wd-talk-context" aria-label="独立工作信息">
@@ -287,7 +257,7 @@ export function TaskChat(p:Props){
         {user&&<Message name={nickname} user><Text value={user}/>{continuation?.turn_files?.map(f=><span key={f.file} className="wd-message-file"><FileText size={14}/>{fileName(f.file)}</span>)}</Message>}
         {!!research?.sources?.length&&<div className="wd-talk-sources" aria-label="本轮科研来源">{research.sources.map((s,i)=><button type="button" key={s.citation.source_id+s.citation.locator} onClick={()=>openSource(s)}>S{i+1} · {s.title} · {s.citation.locator}</button>)}</div>}
         {(isLatest || a.result?.partner_run_id) && <TurnActivity key={isLatest ? run.id : a.result!.partner_run_id} runId={isLatest ? run.id : a.result!.partner_run_id!} active={isLatest && active} deferred={!isLatest} onModel={isLatest ? setRecordedModel : undefined}/>}
-        {(answer||images.size>0)&&<Message name={author}>{answer&&<Answer value={answer} files={links}/>}
+        {(answer||images.size>0)&&<Message name={author}>{answer&&<Answer value={answer} files={links} report={a.result?.delivery_report}/>}
           <OutputImages images={[...images.values()]}/><MaintenanceReferral id={a.maintenance_request_id}/></Message>}
         {p.requests.filter(r=>r.attempt_id===a.id&&r.tool_version==='computer/1'&&r.parameters.action==='desktop.select'&&r.state==='SELECTED'&&r.computer_window)
           .map(r=><p key={r.id}>本轮已选择窗口 · {r.computer_window!.title}（HWND {r.computer_window!.hwnd}）</p>)}
@@ -296,8 +266,6 @@ export function TaskChat(p:Props){
           onRefresh={computerHistory.refresh} act={p.act} command={p.command}/>}
         {computer&&isLatest&&computerHistory.error&&<p role="alert">{computerHistory.error} <button onClick={computerHistory.refresh}>刷新电脑操作记录</button></p>}
         {versions.map((i,index)=>{
-          const accepted=i.decision?.decision==='accept'||i.snapshot?.decision?.value==='accept';
-          const returned=i.decision?.decision==='revise'||i.snapshot?.decision?.value==='return';
           const snapshot=i.snapshot;
           const expected=i.job&&p.requests.find(r=>r.invocation_id===i.job!.id)?.parameters.expected;
           const checkedValues=i.job?.checks?.some(c=>c.kind==='关键值'&&c.state==='PASSED'&&c.sha256===i.file?.sha256)&&expected&&typeof expected==='object'
@@ -305,11 +273,10 @@ export function TaskChat(p:Props){
           return <article key={i.key} className="wd-talk-delivery" aria-label="本轮成果"><div className="wd-talk-artifact">
             {filesByVersion[index].length?filesByVersion[index].map(file=><button type="button" key={file.route} className="wd-talk-file-link"
               data-preview-file={file.name} title={'预览 '+file.path} onClick={()=>openFile(file)}>{/\.(xlsx|csv)$/i.test(file.name)?<FileSpreadsheet size={18}/>:<FileText size={18}/>}<span>{file.name}</span></button>):<strong>{i.label}</strong>}
-            <small>第 {n+1} 轮 · {accepted?'已验收':returned?'已退回':'已交付'}</small></div>
+          <small>第 {n+1} 轮 · 已交付</small></div>
             {checkedValues&&<p>文件已核对：{checkedValues}。</p>}
             {snapshot&&!Object.keys(snapshot.snapshot.manifest).length&&!answer&&<details><summary>查看回复</summary><Text value={String((snapshot.snapshot as {answer?:string}).answer||'已保存回复记录。')}/></details>}
-            {isLatest&&ended&&<><button disabled={p.blocked} onClick={()=>{setTarget(i.key);setAskTarget(false);input.current?.focus();}}>修改此版</button>
-              {!accepted&&<button disabled={p.blocked} onClick={()=>accept(i)}>验收此版</button>}</>}
+          {isLatest&&ended&&<button disabled={p.blocked} onClick={()=>{setTarget(i.key);setAskTarget(false);input.current?.focus();}}>继续修改</button>}
           </article>;
         })}
       </Fragment>;

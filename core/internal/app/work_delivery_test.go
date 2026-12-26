@@ -10,7 +10,7 @@ import (
 
 // A completed turn, a Human completion declaration and an accepted file are
 // independent. An older attempt cannot complete a task that has moved on.
-func TestDeliveryDecisionsAndGuidanceStayOnOriginalAttempt(t *testing.T) {
+func TestDeliveryAllowsGuidanceOnlyOnOriginalAttempt(t *testing.T) {
 	a := toolFixture(t)
 	job := Job{ID: ID(), TaskID: "task", AttemptID: "turn", SpecHash: "spec", ProjectID: "project", State: "COMPLETED", DataRoot: a.Profile.DataRoot}
 	job.OutputDir = filepath.Join(job.DataRoot, "results", job.ID)
@@ -70,13 +70,13 @@ func TestDeliveryDecisionsAndGuidanceStayOnOriginalAttempt(t *testing.T) {
 	p["additional_files"] = []any{map[string]any{"invocation_id": job.ID, "path": second.Path, "sha256": "stale"}}
 	cmd("work.complete", false)
 	p["additional_files"] = []any{map[string]any{"invocation_id": job.ID, "path": second.Path, "sha256": second.SHA256}}
-	cmd("work.complete", true)
+	cmd("work.complete", false)
 	p["path"] = second.Path
 	delete(p, "additional_files")
-	check("COMPLETED")
+	check("OPEN")
 	p["decision"] = "revise"
-	cmd("tool.decide", true)
-	check("REVISION_REQUIRED")
+	cmd("tool.decide", false)
+	check("OPEN")
 	cmd("work.complete", false)
 	if e := a.write(func(s *storage.Session) error {
 		_, e := s.Execute("INSERT INTO attempts VALUES('next','task',2,'RUNNING','{}',0,'original-session')", nil)

@@ -1024,7 +1024,8 @@ func (a *App) memoryCallback(method string, p map[string]any) (any, error) {
 	if e == nil && policy.Recall && p["include_knowledge"] == true {
 		project := q.Get("project_id")
 		walk := newMemoryWalk(s)
-		result["knowledge"] = walk.authorizedKnowledge(project, q.Get("topic"))
+		lookup, _ := p["knowledge_lookup"].(map[string]any)
+		result["knowledge"] = walk.lookupKnowledge(project, q.Get("topic"), lookup)
 		valid := []string{}
 		for i, ref := range anyRows(p["check_knowledge"]) {
 			if i >= 32 {
@@ -1213,6 +1214,20 @@ func memoryExcerpt(body, topic string, limit int) string {
 	lower := strings.ToLower(body)
 	for _, word := range strings.FieldsFunc(strings.ToLower(topic), func(r rune) bool { return !unicode.IsLetter(r) && !unicode.IsDigit(r) }) {
 		index := strings.Index(lower, word)
+		if index >= 0 && (len(word) == 2 || len(word) == 3) && strings.Trim(word, "abcdefghijklmnopqrstuvwxyz0123456789") == "" {
+			alnum := func(c byte) bool { return c >= 'a' && c <= 'z' || c >= '0' && c <= '9' }
+			for index >= 0 && (index > 0 && alnum(lower[index-1]) || index+len(word) < len(lower) && alnum(lower[index+len(word)])) {
+				next := strings.Index(lower[index+1:], word)
+				if next < 0 {
+					index = -1
+					break
+				}
+				index += next + 1
+			}
+			if index < 0 {
+				continue
+			}
+		}
 		if index < 0 {
 			r := []rune(word)
 			if len(r) > 2 {

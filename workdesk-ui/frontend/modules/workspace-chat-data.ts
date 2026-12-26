@@ -56,7 +56,7 @@ export type Room = {work_delegations?:DelegatedWork[];id:string; revision:number
   decision_refs?:DecisionProof[];pending_work?:ChapterTask[]}[];
   handoff_receipts?:HandoffReceipt[]; compactions?:Compaction[];
   replies?:(ReplyActivity & {id:string;message_id:string;reply_id?:string;status:string;at:number;started_at?:number;problem?:string;partial?:string;can_steer?:boolean;round?:number;mode?:string;stage?:string;brief?:string;proposal?:{label:string;brief:string;people:{member:Member;access:string}[]};source?:{run_id?:string;attempt_id:string}})[]};
-export type ChatRead = {partner_profiles?:Record<string,PartnerProfile>;chat_api?:ChatApiOptions;sections?:string[];projects:Project[]; chats:WorkspaceChat[]; connections:Catalog; records_bytes?:number|null;space?:WorkspaceSpaceRead; chat?:WorkspaceChat; room?:Room};
+export type ChatRead = {working_chat_ids?:string[];directoryPartial?:boolean;partner_profiles?:Record<string,PartnerProfile>;chat_api?:ChatApiOptions;sections?:string[];projects:Project[]; chats:WorkspaceChat[]; connections:Catalog; records_bytes?:number|null;space?:WorkspaceSpaceRead; chat?:WorkspaceChat; room?:Room};
 type Origin = {chat_id:string; channel:string; side:Side};
 type FileFingerprint = {sha256:string; bytes:number};
 export type DeliveryVerification = {state:'passed'|'failed'|'incomplete'; issues:string[]; checks:string[]};
@@ -96,9 +96,9 @@ export function workState(state:string) {
     waiting_input:'等待补充输入', stop_requested:'已请求停止', completed:'已完成', failed:'执行失败',
     failed_no_send:'派发失败', interrupted:'执行中断', stopped_runtime:'工作端已停止', cancelled:'已取消',
     send_unknown:'派发回执待核对', stop_unknown:'停止结果待核对', orphaned_unknown:'执行状态待核对',
-    delivery_pending:'待交付文件', round_complete:'本轮已完成', no_file_change:'目标文件尚无改动',
+    delivery_pending:'交付文件未核实', round_complete:'本轮已完成', no_file_change:'目标文件尚无改动',
     delivered:'已交付', scheduled:'已预约', paused:'已暂停', blocked:'待处理', results_available:'成果已齐备',
-    action_required:'待确认', accepted:'已验收', open:'待启动', abandoned:'已结束',
+    action_required:'待确认', accepted:'已结束', open:'待启动', abandoned:'已结束',
   };
   return labels[state.toLowerCase()]||state;
 }

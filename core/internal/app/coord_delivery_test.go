@@ -12,7 +12,7 @@ import (
 
 // Build durable receipts for two authors and a separate reviewer. The second
 // author is attached through a cooperative item, not an independent task.
-func TestCoordinationDeliverExactMembersAndSelectiveReturn(t *testing.T) {
+func TestCoordinationDeliverExactMembersWithoutAcceptance(t *testing.T) {
 	a := toolFixture(t)
 	project := ID()
 	plan := coordPlan{ID: ID(), ProjectID: project, Revision: 7, State: "ACTIVE", Goal: "汇总", Criteria: "可追溯"}
@@ -117,19 +117,20 @@ func TestCoordinationDeliverExactMembersAndSelectiveReturn(t *testing.T) {
 			t.Fatalf("missing version-bound native verdict: %v", rev.Reason)
 		}
 	}
+	// Reporting a result does not require an extra independent review.
+	plan.node("author-b").Reviews = nil
 	if e := cmd("coordination.deliver", map[string]any{"node_ids": rev.Depends}); e != nil {
 		t.Fatal(e)
 	}
 	if str(plan.Delivery["manifest_id"]) == "" || !strings.Contains(str(plan.Delivery["report_markdown"]), "author-b") {
 		t.Fatal(plan.Delivery)
 	}
-	if e := cmd("coordination.decide", map[string]any{"manifest_id": "old", "decision": "accept"}); e == nil {
-		t.Fatal("accepted stale manifest")
+	for _, decision := range []string{"accept", "return"} {
+		if e := cmd("coordination.decide", map[string]any{"manifest_id": plan.Delivery["manifest_id"], "decision": decision, "node_ids": []string{"author-b"}}); e == nil {
+			t.Fatal("retired delivery decision unexpectedly succeeded")
+		}
 	}
-	if e := cmd("coordination.decide", map[string]any{"manifest_id": plan.Delivery["manifest_id"], "decision": "return", "node_ids": []string{"author-b"}, "note": "修订第二份"}); e != nil {
-		t.Fatal(e)
-	}
-	if plan.node("author-a").State != "DONE" || len(plan.node("author-a").Reviews) != 1 || plan.node("author-b").State != "PENDING" || rev.State != "PENDING" || plan.State != "PAUSED" {
-		t.Fatal("wrong rework scope")
+	if plan.Delivery["state"] != "DELIVERED" || plan.State != "DELIVERED" || rev.State != "DONE" || plan.node("author-b").State != "DONE" {
+		t.Fatal("delivery unexpectedly created a waiting step")
 	}
 }

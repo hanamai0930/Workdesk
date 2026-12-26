@@ -20,7 +20,7 @@ class Collaboration(PlanCommands, CandidateCommands, CollaborationScheduler):
         with self.store.write() as db:
             for plan in self.all(db,'plan'):
                 if plan['queue_state']=='RUNNING':
-                    plan.update(queue_state='PAUSED',pause_reason='控制服务重启；先核对，再显式继续队列。')
+                    plan.update(queue_state='PAUSED',pause_reason=self.legacy_hold(db,plan) or '控制服务重启；先核对，再显式继续队列。')
                     self.put(db,'plan',plan)
 
     def get(self,db,kind,identity):
@@ -98,8 +98,8 @@ class Collaboration(PlanCommands, CandidateCommands, CollaborationScheduler):
                 'plan.order':self.plan_order,'plan.insert':self.plan_insert,
                 'decision.record':self.decision_record,
                 'candidate.capture':self.capture,'candidate.review':self.request_review,
-                'candidate.check':self.request_check,'candidate.judge':self.judge,
-                'candidate.integrate':self.integrate,'candidate.accept':self.accept}
+                'candidate.check':self.request_check,
+                'candidate.integrate':self.integrate}
 
     def catalog(self,view=None):
         if view not in (None,'workbench'):raise ValueError('未知合作目录视图。')
@@ -125,7 +125,10 @@ class Collaboration(PlanCommands, CandidateCommands, CollaborationScheduler):
                             for r in legacy_rooms],
                         'no_dispatch':True,'view':'workbench'}
             plans=self.all(db,'plan')
-            for p in plans:p['items']=self.items_view(db,p)
+            for p in plans:
+                if p['state'] != 'SUPERSEDED' and p['queue_state'] != 'COMPLETE' and (reason := self.legacy_hold(db,p)):
+                    p.update(queue_state='PAUSED',pause_reason=reason)
+                p['items']=self.items_view(db,p)
             return {'dialogues':self.all(db,'dialogue'),'plans':plans,
                     'chains':[{**c,'usage':self.store.usage(chain=c['id'],db=db)} for c in self.all(db,'chain')],
                     'candidates':[self.candidate_view(db,c) for c in self.all(db,'candidate')],

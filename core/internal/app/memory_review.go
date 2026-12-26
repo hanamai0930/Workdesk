@@ -294,14 +294,16 @@ func (o reviewOrigin) maintain(s *storage.Session, d memoryDraft, ref memorySour
 	if d.Lifecycle != "active" && d.Lifecycle != "deferred" && d.Lifecycle != "abandoned" {
 		return skip()
 	}
-	if d.Lifecycle == "abandoned" && !(user && memoryContains(ref.Quote, "放弃", "不再做", "取消", "终止")) {
+	// The partner interprets the whole statement. Enforce authorship here,
+	// without substituting a keyword for a decision or a test receipt.
+	if d.Lifecycle == "abandoned" && !user {
 		return skip()
 	}
-	if d.Status == "decided" && (!user || memoryContains(ref.Quote, "备选", "暂未决定", "没定", "可以试试", "考虑", "未定", "也许", "假设", "尚未决定", "待定")) {
+	if d.Status == "decided" && !user {
 		d.Status = "idea"
 	}
-	if d.Status == "verified" && !memoryContains(ref.Quote, "验证", "核验", "复核", "测过", "通过", "verified", "passed") {
-		return skip()
+	if d.Status == "verified" && !user {
+		d.Status = "reference"
 	}
 	row := memoryRecord{ID: "memory:" + ID(), State: "ACTIVE", Area: "note", Category: d.Category, Subject: d.Subject,
 		Author: o.Partner, Title: d.Title, Body: d.Body, Detail: d.Detail, Condition: d.Condition, Status: d.Status,

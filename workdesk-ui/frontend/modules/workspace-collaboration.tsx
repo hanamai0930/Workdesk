@@ -2,7 +2,7 @@ import {useEffect,useImperativeHandle,useRef,useState,type Ref} from 'react';
 import {X} from 'lucide-react';
 import {coreClient} from '../core/client';
 import {partnerDisplayName as partnerName} from '../lib/partner-labels';
-import {choices,effectiveTurn,quoteWire,type CapturedQuote,type Catalog,type Choice,type Connection,type TurnSelection,type View} from './workspace-chat-data';
+import {choices,effectiveTurn,confirmedAccess,partnerAccess,selectionStamp,quoteWire,type AccessConfirmations,type EffectiveTurn,type CapturedQuote,type Catalog,type Choice,type Connection,type TurnSelection,type View} from './workspace-chat-data';
 import './workspace-methods.css';
 
 const strategies={
@@ -24,6 +24,24 @@ const flowState:Record<string,string>={RUNNING:'执行中',WAITING_APPROVAL:'等
 
 type Assignment={id?:string;duty?:string};
 export type CollaborationHandle={show:()=>void;sendPrepared:()=>Promise<void>};
+export type AutonomousChoice={label:string;stamp:string;approved:AccessConfirmations;retry:boolean};
+export type AutonomousContext={lead?:EffectiveTurn;people:EffectiveTurn[];confirmation?:AccessConfirmations;reason?:string};
+const scopeNames={confirm:'邀请时询问',discuss:'仅讨论',execute:'讨论与执行',off:'不邀请'};
+
+// Carry the same session's invitation limits, without making candidates
+// recipients. A per-turn full access grant is tied to an exact selection.
+export function autonomousRequest(context:AutonomousContext,approved:AccessConfirmations,retry:boolean){
+  const {lead,people,confirmation,reason}=context;
+  if(reason||!lead||!confirmedAccess(lead,confirmation))return;
+  const cooperation=people.flatMap(turn=>{
+    const id=turn.member.provider;
+    if(id===lead.member.provider||turn.settings.invitation==='off'||!confirmedAccess(turn,approved))return [];
+    return [{member:turn.member,scope:turn.settings.invitation||'confirm',permission:partnerAccess([turn],approved)[id]}];
+  });
+  const payload={mentions:[lead.member],partner_access:partnerAccess([lead],confirmation),cooperation,
+    ...(retry?{retry_arrangement_once:true}:{})};
+  return {payload,choice:{label:'自主分工 · '+partnerName(lead.member.provider),stamp:JSON.stringify(payload),approved,retry}};
+}
 
 function preferredId(provider:string|undefined,options:Choice[],preferred:Catalog['preferred_routes']) {
   if(!provider)return '';
@@ -32,17 +50,20 @@ function preferredId(provider:string|undefined,options:Choice[],preferred:Catalo
   return matches.length===1?matches[0].connection.id:'';
 }
 
-export function WorkspaceCollaboration({ref,currentProvider,currentConnection,selectedFiles=[],view,catalog,quotes=[],disabled=false,instruction='',onPrepared,onStarted}:{
+export function WorkspaceCollaboration({ref,currentProvider,currentConnection,selectedFiles=[],view,catalog,quotes=[],disabled=false,instruction='',onPrepared,onStarted,autonomous,onAutonomous,onConfigure}:{
   ref?:Ref<CollaborationHandle>; currentProvider?:string; currentConnection?:TurnSelection; selectedFiles?:string[]; view:View; catalog:Catalog; quotes?:CapturedQuote[]; disabled?:boolean; instruction?:string; onPrepared:(label:string)=>void; onStarted?:(source:string)=>void;
+  autonomous:AutonomousContext;onAutonomous:(choice:AutonomousChoice)=>void;onConfigure:()=>void;
 }) {
   const dialog=useRef<HTMLDivElement>(null);
   const draftSource=useRef<string|undefined>(undefined);
   const [open,setOpen]=useState(false),[data,setData]=useState<CollaborationRead>(),[error,setError]=useState('');
   const [busy,setBusy]=useState(false),[refresh,update]=useState(0),[strategy,setStrategy]=useState<Strategy>('fixed');
+  const [useTemplate,setUseTemplate]=useState(false),[approved,setApproved]=useState<AccessConfirmations>({}),[retry,setRetry]=useState(false);
+  const plan=autonomousRequest(autonomous,approved,retry);
   const text=instruction.trim();
   const [roles,setRoles]=useState<Record<number,Assignment>>({});
   const [scope,setScope]=useState('references'),[write,setWrite]=useState(false),[output,setOutput]=useState('');
-  const [repair,setRepair]=useState(true);
+  const [repair,setRepair]=useState(false);
   const [newFile,setNewFile]=useState(false);
   const [command,setCommand]=useState('');
   const owner=`workspace-collaboration:${view.chatId}:${view.channel}`;
@@ -103,8 +124,9 @@ export function WorkspaceCollaboration({ref,currentProvider,currentConnection,se
       draftSource.current=instruction;
       setRoles({});setError('');
       setWrite(false);setOutput('');setScope('references');
-      setNewFile(false);setRepair(true);setStrategy('fixed');
+      setNewFile(false);setStrategy('fixed');
     }
+    setUseTemplate(false);setRepair(false);setApproved({});setRetry(false);
     dialog.current?.showPopover();setOpen(true);
   }
   useImperativeHandle(ref,()=>({show,async sendPrepared(){
@@ -175,12 +197,48 @@ export function WorkspaceCollaboration({ref,currentProvider,currentConnection,se
       <header><h2>协作设置</h2><button type="button" className="ico" aria-label="关闭协作分工" onClick={()=>dialog.current?.hidePopover()}><X/></button></header>
       {!data&&<p role="status">正在读取协作状态…</p>}
       {data&&!data.extension.enabled&&<p role="status">伙伴协作 MCP 已停用。已确认的工作仍可在完整记录中追踪。</p>}
-      {available<rule.roles.length&&<p>当前分工需要 {rule.roles.length} 位支持任务 MCP 的伙伴。<a className="wd-team-partners" href="#settings/partners">打开伙伴连接</a></p>}
+      {useTemplate&&available<rule.roles.length&&<p>当前模板需要 {rule.roles.length} 位支持任务 MCP 的伙伴。<a className="wd-team-partners" href="#settings/partners">打开伙伴连接</a></p>}
       <section>
         <fieldset disabled={!open||busy||!!pending||!data?.extension.enabled}>
-          <label>合作方式<select value={strategy} onChange={event=>{setStrategy(event.currentTarget.value as Strategy);setRoles({});}}>
-            {Object.entries(strategies).map(([id,item])=><option key={id} value={id} disabled={available<item.roles.length}>{item.name}</option>)}
+          <label>合作方式<select value={useTemplate?strategy:'autonomous'} onChange={event=>{
+            const next=event.currentTarget.value;
+            setUseTemplate(next!=='autonomous');setRepair(false);
+            if(next!=='autonomous'){setStrategy(next as Strategy);setRoles({});}
+          }}>
+            <option value="autonomous">交给当前伙伴安排</option>
+            <optgroup label="固定模板">
+              {Object.entries(strategies).map(([id,item])=><option key={id} value={id} disabled={available<item.roles.length}>{item.name}</option>)}
+            </optgroup>
           </select></label>
+          {!useTemplate?<div className="wd-autonomous">
+            {autonomous.reason?<p role="status">{autonomous.reason}</p>:<>
+              {autonomous.lead&&<strong>负责人 · {partnerName(autonomous.lead.member.provider)}</strong>}
+              <p>只把委托发给负责人。由负责人决定独立完成、咨询、分工或复核。</p>
+              {!plan&&<button type="button" className="secondary" onClick={()=>{dialog.current?.hidePopover();onConfigure();}}>
+                {autonomous.lead?'确认本次操作权限':'选择执行伙伴'}
+              </button>}
+              {!!autonomous.lead&&<details className="wd-team-advanced">
+                <summary>本次邀请范围</summary>
+                <p>沿用本会话的 Chat 邀请设置。未获授权的邀请会先询问你。</p>
+                {!autonomous.people.length&&<p>当前没有可邀请的伙伴。</p>}
+                {autonomous.people.map(turn=>{
+                  const id=turn.member.provider,stamp=selectionStamp(turn.value);
+                  return <div key={id}>
+                    {partnerName(id)} · {scopeNames[turn.settings.invitation||'confirm']}
+                    {turn.requiresConfirmation&&<label><input type="checkbox" checked={approved[id]===stamp}
+                      onChange={event=>setApproved({...approved,[id]:event.currentTarget.checked?stamp:undefined})}/>
+                      本次允许完全访问并加入邀请名单</label>}
+                  </div>;
+                })}
+                <label><input type="checkbox" checked={retry} onChange={event=>setRetry(event.currentTarget.checked)}/>
+                  初始安排未发出或格式有误时重试一次，可能消耗用量</label>
+              </details>}
+              {plan&&<button type="button" className="primary" onClick={()=>{
+                prepared.current=undefined;onAutonomous(plan.choice);editInstruction();
+              }}>使用自主分工</button>}
+            </>}
+          </div>:<>
+          <p className="sub">固定模板 · {rule.rule}</p>
           <div className="wd-assignment-roles" role="group" aria-label="执行伙伴">
             {rule.roles.map((name,index)=><label key={name}>{name}
               <select aria-label={name} required value={assignments[index].id} onChange={event=>editRole(index,{id:event.currentTarget.value})}>
@@ -192,7 +250,7 @@ export function WorkspaceCollaboration({ref,currentProvider,currentConnection,se
           </div>
           {duplicate&&<p role="status">请选择不同的伙伴。</p>}
           <details className="wd-team-advanced"><summary>分工与交付选项</summary>
-          <p>{strategy==='host_experts'?`专家${parallel?'并行':'依次'}提交意见，主持人汇总交付。`:rule.rule}</p>
+          {strategy==='host_experts'&&<p>专家{parallel?'并行':'依次'}提交意见，主持人汇总交付。</p>}
           <details><summary>调整角色职责</summary>
             {rule.roles.map((name,index)=><label key={name}>{name}的实际职责<input required maxLength={2000}
               value={assignments[index].duty} onChange={event=>editRole(index,{duty:event.currentTarget.value})}/></label>)}
@@ -222,6 +280,7 @@ export function WorkspaceCollaboration({ref,currentProvider,currentConnection,se
           {tooLong&&<p role="status">任务最多 8000 字，每位伙伴的职责最多 2000 字。</p>}
           {text?<button type="button" className="primary" disabled={!valid} onClick={()=>void confirm()}>按此分工发送</button>:
             <button type="button" className="primary" disabled={!configured} onClick={prepare}>使用此分工</button>}
+          </>}
         </fieldset>
       </section>
       {error&&<p role="alert">{error}</p>}

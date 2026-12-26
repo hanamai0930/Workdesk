@@ -1,6 +1,7 @@
 """Human-only desktop actions on files already bound to Workdesk records."""
 import base64
 from hashlib import sha256
+import json
 import os
 from pathlib import Path
 import re
@@ -57,7 +58,7 @@ def _resolve(service, ref, name, fingerprint):
         raise ValueError('文件来源无法核对。')
     raw = (base64.b64decode(record['data'], validate=True) if 'data' in record
            else record['content'].encode('utf-8'))
-    return root, {'file': record['file'], 'raw': raw, 'sha256': record['sha256']}
+    return root, {'file': record['file'], 'raw': raw, 'sha256': record['sha256'], 'location': record.get('location')}
 
 
 def _file_path(service, ref):
@@ -75,8 +76,9 @@ def _file_path(service, ref):
     if root is not None:
         try:
             workspace.plain(root, Path(root.anchor))
-            if workspace.read_blob(root, name)['sha256'] == fingerprint:
-                return root / name, False
+            actual = workspace.relative(blob.get('location') or name)
+            if workspace.read_blob(root, actual)['sha256'] == fingerprint:
+                return root / actual, False
         except (ValueError, OSError):
             pass
         if ref['source'] in ('project', 'unarchived') or ref.get('tab') == 'current':
@@ -127,8 +129,45 @@ def _launch(action, path):
             raise ValueError('无法打开应用选择窗口。')
 
 
+def _memory_location(service, ref):
+    """A human can follow a path recorded in this library, never execute a program from memory."""
+    if (not isinstance(ref, dict) or set(ref) != {'source', 'id', 'revision', 'path'}
+            or ref['source'] != 'memory' or type(ref['revision']) is not int or ref['revision'] < 1
+            or not isinstance(ref['id'], str) or not isinstance(ref['path'], str)):
+        raise ValueError('无法核对记忆中的位置。')
+    name = ref['path']
+    if os.name != 'nt' or not re.fullmatch(r'[A-Za-z]:[\\/][^:*?"<>|\x00-\x1f]{1,1024}', name):
+        raise ValueError('只支持本机文件或文件夹。')
+    parts = name[3:].replace('\\', '/').rstrip('/').split('/')
+    if any(not p or p in ('.','..') or p.endswith(('.', ' ')) or Path(p).is_reserved() or p.casefold() in workspace.PRIVATE
+           or p.casefold().startswith('.env.') or p.casefold().endswith(('.pem', '.key')) for p in parts):
+        raise ValueError('此位置不能从记忆中直接打开。')
+    with service.store.read() as db:
+        row = db.execute("""SELECT COALESCE(v.data, m.data) FROM collaboration m
+            LEFT JOIN collaboration v ON v.kind='project_memory_version' AND v.id=?
+            WHERE m.kind='project_memory' AND m.id=? AND json_extract(m.data,'$.state') IN ('ACTIVE','ARCHIVED')""",
+                         (f"{ref['id']}/r{ref['revision']}", ref['id'])).fetchone()
+    saved = json.loads(row[0]) if row else {}
+    # Reject partial paths and editor-only text. No filesystem probe until the source was checked.
+    literal = re.compile(r'(?<![a-zA-Z0-9_:/\\])' + re.escape(name) + r'(?=$|[\s，。！？；：、）】》」』”’\x60"\'<>),;!?\]]|\.(?:\s|$))')
+    if (saved.get('id') != ref['id'] or saved.get('revision') != ref['revision']
+            or not any(literal.search(saved.get(k) or '') for k in ('title','body','detail','condition','reason'))):
+        raise ValueError('找不到记录此位置的记忆，请刷新后重试。')
+    import ctypes
+    path = Path(name)
+    if ctypes.windll.kernel32.GetDriveTypeW(path.anchor) not in (2, 3):
+        raise ValueError('请确认该位置在本机磁盘上。')
+    workspace.plain(path, Path(path.anchor))
+    # Use the same document allow-list as other human-initiated file actions.
+    # A path in prose cannot opt a script, program or shortcut into execution.
+    _launch('open' if path.is_dir() or path.suffix.lower() in OPENABLE else 'reveal', path)
+    return {'copy': False}
+
+
 def perform(service, request):
     action, ref = request.get('action'), request.get('ref')
+    if action == 'locate-memory':
+        return _memory_location(service, ref)
     if (action not in ('path', 'reveal', 'open', 'choose') or not isinstance(ref, dict)
             or not all(isinstance(item, str) for item in ref.values())
             or not all(ref.get(k) for k in ('source', 'file', 'sha256'))):

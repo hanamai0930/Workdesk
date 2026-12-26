@@ -107,5 +107,4 @@ class LocalFlowCase(unittest.TestCase):
 
     def candidate(self,task_id):
         c=self.command('candidate.capture',self.scope(task_id))['candidate']
-        self.command('candidate.judge',{'candidate_id':c['id'],'verdict':'pass','note':'Neutral local smoke fixture only; not a product Human acceptance.'})
         return c

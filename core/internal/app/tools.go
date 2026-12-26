@@ -109,7 +109,7 @@ func (a *App) toolCommandMemoryAccess(command map[string]any, memoryAccess int) 
 			if e != nil {
 				return e
 			}
-		case "work.complete", "work.guidance":
+		case "work.guidance":
 			receipt, e = a.workDelivery(s, id, kind, p)
 			if e != nil {
 				return e
@@ -175,13 +175,6 @@ func (a *App) toolCommandMemoryAccess(command map[string]any, memoryAccess int) 
 				return e
 			}
 			taskID, attemptID = grant.TaskID, grant.AttemptID
-		case "tool.decide":
-			var current *Job
-			receipt, current, e = a.toolDecision(s, id, p)
-			if e != nil {
-				return e
-			}
-			taskID, attemptID = current.TaskID, current.AttemptID
 		case "tool.run":
 			if authoritativeDocument(p) {
 				job, e = a.authorizedJob(s, id, p)
@@ -583,7 +576,7 @@ func verifiedArtifactBytes(root string, artifact Artifact) ([]byte, error) {
 		return nil, e
 	}
 	if !info.Mode().IsRegular() || info.Size() != artifact.Bytes {
-		return nil, errors.New("工具成果版本不一致")
+		return nil, errors.New("工具交付文件已变化")
 	}
 	raw, e := io.ReadAll(io.LimitReader(f, artifact.Bytes+1))
 	if e != nil {
@@ -591,7 +584,7 @@ func verifiedArtifactBytes(root string, artifact Artifact) ([]byte, error) {
 	}
 	digest := sha256.Sum256(raw)
 	if int64(len(raw)) != artifact.Bytes || hex.EncodeToString(digest[:]) != artifact.SHA256 {
-		return nil, errors.New("工具成果版本不一致")
+		return nil, errors.New("工具交付文件已变化")
 	}
 	return raw, nil
 }

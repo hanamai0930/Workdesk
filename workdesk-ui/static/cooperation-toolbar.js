@@ -35,7 +35,7 @@ window.WorkdeskCooperationToolbar=(()=>{
     const value=transcript(data);
     const sections=[`# ${value.title}`,`${value.mode} · ${value.rounds} 轮`];
     if(value.brief){
-      const labels={goal:'任务目标',deliverables:'交付物',constraints:'约束',acceptance:'验收条件'};
+      const labels={goal:'任务目标',deliverables:'交付物',constraints:'约束',acceptance:'完成要求'};
       const brief=Object.keys(labels).filter(key=>value.brief[key]).map(key=>`- ${labels[key]}：${value.brief[key]}`);
       if(brief.length)sections.push('## 任务说明\n\n'+brief.join('\n'));
     }

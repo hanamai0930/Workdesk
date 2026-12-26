@@ -53,6 +53,8 @@ class CooperativePlanning:
         plan = self.s.teamwork.current(db, item['id'])
         flow = self.s.work_flows.current(db, item['id'])
         auth = self.s.work_units.authorization(db, driver)
+        if item['state'] == 'READY_FOR_ACCEPTANCE':
+            raise ValueError('旧任务已暂停，请核对任务并重新安排。')
         if (not driver or driver['generation'] != row['driver_generation'] or
                 driver['state'] not in ({'RESERVED', 'PAUSED'} if paused else {'RESERVED'}) or
                 not plan or {k: plan[k] for k in ('id', 'version')} != row['plan'] or

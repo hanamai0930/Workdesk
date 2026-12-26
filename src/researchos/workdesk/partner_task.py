@@ -636,6 +636,8 @@ def run(service, task, attempt, stop, resume=None, note='', *, rpc=None, poll_in
         note = ('原任务目标：'+task['spec']['goal']+'\n\n近期对话摘录（此前回合）：\n'+'\n'.join(messages)+'\n\n本轮用户要求：'+note)
     relocated = (attempt.get('baseline') or {}).get('workspace_relocation')
     text = prompt_for(task, note, bool(resume), bool(handoff or relocated), baseline=attempt.get('baseline'))
+    from .workspace_receipt_outcome import delivery_prompt
+    text += delivery_prompt(task, attempt, text)
     identity = {'task_id': task['id'], 'attempt_id': attempt['id'], 'spec_hash': task['spec_hash']}
     if stop.is_set() or attempt.get('stop_requested'):
         return {'state': 'FAILED_NO_SEND', 'answer': '', 'known_tools_exited': True,

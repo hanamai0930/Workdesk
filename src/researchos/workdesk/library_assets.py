@@ -45,6 +45,8 @@ def _required_assets(db, *, catalog=None):
     for row in db.execute("SELECT data FROM collaboration WHERE kind='work_result'"):
         r=json.loads(row[0]);version=r['id'].split(':')[-1]
         if not re.fullmatch('[a-f0-9]{64}',version):raise ValueError('成果指纹无效。')
+        if r['snapshot'].get('storage') == 'project':
+            continue
         for name,item in r['snapshot']['manifest'].items():required['results/'+version+'/files/'+name]=item
     from .workspace_objects import SNAPSHOT, blob_path
     for row in db.execute('SELECT data FROM collaboration WHERE kind=?', (SNAPSHOT,)):

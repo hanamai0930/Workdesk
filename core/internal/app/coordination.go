@@ -159,7 +159,7 @@ func validateCoordNodes(nodes []coordNode) error {
 			return fmt.Errorf("%s 的并行只读执行需要独立 Codex、准确连接且不声明文件写入", n.ID)
 		}
 		if !coordText(n.Title, 1024) || !coordText(n.Goal, 32000) || !coordText(n.Criteria, 8000) || !coordText(n.Milestone, 512) || !validCoordMode(n.Mode) {
-			return fmt.Errorf("请补齐 %s 的名称、目标、验收条件、阶段和工作方式", n.ID)
+			return fmt.Errorf("请补齐 %s 的名称、目标、完成要求、阶段和工作方式", n.ID)
 		}
 		if n.Condition != nil && (!coordText(n.Condition.Key, 256) || !coordText(n.Condition.Value, 1024)) {
 			return errors.New("条件分支需要明确的决策键和值")
@@ -288,7 +288,7 @@ func coordDraft(id string, payload map[string]any, old *coordPlan) (*coordPlan, 
 	}
 	p := coordPlan{ID: id, ProjectID: str(payload["project_id"]), Goal: str(payload["goal"]), Criteria: str(payload["criteria"]), Scope: str(payload["scope"]), Participation: str(payload["participation"]), State: "DRAFT", Gates: map[string]bool{}, Decisions: []map[string]any{}, PlannerID: str(payload["planner_id"])}
 	if !coordText(p.Goal, 32000) || !coordText(p.Criteria, 8000) || len(p.Scope) > 32000 {
-		return nil, errors.New("请填写项目目标及验收条件")
+		return nil, errors.New("请填写项目目标及完成要求")
 	}
 	if p.Participation == "" {
 		p.Participation = "necessary"
@@ -386,7 +386,7 @@ func (a *App) coordinationCommand(s *storage.Session, id, kind string, payload m
 			return nil, errors.New("请先保存项目计划")
 		}
 		switch kind {
-		case "coordination.handoff", "coordination.review", "coordination.deliver", "coordination.decide":
+		case "coordination.handoff", "coordination.review", "coordination.deliver":
 			out, e = a.coordDeliveryCommand(s, id, kind, payload, p)
 			if e != nil {
 				return nil, e
@@ -433,7 +433,7 @@ func (a *App) coordinationCommand(s *storage.Session, id, kind string, payload m
 				detail["node_id"] = n.ID
 			case "coordination.continue":
 				if p.State != "ACCEPTED" && p.State != "DELIVERED" && p.State != "PAUSED" {
-					return nil, errors.New("请从已交付、已验收或暂停的项目续作")
+					return nil, errors.New("请从已交付或暂停的项目续作")
 				}
 				detail["prior_delivery"] = p.Delivery
 				p.Delivery = nil
@@ -494,7 +494,7 @@ func (a *App) coordinationCommand(s *storage.Session, id, kind string, payload m
 			}
 		}
 	}
-	if !strings.HasPrefix(kind, "coordination.handoff") && kind != "coordination.review" && kind != "coordination.deliver" && kind != "coordination.decide" {
+	if !strings.HasPrefix(kind, "coordination.handoff") && kind != "coordination.review" && kind != "coordination.deliver" {
 		coordRecord(p, kind, id, detail)
 	}
 	if e = saveCoordPlan(s, p); e != nil {

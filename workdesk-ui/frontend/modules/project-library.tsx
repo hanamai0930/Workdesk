@@ -67,7 +67,7 @@ function CurrentFile({project,file,revision}:{project:string;file:string;revisio
   return <section className="pl-preview" aria-label="当前项目文件" aria-busy={content.refreshing}>
     <header>
       <h2>{file.split('/').at(-1)}</h2>
-      <span title={'SHA-256 '+preview.sha256}>{formatSize(preview.bytes)} · {preview.sha256.slice(0,12)}</span>
+      <span title={'SHA-256 '+preview.sha256}>{formatSize(preview.bytes)}</span>
       {(preview.data!==undefined||preview.kind==='text')&&
         <Button type="button" variant="outline" size="sm" disabled={content.refreshing} onClick={()=>downloadWorkspaceFile(preview)}><Download/>下载文件</Button>}
     </header>
@@ -103,11 +103,11 @@ function Snapshots({project}:{project:string}) {
   }
   const visible=rows.filter(row=>matches(row.name,query));
   return <>
-    <div className="pl-tools"><Filter value={query} onChange={setQuery} label="搜索已加载的快照"/>
+    <div className="pl-tools"><Filter value={query} onChange={setQuery} label="搜索已加载的交付文件"/>
       <span role="status">{visible.length} 项</span></div>
-    <p className="pl-note">这里保留任务或工具交付时的文件版本，可能与当前项目文件不同。</p>
+    <p className="pl-note">按交付记录查找文件。下载前会核对内容，文件已变化时请在项目文件中查看。</p>
     {error&&<p className="wd-resource-error" role="alert">{error}</p>}
-    <ul className="pl-list" aria-label="已保存的成果快照">{visible.map(row=><li key={JSON.stringify(row.version)}>
+    <ul className="pl-list" aria-label="交付文件">{visible.map(row=><li key={JSON.stringify(row.version)}>
       <div className="pl-snapshot">
         <History aria-hidden="true"/>
         <div className="pl-snapshot-info">
@@ -118,21 +118,20 @@ function Snapshots({project}:{project:string}) {
               <span><ChevronRight aria-hidden="true"/>查看来源</span>
             </summary>
             <div className="pl-source">
-              {row.task_id&&<p><b>任务</b> {row.task_id}</p>}
-              <p><b>来源</b> {row.source}</p>
+              {row.task_id?<a href={(row.kind==='result'?'#results/':'#work/task/')+encodeURIComponent(row.task_id)}>查看来源任务</a>:<p>工具交付</p>}
               <p><b>SHA-256</b> <code>{row.sha256}</code></p>
             </div>
           </details>
         </div>
         <Button type="button" size="sm" variant="outline" disabled={!!busy} onClick={()=>void download(row)}
-          title="下载快照 ZIP" aria-label={busy===JSON.stringify(row.version)?'正在打包…':'下载快照 ZIP'}>
-          <Download/><span>{busy===JSON.stringify(row.version)?'正在打包…':'下载快照 ZIP'}</span>
+          title="下载 ZIP" aria-label={busy===JSON.stringify(row.version)?'正在打包…':'下载 ZIP'}>
+          <Download/><span>{busy===JSON.stringify(row.version)?'正在打包…':'下载 ZIP'}</span>
         </Button>
       </div>
     </li>)}</ul>
-    {!page?<p role="status">正在读取成果快照…</p>:page.error?
+    {!page?<p role="status">正在读取交付文件…</p>:page.error?
       <div className="wd-resource-error" role="alert">{page.error}<Button onClick={()=>retry(n=>n+1)}>重试</Button></div>:<>
-        {!visible.length&&<p role="status">{query?'已加载的快照中没有匹配项。':page.data?.has_more?'本页没有成果快照。':'项目暂无已保存的成果快照。'}</p>}
+        {!visible.length&&<p role="status">{query?'已加载的文件中没有匹配项。':page.data?.has_more?'本页没有交付文件。':'项目暂无交付文件。'}</p>}
         {page.data?.has_more&&<Button variant="outline" onClick={()=>setCursor(page.data!.cursor)}>加载更多</Button>}
       </>}
   </>;
@@ -165,9 +164,9 @@ export function ProjectLibrary({route}:{route:string}) {
           {!project&&<option value="" disabled>请重新选择项目</option>}
           {projects.map(p=><option key={p.id} value={p.id}>{p.name}{(names.get(p.name)||0)>1?' · '+p.root:''}</option>)}
         </select>
-        {project&&<nav aria-label="文件版本">
+        {project&&<nav aria-label="项目文件与交付">
           <a aria-current={versions?undefined:'page'} href={href(project.id)}>项目文件</a>
-          <a aria-current={versions?'page':undefined} href={href(project.id,{versions:'1'})}>成果快照</a>
+          <a aria-current={versions?'page':undefined} href={href(project.id,{versions:'1'})}>交付文件</a>
         </nav>}
       </div>
       {!project?<p role="alert">此项目已不可用，请重新选择。</p>:versions?<Snapshots key={project.id+":"+catalog.revision} project={project.id}/>:<>

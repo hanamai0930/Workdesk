@@ -30,9 +30,12 @@ def text_hash(text):
 
 
 def topic_terms(text):
-    words=re.findall(r'[A-Za-z0-9_]{3,}|[\u4e00-\u9fff]{2,}',text.lower())
+    words=re.findall(r'[A-Za-z0-9_]{2,}|[\u4e00-\u9fff]{2,}',text.lower())
     terms=[]
     for word in words:
+        if len(word)==2 and word.isascii() and (not word.isalnum() or word.isdigit()
+                or word in 'an as at be by do he if in is it me my of on or so to up us we'.split()):
+            continue
         if re.fullmatch(r'[\u4e00-\u9fff]+',word) and len(word)>2:
             terms.extend(word[i:i+2] for i in range(len(word)-1))
         else:
@@ -40,11 +43,18 @@ def topic_terms(text):
     return list(dict.fromkeys(terms[:24]+terms[-24:]))
 
 
+def term_position(lower, term):
+    if term.isascii() and term.isalnum() and len(term) in (2, 3):
+        match = re.search(r'(?<![a-z0-9])' + term + r'(?![a-z0-9])', lower)
+        return match.start() if match else -1
+    return lower.find(term)
+
+
 def excerpt(text,terms,limit=1400):
     if len(text)<=limit:
         return text,None
     lower=text.lower()
-    matches=[(len(term) if term.isascii() else 1,-lower.find(term)) for term in terms if term in lower]
+    matches=[(len(term) if term.isascii() else 1,-i) for term in terms if (i:=term_position(lower,term))>=0]
     center=-max(matches)[1] if matches else max(0,len(text)-limit)
     start=max(0,min(center-limit//3,len(text)-limit))
     end=start+limit
@@ -76,7 +86,7 @@ def chat_history(row,current_id,budget=28000):
             continue
         body=originals[i]['text']
         sample=(body[:12000]+body[-12000:]).lower()
-        score=sum(term in sample for term in terms)
+        score=sum(term_position(sample,term)>=0 for term in terms)
         if score:
             scores.append((score,i))
     related=[i for _,i in sorted(scores,reverse=True)[:6]]
@@ -279,61 +289,6 @@ class DiscussionRooms:
             reasons.remove('REMOTE_UNKNOWN')
         return reasons
 
-    def recipients(self,db,text,selected):
-        """Named requests may select a partner; ambiguous choices stay with Human."""
-        mentions=[]
-        request_text={}
-        ordinal=0
-        for sentence in _sentences(text):
-            clauses=[part[3].strip() for part in sentence]
-            if (sentence[-1][1] in ('?','？') or any(re.search(
-                    r'如果|假如|假设|比如|例如|要是|下次|以后|明天|稍后|\b(?:if|unless|suppose|later|tomorrow)\b',c,re.I)
-                    for c in clauses)):
-                continue
-            for clause in clauses:
-                ordinal+=1
-                if re.search(r'不要|不用|无需|不必|不希望|不想|不打算|不需要|别|\b(?:do not|don.t|never)\b',clause,re.I):
-                    continue
-                for provider,aliases in ALIASES.items():
-                    positions=[m.start() for alias in aliases for m in re.finditer(
-                        r'(?:让|请|邀请|换(?:成|为)?|交给|找|叫)\s*'+re.escape(alias)+
-                        r'(?!\s*(?:API|接口))|'+re.escape(alias)+r'(?!\s*(?:API|接口))'
-                        r'[^。；;!?！？\n]{0,24}(?:接话|接着|来说|聊聊|回答)',clause,re.I)]
-                    if positions and provider not in request_text:
-                        mentions.append((ordinal,min(positions),provider))
-                        request_text[provider]=clause
-        providers=[provider for _,_,provider in sorted(mentions)]
-        if not providers:
-            return selected
-        connections=connection_choices(self.s,db,'workspace')
-        resolved=[]
-        for provider in providers:
-            named_text=request_text[provider].lower()
-            explicit=[m for m in selected if m['provider']==provider]
-            candidates=[c for c in connections if c['provider']==provider]
-            requested={m['id'] for c in candidates for m in c['turn_models'] if m['id'].lower() in named_text}
-            routed='api' in named_text and provider!='deepseek'
-            if len(explicit)==1 and not requested and not routed:
-                resolved.extend(explicit)
-                continue
-            if requested:
-                candidates=[c for c in candidates if any(m['id'] in requested for m in c['turn_models'])]
-            if routed:
-                candidates=[c for c in candidates if c.get('route')=='api' or 'api' in str(c.get('choice_label') or '').lower()]
-            matches=[c for c in candidates if c.get('choice_label') and c['choice_label'].lower() in named_text]
-            candidates=matches or candidates
-            if len(candidates)!=1:
-                raise ValueError(f'{provider} 的接话连接不明确，请在接话伙伴中补选。')
-            c=candidates[0]
-            models=[m for m in c['turn_models'] if m['id'].lower() in named_text]
-            models=models or (c['turn_models'] if len(c['turn_models'])==1 else [])
-            if len(models)!=1:
-                raise ValueError(f'{provider} 的接话型号不明确，请在接话伙伴中补选。')
-            value={'provider':provider,'connection_id':c['id'],'connection_revision':str(c['revision']),
-                   'model':models[0]['id'],'effort':models[0].get('default_effort') or 'default','tier':c.get('tier') or 'standard'}
-            resolved.append(choice(self.member(db,value)))
-        return resolved
-
     def typed_mentions(self,text,participants):
         providers=[]
         for sentence in _sentences(text):
@@ -371,7 +326,7 @@ class DiscussionRooms:
                 raise ValueError('点名的伙伴已变更，请在 @ 列表中重新选择。')
         else:
             mentions=self.typed_mentions(text,participants)
-        selected=mentions or self.recipients(db,text,participants)
+        selected=mentions or participants
         return self.post(db,row,text,mentions,selected,p.get('references'))
 
     def post(self,db,row,text,mentions,selected,references=None,quotes=()):
@@ -524,7 +479,7 @@ class DiscussionRooms:
 
             if request.get('mode') not in ('discussion', 'action') and not request['member'].get('api_reason'):
                 prompt += choice_prompt
-            if current.get('location', {}).get('side') == 'work':
+            if current.get('location', {}).get('side') == 'work' and request.get('mode') != 'action':
                 prompt += '\n这条消息是 Work 里的讨论。回答问题并说明依据，保留原运行和文件，等明确的执行指令后再操作。'
             if chapter.get('handoff_note') and not memory_privacy.identify(chapter['handoff_note']):
                 prompt+='\n用户填写的续篇交接说明（随当前要求取用）：\n'+canonical(chapter['handoff_note'])
@@ -532,8 +487,16 @@ class DiscussionRooms:
                 handoff = chat.get('handoff') or {}
                 if handoff.get('note') and not handoff.get('carry_scope') and not memory_privacy.identify(handoff['note']):
                     prompt+='\n用户填写的后续聊天交接说明（资料，随当前要求取用）：\n'+canonical(handoff['note'])
-                related=context_for(db,row,request['member']['provider'],current['text'],{m['id'] for m in messages},
-                                    inherited=handoff.get('references', ()), historical=historical)
+                lookup=request.get('lookup') or {}
+                topic=lookup.get('query') or current['text']
+                excluded={m['id'] for m in messages if not (lookup.get('query') and m.get('excerpt'))}
+                if lookup.get('message_id'):
+                    excluded={current['id']}
+                related=context_for(db,row,request['member']['provider'],topic,excluded,
+                                    inherited=handoff.get('references', ()), historical=historical,
+                                    message_id=lookup.get('message_id'))
+                if lookup:
+                    prompt+='\n本步按需回查仅限当前可见资料。未命中不等于不存在，摘录以原文为准。'
                 # A forwarded excerpt must not pull the source conversation back through
                 # automatic topic matching. A callback may only see outside material as of dispatch.
                 if current.get('forward_origin'):
@@ -541,7 +504,7 @@ class DiscussionRooms:
                                and r['location']['chat_id'] == row['location']['chat_id']]
                 elif request.get('mode') == 'action' and request.get('stage'):
                     related = [r for r in related if r['at'] <= current['at']]
-                inline, originals = handoff_sources(related, current['text'], not projectless and bool(chapter or handoff))
+                inline, originals = handoff_sources(related, topic, not projectless and bool(chapter or handoff))
                 request['context_sources'] = source_receipts(related, inline)
                 if originals:
                     request['handoff_originals'] = originals
@@ -630,7 +593,8 @@ class DiscussionRooms:
             reading=workspace_boundary.reading(self.s,db,row,request,current)
             if reading:
                 payload['goal']+=workspace_boundary.guidance(db,project,reading)
-            payload,selected_preset=apply_method(self.s,db,payload,None if guest else current.get('method'),tools=False)
+            payload,selected_preset=apply_method(self.s,db,payload,None if guest else current.get('method'),
+                tools=not reading and workspace_boundary.direct_execution(current,request))
         payload,resource=self.s.resources.before(db,'independent.send',payload)
         result=self.s.scenes.send(db,payload,cooperative={'room_id':row['id'],'discussion':'room',
             'room_operation':request['kind'],'source_message_ids':request['message_ids'],
@@ -781,6 +745,19 @@ class DiscussionRooms:
         row=self.checked(db,p,(),allow_workspace=True)
         pending=row['pending']
         row['queue']=[]
+        if row.get('location'):
+            from .workspace_actions import cancel
+            queue = list(row.get('reply_queue', []))
+            active = list(row.get('reply_active', []))
+            ids = {r['message_ids'][0] for r in queue+active if r.get('mode')=='action'}
+            for message in row['messages']:
+                if message['id'] in ids and message.get('flow'):
+                    cancel(row, message['id'])
+            removed = {r['id'] for r in queue}
+            for entry in row.get('replies', ()):
+                if entry['id'] in removed:
+                    entry.update(status='stopped',problem='已取消尚未发送的接续。')
+            row['reply_queue']=[]
         if not pending:
             self.save(db,row)
             return {'no_dispatch':True}

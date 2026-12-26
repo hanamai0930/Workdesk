@@ -171,7 +171,7 @@ class Teamwork:
             from .work_coordinator_handoff_public import save
             return save(self.s,db,p)
         self.s.work_drivers.guard(db,item['id'])
-        if item['state'] in {'ACCEPTED','CANCELLED'}:raise ValueError('已接受或取消的任务须先重新打开才能准备方案。')
+        if item['state'] in {'READY_FOR_ACCEPTANCE','ACCEPTED','CANCELLED'}:raise ValueError('请先重新打开旧任务，再准备新方案。')
         prior=self.current(db,item['id']);expected={'id':prior['id'],'version':prior['version']} if prior else None
         if p.get('current_plan')!=expected:raise ValueError('合作方案已变化，请刷新后再保存。')
         if ((prior and prior.get('file_handoffs')) or p.get('file_handoffs')) and self.s.work_units.rows(db,item['id']):

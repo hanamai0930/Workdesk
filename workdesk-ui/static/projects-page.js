@@ -12,7 +12,7 @@
   function relocation(p){
     if(v.relocate!==p.id)return '';
     return `<section class="project-relocation" aria-label="重新定位项目文件夹">
-      <p class="sp-note">选择新文件夹，用所选文件核对版本。历史记录保留原路径；旧目录不可用时使用已保存版本。</p>
+      <p class="sp-note">通过所选文件核对新文件夹，历史记录保留原路径。</p>
       ${p.identity_files.map(n=>`<label><input type="checkbox" data-project-proof="${h(n)}"> ${h(n)}</label><br>`).join('')||'<p>尚无可核对文件；请先保存一个材料选择，或将新文件夹作为新项目添加。</p>'}
       ${S.button('选择新位置并核对',`data-project="location" data-id="${h(p.id)}"`)}
       ${v.preview?`<section class="project-location-preview"><h3 id="project-location-preview-title" tabindex="-1">目录核对预览</h3>
@@ -36,30 +36,30 @@
     for(const row of rows){
       const line=document.createElement('div'),label=document.createElement('label'),input=document.createElement('input');
       input.type='checkbox';input.dataset.version=JSON.stringify(row.version);
-      label.append(input,document.createTextNode(' '+(versionLabels[row.kind]||row.kind)+' · '+row.name+' · '+row.bytes+' 字节 · '+row.sha256.slice(0,12)));
+      label.append(input,document.createTextNode(' '+(versionLabels[row.kind]||row.kind)+' · '+row.name+' · '+row.bytes+' 字节'+(row.at?' · '+S.when(row.at):'')));
       line.append(label);list.append(line);
     }
     panel.querySelector('[data-version-actions]')?.remove();
-    if(!list.children.length){list.textContent='尚无已登记的材料或成果版本。';return;}
+    if(!list.children.length){list.textContent='尚无已登记的材料或交付。';return;}
     panel.dataset.cursor=value.cursor;
     const actions=document.createElement('div');actions.dataset.versionActions='';
     actions.innerHTML=(value.has_more?S.button('查看更多',`data-project="versions-more" data-id="${h(project)}"`):'')+
-      S.button('比较两个版本',`data-project="versions-compare" data-id="${h(project)}"`)+
-      S.button('导出选定版本',`data-project="versions-export" data-id="${h(project)}"`);
+      S.button('比较两个文件',`data-project="versions-compare" data-id="${h(project)}"`)+
+      S.button('导出选定文件',`data-project="versions-export" data-id="${h(project)}"`);
     panel.append(actions);
   }
   async function compareVersions(panel,project,signal){
     const refs=[...panel.querySelectorAll('[data-version]:checked')];
-    if(refs.length!==2)throw Error('请选择要比较的两个版本。');
+    if(refs.length!==2)throw Error('请选择要比较的两个文件。');
     const q=new URLSearchParams({left:refs[0].dataset.version,right:refs[1].dataset.version});
     const response=await fetch('api/v2/projects/'+encodeURIComponent(project)+'/compare?'+q,{cache:'no-store',signal});
-    const d=await response.json();if(!response.ok)throw Error(d.error||'版本比较失败');
+    const d=await response.json();if(!response.ok)throw Error(d.error||'文件比较失败');
     if(!panel.isConnected)return;
     panel.querySelector('[data-comparison]')?.remove();
     const box=document.createElement('section');box.dataset.comparison='';
     const h=document.createElement('h4');h.textContent=d.identical?'文件内容一致':'文件内容有变化';box.append(h);
     d.versions.forEach((v,i)=>{
-      const p=document.createElement('p');p.textContent=(i?'第二个版本':'第一个版本')+' · '+v.name+' · '+v.bytes+' 字节 · '+v.version.sha256;box.append(p);
+      const p=document.createElement('p');p.textContent=(i?'第二个文件':'第一个文件')+' · '+v.name+' · '+v.bytes+' 字节';box.append(p);
       if(!d.identical&&d.mode==='text'){
         const n=i?d.right_lines:d.left_lines;
         const pre=document.createElement('pre');pre.textContent='从第 '+d.start_line+' 行起，变化范围 '+n+' 行'+(n>80?'（显示前 80 行）':'')+'\n'+(i?d.right_excerpt:d.left_excerpt).join('\n');box.append(pre);
@@ -69,18 +69,18 @@
   }
   async function exportVersions(panel,project,signal){
     const refs=[...panel.querySelectorAll('[data-version]:checked')];
-    if(!refs.length||refs.length>32)throw Error('请选择 1 至 32 个版本。');
+    if(!refs.length||refs.length>32)throw Error('请选择 1 至 32 个文件。');
     const q=new URLSearchParams();for(const el of refs)q.append('version',el.dataset.version);
     const reply=await fetch('api/v2/projects/'+encodeURIComponent(project)+'/export?'+q,{cache:'no-store',signal});
-    if(!reply.ok){const error=await reply.json();throw Error(error.error||'版本导出失败');}
+    if(!reply.ok){const error=await reply.json();throw Error(error.error||'文件导出失败');}
     const url=URL.createObjectURL(await reply.blob());
     const a=document.createElement('a');a.href=url;a.download='Workdesk-项目材料与成果.zip';a.click();
     setTimeout(()=>URL.revokeObjectURL(url),30000);
   }
   const versionReads=new Map();
   const versionMessages={
-    versions:'正在读取材料与成果版本…','versions-more':'正在读取更多版本…',
-    'versions-compare':'正在比较两个版本…','versions-export':'正在准备导出文件…'
+    versions:'正在读取材料与交付…','versions-more':'正在读取更多文件…',
+    'versions-compare':'正在比较两个文件…','versions-export':'正在准备导出文件…'
   };
   async function readVersions(button,action){
     const card=button.closest('[data-project-card]'),panel=card.querySelector('[data-project-versions]');
@@ -117,11 +117,11 @@
         <a href="#projects/coordination/${encodeURIComponent(p.id)}" data-coord-project="${h(p.id)}">统筹此项目</a>
         ${S.button('电脑与开发工具',`data-project="computer-tools" data-id="${h(p.id)}"`)}
         ${S.button('文档工具',`data-project="document-tools" data-id="${h(p.id)}"`)}
-        ${S.button('材料与成果版本',`data-project="versions" data-id="${h(p.id)}"`)}
+        ${S.button('材料与交付',`data-project="versions" data-id="${h(p.id)}"`)}
       </div><details data-project-tools="${h(p.id)}"><summary>预约与归档</summary><div class="sp-actions">
         ${S.button('工具预约',`data-project="tool-schedules" data-id="${h(p.id)}"`)}
-        ${S.button('项目版本归档',`data-project="project-archive" data-id="${h(p.id)}"`)}
-      </div></details><section aria-label="项目版本清单" aria-live="polite" data-project-versions></section>`:''}
+        ${S.button('项目文件归档',`data-project="project-archive" data-id="${h(p.id)}"`)}
+      </div></details><section aria-label="项目文件清单" aria-live="polite" data-project-versions></section>`:''}
       <details data-project-settings="${h(p.id)}" ${dirty||v.relocate===p.id?'open':''}><summary>项目设置与文件夹位置</summary>
         <p class="sp-note">${h(p.root)} · ${p.records} 条执行记录</p><form data-project-edit="${h(p.id)}">
         ${S.field('项目名称','title',values.title,'required maxlength="100"')}${S.select('工作场景','scene',scenes,values.scene)}

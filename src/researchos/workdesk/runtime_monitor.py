@@ -8,15 +8,36 @@ from .execution_constraints import blockers,remote_state,runtime_blockers,reques
 from .partner_usage import objects as partner_objects,has_partner_tables
 from .work_drivers import HELD
 
-_PARTNER_TERMINAL={'COMPLETED','FAILED','FAILED_NO_SEND','CANCELLED','STOPPED_RUNTIME'}
+_PARTNER_TERMINAL={'COMPLETED','SUCCEEDED','FAILED','FAILED_NO_SEND','CANCELLED','STOPPED_RUNTIME','STOPPED','ERROR'}
+_REQUEST_STATES={'RUNNING','WAITING_INPUT','WAITING_APPROVAL'}
+
+
+def actionable(run):
+    if (run.get('state') not in _REQUEST_STATES or run.get('stop_requested')
+            or run.get('local_exit_confirmed') is True):
+        return []
+    return [r for r in (run.get('pending_requests') or []) if isinstance(r, dict) and r.get('id')
+            and r.get('kind') in ('approval','input') and r.get('state','PENDING') == 'PENDING']
+
+
+def needs_monitor(row):
+    if row.get('pending_approvals') or row.get('pending_inputs'):
+        return True
+    if (row.get('manual_control') or {}).get('state') == 'MANUAL' or any(i['manual'] for i in row.get('work_items', [])):
+        return True
+    if row.get('local_worker_alive'):
+        return True
+    if row.get('state') in ACTIVE | {'QUEUED','RESULT_RECEIVED','ERROR_RECEIVED','STOP_RESULT_RECEIVED'}:
+        return not row.get('known_tools_exited')
+    return False
 
 
 def _partner_row(run,accounts):
     account=accounts.get(run.get('account_id'),{})
     connection=run.get('connection_snapshot') or {}
-    pending=[] if run.get('state') in _PARTNER_TERMINAL else run.get('pending_requests') or []
+    pending=actionable(run)
     return {'id':run['id'],'kind':'partner_run','href':'#work/partners/run/'+run['id'],
-            'title':str(run.get('prompt') or '伙伴工作')[:160],'partner_id':run.get('partner_id'),'provider':run.get('partner_id'),
+            'title':run.get('project_name') or '伙伴工作','partner_id':run.get('partner_id'),'provider':run.get('partner_id'),
             'account_id':run.get('account_id'),'account_label':account.get('label'),'route':connection.get('route'),
             'api_provider':(connection.get('api_provider') or connection.get('driver_provider') or 'deepseek') if connection.get('route')=='api' else None,
             'model':run.get('resolved_model') or connection.get('model'),'state':run.get('state'),'created':run.get('created'),
@@ -51,7 +72,7 @@ def _partners(db, identities=None):
     where = '' if identities is None else ' AND id IN (SELECT value FROM json_each(?))'
     params = () if identities is None else (json.dumps(identities),)
     return [json.loads(raw) for raw, in db.execute(f"""SELECT json_object({pairs},
-        'prompt',substr(json_extract(data,'$.prompt'),1,160),
+        'project_name',(SELECT name FROM projects WHERE id=json_extract(core_partner_objects.data,'$.project_id')),
         'remote_state',CASE WHEN json_type(data,'$.remote_state') IS NULL THEN 'UNKNOWN' ELSE json_extract(data,'$.remote_state') END,
         'connection_snapshot',json_object('route',json_extract(data,'$.connection_snapshot.route'),
             'model',json_extract(data,'$.connection_snapshot.model'),'api_provider',json_extract(data,'$.connection_snapshot.api_provider'),
@@ -72,7 +93,10 @@ def _linked_items(db):
 def _latest(db, indexed=False):
     # Project just the evidence needed by exit_proved and remote_state.
     source='tasks t INDEXED BY task_usage_fields' if indexed else 'tasks t'
-    return db.execute(f"""SELECT coalesce(d.data->>'$.title',t.title) AS title,t.state AS task_state,t.spec_hash,
+    return db.execute(f"""SELECT coalesce(d.data->>'$.title', CASE WHEN t.spec->>'$.cooperative.room_id' IS NOT NULL THEN NULL
+        WHEN t.title NOT LIKE 'WORKDESK_%' AND t.title!=coalesce(json_extract(t.spec,'$.goal'),'') THEN t.title END,
+        a.result->>'$.delivery_report.title', (SELECT name FROM projects WHERE id=t.project_id),'工作任务') AS title,
+        (SELECT name FROM projects WHERE id=t.project_id) AS project_name,t.state AS task_state,t.spec_hash,
         coalesce(json_extract(t.spec,'$.provider'),NULL) AS provider,
         coalesce(json_extract(t.spec,'$.runtime_mode'),NULL) AS runtime_mode,
         coalesce(json_extract(t.spec,'$.qwen_runtime'),NULL) AS qwen_runtime,
@@ -143,11 +167,12 @@ class RuntimeMonitor:
                 linked=[run for run in candidates if not run.get('parent_spec_hash') or run['parent_spec_hash']==r['spec_hash']]
                 partner=linked[0] if len(linked)==1 else None
                 association_unknown=bool(candidates) and partner is None
+                pending = pending_counts[r['id']] if r['state'] in _REQUEST_STATES and not r['stop_requested'] else 0
                 if notices:
                     # Same ordering, frozen association and approval source as
                     # the full monitor. Terminal partners never await input.
                     row=dict(title=r['title'],task_id=task_id,started=r['started'],state=r['state'],
-                             pending_approvals=pending_counts[r['id']])
+                             pending_approvals=pending)
                     if partner:
                         row.update(partner_run_id=partner['id'],state=partner.get('state'),
                                    partner_href='#work/partners/run/'+partner['id'],pending_approvals=0,pending_inputs=0)
@@ -167,7 +192,6 @@ class RuntimeMonitor:
                 items=linked_items[task_id]
                 if scope=='attention' and not reasons and a['state'] not in ACTIVE|UNKNOWN and not (control and control['state']=='MANUAL') and not any(i['manual'] for i in items) and not (partner and partner.get('state') not in _PARTNER_TERMINAL) and not association_unknown:continue
                 worker=self.s.workers.get(a['id'])
-                pending=pending_counts[a['id']]
                 unit=self.s.work_units.reservation(db,a['id']) if 'unit-run:'+a['id'] in reserved else None
                 cooperative=None
                 if unit:
@@ -180,7 +204,7 @@ class RuntimeMonitor:
                                  'flow_state':flow['state'] if flow and unit.get('flow') and flow['generation']==unit['flow']['generation'] else None,
                                  'member_name':definition['member']['name'], 'connection_fingerprint':unit['connection_fingerprint'],
                                  'exact_identity':self.s.work_units.evidence(db,unit)['exact_identity']}
-                rows.append({'task_id':task_id,'title':r['title'],'provider':r['provider'],'runtime_mode':r['runtime_mode'],'state':a['state'],
+                rows.append({'task_id':task_id,'title':r['title'],'project_name':r['project_name'],'provider':r['provider'],'runtime_mode':r['runtime_mode'],'state':a['state'],
                              'can_steer':r['runtime_mode']=='official' and task['spec'].get('qwen_runtime')!='daemon',
                              'cooperative':cooperative,'driver_protected':task_id in protected,
                              'attempt_id':a['id'],'owner':a['owner'],'session_id':a['session_id'],'turn_id':a['turn_id'],
@@ -232,6 +256,10 @@ class RuntimeMonitor:
             return dict(scope='notices',no_dispatch=True,runs=rows[:200],
                         partner_runs=summary(partner_runs,('kind','id','title','href','started','state','pending_approvals','pending_inputs')),
                         api_chats=summary(api_chats,('title','chat_id','created','state')))
+        if scope == 'attention':
+            rows = [r for r in rows if needs_monitor(r)]
+            partner_runs = [r for r in partner_runs if needs_monitor(r)]
+            api_chats = [r for r in api_chats if needs_monitor(r)]
         return {'runs':rows[:200],'partner_runs':partner_runs[:200],'api_chats':api_chats[:200],'limited':len(rows)>200 or len(api_chats)>200 or len(partner_runs)>200,'scope':scope,'checked_at':time.time(),'no_dispatch':True,'health':self.s.health()}
 
     def takeover(self,db,p):

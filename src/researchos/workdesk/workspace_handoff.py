@@ -135,9 +135,6 @@ def execute(service, db, payload):
     pending = chapter_work(service, db, context_room, work_id)
     linked = bool(goal) and any(item['state'] in ACTIVE | UNKNOWN for item in pending)
     dispatch_side = payload['side']
-    explicit_work = re.match(r'(?:进行|完成)?(?:开发|编码|改稿|绘图|修改文件|执行(?:任务|开发))', goal)
-    if explicit_work:
-        dispatch_side = 'work'
     if work_id:
         dispatch_side = 'work'
     if dispatch_side == 'work' and goal and not linked:

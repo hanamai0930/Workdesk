@@ -213,7 +213,7 @@ class CooperationFollowup:
                 raise ValueError('剩余派发次数或时长不足以开始续作，请重新安排。')
         delivery = self.s.work_flows.saved_delivery(db,flow,runs)
         if not delivery:
-            raise ValueError('原交付版本未能核对，请先查看成果与验收。')
+            raise ValueError('无法核对原交付，请先查看交付记录。')
         root = Path(db.execute('SELECT root FROM projects WHERE id=?',(item['project_id'],)).fetchone()[0])
         manifest = dict(plan['pdca']['manifest'])
         for entry in delivery['units']:

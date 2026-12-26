@@ -59,8 +59,8 @@ export function DraftFileName({name,object,local}:DraftFileNameProps){
   const ext=name.match(/\.[a-z0-9_-]{1,10}$/i)?.[0]||'';
   const stem=Array.from(name.slice(0,name.length-ext.length));
   const split=stem.length-Math.min(4,Math.floor(stem.length/2));
-  const origin=object?.version?(object.version.tab==='before'?'改前版本':'交付版本'):
-    object?.kind==='delivery'?'交付版本':'项目文件';
+  const origin=object?.version?(object.version.tab==='before'?'原文件':'交付文件'):
+    object?.kind==='delivery'?'交付文件':'项目文件';
   const source=object?[origin,object.file!==name&&object.file,object.kind!=='delivery'&&objectReferenceDetail(object),
     object.sha256.slice(0,8)].filter(Boolean).join(' · '):local;
   return <details className="wd-draft-name">
@@ -130,14 +130,14 @@ function VersionPanel({object,close}:{object:Reference;close:()=>void}){
     <header>
       <div className="wd-ref-label" title={displayPath(object.file)}>
         <strong className="cut">{basename(object.file)}</strong>
-        <small className="cut">引用版本{object.kind!=='file'?' · '+objectReferenceDetail(object):''}</small>
+        <small className="cut">引用文件{object.kind!=='file'?' · '+objectReferenceDetail(object):''}</small>
       </div>
       <FileTools file={file}/>
       <button type="button" aria-label="关闭预览" onClick={close}><X/></button>
     </header>
     <div className="wd-ref-content">
       {object.text&&<blockquote>{object.text}</blockquote>}
-      {error?<div role="alert">{error}</div>:!preview?<div role="status">正在读取引用版本…</div>:
+      {error?<div role="alert">{error}</div>:!preview?<div role="status">正在读取引用文件…</div>:
         <FileSurface file={file}>
           <FileObjectContents preview={preview} onSheet={setSheet} selected={object}/>
         </FileSurface>}
@@ -151,7 +151,7 @@ function ReferenceViewer({object,images,select,dismiss}:{object:Reference;images
   const index=images.indexOf(object);
   const gallery=index>=0&&images.length>1;
   function step(delta:number){select(images[(index+delta+images.length)%images.length]);}
-  return <dialog ref={dialog} className="wd-reference-viewer wd-chat-file-preview" aria-label={'引用版本 '+basename(object.file)}
+  return <dialog ref={dialog} className="wd-reference-viewer wd-chat-file-preview" aria-label={'引用文件 '+basename(object.file)}
     onClose={dismiss} onKeyDown={event=>{
       if(!gallery||event.defaultPrevented||event.target instanceof HTMLInputElement)return;
       if(event.key==='ArrowLeft'||event.key==='ArrowRight'){event.preventDefault();step(event.key==='ArrowLeft'?-1:1);}

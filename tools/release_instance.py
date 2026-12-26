@@ -169,7 +169,9 @@ if __name__ == '__main__':
         result = main()
         if sys.stdout is not None:
             print(json.dumps(result, ensure_ascii=False))
-    except dev.DesktopWorkActive:
+    except dev.DesktopWorkActive as exc:
+        if sys.stderr is not None:
+            print(str(exc), file=sys.stderr)
         sys.exit(20)
     except (OSError, ValueError, RuntimeError) as error:
         if sys.stderr is not None:

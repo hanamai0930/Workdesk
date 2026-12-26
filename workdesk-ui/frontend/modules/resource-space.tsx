@@ -20,11 +20,13 @@ import './resource-space.css';
 type Category = 'page' | 'presentation' | 'spreadsheet' | 'image' | 'link' | 'file';
 type Kind = 'page' | 'link' | 'file';
 type Collection = { id: string; title: string; description: string };
+type KnowledgeSection = { id: string; title: string; body: string };
 type Item = {
   id: string; title: string; kind: Kind; category: Category; revision: number; note?: string; tags?: string[];
   collection_id?: string | null; updated: number; trashed: boolean; trashed_at?: number | null;
   body?: string; url?: string; filename?: string; bytes?: number; sha256?: string; preview?: 'image' | 'pdf' | 'text' | null;
   knowledge_origin?: {kind:'message'|'memory';href:string;revision?:number;text_sha256?:string;start?:number;end?:number};
+  intro?: string; sections?: KnowledgeSection[];
   source_workspace?: { project_id: string; project_name: string; file: string };
 };
 function knowledgeHref(origin: NonNullable<Item['knowledge_origin']>) {
@@ -35,7 +37,7 @@ function knowledgeHref(origin: NonNullable<Item['knowledge_origin']>) {
 }
 type Catalog = { items: Item[]; collections: Collection[] };
 type StoredFile = { name: string; mime: string; data: string; sha256: string; preview?: Item['preview'] };
-type EditorState = { kind: Kind | 'collection'; item?: Item; storageKey?: string };
+type EditorState = { kind: Kind | 'collection'; item?: Item; storageKey?: string; section?: KnowledgeSection | 'new' };
 type EditorText = { title: string; body: string; note: string; tags: string; url: string; selected: string; revision?: number };
 type Support = {
   request<T>(route: string): Promise<T>;
@@ -174,7 +176,7 @@ function Markdown({ text }: { text: string }) {
 }
 
 function PageContent({ item }: { item: Item }) {
-  const body = item.body || '';
+  const body = item.intro ?? item.body ?? '';
   const heading = /^\s*#{1,6}[ \t]+([^\r\n]+)\r?\n/.exec(body);
   const rest = heading && heading[1].trim() === item.title ? body.slice(heading[0].length) : '';
   return <Markdown text={rest.trim() ? rest : body}/>;
@@ -188,10 +190,13 @@ function ResourceDialog({ state, collectionId, collections, onClose, onSave }: {
   state: EditorState; collectionId: string; collections: Collection[];
   onClose: () => void; onSave: (kind: string, values: object) => Promise<void>;
 }) {
-  const { kind, item } = state;
-  const draftKey = state.storageKey ? 'workdesk.resource.editor.' + JSON.stringify([state.storageKey, item?.id || 'new-' + kind, item ? '' : collectionId]) : '';
+  const { kind, item, section } = state;
+  const scope = section ? 'section/' + (section === 'new' ? 'new' : section.id) : item ? '' : collectionId;
+  const initialTitle = section === 'new' ? '' : section?.title ?? item?.title ?? '';
+  const initialBody = section === 'new' ? '' : section?.body ?? item?.intro ?? item?.body ?? '';
+  const draftKey = state.storageKey ? 'workdesk.resource.editor.' + JSON.stringify([state.storageKey, item?.id || 'new-' + kind, scope]) : '';
   const [initial] = useState(() => {
-    const fallback: EditorText = { title: item?.title || '', body: item?.body || '', note: item?.note || '', tags: item?.tags?.join('、') || '', url: item?.url || '', selected: item?.collection_id || collectionId, revision: item?.revision };
+    const fallback: EditorText = { title: initialTitle, body: initialBody, note: item?.note || '', tags: item?.tags?.join('、') || '', url: item?.url || '', selected: item?.collection_id || collectionId, revision: item?.revision };
     if (!draftKey) return { text: fallback, restored: false };
     try {
       const saved = JSON.parse(sessionStorage.getItem(draftKey) || 'null');
@@ -214,9 +219,10 @@ function ResourceDialog({ state, collectionId, collections, onClose, onSave }: {
   const [draftSaved, setDraftSaved] = useState(false);
   const saved = useRef(false);
   const text: EditorText = { title, body, note, tags, url, selected, revision: initial.text.revision };
-  const dirty = initial.restored || title !== (item?.title || '') || body !== (item?.body || '') || note !== (item?.note || '') ||
+  const dirty = initial.restored || title !== initialTitle || body !== initialBody || note !== (item?.note || '') ||
     tags !== (item?.tags?.join('、') || '') || url !== (item?.url || '') || selected !== (item?.collection_id || collectionId);
-  const heading = item ? item.collection_id ? '编辑知识条目' : '编辑资料' : { page: '新建页面', file: '收录文件', link: '收录链接', collection: '新建知识方向' }[kind];
+  const heading = section ? (section === 'new' ? '新增内容' : '编辑内容') + ' · ' + item?.title :
+    item ? item.collection_id ? '编辑知识条目' : '编辑资料' : { page: '新建页面', file: '收录文件', link: '收录链接', collection: '新建知识方向' }[kind];
   const submitLabel = item || kind === 'collection' ? '保存' : '收录';
   const quick = !item && kind !== 'collection';
   const Metadata = quick ? 'details' : 'div';
@@ -274,10 +280,16 @@ function ResourceDialog({ state, collectionId, collections, onClose, onSave }: {
         await commit('collection-create', { title: title.trim(), description: note.trim() });
         return;
       }
+      if (section && item) {
+        if (!body.trim()) throw new Error('请填写知识内容。');
+        await commit('update', { id: item.id, revision: initial.text.revision ?? item.revision,
+          changes: {section: { ...(section === 'new' ? {} : {id: section.id}), title: finalTitle, body }} });
+        return;
+      }
       const values = {
         title: finalTitle, note: note.trim(), collection_id: selected || null,
         tags: [...new Set(tags.split(/[、,，\n]/).map(tag => tag.trim()).filter(Boolean))],
-        ...(kind === 'page' ? { body } : {}),
+        ...(kind === 'page' ? (item?.sections ? {intro:body} : {body}) : {}),
         ...(kind === 'link' ? { url: localLink(url)?.href || '' } : {}),
       };
       if (kind === 'link' && !values.url) throw new Error('请输入有效的 http 或 https 链接。');
@@ -305,14 +317,15 @@ function ResourceDialog({ state, collectionId, collections, onClose, onSave }: {
   }}>
     <header><div><h2 id="wd-resource-dialog-title">{heading}</h2><p className="wd-resource-draft-status" role="status">{draftSaved ? '文字已在本窗口暂存' : dirty ? '文字尚未暂存' : draftKey ? '输入文字后自动暂存' : '关闭前会确认未保存输入'}{kind === 'file' && !item ? ' · 文件需重新选择' : ''}</p></div><Button type="button" variant="ghost" size="icon-sm" aria-label="关闭" disabled={busy} onClick={() => void close()}><X/></Button></header>
     <form onSubmit={save} className="wd-resource-form" aria-busy={busy}>
-      {!quick && <label>{kind === 'collection' ? '名称' : '标题'}<Input required maxLength={160} value={title} onChange={event => setTitle(event.target.value)}/></label>}
+      {!quick && <label>{section ? '内容标题' : kind === 'collection' ? '名称' : '标题'}<Input required maxLength={160} value={title} onChange={event => setTitle(event.target.value)}/></label>}
       {kind === 'file' && !item && <label>文件<Input type="file" required onChange={event => setFile(event.currentTarget.files?.[0] || null)}/><small>单个文件最多 8 MB。</small></label>}
       {kind === 'link' && <label>网址<Input type="url" placeholder="https://" required maxLength={4000} value={url} onChange={event => setUrl(event.target.value)}/></label>}
       {kind === 'page' && <section className="wd-resource-writing" aria-label="页面正文">
+        {!section && item?.sections && <span>概述（各条内容可单独编辑）</span>}
         <div className="wd-resource-filter" aria-label="编辑与预览"><button type="button" aria-pressed={!preview} onClick={() => setPreview(false)}>Markdown</button><button type="button" aria-pressed={preview} onClick={() => setPreview(true)}>预览</button></div>
         {preview ? <Markdown text={body}/> : <Textarea aria-label="Markdown 正文" rows={9} maxLength={262144} value={body} onChange={event => setBody(event.target.value)} placeholder="用 Markdown 写下内容…"/>}
       </section>}
-      <Metadata className="wd-resource-metadata">
+      {!section && <Metadata className="wd-resource-metadata">
         {quick && <summary title={finalTitle + ' · ' + destination}>标题与分类 · {finalTitle || (kind === 'page' ? '取正文首行' : kind === 'link' ? '取网站域名' : '取文件名')} · {destination}</summary>}
         {quick && <label>标题<Input maxLength={160} value={title} onChange={event => setTitle(event.target.value)} placeholder={suggestedTitle || '自动命名'}/></label>}
         {kind !== 'collection' && <div className="wd-resource-form-row">
@@ -320,7 +333,7 @@ function ResourceDialog({ state, collectionId, collections, onClose, onSave }: {
           <label>标签<Input maxLength={1560} value={tags} placeholder="用逗号分隔" onChange={event => setTags(event.target.value)}/></label>
         </div>}
         <label>{kind === 'collection' ? '描述' : '备注'}<Textarea aria-label={kind === 'collection' ? '描述' : '备注'} rows={2} maxLength={kind === 'collection' ? 1000 : 4000} value={note} onChange={event => setNote(event.target.value)}/></label>
-      </Metadata>
+      </Metadata>}
       {error && <p className="wd-resource-error" role="alert">{error}</p>}
       {initial.restored && item && initial.text.revision !== item.revision && <p className="wd-resource-error" role="alert">当前资料已更新。先复制要保留的草稿，再舍弃暂存并编辑最新版本。</p>}
       <footer>{dirty && <Button type="button" variant="ghost" className="wd-resource-discard" disabled={busy} onClick={() => void discard()}>舍弃暂存</Button>}<Button type="button" variant="outline" disabled={busy} onClick={() => void close()}>{dirty && draftSaved ? '关闭并保留暂存' : '关闭编辑'}</Button><Button type="submit" disabled={busy || (quick && !finalTitle)}>{busy ? '正在保存…' : submitLabel}</Button></footer>
@@ -530,9 +543,9 @@ export function ResourceSpace({ routeKey, onNewPresentation }: { routeKey?: stri
     return ()=>ctl.abort();
   },[showingItem,identity,detailRetry]);
 
-  function begin(kind: EditorState['kind'], editing?: Item) {
+  function begin(kind: EditorState['kind'], editing?: Item, section?: EditorState['section']) {
     if (newMenu.current) newMenu.current.open = false;
-    setEditor({ kind, item: editing, storageKey });
+    setEditor({ kind, item: editing, storageKey, section });
   }
 
   function filter(nextQuery: string, nextCategory: Category | '') {
@@ -625,7 +638,7 @@ export function ResourceSpace({ routeKey, onNewPresentation }: { routeKey?: stri
           <h1>{title}</h1>
           {description && <p>{description}</p>}
         </div>
-        {view==='knowledge'&&!writing&&<Button asChild><a href={writeHref(collectionId)}><Plus size={16}/>新增知识</a></Button>}
+        {view==='knowledge'&&!writing&&<Button asChild><a href={writeHref(collectionId)}><Plus size={16}/>新增知识标题</a></Button>}
         {!showingItem && !inTrash && view!=='knowledge' && <div className="wd-resource-heading-actions">
           <Button asChild variant="ghost"><a href="#settings/resources">设置</a></Button>
           <details {...menuProps} ref={newMenu} className="wd-resource-menu"><summary><Plus size={16}/>新建</summary>
@@ -639,6 +652,8 @@ export function ResourceSpace({ routeKey, onNewPresentation }: { routeKey?: stri
           </details>
         </div>}
         {showingItem && item && <div className="wd-resource-heading-actions">
+          {item.kind === 'page' && (item.collection_id || item.sections) && !item.trashed &&
+            <Button type="button" disabled={!loadedFor} onClick={() => begin('page', item, 'new')}><Plus size={15}/>新增内容</Button>}
           {!item.trashed && reference?.trim() && <Button type="button" variant="outline" onClick={() => void copyReference()}><ClipboardCopy size={15}/>复制引用</Button>}
           {!item.trashed && <Button type="button" variant="outline" disabled={!loadedFor} onClick={() => begin(item.kind, item)}><Pencil size={15}/>编辑</Button>}
           <Button type="button" variant="ghost" onClick={() => void changeTrash(item)} disabled={actionBusy}>{item.trashed ? <RotateCcw size={15}/> : <Trash2 size={15}/>
@@ -670,7 +685,18 @@ export function ResourceSpace({ routeKey, onNewPresentation }: { routeKey?: stri
         {item.source_workspace && <p className="wd-resource-item-note">来源工作区 · {item.source_workspace.project_name} / {item.source_workspace.file}</p>}
         {item.note && <p className="wd-resource-item-note">{item.note}</p>}
         {item.tags?.length ? <div className="wd-resource-tags">{item.tags.map(tag => <span key={tag}>{tag}</span>)}</div> : null}
-        {item.kind === 'page' && <section className="wd-resource-detail-card"><PageContent item={item}/></section>}
+        {item.kind === 'page' && <>
+          {(item.intro ?? item.body) || !item.collection_id && !item.sections
+            ? <section className="wd-resource-detail-card"><PageContent item={item}/></section>
+            : !item.sections && !item.trashed && <p className="wd-resource-muted">点击「新增内容」，在这个标题下逐条记录知识。</p>}
+          {item.sections?.map(section => <section key={section.id} className="wd-resource-detail-card wd-knowledge-page-section">
+            <header><h2>{section.title}</h2>
+              {!item.trashed && <Button type="button" size="sm" variant="ghost" disabled={!loadedFor}
+                aria-label={'编辑内容 · ' + section.title} onClick={() => begin('page', item, section)}><Pencil size={14}/>编辑内容</Button>}
+            </header>
+            <Markdown text={section.body}/>
+          </section>)}
+        </>}
         {item.kind === 'file' && <FilePreview key={item.id} item={item}/>}
         {item.kind === 'link' && <section className="wd-resource-detail-card wd-resource-link"><Visual category="link"/>{link ? <a href={link.href} target="_blank" rel="noopener noreferrer">{link.href}<ArrowUpRight size={15}/></a> : <p>网址不可用。</p>}</section>}
       </div>}

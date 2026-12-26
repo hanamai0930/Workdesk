@@ -1,8 +1,6 @@
 """Stable workspace chat locations backed by the native discussion rooms."""
 import json
-import re
 import time
-from pathlib import PurePosixPath
 from uuid import NAMESPACE_URL, uuid5
 
 from .contracts import bounded_text
@@ -21,26 +19,9 @@ CREATE = 'workspace-chat.create'
 MESSAGE = 'workspace-chat.message'
 CONTINUE = 'workspace-chat.continue'
 CHANNELS = ('group', *ALIASES)
-WORK_IN_CHAT = re.compile(r'^(?:请\s*)?(?:帮我\s*)?(?:把|将)\s*(?:刚才选中的|原文中的|刚才引用的)?(?:这段|这一段|这句|这一句|所选(?:的)?(?:段落|文字|内容)|选中(?:的)?(?:段落|文字|内容))\s*(?:再\s*)?(?:收短|缩短|精简|改写|改成|改为|润色|重写|简化|压缩)')
-SEND_TO_WORK = re.compile(r'^(?:请\s*)?(?:帮我\s*)?(?:直接\s*)?(?:(?:交给|转到|转给|用)\s*Work\s*[:：，,]?\s*|(?:批量|逐个|逐份|逐张)\s*(?:处理|修改|转换|生成|绘制|导出))', re.IGNORECASE)
-# Definite implementation requests. Questions, quoted ideas and one-off examples
-# should still reach the chosen partner as ordinary conversation.
-BUILD_PROGRAM = re.compile(
-    r'^(?:好[，,。]?|那就)?\s*(?:请|麻烦)?(?:你帮我|你|帮我)?\s*'
-    r'(?:(?:按(?:照)?|根据|照着)[^。！？，,?]{0,24}?(?:思路|要求|约定|分工|方案|计划|建议)[，,]?\s*)?'
-    r'(?P<action>(?:现在|直接|开始|先|从零|动手|正式|实际|\s)*'
-    r'(?:开发|编写|写出|写|实现|搭建|完成|重构|构建|制作)'
-    r'(?=[^。！？?，,\n]{0,60}(?:程序|工具|应用|客户端|服务端|软件|脚本|算法|可执行文件|求解器|插件|代码|源码|[.](?:cpp|py|ts|go)\b))'
-    r'[^，,。；;！!\n]{1,100})', re.I)
-SMALL_OR_PROPOSED = re.compile(
-    r'举例|示例|伪代码|片段|一小段|一段|几行|一行|小函数|演示|思路|可行性|建议|方案|优缺点|难点|风险|步骤|'
-    r'只(?:给|写|说|看|讨论)|解释|不(?:用|要|必|执行|写|动手)|等(?:我|确认)|暂时|假设|如果|先聊|讨论|讲讲|'
-    r'文档|论文|写作|说明|计划|清单|教程|[「」“”]|^翻译')
-LONG_EDIT = re.compile(r'^(?:那就?|好[，,]?)?\s*(?:请|麻烦)?(?:你|帮我)?\s*(?:按(?:照)?(?:刚才|前面|我们)?(?:讨论|确定|商量)?的?(?:方案|要求|思路|约定)[，,]?\s*)?(?:把|将)\s*(?:整个|整篇|整份|全部|所有|全文|全篇)[^，。！？,!?]{0,24}?(?:重新整理|重写|整理|润色|改写|修订|翻译|统一格式|批量处理)')
-CONTINUE_EDIT = re.compile(r'^(?:请\s*)?(?:把[^，,。]{1,40}保留[，,]|[^，,。]{1,32}保留[，,]|保留[^，,。]{1,32}[，,])?\s*(?:再|继续|接着)\s*(?:收短|缩短|短点|短一点|精简|改写|改成|改为|润色|重写|修改|简化|压缩|调整|补上|加上)')
 
 
-def message_permissions(payload, mentions, bindings, display_side, *, answer_to=None):
+def message_permissions(payload, mentions, bindings, *, answer_to=None):
     """Resolve each selected connection once, before a group can start or queue any turns."""
     choices = payload.get('partner_access', {})
     if set(choices) - {member['provider'] for member in mentions}:
@@ -63,7 +44,7 @@ def message_permissions(payload, mentions, bindings, display_side, *, answer_to=
             option = {'access': payload['work_access']}
             if payload.get('confirm_full_access') is True:
                 option['confirm_full_access'] = True
-            elif not display_side and option['access'] == 'full':
+            elif option['access'] == 'full':
                 option['access'] = default
         if (not isinstance(option, dict) or set(option) - {'access', 'inherited', 'confirm_full_access'}
                 or option.get('access') not in ('workspace', 'auto', 'full')
@@ -85,70 +66,6 @@ def message_permissions(payload, mentions, bindings, display_side, *, answer_to=
     return result
 
 
-def requested_work(text, references, continuation, *, provider=None, user_root=None):
-    """Route direct commands with exact targets without intercepting a discussion."""
-    from .discussion_actions import execution_requested
-
-    instruction = text.strip()
-    if instruction.startswith(('@', '＠')):
-        from unicodedata import normalize
-        from .desktop_preferences import assistant_names, read
-
-        # The first clause can start immediately after the name. Never discard
-        # the clause (including a refusal) just to reach the first comma.
-        try:
-            nicknames = read(user_root)['assistantNicknames'] if user_root else {}
-        except (OSError, ValueError):
-            return None
-        alternate = {'codex': ('chatgpt', 'openai'), 'claude': ('anthropic',), 'grok': ('xai',)}
-        names = [(name, owner) for owner, aliases in ALIASES.items()
-                 for name in (*aliases, *alternate.get(owner, ()), *assistant_names(nicknames.get(owner))) if name]
-        names.sort(key=lambda pair: len(pair[0]), reverse=True)
-        while instruction.startswith(('@', '＠')):
-            for name, owner in names:
-                if normalize('NFKC', instruction[1:1+len(name)]).casefold() == normalize('NFKC', name).casefold():
-                    if provider and provider != owner:
-                        return None
-                    instruction = re.sub(r'^[\s，,：:]+', '', instruction[1+len(name):])
-                    break
-            else:
-                return None
-    if not instruction or re.search(r'[？?]|(?:怎么|如何|是不是|可不可以|行不行|怎么样|试试看怎么)', instruction):
-        return None
-    if re.search(r'先不|暂缓|先别|先等等|不动|只想|不做|不改|不需要|取消|等我|先说说|只要建议|先看看|能不能|是否|的话|[吗呢么][。！!]*$', instruction):
-        return None
-    program = BUILD_PROGRAM.match(instruction)
-    if program and not references and not SMALL_OR_PROPOSED.search(instruction[program.start('action'):]):
-        evidence = program['action'].strip()
-        if execution_requested(text, {'explicit': True, 'evidence': evidence}):
-            return 'work'
-    full = LONG_EDIT.match(instruction)
-    if full and execution_requested(text, {'explicit': True, 'evidence': re.split(r'[，,]', full[0])[-1].strip()}):
-        if not references:
-            return 'extend' if continuation else 'work'
-        if len(references) == 1 and not references[0].get('version') and references[0].get('kind') == 'text' and PurePosixPath(references[0]['file']).suffix.lower() in ('.md', '.markdown'):
-            return 'work'
-        return None
-    pattern = CONTINUE_EDIT.match(instruction)
-    if (continuation and not references and pattern and
-            execution_requested(text, {'explicit': True, 'evidence': re.split(r'[，,]', pattern[0])[-1].strip()})):
-        return 'continue'
-    for pattern, side in ((SEND_TO_WORK, 'work'), (WORK_IN_CHAT, 'chat')):
-        match = pattern.match(instruction)
-        if not match or not execution_requested(text, {'explicit': True, 'evidence': match[0].strip()}):
-            continue
-        if side == 'work' and not instruction[match.end():].strip():
-            return None
-        if side == 'chat' and not references:
-            return None
-        if references and (len(references) != 1 or references[0].get('version') or
-                           references[0].get('kind') != 'text' or
-                           PurePosixPath(references[0]['file']).suffix.lower() not in ('.md', '.markdown')):
-            return None
-        return side
-    return None
-
-
 class WorkspaceChats:
     def __init__(self, service):
         self.s = service
@@ -161,6 +78,7 @@ class WorkspaceChats:
 
         return {CREATE: self.create, MESSAGE: self.message, CONTINUE: self.continue_chat,
                 'workspace-chat.organize': self.organize,
+                'workspace-chat.organize-many': self.organize_many,
                 'workspace-chat.branch': lambda db, payload: management.branch(self, db, payload),
                 'workspace-chat.delete': lambda db, payload: management.delete(self, db, payload),
                 'workspace-chat.section-create': lambda db, payload: management.create_section(self, db, payload),
@@ -243,6 +161,20 @@ class WorkspaceChats:
         db.execute('UPDATE collaboration SET data=? WHERE kind=? AND id=?', (canonical(chat), KIND, chat['id']))
         self.s.collaboration.directory_changed(db)
         return {'id': chat['id'], 'chat': chat, 'no_dispatch': True}
+
+    def organize_many(self, db, payload):
+        # A section is a local view. Apply only the exact rows shown at confirmation,
+        # in one command transaction, never to newly arrived or moved conversations.
+        items = payload.get('chats')
+        if (set(payload) != {'action', 'chats'} or payload['action'] not in ('read', 'archive')
+                or not isinstance(items, list) or not items):
+            raise ValueError('请选择要整理的聊天。')
+        edit = {'archived': True} if payload['action'] == 'archive' else {'unread': False}
+        for item in items:
+            if not isinstance(item, dict) or set(item) != {'chat_id', 'revision'}:
+                raise ValueError('请重新选择要整理的聊天。')
+            self.organize(db, {**item, **edit})
+        return {'count': len(items), 'no_dispatch': True}
 
     def room(self, db, chat_id, channel):
         chat = self.chat(db, chat_id)
@@ -370,7 +302,7 @@ class WorkspaceChats:
             creation = {'project_id': payload.pop('project_id'), 'channel': payload.get('channel')}
             payload['chat_id'] = self.create(db, creation)['id']
         required = {'chat_id', 'channel', 'revision', 'text', 'mentions'}
-        if not required <= set(payload) <= required | {'references','quotes','mode','cooperation','retry_arrangement_once','discussion_rounds','object_references','local_files','method','side','choice','work_access','confirm_full_access','partner_access','memory_scope'}:
+        if not required <= set(payload) <= required | {'references','quotes','mode','cooperation','retry_arrangement_once','delivery_source','discussion_rounds','object_references','local_files','method','side','choice','work_access','confirm_full_access','partner_access','memory_scope'}:
             raise ValueError('聊天消息字段无效。')
         room = self.room(db, payload['chat_id'], payload['channel'])
         if type(payload['revision']) is not int or payload['revision'] != room['revision']:
@@ -406,7 +338,7 @@ class WorkspaceChats:
             # A native partner can ask a clarifying question before deciding on an action.
             # Bind only the original roster. Do not replay a previous one-turn grant.
             origin = next((m for m in room['messages'] if m['id'] == choice_reply['source']['in_reply_to']), {})
-            if side == 'chat' and origin.get('flow'):
+            if origin.get('flow'):
                 roster = [{'member': person['member']['reference'],
                            'scope': 'discuss' if person['scope'] == 'discuss' else 'confirm',
                            'permission': {'access': 'workspace'}}
@@ -416,28 +348,6 @@ class WorkspaceChats:
             text = '关于「' + choice_reply['choice']['question'] + '」，我的选择是：' + answer
         else:
             text = bounded_text(payload['text'], '聊天消息', 16000)
-        previous = next((item for item in reversed(room['messages']) if item.get('location', {}).get('side', 'chat') == side), None)
-        if previous and previous['at'] <= (room.get('chapters') or [{}])[-1].get('at', 0):
-            previous = None
-        # Only carry the immediately discussed, exact selection when the user refers to the original paragraph.
-        if (side == 'chat' and not choice_reply and not local_files and not payload.get('quotes') and not payload.get('object_references')
-                and previous and previous['role'] == 'assistant' and isinstance(raw, list) and len(raw) == 1
-                and isinstance(raw[0], dict) and raw[0].get('connection_id') == (previous.get('member') or {}).get('connection_id')
-                and re.match(r'^(?:请)?(?:帮我)?(?:把|将)(?:刚才选中的|原文中的|刚才引用的)这段', text)):
-            source_id = (previous.get('source') or {}).get('in_reply_to')
-            source = next((row for row in reversed(room['messages']) if row['role'] == 'user'
-                           and row.get('location', {}).get('side', 'chat') == 'chat'), None)
-            refs = (source or {}).get('object_references') or []
-            if (source and source['id'] == source_id and not memory_privacy.rules(source, payload['channel'])
-                    and len(source.get('mentions', [])) == 1 and len(refs) == 1
-                    and refs[0]['kind'] == 'text' and not refs[0].get('version')):
-                payload = {**payload, 'object_references': [{k: refs[0][k] for k in ('kind', 'file', 'sha256', 'start', 'end')}]}
-        previous_work = previous.get('work_id') if previous and previous.get('role') == 'user' else None
-        # An unresolved mention must not inherit the previous Work recipient.
-        if (raw == [] and side == 'chat' and not choice_reply and not local_files and not payload.get('object_references') and
-                not re.search(r'(?<![a-zA-Z0-9_.+/-])[@＠]', text) and
-                requested_work(text, [], previous_work) in ('continue', 'extend')):
-            raw = [member.get('reference', member) for member in previous.get('mentions', [])]
         if not isinstance(raw, list):
             raise ValueError('请选择本条消息点名的伙伴。')
         bindings = {}
@@ -449,7 +359,7 @@ class WorkspaceChats:
         collaborative = 'cooperation' in payload
         if 'retry_arrangement_once' in payload and (not collaborative or type(payload['retry_arrangement_once']) is not bool):
             raise ValueError('请核对本轮安排的重试设置。')
-        if collaborative and (mode != 'parallel' or len(mentions) != 1 or side != 'chat'):
+        if collaborative and (mode != 'parallel' or len(mentions) != 1):
             raise ValueError('请选定一位当前接话伙伴发起协作。')
         if mode not in ('parallel','relay','discussion'):
             raise ValueError('请选择分别回复、按顺序接力或相互讨论。')
@@ -494,94 +404,55 @@ class WorkspaceChats:
             if room['project_id'] is None:
                 raise ValueError('请先选择项目，再引用项目文件。')
             msg['object_references'] = self.s.workspace_work.object_references(db,room['project_id'],payload['object_references'])
-        if 'method' in payload:
-            from .workspace_methods import apply_method
-            apply_method(self.s,db,{},payload['method'],tools=False)
-            msg['method'] = payload['method']
         if forwarded:
             msg['forward_origin'] = forwarded
         room['messages'].append(msg)
-        previous_work = previous_work if previous_work and len(mentions) == 1 and any(
-            item['provider'] == mentions[0]['provider'] for item in previous.get('mentions', [])) else None
-        display_side = (requested_work(text, msg.get('object_references', []), previous_work,
-                                       provider=providers[0], user_root=self.s.locations.user)
-                        if side == 'chat' and not choice_reply and len(mentions) == 1 and not pure else None)
-        if collaborative and not (previous_work or msg.get('object_references')):
-            display_side = None
+        # The selected partner decides what the request needs. Only explicit actions create Work.
         if side == 'chat' and not collaborative:
-            mentions = [workspace_chat_api.route(self.s, db, member, execution=bool(display_side))
+            mentions = [workspace_chat_api.route(self.s, db, member, execution=False)
                         for member in mentions]
-            if display_side and mentions[0].get('api_reason'):
-                mentions[0]['api_reason'] += '，本轮只讨论，尚未执行'
-                display_side = None
             msg['mentions'] = mentions
-        if not pure and display_side not in ('continue', 'extend'):
+        if not pure:
             original = origin if choice_reply else None
             if forwarded:
                 source = next(m for m in room['messages'] if m['id'] == forwarded['target'])
                 original = {'partner_access': {key: person['access'] for key, person in source['flow']['people'].items()}}
-            permissions = message_permissions(payload, mentions, bindings, display_side, answer_to=original)
+            permissions = message_permissions(payload, mentions, bindings, answer_to=original)
             if permissions:
                 msg['partner_access'] = permissions
-        if collaborative and not display_side:
+        if collaborative:
             # The composer also offers possible guests for one-to-one conversations.
             # A restricted turn keeps its original recipient and cannot invite guests.
             roster = [] if msg.get('privacy_floor') else payload['cooperation']
             workspace_actions.initialize(self.s, db, room, msg, roster, pure, bindings)
+            if side == 'work':
+                if not msg.get('flow'):
+                    raise ValueError('伙伴自主协作已关闭，当前委托还没有发送。')
+                self.locations.require_work(db,room['project_id'])
+                msg['execution_side'] = 'work'
             if msg.get('flow') and payload.get('retry_arrangement_once') and not pure:
                 msg['flow']['retry_arrangement_once'] = True
+        if 'delivery_source' in payload:
+            from .workspace_project import SOURCE_LINE, formal
+            origin = payload['delivery_source']
+            if (not msg.get('flow') or pure or side!='chat' or payload['channel']!='group'
+                    or not formal(self.s,db,room['project_id']) or not isinstance(origin,str)
+                    or not SOURCE_LINE.fullmatch(origin)):
+                raise ValueError('请在项目群聊选定一位可接续工作的伙伴，或取消交付引用。')
+            msg['delivery_source'] = origin
+        if 'method' in payload:
+            from .workspace_methods import apply_method
+            direct = bool(msg.get('flow') and not pure and permissions.get(providers[0]) == 'full')
+            apply_method(self.s, db, {}, payload['method'], tools=direct)
+            msg['method'] = payload['method']
         if (local_files or workspace_chat_api.has_uploaded_files(msg)) and any(member.get('api_reason') for member in mentions):
             raise ValueError('纯文字 API 无法读取本机附件，请选择可用的工作端或移除附件。')
         if local_files:
             msg['object_references'] = self.s.workspace_work.chat_attachments(db, room['project_id'], payload['local_files'])
         known = {member['reference']['connection_id'] for member in room['participants']}
         room['participants'].extend(member for member in mentions if member['reference']['connection_id'] not in known)
-        if display_side:
-            # Keep the exact original message addressable before reserving work under the same command.
-            self.replies.queue(room, msg, [], mode, rounds)
-            self.s.discussion_rooms.save(db, room)
-            member = mentions[0]
-            picked = msg.get('object_references', [])
-            request = {
-                'chat_id': payload['chat_id'], 'channel': payload['channel'], 'side': 'chat',
-                'text': text, 'references': payload.get('quotes', []),
-                'source_message_id': msg['id'],
-                'memory_scope': payload.get('memory_scope', 'auto'),
-                'object_references': payload.get('object_references', []),
-            }
-            if display_side in ('continue', 'extend'):
-                from .workspace_work import KIND as WORK, delivery_manifest, work_files
-
-                work = self.s.collaboration.get(db, WORK, previous_work)
-                if (work['origin']['chat_id'] != payload['chat_id'] or work['origin']['channel'] != payload['channel']
-                        or work['partner_id'] != member['provider']):
-                    raise ValueError('请核对原任务与执行伙伴。')
-                if display_side == 'extend':
-                    work['display_side'] = 'work'
-                    self.s.collaboration.put(db, WORK, work)
-                if not work.get('delivery'):
-                    raise ValueError('上次工作尚未交付。请在该任务上补充当前执行。')
-                manifest = delivery_manifest(work, work['delivery'])
-                receipt = self.s.workspace_work.follow_up(db, {**request, 'id': previous_work,
-                    'based_on_attempt_id': work['delivery']['attempt_id'],
-                    'targets': [{'file': file, 'sha256': manifest[file]['sha256']} for file in work_files(work)]})
-            else:
-                selected = payload.get('partner_access', {}).get(member['provider'], payload)
-                receipt = self.s.workspace_work.send(db, {**request, 'display_side': display_side,
-                    'partner_id': member['provider'], **{key: member[key] for key in
-                        ('connection_id', 'connection_revision', 'model', 'effort')},
-                    'work_access': msg['partner_access'][member['provider']],
-                    **({'confirm_full_access': True} if selected.get('confirm_full_access') is True else {}),
-                    'targets': [{key: item[key] for key in ('file', 'sha256')} for item in picked],
-                    **({'method': payload['method']} if 'method' in payload else {})})
-            room = self.room(db, payload['chat_id'], payload['channel'])
-            msg = next(m for m in room['messages'] if m['id'] == msg['id'])
-            msg['work_id'] = receipt['id']
-            self.s.collaboration.put(db, ROOM, room)
-            receipt = {**receipt, 'work_id': receipt['id'], 'id': room['id'], 'room_revision': room['revision']}
-        else:
-            self.replies.queue(room,msg,mentions,mode,rounds)
-            receipt = self.replies.advance(db,room)
+        self.replies.queue(room,msg,mentions,mode,rounds)
+        receipt = self.replies.advance(db,room)
         chat = self.chat(db, payload['chat_id'])
         chat['updated'] = room['updated']
         self.s.collaboration.put(db, KIND, chat)
@@ -733,6 +604,41 @@ class WorkspaceChats:
             chat.setdefault('last_side','chat')
         return chats
 
+    @staticmethod
+    def _working_chats(db):
+        # Read live attempts even when the directory version did not change.
+        # Follow identifiers, never historical room status, pending queues or a
+        # stale "unknown" receipt after the local process has already exited.
+        rows = db.execute("""
+            WITH live AS MATERIALIZED (
+                SELECT id,task_id FROM attempts
+                WHERE stop_requested=0 AND state IN ('RESERVED','SEND_INTENT','RUNNING')
+            ), owners(chat) AS (
+                SELECT r.data->>'$.location.chat_id'
+                FROM collaboration r INDEXED BY room_replies, json_each(r.data,'$.reply_active') q
+                LEFT JOIN collaboration t ON t.kind='ui_chat_turn' AND t.id=q.value->>'$.api_turn_id'
+                WHERE r.kind='discussion_room'
+                  AND (json_array_length(r.data,'$.reply_active')>0 OR json_array_length(r.data,'$.reply_queue')>0)
+                  AND (q.value->>'$.attempt_id' IN (SELECT id FROM live)
+                    OR (t.data->>'$.chat_id'=r.id AND t.data->>'$.state' IN ('RESERVED','SEND_INTENT','RUNNING')
+                        AND coalesce(t.data->>'$.stop_requested',0)=0))
+                UNION
+                SELECT r.data->>'$.location.chat_id' FROM collaboration r INDEXED BY room_pending
+                WHERE r.kind='discussion_room' AND json_extract(r.data,'$.pending.attempt_id') IS NOT NULL
+                  AND json_extract(r.data,'$.pending.attempt_id') IN (SELECT id FROM live)
+                UNION
+                SELECT coalesce(w.data->>'$.instructions[#-1].origin.chat_id',w.data->>'$.origin.chat_id')
+                FROM live a JOIN collaboration w ON w.kind='workspace_work' AND w.id='workspace-work:'||a.task_id
+                UNION
+                SELECT c.data->>'$.origin.chat_id' FROM live a
+                JOIN collaboration u ON u.kind='work_unit_run' AND u.id='unit-run:'||a.id
+                JOIN collaboration c ON c.kind='workspace_collaboration'
+                    AND c.id='workspace-collaboration:'||(u.data->>'$.item_id')
+            )
+            SELECT chat FROM owners WHERE chat IS NOT NULL ORDER BY chat
+        """)
+        return [row[0] for row in rows]
+
     def _directory(self, db, scope, version, offset):
         # Project registration and path changes also happen outside workspace
         # commands. Include the visible project revisions in the same snapshot.
@@ -777,7 +683,7 @@ class WorkspaceChats:
         return result
 
     def catalog(self, identity=None, channel=None, *, scope=None, version=None, offset=0):
-        if scope not in (None, 'room', 'recent', 'directory', 'options', 'projects', 'project-removal', 'space'):
+        if scope not in (None, 'room', 'recent', 'directory', 'archives', 'options', 'projects', 'project-removal', 'space'):
             raise ValueError('请选择有效的工作区内容。')
         if scope == 'room' and not identity:
             raise ValueError('请选择工作区聊天。')
@@ -787,8 +693,19 @@ class WorkspaceChats:
             records_bytes = None
         with self.s.store.read() as db:
             if scope in ('recent', 'directory'):
-                return self._directory(db, scope, version, offset)
+                page = self._directory(db, scope, version, offset)
+                if scope == 'recent':
+                    page['working_chat_ids'] = self._working_chats(db)
+                return page
             value = {'no_dispatch': True}
+            if scope == 'archives':
+                projects = self.locations.catalog(db, measure=False)
+                archived = [p['id'] for p in projects if p.get('archived') or p.get('archived_by_parent')]
+                rows = db.execute("""SELECT data FROM collaboration WHERE kind='workspace_chat'
+                    AND (data->>'$.archived' OR coalesce(data->>'$.workspace_owner_id',data->>'$.project_id')
+                        IN (SELECT value FROM json_each(?))) ORDER BY updated DESC""", (json.dumps(archived),))
+                return {**value, 'projects': projects, 'chats': self.catalog_chats(
+                    db, {p['id'] for p in projects}, (json.loads(row[0]) for row in rows))}
             if scope == 'project-removal':
                 return self.s.projects_manager.removal_preview(db, identity)
             if scope == 'projects':

@@ -5,7 +5,7 @@ from pathlib import Path
 from . import workspace
 from .discussion_rooms import topic_terms
 from .store import digest, canonical
-from .workspace_delegation import FILES
+from .workspace_delegation import FILES, check_record
 
 
 SOURCE_LINE = re.compile(r'交付来源 ([a-f0-9-]{36}) @ ([a-f0-9]{64})')
@@ -91,7 +91,7 @@ def public_files(db, project_id, rooms):
                 or h['version'] != b['version'] or h['count'] != len(b['manifest'])
                 or digest({k:v for k,v in b.items() if k!='version'}) != b['version']):
             continue
-        found[msg['id']] = {'title':title,'chat_id':chat_id,'msg':msg,'files':file_names(b['manifest']),
+        found[msg['id']] = {'title':title,'chat_id':chat_id,'msg':msg,'files':file_names({n:b['manifest'][n] for n in b.get('outputs', b['manifest'])}),
                             'paths':list(b['manifest'])}
     return found
 
@@ -108,6 +108,8 @@ def offer(service, db, room, current, request):
     if room['location']['channel'] != 'group' or not formal(service,db,pid):
         return ''
     lines = current['text'].rstrip().splitlines()
+    if current.get('delivery_source'):
+        lines.append(current['delivery_source'])
     requested = SOURCE_LINE.fullmatch(lines[-1].strip()) if lines else None
     if any(SOURCE_LINE.fullmatch(line.strip()) for line in lines[:-1]):
         raise ValueError('请只保留一个交付来源，并将它放在消息末行。未派发。')
@@ -219,7 +221,7 @@ def check_sources(service,db,task,info,root):
                 raise ValueError('项目底稿与原任务不一致。')
             continue
         workspace.plain(expected,root)
-        service.work_file_rework_applications.require_baseline(b)
+        check_record(service, b)
         if workspace.current_manifest(expected,b['paths'])!=b['manifest']:
             raise ValueError('参考资料已改动或缺失，未继续。请核对原交付。')
         baselines.append(b)

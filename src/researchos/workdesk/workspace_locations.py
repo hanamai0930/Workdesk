@@ -2,6 +2,7 @@
 from hashlib import file_digest
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import stat
@@ -25,6 +26,19 @@ MANAGED = ('temporary', 'pure')
 def file_version(path):
     with workspace.io_path(path).open('rb') as stream:
         return {'sha256': file_digest(stream, 'sha256').hexdigest(), 'bytes': stream.tell()}
+
+
+def project_child(parent, name):
+    """Create a new readable child, never merge an existing directory on promotion."""
+    leaf = re.sub(r'[<>:"/\\|?*\x00-\x1f]', ' ', name).strip(' .')
+    if not leaf or Path(leaf).is_reserved():
+        raise ValueError('请为正式项目选择有效的文件夹名称。')
+    for number in range(1, 1001):
+        candidate = parent / (leaf if number == 1 else f'{leaf} ({number})')
+        if not os.path.lexists(candidate):
+            workspace.plain(candidate, parent, missing=True)
+            return candidate
+    raise ValueError('已有太多同名项目，请换一个名称。')
 
 
 def tree(root, *, verify):
@@ -310,7 +324,7 @@ class WorkspaceLocations:
         parent_id = parent['id'] if parent else None
         if parent_id:
             self.s.work_records.guard_project(db, parent_id)
-            target /= 'Workdesk-' + destination_id
+            target = project_child(target, name)
         if db.execute('SELECT 1 FROM projects WHERE root=?', (str(target),)).fetchone():
             raise ValueError('该目录已有其他工作区，请确认目标位置。')
 
@@ -331,7 +345,7 @@ class WorkspaceLocations:
                 growth += expected['bytes']
         if growth:
             verify_volume(target, policy(db)['volume_reserve_gib'] * GIB, growth)
-        target.mkdir(exist_ok=True)
+        target.mkdir(exist_ok=not parent_id)
         workspace.plain(target, Path(target.anchor))
         for directory in folders:
             path = workspace.plain(target / directory, target, missing=True)
