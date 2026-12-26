@@ -20,6 +20,10 @@ KIND = 'workspace_space_policy'
 MOVE = 'workspace_space_move'
 
 
+class SpaceConfigurationRejected(ValueError):
+    """An invalid threshold was rejected before any policy write."""
+
+
 def object_key(path):
     try:
         return str(UUID(path)) == path
@@ -101,10 +105,12 @@ class WorkspaceSpace:
         self.reported_at = 0
 
     def configure(self, db, payload):
-        if (set(payload) != set(DEFAULTS) or any(type(value) is not int or not 1 <= value <= 4096 for value in payload.values())
-                or payload['warning_gib'] >= payload['limit_gib']
-                or payload['volume_reserve_gib'] >= payload['volume_warning_gib']):
-            raise ValueError('请填写有效的 GiB 整数，预警值与磁盘保留值须小于各自的上限或提示值。')
+        if set(payload) != set(DEFAULTS) or any(type(value) is not int or not 1 <= value <= 4096 for value in payload.values()):
+            raise SpaceConfigurationRejected('请将各项阈值设为 1 到 4096 之间的整数，单位为 GiB。')
+        if payload['warning_gib'] >= payload['limit_gib']:
+            raise SpaceConfigurationRejected('临时空间预警值须小于临时空间上限。请修改后再保存。')
+        if payload['volume_reserve_gib'] >= payload['volume_warning_gib']:
+            raise SpaceConfigurationRejected('磁盘保留余量须小于磁盘余量提醒值。请修改后再保存。')
         self.s.collaboration.put(db, KIND, {'id': POLICY, **payload})
         self.report = None
         return {'configuration': payload, 'no_dispatch': True}

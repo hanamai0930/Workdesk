@@ -20,6 +20,26 @@ class Verification:
     def handlers(self):return {'audit.record':self.record,'rollout.close':self.close}
 
     def scope(self):
+        from .bridge import binding
+        from .core_runtime import verified_snapshot_manifest
+        from .workspace import io_path
+        # The running bridge imports code from a frozen tree, not from
+        # locations.base. Bind its review to that same tree, including its UI.
+        active = binding()
+        if active:
+            locations = self.s.locations
+            revision = active['implementation']
+            if Path(active['data']).resolve() != locations.data.resolve() or revision != self.s.implementation:
+                raise ValueError('审查记录与当前资料库的运行版本不一致，请重新打开工作台。')
+            try:
+                root = io_path(locations.data / 'implementations' / revision)
+                manifest = verified_snapshot_manifest(locations, revision)
+                if manifest is None:
+                    raise ValueError
+                return {name: {'sha256': checksum, 'bytes': (root / name).stat().st_size}
+                        for name, checksum in sorted(manifest.items()) if name != 'core/workdesk-core.exe'}
+            except (OSError, ValueError, TypeError, AttributeError):
+                raise ValueError('当前运行版本的文件或清单不完整，请在运行与恢复中核对版本。') from None
         content=_implementation_content(self.s.locations)
         ui=self.s.locations.base/'workdesk-ui'
         for path in sorted(p for p in ui.rglob('*') if p.is_file() and '__pycache__' not in p.parts):

@@ -1791,6 +1791,24 @@
   .workspace-frame .wd-chat-new [type="submit"] { justify-self:end; }
   .workspace-frame .workspace-location-actions { display:flex;align-items:end;gap:8px;flex-wrap:wrap; }
   .workspace-frame .workspace-location-actions label { flex:1;min-width:125px; }
+  .workspace-frame .workspace-space > form { grid-template-columns:minmax(0,1fr);overflow-wrap:anywhere; }
+  .workspace-frame .workspace-space > form > * { min-width:0; }
+  .workspace-frame .workspace-space .workspace-location-actions { align-items:center; }
+  .workspace-frame .workspace-space .workspace-location-actions a { display:inline-flex;align-items:center;min-height:32px; }
+  .workspace-frame .workspace-space-usage { display:grid;gap:6px; }
+  .workspace-frame .workspace-space-usage > div {
+    display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;
+    padding:9px 12px;border-radius:8px;background:var(--workspace-bg);font-variant-numeric:tabular-nums;
+  }
+  .workspace-frame .workspace-space-usage strong { font-weight:600; }
+  .workspace-frame .workspace-space-usage span:last-child { margin-inline-start:auto;color:var(--muted); }
+  .workspace-frame .workspace-space-usage [data-state="warning"] { background:light-dark(#fff5e0,#40331e); }
+  .workspace-frame .workspace-space-usage [data-state="warning"] span:last-child { color:light-dark(#8a4900,#ffd488);font-weight:600; }
+  .workspace-frame .workspace-space-usage [data-state="blocked"] { background:light-dark(#ffefed,#452729); }
+  .workspace-frame .workspace-space-usage [data-state="blocked"] span:last-child,
+  .workspace-frame .workspace-space [role="alert"] { color:light-dark(#b42318,#ffa99f);font-weight:600; }
+  .workspace-frame .workspace-space details[open] > label { margin-block:8px; }
+  .workspace-frame .workspace-space input { box-sizing:border-box;min-width:0; }
   .workspace-frame .workspace-pure-row { display:flex;align-items:center; }
   .workspace-frame .workspace-pure-row .chatrow { flex:1;min-width:0; }
   .workspace-frame .wsrow small { color:var(--muted);white-space:nowrap; }

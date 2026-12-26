@@ -131,16 +131,21 @@ def bound_revision(locations):
 
 
 def snapshot_matches(locations, revision):
+    return verified_snapshot_manifest(locations, revision) is not None
+
+
+def verified_snapshot_manifest(locations, revision):
+    """Return the exact inventory whose identity and bytes were verified."""
     from .workspace import io_path
     root = io_path(locations.data / 'implementations' / revision)
     saved = read_json(root / 'manifest.json')
     if sha256(json.dumps(saved, sort_keys=True).encode()).hexdigest() != revision:
-        return False
+        return None
     for name, expected in saved.items():
         path = root / name
         if not path.is_file() or sha256(path.read_bytes()).hexdigest() != expected:
-            return False
-    return True
+            return None
+    return saved
 
 
 def development_sources(base):

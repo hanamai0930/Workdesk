@@ -45,11 +45,29 @@ function KitSectionEditor({section}:{section:KitSection}){
  async function read(){const v=await core.request<SavedKit>('v2/workspace-kit');setSaved(v);setDraft(v.package);setPreview(undefined);setVersion(Math.max(0,v.revision-1));setSource('当前实例');}
  useEffect(()=>{read().catch(e=>setMessage(e.message));},[]);
  function edit(k:Kit,from='本机修改'){setDraft(k);setSource(from);setPreview(undefined);setMessage('');}
+ async function previewText(text:string,from:string){
+  let value:unknown;
+  try{value=JSON.parse(text.replace(/^\uFEFF/,''));}
+  catch{
+   setPreview(undefined);
+   setMessage('配置包格式有误。请使用工作台导出的 JSON 文件，或检查粘贴的内容是否完整。');
+   return;
+  }
+  await inspect(value,from);
+ }
+ async function previewFile(file:File){
+  setPreview(undefined);setMessage('');
+  if(file.size>32768){setMessage('配置包超过 32 KiB，请选择较小的配置包。');return;}
+  setBusy(true);
+  try{await previewText(await file.text(),file.name);}
+  catch{setMessage('无法读取配置包。请确认文件可以打开后重新选择。');}
+  finally{setBusy(false);}
+ }
  async function inspect(k:unknown,from:string){
-  setPreview(undefined);setBusy(true);try{
+  setPreview(undefined);setMessage('');setBusy(true);try{
    const checked=await core.request<Kit>('v2/workspace-kit/preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(k)});
    edit(checked,from);setPreview(checked);
-  }catch(e){setMessage(String(e));}finally{setBusy(false);}
+  }catch(e){setMessage(e instanceof Error && !(e instanceof TypeError || e instanceof SyntaxError) ? e.message : '无法预览配置包，请核对文件和本地服务后重试。');}finally{setBusy(false);}
  }
  async function apply(){
   if(!preview||!saved)return;
@@ -81,8 +99,8 @@ function KitSectionEditor({section}:{section:KitSection}){
  </>}
  {section!=='storage'&&draft!==saved.package&&<div className="wd-kit-buttons"><button onClick={()=>void inspect(draft,source)}>预览修改</button><button onClick={()=>read().catch(e=>setMessage(e.message))}>重新读取</button></div>}
  {section==='storage'&&<><div className="wd-kit-fields"><button onClick={download}>导出已保存的配置包</button>
- <label>从文件预览<input type="file" accept=".json,application/json" onChange={async e=>{const f=e.target.files?.[0];e.target.value='';if(!f)return;try{if(f.size>32768)throw Error('配置包超过 32 KiB');await inspect(JSON.parse(await f.text()),f.name);}catch(err){setMessage(String(err));}}}/></label>
- </div><details><summary>粘贴配置包</summary><textarea aria-label="配置包 JSON" value={src} onChange={e=>setSrc(e.target.value)}/><button onClick={()=>{try{void inspect(JSON.parse(src),'粘贴的配置包');}catch(err){setMessage(String(err));}}}>检查配置包</button></details>
+ <label>从文件预览<input type="file" accept=".json,application/json" onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void previewFile(f);}}/></label>
+ </div><details><summary>粘贴配置包</summary><textarea aria-label="配置包 JSON" value={src} onChange={e=>{setSrc(e.target.value);setPreview(undefined);setMessage('');}}/><button onClick={()=>previewText(src,'粘贴的配置包')}>检查配置包</button></details>
  <div className="wd-kit-fields"><label>恢复修订（0 为默认）<input type="number" min="0" max={saved.revision} value={version} onChange={e=>setVersion(Number(e.target.value))}/></label><button onClick={()=>void recover()}>预览恢复</button><small>当前修订 {saved.revision}</small></div></>}
  {preview&&<section className="wd-kit-block"><h3>修改预览</h3><p>{source} · {preview.format} · 仅使用工作台内置工具</p>
  {(['font','size','density','links','panels'] as const).filter(k=>pretty(preview[k])!==pretty(saved.package[k])).map(k=><details key={k} open><summary>{{font:'字体',size:'字号',density:'密度',links:'入口与快捷键',panels:'面板'}[k]}</summary><pre>{pretty(saved.package[k])} → {pretty(preview[k])}</pre></details>)}

@@ -60,17 +60,27 @@ export function WorkspaceSpaceDialog({data,onClose,onRefresh,onMigrate}:{
     const contents=await coreClient.request<SpaceFileRead>('v1/workspace-space-files?'+new URLSearchParams({project_id:projectId}));
     setListing({projectId,contents});
   }
-  return <dialog className="wd-chat-new" ref={dialog} aria-label="本地空间" onClose={onClose}>
+  return <dialog className="wd-chat-new workspace-space" ref={dialog} aria-label="本地空间" onClose={onClose}>
     <form onSubmit={event=>{
       event.preventDefault();
       if(!pending.length&&!moving)void perform(async()=>{
+        if(config.warning_gib>=config.limit_gib)throw Error('临时空间预警值须小于临时空间上限。请修改后再保存。');
+        if(config.volume_reserve_gib>=config.volume_warning_gib)throw Error('磁盘保留余量须小于磁盘余量提醒值。请修改后再保存。');
         await coreClient.command('workspace-location.space-configure',config,undefined,spaceOperation);
         return '空间阈值已保存。';
       });
     }}>
       <header><h2>本地空间</h2><Button type="button" size="icon-sm" variant="ghost" aria-label="关闭本地空间" onClick={onClose}><X/></Button></header>
-      <p>临时工作区 {localSpace(data.used_bytes)} / {data.configuration.limit_gib} GiB · {spaceLabels[data.state]}</p>
-      {data.volumes.map(volume=><p key={volume.label}>{volume.label} 剩余 {localSpace(volume.free_bytes)} · {volumeLabels[volume.state]}</p>)}
+      <div className="workspace-space-usage">
+        <div data-state={data.state}>
+          <span>临时工作区额度</span><strong>已用 {localSpace(data.used_bytes)} / {data.configuration.limit_gib} GiB</strong>
+          <span>{spaceLabels[data.state]}</span>
+        </div>
+        {data.volumes.map(volume=><div key={volume.label} data-state={volume.state}>
+          <span>磁盘 {volume.label}</span><strong>剩余 {localSpace(volume.free_bytes)}</strong>
+          <span>{volumeLabels[volume.state]}</span>
+        </div>)}
+      </div>
       {data.projects.length>0&&<details open><summary>工作区占用排行</summary>
         <ul>{data.projects.map(project=><li key={project.id}>
           <strong>{project.name}</strong> · {localSpace(project.bytes)}{project.removed?' · 已移出列表':''}
@@ -120,7 +130,7 @@ export function WorkspaceSpaceDialog({data,onClose,onRefresh,onMigrate}:{
         <p>记录数据库 {localSpace(data.records_bytes)}，其中资料空间文件 {localSpace(data.resources_bytes)}，回收站文件 {localSpace(data.trash_bytes)}。</p>
         <p>备份 {localSpace(data.backups_bytes)}。正式目录文件由对应磁盘计量。</p>
       </details>
-      <p>安全清理回收已确认退出并可重新生成的输入副本。原稿、交付文件和引用版本由用户保留或转为正式。</p>
+      <p>安全清理只移除已结束任务中可重新生成的输入副本。原稿、交付文件和引用版本都会保留。</p>
       <div className="workspace-location-actions">
         <Button type="button" variant="outline" disabled={busy||!!pending.length} onClick={()=>void perform(async()=>{
           const result=await coreClient.command<{reclaimed_bytes:number}>('workspace-location.reclaim-cache',{},undefined,spaceOperation);
@@ -131,7 +141,7 @@ export function WorkspaceSpaceDialog({data,onClose,onRefresh,onMigrate}:{
       <details><summary>调整阈值</summary>
         {(Object.keys(configurationFields) as (keyof SpaceConfiguration)[]).map(key=><label key={key}>
           {configurationFields[key]}（GiB）<input type="number" value={config[key]} min={1} max={4096} required
-            onChange={event=>setConfig({...config,[key]:Number(event.target.value)})}/>
+            onChange={event=>{setConfig({...config,[key]:Number(event.target.value)});setError('');setFeedback('');}}/>
         </label>)}
         <Button type="submit" disabled={busy||!!pending.length||!!moving}>保存阈值</Button>
       </details>

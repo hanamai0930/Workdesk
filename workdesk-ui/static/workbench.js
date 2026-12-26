@@ -238,7 +238,8 @@
       // Capture the previous composer before changing modes. Refresh drafts and
       // read lightweight Work catalogs in parallel; never dispatch from a read.
       const listing={drafts:'草稿箱',archives:'已归档',schedules:'计划任务'}[document.body.dataset.activePage];
-      const needsCatalog=mode==='work'&&(!listing||document.body.dataset.activePage==='archives'||usesRecordSidebar());
+      // Draft cards resolve their project names even on a direct visit without a record sidebar.
+      const needsCatalog=mode==='work'&&(!listing||['archives','drafts'].includes(document.body.dataset.activePage)||usesRecordSidebar());
       const ready=needsCatalog?Promise.all([features.beforeRender(),load({refresh:false,generation})]):features.beforeRender();
       if(mode==='work'){
         v.mode=mode;v.detail=null;v.dialogue=null;v.activeChat=null;v.mobileSidebar=false;v.workLoading=true;v.workPlanOnly=false;
