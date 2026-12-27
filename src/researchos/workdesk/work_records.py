@@ -272,9 +272,12 @@ class WorkRecords:
             if not project or project['revision']!=item['revision'] or item['id'] in chosen:raise ProjectChangeRejected('工作区清单已变化，未清理。')
             chosen.append(item['id'])
         usage = self.s.projects_manager.usage(db)
+        detach = set()
         for identity in chosen:
-            reason = self.s.projects_manager.removal_reason(db, visible[identity], usage)
+            reason = self.s.projects_manager.removal_reason(db, visible[identity], usage, detach=detach)
             if reason:
                 raise ProjectChangeRejected(reason)
+        for identity in detach:
+            self.save_project_meta(db,identity,{'workspace_parent_id':None})
         for identity in chosen:self.save_project_meta(db,identity,{'removed':True,'archived':False,'removed_at':time.time(),'removed_command':self.s.command_identity})
         return {'removed':chosen,'no_dispatch':True,'project_files_unchanged':True,'execution_audit_retained':True}

@@ -222,7 +222,12 @@ class WorkspaceWork:
                 record_growth=sum(value['bytes'] for value in targets.values() if value is not None))
         name = names[0] if names else ''
         baselines = {name: version_of(value) if value else None for name, value in targets.items()}
-        base_attempt = self.continuation_base(work, payload, baselines) if work else None
+        base_attempt, relocated = (self.continuation_base(db, work, payload, baselines)
+                                   if work else (None, {}))
+        for path, expected in relocated.items():
+            value = self.current_target(project['root'], path)
+            if not value or version_of(value) != expected:
+                raise ValueError('已重新定位的交付文件又有变化，请先核对当前文件。')
 
         references = self.s.workspace_chats.quotes(db, room, payload.get('references', []))
         objects = self.object_references(db, project_id, payload.get('object_references', []), allow_deliveries=True)
@@ -236,6 +241,8 @@ class WorkspaceWork:
             goal += '\n\n请按当前工作区中的文件继续。'
         elif payload.get('base_mode') == 'current':
             goal += '\n\n用户明确选择按当前文件继续。'
+        if relocated:
+            goal += '\n用户重新定位过的交付文件，继续修改时使用以下工作区相对路径：' + json.dumps(list(relocated), ensure_ascii=False)
         if names:
             goal += '\n\n本轮交付的工作区相对路径及改前校验信息（空值表示待新建）：\n' + json.dumps(baselines, ensure_ascii=False)
         if excerpts:
@@ -366,6 +373,8 @@ class WorkspaceWork:
             instruction['source_message_id'] = source_message_id
         if base_attempt:
             instruction['based_on_attempt_id'] = base_attempt
+        if relocated:
+            instruction['relocated_inputs'] = relocated
         if payload.get('base_mode') == 'current':
             instruction['base_mode'] = 'current'
         if related:
@@ -424,13 +433,12 @@ class WorkspaceWork:
             bind_native_inputs(self.s, db, result, objects, handoff=originals, room=room['location'])
         return {**result, 'id': work['id']}
 
-    @staticmethod
-    def continuation_base(work, payload, baselines):
+    def continuation_base(self, db, work, payload, baselines):
         selected = payload.get('based_on_attempt_id')
         if 'base_mode' in payload:
             if payload['base_mode'] != 'current' or 'based_on_attempt_id' in payload:
                 raise ValueError('请选择要继续使用的文件。')
-            return None
+            return None, {}
         deliveries = delivery_attempts(work)
         if 'based_on_attempt_id' in payload:
             if not isinstance(selected, str) or selected not in deliveries:
@@ -438,12 +446,19 @@ class WorkspaceWork:
         elif deliveries:
             selected = next(item['attempt_id'] for item in reversed(work['instructions'])
                             if item['attempt_id'] in work['versions'])
-        if selected and baselines:
+        relocated = {}
+        if selected:
             version = work['versions'][selected]
-            expected = delivery_manifest(work, version)
+            result = self.c.get(db, 'work_result', version['result_id'])
+            manifest = delivery_manifest(work, version)
+            expected = {self.s.results.location(result, name): details for name, details in manifest.items()}
             if baselines != {name: expected.get(name) for name in baselines}:
                 raise ValueError('当前文件已有其他改动，请查看并确认按当前文件继续。')
-        return selected
+            # A free-form task can have delivered files but no fixed output paths.
+            # Carry the relocated inputs without requiring them in future deliveries.
+            if not baselines and result.get('locations'):
+                relocated = {name: details for name, details in expected.items() if name not in manifest}
+        return selected, relocated
 
     def check_target_available(self, db, project_id, name, *, include_collaboration=True):
         rows = db.execute("""SELECT c.data, t.state FROM collaboration c JOIN tasks t
@@ -569,15 +584,20 @@ class WorkspaceWork:
     def check_start(self, db, task, attempt):
         work, instruction = self.linked(db, task, attempt)
         if instruction:
-            for file, expected in baseline_manifest(work, instruction).items():
+            inputs = {**baseline_manifest(work, instruction), **instruction.get('relocated_inputs', {})}
+            for file, expected in inputs.items():
                 value = self.current_target(attempt['workspace'], file)
                 if (version_of(value) if value else None) != expected:
                     raise ValueError('派发前目标文件已变化，请重新查看当前版本后继续。')
 
     def capture_names(self, db, task, attempt, names):
         work, instruction = self.linked(db, task, attempt)
-        if instruction and not instruction['deliver'] and work_files(work):
-            return [name for name in work_files(work) if self.current_target(attempt['workspace'], name)], True
+        if instruction and work_files(work):
+            # The original task spec keeps the first turn's names. Each later
+            # turn owns its target list, including explicitly relocated files.
+            names = list(baseline_manifest(work, instruction))
+            if not instruction['deliver']:
+                return [name for name in names if self.current_target(attempt['workspace'], name)], True
         return names, False
 
     def capture(self, db, task, attempt, result, *, missing=False, file_order=()):
@@ -733,7 +753,7 @@ class WorkspaceWork:
                 tasks.append({**row, 'requirement': work['instructions'][0]['text']})
                 for index, attempt_id in enumerate(delivery_attempts(work)):
                     delivery = work['versions'][attempt_id]
-                    names = files or list(delivery_manifest(work, delivery))
+                    names = list(delivery_manifest(work, delivery))
                     text = '已交付结果'
                     if len(names) == 1:
                         text = '已交付《' + Path(names[0]).name + '》'
@@ -872,7 +892,17 @@ class WorkspaceWork:
         target = self.current_target(root, location)
         if not target or version_of(target) != expected:
             raise ValueError('所选文件与交付内容不一致，已保留原记录。')
-        result.setdefault('locations', {})[name] = location
+        mapped = {**result.get('locations', {}), name: location}
+        if len({mapped.get(key,key).casefold() for key in result['snapshot']['manifest']}) != len(result['snapshot']['manifest']):
+            raise ValueError('目标已关联另一项交付文件，请分别选择。')
+        if (work.get('delivery') or {}).get('attempt_id') == attempt and original in work_files(work):
+            last = self.s.store.attempt(work['instructions'][-1]['attempt_id'], db)
+            if last['state'] in ACTIVE | UNKNOWN or work.get('supplements'):
+                raise ValueError('任务仍在运行或有排队内容，请稍后再定位文件。')
+            updated = target_names([location if key == original else key for key in work_files(work)])
+            work.update(files=updated, file=updated[0], delivery={**work['delivery'], 'locations':mapped})
+            self.c.put(db, KIND, work)
+        result['locations'] = mapped
         result['revision'] = uid()
         self.c.put(db, 'work_result', result)
         receipt = {'work_id': work['id'], 'attempt_id': attempt, 'file': name, 'location': location}
@@ -882,7 +912,8 @@ class WorkspaceWork:
     def version_pair(self, db, work, attempt_id, name, *, read_before=False):
         instruction = next((item for item in work['instructions'] if item['attempt_id'] == attempt_id), None)
         version = work['versions'].get(attempt_id)
-        files = work_files(work) or (delivery_manifest(work, version) if version else {})
+        files = (baseline_manifest(work, instruction) if read_before and instruction else
+                 delivery_manifest(work, version) if version else work_files(work))
         if not instruction or name not in files:
             raise ValueError('此回合不属于该工作。')
         baseline = baseline_manifest(work, instruction).get(name)
@@ -923,7 +954,7 @@ class WorkspaceWork:
             work = self.c.get(db, KIND, identity)
             self.s.work_records.guard(db, 'task', work['task_id'])
             version = work['versions'].get(attempt_id)
-            files = work_files(work) or (list(delivery_manifest(work, version)) if version else [])
+            files = list(delivery_manifest(work, version)) if version else work_files(work)
             name = name or next(iter(files), None)
             # A file may have changed since delivery. Only the original bytes
             # may be opened as the delivery. Current bytes have a separate label

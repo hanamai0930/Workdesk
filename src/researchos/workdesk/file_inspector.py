@@ -91,6 +91,33 @@ class FileInspector:
         expected = {item['file']: {k: item[k] for k in ('bytes','sha256')} for item in revised['selected']}
         return revised, expected
 
+    def verified_artifact(self, job, selection):
+        """Rebind restored libraries like the native job reader. Never read the supplied path."""
+        from .persistence import safe_name, snapshot_file
+        root = self.s.locations.data
+        message = '交付文件已变化或不在原工具目录，请重新选择。'
+        try:
+            saved_root = Path(job.get('data_root') or root)
+            output = Path(job['output_dir']).relative_to(saved_root / 'results')
+            folder = root / 'results' / safe_name(output.as_posix())
+            for index, entry in enumerate(job.get('artifacts') or []):
+                if entry.get('sha256') != selection.get('sha256'):
+                    continue
+                relative = safe_name(entry.get('relative_path') or Path(entry['path']).relative_to(saved_root).as_posix())
+                file = root / relative
+                if (file != Path(selection['path']) or file == folder or not file.is_relative_to(folder)
+                        or Path(entry['path']) not in (saved_root / relative, file)):
+                    continue
+                current = workspace.io_path(workspace.plain(file, root))
+                size = entry['bytes']
+                if type(size) is not int or not current.is_file() or current.stat().st_size != size:
+                    raise ValueError(message)
+                snapshot_file(current, limit=size, expected={'bytes':size, 'sha256':entry['sha256']}, mismatch=message)
+                return index
+        except (KeyError, TypeError, ValueError, OSError):
+            raise ValueError(message) from None
+        raise ValueError(message)
+
     def send(self,db,p,*,workspace_relocated=False,workspace_followup=False):
         payload=dict(p);reference=payload.pop('file_selection',None);expected=None
         if reference:
@@ -136,15 +163,14 @@ class FileInspector:
             if artifact is not None:
                 if not isinstance(artifact, dict) or not isinstance(artifact.get('invocation_id'), str):
                     raise ValueError('请选择文档工具交付的文件。')
-                row = db.execute('SELECT data FROM core_tool_jobs WHERE id=?', (artifact['invocation_id'],)).fetchone()
+                row = db.execute("SELECT data FROM core_tool_jobs WHERE id=? AND state='COMPLETED'",
+                                 (artifact['invocation_id'],)).fetchone()
                 job = json.loads(row[0]) if row else {}
-                if (job.get('task_id') != task_id or job.get('attempt_id') != attempt_id
-                        or job.get('state') != 'COMPLETED'):
+                if (job.get('id') != artifact['invocation_id'] or job.get('task_id') != task_id
+                        or job.get('attempt_id') != attempt_id or job.get('state') != 'COMPLETED'
+                        or job.get('project_id') != self.s.store.task(task_id, db)['project_id']):
                     raise ValueError('所选文件与原任务不符。')
-                index = next((i for i, f in enumerate(job.get('artifacts') or [])
-                              if f['path'] == artifact.get('path') and f['sha256'] == artifact.get('sha256')), None)
-                if index is None:
-                    raise ValueError('交付文件已变化，请重新选择。')
+                index = self.verified_artifact(job, artifact)
                 source['input_version'] = {'kind':'job', 'source':job['id'], 'entry':str(index), 'sha256':artifact['sha256']}
                 payload['goal'] += '\n用户选定的文件，使用文档工具时可作为 input_files 输入：' + json.dumps([source['input_version']], ensure_ascii=False)
             if guidance:

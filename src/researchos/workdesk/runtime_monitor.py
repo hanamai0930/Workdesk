@@ -7,6 +7,7 @@ from .store import ACTIVE,UNKNOWN,uid
 from .execution_constraints import blockers,remote_state,runtime_blockers,request_blockers
 from .partner_usage import objects as partner_objects,has_partner_tables
 from .work_drivers import HELD
+from .exit_activity import active_tasks
 
 _PARTNER_TERMINAL={'COMPLETED','SUCCEEDED','FAILED','FAILED_NO_SEND','CANCELLED','STOPPED_RUNTIME','STOPPED','ERROR'}
 _REQUEST_STATES={'RUNNING','WAITING_INPUT','WAITING_APPROVAL'}
@@ -94,7 +95,7 @@ def _latest(db, indexed=False):
     # Project just the evidence needed by exit_proved and remote_state.
     source='tasks t INDEXED BY task_usage_fields' if indexed else 'tasks t'
     return db.execute(f"""SELECT coalesce(d.data->>'$.title', CASE WHEN t.spec->>'$.cooperative.room_id' IS NOT NULL THEN NULL
-        WHEN t.title NOT LIKE 'WORKDESK_%' AND t.title!=coalesce(json_extract(t.spec,'$.goal'),'') THEN t.title END,
+        WHEN t.title NOT LIKE 'WORKDESK_%' AND instr(coalesce(t.spec->>'$.goal',''),t.title)<>1 THEN t.title END,
         a.result->>'$.delivery_report.title', (SELECT name FROM projects WHERE id=t.project_id),'工作任务') AS title,
         (SELECT name FROM projects WHERE id=t.project_id) AS project_name,t.state AS task_state,t.spec_hash,
         coalesce(json_extract(t.spec,'$.provider'),NULL) AS provider,
@@ -161,7 +162,9 @@ class RuntimeMonitor:
                 operations=defaultdict(list)
                 for op in sorted(self.c.all(db,'native_control'),key=lambda op:op['created'],reverse=True):
                     operations[op['task_id']].append(op)
+            chats = {r['id']:r['title'] for r in active_tasks(db) if r['chat'] and r['title']}
             for r in _latest(db,'task_usage_fields' in indexes):
+                title = chats.get(r['id'],r['title'])
                 task_id=r['task_id']
                 candidates=by_attempt[task_id,r['id']]
                 linked=[run for run in candidates if not run.get('parent_spec_hash') or run['parent_spec_hash']==r['spec_hash']]
@@ -171,7 +174,7 @@ class RuntimeMonitor:
                 if notices:
                     # Same ordering, frozen association and approval source as
                     # the full monitor. Terminal partners never await input.
-                    row=dict(title=r['title'],task_id=task_id,started=r['started'],state=r['state'],
+                    row=dict(title=title,task_id=task_id,started=r['started'],state=r['state'],
                              pending_approvals=pending)
                     if partner:
                         row.update(partner_run_id=partner['id'],state=partner.get('state'),
@@ -204,7 +207,7 @@ class RuntimeMonitor:
                                  'flow_state':flow['state'] if flow and unit.get('flow') and flow['generation']==unit['flow']['generation'] else None,
                                  'member_name':definition['member']['name'], 'connection_fingerprint':unit['connection_fingerprint'],
                                  'exact_identity':self.s.work_units.evidence(db,unit)['exact_identity']}
-                rows.append({'task_id':task_id,'title':r['title'],'project_name':r['project_name'],'provider':r['provider'],'runtime_mode':r['runtime_mode'],'state':a['state'],
+                rows.append({'task_id':task_id,'title':title,'project_name':r['project_name'],'provider':r['provider'],'runtime_mode':r['runtime_mode'],'state':a['state'],
                              'can_steer':r['runtime_mode']=='official' and task['spec'].get('qwen_runtime')!='daemon',
                              'cooperative':cooperative,'driver_protected':task_id in protected,
                              'attempt_id':a['id'],'owner':a['owner'],'session_id':a['session_id'],'turn_id':a['turn_id'],

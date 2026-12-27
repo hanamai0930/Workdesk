@@ -15,6 +15,30 @@ STATES = {'WAITING_INPUT':'等待输入','WAITING_APPROVAL':'等待审批','RUNN
           'RESERVED':'准备中','SEND_INTENT':'正在发送','STOP_REQUESTED':'正在停止'}
 
 
+_ACTIVE_PLACEHOLDERS = ','.join('?' for _ in ACTIVE)
+
+
+def active_tasks(db):
+    """The stop button and exit details must identify the same conversation."""
+    # Resolve the current instruction like the sidebar, even if a follow-up was
+    # sent from a different chat. Only read live rows, not historical transcripts.
+    return db.execute("""SELECT a.id,a.task_id,a.owner,a.state,a.stop_requested,a.started,p.name AS project,
+            coalesce(c.data->>'$.title',d.data->>'$.title',r.data->>'$.title',
+              CASE WHEN t.title NOT LIKE 'WORKDESK_%' AND instr(t.spec->>'$.goal',t.title)<>1 THEN t.title END) AS title,
+            t.spec->>'$.provider' AS provider,
+            coalesce(w.data->>'$.instructions[#-1].origin.channel',w.data->>'$.origin.channel',r.data->>'$.location.channel') AS channel,
+            coalesce(c.id,r.data->>'$.location.chat_id') AS chat,
+            CASE WHEN w.id IS NOT NULL THEN coalesce(w.data->>'$.display_side','work')
+                 ELSE r.data->>'$.location.side' END AS side,w.id AS work FROM attempts a
+            JOIN tasks t ON t.id=a.task_id LEFT JOIN projects p ON p.id=t.project_id
+            LEFT JOIN collaboration d ON d.kind='display' AND d.id='display:task:'||t.id
+            LEFT JOIN collaboration r ON r.kind='discussion_room' AND r.id=t.spec->>'$.cooperative.room_id'
+            LEFT JOIN collaboration w ON w.kind='workspace_work' AND w.id='workspace-work:'||t.id
+            LEFT JOIN collaboration c ON c.kind='workspace_chat' AND c.id=coalesce(
+                w.data->>'$.instructions[#-1].origin.chat_id',w.data->>'$.origin.chat_id',r.data->>'$.location.chat_id')
+            WHERE a.state IN (""" + _ACTIVE_PLACEHOLDERS + ') ORDER BY a.started', tuple(ACTIVE))
+
+
 def inspect(service):
     actions, waiting, details = [], [], []
 
@@ -73,21 +97,13 @@ def inspect(service):
                 WHERE kind='goal_job' AND json_extract(data,'$.state')='RUNNING'"""):
             action('planning.state', [job, revision], id=job, revision=revision, kind='goal_job', state='PAUSED')
 
-        states = ','.join('?' for _ in ACTIVE)
-        for attempt, task, owner, state, stopped, started, project, title, provider, channel, chat, side in db.execute(
-                """SELECT a.id,a.task_id,a.owner,a.state,a.stop_requested,a.started,p.name,
-                coalesce(d.data->>'$.title',r.data->>'$.title',
-                  CASE WHEN t.title NOT LIKE 'WORKDESK_%' AND instr(t.spec->>'$.goal',t.title)<>1 THEN t.title END),
-                t.spec->>'$.provider', r.data->>'$.location.channel',r.data->>'$.location.chat_id',
-                r.data->>'$.location.side' FROM attempts a
-                JOIN tasks t ON t.id=a.task_id LEFT JOIN projects p ON p.id=t.project_id
-                LEFT JOIN collaboration d ON d.kind='display' AND d.id='display:task:'||t.id
-                LEFT JOIN collaboration r ON r.kind='discussion_room' AND r.id=t.spec->>'$.cooperative.room_id'
-                WHERE a.state IN (""" + states + ') ORDER BY a.started', tuple(ACTIVE)):
+        for attempt, task, owner, state, stopped, started, project, title, provider, channel, chat, side, work in active_tasks(db):
             label = ' · '.join(dict.fromkeys(x[:60] for x in (project,title,PARTNERS.get(provider,provider),
-                                   '正在停止' if stopped else STATES.get(state,'工作中')) if x))
+                '正在停止' if stopped else STATES.get(state,'工作中')) if x))
             href = ('#workspace/'+quote(chat)+'/'+quote(channel or 'group')+'/'+('work' if side=='work' else 'chat')
                     if chat else '#control/task/'+quote(task))
+            if chat and work:
+                href += '/task/' + quote(work, safe='')
             detail(label, href, started)
             if stopped or state == 'STOP_REQUESTED':
                 waiting.append('等待任务回合退出')
@@ -99,12 +115,20 @@ def inspect(service):
                 AND NOT (COALESCE(json_extract(result,'$.known_tools_exited'),0)=1
                          AND COALESCE(json_extract(result,'$.owned_job.active_processes'),-1)=0)""", (service.instance,*UNKNOWN)):
             waiting.append('原任务停止后尚未核实本地退出')
-        for turn, chat, stopped in db.execute("""SELECT id,json_extract(data,'$.chat_id'),json_extract(data,'$.stop_requested')
-                FROM collaboration WHERE kind='ui_chat_turn' AND json_extract(data,'$.state') IN (""" + states + ')', tuple(ACTIVE)):
+        for turn, room, stopped, provider, created, chat, channel, title in db.execute("""
+                SELECT a.id,a.data->>'$.chat_id',a.data->>'$.stop_requested',a.data->>'$.provider',
+                       a.data->>'$.created',c.id,r.data->>'$.location.channel',c.data->>'$.title'
+                FROM collaboration a
+                LEFT JOIN collaboration r ON r.kind='discussion_room' AND r.id=a.data->>'$.chat_id'
+                LEFT JOIN collaboration c ON c.kind='workspace_chat' AND c.id=r.data->>'$.location.chat_id'
+                WHERE a.kind='ui_chat_turn' AND a.data->>'$.state' IN (""" + _ACTIVE_PLACEHOLDERS + ')', tuple(ACTIVE)):
+            label = ' · '.join(x for x in ((title or '文字聊天')[:60], PARTNERS.get(provider,provider),
+                                          '正在停止' if stopped else '正在回复') if x)
+            detail(label, '#workspace/'+quote(chat)+'/'+quote(channel or 'group')+'/chat' if chat else '#monitor', created)
             if stopped:
                 waiting.append('等待 Chat 请求结束')
             else:
-                action('chat.api-stop', turn, id=chat, turn_id=turn)
+                action('chat.api-stop', turn, id=room, turn_id=turn)
         for run, state in db.execute("""SELECT id,json_extract(data,'$.state') FROM collaboration
                 WHERE kind='extension_run' AND json_extract(data,'$.state') IN ('QUEUED','RUNNING','STOP_REQUESTED')"""):
             if state == 'STOP_REQUESTED':
@@ -129,7 +153,7 @@ def inspect(service):
     if service.resources.active():
         waiting.append('正在等待额度查询结束。')
     for name in dict.fromkeys(a['kind'] for a in actions):
-        if name=='task.pause' or name=='discussion.stop' and any(d['label'].startswith('聊天接续') for d in details):
+        if name in ('task.pause','chat.api-stop') or name=='discussion.stop' and any(d['label'].startswith('聊天接续') for d in details):
             continue
         detail(LABELS[name])
     return {'active': bool(actions or waiting), 'actions': actions, 'waiting': list(dict.fromkeys(waiting)),

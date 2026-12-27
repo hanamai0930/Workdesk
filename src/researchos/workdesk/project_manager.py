@@ -7,6 +7,27 @@ from . import workspace
 from .store import ACTIVE, UNKNOWN, digest,uid
 
 
+def same_directory(first, second):
+    """Compare existing filesystem aliases and keep missing registrations reserved."""
+    first, second = Path(first), Path(second)
+    if str(first) == str(second):
+        return True
+    try:
+        return first.samefile(second)
+    except OSError:
+        return first == second
+
+
+def registered_directory(db, root):
+    # A SQL text comparison misses Windows case changes and short filenames.
+    # A legacy duplicate cannot safely choose an owner for files or tasks.
+    matches = [row for row in db.execute('SELECT id,root FROM projects')
+               if same_directory(root, row['root'])]
+    if len(matches) > 1:
+        raise ValueError('该目录已有多个项目登记，请先核对项目位置。')
+    return matches[0] if matches else None
+
+
 class Projects:
     def __init__(self,service):self.s=service;self.c=service.collaboration
     def handlers(self):return {'project.location-prepare':self.prepare,'project.location-commit':self.commit}
@@ -57,7 +78,9 @@ class Projects:
                     WHERE kind='work_project' AND NOT coalesce(data->>'$.removed',0)
                 UNION ALL SELECT data->>'$.project_id','workspace_records' FROM collaboration
                     WHERE kind IN ('workspace_work','workspace_collaboration','workspace_decision')
-                UNION ALL SELECT project_id,'resources' FROM resource_space_workspaces
+                UNION ALL SELECT data->>'$.project_id','file_selections' FROM collaboration
+                WHERE kind='file_selection' AND json_array_length(data,'$.selected')>0
+            UNION ALL SELECT project_id,'resources' FROM resource_space_workspaces
                 UNION ALL SELECT data->>'$.project_id','migration' FROM collaboration
                     WHERE kind='workspace_location_migration' AND data->>'$.problem' IS NOT NULL"""):
             if identity:
@@ -70,20 +93,52 @@ class Projects:
                 usage[identity]['project_conversations'] += 1
         return usage
 
-    def removal_reason(self, db, project, usage):
+    def empty_execution_children(self, db, parent, usage):
+        # Opening an additional directory creates a hidden execution identity.
+        # Only its empty, unshared parent link can be released. Keep the ID,
+        # all records and the physical directory for later use.
+        rows = db.execute("""SELECT p.id,p.root FROM projects p JOIN collaboration m
+            ON m.kind='work_project' AND m.id='work-project:'||p.id
+            WHERE m.data->>'$.workspace_parent_id'=? AND m.data->>'$.directory_execution_only'=1
+              AND m.data->>'$.workspace_kind'='formal'
+              AND NOT coalesce(m.data->>'$.removed',0)
+              AND NOT coalesce(m.data->>'$.archived',0)
+              AND NOT coalesce(m.data->>'$.pinned',0)
+              AND m.data->>'$.scene' IS NULL
+              AND NOT coalesce(json_array_length(m.data,'$.additional_directories'),0)
+              AND NOT EXISTS (SELECT 1 FROM tasks WHERE project_id=p.id)
+              AND NOT EXISTS (SELECT 1 FROM work_items WHERE project_id=p.id)
+              AND NOT EXISTS (SELECT 1 FROM record_scopes WHERE project_id=p.id)
+              AND NOT EXISTS (SELECT 1 FROM collaboration c WHERE c.kind!='work_project'
+                              AND c.data->>'$.project_id'=p.id)""", (parent,)).fetchall()
+        if not rows:
+            return set()
+        shared = [path for path, in db.execute("""SELECT d.value->>'$.path' FROM collaboration m,
+            json_each(m.data,'$.additional_directories') d WHERE m.kind='work_project'
+            AND NOT coalesce(m.data->>'$.removed',0) AND m.data->>'$.project_id'!=?""", (parent,))]
+        return {identity for identity, root in rows if not any(usage[identity].values())
+                and not any(same_directory(root, path) for path in shared)}
+
+    def removal_reason(self, db, project, usage, *, detach=None):
         identity = project['id']
         links = usage[identity]
         meta = self.s.work_records.project_meta(db, identity)
         # A child can already be grouped under an archived ancestor.
         advice = '，无法删除。' if project['archived'] or meta.get('workspace_parent_id') else '，请归档。'
         if links['children']:
-            return '项目仍有子项目' + advice
+            empty = self.empty_execution_children(db, identity, usage)
+            if len(empty) != links['children']:
+                return '项目仍有子项目' + advice
+            if detach is not None:
+                detach.update(empty)
         if links['project_conversations']:
             return '项目仍有聊天' + advice
         if links['work_items']:
             return f"项目有 {links['work_items']} 个工作任务，含历史任务。请到「工作与记录 → 任务」查看。"
         if links['records'] or links['drafts'] or links['goals']:
             return '项目仍有记录或草稿，或被目标使用' + advice
+        if links['file_selections']:
+            return '项目仍有已保存的文件选择' + advice
         if links['workspace_records'] or links['resources']:
             return '项目仍有关联任务、约定或资料' + advice
         if links['migration']:
@@ -139,7 +194,8 @@ class Projects:
         new=Path(p.get('new_root',''))
         if not new.is_absolute() or not new.is_dir():raise ValueError('请选择已经存在的新项目文件夹。')
         workspace.plain(new,new)
-        if db.execute('SELECT 1 FROM projects WHERE root=? AND id!=?',(str(new),project['id'])).fetchone():raise ValueError('文件夹已属于其它项目。')
+        owner = registered_directory(db, new)
+        if owner and owner['id'] != project['id']:raise ValueError('文件夹已属于其它项目。')
         names=set(p.get('files',[]))
         if not names:raise ValueError('请选择至少一个用于核对项目身份的文件。')
         for name in names:workspace.relative(name)
@@ -155,6 +211,10 @@ class Projects:
         if row['state']!='PREPARED' or row['preview_hash']!=p.get('preview_hash') or p.get('confirm') is not True:raise ValueError('请确认当前目录核对预览。')
         project=next((x for x in self.s.work_records.projects(db) if x['id']==row['project_id']),None)
         if not project or project['revision']!=row['revision']:raise ValueError('项目版本已改变。')
+        new = Path(row['new_root'])
+        workspace.plain(new, new)
+        owner = registered_directory(db, new)
+        if owner and owner['id'] != project['id']:raise ValueError('文件夹已属于其它项目。')
         if not row['old_available'] and {n:v for n,v in self.known(db,row['project_id']).items() if n in row['manifest']}!=row['manifest']:raise ValueError('已保存的文件版本已变化。')
         for root in ([row['old_root'],row['new_root']] if row['old_available'] else [row['new_root']]):
             if workspace.current_manifest(root,row['manifest'])!=row['manifest']:raise ValueError('核对期间项目文件已变化。')

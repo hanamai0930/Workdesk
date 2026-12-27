@@ -7,6 +7,7 @@ import os
 from pathlib import Path
 import time
 from . import workspace
+from .project_manager import registered_directory
 from .profiles import DEFAULTS
 from .store import ACTIVE, UNKNOWN, canonical, digest, uid
 from .contracts import CAMPAIGN, NATIVE_CAMPAIGN, ROLES, bounded_text, integer
@@ -24,9 +25,12 @@ class TaskDraftCommands:
             root.mkdir()  # Explicit create only; never create a whole inferred parent tree.
         workspace.plain(root,root)
         if not root.is_dir():raise ValueError('项目目录不存在。')
-        prior=db.execute('SELECT id FROM projects WHERE root=?',(str(root),)).fetchone()
+        prior=registered_directory(db, root)
         if prior:
             changes={'removed':False}
+            meta=self.work_records.project_meta(db, prior['id'])
+            if meta.get('directory_execution_only') and not meta.get('workspace_parent_id'):
+                changes['directory_execution_only']=False
             if 'scene' in payload:changes['scene']=payload['scene']
             self.work_records.save_project_meta(db,prior['id'],changes)
             return {'project_id':prior['id']}

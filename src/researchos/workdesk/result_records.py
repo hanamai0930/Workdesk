@@ -240,15 +240,23 @@ class Results:
                 # Historical snapshots used the raw task prompt as a title.
                 if not row['snapshot'].get('storage'):
                     row['title'] = titles.get(row['task_id'], '伙伴工作')
-        return {'results':rows,'tasks':tasks,'no_dispatch':True}
+            response = {'results':rows,'tasks':tasks,'no_dispatch':True}
+            if task_id and task_id in titles:
+                issue = db.execute("""SELECT json_extract(payload, '$.reason')
+                    FROM events WHERE kind='work_result_capture_pending' AND task_id=?
+                    AND attempt_id=(SELECT id FROM attempts WHERE task_id=? ORDER BY started DESC,id DESC LIMIT 1)
+                    ORDER BY seq DESC LIMIT 1""", (task_id, task_id)).fetchone()
+                if issue:
+                    response['delivery_issue'] = issue[0]
+            return response
 
     def capture_delivered(self,db,task,attempt):
         names=task['spec'].get('deliverable_files',[])
-        missing=False
-        required = names
         try:
             names, planned_round = self.s.workspace_work.capture_names(db,task,attempt,names)
             if not planned_round:
+                required = names
+                missing = False
                 paths, conflict = delivery_paths(db, attempt)
                 if names and paths is not None and not conflict:
                     # User-specified outputs remain required, including existing files.
@@ -262,12 +270,13 @@ class Results:
                     reason = delivery_issue(db, attempt, required, conflict=conflict)
                     self.s.store.event(task['id'], attempt['id'], 'work_result_capture_pending',
                                        {'files': names, 'reason': reason}, db)
-                    if conflict:
-                        return
+                    # A partial declaration must not appear as a complete
+                    # result in the file catalog or a future handoff.
+                    return
                 if not names and not delivered_answer(db, attempt).strip():
                     return
             captured=self.capture(db,{'task_id':task['id'],'attempt_id':attempt['id'],'owner':attempt['owner'],'files':names},finishing=True)
-            self.s.workspace_work.capture(db,task,attempt,captured['result'],missing=missing,file_order=names)
+            self.s.workspace_work.capture(db,task,attempt,captured['result'],file_order=names)
         except (ValueError,OSError) as exc:
             self.s.store.event(task['id'],attempt['id'],'work_result_capture_pending',{'files':names,'reason':str(exc)},db)
 

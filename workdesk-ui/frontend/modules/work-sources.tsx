@@ -23,7 +23,14 @@ export function WorkSources({project,choices,onChange,disabled,triggerRef}:{trig
   useEffect(()=>{if(!open||!project)return;const ctl=new AbortController();
     Promise.all([core.request('v1/knowledge/scope?'+new URLSearchParams({project_id:project}),{signal:ctl.signal}),
       core.request('v1/resource-space',{signal:ctl.signal})]).then(([grant,catalog])=>{
-        if(!ctl.signal.aborted){const allowed:string[]=grant.scope.collection_ids;setIds(allowed);setCollections(allowed.map(id=>({id,title:catalog.collections.find((x:{id:string})=>x.id===id)?.title||id}))); }
+        if(!ctl.signal.aborted){
+          const allowed:string[]=grant.scope.collection_ids;
+          setIds(allowed);
+          setCollections(allowed.map(id=>{
+            const row=catalog.collections.find((x:{id:string})=>x.id===id);
+            return {id,title:row?.display_title||row?.title||'知识方向已不可用'};
+          }));
+        }
       }).catch(e=>{if(!ctl.signal.aborted)setNotice(e.message);});return()=>ctl.abort();
   },[open,project]);
   async function act(fn:()=>Promise<void>){if(working)return;setWorking(true);setNotice('');try{await fn();}catch(e){setNotice(e instanceof Error?e.message:'读取失败。');}finally{setWorking(false);}}

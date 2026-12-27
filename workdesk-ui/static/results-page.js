@@ -62,7 +62,8 @@
     const content=v.data?(rows.map(r=>resultCard(v,r)).join('')||replyPreview(v)||'<p class="sp-empty">暂无交付记录。</p>'):
       v.error?S.button('重新读取','data-result-action="reload"'):'<p class="sp-note" role="status">正在读取成果记录…</p>';
     v.host.innerHTML=`<section class="sp-page${v.embedded?' results-embedded':''}" ${v.embedded?'aria-label="交付记录"':''}>
-      ${title}${error}${selector}${content}
+      ${title}${error}${selector}
+      ${v.data?.delivery_issue?`<p class="sp-error" role="status">${h(v.data.delivery_issue)}</p>`:''}${content}
     </section>`;
   }
 

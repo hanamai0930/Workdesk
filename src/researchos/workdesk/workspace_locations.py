@@ -12,6 +12,7 @@ from uuid import NAMESPACE_URL, UUID, uuid5
 
 from . import workspace
 from .contracts import bounded_text
+from .project_manager import registered_directory, same_directory
 from .store import ACTIVE, UNKNOWN
 from .workspace_space import GIB, WorkspaceSpace, policy, verify_volume
 
@@ -127,10 +128,12 @@ class WorkspaceLocations:
             raise ValueError('请选择准确的绝对目录。')
         owner = self.s.locations.user
         protected = (self.managed, self.s.locations.data, *([owner] if owner else []))
-        for path in protected:
-            if root.is_relative_to(path) or path.is_relative_to(root):
-                raise ValueError('请选择资料库以外的正式目录。')
         workspace.plain(root, Path(root.anchor), missing=True)
+        resolved = root.resolve()
+        for path in protected:
+            path = path.resolve()
+            if resolved.is_relative_to(path) or path.is_relative_to(resolved):
+                raise ValueError('请选择资料库以外的正式目录。')
         return root
 
     def ensure_formal(self, db, raw, name):
@@ -233,7 +236,7 @@ class WorkspaceLocations:
             root=self.formal_path(payload['path'])
             if not root.is_dir():
                 raise ValueError('请选择已有的工作目录。')
-            if any(Path(entry['path'])==root for entry in entries):
+            if any(same_directory(entry['path'],root) for entry in entries):
                 raise ValueError('该目录已在工作区中。')
             chosen={'id':self.s.command_identity,'path':str(root),'primary':False}
             entries.append(chosen)
@@ -248,10 +251,13 @@ class WorkspaceLocations:
                 execution=identity
                 if not chosen['primary']:
                     self.formal_path(str(root))
-                    existing=next((p for p in db.execute('SELECT id,root FROM projects') if Path(p['root'])==root),None)
+                    existing=registered_directory(db,root)
                     if existing:
                         execution=existing['id']
                         self.s.work_records.guard_project(db,execution)
+                        prior=self.s.work_records.project_meta(db,execution)
+                        if prior.get('directory_execution_only') and not prior.get('workspace_parent_id'):
+                            self.s.work_records.save_project_meta(db,execution,{'workspace_parent_id':identity})
                     else:
                         execution=self.s._project(db,{'name':root.name[:100] or str(root),'root':str(root)})['project_id']
                         self.s.work_records.save_project_meta(db,execution,{'workspace_kind':'formal','workspace_parent_id':identity,'directory_execution_only':True})
@@ -320,12 +326,12 @@ class WorkspaceLocations:
         target = self.formal_path(payload.get('root'))
         # An existing workspace can contain a promoted workspace with the same
         # file-relative paths and a distinct, stable project identity.
-        parent = db.execute('SELECT id FROM projects WHERE root=?', (str(target),)).fetchone()
+        parent = registered_directory(db, target)
         parent_id = parent['id'] if parent else None
         if parent_id:
             self.s.work_records.guard_project(db, parent_id)
-            target = project_child(target, name)
-        if db.execute('SELECT 1 FROM projects WHERE root=?', (str(target),)).fetchone():
+            target = project_child(self.formal_path(parent['root']), name)
+        if registered_directory(db, target):
             raise ValueError('该目录已有其他工作区，请确认目标位置。')
 
         linked = self.chat_records(db, chat) if split else None

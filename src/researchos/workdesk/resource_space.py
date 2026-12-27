@@ -56,6 +56,26 @@ def fold(value):
     return unicodedata.normalize('NFKC', value).casefold()
 
 
+def label_legacy_collections(collections):
+    """The catalog is always ordered by creation time and id, even during a search."""
+    groups = {}
+    for row in collections:
+        groups.setdefault(fold(row['title']), []).append(row)
+    used = set(groups)
+    for rows in groups.values():
+        if len(rows) == 1:
+            continue
+        number = 0
+        for row in rows:
+            while True:
+                number += 1
+                label = f"{row['title']} · 同名 {number}"
+                if fold(label) not in used:
+                    break
+            used.add(fold(label))
+            row['display_title'] = label
+
+
 def read_sections(item, index):
     """Keep one canonical, searchable Markdown page. User Markdown is never parsed for boundaries."""
     body = item['body']
@@ -248,6 +268,7 @@ class ResourceSpace:
                               f'WHERE {" AND ".join(filters)} ORDER BY {order}', params)
             items = [item_dict(row) for row in rows]
             collections = [dict(row) for row in db.execute('SELECT * FROM resource_space_collections ORDER BY created,id')]
+        label_legacy_collections(collections)
         return {'items': items, 'collections': collections}
 
     def read_item(self, db, identity):
@@ -285,8 +306,12 @@ class ResourceSpace:
     def collection_create(self, db, payload):
         if set(payload) - {'title', 'description'}:
             raise ValueError('收藏夹字段无效。')
+        title = checked_text(payload.get('title'), '方向名称', MAX_TITLE, required=True)
+        key = fold(title)
+        if any(fold(row[0]) == key for row in db.execute('SELECT title FROM resource_space_collections')):
+            raise ValueError('已有同名知识方向。请直接选择已有方向，或换一个新名称。')
         now = time.time()
-        row = {'id': uid(), 'title': checked_text(payload.get('title'), '收藏夹名称', MAX_TITLE, required=True),
+        row = {'id': uid(), 'title': title,
                'description': checked_text(payload.get('description', ''), '收藏夹说明', 1000),
                'revision': 1, 'created': now, 'updated': now}
         db.execute('INSERT INTO resource_space_collections(id,title,description,revision,created,updated) '
@@ -335,10 +360,9 @@ class ResourceSpace:
                 raise ValueError('请选择已有方向或新建一个方向。')
             collection = self.collection(db, payload['collection_id'])
         else:
-            direction = checked_text(payload.get('direction'), '方向名称', MAX_TITLE, required=True)
-            match = db.execute('SELECT id FROM resource_space_collections WHERE title=? ORDER BY created,id LIMIT 1',
-                               (direction,)).fetchone()
-            collection = match[0] if match else self.collection_create(db, {'title': direction})['collection']['id']
+            # "New direction" must never inherit project access from an existing
+            # namesake. Only an explicitly selected collection_id may reuse one.
+            collection = self.collection_create(db, {'title': payload.get('direction')})['collection']['id']
         same = db.execute('''SELECT id FROM resource_space_items WHERE kind='page' AND collection_id=?
             AND title=? AND body=? AND trashed_at IS NULL AND json_extract(tags,'$[0]')=? LIMIT 1''',
                           (collection, title, body, category)).fetchone()

@@ -205,17 +205,17 @@ function LocateFile({id,attempt,file,project,sha256,onLocated}:{
   }
   return <details>
     <summary>重新定位文件</summary>
-    <p>选择同一项目中移动后的原文件。核对内容一致后，只更新打开位置。</p>
+    <p>选择同一项目中移动后的原文件。核对内容一致后会更新文件位置，后续修改沿用新位置。</p>
     <WorkspaceWorkTargets projectId={project} fixed={false} targets={paths} locating onTargets={setPaths} onVersions={setChecked}/>
     {selected&&selected.sha256!==sha256&&<p role="status">所选文件与交付时的内容不一致。</p>}
-    <button type="button" className="chip" disabled={busy||selected?.sha256!==sha256} onClick={()=>void locate()}>更新打开位置</button>
+    <button type="button" className="chip" disabled={busy||selected?.sha256!==sha256} onClick={()=>void locate()}>更新文件位置</button>
     {error&&<p role="alert">{error}</p>}
   </details>;
 }
 
-function DeliveryFile({id,attempt,initialFile,onReference,onContinue,onCurrent}:{
+function DeliveryFile({id,attempt,initialFile,onReference,onContinue,onCurrent,onLocated}:{
   id:string;attempt:string;initialFile?:string;onReference?:(reference:WorkspaceObjectReference)=>void;
-  onContinue?:()=>void;onCurrent?:(file:FileTarget)=>void;
+  onContinue?:()=>void;onCurrent?:(file:FileTarget)=>void;onLocated?:()=>void;
 }){
   const [selectedFile,setSelectedFile]=useState(initialFile);
   const [delivery,setDelivery]=useState<DeliveryPreview>();
@@ -245,9 +245,9 @@ function DeliveryFile({id,attempt,initialFile,onReference,onContinue,onCurrent}:
     {shown?<VersionFile key={shown.sha256} id={id} attempt={attempt} tab={after?'after':'current'}
       version={shown} onReference={onReference}/>:<p>项目中未找到此文件。</p>}
     {delivery.missing&&delivery.project_id&&<LocateFile key={file} id={id} attempt={attempt} file={file}
-      project={delivery.project_id} sha256={delivery.missing} onLocated={()=>setRetry(n=>n+1)}/>}
-    {shown&&(!delivery.location||delivery.location===file)&&(changed?(current&&onCurrent&&<button type="button" className="chip"
-      onClick={()=>onCurrent({file,sha256:current.sha256})}>按项目当前文件继续</button>):
+      project={delivery.project_id} sha256={delivery.missing} onLocated={()=>{setRetry(n=>n+1);onLocated?.();}}/>}
+    {shown&&(changed?(current&&onCurrent&&<button type="button" className="chip"
+      onClick={()=>onCurrent({file:delivery.location||file,sha256:current.sha256})}>按项目当前文件继续</button>):
       onContinue&&<button type="button" className="chip" onClick={onContinue}>继续修改</button>)}
   </section>;
 }
@@ -387,7 +387,7 @@ export function WorkInspector({id,view,onDelivered,onClose,onFollowup,onRefresh,
           <button type="button" className="chip" onClick={()=>setVersion(undefined)}><ArrowLeft aria-hidden="true"/>返回任务详情</button>}
         </div>
         <DeliveryFile key={version.attempt+':'+version.tab+':'+(version.file||'')} id={work.id} attempt={version.attempt}
-          initialFile={version.file} onReference={onReference} onContinue={()=>onFollowup(work,versionDelivery?.attempt_id)}
+          initialFile={version.file} onLocated={onRefresh} onReference={onReference} onContinue={()=>onFollowup(work,versionDelivery?.attempt_id)}
           onCurrent={fixed?current=>onFollowup(work,undefined,current):undefined}/>
       </>:<>
         <SupplementQueue work={work} onRefresh={onRefresh}/>

@@ -19,7 +19,7 @@ import './resource-space.css';
 
 type Category = 'page' | 'presentation' | 'spreadsheet' | 'image' | 'link' | 'file';
 type Kind = 'page' | 'link' | 'file';
-type Collection = { id: string; title: string; description: string };
+type Collection = { id: string; title: string; description: string; display_title?: string };
 type KnowledgeSection = { id: string; title: string; body: string };
 type Item = {
   id: string; title: string; kind: Kind; category: Category; revision: number; note?: string; tags?: string[];
@@ -520,7 +520,8 @@ export function ResourceSpace({ routeKey, onNewPresentation }: { routeKey?: stri
     const read = () => {
       void coreClient.request<Catalog>('v1/resource-space?'+listingKey,{signal}).then(listing=>{
         if(signal.aborted)return;
-        setCatalog(listing);
+        setCatalog({...listing, collections: listing.collections.map(row =>
+          row.display_title ? {...row, title: row.display_title} : row)});
         setLoadedFor(listingKey);
       }).catch(cause=>{
         if(!signal.aborted)setCatalogError(cause instanceof Error?cause.message:'资料读取失败。');

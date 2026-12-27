@@ -206,7 +206,7 @@ export function TaskChat(p:Props){
   const state=modelRecovery?'本轮未能使用原型号。请在输入框下方选择型号，确认后可在此任务中重试。':missingModel?'工作端未返回可用型号。':run.state==='FAILED'?'工作端执行失败。':run.state==='FAILED_NO_SEND'?'工作端未能启动。':run.state==='STOP_REQUESTED'?'正在停止这项工作。':run.state.includes('UNKNOWN')?'上次运行缺少完成回执。':
     run.state==='WAITING_APPROVAL'?'正在等你确认本次操作。':run.state==='WAITING_INPUT'?'需要你补充信息。':active?'工作端运行中。':
     ended?(items.length?'本轮已结束，成果可查看。':'本轮已结束。'):'本次工作已暂停。';
-  const missingFile=detail.events?.some(e=>e.kind==='work_result_capture_pending'&&e.attempt_id===latest.id);
+  const missingFile=detail.events?.find(e=>e.kind==='work_result_capture_pending'&&e.attempt_id===latest.id);
   const shortTitle=snapshots.find(s=>s.attempt_id===latest.id)?.title||p.projectName||p.speaker+' · 工作记录';
   return <div className="wd-task-layout" data-expanded={workspace.open&&workspace.expanded}>
     <section className="wd-task-chat" style={independentAppearance(run.partner_id||'') as CSSProperties} aria-label="工作对话" data-partner-work>
@@ -295,11 +295,11 @@ export function TaskChat(p:Props){
         <button disabled={p.blocked||!reply[r.id]?.trim()} onClick={()=>void p.act(async()=>{await currentCommand('partner.input',{run_id:run.id,request_id:r.id,text:reply[r.id].trim()});if(live.current)setReply(v=>({...v,[r.id]:''}));})}>回答</button></>}
     </Message>)}
     {guidance?.note&&<Message name={nickname} user><p>{guidance.note}</p><small>已留给下一回合</small><button disabled={p.blocked} onClick={()=>void p.act(()=>currentCommand('work.guidance',{...scope,previous:guidance.command_id,note:''}))}>撤回</button></Message>}
-    {(!ended||run.error||missingFile||(!items.length&&!run.output&&!latest.result?.answer))&&<Message name="Workdesk"><p role="status">{state}</p>{run.error&&<details><summary>查看中断说明</summary>{run.error}</details>}
+    {(!ended||run.error||missingFile||(!items.length&&!run.output&&!latest.result?.answer))&&<Message name="Workdesk"><p role="status">{missingFile?'本轮已结束，交付文件未核实。':state}</p>{run.error&&<details><summary>查看中断说明</summary>{run.error}</details>}
       {computer&&run.partner_id==='codex'&&run.connection_id&&/官方生效文件权限与本次选择不符/.test(run.error||'')&&task.spec.access!=='computer_only'&&
         <WindowPermissionRecovery connectionId={run.connection_id}/>}
       {run.state.includes('UNKNOWN')&&<button disabled={p.busy} onClick={()=>void p.act(()=>currentCommand('partner.reconcile',{run_id:run.id}),true)}>核对运行状态</button>}
-      {missingFile&&<p>交付文件读取失败。<a href={'#results/'+enc(task.id)}>查看已保存成果</a></p>}
+      {missingFile&&<p>{missingFile.payload.reason||'本轮未能核对交付清单。'} <a href={'#results/'+enc(task.id)}>查看交付记录</a></p>}
     </Message>}</div></div>
     <div className="wd-talk-compose">{p.pending.length>0&&<p>有操作尚待确认。{p.pending.map(c=><button key={c.id} disabled={p.busy} onClick={()=>void p.act(async()=>{const v=await core.receipt(c.id);if(v.state!=='RECORDED')throw Error('上次操作的结果仍未确认。');attachments.apply(c.kind,v.receipt);if(c.kind==='independent.send')attachments.clear();await p.onRunChange();if(live.current&&c.kind==='independent.send')location.reload();},true)}>核对原操作</button>)}</p>}
       {(p.error||snapshotError)&&<p role="alert">{p.error||snapshotError} <button onClick={p.onRefresh}>刷新</button></p>}

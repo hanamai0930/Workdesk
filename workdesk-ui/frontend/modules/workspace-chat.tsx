@@ -949,10 +949,15 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
     const hashes=baselines[destination];
     const baseAttempt=entry.basedOn||(!entry.followup?view.workVersion:undefined);
     const delivered=followup?.delivery&&(!baseAttempt||baseAttempt===followup.delivery.attempt_id)?followup.delivery:undefined;
-    const archivedTargets=delivered&&files.map(file=>({file,sha256:delivered.manifest?.[file]?.sha256||
-      (files.length===1?delivered.sha256:undefined)}));
-    const targets=followup&&entry.currentBase?[entry.currentBase]:
-      archivedTargets?.every((target):target is FileTarget=>!!target.sha256)?archivedTargets:!files.length||(files.length===1&&!files[0].trim())?[]:
+    const current=followup?entry.currentBase:undefined;
+    const archivedTargets=(delivered||current)&&files.map(file=>{
+      if(file===current?.file)return current;
+      const source=Object.entries(delivered?.locations||{}).find(([,path])=>path===file)?.[0]||file;
+      return {file,sha256:delivered?.manifest?.[source]?.sha256||(files.length===1?delivered?.sha256:undefined)};
+    });
+    const targets=current&&!files.includes(current.file)?undefined:
+      archivedTargets?.every((target):target is FileTarget=>!!target.sha256)?archivedTargets:current?undefined:
+      !files.length||(files.length===1&&!files[0].trim())?[]:
       hashes?.length===files.length&&hashes.every((target,index)=>target.file===files[index])?hashes:undefined;
     const handoffProviders=entry.handoff&&view.channel==='group'?[...new Set([...parseWorkspaceMentions(entry.text).providers,
       ...entry.recipients])]:requestedPartners;
