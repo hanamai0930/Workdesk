@@ -412,6 +412,7 @@ def work_report(db, identity=None, records=None, *, _runs=None):
         dimensions = {key: (rows[0].get(key) if rows else None) for key in ('partner_id', 'api_provider', 'account_id', 'account_label', 'route', 'run_id')}
         groups.append({'id': run['id'], 'kind': 'partner_run', 'title': str(run.get('prompt') or '伙伴工作')[:160],
                 'project_id': run.get('project_id'), 'project': projects.get(run.get('project_id')), 'mode': 'independent',
+                       'started': run.get('created'), 'chat_title': None,
                        'state': run.get('state'), 'updated': run.get('updated') or run.get('created') or 0,
                        **dimensions, 'models': models, 'steps': [{'id': run['id'], 'task_id': run['id'], **dimensions,
                        'title': '官方伙伴运行', 'started': run.get('created'), 'ended': run.get('updated') if run.get('local_exit_confirmed') else None,

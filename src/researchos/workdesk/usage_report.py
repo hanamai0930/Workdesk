@@ -296,6 +296,32 @@ def period_records(db, start, end, provider='all', partner_id='all', api_provide
             yield row
 
 
+# Both reports must resolve the same saved conversation, including renamed and
+# archived chats. The accounting owner stays the original task / room / item.
+USAGE_CHAT_JOINS = """
+        LEFT JOIN collaboration link ON link.id=t.id AND link.kind='link'
+            AND json_extract(link.data,'$.kind')='dialogue'
+        LEFT JOIN collaboration d ON d.id=json_extract(link.data,'$.dialogue_id') AND d.kind='dialogue'
+        LEFT JOIN collaboration display ON display.kind='display' AND display.id=CASE
+            WHEN i.id IS NOT NULL THEN 'display:item:'||i.id
+            WHEN d.id IS NOT NULL THEN 'display:dialogue:'||d.id ELSE 'display:task:'||t.id END
+        LEFT JOIN projects p ON p.id=CASE WHEN room.id IS NOT NULL THEN json_extract(room.data,'$.project_id')
+            ELSE coalesce(i.project_id,json_extract(d.data,'$.project_id'),t.project_id) END
+        LEFT JOIN collaboration w ON w.kind='workspace_work' AND w.id='workspace-work:'||t.id
+            AND json_extract(w.data,'$.task_id')=t.id AND json_extract(w.data,'$.id')=w.id
+        LEFT JOIN collaboration chat ON chat.kind='workspace_chat'
+            AND chat.id=coalesce(json_extract(w.data,'$.origin.chat_id'),json_extract(room.data,'$.location.chat_id'))
+            AND (json_extract(chat.data,'$.project_id') IS NULL OR json_extract(chat.data,'$.project_id')=p.id)"""
+USAGE_CHAT_TITLE = """
+        coalesce(nullif(trim(json_extract(chat.data,'$.title')),''),
+                 nullif(trim(json_extract(display.data,'$.title')),''),
+                 nullif(trim(json_extract(d.data,'$.title')),''),
+                 CASE WHEN room.id IS NOT NULL AND json_extract(room.data,'$.location.chat_id') IS NULL
+                      THEN json_extract(room.data,'$.title') END,
+                 i.title) AS chat_title
+"""
+
+
 def work_context(db, service, *, selected=None, _runs=None):
     """Resolve persisted call ownership without turning manual links into ownership."""
     params = ()
@@ -313,6 +339,7 @@ def work_context(db, service, *, selected=None, _runs=None):
         plans[entry['id']] = {unit['key']: unit['title'] for unit in value.get('units', [])}
     visible = service.work_records.visible('task', 't.id')
     item_visible = service.work_records.visible('item', 'i.id')
+    dialogue_visible = service.work_records.visible('dialogue', 'd.id')
     contexts = {}
     for row in db.execute(f"""
         WITH dispatches AS (
@@ -322,13 +349,13 @@ def work_context(db, service, *, selected=None, _runs=None):
             HAVING count(DISTINCT json_extract(data,'$.item_id'))=1
         )
         SELECT t.id,t.title,json_extract(t.spec,'$.cooperative') AS cooperative,p.name AS project,i.id AS item_id,i.title AS item_title,
-            room.id AS room_id,json_extract(room.data,'$.title') AS room_title
+            room.id AS room_id,json_extract(room.data,'$.title') AS room_title,d.id AS dialogue_id,
+            {USAGE_CHAT_TITLE}
         FROM tasks t LEFT JOIN dispatches ON dispatches.task_id=t.id
         LEFT JOIN work_items i ON i.id=coalesce(json_extract(t.spec,'$.cooperative.item_id'),dispatches.item_id)
         LEFT JOIN collaboration room ON room.kind='discussion_room' AND room.id=json_extract(t.spec,'$.cooperative.room_id')
-        LEFT JOIN projects p ON p.id=CASE WHEN room.id IS NOT NULL THEN json_extract(room.data,'$.project_id')
-            ELSE coalesce(i.project_id,t.project_id) END
-        WHERE {visible} AND (i.id IS NULL OR {item_visible}) {scope}
+        {USAGE_CHAT_JOINS}
+        WHERE {visible} AND (i.id IS NULL OR {item_visible}) AND (d.id IS NULL OR {dialogue_visible}) {scope}
     """, params):
         cooperative = json.loads(row['cooperative'] or '{}') or {}
         stage = plans.get(cooperative.get('plan_id'), {}).get(cooperative.get('unit_key'))
@@ -337,14 +364,15 @@ def work_context(db, service, *, selected=None, _runs=None):
             stage = '方案准备'
         if row['room_id']:
             stage = '讨论整理草稿' if cooperative.get('room_operation')=='organize' else '自由讨论'
-        contexts[row['id']] = {'business_task_id': row['item_id'] or row['room_id'] or row['id'],
+        contexts[row['id']] = {'business_task_id': row['item_id'] or row['room_id'] or row['dialogue_id'] or row['id'],
+            'chat_title': row['chat_title'],
             'task_title': row['item_title'] or row['room_title'] or row['title'], 'project': row['project'],
-            'stage': stage or (row['title'] if cooperative else '独立工作')}
+            'stage': stage or ('合作工作' if cooperative else '独立工作')}
     project_names = {row['id']: row['name'] for row in db.execute('SELECT id,name FROM projects')}
-    for run in (_usage_runs(db) if _runs is None else _runs):
+    for run in (_usage_runs(db, titles=False) if _runs is None else _runs):
         if run.get('mode') == 'run' and not run.get('parent_task_id'):
             contexts[run['id']] = {'business_task_id': run['id'],
-                'task_title': str(run.get('prompt') or '伙伴工作')[:160],
+                'task_title': '独立工作', 'chat_title': None,
                 'project': project_names.get(run.get('project_id')), 'stage': '独立工作'}
     return contexts
 
@@ -372,7 +400,7 @@ def report(service,provider='all',days='365',page='1',partner_id='all',api_provi
     billing=defaultdict(empty)
     rows=[]
     with service.store.read() as db:
-        runs = _usage_runs(db)
+        runs = _usage_runs(db, titles=False)
         for row in period_records(db, start.timestamp(), end.timestamp(), provider,partner_id,api_provider,account_id,route,_runs=runs):
             day=datetime.fromtimestamp(row['at'],LOCAL).date().isoformat()
             add(total,row)

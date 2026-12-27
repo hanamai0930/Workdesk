@@ -4,7 +4,7 @@ from collections import defaultdict
 import json
 import time
 
-from .usage_report import add, codex_records, empty, gateway_records, sdk_records, summary, call_context, work_context
+from .usage_report import USAGE_CHAT_JOINS, USAGE_CHAT_TITLE, add, codex_records, empty, gateway_records, sdk_records, summary, call_context, work_context
 from .partner_usage import work_report as partner_work_report
 from .partner_usage import run_records as partner_receipts
 from itertools import chain
@@ -54,21 +54,14 @@ def report(service, identity=None):
             )
             SELECT t.*,coalesce(i.id,room.id,d.id,t.id) AS group_id,
                 coalesce(nullif(json_extract(display.data,'$.title'),''),i.title,json_extract(room.data,'$.title'),json_extract(d.data,'$.title'),t.title) AS group_title,
-                p.name AS project,p.id AS group_project_id,COALESCE(i.updated,t.updated) AS group_updated,
+                {USAGE_CHAT_TITLE},p.name AS project,p.id AS group_project_id,COALESCE(i.updated,t.updated) AS group_updated,
                 json_extract(conversation.data,'$.mode') AS conversation_mode
             FROM owned t LEFT JOIN work_items i ON i.id=t.item_id
             LEFT JOIN collaboration room ON room.kind='discussion_room' AND room.id=t.room_id
             LEFT JOIN collaboration conversation ON conversation.kind='work_cooperation_conversation'
                 AND conversation.id='cooperation-conversation:'||i.id
-            LEFT JOIN collaboration link ON link.id=t.id AND link.kind='link'
-                AND json_extract(link.data,'$.kind')='dialogue'
-            LEFT JOIN collaboration d ON d.id=json_extract(link.data,'$.dialogue_id') AND d.kind='dialogue'
-            LEFT JOIN collaboration display ON display.kind='display' AND display.id=CASE
-                WHEN i.id IS NOT NULL THEN 'display:item:'||i.id
-                WHEN d.id IS NOT NULL THEN 'display:dialogue:'||d.id ELSE 'display:task:'||t.id END
-            LEFT JOIN projects p ON p.id=CASE WHEN room.id IS NOT NULL THEN json_extract(room.data,'$.project_id')
-                ELSE coalesce(i.project_id,json_extract(d.data,'$.project_id'),t.project_id) END
-            WHERE (i.id IS NULL OR {item_visible})
+            {USAGE_CHAT_JOINS}
+        WHERE (i.id IS NULL OR {item_visible})
               AND (i.id IS NOT NULL OR (d.id IS NOT NULL AND {dialogue_visible})
                    OR (d.id IS NULL AND {task_visible}))
               AND (EXISTS (SELECT 1 FROM attempts WHERE task_id=t.id) OR ? IN (t.id,i.id,d.id))
@@ -100,7 +93,7 @@ def report(service, identity=None):
         groups = {}
         for row in rows:
             plan_mode = plans.get(row['plan_id'],(None,{}))[0]
-            group = groups.setdefault(row['group_id'], {'id':row['group_id'],'title':row['group_title'],
+            group = groups.setdefault(row['group_id'], {'id':row['group_id'],'title':row['group_title'],'chat_title':row['chat_title'],
                 'project':row['project'],'project_id':row['group_project_id'],
                 'mode':'discussion' if row['room_id'] else row['conversation_mode'] or plan_mode or row['work_mode'] or 'independent',
                 'updated':row['group_updated'],'models':defaultdict(empty),'steps':[]})
@@ -143,6 +136,7 @@ def report(service, identity=None):
             if task is None:
                 continue
             group = groups[task['group_id']]
+            group['started'] = max(group.get('started', 0), attempt['started'] or 0)
             models = by_attempt.get(attempt['id'])
             if not models:
                 key = (task['provider'], attempt['model'] or task['model'] or '未知型号')
@@ -163,5 +157,5 @@ def report(service, identity=None):
                     'models': model_rows(models)})
         for group in groups.values():
             group['models'] = model_rows(group['models'], runs_by_group[group['id']])
-        ordered = sorted((*groups.values(), *partner_groups), key=lambda group: (-group['updated'], group['id']))
+        ordered = sorted((*groups.values(), *partner_groups), key=lambda group: (-(group.get('started') or group['updated']), group['id']))
         return {'task': ordered[0]} if identity is not None else {'tasks': ordered}

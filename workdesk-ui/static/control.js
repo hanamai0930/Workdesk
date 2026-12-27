@@ -2,7 +2,7 @@
 (() => {
   'use strict';
   const $=window.WorkdeskModules.dom('control');
-  const view={catalog:null,detail:null,timer:null,seq:0,taskRead:0,events:[],cursor:0,tab:'progress',pending:null,usageTasks:null,usageQuery:'',usagePage:0};
+  const view={catalog:null,detail:null,timer:null,seq:0,taskRead:0,events:[],cursor:0,tab:'progress',pending:null};
   let embedded=null;
   const controlActive=()=>location.hash.split('/')[0]==='#control'&&$('#main').isConnected;
   const embeddedActive=()=>embedded?.host.isConnected&&location.hash===embedded.hash;
@@ -35,7 +35,7 @@
     }).join('')}<p>文件保存、通道接收、工具读取、模型理解分别核对；不会自动OCR、改换模型或交给另一家。</p></div>`;
   }
   function leave(){
-    clearTimeout(view.timer);view.timer=null;view.usageTasks=null;view.seq++;
+    clearTimeout(view.timer);view.timer=null;view.seq++;
     if(!embedded)return;
     embedded=null;view.detail=null;view.pending=null;
     const dialog=$('#ctl-dialog');
@@ -63,86 +63,6 @@
   }
   const usageNumber=value=>Number.isFinite(value)?value.toLocaleString('zh-CN',{maximumFractionDigits:6}):'未知';
   const usageCard=(title,body)=>`<section class="ctl-usage-card"><h2>${h(title)}</h2>${body}</section>`;
-  const usageModes={fixed:'固定流程模式',leader:'负责人带队模式',host_experts:'主持人—专家模式',cooperative:'合作工作',independent:'独立工作'};
-  const usageProviders={codex:'ChatGPT',deepseek:'DeepSeek',qwen:'Qwen'};
-  const usageTitle=task=>[usageModes[task.mode]||'工作',task.project,task.title].filter(Boolean).join(' - ');
-  const modelName=row=>[usageProviders[row.provider]||row.provider,row.model].filter(Boolean).join(' / ');
-  const usageCount=value=>value==null?'—':usageNumber(value);
-  const currency=new Intl.NumberFormat('zh-CN',{style:'currency',currency:'CNY',maximumFractionDigits:8});
-  const usageCost=row=>row.estimated_records?(row.low===row.high?currency.format(Number(row.high)):
-    currency.format(Number(row.low))+'–'+currency.format(Number(row.high))):'—';
-  const usagePageSize=8;
-
-  function taskUsageCard(task){
-    const title=usageTitle(task);
-    const models=task.models.map(row=>`<li><span>${h(modelName(row))}</span><strong>${row.tokens==null?'暂无 Token 回执':h(usageCount(row.tokens)+' Tokens')}</strong>
-      ${row.estimated_records?`<small>估算 ${h(usageCost(row))}</small>`:''}</li>`).join('');
-    return `<article class="ctl-usage-card ctl-usage-summary"><h2><a href="#control/usage/${encodeURIComponent(task.id)}" title="${h(title)}">
-      <span>${h(title)}</span>${icon('arrow')}</a></h2><ul aria-label="按模型汇总">${models}</ul></article>`;
-  }
-  function paintUsageList(){
-    const term=view.usageQuery.trim().toLocaleLowerCase();
-    const results=view.usageTasks.filter(task=>
-      [usageTitle(task),...task.models.map(modelName)].join(' ').toLocaleLowerCase().includes(term));
-    const pages=Math.ceil(results.length/usagePageSize);
-    view.usagePage=Math.max(0,Math.min(view.usagePage,pages-1));
-    const start=view.usagePage*usagePageSize;
-    $('#ctl-usage-list').innerHTML=results.slice(start,start+usagePageSize).map(taskUsageCard).join('')||
-      `<p class="ctl-usage-note" role="status">${term?'没有匹配的任务。':'暂无工作用量记录。'}</p>`;
-    $('#ctl-usage-pager').hidden=pages<2;
-    $('#ctl-usage-page').textContent=`第 ${view.usagePage+1} / ${pages} 页`;
-    $('#ctl-usage-prev').disabled=view.usagePage===0;
-    $('#ctl-usage-next').disabled=view.usagePage+1>=pages;
-  }
-  function recordedUsage(task){
-    const models=task.steps.map((step,index)=>{
-      const stepTitle=step.title||`第 ${index+1} 次执行`;
-      return `<tbody>${step.models.map((row,i)=>`<tr>${i===0?`<th scope="rowgroup" rowspan="${step.models.length}">
-        <strong>${h(stepTitle)}</strong><time>${h(date(step.started))}</time>
-        <a href="#control/task/${encodeURIComponent(step.task_id)}">查看工作回合</a>
-        ${step.reserved>0?`<small>预算预留 ${h(currency.format(step.reserved))}</small>`:''}</th>`:''}
-        <td>${h(modelName(row))}</td><td>${h(usageCount(row.cache_hit))}</td><td>${h(usageCount(row.cache_miss))}</td>
-        <td>${h(usageCount(row.output))}</td><td><strong>${h(usageCount(row.tokens))}</strong></td><td>${h(usageCost(row))}</td></tr>`).join('')}</tbody>`;
-    }).join('');
-    return usageCard('步骤消耗',models?`<div class="ctl-usage-scroll"><table class="ctl-usage-steps">
-      <thead><tr><th>工作步骤</th><th>模型</th><th>命中输入</th><th>未命中输入</th><th>输出</th><th>总 Tokens</th><th>估算费用</th></tr></thead>
-      ${models}</table></div>`:'<p class="ctl-usage-note">这项工作暂无执行记录。</p>');
-  }
-  async function renderUsage(id,seq){
-    const path=id?'work-usage?id='+encodeURIComponent(id):'work-usage';
-    const back=id?['#control/usage','工作用量']:['#settings/usage','用量与预算'];
-    const title=id?'任务用量明细':'工作用量';
-    const page=(body)=>`<section class="page ctl-usage ctl-work-consumption"><a class="detail-back" href="${back[0]}">${icon('back')}${back[1]}</a>
-      <header class="ctl-usage-heading"><h1>${title}</h1><div class="ctl-usage-actions">${button('刷新','refresh')}</div></header>${body}</section>`;
-    $('#main').innerHTML=page('<p class="ctl-usage-note" role="status">正在读取工作用量…</p>');
-    let data;
-    try{data=await call(path);}
-    catch(error){
-      if(seq===view.seq)$('#main').innerHTML=page(`<p class="ctl-usage-note" role="status">${h(error.message)}</p>`);
-      return;
-    }
-    if(seq!==view.seq||location.hash.split('/')[1]!=='usage')return;
-    $('#main').scrollTop=0;
-    if(id){
-      const detail=data.task;
-      $('#main').innerHTML=page(`<p class="ctl-usage-detail-title">${h(usageTitle(detail))}</p>${recordedUsage(detail)}
-        <p class="ctl-usage-note">「—」表示缺少对应回执或费用估算。DeepSeek 费用按公开峰谷价估算。</p>`);
-      return;
-    }
-    view.usageTasks=data.tasks;
-    $('#main').innerHTML=page(`<label class="ctl-usage-search"><input type="search" aria-label="搜索工作任务"
-      id="ctl-usage-search" placeholder="搜索任务、项目或模型" value="${h(view.usageQuery)}"></label><div id="ctl-usage-list" class="ctl-usage-list"></div>
-      <nav id="ctl-usage-pager" class="ctl-usage-actions" aria-label="任务分页" hidden>
-        ${button('上一页','usage-prev','id="ctl-usage-prev"')}<span id="ctl-usage-page" aria-live="polite"></span>
-        ${button('下一页','usage-next','id="ctl-usage-next"')}</nav>`);
-    paintUsageList();
-  }
-  document.addEventListener('input',event=>{
-    if(event.target.id!=='ctl-usage-search'||view.usageTasks===null)return;
-    view.usageQuery=event.target.value;
-    view.usagePage=0;
-    paintUsageList();
-  });
   function revisionForm(task){const original=task.spec;return `<div class="page"><a class="detail-back" href="#control">${icon('back')}任务执行</a>${heading('修订任务','沿用原任务的工作端和模型。调整目标、材料或预算后，请重新确认执行范围。')}<form id="ctl-task-form"><div class="ctl-grid">${field('项目目录','root','text','','required')}${field('任务标题','title')}</div>${text('任务目标','goal','','说明需要工作端完成的工作。')}<label class="ctl-field"><span>任务职责</span><select name="role"><option value="executor">执行</option><option value="diagnoser">诊断</option><option value="self_check">只读自检</option><option value="reviewer">独立审查（另会话）</option><option value="coordinator">主协作建议</option></select></label>${text('完成要求','acceptance','','说明检查方式与需要交付的结果。')}<p>原工作端与模型 · ${h(original.provider)} / ${h(original.model)} · ${h(original.execution||'scoped')}</p><div class="ctl-grid">${text('选定材料（每行一个项目内相对路径，可选择目录）','files','','src/example.py\ntests/test_example.py')}${text('允许写入的路径（包括拟新建文件，每行一个）','writable','','src/example.py')}</div><div class="ctl-grid">${text('PDF页面视觉（本机渲染→模型看图；每行路径，可加 | 1-5）','visual_attachments','','docs/report.pdf | 1-5')}${text('原生图像/附件（每行一个项目内相对路径）','native_attachments','','assets/chart.png')}${text('可选：本机文字提取（PDF/DOCX/XLSX/PPTX；每行路径，可加 | 1-5）','extracted_attachments','','docs/report.pdf | 1-5')}</div><p class="section-subtitle">图像格式PNG/JPEG/GIF/WebP。已知模型不支持会在保存/发送前拒绝。Qwen使用原生读取工具并占用工具额度；ChatGPT/DeepSeek使用原生图像输入。PDF页面视觉明确在本机渲染后送入当前模型图片通道，不直接上传PDF，不启用OCR或其他模型。每份最多10页、每任务最多16张页图，单页1600万/总3200万像素，派生PNG合计32MiB；超限不跳页或自动缩放。选择本机提取只读取文本，不包含OCR或外部服务；未知格式不自动转换。最多8份附件、每份8MiB、材料合计32MiB。</p><p class="section-subtitle">保存时制作准确快照并列出排除项；凭据和控制数据不作为材料。原生工具遵守任务路径范围；沙箱的实际限制另记，完成后检查副本差异。</p><details class="history-page"><summary>检查命令与执行权限</summary>${text('准确检查命令（JSON数组；{python}代表指定的本机Python）','checks','[]','[{"id":"tests","argv":["{python}","-B","-m","unittest","discover"],"approval":"each","seconds":30}]')}<label class="ctl-checkbox"><input type="checkbox" name="host_command_permission">明确允许任务内原生命令或这些准确检查命令以本机用户权限运行；原生沙箱策略与实测限制单列，准确材料并非OS读取隔离。每次审批用each，任务范围预批用task。</label></details><details class="history-page" open><summary>任务预算与范围</summary><div class="ctl-grid ctl-budget">${field('最多尝试','attempts','number',3,'min="1" max="10"')}${field('单次秒数','seconds','number',180,'min="20" max="180"')}${field('累计工具调用','tools','number',20,'min="1" max="60"')}${field('累计API模型HTTP请求（ChatGPT按尝试/时限控制）','requests','number',8,'min="1" max="30"')}${field('累计API预算预留上限（元）','cny','number',1.5,'min="0" max="1000" step="0.1"')}</div><label class="ctl-field"><span>预算归属（旧批次已封闭，请选择独立任务）</span><select name="campaign"><option value="backend-rollout-20261017">历史后端验证（已封闭）</option><option value="independent" selected>独立普通任务（需Human单独确认本任务范围）</option></select></label></details><div class="ctl-actions"><button type="submit" class="button primary">保存修订草稿</button><a class="button secondary" href="#control">返回</a></div></form></div>`;}
   const modelFamilies={codex:'GPT',deepseek:'DeepSeek',qwen:'Qwen'};
   const modelLabel=(provider,model)=>[modelFamilies[provider]||provider,model||'型号未登记'].filter(Boolean).join(' · ');
@@ -354,7 +274,7 @@
     const outcome=typeof state==='string' ? WorkdeskSupport.state(state) : '已有回执';
     return rawBlock(command.kind+' · '+date(command.created)+' · '+outcome,JSON.stringify({id:command.id,receipt:command.receipt},null,2));
   }
-  async function render(section='',id=''){leave();const seq=view.seq;if(section==='new'){location.replace(newWorkHref());return;}try{if(section==='usage'){await renderUsage(id,seq);return;}if(section==='receipts'){const data=await call('receipts');if(seq!==view.seq)return;$('#main').innerHTML=`<div class="page"><a class="detail-back" href="#control">任务执行</a>${heading('操作回执','回执未知时先查已保存记录；刷新不重发命令。')}${data.commands.map(receiptBlock).join('')}</div>`;return;}if(section==='task'){view.tab='progress';await loadTask(id,true);return;}view.editSource=null;await catalog();if(section==='edit'){const detail=await call('task?id='+id);if(seq!==view.seq)return;view.editSource=detail.task;$('#main').innerHTML=revisionForm(detail.task);const form=$('#ctl-task-form'),task=detail.task,project=view.catalog.projects.find(p=>p.id===task.project_id);for(const [name,value] of Object.entries({root:project.root,title:task.title+' · 修订',goal:task.spec.goal,acceptance:task.spec.acceptance,role:task.spec.role,files:Object.keys(task.spec.materials).join('\n'),visual_attachments:(task.spec.attachments||[]).filter(a=>a.route==='pdf_visual').map(a=>a.file+(a.pages?' | '+a.pages:'')).join('\n'),native_attachments:(task.spec.attachments||[]).filter(a=>a.route==='native').map(a=>a.file).join('\n'),extracted_attachments:(task.spec.attachments||[]).filter(a=>a.route==='extract_text').map(a=>a.file+(a.pages?' | '+a.pages:'')).join('\n'),writable:task.spec.writable.join('\n'),checks:JSON.stringify(task.spec.checks,null,2),...task.spec.budget})){form.elements.namedItem(name).value=value;}form.elements.namedItem('root').readOnly=true;form.elements.namedItem('host_command_permission').checked=task.spec.host_command_permission;form.elements.namedItem('campaign').value=task.spec.campaign||'independent';return;}$('#main').innerHTML=section==='profiles'?profiles():index();}catch(error){if(seq===view.seq)$('#main').innerHTML=errorPage(error.message);}}
+  async function render(section='',id=''){leave();const seq=view.seq;if(section==='new'){location.replace(newWorkHref());return;}try{if(section==='usage'){location.replace('#settings/usage/tasks'+(id?'/'+encodeURIComponent(id):''));return;}if(section==='receipts'){const data=await call('receipts');if(seq!==view.seq)return;$('#main').innerHTML=`<div class="page"><a class="detail-back" href="#control">任务执行</a>${heading('操作回执','回执未知时先查已保存记录；刷新不重发命令。')}${data.commands.map(receiptBlock).join('')}</div>`;return;}if(section==='task'){view.tab='progress';await loadTask(id,true);return;}view.editSource=null;await catalog();if(section==='edit'){const detail=await call('task?id='+id);if(seq!==view.seq)return;view.editSource=detail.task;$('#main').innerHTML=revisionForm(detail.task);const form=$('#ctl-task-form'),task=detail.task,project=view.catalog.projects.find(p=>p.id===task.project_id);for(const [name,value] of Object.entries({root:project.root,title:task.title+' · 修订',goal:task.spec.goal,acceptance:task.spec.acceptance,role:task.spec.role,files:Object.keys(task.spec.materials).join('\n'),visual_attachments:(task.spec.attachments||[]).filter(a=>a.route==='pdf_visual').map(a=>a.file+(a.pages?' | '+a.pages:'')).join('\n'),native_attachments:(task.spec.attachments||[]).filter(a=>a.route==='native').map(a=>a.file).join('\n'),extracted_attachments:(task.spec.attachments||[]).filter(a=>a.route==='extract_text').map(a=>a.file+(a.pages?' | '+a.pages:'')).join('\n'),writable:task.spec.writable.join('\n'),checks:JSON.stringify(task.spec.checks,null,2),...task.spec.budget})){form.elements.namedItem(name).value=value;}form.elements.namedItem('root').readOnly=true;form.elements.namedItem('host_command_permission').checked=task.spec.host_command_permission;form.elements.namedItem('campaign').value=task.spec.campaign||'independent';return;}$('#main').innerHTML=section==='profiles'?profiles():index();}catch(error){if(seq===view.seq)$('#main').innerHTML=errorPage(error.message);}}
   async function refresh(origin){
     if(origin&&!current(origin))return;
     if(embedded){
@@ -371,12 +291,6 @@
     if(action==='resource-quota-check'){const c=view.catalog.execution_resources.connections.find(c=>c.id===element.dataset.id);const result=await call('resource-quota-check',{connection_id:c.id,connection_revision:c.revision});toast(result.observation.status==='OBSERVED'?'官方额度已读取；这是带时间的快照。':'额度刷新失败，已保留历史观察。');await render('profiles');return;}
     if(action.startsWith('resource-')){resourceEdit(action,element.dataset.id);return;}
     if(action==='refresh'){await refresh(origin);return;}
-    if(action==='usage-prev'||action==='usage-next'){
-      if(view.usageTasks===null)return;
-      view.usagePage+=action==='usage-next'?1:-1;
-      paintUsageList();
-      return;
-    }
     if(action==='select-default'){await chooseModel(element.dataset.provider);return;}
     if(action==='task-select-work-mode'){const t=view.detail.task,to=t.spec.work_mode==='cooperative'?'independent':'cooperative';showConfirm('切换工作方式（保存新草稿，不派发）',JSON.stringify({source_task:t.id,from:t.spec.work_mode||'independent',to,materials:t.spec.materials,attachments:t.spec.attachments||[],budget:t.spec.budget,usage:view.detail.usage,note:'先停止并核对旧执行；保留累计预算链，旧归属撤销，新上下文须重新确认。不复制原生会话。加入方案须另行保存和启用。'},null,2),async()=>{const r=await command('task.select-work-mode',{task_id:t.id,spec_hash:t.spec_hash,work_mode:to});location.hash='#control/task/'+r.task_id;toast('工作方式已保存为新草稿，累计消耗保留，未发送模型。');});return;}
     if(action==='task-select-model'){await chooseModel(view.detail.task.spec.provider,view.detail.task);return;}

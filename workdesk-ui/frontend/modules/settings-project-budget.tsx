@@ -2,14 +2,16 @@ import { useEffect, useState } from 'react';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { NativeSelect } from '../components/ui/native-select';
+import { formatMoney } from '../lib/format';
+import { partners, shortUsageText } from './settings-work-usage';
 import { coreClient } from '../core/client';
 
 type Amount = { known: number; known_records: number; unknown_records: number };
 type Usage = { record_count: number; observed_at: number; tokens: Record<string, Amount>; has_more: boolean;
-  groups: { id: string | null; records: number; known_tokens: number; unknown_token_records: number }[];
+  groups: { id: string | null; label?:string; chat_title?:string; at?:number; records: number; known_tokens: number; unknown_token_records: number }[];
   cost: { known_model_cny: string | null; estimated_cny: string | null; unknown_records: number; price_basis: {version: string} };
-  rows: { id: string; source: string; status: string; at: number; tokens: number | null; elapsed_seconds?: number; model_cost_cny?: string; estimate?: {amount: string} }[] };
-const dimensionLabels = {task_id:'任务',attempt_id:'尝试',tool_version:'工具版本',partner_id:'伙伴',account_id:'账号'};
+  rows: { id: string; source: string; model?:string; account_label?:string; partner_id?:string; chat_title?:string; status: string; at: number; tokens: number | null; elapsed_seconds?: number; model_cost_cny?: string; estimate?: {amount: string} }[] };
+const dimensionLabels = {partner_id:'伙伴',task_id:'工作任务',attempt_id:'执行记录',account_id:'账号',tool_version:'工具版本'};
 type Dimension = keyof typeof dimensionLabels;
 const displayError = (e: unknown) => e instanceof Error ? e.message : '用量读取失败。';
 
@@ -88,7 +90,7 @@ function CreditEditor({source,onSave}:{source:Credit;onSave:()=>void}) {
   </form>;
 }
 
-function ApiCredits(){
+export function ApiCredits(){
   const [sources,setSources]=useState<Credit[]>();
   const [selected,setSelected]=useState('');
   const [version,refresh]=useState(0);
@@ -106,28 +108,42 @@ function ApiCredits(){
     return ()=>abort.abort();
   },[version]);
   const source=sources?.find(row=>row.id===selected)||sources?.[0];
-  return <section aria-label="API 额度" className="wd-settings-group wd-settings-card wd-project-budget">
-    <h2>API 额度</h2>
-    <p className="wd-settings-note">同一来源的 Chat 和 Work 跨项目共用余额。官方账号不受此限制。</p>
-    {source&&<div className="wd-project-budget-fields">
-      <label>计费来源<NativeSelect aria-label="计费来源" value={source.id} onChange={e=>{setSaved('');setSelected(e.target.value);}}>
-        {sources?.map(row=><option key={row.id} value={row.id}>{row.label} · {creditState(row)}</option>)}
-      </NativeSelect></label>
+  return <section aria-label="API 额度" className="wd-token-report">
+    <div className="wd-token-heading"><h2>API 额度</h2>
       <Button type="button" size="sm" variant="outline" onClick={()=>{setSaved('');refresh(v=>v+1);}}>刷新余额</Button>
+    </div>
+    <div className="wd-settings-card wd-project-budget">
+    <p className="wd-token-detail">同一 API 来源的 Chat 和 Work 在所有项目中共用余额。官方账号不受限制。</p>
+    {source&&<div className="wd-project-budget-fields">
+      <label className="wd-credit-source">计费来源<NativeSelect aria-label="计费来源" value={source.id} onChange={e=>{setSaved('');setSelected(e.target.value);}}>
+        {sources?.map(row=><option key={row.id} value={row.id}>{row.label}</option>)}
+      </NativeSelect></label>
+      <span className="wd-credit-state">{creditState(source)}</span>
     </div>}
     {source&&<CreditEditor key={source.id+':'+source.revision} source={source} onSave={()=>{
       setSaved('已保存 '+source.label+' 的额度。');refresh(v=>v+1);
     }}/>}
     {saved&&<p role="status">{saved}</p>}
     {failure?<p role="alert">{failure}</p>:!sources?<p>正在读取…</p>:!sources.length?<p>暂无 API 来源。</p>:null}
-    <p className="wd-settings-note">启用后，同一来源一次只处理一项工作。按厂商回执扣减，余额用尽或费用无法确认时暂停后续请求。已发出的请求可能超出余额，实际费用以厂商账单为准。</p>
+    <p className="wd-settings-note">启用后，同一来源一次处理一项工作，按厂商回执扣减。余额用尽或费用无法确认时，暂停后续请求。已发出的请求可能超出余额，实际费用以厂商账单为准。</p>
+    </div>
   </section>;
 }
 
-function ProjectUsage({ project }: {project: string}) {
+const number = new Intl.NumberFormat('zh-CN');
+const amount = (field:Amount)=>field.known_records?number.format(field.known):'—';
+const times=(at:number)=>new Date(at*1000).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false});
+function groupName(row:Usage['groups'][number],group:Dimension,index:number) {
+  if(!row.id)return '未关联'+dimensionLabels[group];
+  if(group==='task_id'||group==='attempt_id')return shortUsageText(row.chat_title||'未关联聊天');
+  if(group==='account_id')return shortUsageText(row.label||'账号 '+(index+1));
+  if(group==='partner_id')return partners[row.id]||shortUsageText(row.id);
+  return shortUsageText(row.id);
+}
+function ProjectUsage({ project,projects,select }: {project:string;projects:{id:string;name:string}[];select:(id:string)=>void}) {
   const [usage,setUsage] = useState<Usage>();
   const [days,setDays] = useState('30');
-  const [group,setGroup] = useState<Dimension>('tool_version');
+  const [group,setGroup] = useState<Dimension>('partner_id');
   const [filter,setFilter] = useState('');
   const [page,setPage] = useState(1);
   const [version,refresh] = useState(0);
@@ -142,30 +158,65 @@ function ProjectUsage({ project }: {project: string}) {
     }).catch(e=>{if(!abort.signal.aborted)setUsageFailure(displayError(e));});
     return ()=>abort.abort();
   },[project,version,days,group,filter,page]);
-  const times=(at:number)=>new Date(at*1000).toLocaleString();
   return <>
-    <div className="wd-project-budget-fields">
-      <label>统计区间<NativeSelect value={days} onChange={e=>{setDays(e.target.value);setPage(1);}}>{[1,7,30,90,365].map(v=><option value={v} key={v}>最近 {v} 天</option>)}</NativeSelect></label>
-      <label>按项归集<NativeSelect value={group} onChange={e=>{setGroup(e.target.value as Dimension);setFilter('');setPage(1);}}>
-        {Object.entries(dimensionLabels).map(([k,v])=><option key={k} value={k}>{v}</option>)}</NativeSelect></label>
-      {filter&&<Button type="button" variant="outline" size="sm" onClick={()=>{setFilter('');setPage(1);}}>清除筛选</Button>}
+    <div className="wd-project-budget-fields wd-project-filters">
+      <label>项目<NativeSelect aria-label="统计项目" value={project} onChange={e=>{select(e.target.value);setFilter('');setPage(1);}}>
+        {projects.map(row=><option key={row.id} value={row.id}>{shortUsageText(row.name,24)}</option>)}
+      </NativeSelect></label>
+      <label>统计区间<NativeSelect value={days} onChange={e=>{setDays(e.target.value);setPage(1);}}>
+        {[1,7,30,90,365].map(v=><option value={v} key={v}>近 {v} 天</option>)}
+      </NativeSelect></label>
+      <label>分组方式<NativeSelect value={group} onChange={e=>{setGroup(e.target.value as Dimension);setFilter('');setPage(1);}}>
+        {Object.entries(dimensionLabels).map(([k,v])=><option key={k} value={k}>{v}</option>)}
+      </NativeSelect></label>
       <Button type="button" variant="outline" size="sm" onClick={()=>refresh(v=>v+1)}>刷新记录</Button>
+      {filter&&<Button type="button" variant="outline" size="sm" onClick={()=>{setFilter('');setPage(1);}}>清除筛选</Button>}
     </div>
     {usageFailure&&<p role="alert">{usageFailure}</p>}
+    {!usage&&!usageFailure&&<p role="status">正在读取项目用量…</p>}
     {usage&&<>
-      <p>实测 Token {usage.tokens.tokens.known_records?usage.tokens.tokens.known:'暂无'}（{usage.tokens.tokens.unknown_records} 条未知） · 已知缓存命中 {usage.tokens.cache_hit.known_records?usage.tokens.cache_hit.known:'暂无'} · 已知缓存未命中 {usage.tokens.cache_miss.known_records?usage.tokens.cache_miss.known:'暂无'}</p>
-      <p>已知模型费用 {usage.cost.known_model_cny===null?'暂无':usage.cost.known_model_cny+' 元'} · 估算费用 {usage.cost.estimated_cny===null?'暂无':usage.cost.estimated_cny+' 元'} · 费用未知 {usage.cost.unknown_records} 条</p>
-      <p className="wd-settings-note">观测于 {times(usage.observed_at)} · 估算价目 {usage.cost.price_basis.version} · 共 {usage.record_count} 条用量记录</p>
-      {usage.groups.length>0&&<ul>{usage.groups.map(row=><li key={row.id||'none'}>{row.id?<button type="button" onClick={()=>{setFilter(row.id!);setPage(1);}}>{row.id}</button>:'未关联'+dimensionLabels[group]} · {row.records} 条 · 已知 {row.known_tokens} Token，{row.unknown_token_records} 条待核</li>)}</ul>}
-      {usage.rows.length>0&&<details><summary>查阅原始用量来源</summary><ul>{usage.rows.map(row=><li key={row.source+'/'+row.id}><code>{row.id}</code> · {row.source} · {row.status} · {times(row.at)} · {row.tokens===null?'Token 未知':row.tokens+' Token'}{row.elapsed_seconds!=null?' · '+row.elapsed_seconds.toFixed(2)+' 秒（含排队）':''}</li>)}</ul>
-        {page>1&&<Button type="button" variant="outline" size="sm" onClick={()=>setPage(p=>p-1)}>上一页</Button>}
-        {usage.has_more&&<Button type="button" variant="outline" size="sm" onClick={()=>setPage(p=>p+1)}>下一页</Button>}
-      </details>}
+      <div className="wd-token-metrics">
+        {[
+          [usage.tokens.tokens.unknown_records?'已知 Token':'总 Token',amount(usage.tokens.tokens)],
+          ['缓存命中',amount(usage.tokens.cache_hit)],['缓存未命中',amount(usage.tokens.cache_miss)],
+          ['估算费用',usage.cost.estimated_cny==null?'—':formatMoney(usage.cost.estimated_cny,'CNY')],
+        ].map(([label,value])=><div className="wd-settings-card wd-token-metric" key={label}><span>{label}</span><strong>{value}</strong></div>)}
+      </div>
+      <section className="wd-settings-card wd-token-section">
+        <div className="wd-token-heading"><h3>{dimensionLabels[group]}用量</h3><span className="wd-token-detail">共 {number.format(usage.record_count)} 条记录</span></div>
+        {usage.groups.length?<div className="wd-usage-list">
+          <div className="wd-usage-row wd-usage-columns"><span>{dimensionLabels[group]}</span><span>已知 Token</span><span>记录数</span></div>
+          {usage.groups.map((row,index)=>{
+            const name=groupName(row,group,index);
+            return <div key={row.id||'none'} className="wd-usage-row">
+              <div className="wd-project-group">{row.id?<button type="button" onClick={()=>{setFilter(row.id!);setPage(1);}}>{name}</button>:name}
+                {row.at&&<small>{times(row.at)}</small>}</div>
+              <strong>{row.records===row.unknown_token_records?'—':number.format(row.known_tokens)}</strong>
+              <span>{number.format(row.records)}</span>
+            </div>;
+          })}
+        </div>:<p className="wd-token-detail">所选时段内暂无用量记录。</p>}
+        {usage.rows.length>0&&<details><summary>用量来源</summary>
+          <div className="wd-usage-list">{usage.rows.map(row=><div key={row.source+'/'+row.id} className="wd-usage-row wd-project-source">
+            <span className="wd-project-group">{shortUsageText(row.chat_title||row.model||partners[row.partner_id||'']||(row.source==='local_tool'?'本地工具':'未关联聊天'))}
+              <small>{times(row.at)}{row.elapsed_seconds!=null?' · '+Math.round(row.elapsed_seconds)+' 秒':''}</small></span>
+            <strong>{row.tokens==null?'—':number.format(row.tokens)+' Token'}</strong>
+            <span>{row.estimate?formatMoney(row.estimate.amount,'CNY'):row.model_cost_cny!=null?formatMoney(row.model_cost_cny,'CNY'):'—'}</span>
+          </div>)}</div>
+          <div className="wd-token-page">
+            {page>1&&<Button type="button" variant="outline" size="sm" onClick={()=>setPage(p=>p-1)}>上一页</Button>}
+            {usage.has_more&&<Button type="button" variant="outline" size="sm" onClick={()=>setPage(p=>p+1)}>下一页</Button>}
+          </div>
+        </details>}
+        {usage.record_count>0&&<p className="wd-token-detail">用量未知 {usage.tokens.tokens.unknown_records} 条 · 费用未知 {usage.cost.unknown_records} 条
+          {usage.cost.known_model_cny!=null&&' · 已知费用 '+formatMoney(usage.cost.known_model_cny,'CNY')} · 价目 {usage.cost.price_basis.version}</p>}
+      </section>
     </>}
   </>;
 }
 
-export function SettingsProjectBudget({usageOnly=false}:{usageOnly?:boolean}){
+export function SettingsProjectUsage({initialProject}:{initialProject:string}){
+  const [loaded,setLoaded]=useState(false);
   const [projects,setProjects]=useState<{id:string;name:string}[]>([]);
   const [project,selectProject]=useState('');
   const [error,setError]=useState('');
@@ -179,16 +230,14 @@ export function SettingsProjectBudget({usageOnly=false}:{usageOnly?:boolean}){
         const result=await coreClient.request<{projects:typeof list;cursor?:number|string;has_more:boolean}>('v2/projects?'+new URLSearchParams({limit:'100',cursor}),{signal:abort.signal});
         list.push(...result.projects);cursor=result.has_more&&result.cursor?String(result.cursor):'';
       }while(cursor);
-      if(!abort.signal.aborted){setProjects(list);selectProject(list[0]?.id||'');}
+      if(!abort.signal.aborted){setProjects(list);selectProject(list.find(row=>row.id===initialProject)?.id||list[0]?.id||'');setLoaded(true);}
     }
     void load().catch(e=>{if(!abort.signal.aborted)setError(displayError(e));});
     return ()=>abort.abort();
-  },[]);
-  return <>{!usageOnly&&<ApiCredits/>}
-  <section aria-label="项目用量" className="wd-settings-group wd-settings-card wd-project-budget">
-    <h2>项目用量</h2>
-    <label>项目<NativeSelect aria-label="统计项目" value={project} onChange={e=>selectProject(e.target.value)}>{projects.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</NativeSelect></label>
-    {error&&<p role="alert">{error}</p>}
-    {project&&<ProjectUsage key={project} project={project}/>}
-  </section></>;
+  },[initialProject]);
+  return <section aria-label="项目用量" className="wd-token-report">
+    <div className="wd-token-heading"><h2>按项目</h2></div>
+    {error?<p role="alert">{error}</p>:project?<ProjectUsage project={project} projects={projects} select={selectProject}/>
+      :<p className="wd-token-detail" role="status">{loaded?'暂无可统计的项目。':'正在读取项目…'}</p>}
+  </section>;
 }

@@ -108,7 +108,7 @@ function Panel({context,onClose}:Props){
     <details onToggle={e=>setLedgerOpen(e.currentTarget.open)}><summary>项目用量</summary>
       {budget&&<p>预留 {budget.reserved_dispatches} 次 · 已结算 {budget.settled_dispatches} 次</p>}
       {usage&&<p>近 365 天共 {usage.record_count} 条记录 · 已知费用 {usage.cost.known_model_cny??'未知'} 元 · 估算 {usage.cost.estimated_cny??'未知'} 元 · 费用未知 {usage.cost.unknown_records} 条</p>}
-      {ledgerOpen&&<NodeAccounting project={project} plan={plan}/>}<a href="#settings/usage/budget">打开项目用量</a></details></>}
+      {ledgerOpen&&<NodeAccounting project={project} plan={plan}/>}<a href={'#settings/usage/projects/'+encodeURIComponent(project)}>打开项目用量</a></details></>}
     {plan&&tab==='delivery'&&<DeliverPanel key={plan.delivery?.manifest_id||'new'} plan={plan} project={project} mutate={mutate} busy={noActions} materials={materials} moreMaterials={moreMaterials}/>}
   </section>;
 }

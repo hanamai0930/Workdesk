@@ -15,7 +15,7 @@ import { SettingsUsage } from './settings-usage';
 import { SettingsInbox } from './settings-inbox';
 import { SettingsTokenUsage } from './settings-token-usage';
 import { SettingsWorkUsage } from './settings-work-usage';
-import { SettingsProjectBudget } from './settings-project-budget';
+import { ApiCredits, SettingsProjectUsage } from './settings-project-budget';
 import { SettingsExtensions, SettingsManagementSummary } from './settings-extensions';
 import { connectionName, partnerIds, partnerName } from '../lib/partner-labels';
 import type { TurnConnection } from './task-model-picker';
@@ -222,13 +222,13 @@ function LinkButton({ href, children }: { href: string; children: ReactNode }) {
 }
 
 function UsageNavigation({focus}: {focus?:string}) {
-  const links=[['models','按伙伴／模型'],['activity','按日期'],['calls','按调用'],['tasks','按工作任务']] as const;
+  const links=[['models','按伙伴／模型'],['activity','按日期'],['calls','按调用'],['tasks','按工作任务'],['projects','按项目']] as const;
   const details=links.some(([id])=>id===focus);
   return <>
     <nav className="wd-settings-tabs" aria-label="额度与用量分页">
       <a href="#settings/usage" aria-current={!details&&focus!=='budget'?'page':undefined}>账户额度</a>
       <a href="#settings/usage/models" aria-current={details?'page':undefined}>使用明细</a>
-      <a href="#settings/usage/budget" aria-current={focus==='budget'?'page':undefined}>API 额度与项目用量</a>
+      <a href="#settings/usage/budget" aria-current={focus==='budget'?'page':undefined}>API 额度</a>
     </nav>
     {details&&<nav className="wd-settings-tabs" aria-label="使用明细分页">
       {links.map(([id,label])=><a key={id} href={'#settings/usage/'+id} aria-current={focus===id?'page':undefined}>{label}</a>)}
@@ -853,7 +853,8 @@ export function SettingsPage(props: SettingsProps) {
       {focus === 'activity' || focus === 'calls' || focus === 'models'
         ? <SettingsTokenUsage key={focus} mode={focus}/>
         : focus === 'tasks' ? <SettingsWorkUsage key={props.detail||'tasks'} identity={props.detail?decodeURIComponent(props.detail):''}/>
-        : focus === 'budget' ? <SettingsProjectBudget/> : <SettingsUsage/>}
+        : focus === 'projects' ? <SettingsProjectUsage initialProject={props.detail?decodeURIComponent(props.detail):''}/>
+          : focus === 'budget' ? <ApiCredits/> : <SettingsUsage/>}
     </>; break;
     case 'resources': content = <Group title="资料浏览">
       <SelectRow label="默认视图" value={preferences?.resourceView || 'cards'} onChange={value=>void save('resourceView',value as Snapshot['resourceView'])} values={{cards:'卡片',list:'列表'}} disabled={blocked}/>

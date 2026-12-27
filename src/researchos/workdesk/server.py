@@ -77,7 +77,7 @@ class Handler(BaseHTTPRequestHandler):
                 value=clock.read()
             elif parsed.path=='/api/v1/project-usage':
                 from .project_usage import report_project
-                value=report_project(self.server.service.store,args)
+                value=report_project(self.server.service.store,args,service=self.server.service)
             elif parsed.path=='/api/v1/settings-usage':
                 from .settings_usage import overview
                 value=overview(self.server.service,args.get('days',[7])[0],

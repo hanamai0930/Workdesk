@@ -6,10 +6,10 @@ import time
 
 from .deepseek_pricing import RATE_BASIS
 from .partner_usage import run_records
-from .usage_report import TOKEN_KEYS, codex_records, gateway_records, sdk_records
+from .usage_report import TOKEN_KEYS, codex_records, gateway_records, sdk_records, work_context
 
 
-def report_project(store, args):
+def report_project(store, args, *, service=None):
     project = args.get('project_id', [''])[0]
     days = args.get('days', ['30'])[0]
     if str(days) not in {'1', '7', '30', '90', '365'}:
@@ -18,6 +18,10 @@ def report_project(store, args):
     if not str(page).isdigit() or not 1 <= int(page) <= 1000000:
         raise ValueError('用量页码无效。')
     page = int(page)
+    dimensions = ('task_id','attempt_id','tool_version','partner_id','account_id')
+    group_by = args.get('group_by',['tool_version'])[0]
+    if group_by not in dimensions:
+        raise ValueError('不支持此用量分组。')
     end = time.time()
     start = end - int(days) * 86400
     filters = {k: args[k][0] for k in ('task_id','attempt_id','tool_version','partner_id','account_id') if args.get(k)}
@@ -65,6 +69,12 @@ def report_project(store, args):
                  'meter':'UNPRICED_EXECUTION' if external else 'LOCAL_NO_MODEL',
                  **dict.fromkeys(TOKEN_KEYS, None if external else 0), 'estimate':None,
                  'model_cost_cny':None if external else '0'})
+        if service and group_by in ('task_id', 'attempt_id'):
+            names = work_context(db, service, selected=rows, _runs=())
+            for row in rows:
+                context = names.get(row.get('task_id'))
+                if context:
+                    row['chat_title'] = context['chat_title']
     rows.sort(key=lambda row:(row['at'],row['id']),reverse=True)
     model_fields = {key:{'known':sum(r[key] for r in rows if r.get(key) is not None),
                          'known_records':sum(r.get(key) is not None for r in rows),
@@ -72,14 +82,15 @@ def report_project(store, args):
     estimates=[r['estimate'] for r in rows if r.get('estimate')]
     cost_types=Counter('known' if r.get('model_cost_cny') is not None else
                        'estimated' if r.get('estimate') else 'unknown' for r in rows)
-    dimensions = ('task_id','attempt_id','tool_version','partner_id','account_id')
-    group_by = args.get('group_by',['tool_version'])[0]
-    if group_by not in dimensions:
-        raise ValueError('不支持此用量分组。')
     grouped = {}
     for row in rows:
         key = row.get(group_by)
         values = grouped.setdefault(key, {'id':key,'records':0,'known_tokens':0,'unknown_token_records':0})
+        if group_by in ('task_id', 'attempt_id'):
+            values.setdefault('chat_title', row.get('chat_title'))
+            values.setdefault('at', row['at'])
+        elif group_by == 'account_id' and row.get('account_label'):
+            values.setdefault('label', row['account_label'])
         values['records'] += 1
         if row.get('tokens') is None:
             values['unknown_token_records'] += 1
