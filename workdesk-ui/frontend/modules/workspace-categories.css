@@ -1,11 +1,18 @@
 @scope ([data-ui-module="workspace-chat"]) {
-  /* Both virtual lists need their own positioned scroll parent. Reserve only
-     as much space as the independent chats use, up to a share of the rail. */
+  /* The project tree absorbs the pressure of a long list. Pins and standalone
+     chats already have row-based, capped sizes. Keep one full row in each
+     open section and allow the outer rail to scroll on very short windows. */
+  .workspace-frame .navscroll {overflow-y:auto;scrollbar-width:thin;}
   .workspace-frame .wd-nav-list {
-    position:relative;min-height:0;overflow:auto;scrollbar-width:thin;overscroll-behavior:contain;
+    position:relative;min-height:36px;overflow:auto;scrollbar-width:thin;
   }
+  .workspace-frame .wd-nav-list:has(.wd-chat-row.selected) {min-height:56px;}
   .workspace-frame .wd-standalone-list {flex:1 0 auto;}
-  .workspace-frame .wd-pin-list {flex:0 1 auto;border-bottom:1px solid var(--border);margin-bottom:5px;}
+  .workspace-frame .wd-pin-list {flex:none;border-bottom:1px solid var(--border);margin-bottom:5px;}
+  .workspace-frame .navscroll:has(.wd-pin-list):has(.wd-project-list) :is(.wd-pin-list,.wd-standalone-list) {
+    /* Reserve three headings, their margins and the selected project row. */
+    max-height:calc((100% - 170px) / 2);
+  }
   .workspace-frame .wd-pin-list .wd-chat-row {margin-inline-start:0;}
   .workspace-frame .wd-standalone-list .wd-chat-row {margin-inline-start:0;}
   .workspace-frame .wd-nav-heading {

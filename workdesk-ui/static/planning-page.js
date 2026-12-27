@@ -2,9 +2,23 @@
   'use strict';
   const $ = WorkdeskModules.dom('planning'), S = WorkdeskSupport, {h} = S;
   const titles = {plans:'我的计划', changes:'变更记录', history:'执行记录'};
-  const captions = {plans:'在对话里告诉伙伴要做什么、何时做。在这里查看安排，补充或调整要求。',
+  const captions = {plans:'伙伴制定计划，你可以补充或调整。',
     changes:'查看伙伴制定的安排和你后来补充的要求。',history:'每次实际执行单独记录，保留当时的安排和结果。'};
   const empty = {plans:'暂无计划。可以在原对话里请伙伴制定安排。',changes:'还没有计划变更。',history:'还没有执行记录。'};
+  const categories = [
+    ['once','单次预约','指定时间做一次','<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M7 3v4m10-4v4M3 10h18m-11 4 2-1v5"/>'],
+    ['repeat','周期任务','按固定间隔重复','<path d="m16 2 4 4-4 4M4 12v-2a4 4 0 0 1 4-4h12M8 22l-4-4 4-4m12-2v2a4 4 0 0 1-4 4H4"/>'],
+    ['goal','持续目标','达到目标后停止','<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>']
+  ];
+  let selectedType='', filterRoute='';
+  function typeCards() {
+    return `<div class="plan-types" role="group" aria-label="按计划类型筛选">
+      ${categories.map(([type,label,hint,icon])=>`<button class="plan-type-card" type="button" data-plan-type="${type}"
+        aria-pressed="${selectedType===type}" aria-controls="plan-list" title="${selectedType===type?'再次点击显示全部计划':'只看'+label}">
+        <svg width="19" height="19" viewBox="0 0 24 24" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" fill="none" aria-hidden="true">${icon}</svg>
+        <strong>${label}</strong><small>${hint}</small></button>`).join('')}
+    </div>`;
+  }
   const encode = encodeURIComponent;
   const decode = s => { try { return decodeURIComponent(s||''); } catch { return ''; } };
   const link = view => view==='plans' ? '#planning' : '#planning/'+view;
@@ -14,7 +28,10 @@
   function detailLine(title,value) {
     return `<div class="plan-line"><dt>${h(title)}</dt><dd>${h(value)}</dd></div>`;
   }
-  function list(view, rows, byRef) {
+  function list(view, rows, byRef, scoped) {
+    const category=view==='plans'&&categories.find(([type])=>type===selectedType);
+    if(category)rows=rows.filter(row=>row.type===category[0]);
+    const hint=category?'暂无'+category[1]+'。再次点击该类型可查看全部计划。':scoped?'这里还没有相关安排。':empty[view];
     const labels = view==='plans' ? ['类型','计划与伙伴','时间或条件','最近进展'] :
       view==='changes' ? ['变更','计划与经手人','变更时间','处理情况'] : ['类型','计划与伙伴','执行时间','执行结果'];
     return `<div class="plan-table"><div class="plan-columns" aria-hidden="true">${labels.map(s=>'<span>'+h(s)+'</span>').join('')}</div>${rows.map(row=>{
@@ -26,7 +43,7 @@
           <small>${h([plan.project,own?plan.partner:row.who].filter(Boolean).join(' · '))}</small></span>
         <span class="plan-time">${h(own?plan.when:when(row.at))}</span>
         <span class="plan-progress${own&&plan.pending.length?' changed':''}">${h(status)}</span><i aria-hidden="true">›</i></a>`;
-    }).join('')}</div>`;
+    }).join('')}${rows.length?'':`<p class="plan-empty" role="status">${h(hint)}</p>`}</div>`;
   }
   function detail(plan, row, view, back, notice) {
     const own=view==='plans', change=view==='changes', href=row.href||plan.href;
@@ -73,11 +90,25 @@
       } else if(id&&!related&&part!=='project') {
         content=`<h1>未找到对应记录</h1><a href="${link(view)}">返回${titles[view]}</a>`;
       } else {
+        if(filterRoute!==route){filterRoute=route;selectedType='';}
         content=`<header><div><h1>${titles[view]}</h1><p>${h(captions[view])}</p></div>
          ${project||related?'<a href="#planning">全部计划</a>':''}</header>
-          ${rows.length?list(view,rows,byRef):`<p class="plan-empty">${project||related?'这里还没有相关安排。':empty[view]}</p>`}`;
+          ${view==='plans'?typeCards():''}
+          <div id="plan-list">${list(view,rows,byRef,project||related)}</div>`;
       }
       $('#main').innerHTML=`<section class="wd-plans">${content}</section>`;
+      const cards=$('.plan-types');
+      cards?.addEventListener('click',event=>{
+        const button=event.target.closest('[data-plan-type]');
+        if(!button||seq!==sequence||route!==location.hash)return;
+        selectedType=button.dataset.planType===selectedType?'':button.dataset.planType;
+        for(const card of cards.querySelectorAll('[data-plan-type]')){
+          const pressed=card.dataset.planType===selectedType;
+          card.setAttribute('aria-pressed',String(pressed));
+          card.title=pressed?'再次点击显示全部计划':'只看'+card.querySelector('strong').textContent;
+        }
+        $('#plan-list').innerHTML=list(view,rows,byRef,project||related);
+      });
       $('#main').scrollTop=0;
     } catch(error) {
       if(seq===sequence&&location.hash===route)$('#main').innerHTML=`<section class="wd-plans"><p role="alert">${h(error.message)}</p><button data-plan-retry>重新读取</button></section>`;
@@ -101,6 +132,6 @@
       if(editing===binding){field.readOnly=false;button.disabled=false;status.textContent=error.message;}
     }
   });
-  WorkdeskModules.onLeave('planning',()=>{sequence++;editing=null;});
+  WorkdeskModules.onLeave('planning',()=>{sequence++;editing=null;selectedType='';filterRoute='';});
   window.WorkdeskPlanningPage={render:load};
 })();
