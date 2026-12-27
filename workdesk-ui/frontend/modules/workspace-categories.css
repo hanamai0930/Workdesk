@@ -5,6 +5,8 @@
     position:relative;min-height:0;overflow:auto;scrollbar-width:thin;overscroll-behavior:contain;
   }
   .workspace-frame .wd-standalone-list {flex:1 0 auto;}
+  .workspace-frame .wd-pin-list {flex:0 1 auto;border-bottom:1px solid var(--border);margin-bottom:5px;}
+  .workspace-frame .wd-pin-list .wd-chat-row {margin-inline-start:0;}
   .workspace-frame .wd-standalone-list .wd-chat-row {margin-inline-start:0;}
   .workspace-frame .wd-nav-heading {
     display:flex;align-items:center;flex:none;min-height:31px;gap:1px;container-type:inline-size;

@@ -207,6 +207,10 @@ class PartnerWorker:
             raise NativeRejected("该 Grok Build 版本未核实 DeepSeek API 接法；未发送模型请求。")
         substitute_antigravity = antigravity_deepseek(self.config)
         direct_antigravity = uses_antigravity(self.config) and not substitute_antigravity
+        credit = self.config.pop('api_credit', None)
+        if credit and direct_antigravity:
+            from ..api_credit import UNMETERED
+            raise NativeRejected(UNMETERED)
         if self.config.get("route") == "api" and self.config.get("mode", "run") == "run" and not direct_antigravity:
             provider = validate_binding(self.config)
             self.config["api_provider"] = provider["id"]
@@ -234,7 +238,7 @@ class PartnerWorker:
                 catalog_sha256=self.config.get("api_catalog_sha256"),
                 binding={k: self.config.get(k) for k in ("run_id", "instance_id", "owner_epoch", "connection_id", "account_id", "secret_version", "api_catalog_sha256")},
                 allowed_models=allowed_models, antigravity_deepseek=substitute_antigravity,
-                grok_deepseek=grok_byok(self.config)).start()
+                grok_deepseek=grok_byok(self.config), credit=credit).start()
             self.config.update(gateway_url=self.gateway.url, gateway_token=self.gateway.token)
             self.secret_values.append(self.gateway.token)
         launch_config = self.config

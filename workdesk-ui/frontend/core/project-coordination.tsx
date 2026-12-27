@@ -9,7 +9,7 @@ import './project-coordination.css';
 
 type Props={context:{project_id:string;name?:string};onClose:()=>void};
 type MaterialsPage={materials:Material[];cursor:string;has_more:boolean};
-type Budget={reserved_dispatches:number;settled_dispatches:number;policy:{max_dispatches:number|null;max_concurrent:number|null;unknown_cost_policy:string}};
+type Budget={reserved_dispatches:number;settled_dispatches:number};
 type Usage={record_count:number;cost:{known_model_cny:string|null;estimated_cny:string|null;unknown_records:number}};
 const tabs={plan:'计划',work:'执行与检查',delivery:'交付文件'};
 type Tab=keyof typeof tabs;
@@ -105,10 +105,10 @@ function Panel({context,onClose}:Props){
       <label>判断依据<input value={decision.note} onChange={e=>setDecision({...decision,note:e.target.value})}/></label>
       <button type="button" disabled={!decision.key.trim()||!decision.value.trim()||!decision.note.trim()} onClick={()=>void mutate('decision',{...decision,confirm:true})}>记录项目决定</button></fieldset></details>}
     {!!plan.decisions?.some(d=>d.kind==='coordination.decision')&&<details><summary>项目决定记录</summary>{plan.decisions.filter(d=>d.kind==='coordination.decision').map((d,i)=><p key={i}>{d.key} · {d.value} · {d.note}</p>)}</details>}
-    <details onToggle={e=>setLedgerOpen(e.currentTarget.open)}><summary>项目预算与用量</summary>
-      {budget&&<p>预留 {budget.reserved_dispatches} 次 · 已结算 {budget.settled_dispatches} 次 · 累计上限 {budget.policy.max_dispatches??'未设置'} · 并发上限 {budget.policy.max_concurrent??'未设置'}</p>}
+    <details onToggle={e=>setLedgerOpen(e.currentTarget.open)}><summary>项目用量</summary>
+      {budget&&<p>预留 {budget.reserved_dispatches} 次 · 已结算 {budget.settled_dispatches} 次</p>}
       {usage&&<p>近 365 天共 {usage.record_count} 条记录 · 已知费用 {usage.cost.known_model_cny??'未知'} 元 · 估算 {usage.cost.estimated_cny??'未知'} 元 · 费用未知 {usage.cost.unknown_records} 条</p>}
-      {ledgerOpen&&<NodeAccounting project={project} plan={plan}/>}<a href="#settings/usage">打开用量与预算</a></details></>}
+      {ledgerOpen&&<NodeAccounting project={project} plan={plan}/>}<a href="#settings/usage/budget">打开项目用量</a></details></>}
     {plan&&tab==='delivery'&&<DeliverPanel key={plan.delivery?.manifest_id||'new'} plan={plan} project={project} mutate={mutate} busy={noActions} materials={materials} moreMaterials={moreMaterials}/>}
   </section>;
 }

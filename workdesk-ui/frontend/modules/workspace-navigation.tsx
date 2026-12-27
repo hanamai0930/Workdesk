@@ -30,13 +30,15 @@ function buildNavigation(projects:Project[],chats:WorkspaceChat[],categories:Cat
   const byId=new Map(projects.map(p=>[p.id,p]));
   const owned=new Map<string,WorkspaceChat[]>(),children=new Map<string,Project[]>();
   const direct=new Set<string>();
-  const standalone:WorkspaceChat[]=[],legacy:WorkspaceChat[]=[];
+  const standalone:WorkspaceChat[]=[],legacy:WorkspaceChat[]=[],pinned:WorkspaceChat[]=[];
   for(const chat of chats){
     const owner=chat.workspace_owner_id||chat.project_id;
     if(chat.archived||(owner&&byId.has(owner)&&projectArchived(byId.get(owner)!)))continue;
+    // A direct chat still belongs to the project if its only visible row moves to Pins.
+    if(owner&&!chat.workspace_owner_id)direct.add(owner);
+    if(chat.pinned){pinned.push(chat);continue;}
     if(!owner||!byId.has(owner)){standalone.push(chat);continue;}
     if(byId.get(owner)?.kind==='pure'){legacy.push(chat);continue;}
-    if(!chat.workspace_owner_id)direct.add(owner);
     if(!owned.has(owner))owned.set(owner,[]);
     owned.get(owner)!.push(chat);
   }
@@ -49,9 +51,10 @@ function buildNavigation(projects:Project[],chats:WorkspaceChat[],categories:Cat
   }
   const projectRows:NavRow[]=[],independentRows:NavRow[]=[],initiallyClosed=new Set<string>();
   const chatRows=new Map<string,NavRow>();
+  const pinnedRows:NavRow[]=pinned.map(chat=>({kind:'chat',chat,key:'c:'+chat.id,parents:['pins'],indent:0}));
+  for(const row of pinnedRows)if(row.kind==='chat')chatRows.set(row.chat.id,row);
+  const pinnedProjects:NavRow[][]=[];
   function addChats(rows:NavRow[],list:WorkspaceChat[],parents:string[],indent:number){
-    const pinned:WorkspaceChat[]=[],other:WorkspaceChat[]=[];
-    for(const chat of list)(chat.pinned?pinned:other).push(chat);
     const sections=new Map<string,WorkspaceChat[]>();
     function append(items:WorkspaceChat[],path:string[],left:number){
       for(const chat of items){
@@ -60,7 +63,7 @@ function buildNavigation(projects:Project[],chats:WorkspaceChat[],categories:Cat
         rows.push(item);
       }
     }
-    for(const group of [pinned,other])for(const chat of group){
+    for(const chat of list){
       const section=chat.section||'';
       if(!sections.has(section))sections.set(section,[]);
       sections.get(section)!.push(chat);
@@ -75,15 +78,20 @@ function buildNavigation(projects:Project[],chats:WorkspaceChat[],categories:Cat
   }
   const roots=children.get('')||[];
   const rootByProject=new Map<string,Project>();
-  function addProjects(list:Project[],parents:string[],indent:number,root?:Project){
+  function addProjects(list:Project[],parents:string[],indent:number,root?:Project,original=projectRows){
     for(const project of list){
       rootByProject.set(project.id,root||project);
       const key='p:'+project.id;
+      // Pin only the presentation. The parent/category mapping is retained
+      // even when a child and an ancestor are both pinned.
+      const rows:NavRow[]=project.pinned?[]:original;
+      const ancestors=project.pinned?['pins']:parents,left=project.pinned?0:indent;
+      if(project.pinned)pinnedProjects.push(rows);
       if(projectsShown.length>8)initiallyClosed.add(key);
-      projectRows.push({kind:'project',key,project,parents,indent});
-      const path=[...parents,key],messages=owned.get(project.id);
-      if(messages)addChats(projectRows,messages,path,indent);
-      addProjects(children.get(project.id)||[],path,indent+10,root||project);
+      rows.push({kind:'project',key,project,parents:ancestors,indent:left});
+      const path=[...ancestors,key],messages=owned.get(project.id);
+      if(messages)addChats(rows,messages,path,left);
+      addProjects(children.get(project.id)||[],path,left+10,root||project,rows);
     }
   }
   if(!categories.length)addProjects(roots,['projects'],0);
@@ -103,13 +111,13 @@ function buildNavigation(projects:Project[],chats:WorkspaceChat[],categories:Cat
     }
     for(const category of [...categories,undefined]){
       const id=category?.id||'',list=buckets.get(id)||[],key='g:'+id;
-      if(!list.length&&!category)continue;
+      const visible=list.filter(p=>!p.pinned).length;
       if(category?.sort){
         const activity=category.sort==='recent'?new Map(list.map(p=>[p.id,lastActivity(p)])):null;
         list.sort((a,b)=>Number(!!b.pinned)-Number(!!a.pinned)||(activity?
           activity.get(b.id)!-activity.get(a.id)!:a.name.localeCompare(b.name,'zh-CN',{numeric:true})));
       }
-      projectRows.push({kind:'category',key,category,count:list.length,parents:['projects'],indent:0});
+      if(visible||category)projectRows.push({kind:'category',key,category,count:visible,parents:['projects'],indent:0});
       if(!list.length&&category)projectRows.push({kind:'add',key:'add:'+id,category,parents:['projects',key],indent:0});
       addProjects(list,['projects',key],10);
     }
@@ -120,7 +128,9 @@ function buildNavigation(projects:Project[],chats:WorkspaceChat[],categories:Cat
     independentRows.push({kind:'group',key:'legacy',title:'资料空间历史聊天（'+legacy.length+'）',parents:['standalone'],indent:0});
     addChats(independentRows,legacy,['standalone','legacy'],16);
   }
-  return {projectRows,independentRows,standaloneCount:standalone.length,roots,rootByProject,chatRows,initiallyClosed,byId};
+  for(const group of pinnedProjects)for(const row of group)pinnedRows.push(row);
+  return {projectRows,pinnedRows,pinnedCount:pinned.length+pinnedProjects.length,
+    rootCount:roots.filter(p=>!p.pinned).length,independentRows,standaloneCount:standalone.length,roots,rootByProject,chatRows,initiallyClosed,byId};
 }
 
 function RowMenu({menu,close,children}:{menu:Menu;close:()=>void;children:ReactNode}){
@@ -198,13 +208,14 @@ function LibraryNavigation({scope,data,view,busy,draftProject,onProjectRemoved,o
   const [expanded,setExpanded]=useState(()=>readFolds(foldKey));
   function remember(next:Map<string,boolean>){
     setExpanded(next);
-    // Chat sections may include private text. Only store the two headers and stable IDs.
-    try{if(scope)localStorage.setItem(foldKey,JSON.stringify([...next].filter(([key])=>/^(projects$|standalone$|[pg]:)/.test(key))));}
+    // Chat sections may include private text. Only keep headers and stable IDs.
+    try{if(scope)localStorage.setItem(foldKey,JSON.stringify([...next].filter(([key])=>/^(pins$|projects$|standalone$|[pg]:)/.test(key))));}
     catch{/* Folding still works for the lifetime of the window. */}
   }
   const isOpen=(key:string)=>expanded.get(key)??!catalog.initiallyClosed.has(key);
   const toggle=(key:string)=>remember(new Map(expanded).set(key,!isOpen(key)));
   const projects=useMemo(()=>catalog.projectRows.filter(row=>row.parents.every(isOpen)),[catalog,expanded]);
+  const pins=useMemo(()=>catalog.pinnedRows.filter(row=>row.parents.every(isOpen)),[catalog,expanded]);
   const independent=useMemo(()=>catalog.independentRows.filter(row=>row.parents.every(isOpen)),[catalog,expanded]);
   const canFold=useMemo(()=>projects.some(row=>(row.kind==='category'||row.kind==='project')&&isOpen(row.key)),[projects]);
   const projectList=useRef<HTMLDivElement>(null);
@@ -235,6 +246,7 @@ function LibraryNavigation({scope,data,view,busy,draftProject,onProjectRemoved,o
   },[projects]);
   const selected=catalog.chatRows.get(view.chatId);
   const projectIndex=useMemo(()=>selected?projects.indexOf(selected):-1,[selected,projects]);
+  const pinnedIndex=useMemo(()=>selected?pins.indexOf(selected):-1,[selected,pins]);
   const independentIndex=useMemo(()=>selected?independent.indexOf(selected):-1,[selected,independent]);
   const lastSelection=useRef<string|undefined>(undefined);
   useLayoutEffect(()=>{
@@ -374,7 +386,13 @@ function LibraryNavigation({scope,data,view,busy,draftProject,onProjectRemoved,o
     return <button type="button" role="menuitem" tabIndex={-1} disabled={unavailable} onClick={()=>{setMenu(undefined);menu?.trigger.focus({preventScroll:true});run();}}>{icon}{label}</button>;
   }
   function categoryMenu(category:Category){
-    const chats=catalog.projectRows.flatMap(row=>row.kind==='chat'&&row.parents.includes('g:'+category.id)?[row.chat]:[]);
+    const ids=new Set(category.projects);
+    const chats=[...catalog.projectRows,...catalog.pinnedRows].flatMap(row=>{
+      if(row.kind!=='chat')return [];
+      const owner=row.chat.workspace_owner_id||row.chat.project_id;
+      const root=owner&&catalog.rootByProject.get(owner);
+      return root&&ids.has(root.id)?[row.chat]:[];
+    });
     const unread=chats.filter(chat=>chat.unread);
     const blocked=disabled||!!data.directoryPartial||!categories.includes(category);
     function sortBy(sort:Category['sort']){
@@ -412,8 +430,15 @@ function LibraryNavigation({scope,data,view,busy,draftProject,onProjectRemoved,o
     catch(e){setError(e instanceof Error?e.message:String(e));}
   }}>核对原操作</button>}</>;
   return <>
+    {catalog.pinnedCount>0&&<>
+      <div className="wd-nav-heading">{heading('pins','置顶',catalog.pinnedCount)}</div>
+      {isOpen('pins')&&<div className="wd-nav-list wd-pin-list" role="region" aria-label="已置顶的项目和聊天"
+        style={{flexBasis:'min(36%, '+(pins.length*rowHeight+(pinnedIndex>=0?26:6))+'px)'}}>
+        <WorkspaceList items={pins} height={rowHeight} keyOf={row=>row.key} selected={pinnedIndex} render={renderRow}/>
+      </div>}
+    </>}
     <div className="wd-nav-heading">
-      {heading('projects','我的工作区',catalog.roots.length)}
+      {heading('projects','我的工作区',catalog.rootCount)}
       {projects.length>0&&<button type="button" className="ico" aria-label={foldLabel} title={foldLabel} onClick={foldAll}>
         {canFold?<ChevronsDownUp/>:<ChevronsUpDown/>}
       </button>}

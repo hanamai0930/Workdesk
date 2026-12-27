@@ -417,7 +417,7 @@ class ResourceSpace:
             identity = checked_text(ref['id'], '记忆编号', 160, required=True)
             row = db.execute("""SELECT data FROM collaboration WHERE kind='project_memory' AND id=?
                 AND NOT EXISTS(SELECT 1 FROM collaboration WHERE kind='project_memory'
-                    AND json_extract(data,'$.supersedes')=? AND json_extract(data,'$.state')='ACTIVE')""",
+                    AND json_extract(data,'$.supersedes')=?)""",
                              (identity, identity)).fetchone()
             info = json.loads(row[0]) if row else {}
             # Knowledge may be shared with other partners. Recheck the stored scope

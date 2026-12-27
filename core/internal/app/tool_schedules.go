@@ -277,11 +277,7 @@ func (a *App) issueToolRound(s *storage.Session, p *toolSchedule, timestamp int6
 			var err error
 			job, err = a.dispatchToolRound(s, p, &r)
 			if err != nil {
-				if !errors.Is(err, ErrToolBudgetBlocked) {
-					return nil, err
-				}
-				r.State = "BLOCKED_BUDGET"
-				r.Reason = err.Error()
+				return nil, err
 			}
 		}
 	}
@@ -300,7 +296,7 @@ func (a *App) issueToolRound(s *storage.Session, p *toolSchedule, timestamp int6
 			p.State = "DISPATCHED"
 		}
 	}
-	if r.State == "BLOCKED_SCOPE" || r.State == "BLOCKED_BUDGET" {
+	if r.State == "BLOCKED_SCOPE" {
 		p.State = "PAUSED"
 		p.Reason = r.Reason
 	}

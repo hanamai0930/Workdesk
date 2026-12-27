@@ -294,7 +294,7 @@ class WorkspaceChats:
         if room['revision']:
             self.s.discussion_rooms.prepare_context(DISCUSSION_MESSAGE, {**payload, 'id': room['id']})
 
-    def message(self, db, payload, *, forwarded=None):
+    def message(self, db, payload, *, forwarded=None, scheduled_by=None):
         # A first send owns both records and one command receipt. Never change the
         # caller's payload: its original digest identifies retries of this send.
         if 'chat_id' not in payload and 'project_id' in payload:
@@ -302,7 +302,7 @@ class WorkspaceChats:
             creation = {'project_id': payload.pop('project_id'), 'channel': payload.get('channel')}
             payload['chat_id'] = self.create(db, creation)['id']
         required = {'chat_id', 'channel', 'revision', 'text', 'mentions'}
-        if not required <= set(payload) <= required | {'references','quotes','mode','cooperation','retry_arrangement_once','delivery_source','discussion_rounds','object_references','local_files','method','side','choice','work_access','confirm_full_access','partner_access','memory_scope'}:
+        if not required <= set(payload) <= required | {'references','quotes','mode','cooperation','retry_arrangement_once','delivery_source','discussion_rounds','object_references','local_files','method','side','choice','work_access','confirm_full_access','partner_access','memory_scope','task_plan'}:
             raise ValueError('聊天消息字段无效。')
         room = self.room(db, payload['chat_id'], payload['channel'])
         if type(payload['revision']) is not int or payload['revision'] != room['revision']:
@@ -350,6 +350,12 @@ class WorkspaceChats:
             text = bounded_text(payload['text'], '聊天消息', 16000)
         if not isinstance(raw, list):
             raise ValueError('请选择本条消息点名的伙伴。')
+        user_text = text
+        if 'task_plan' in payload:
+            if 'cooperation' in payload or 'delivery_source' in payload or forwarded is not None:
+                raise ValueError('任务草稿仅供当前对话讨论，请单独发送。')
+            text = self.s.ui_features.task_plans.append_for_discussion(
+                db, payload['task_plan'], self.chat(db, payload['chat_id']), user_text)
         bindings = {}
         mentions = workspace_chat_api.resolve_members(self.s, db, raw, 'work' if 'cooperation' in payload else side, bindings=bindings) if raw else []
         providers = [member['provider'] for member in mentions]
@@ -372,6 +378,10 @@ class WorkspaceChats:
         from .discussion_references import resolve
         msg = {'id':uid(),'revision':1,'role':'user','text':text,'at':time.time(),'command_id':self.s.command_identity,
                'location':{**room['location'], 'side': side},'mentions':mentions,'mode':mode}
+        if scheduled_by:
+            msg['scheduled_by'] = scheduled_by
+        if 'task_plan' in payload:
+            msg['task_plan'] = True
         scope = payload.get('memory_scope', 'auto')
         if providers:
             if scope == 'pair' and len(providers) != 1:
@@ -398,7 +408,7 @@ class WorkspaceChats:
             msg['choice_reply'] = choice_reply['id']
         if mode=='discussion':
             msg['discussion_rounds']=rounds
-        msg['references'] = resolve(self.s,db,room,msg,text,payload.get('references'))
+        msg['references'] = resolve(self.s,db,room,msg,user_text,payload.get('references'))
         msg['quotes'] = self.quotes(db,room,payload.get('quotes',[]))
         if payload.get('object_references'):
             if room['project_id'] is None:

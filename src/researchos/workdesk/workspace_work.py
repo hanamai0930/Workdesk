@@ -335,6 +335,16 @@ class WorkspaceWork:
         from .workspace_compaction import query_context, room_attempts
         prior_attempts = [item['attempt_id'] for item in work['instructions']] if work else room_attempts(room)
         effective['goal'] += query_context(db, text, prior_attempts, provider, effective['_connection_binding']['id'])
+        plan_request = {'kind':'message', 'instance':self.s.instance,
+                        'member':{'provider':provider, 'connection_id':binding['id'],
+                                  'connection_revision':str(binding['revision'])}}
+        if not names and access=='workspace' and self.s.command_kind!='planning.wake':
+            from .partner_task import native_continuation
+            plan_request['can_schedule_work']=native_continuation(binding,automatic=True,access=access)
+        if not floor and not (work and memory_privacy.protected_work(work)):
+            from .plan_protocol import prepare as prepare_plan
+            effective['goal'] += prepare_plan(db,{'project_id':project_id},
+                {'id':self.s.command_identity,'location':{**origin,'side':display_side}},plan_request,work=work or {})
         if not work:
             binding=effective['_connection_binding']
             mode = next((mode for mode in binding.get('permission_modes', ()) if mode['id'] == access and mode['supported']), None)
@@ -365,6 +375,8 @@ class WorkspaceWork:
         instruction = {'id': self.s.command_identity, 'origin': origin, 'text': text, 'references': references,
                        'at': time.time(), 'attempt_id': result['launch_attempt'], 'baseline': baselines.get(name),
                        'baselines': baselines, 'deliver': deliver}
+        if plan_request.get('arrangements'):
+            instruction['plan_request'] = plan_request
         if result.get('resume_mode') == 'handoff':
             instruction['continuation'] = 'handoff'
         if collaboration_source:
@@ -623,6 +635,13 @@ class WorkspaceWork:
             verification = delivery_validation.review(db, task, attempt, expected)
             if verification:
                 version['verification'] = verification
+        if (instruction.get('plan_request') and not memory_privacy.protected_work(work)
+                and attempt['state']=='COMPLETED' and result_data.get('answer')):
+            from .plan_protocol import receive
+            reply = {'text':result_data['answer']}
+            receive(self.s,db,{**instruction['plan_request'],'task_id':task['id'],'attempt_id':attempt['id']},reply,work=work)
+            if reply['text']!=result_data['answer']:
+                instruction['plan_answer']=reply['text']
         work['versions'][attempt['id']] = version
         if work.get('automatic_title') and not memory_privacy.protected_work(work):
             title = (result_data.get('delivery_report') or {}).get('title')
@@ -734,7 +753,7 @@ class WorkspaceWork:
                     followups.append(row)
                     continue
                 if attempt['state'] == 'COMPLETED':
-                    answer = delivered_answer(db, attempt)
+                    answer = instruction.get('plan_answer') or delivered_answer(db, attempt)
                     latest_delivery = work.get('delivery')
                     shown = (delivery_manifest(work, latest_delivery)
                              if latest_delivery and latest_delivery['attempt_id'] == attempt['id'] else {})

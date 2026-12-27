@@ -4,9 +4,6 @@ import { Input } from '../components/ui/input';
 import { NativeSelect } from '../components/ui/native-select';
 import { coreClient } from '../core/client';
 
-type Policy = { revision: number; max_dispatches: number | null; max_concurrent: number | null; unknown_cost_policy: string };
-type Entry = {id: string; source: string; state: string; outcome: string; policy_revision: number; tool_version?: string; partner_id?: string; observed_at: number};
-type Budget = { policy: Policy; reserved_dispatches: number; settled_dispatches: number; entries: Entry[] };
 type Amount = { known: number; known_records: number; unknown_records: number };
 type Usage = { record_count: number; observed_at: number; tokens: Record<string, Amount>; has_more: boolean;
   groups: { id: string | null; records: number; known_tokens: number; unknown_token_records: number }[];
@@ -14,33 +11,127 @@ type Usage = { record_count: number; observed_at: number; tokens: Record<string,
   rows: { id: string; source: string; status: string; at: number; tokens: number | null; elapsed_seconds?: number; model_cost_cny?: string; estimate?: {amount: string} }[] };
 const dimensionLabels = {task_id:'任务',attempt_id:'尝试',tool_version:'工具版本',partner_id:'伙伴',account_id:'账号'};
 type Dimension = keyof typeof dimensionLabels;
-const stateLabel: Record<string,string> = {RESERVED:'预留中',SETTLED:'已结算',RELEASED:'已释放'};
-const displayError = (e: unknown) => e instanceof Error ? e.message : '项目预算读取失败。';
+const displayError = (e: unknown) => e instanceof Error ? e.message : '用量读取失败。';
 
-function BudgetDetails({ project }: {project: string}) {
-  const [budget,setBudget] = useState<Budget>();
+type Price = {model:string; hit:string; miss:string; output:string};
+type Credit = {id:string; label:string; mode:'off'|'tokens'|'amount'; revision:number; remaining:string;
+  prices:Price[]; busy:boolean; uncertain:boolean};
+const emptyPrice:Price = {model:'',hit:'',miss:'',output:''};
+const priceLabels = {hit:'缓存命中',miss:'缓存未命中',output:'输出'};
+
+function creditState(credit:Credit) {
+  if(credit.mode==='off')return '未限制';
+  if(credit.busy)return '工作中，余额已预留';
+  if(credit.uncertain)return '需核对账单，已暂停';
+  if(credit.remaining==='0')return '额度已用尽';
+  return '可用 '+credit.remaining+(credit.mode==='tokens'?' Token':' 元');
+}
+
+function CreditEditor({source,onSave}:{source:Credit;onSave:()=>void}) {
+  const [mode,setMode]=useState(source.mode);
+  const [remaining,setRemaining]=useState(source.mode==='off'?'':source.remaining);
+  const [prices,setPrices]=useState<Price[]>(source.prices.length?source.prices:[emptyPrice]);
+  const [confirmed,setConfirmed]=useState(false);
+  const [saving,setSaving]=useState(false);
+  const [failure,setFailure]=useState('');
+  const confirmRequired=source.uncertain||mode==='off'&&source.mode!=='off';
+  function update(index:number,key:keyof Price,value:string) {
+    setPrices(current=>current.map((row,i)=>i===index?{...row,[key]:value}:row));
+  }
+  async function save() {
+    if(saving||source.busy||confirmRequired&&!confirmed)return;
+    setSaving(true);setFailure('');
+    try {
+      await coreClient.command('resource.api-credit-save',{id:source.id,revision:source.revision,mode,confirm:true,
+        remaining:mode==='off'?'0':remaining.trim(),prices:mode==='amount'?prices:source.prices});
+      onSave();
+    }catch(e){setFailure(displayError(e));}
+    finally{setSaving(false);}
+  }
+  return <form className="wd-credit-form" onSubmit={e=>{e.preventDefault();void save();}}>
+    {source.uncertain&&<p role="alert">上次用量未能确认，已暂停该来源。请核对厂商账单，填入实际可用余额。</p>}
+    {!source.busy&&!source.uncertain&&source.mode!=='off'&&source.remaining==='0'&&<p role="alert">预存额度已用尽，已暂停该来源的后续请求。</p>}
+    <fieldset disabled={saving||source.busy}>
+      <div className="wd-project-budget-fields">
+        <label>限制方式<NativeSelect aria-label="限制方式" value={mode} onChange={e=>{
+          const next=e.target.value as Credit['mode'];setMode(next);setRemaining(next===source.mode?source.remaining:'');setConfirmed(false);
+        }}>
+          <option value="off">不限制</option><option value="amount">按金额</option><option value="tokens">按 Token</option>
+        </NativeSelect></label>
+        {mode!=='off'&&<label>{mode==='amount'?'可用余额（元）':'可用 Token'}
+          <Input required inputMode={mode==='amount'?'decimal':'numeric'} maxLength={28} value={remaining}
+            onChange={e=>setRemaining(e.target.value)} placeholder="输入新的可用余额"/>
+        </label>}
+      </div>
+      {mode==='amount'&&<>
+        <p>模型单价（元 / 百万 Token）</p>
+        {prices.map((row,index)=><div key={index} className="wd-credit-price">
+          {index===0?<strong>默认价格</strong>:<label>模型名称<Input required maxLength={200} value={row.model}
+            onChange={e=>update(index,'model',e.target.value)} placeholder="填写完整型号"/></label>}
+          {(Object.keys(priceLabels) as (keyof typeof priceLabels)[]).map(key=><label key={key}>{priceLabels[key]}
+            <Input required inputMode="decimal" maxLength={22} placeholder="元" value={row[key]} onChange={e=>update(index,key,e.target.value)}/>
+          </label>)}
+          {index>0&&<Button size="sm" variant="outline" type="button" onClick={()=>setPrices(current=>current.filter((_,i)=>i!==index))}>移除</Button>}
+        </div>)}
+        <div><Button size="sm" variant="outline" type="button" disabled={prices.length>=64}
+          onClick={()=>setPrices([...prices,emptyPrice])}>添加模型单价</Button></div>
+        <p className="wd-settings-note">使用请求中的模型名称匹配单价，其余模型采用默认价格。若厂商不区分输入缓存，两项输入价格填相同数值。</p>
+      </>}
+      {mode!=='off'&&<p className="wd-settings-note">保存会替换当前可用余额。填 0 暂停请求。此处仅做本机管理，不向厂商充值。</p>}
+      {confirmRequired&&<label className="wd-credit-confirm"><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>
+        {mode==='off'?'确认取消该来源的额度限制':'已核对账单，使用上述余额恢复请求'}</label>}
+      <div><Button size="sm" type="submit" disabled={confirmRequired&&!confirmed||mode==='off'&&source.mode==='off'}>
+        {saving?'正在保存…':'保存 API 额度'}
+      </Button></div>
+    </fieldset>
+    {failure&&<p role="alert">{failure}</p>}
+  </form>;
+}
+
+function ApiCredits(){
+  const [sources,setSources]=useState<Credit[]>();
+  const [selected,setSelected]=useState('');
+  const [version,refresh]=useState(0);
+  const [failure,setFailure]=useState('');
+  const [saved,setSaved]=useState('');
+  useEffect(()=>{
+    const abort=new AbortController();
+    async function load(){
+      setFailure('');setSources(undefined);
+      await coreClient.loadIdentity(abort.signal);
+      const result=await coreClient.request<{api_credits:Credit[]}>('v1/settings-usage?days=7&scope=quotas',{signal:abort.signal});
+      if(!abort.signal.aborted)setSources(result.api_credits);
+    }
+    void load().catch(e=>{if(!abort.signal.aborted)setFailure(displayError(e));});
+    return ()=>abort.abort();
+  },[version]);
+  const source=sources?.find(row=>row.id===selected)||sources?.[0];
+  return <section aria-label="API 额度" className="wd-settings-group wd-settings-card wd-project-budget">
+    <h2>API 额度</h2>
+    <p className="wd-settings-note">同一来源的 Chat 和 Work 跨项目共用余额。官方账号不受此限制。</p>
+    {source&&<div className="wd-project-budget-fields">
+      <label>计费来源<NativeSelect aria-label="计费来源" value={source.id} onChange={e=>{setSaved('');setSelected(e.target.value);}}>
+        {sources?.map(row=><option key={row.id} value={row.id}>{row.label} · {creditState(row)}</option>)}
+      </NativeSelect></label>
+      <Button type="button" size="sm" variant="outline" onClick={()=>{setSaved('');refresh(v=>v+1);}}>刷新余额</Button>
+    </div>}
+    {source&&<CreditEditor key={source.id+':'+source.revision} source={source} onSave={()=>{
+      setSaved('已保存 '+source.label+' 的额度。');refresh(v=>v+1);
+    }}/>}
+    {saved&&<p role="status">{saved}</p>}
+    {failure?<p role="alert">{failure}</p>:!sources?<p>正在读取…</p>:!sources.length?<p>暂无 API 来源。</p>:null}
+    <p className="wd-settings-note">启用后，同一来源一次只处理一项工作。按厂商回执扣减，余额用尽或费用无法确认时暂停后续请求。已发出的请求可能超出余额，实际费用以厂商账单为准。</p>
+  </section>;
+}
+
+function ProjectUsage({ project }: {project: string}) {
   const [usage,setUsage] = useState<Usage>();
-  const [count,setCount] = useState('');
-  const [concurrent,setConcurrent] = useState('');
-  const [unpriced,setUnpriced] = useState('allow_unpriced');
   const [days,setDays] = useState('30');
   const [group,setGroup] = useState<Dimension>('tool_version');
   const [filter,setFilter] = useState('');
   const [page,setPage] = useState(1);
   const [version,refresh] = useState(0);
-  const [saving,setSaving] = useState(false);
-  const [failure,setFailure] = useState('');
   const [usageFailure,setUsageFailure] = useState('');
-  const [message,setMessage] = useState('');
-  useEffect(() => {
-    const abort=new AbortController();
-    setFailure('');
-    coreClient.request<Budget>('v2/project-budget?' + new URLSearchParams({project_id:project}),{signal:abort.signal}).then(result=>{
-      if(abort.signal.aborted)return;
-      setBudget(result); setCount(String(result.policy.max_dispatches ?? '')); setConcurrent(String(result.policy.max_concurrent ?? '')); setUnpriced(result.policy.unknown_cost_policy);
-    }).catch(e=>{if(!abort.signal.aborted)setFailure(displayError(e));});
-    return ()=>abort.abort();
-  },[project,version]);
   useEffect(() => {
     const abort=new AbortController();
     setUsageFailure('');setUsage(undefined);
@@ -51,31 +142,8 @@ function BudgetDetails({ project }: {project: string}) {
     }).catch(e=>{if(!abort.signal.aborted)setUsageFailure(displayError(e));});
     return ()=>abort.abort();
   },[project,version,days,group,filter,page]);
-
-  async function save() {
-    if(!budget||saving)return;
-    setSaving(true);setMessage('');setFailure('');
-    try{
-      await coreClient.command('budget.save',{project_id:project,revision:budget.policy.revision,
-        max_dispatches:count===''?null:Number(count),max_concurrent:concurrent===''?null:Number(concurrent),unknown_cost_policy:unpriced,confirm:true});
-      setMessage('项目预算已保存。');refresh(v=>v+1);
-    }catch(e){setFailure(displayError(e));}finally{setSaving(false);}
-  }
   const times=(at:number)=>new Date(at*1000).toLocaleString();
   return <>
-    {failure && <p role="alert">{failure}</p>}
-    {budget && <><p>累计已结算 {budget.settled_dispatches} 次 · 当前预留 {budget.reserved_dispatches} 次</p>
-      <form className="wd-project-budget-fields" onSubmit={e=>{e.preventDefault();void save();}}>
-        <label>累计派发上限<Input aria-label="累计派发上限" type="number" min={0} max={10000000} step={1} placeholder="不限" value={count} onChange={e=>setCount(e.target.value)}/></label>
-        <label>同时预留上限<Input aria-label="同时预留上限" type="number" min={0} max={10000000} step={1} placeholder="不限" value={concurrent} onChange={e=>setConcurrent(e.target.value)}/></label>
-        <label>费用无法判定时<NativeSelect aria-label="费用无法判定时" value={unpriced} onChange={e=>setUnpriced(e.target.value)}>
-          <option value="allow_unpriced">允许派发并记录缺项</option><option value="block_unpriced">阻止派发</option></NativeSelect></label>
-        <Button size="sm" disabled={saving}>保存项目预算</Button>
-      </form>
-      <p className="wd-settings-note">派发次数按项目累计。当前支持次数、并发与缺少费用依据时的准入策略；项目级金额和 Token 硬上限尚不可用。</p>
-      {budget.entries.length>0 && <details><summary>最近的预算记录</summary><ul>{budget.entries.map(entry=><li key={entry.id}>{entry.tool_version || entry.partner_id || entry.source} · {stateLabel[entry.state] || entry.state} · {entry.outcome} · 预算版本 {entry.policy_revision} · {times(entry.observed_at)} · <code>{entry.id}</code></li>)}</ul></details>}
-    </>}
-    {message&&<p role="status">{message}</p>}
     <div className="wd-project-budget-fields">
       <label>统计区间<NativeSelect value={days} onChange={e=>{setDays(e.target.value);setPage(1);}}>{[1,7,30,90,365].map(v=><option value={v} key={v}>最近 {v} 天</option>)}</NativeSelect></label>
       <label>按项归集<NativeSelect value={group} onChange={e=>{setGroup(e.target.value as Dimension);setFilter('');setPage(1);}}>
@@ -97,7 +165,7 @@ function BudgetDetails({ project }: {project: string}) {
   </>;
 }
 
-export function SettingsProjectBudget(){
+export function SettingsProjectBudget({usageOnly=false}:{usageOnly?:boolean}){
   const [projects,setProjects]=useState<{id:string;name:string}[]>([]);
   const [project,selectProject]=useState('');
   const [error,setError]=useState('');
@@ -116,10 +184,11 @@ export function SettingsProjectBudget(){
     void load().catch(e=>{if(!abort.signal.aborted)setError(displayError(e));});
     return ()=>abort.abort();
   },[]);
-  return <section aria-label="项目预算与用量" className="wd-settings-group wd-settings-card wd-project-budget">
-    <h2>项目预算与用量</h2>
-    <label>项目<NativeSelect aria-label="预算项目" value={project} onChange={e=>selectProject(e.target.value)}>{projects.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</NativeSelect></label>
+  return <>{!usageOnly&&<ApiCredits/>}
+  <section aria-label="项目用量" className="wd-settings-group wd-settings-card wd-project-budget">
+    <h2>项目用量</h2>
+    <label>项目<NativeSelect aria-label="统计项目" value={project} onChange={e=>selectProject(e.target.value)}>{projects.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}</NativeSelect></label>
     {error&&<p role="alert">{error}</p>}
-    {project&&<BudgetDetails key={project} project={project}/>}
-  </section>;
+    {project&&<ProjectUsage key={project} project={project}/>}
+  </section></>;
 }

@@ -15,7 +15,7 @@
   function decision(message,wantsText=false){return new Promise(resolve=>{let d=document.querySelector('#co-dialog');if(!d){d=document.createElement('dialog');d.id='co-dialog';d.className='ctl-dialog';document.body.append(d);}d.innerHTML=`<h2>${wantsText?'记录判断依据':'核对操作'}</h2><pre class="raw-page">${h(message)}</pre>${wantsText?area('理由与依据','note'):''}<div class="dialog-actions"><button class="button secondary" data-co-modal="cancel">取消</button><button class="button primary" data-co-modal="confirm">确认</button></div>`;const finish=value=>{d.close();d.onclick=null;d.oncancel=null;resolve(value);};d.onclick=event=>{const b=event.target.closest('[data-co-modal]');if(!b)return;if(b.dataset.coModal==='cancel')finish(wantsText?null:false);else if(wantsText){const value=d.querySelector('[name=note]').value.trim();if(value)finish(value);}else finish(true);};d.oncancel=event=>{event.preventDefault();finish(wantsText?null:false);};d.showModal();});}
   function leave(){clearTimeout(v.timer);v.generation++;}
   function shell(title,body,{ledger=false}={}){
-    const back=ledger?'#monitor':'#collab',backLabel=ledger?'返回运行监控':'返回旧版协作队列';
+    const back=ledger?'#records':'#collab',backLabel=ledger?'返回对话记录':'返回旧版协作队列';
     return `<div class="page co-ledger-page">
       <a class="detail-back" href="${back}">${icon('back')}${backLabel}</a>
       <div class="page-heading">

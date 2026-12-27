@@ -141,6 +141,7 @@ class Gateway:
                 body.pop('thinking',None);body.pop('reasoning_effort',None);body['enable_thinking']=mode!='off'
             selection=self.task['spec'].get('model_selection')
             if selection and selection['entry'].get('endpoint')!=ENDPOINTS[provider]:raise ValueError('Catalog endpoint differs from approved official recipient')
+            if not self.fake and self.secret is None:raise ValueError('Missing provider credential')
             reserve=request_reserve(provider,body,selection)
             identity=self.store.reserve_request(self.attempt['id'],body,reserve,self.limits)
             if media:self.store.event(self.task['id'],self.attempt['id'],'attachment_wire_observation',{'request_id':identity,'image_parts':media,'comprehension':'NOT_ATTESTED','no_extra_recipient':True})
@@ -154,7 +155,6 @@ class Gateway:
                               'body_sha256':digest(body),'remote_mode_attestation':'UNKNOWN'})
             if self.fake:
                 return self.fake(handler,body,identity,self)
-            if self.secret is None:raise ValueError('Missing provider credential')
             raw=canonical(body).encode()
             request=Request(ENDPOINTS[self.task['spec']['provider']],data=raw,
                             headers={'Content-Type':'application/json','Authorization':'Bearer '+self.secret.reveal_for_provider()})
@@ -195,7 +195,7 @@ class Gateway:
                     reasoning_observed=any((c.get('message') or {}).get('reasoning_content') for c in item.get('choices',[]))
                     try:handler.wfile.write(data)
                     except OSError:pass
-                if finished:self.store.request_result(identity,'COMPLETE',usage)
+                self.store.request_result(identity,'COMPLETE' if finished else 'UNKNOWN',usage if finished else None)
                 self.store.event(self.task['id'],self.attempt['id'],'model_request_receipt',
                                  {'id':identity,'state':'COMPLETE' if finished else 'UNKNOWN','usage':usage,
                                   'finish_reasons':termination,'stream_content_observed':''.join(content),'content_capture_limit':32768})
@@ -207,6 +207,9 @@ class Gateway:
                 handler.wfile.write(canonical({'error':{'message':'Official provider HTTP '+str(exc.code),'type':'provider_error'}}).encode())
                 self.store.event(self.task['id'],self.attempt['id'],'model_request_http_error',{'id':identity,'status':exc.code})
             except Exception as exc:
+                from .api_credit import settle
+                with self.store.write() as db:
+                    settle(db,identity,None,body.get('model'))
                 self.store.event(self.task['id'],self.attempt['id'],'model_request_unknown',{'id':identity,'class':type(exc).__name__})
                 # UNKNOWN reservation remains, so SDK retries are refused locally.
                 raise

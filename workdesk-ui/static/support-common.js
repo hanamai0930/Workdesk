@@ -4,18 +4,18 @@ window.WorkdeskSupport=(()=>{
   const h=esc;
   const request=(route,value)=>api('v1/'+route,value===undefined?undefined:{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(value)});
   async function command(kind,payload){const id=crypto.randomUUID();try{return (await request('command',{id,kind,payload})).receipt;}catch(e){throw Error(e.message+' · 回执 '+id+'；未自动重发。',{cause:e});}}
-  const tabs={records:['#records','对话记录'],workitems:['#work-items','任务'],projects:['#projects','项目与工作区'],monitor:['#monitor','运行与计划']};
+  const tabs={records:['#records','对话记录'],projects:['#projects','项目与任务'],planning:['#planning','计划']};
   const recordTabs={records:['#records','历史记录'],drafts:['#drafts','草稿箱']};
-  const runTabs={monitor:['#monitor','运行'],planning:['#planning','计划']};
-  const supportOwners=new Set(['records','workitems','projects','planning','files','results','monitor','libraries']);
+  const runTabs={planning:['#planning','计划']};
+  const supportOwners=new Set(['records','workitems','projects','planning','files','results','libraries']);
   const monitorTools=new Set(['collab','control','history','operations']);
   function managementRoute(value=location.hash){
     const [page,view]=value.replace(/^#/,'').split('/');
-    if(page==='work-items')return view&&view!=='all'?'':'workitems';
+    if(page==='work-items')return 'projects';
     if(page==='records'||page==='drafts'||page==='archives'||page==='chat'&&view==='records'||page==='work'&&['records','archives'].includes(view))return 'records';
     if(page==='work'&&view==='project')return 'projects';
-    if(page==='planning'||page==='schedules'||monitorTools.has(page))return 'monitor';
-    if(page==='results'&&!view)return 'workitems';
+    if(page==='planning'||page==='schedules')return 'planning';
+    if(page==='results'&&!view)return 'projects';
     return Object.hasOwn(tabs,page)?page:'';
   }
   const sectionLinks=active=>Object.entries(tabs).map(([id,[href,name]])=>

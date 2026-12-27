@@ -138,10 +138,7 @@ func (a *App) toolCommandMemoryAccess(command map[string]any, memoryAccess int) 
 				return e
 			}
 		case "budget.save":
-			receipt, e = saveProjectBudget(s, id, p)
-			if e != nil {
-				return e
-			}
+			return errors.New("项目用量仅作统计。请在设置中管理 API 额度。")
 		case "schedule.tool-create", "schedule.tool-state":
 			receipt, e = a.scheduleCommand(s, id, kind, p)
 			if e != nil {

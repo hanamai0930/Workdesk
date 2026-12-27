@@ -4,7 +4,6 @@
   const v={data:null,projects:[],records:[],available:[],recordsLoad:0,resources:null,presets:[],teamDraft:null,handoffDraft:null,handoffOpen:false,textDraft:null,textOpen:false,unitDraft:null,unitOpen:false,fileDraft:null,fileOpen:false,deliveryPreview:null,taskUsage:null,error:'',busy:false,loadingControls:null,controls:null,seq:0};
   let compactProject=null,compactHeading=null,compactSettings=null;
   const independentTabs={overview:'概览',runtime:'运行与控制',delivery:'交付记录',settings:'任务设置',usage:'额度消耗'};
-  const taskFilters={project:'all',state:'all'};
   const states=[['OPEN','进行中'],['PAUSED','已暂停'],['CANCELLED','已取消']];
   const current=()=>{
     const p=location.hash.split('/');
@@ -1913,8 +1912,8 @@
     if(runtime==='WAITING_INPUT')return '等待审批或补充';
     if(runtime==='RUNNING'||flow?.running)return '执行中';
     if(flow?.record?.state==='SCHEDULED')return '等待预约启动';
-    if(flow?.delivery?.state==='SAVED'||flow?.result_evidence_current&&flow.delivery?.state==='CURRENT')return '交付已保存';
     if(flow?.record?.state==='PAUSED')return '流程已暂停';
+    if(flow?.delivery?.state==='SAVED'||flow?.result_evidence_current&&flow.delivery?.state==='CURRENT')return '交付已保存';
     return '方案已保存';
   }
 
@@ -2060,7 +2059,7 @@
     const pendingTask=item.runtime?.pending_task_id||pending?.task_id;
     if(pendingTask)return `<a class="wi-primary-action" href="${runHref({task_id:pendingTask})}">查看待处理</a>`;
     if(['NEEDS_RECONCILIATION','EXIT_UNPROVED'].includes(item.runtime?.state))
-      return '<a class="wi-primary-action" href="#monitor">查看运行状态</a>';
+      return '<a class="wi-primary-action" href="#settings/operations">运行与恢复</a>';
     if(hasDelivery(item)&&tab!=='delivery')return `<a class="wi-primary-action" data-team-tab="delivery" href="${teamworkHref(item,'delivery')}">查看成果</a>`;
     return '';
   }
@@ -2068,7 +2067,7 @@
   function quickTeamActions(item){
     const notice=v.changedStep?.plan===item.teamwork.plan.id?v.changedStep.text:'';
     return `<div class="sp-actions">${item.teamwork.can_change_partner?S.button('调整步骤伙伴','type="button" data-open-step-partners'):''}
-      ${item.project_id&&item.state==='OPEN'&&item.teamwork.plan.mode==='fixed'&&!item.teamwork.plan.file_handoffs?.length?`<a class="wi-work-return" href="#planning/cooperation/${encodeURIComponent(item.id)}">设置重复计划</a>`:''}</div><div data-step-partners><span role="status">${h(notice)}</span></div>`;
+      ${item.project_id?`<a class="wi-work-return" href="#planning/project/${encodeURIComponent(item.project_id)}">查看计划</a>`:''}</div><div data-step-partners><span role="status">${h(notice)}</span></div>`;
   }
 
   function traceOverview(item){
@@ -2273,7 +2272,7 @@
   }
   function cooperationPath(item){
     const {origin}=current();
-    const back=origin==='records'?['#records','返回对话记录']:origin==='tasks'?['#work-items','返回任务列表']:
+    const back=origin==='records'?['#records','返回对话记录']:origin==='tasks'?['#projects/tasks','返回任务列表']:
       [itemHref(item),item.project_id?'返回项目概览':'返回任务列表'];
     const fromConversation=!origin&&item.cooperation_conversation;
     const link=`<a${fromConversation?'':' class="wi-work-return"'} href="${h(back[0])}">${back[1]}</a>`;
@@ -2423,12 +2422,7 @@
     </div>`;
   }
   function projectTaskStatus(item){
-    if(item.state==='READY_FOR_ACCEPTANCE'||item.pause_reason)return item.pause_reason||'旧任务已暂停，可查看交付或重新打开。';
-    if(item.state==='ACCEPTED')return '已结束';
-    if(item.state==='OPEN'){
-      return item.delivery_saved||item.result_task_id?'已交付':item.mode?'方案已保存':'已登记';
-    }
-    return states.find(([key])=>key===item.state)?.[1]||'待查看';
+    return [item.progress_state||item.pause_reason||'已登记',item.progress_reason].filter(Boolean).join(' · ');
   }
   function contextualTaskHref(item,origin,tab='controls'){
     return item.mode||item.cooperation_conversation?teamworkHref(item,tab,origin):
@@ -2456,25 +2450,6 @@
       await S.refreshChrome();
     });
   });
-  function taskDirectoryRows(){
-    const {project,state}=taskFilters;
-    const rows=v.data.work_items.filter(item=>(project==='all'||(item.project_id||'unfiled')===project)&&
-      (state==='all'||item.state===state));
-    return `<p class="wi-directory-count" role="status">${rows.length} 项任务</p>${rows.length?
-      `<div class="wi-directory-list">${rows.map(item=>{
-        const mode=teamworkModes[item.mode]||'';
-        const goal=item.next_step||item.goal;
-        const acceptance=item.result_task_id?`#results/${encodeURIComponent(item.result_task_id)}/from-tasks`:
-          item.delivery_saved?teamworkHref(item,'delivery','tasks'):'';
-        return `<article class="wi-directory-row" data-task-directory-item="${h(item.id)}">
-          <div><a class="wi-directory-title" href="${contextualTaskHref(item,'tasks')}">${h(item.title)}</a>
-          <p class="wi-directory-meta">${h(projectName(item.project_id))}${mode?` · ${h(mode)}`:''}</p>
-          ${goal?`<p class="wi-directory-goal">${h(goal)}</p>`:''}</div>
-          <div class="wi-directory-status"><span class="wi-project-state">${h(projectTaskStatus(item))}</span>
-          ${acceptance?`<a href="${acceptance}">查看成果</a>`:''}${deleteTaskButton(item)}</div>
-        </article>`;
-      }).join('')}</div>`:'<p class="sp-empty">没有匹配的任务。</p>'}`;
-  }
   function taskRequestFields(focus){
     return `${S.text('任务目标','goal','','required maxlength="16000" placeholder="说说要完成什么…"'+(focus?' autofocus':''))}
       <details class="wi-task-more"><summary>调整名称和完成要求</summary>
@@ -2500,23 +2475,16 @@
     if(field.name==='goal')prepareTask(field.form);
     else delete field.dataset.suggested;
   });
-  const directoryHeading='<header class="sp-heading"><div><h1>任务</h1><p>查看普通任务和各个项目的进度和交付记录。</p></div></header>';
+  const directoryHeading='<header class="sp-heading"><div><a href="#projects">‹ 项目与任务</a><h1>新建任务</h1></div></header>';
   function taskDirectory(){
-    const activeProjects=new Set(v.projects.map(p=>p.id));
-    if(!['all','unfiled'].includes(taskFilters.project)&&!activeProjects.has(taskFilters.project))taskFilters.project='all';
-    return `<section class="sp-page wi-directory" aria-label="任务总览">${S.nav('workitems')}
+    return `<section class="sp-page wi-directory" aria-label="新建任务">${S.nav('workitems')}
       ${directoryHeading}
       ${v.error?`<p class="sp-error" role="alert">${h(v.error)}</p>`:''}
-      <div class="wi-directory-filters" data-task-directory-filters>
-        ${S.select('项目','project',[['all','全部项目'],['unfiled','普通任务'],...v.projects.map(p=>[p.id,p.name])],taskFilters.project)}
-        ${S.select('任务状态','state',[['all','全部状态'],...states],taskFilters.state)}
-      </div>
-      <div data-task-directory-results>${taskDirectoryRows()}</div>
-      <details class="sp-card wi-directory-create" ${v.data.work_items.length?'':'open'}><summary>新建任务</summary>
-        <form id="work-item-create">${taskRequestFields(false)}
-          <button type="submit">保存新任务</button>
-        </form>
-      </details>
+      <form id="work-item-create" class="sp-card wi-directory-create">
+        ${S.select('所属项目','project_id',[['','未归项目'],...v.projects.map(p=>[p.id,p.name])],'')}
+        ${taskRequestFields(true)}
+        <button type="submit">保存新任务</button>
+      </form>
     </section>`;
   }
   function projectOverview(project,source){
@@ -2524,14 +2492,19 @@
     const discussions=v.records.filter(row=>!['task','partner_run'].includes(row.kind));
     const executions=v.records.filter(row=>['task','partner_run'].includes(row.kind));
     const returnTo=source?workReturnTask(executions.filter(row=>row.independent_work),source):null;
-    const taskLinks=tasks.map(task=>`<div class="wi-project-task-row"><a class="wi-project-task"
-      href="${task.cooperation_conversation?cooperationHref(task.id):contextualTaskHref(task,'project')}" aria-label="${h(task.title)}">
-      <div><strong>${h(task.title)}</strong>${task.mode?`<span class="wi-project-mode">${h(teamworkModes[task.mode]||'合作任务')}</span>`:''}
-        ${task.next_step||task.goal?`<p>${h(task.next_step||task.goal)}</p>`:''}</div>
-      <span class="wi-project-state" data-delivered="${task.delivery_saved||task.state==='ACCEPTED'}">${h(projectTaskStatus(task))}</span>
-      <span class="wi-project-arrow" aria-hidden="true">›</span></a>
-      <div class="wi-directory-status">${task.cooperation_conversation?`<a class="wi-project-task-detail" href="${contextualTaskHref(task,'project')}"
-        aria-label="任务详情 · ${h(task.title)}">任务详情</a>`:''}${deleteTaskButton(task)}</div></div>`).join('');
+    const taskLinks=tasks.map(task=>{
+      const title=task.summary_title||task.title;
+      const href=task.progress_action==='delivery'?contextualTaskHref(task,'project','delivery'):
+        ['reply','files'].includes(task.progress_action)?workConversation(task.progress_task_id):
+        task.progress_action==='request'&&!task.cooperation_conversation?(task.mode?runHref({task_id:task.progress_task_id}):workConversation(task.progress_task_id)):
+        task.cooperation_conversation?cooperationHref(task.id):contextualTaskHref(task,'project');
+      return `<div class="wi-project-task-row"><a class="wi-project-task" href="${h(href)}" aria-label="${h(title)}">
+        <div><strong>${h(title)}</strong><p>${h([task.partner_names?.join('、'),S.when(task.progress_at||task.updated)].filter(Boolean).join(' · '))}</p></div>
+        <span class="wi-project-state" data-delivered="${task.progress_action==='delivery'}">${h(projectTaskStatus(task))}</span>
+        <span class="wi-project-arrow" aria-hidden="true">›</span></a>
+        <details class="wi-directory-status"><summary>更多</summary><a class="wi-project-task-detail" href="${contextualTaskHref(task,'project')}"
+          aria-label="任务详情 · ${h(title)}">任务详情</a>${deleteTaskButton(task)}</details></div>`;
+    }).join('');
     return `<section class="sp-page wi-project-page" aria-label="项目概览">
       <div class="wi-project-links"><a class="wi-project-back" href="#projects">‹ 所有项目</a>${workReturnLink(returnTo)}</div>
       <header class="wi-project-hero"><div><p>项目概览</p><h1>${h(name)}</h1></div><div class="wi-project-actions">
@@ -2607,7 +2580,7 @@
       return;
     }
     const sourceTask=workReturnTask(item.records||[],c.fromWork);
-    const back=c.origin==='tasks'?['#work-items','返回任务列表']:
+    const back=c.origin==='tasks'?['#projects/tasks','返回任务列表']:
       c.origin==='project'&&project?[projectHref(project),'返回项目概览']:null;
     const links=[back?`<a class="wi-work-return" href="${back[0]}">${back[1]}</a>`:'',workReturnLink(sourceTask)].filter(Boolean);
     $('#main').innerHTML=`<section class="sp-page" aria-label="任务详情">
@@ -2966,8 +2939,14 @@
       if(!active())return;
       if(work&&(data.partnerRunId||data.partnerNative)){
         compactProject=data.projectId||null;
+        const attempts=data.nativeAttempts||(data.partnerRunId?[{run_id:data.partnerRunId}]:[]);
+        const rows=attempts.map((attempt,index)=>`<li>第 ${index+1} 回合
+          ${attempt.started?h(S.when(attempt.started)):''} ${attempt.state?h(S.state(attempt.state)):''}
+          ${attempt.run_id?`<a class="wk-button" href="#work/partners/run/${encodeURIComponent(attempt.run_id)}${c.origin==='records'?'/from-records':''}">查看运行详情</a>`:
+            h(attempt.reason||'未找到对应运行。')}</li>`).join('');
         $('#main').innerHTML=window.WorkdeskConversationDetail.render({...fallback,...data,...back,tabs:[],
-          panelContent:`<section class="wd-detail-panel"><p>${data.partnerRunId?'此工作的原生结果、工具请求与用量保存在同一运行记录中。':'原生运行归属待核对，保留原记录，没有重新发送。'}</p><a class="wk-button" href="${data.partnerRunId?'#work/partners/run/'+encodeURIComponent(data.partnerRunId):'#settings/operations'}">${data.partnerRunId?'打开原生运行':'运行与恢复'}</a></section>`});
+          panelContent:`<section class="wd-detail-panel"><p>${attempts.length>1?'这项工作有多个回合，请按时间选择。':attempts.length?'本次工作保存的运行记录':'尚未找到原生运行回合。'}</p>
+          ${rows?`<ol>${rows}</ol>`:''}</section>`});
         return;
       }
       compactProject=data.projectId||null;
@@ -3002,6 +2981,7 @@
       .forEach(window.WorkdeskReact.release);
     if(c.conversation)return await openCooperation(c);
     cooperationView=null;
+    if(location.hash==='#work-items'||location.hash==='#work-items/'){location.replace('#projects');return;}
     if(c.detail){
       v.data=null;v.loadingControls=null;
       return await loadCompact(c,seq);
@@ -3058,7 +3038,7 @@
       !(v.controls?.item===c.id&&['cooperation','plan-editor','preparation'].some(key=>v.controls.open.has(key)));
     if(lightweight)params.set('view','controls');
     const [data,projects,records,resources,scenes]=await Promise.all([
-      projectTasks||S.request(c.id?'work-items?'+params:c.project?'work-items/history?'+params:'work-items/history?scope=all'),
+      projectTasks||S.request(c.id?'work-items?'+params:c.project?'work-items/history?'+params:'work-items/history'),
       S.request('projects'),
       c.project?S.request('record-catalog?'+new URLSearchParams({scope:'project',project:c.project,limit:'100'})):null,
       c.id?S.request('execution-resources?'+new URLSearchParams({item:c.id})):null,
@@ -3166,13 +3146,6 @@
       }
     });
   });
-  document.addEventListener('change',event=>{
-    const select=event.target.closest('[data-task-directory-filters] select');
-    const results=$('#main [data-task-directory-results]');
-    if(!current().active||!select||!results)return;
-    taskFilters[select.name]=select.value;
-    results.innerHTML=taskDirectoryRows();
-  });
   document.addEventListener('click',event=>{
     const button=event.target.closest('[data-project-create],[data-project-create-close]');
     const dialog=$('#main [data-project-create-dialog]');
@@ -3211,7 +3184,7 @@
     }
     act(async()=>{
     const data=Object.fromEntries(new FormData(f)),c=current(),item=v.data.work_items[0];
-    if(f.id==='work-item-create'){const r=await S.command('work-item.create',{...data,project_id:c.project});location.hash='#work-items/item/'+r.work_item.id;return;}
+    if(f.id==='work-item-create'){const r=await S.command('work-item.create',{...data,project_id:c.project||data.project_id||null});location.hash='#work-items/item/'+r.work_item.id;return;}
     if(f.id==='work-item-edit'){
       const revision=Number(f.dataset.taskEditorRevision??item.revision);
       await S.command('work-item.update',{id:item.id,revision,changes:{...data,project_id:data.project_id||null}});

@@ -98,13 +98,6 @@ func (a *App) coordClaim(p *coordPlan, n *coordNode) error {
 			row.Reason = err.Error()
 			return saveCoordPlan(s, current)
 		}
-		if _, err := checkBudget(s, p.ProjectID, "UNPRICED_EXECUTION"); err != nil {
-			if row.Reason == err.Error() {
-				return nil
-			}
-			row.Reason = err.Error()
-			return saveCoordPlan(s, current)
-		}
 		if row.Dispatch == nil {
 			row.Dispatch = map[string]any{}
 		}

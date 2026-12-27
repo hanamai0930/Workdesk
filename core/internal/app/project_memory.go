@@ -40,6 +40,7 @@ type memorySource struct {
 	Partner     string             `json:"partner_id,omitempty"`
 }
 type memoryRecord struct {
+	Annotation     string          `json:"annotation,omitempty"`
 	Category       string          `json:"category,omitempty"`
 	Detail         string          `json:"detail,omitempty"`
 	Author         string          `json:"author,omitempty"`
@@ -339,6 +340,9 @@ func applyMemory(s *storage.Session, command, kind string, p map[string]any) (ma
 	}
 	row := memoryRecord{ID: "memory:" + ID(), Project: project, State: "ACTIVE"}
 	id := str(p["id"])
+	if id != "" && kind == "memory.save" {
+		return nil, errors.New("记忆原文只读，请追加补充或纠正")
+	}
 	if id != "" || (kind != "memory.save" && kind != "memory.merge") {
 		rev := number(p["revision"])
 		if rev < 1 {
@@ -401,6 +405,12 @@ func applyMemory(s *storage.Session, command, kind string, p map[string]any) (ma
 		if e := memoryMetadata(&row, p); e != nil {
 			return nil, e
 		}
+	case "memory.retain":
+		retained, ok := p["retained"].(bool)
+		if !ok || row.State != "ACTIVE" || len(p) != 5 {
+			return nil, errors.New("请核对记忆和保留状态")
+		}
+		row.Retained = retained
 	case "memory.archive":
 		archived, ok := p["archived"].(bool)
 		if !ok {

@@ -8,7 +8,7 @@ import type { Usage } from './settings-usage';
 import { formatMoney } from '../lib/format';
 import { coreClient, type InstanceIdentity } from '../core/client';
 import { initialIdentity } from '../core/launch';
-import { Download } from 'lucide-react';
+import { Download, BookOpen, NotebookPen, Trash2, History, ListChecks } from 'lucide-react';
 
 const quotaNumber=new Intl.NumberFormat('zh-CN');
 
@@ -163,7 +163,7 @@ export function QuotaPopup({id='wd-quota-popup',className='wk-rail-button',label
       </div>)}
       {readState==='ready'&&!models.length&&!balances.length&&<p>近 7 天无用量记录。</p>}
       {message&&<p role="status">{message}</p>}
-      <a href="#settings/usage" onClick={()=>panel.current?.hidePopover()}>用量与预算明细</a>
+      <a href="#settings/usage" onClick={()=>panel.current?.hidePopover()}>用量与 API 额度</a>
     </div>
   </>;
 }
@@ -243,7 +243,7 @@ export function WorkspaceRail({home=false,more,account}:{home?:boolean;more:Reac
     {link(LibraryBig,'资料空间','#resources/library','resource')}
     {link(ClipboardList,'工作与记录','#records','management')}
     {link(Plug,'插件与 Skills','#extensions')}
-    {link(Clock3,'计划与预约','#planning')}
+    {link(Clock3,'计划','#planning')}
     <i className={home?'line':'wk-rail-divider'} aria-hidden="true"/>
     {link(Shield,'维护中心','#maintenance')}
     {more}
@@ -278,14 +278,20 @@ export function Shell() {
   const section=hash.slice(1).split('/')[0];
   const chrome=document.body.hasAttribute('data-v21-chrome');
   const conversation=['work','chat'].includes(section);
-  const recordsSection=conversation||['files','records','drafts','work-items','projects','planning','results','monitor'].includes(section);
+  const recordsSection=conversation||['records','drafts','work-items','projects','results'].includes(section);
+  const category=section==='planning'?'计划':section==='files'?'资料空间':recordsSection?'工作与记录':'';
   const settingsParent=({libraries:'storage',management:'records',connect:'chat',archives:'records',providers:'partners'} as Record<string,string>)[section];
-  const singleRail=chrome&&!recordsSection&&!['settings','management','libraries','discussion'].includes(section);
-  const nav=[
-    ['资料',[['files','项目文件',Folder]]],
-    ['工作',[['records','对话记录',MessageSquare],['drafts','草稿箱',SquarePen],['work-items','任务',ClipboardList],['projects','项目与工作区',Folder],['planning','计划与预约',Clock3],
-      ['monitor','运行监控',Gauge]]],
+  const singleRail=chrome&&!category&&!['settings','management','libraries','discussion'].includes(section);
+  const nav=section==='planning' ? [
+    ['planning','我的计划',Clock3],['planning/changes','变更记录',ListChecks],['planning/history','执行记录',History],
+  ] as const : section==='files' ? [
+    ['resources/library','资料库',Folder],['resources/knowledge','知识库',BookOpen],['resources/memory','记忆与项目接续',BookOpen],
+    ['resources','笔记与收藏',NotebookPen],['resources/recent','最近',Clock3],['resources/trash','回收站',Trash2],['files','项目文件',Folder],
+  ] as const : [
+    ['records','对话记录',MessageSquare],['drafts','草稿箱',SquarePen],['projects','项目与任务',Folder],
   ] as const;
+  const current=section==='planning' ? (hash.match(/^#(planning\/(?:history|changes))(?:[/?]|$)/)?.[1] || 'planning') :
+    section==='files'?'files':section==='drafts'?'drafts':section==='projects'||section==='results'||section==='work-items'&&!hash.includes('from-records')?'projects':'records';
   return <>
     <div className="wk-topbar">
       {chrome&&<span className="wk-v21-brand"><WorkspaceBrand/></span>}
@@ -329,7 +335,7 @@ export function Shell() {
           <Button variant="ghost" className="wk-account" data-wb-menu="app" aria-haspopup="menu" aria-expanded="false" aria-label="应用与设置">W</Button>
         </div>
       </nav>}
-      <aside className="wk-sidebar" id="sidebar" aria-label={recordsSection?'工作与记录':'导航'}>
+      <aside className="wk-sidebar" id="sidebar" aria-label={category||'导航'}>
         {!chrome&&<>
         <div className="wk-brand">Workdesk<Button variant="ghost" size="icon" className="wk-icon" data-wb="search" aria-label="搜索对话" title="搜索对话"><Search/></Button><Button variant="ghost" size="icon" className="wk-icon wk-sidebar-close" data-wb="sidebar" aria-label="关闭导航侧栏" title="收起侧栏"><PanelLeft/></Button></div>
         <Button variant="ghost" className="wk-new" data-wb="new"><SquarePen/><span id="wb-new-label">新聊天</span></Button>
@@ -351,12 +357,11 @@ export function Shell() {
             <a href="#settings/storage" aria-current={settingsParent==='storage'?'page':undefined}><Folder/>本地存储与恢复</a>
           </section>
         </nav>}
-        {chrome&&recordsSection&&<nav className="wk-v21-sidebar" aria-label="工作与记录">
-          <h2>工作与记录</h2>
-          {nav.map(([group,items])=><section key={group}><div>{group}</div>
-            {items.map(([path,label,Icon])=><a key={path} href={'#'+path} aria-current={hash==='#'+path||hash.startsWith('#'+path+'/')||(conversation&&path==='records')?'page':undefined}>
-              <Icon aria-hidden="true"/>{label}
-            </a>)}</section>)}
+        {chrome&&category&&<nav className="wk-v21-sidebar" aria-label={category}>
+          <h2>{category}</h2>
+          <section>{nav.map(([path,label,Icon])=><a key={path} href={'#'+path} aria-current={current===path?'page':undefined}>
+            <Icon aria-hidden="true"/>{label}
+          </a>)}</section>
         </nav>}
       </aside>
       <SidebarResize/>

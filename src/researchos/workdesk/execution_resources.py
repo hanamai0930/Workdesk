@@ -23,7 +23,8 @@ class ExecutionResources:
         return self.quota_readers + sum(process.poll() is None for process in self.qwen_quota_logins.copy().values())
 
     def handlers(self):
-        return {'resource.member-save':self.member_save,'resource.quota-save':self.quota_save,
+        from .api_credit import save as save_credit
+        return {'resource.api-credit-save':save_credit,'resource.member-save':self.member_save,'resource.quota-save':self.quota_save,
                 'resource.connection-save':self.connection_save,'resource.connection-register':self.connection_register,
                 'resource.partner-defaults':self.partner_defaults,'resource.planning-preview':self.planning_preview}
 

@@ -62,7 +62,7 @@ export function DiagnosticExport() {
       <dt>待处理作业</dt><dd>{report.pending_tool_jobs}</dd>
       <dt>备份状态</dt><dd>{states[report.backup_state] || report.backup_state}</dd>
     </dl><details><summary>查看完整诊断数据</summary><pre>{JSON.stringify(report,null,2)}</pre></details>
-      <p>{report.pending_tool_jobs>0?'先在运行监控核对原作业，再重试需空闲的操作。':'若操作结果未知，可用原命令号查询回执。'} <a href="#monitor">运行监控</a></p>
+      <p>{report.pending_tool_jobs>0?'先在运行与恢复核对原作业，再重试需空闲的操作。':'若操作结果未知，可用原命令号查询回执。'} <a href="#settings/operations">运行与恢复</a></p>
       <Button variant="outline" onClick={()=>downloadJson(report,'workdesk-diagnostics.json')}>保存当前摘要</Button></>}
     {info && <p role="status">{info}</p>}
   </div>;

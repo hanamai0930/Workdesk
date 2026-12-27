@@ -1,0 +1,28 @@
+@scope ([data-ui-module="workbench"]) {
+  .wd-task-plans { container-type:inline-size; margin-inline:auto; max-width:1100px; color:var(--ink); }
+  .wd-task-plans :is(header,.wd-plan-actions) { display:flex;align-items:center;gap:6px;flex-wrap:wrap; }
+  .wd-task-plans header { justify-content:space-between;margin-bottom:18px; }
+  .wd-task-plans h2 { white-space:nowrap;margin:0; }
+  .wd-task-plans :is(fieldset,.wd-plan-target) { display:grid;min-width:0;gap:14px;border:0;padding:0; }
+  .wd-task-plans :is(p,h3,summary) { overflow-wrap:anywhere; }
+  .wd-task-plans label { display:grid;gap:6px;min-width:0;font-size:14px; }
+  .wd-task-plans :is(input,select,textarea) { min-width:0;width:100%;max-width:100%;border:1px solid var(--line);
+    background:var(--panel);color:inherit;font:inherit;line-height:1.5;padding:8px 10px;border-radius:8px; }
+  .wd-task-plans textarea { resize:vertical; }
+  .wd-task-plans input[type="search"] { width:min(100%,360px);margin-bottom:10px; }
+  .wd-task-plans :is(small,time,.wd-plan-row>span) { color:var(--sub,var(--muted-foreground));font-size:12px; }
+  .wd-task-plans :is(.wd-plan-delete,[role="alert"]) { color:var(--danger,#c23535); }
+  .wd-plan-row { display:grid;align-items:center;grid-template-columns:minmax(100px,1.8fr) minmax(65px,1fr) auto auto;
+    gap:12px;min-height:58px;padding:10px 0;border-bottom:1px solid var(--line); }
+  .wd-plan-row .wd-plan-actions { justify-content:flex-end; }
+  .wd-plan-row :is(.wd-plan-title,span,time) { min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis; }
+  .wd-plan-title { display:block;text-align:left;font-weight:600;color:inherit;border:0;background:none;padding:6px 0;cursor:pointer; }
+  .wd-plan-title:hover { text-decoration:underline; }
+  .wd-plan-old { margin-top:24px; }
+  .wd-plan-old summary { cursor:pointer;padding:8px 0; }
+  .wd-plan-old pre { white-space:pre-wrap;overflow-wrap:anywhere;max-height:16rem;overflow:auto;font:inherit; }
+  @container (max-width: 760px) {
+    .wd-plan-row { grid-template-columns:minmax(0,1fr) auto;gap:4px 10px; }
+    .wd-plan-row :is(.wd-plan-title,.wd-plan-actions) { grid-column:1/-1;justify-content:flex-start; }
+  }
+}

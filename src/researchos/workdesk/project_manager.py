@@ -72,8 +72,9 @@ class Projects:
                 SELECT s.project_id,'project_conversations' FROM record_scopes s
                 JOIN collaboration c ON c.kind='ui_chat' AND c.id=s.record_id WHERE s.kind='chat'
                 UNION ALL SELECT data->>'$.value.project','drafts' FROM collaboration WHERE kind='ui_draft'
+                UNION ALL SELECT data->>'$.project_id','drafts' FROM collaboration WHERE kind='task_plan'
                 UNION ALL SELECT data->>'$.project_id','goals' FROM collaboration
-                    WHERE kind='goal_job' AND data->>'$.state'!='CANCELLED'
+                    WHERE kind IN ('goal_job','partner_plan') AND data->>'$.state'!='CANCELLED'
                 UNION ALL SELECT data->>'$.workspace_parent_id','children' FROM collaboration
                     WHERE kind='work_project' AND NOT coalesce(data->>'$.removed',0)
                 UNION ALL SELECT data->>'$.project_id','workspace_records' FROM collaboration
@@ -134,7 +135,7 @@ class Projects:
         if links['project_conversations']:
             return '项目仍有聊天' + advice
         if links['work_items']:
-            return f"项目有 {links['work_items']} 个工作任务，含历史任务。请到「工作与记录 → 任务」查看。"
+            return f"项目有 {links['work_items']} 个工作任务，含历史任务。请到「工作与记录 → 项目与任务」查看。"
         if links['records'] or links['drafts'] or links['goals']:
             return '项目仍有记录或草稿，或被目标使用' + advice
         if links['file_selections']:

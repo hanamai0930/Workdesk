@@ -8,7 +8,7 @@ export type Source = {
 };
 export type MemoryLink={kind:string;id:string};
 export type Memory = {
-  id:string;supersedes?:string;revision:number;project_id?:string;title:string;body:string;state:string;area:string;
+  id:string;annotation?:'supplement'|'correction';supersedes?:string;revision:number;project_id?:string;title:string;body:string;state:string;area:string;
   sources?:Source[];record_type?:string;formation?:string;links?:MemoryLink[];condition?:string;lifecycle?:string;
   source_quote?:string;updated?:number;category?:Category;author?:string;private_partner?:string;retained?:boolean;
   occurred?:number;status?:string;detail?:string;faded?:boolean;subject?:string;topic_id?:string;applies_to?:string;reason?:string;

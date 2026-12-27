@@ -11,7 +11,6 @@
     files:{routes:['files'],scripts:['files-page.js'],styles:['files-page.css']},
     records:{routes:['records'],scripts:['records-page.js'],styles:['records-page.css']},
     results:{routes:['results'],scripts:['results-page.js'],styles:['results-page.css']},
-    monitor:{routes:['monitor'],scripts:['monitor-page.js'],styles:['monitor-page.css']},
     projects:{routes:['projects'],scripts:['projects-page.js'],styles:['projects-page.css']},
     planning:{routes:['planning'],scripts:['planning-page.js'],styles:['planning-page.css']},
     libraries:{routes:['libraries'],scripts:['libraries-page.js'],styles:['libraries-page.css']},
@@ -49,7 +48,11 @@
   // Native Work-only floating selectors; portal roots retain workbench scope.
   definitions.workbench.sources.push('../frontend/modules/work-model-picker.tsx');
   definitions.workbench.styles.push('../frontend/modules/work-model-picker.css');
+  definitions.workbench.sources.push('../frontend/modules/task-plans.tsx', '../frontend/core/task-plans.ts');
+  definitions.workbench.styles.push('../frontend/modules/task-plans.css');
   const chatModule = definitions['workspace-chat'];
+  chatModule.sources.push('../frontend/modules/workspace-plan.tsx','../frontend/modules/plan-notices.tsx');
+  chatModule.styles.push('../frontend/modules/workspace-plan.css');
   chatModule.sources.push('../frontend/modules/workspace-catalog.ts');
   chatModule.routes.push('official-chat');
   chatModule.sources.push('../frontend/modules/workspace-mentions.ts', '../frontend/modules/workspace-units.ts', '../frontend/modules/workspace-chat-send.tsx',

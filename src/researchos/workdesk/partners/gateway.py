@@ -160,9 +160,13 @@ def gemini_response(body: dict) -> dict:
 class RunGateway:
     def __init__(self, api_key: str, model: str, *, emit=lambda **v: None, binding=None,
                  allowed_models=None, upstream=None, _test_upstream=False, api_provider=None,
-                 provider_snapshot=None, catalog_sha256=None, antigravity_deepseek=False, grok_deepseek=False):
+                 provider_snapshot=None, catalog_sha256=None, antigravity_deepseek=False, grok_deepseek=False, credit=None):
         self.provider = provider_for(api_provider, snapshot=provider_snapshot, catalog_sha256=catalog_sha256)
         self.provider_id = self.provider["id"]
+        self.credit = credit
+        self.credit_lock = threading.Lock()
+        if credit is not None and credit['provider'] != self.provider_id:
+            raise ValueError('API 额度来源与本次工作连接不符。')
         if antigravity_deepseek and self.provider_id != "deepseek":
             raise ValueError("Antigravity's DeepSeek wire requires the frozen DeepSeek provider")
         self.antigravity_deepseek = antigravity_deepseek
@@ -333,6 +337,26 @@ class RunGateway:
             common.update(native_model_alias=selected, reasoning_mode="disabled")
         elif self.grok_deepseek and wire == "chat_completions":
             common["reasoning_mode"] = "disabled"
+        if self.credit is not None and wire != 'models' and operation != 'countTokens':
+            # This lock is per worker and held until the single, final receipt.
+            # The database reservation independently excludes other workers.
+            from ..api_credit import EXHAUSTED, UNKNOWN, UNMETERED
+            with self.credit_lock:
+                if self.closed.is_set():
+                    return
+                error = (UNKNOWN if self.credit.get('uncertain') else EXHAUSTED if self.credit['remaining'] == '0'
+                         else UNMETERED if wire in ('search','fetch') else '')
+                if error:
+                    self.emit(type='event', kind='api_credit_blocked', message=error, **common)
+                    return handler.send_json(402, {'error': {'message':error}})
+                self.credit['uncertain'] = True
+                return self._forward(handler, body, stream, wire, translated, endpoint, common, self.credit)
+        if self.credit is not None:
+            common['credit_free'] = True
+        return self._forward(handler, body, stream, wire, translated, endpoint, common, None)
+
+    def _forward(self, handler, body, stream, wire, translated, endpoint, common, credit):
+        attempt = common['request_id']
         self.emit(type="event", kind="model_request_intent", **common)
         headers = {"Content-Type": "application/json"}
         auth_type = self.provider.get("auth_by_wire", {}).get(wire, self.provider["auth"]["type"])
@@ -391,7 +415,14 @@ class RunGateway:
         finally:
             # Exactly one receipt per HTTP request. Missing or incomplete usage
             # stays unknown; an official numeric zero is retained as zero.
-            self.emit(type="event", kind="model_usage", **common, upstream_request_id=upstream_request_id, **usage.fields())
+            receipt = usage.fields()
+            if credit is not None:
+                from ..api_credit import remaining_after
+                remaining = remaining_after(credit, receipt['usage'], self.model, wire)
+                if remaining is not None:
+                    credit.update(remaining=remaining, uncertain=False)
+                    receipt['credit_remaining'] = remaining
+            self.emit(type="event", kind="model_usage", **common, upstream_request_id=upstream_request_id, **receipt)
             with self.lock:
                 self.active.discard(response)
             response.close()

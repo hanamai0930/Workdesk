@@ -1,3 +1,5 @@
+import {takePlan,type PlanRow} from '../core/task-plans';
+import {discussionLead,PlanChooser,requestedPlan,SelectedPlan,type PlanSelection} from './workspace-plan';
 import {Handoff} from './workspace-handoff';
 import {TeamActions,TeamReply,TeamRequest} from './workspace-partner-stream';
 import {useReceiptStyle} from './workspace-receipt-preference';
@@ -9,6 +11,7 @@ import {Button} from '../components/ui/button';
 import {OutputImages} from '../components/output-images';
 import {hasReplyMarkdown,replySelection,WorkspaceReplyMarkdown} from './workspace-reply-markdown';
 import {coreClient,CoreRequestError} from '../core/client';
+import {PlanNotices} from './plan-notices';
 import {draftHref,projectArchived,isOpenChatRequest,reviewPending,restrictedMessage,type WorkspaceChat,type Room,type ReplyActivity,type HandoffReceipt} from './workspace-chat-data';
 import {useWorkspaceQuota,PartnerQuota,QuotaHint} from './workspace-quota';
 import {connectionName,modelName,partnerIds,partnerName as officialName,partnerDisplayName as partnerName} from '../lib/partner-labels';
@@ -41,7 +44,7 @@ import {useWorkspaceCatalog} from './workspace-catalog';
 import './workspace-chat.css';
 
 type ReplyMode='parallel'|'relay'|'discussion';
-type Draft = {deliverySource?:string;autonomous?:AutonomousChoice;discussionOnly?:boolean;memoryScope?:'pair'|'forbidden';localFiles:LocalAttachment[];units?:ComposerUnit[];noteOnly?:boolean;selectPrior?:number;team?:TeamWork; text:string; title?:string; quotes:CapturedQuote[]; objects:WorkspaceObjectReference[]; method?:WorkspaceMethod; mode:ReplyMode; discussionRounds?:number; recipients:string[]; configurations:TurnSelections; files:string[]; fullConfirmation?:AccessConfirmations; computerWindow?:ComputerWindow; windowOnly?:boolean; followup:string; basedOn?:string; currentBase?:FileTarget; deliver:boolean; handoff:boolean};
+type Draft = {plan?:PlanSelection;deliverySource?:string;autonomous?:AutonomousChoice;discussionOnly?:boolean;memoryScope?:'pair'|'forbidden';localFiles:LocalAttachment[];units?:ComposerUnit[];noteOnly?:boolean;selectPrior?:number;team?:TeamWork; text:string; title?:string; quotes:CapturedQuote[]; objects:WorkspaceObjectReference[]; method?:WorkspaceMethod; mode:ReplyMode; discussionRounds?:number; recipients:string[]; configurations:TurnSelections; files:string[]; fullConfirmation?:AccessConfirmations; computerWindow?:ComputerWindow; windowOnly?:boolean; followup:string; basedOn?:string; currentBase?:FileTarget; deliver:boolean; handoff:boolean};
 const emptyDraft:Draft={localFiles:[],text:'',quotes:[],objects:[],mode:'parallel',recipients:[],configurations:{},files:[],followup:'',deliver:true,handoff:false};
 type AnswerDraft={id:string;text:string};
 type ComposerState={
@@ -335,6 +338,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
   const [pickingFor,setPickingFor]=useState<string>();
   const [taskSetup,setTaskSetup]=useState<string>();
   const [toolsFor,setToolsFor]=useState<{destination:string;files?:boolean;quote?:{chat:WorkspaceChat;start:number;caret:number;text:string}}>();
+  const [planPicker,setPlanPicker]=useState<{destination:string;term:string;initial?:PlanRow}>();
   const [switchProject,setSwitchProject]=useState<{id:string|null}>();
   const taskOptions=useRef<Partial<Record<Side,HTMLDetailsElement|null>>>({});
   const [configuration,setConfiguration]=useState<{side:Side;logical:Side;focusPermission?:boolean;opener?:HTMLElement}>();
@@ -437,7 +441,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
   const ownerProject=data?.projects.find(value=>value.id===chat?.workspace_owner_id)||project;
   const overview=data?.projects.find(value=>value.id===overviewId);
   const newDraft=drafts[draftKey({chatId:'',channel:'group',side:'chat'})];
-  const draftOccupied=!!newDraft&&!!(newDraft.text||newDraft.deliverySource||newDraft.localFiles.length||newDraft.quotes.length||newDraft.objects.length||
+  const draftOccupied=!!newDraft&&!!(newDraft.text||newDraft.plan||newDraft.deliverySource||newDraft.localFiles.length||newDraft.quotes.length||newDraft.objects.length||
     newDraft.files.some(Boolean)||newDraft.recipients.length||newDraft.followup||newDraft.title||newDraft.method||
     newDraft.handoff||newDraft.team||newDraft.windowOnly||newDraft.fullConfirmation||Object.values(newDraft.configurations).some(Boolean));
   const pure=chat?.project_id===null||project?.kind==='pure';
@@ -683,6 +687,35 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
         next.units=composerUnits(value,next,position);
       return {...previous,[destination]:next};});
   }
+  function insertPlan(row:PlanRow,side:Side,projectId:string|null){
+    if(row.project_id&&row.project_id!==projectId){setActionError('请在草稿所属项目的对话中引用。');return;}
+    const current=drafts[sideKey(side)]||emptyDraft;
+    if(current.followup||current.handoff||current.team||current.autonomous||current.deliverySource||current.windowOnly||
+      preparedTeam?.destination===sideKey(side)||side==='work'&&(current.files.some(Boolean)||current.objects.length||current.localFiles.length)){
+      setActionError('当前输入正在准备工作或附有编辑目标。原输入已保留，请另选仅讨论的对话。');return;
+    }
+    setPlanPicker(undefined);setActionError('');
+    changeDraft(value=>({
+      plan:{...row,destinationProject:projectId},
+      text:!value.text.trim()||value.plan&&value.text===discussionLead(value.plan)?discussionLead(row):value.text,
+      ...(side==='work'?{discussionOnly:true}:{}),
+    }),side);
+    requestAnimationFrame(()=>inputs.current[side]?.focus());
+  }
+  useEffect(()=>{
+    if(!chat||!room||blocked)return;
+    const transfer=takePlan();
+    if(!transfer)return;
+    if((!starting&&transfer.project!==chat.project_id)||(starting&&draftOccupied&&intendedProject!==transfer.project)){
+      setActionError('现有输入属于另一个项目，已保留原输入。请在相同项目的对话中引用草稿。');return;
+    }
+    if(starting&&!draftOccupied)setIntendedProject(transfer.project);
+    const current=drafts[sideKey(view.side)];
+    if(current?.plan&&current.plan.id!==transfer.row.id){
+      setActionError('输入框已引用另一条草稿。请先移除原引用，再从更多操作中选择。');return;
+    }
+    insertPlan(transfer.row,view.side,transfer.project);
+  },[chat?.id,room?.id,blocked,key]);
   function openConfiguration(side:Side,logical:Side,opener?:HTMLElement,focusPermission=false) {
     setConfiguration({side,logical,opener,focusPermission});
   }
@@ -861,7 +894,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
     setActionError('');setLocationDialog(action);
   }
   function chooseProject(id:string|null) {
-    if(id!==intendedProject&&newDraft&&(newDraft.localFiles.length||newDraft.objects.length||newDraft.quotes.length)){
+    if(id!==intendedProject&&newDraft&&(newDraft.localFiles.length||newDraft.objects.length||newDraft.quotes.length||newDraft.plan)){
       setSwitchProject({id});return;
     }
     applyProject(id);
@@ -870,7 +903,10 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
     setSwitchProject(undefined);setToolsFor(undefined);
     setResumedDraft(false);
     setIntendedProject(id);
-    changeDraft({fullConfirmation:undefined,...(id!==intendedProject?{quotes:[],objects:[],localFiles:[]}:{})},'chat');
+    changeDraft(current=>({fullConfirmation:undefined,...(id!==intendedProject?{
+      quotes:[],objects:[],localFiles:[],plan:undefined,
+      text:current.plan&&current.text===discussionLead(current.plan)?'':current.text,
+    }:{})}),'chat');
     requestAnimationFrame(()=>inputs.current.chat?.focus({preventScroll:true}));
   }
   function saveLocation(payload:LocationInput|MigrationInput) {
@@ -1018,6 +1054,21 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
     if(blocked||!optionsReady||!chat||!room||side==='chat'&&chatSend.syncing)return;
     const {destination,entry,supplement,followup,unavailableFollowup,targets,selection:workSelection,connection,confirmed,windowOnly,discussion,basedOn,isWork}=workFields(side,prepared);
     const text=entry.text.trim();
+    const mentionedPlan=entry.plan&&text===discussionLead(entry.plan)?entry.plan.title:requestedPlan(text);
+    if(mentionedPlan&&(!entry.plan||entry.plan.title!==mentionedPlan)){
+      setPlanPicker({destination,term:mentionedPlan});return;
+    }
+    if(entry.plan){
+      if(entry.plan.destinationProject!==chat.project_id){
+        setActionError('草稿引用与当前项目不符，请移除后重新选择。');return;
+      }
+      if(isWork||supplement||entry.team||entry.autonomous||preparedTeam?.destination===destination||
+         entry.deliverySource||isOpenChatRequest(text)||workspaceMaintenanceIntent(text)||discussion&&entry.localFiles.length){
+        setActionError('草稿仅供讨论，请在 Chat 或 Work 的「仅讨论」中发送。需要执行工作时请先移除草稿引用。');return;
+      }
+      if(!discussion&&!mentions.length){setActionError('请先点名要阅读草稿的伙伴，再发送消息。');return;}
+    }
+    const planReference=entry.plan?{task_plan:{id:entry.plan.id,revision:entry.plan.revision,project_id:entry.plan.destinationProject}}:{};
     if(entry.deliverySource&&(isWork||discussion)){
       setActionError('请先把引用发给群聊中的原生伙伴，或取消本次引用。');return;
     }
@@ -1159,7 +1210,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
         const parsed=parseWorkspaceMentions(text);
         if(parsed.unknown.length&&!parsed.providers.length)throw Error('未识别点名的伙伴，请检查名称后再发送。');
         if(!connection){openConfiguration('work','work');return;}
-        await coreClient.command('workspace-chat.message',{...identity,revision:room.revision,side:'work',text,...memory,
+        await coreClient.command('workspace-chat.message',{...identity,revision:room.revision,side:'work',text,...memory,...planReference,
           mentions:[connection.member],quotes:references,
           ...(entry.method?{method:entry.method}:{}),
           ...(chat.project_id&&!pure?{partner_access:partnerAccess([connection],entry.fullConfirmation)}:{})},undefined,key);
@@ -1172,13 +1223,13 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
           item.settings.access==='workspace'||item.settings.access==='auto'&&item.connection.work_access==='full'),entry.fullConfirmation);
         if(mode==='discussion'&&!entry.discussionRounds)return;
         const address=starting?{project_id:intendedProject,channel:view.channel}:identity;
-        const cooperation=mentions.length===1&&!metered.length?candidates.flatMap(turn=>{
+        const cooperation=!entry.plan&&mentions.length===1&&!metered.length?candidates.flatMap(turn=>{
           if(!pure&&!confirmedAccess(turn,entry.fullConfirmation))return [];
           const provider=turn.member.provider;
           return [{member:turn.member,scope:turn.settings.invitation||'confirm',
             permission:pure?{}:partnerAccess([turn],entry.fullConfirmation)[provider]}];
         }):undefined;
-        const payload={...address,revision:room.revision,side:'chat',text,mentions,quotes:references,mode,...memory,
+        const payload={...address,revision:room.revision,side:'chat',text,mentions,quotes:references,mode,...memory,...planReference,
           ...(Object.keys(access).length?{partner_access:access}:{}),...(cooperation?{cooperation}:{}),...(entry.deliverySource?{delivery_source:entry.deliverySource}:{}),
           ...(cooperation&&!pure&&chatChoices[0]?.settings.retryOnce?{retry_arrangement_once:true}:{}),
           ...(mode==='discussion'?{discussion_rounds:entry.discussionRounds}:{}),...additions};
@@ -1493,7 +1544,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
     if(approvals?.length)return <WorkspaceApprovals inline approvals={approvals} disabled={blocked} onRefresh={reload}/>;
     if(run)return <a className="chip" href={'#work/partners/run/'+encodeURIComponent(run)}>
       {reply.state==='WAITING_INPUT'?'补充信息':'查看审批请求'}<ArrowUpRight/></a>;
-    return <p>暂未匹配到这次运行。<a href="#monitor">查看待处理请求</a></p>;
+    return <p>暂未匹配到这次运行。<a href="#settings/operations">查看待处理请求</a></p>;
   }
   function shownReply(id?:string) {
     if(!id)return;
@@ -1641,6 +1692,9 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
     const pickerActions:PickerAction[]=[];
     if(!usesTeam&&!isWork&&!onWork)pickerActions.push({icon:AtSign,label:view.channel==='group'?'点名伙伴':'提及伙伴',shortcut:'@',
       hint:view.channel==='group'?'在句首选择回复伙伴':'在正文中提及',run:()=>composers.current[side]?.mention()});
+    if(allowReferences&&!entry.handoff&&!entry.deliverySource&&!entry.followup)pickerActions.push({
+      icon:FileText,label:'引用任务草稿',hint:'选择一条，先与伙伴讨论',
+      run:()=>setPlanPicker({destination,term:'',initial:entry.plan})});
     if(allowSkills)pickerActions.push({icon:ScrollText,label:'提示词与预设',shortcut:'~',hint:isWork?'配置提示词、技能和工具':'配置提示词和技能',
       run:()=>methods.current[side]?.show()});
     if(!onWork&&!chatOnly)pickerActions.push({icon:entry.handoff?MessageSquare:ListPlus,label:entry.handoff?'返回 Chat 发言':'交给 Work',run:()=>{
@@ -1826,6 +1880,8 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
               </section>)}
               {replyCards(replies)}
             </>}
+          {chat?.id&&<PlanNotices key={destination} chat={chat.id} channel={view.channel} side={side}
+            version={String(room?.revision)+'/'+String(visibleTimeline.length)} disabled={blocked}/>}
         </div>
       </div>
       {requests.length>0&&<div className="wd-reply-attention" role="group" aria-label="需要你处理的回复">
@@ -1886,9 +1942,15 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
         {starting&&<WorkspaceProjectPicker projects={projectRows.filter(p=>p.id===intendedProject||!projectArchived(p))} intended={intendedProject} disabled={blocked}
           select={chooseProject} create={()=>openLocation({kind:'create',forDraft:true})}/>}
         {starting&&resumedDraft&&draftOccupied&&!switchProject&&<p className="sub" role="status">已保留未发送的草稿和原归属。可在上方选择其他项目。</p>}
-        {starting&&switchProject&&<div className="tabline" role="alert">切换到{projectRows.find(p=>p.id===switchProject.id)?.name||'独立聊天'}会移除草稿中的文件和聊天引用。
+        {starting&&switchProject&&<div className="tabline" role="alert">切换到{projectRows.find(p=>p.id===switchProject.id)?.name||'独立聊天'}会移除当前输入中的文件、聊天和任务草稿引用。
           <button type="button" className="chip" onClick={()=>setSwitchProject(undefined)}>取消</button>
           <button type="button" className="chip" onClick={()=>applyProject(switchProject.id)}>移除引用并切换</button></div>}
+        {entry.plan&&<SelectedPlan row={entry.plan} disabled={inputDisabled}
+          open={()=>setPlanPicker({destination,term:'',initial:entry.plan})}
+          remove={()=>changeDraft({plan:undefined,text:entry.text===discussionLead(entry.plan!)?'':entry.text},side)}/>}
+        {planPicker?.destination===destination&&<PlanChooser project={chat.project_id} term={planPicker.term} initial={planPicker.initial}
+          onPick={row=>insertPlan(row,side,chat.project_id)}
+          onClose={()=>{setPlanPicker(undefined);inputs.current[side]?.focus();}}/>}
         <WorkspaceComposerInput destination={destination} ref={node=>{composers.current[side]=node;}} units={entry.units} work={isWork}
           quotes={entry.quotes} project={chat.project_id} chats={data?.chats||[]} allowChat={allowReferences}
           chooseChat={(source,start,caret)=>setToolsFor({destination,quote:{chat:source,start,caret,text:entry.text}})}
@@ -1902,7 +1964,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
         {maintenance&&<p className="sub" role="status">只把本条文字带到{maintenance==='upgrade'?'升级需求':'报修'}草稿，确认提交后才会办理。</p>}
         {!maintenance&&inFlight&&!isWork&&entry.text.trim()&&<div className="sub" role="status">
           {partnerName(inFlight.member.provider)} 正在回复，发送将排到下一轮。
-          {inFlight.can_steer&&inFlight.source?.run_id&&!entry.memoryScope&&!entry.quotes.length&&!entry.localFiles.length&&!entry.objects.length&&
+          {inFlight.can_steer&&inFlight.source?.run_id&&!entry.plan&&!entry.memoryScope&&!entry.quotes.length&&!entry.localFiles.length&&!entry.objects.length&&
             <button className="chip" type="button" disabled={blocked} onClick={()=>void act(async()=>{
               await coreClient.command('partner.workspace-steer',{run_id:inFlight.source!.run_id,
                 attempt_id:inFlight.source!.attempt_id,text:entry.text.trim()},undefined,key);

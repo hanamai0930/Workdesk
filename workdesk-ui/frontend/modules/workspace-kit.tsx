@@ -2,7 +2,7 @@ import {MaintenancePanel} from './maintenance-request';
 import {useEffect,useState} from 'react';
 import {coreClient as core} from '../core/client';
 
-export const destinations:Record<string,string>={'#chat':'Chat','#work':'Work','#projects':'项目','#records':'记录','#resources':'资料空间','#planning':'计划','#monitor':'运行','#extensions/plugins':'插件','#extensions/scenes':'场景','#settings':'设置','#settings/extensions':'扩展'};
+export const destinations:Record<string,string>={'#chat':'Chat','#work':'Work','#projects':'项目','#records':'记录','#resources':'资料空间','#planning':'计划','#monitor':'运行与恢复','#extensions/plugins':'插件','#extensions/scenes':'场景','#settings':'设置','#settings/extensions':'扩展'};
 const operations={formula:'自定义公式','text-count':'统计字数','number-total':'数字求和','deduplicate-lines':'逐行去重'};
 type Operation=keyof typeof operations;
 export type KitPanel={id:string;title:string;enabled:boolean;operation:Operation;fields?:{id:string;label:string}[];formula?:string[]};
@@ -90,7 +90,7 @@ function KitSectionEditor({section}:{section:KitSection}){
  <label>密度<select value={draft.density} onChange={e=>edit({...draft,density:e.target.value})}><option value="normal">标准</option><option value="compact">紧凑</option></select></label>
  </div>}
  {section==='shortcuts'&&<div className="wd-kit-fields">{draft.links.map((l,i)=><label key={l.route}>{destinations[l.route]} · Alt + Shift + <input aria-label={destinations[l.route]+' 快捷键数字'} value={l.key} maxLength={1} onChange={e=>edit({...draft,links:draft.links.map((item,j)=>i===j?{...item,key:e.target.value}:item)})}/><button onClick={()=>edit({...draft,links:draft.links.filter(x=>x!==l)})}>移除</button></label>)}
- <select aria-label="添加常用入口" value="" onChange={e=>edit({...draft,links:[...draft.links,{route:e.target.value,key:''}]})}><option value="">添加常用入口…</option>{Object.entries(destinations).filter(([r])=>!draft.links.some(l=>l.route===r)).map(([r,s])=><option key={r} value={r}>{s}</option>)}</select>
+ <select aria-label="添加常用入口" value="" onChange={e=>edit({...draft,links:[...draft.links,{route:e.target.value,key:''}]})}><option value="">添加常用入口…</option>{Object.entries(destinations).filter(([r])=>r!=='#monitor'&&!draft.links.some(l=>l.route===r)).map(([r,s])=><option key={r} value={r}>{s}</option>)}</select>
  </div>}
  {section==='tools'&&<>
  <div className="wd-kit-buttons"><button onClick={work}>在 Work 创建开发草稿</button>

@@ -653,22 +653,7 @@ func memoryCommand(s *storage.Session, command, kind string, p map[string]any, a
 		if e != nil {
 			return nil, e
 		}
-		if old.Category != "" {
-			return correctMemory(s, command, old, p)
-		}
-		next := map[string]any{}
-		for k, v := range p {
-			next[k] = v
-		}
-		delete(next, "id")
-		delete(next, "revision")
-		next["title"] = old.Title + " · 用户补充"
-		next["area"] = old.Area
-		next["record_type"] = "user_note"
-		next["formation"] = "explicit"
-		next["links"] = old.Links
-		next["sources"] = []memorySource{{Kind: "memory", ID: old.ID, Revision: old.Revision}}
-		return memoryCommand(s, command, "memory.save", next, access)
+		return correctMemory(s, command, old, p)
 	case "memory.observe":
 		policy, e := readMemoryPolicy(s)
 		if e != nil {
@@ -691,7 +676,7 @@ func memoryCommand(s *storage.Session, command, kind string, p map[string]any, a
 		return createSharedMemory(s, command, p2, 0)
 	case "memory.save":
 		if str(p["id"]) != "" {
-			return nil, errors.New("覆盖记忆须先预览范围并在界面确认")
+			return nil, errors.New("记忆原文只读，请追加补充或纠正")
 		}
 		return createSharedMemory(s, command, p, access)
 	case "memory.archive", "memory.delete", "memory.merge":
@@ -775,7 +760,7 @@ func prepareMemoryChange(s *storage.Session, command string, p map[string]any) (
 	if !ok {
 		return nil, errors.New("请提供具体变更内容")
 	}
-	if !strings.Contains("|memory.save|memory.delete|memory.archive|memory.merge|", "|"+operation+"|") {
+	if operation != "memory.delete" && operation != "memory.archive" && operation != "memory.merge" && operation != "memory.retain" {
 		return nil, errors.New("该操作不支持高权限确认")
 	}
 	project := str(params["project_id"])
@@ -810,12 +795,15 @@ func prepareMemoryChange(s *storage.Session, command string, p map[string]any) (
 	switch operation {
 	case "memory.delete":
 		effects = append(effects, "删除所选记忆及其历史正文和记忆库独占输入；抑制相同来源再次自动整理。", "引用这些来源的派生记忆、合并和项目接续将停止提供正文；相关待确认变更撤销，仅保留无正文的命令与摘要审计。", "原始本机任务或谈话、已经发送给官方工作端的内容仍保留；删除记忆不会清除已有会话上下文。")
-	case "memory.save":
-		effects = append(effects, "覆盖所选记忆的当前文本，旧修订保留；已有来源引用须仍有效。")
 	case "memory.merge":
 		effects = append(effects, "新增合并记忆并归档所选来源；保留原修订和来源关系。")
 	case "memory.archive":
 		effects = append(effects, "改变所选记忆在话题取用中的有效状态。")
+	case "memory.retain":
+		if _, ok := params["retained"].(bool); !ok || len(params) != 5 {
+			return nil, errors.New("仅可更改明确保留状态")
+		}
+		effects = append(effects, "只改变明确保留状态，正文、来源和阅读范围均不变。")
 	}
 	proposal := memoryChange{ID: "memory-change:" + ID(), Operation: operation, Parameters: params, Targets: targets, Effects: effects, State: "PREPARED", Created: now()}
 	proposal.Hash = memoryHash([]any{proposal.Operation, proposal.Parameters, proposal.Targets, proposal.Effects})
@@ -846,35 +834,9 @@ func confirmMemoryChange(s *storage.Session, command string, p map[string]any) (
 			return nil, errors.New("预览后来源已撤回或变更，请重新核对")
 		}
 	}
-	if proposal.Operation == "memory.save" {
-		old, e := getMemory(s, project, str(params["id"]), number(params["revision"]), false)
-		if e != nil {
-			return nil, e
-		}
-		if str(params["record_type"]) == "" {
-			params["record_type"] = old.RecordType
-		}
-		params["formation"] = "explicit"
-		params["source_quote"] = ""
-		// Confirmation is a new direct user input. Preserve earlier evidence and
-		// bind the edited instruction to the exact text approved in this UI step.
-		text := strings.TrimSpace(str(params["body"]))
-		input := map[string]any{"id": command, "text": text, "private_partner": old.PrivatePartner, "role": "user", "at": now(), "command_id": command}
-		if e = putMemoryObject(s, "memory_user_input", command, input); e != nil {
-			return nil, e
-		}
-		refs := old.Sources
-		if selected, ok := params["sources"]; ok {
-			refs, e = sourceList(selected)
-			if e != nil {
-				return nil, e
-			}
-		}
-		refs = append(refs, memorySource{Kind: "user_input", ID: command, Revision: 1, Hash: textMemoryHash(text)})
-		params["sources"] = refs
-		if str(params["record_type"]) == "user_instruction" {
-			params["source_quote"] = text
-		}
+	// Proposals from an older client must not bypass the read-only original.
+	if proposal.Operation != "memory.merge" && proposal.Operation != "memory.archive" && proposal.Operation != "memory.delete" && proposal.Operation != "memory.retain" {
+		return nil, errors.New("记忆原文只读，请追加补充或纠正")
 	}
 	if proposal.Operation == "memory.merge" {
 		params["record_type"] = "user_note"
@@ -1417,6 +1379,10 @@ func memoryRemovalSources(s *storage.Session, row memoryRecord) ([]memorySource,
 	seen := map[string]bool{}
 	unique := []memorySource{}
 	for _, ref := range refs {
+		// Removing an annotation must not withdraw its independent parent.
+		if row.Annotation != "" && ref.Kind == "memory" && ref.ID != row.ID {
+			continue
+		}
 		key := memorySourceKey(ref)
 		if !seen[key] {
 			seen[key] = true

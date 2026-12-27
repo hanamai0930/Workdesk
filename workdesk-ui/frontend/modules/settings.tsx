@@ -228,7 +228,7 @@ function UsageNavigation({focus}: {focus?:string}) {
     <nav className="wd-settings-tabs" aria-label="额度与用量分页">
       <a href="#settings/usage" aria-current={!details&&focus!=='budget'?'page':undefined}>账户额度</a>
       <a href="#settings/usage/models" aria-current={details?'page':undefined}>使用明细</a>
-      <a href="#settings/usage/budget" aria-current={focus==='budget'?'page':undefined}>项目预算</a>
+      <a href="#settings/usage/budget" aria-current={focus==='budget'?'page':undefined}>API 额度与项目用量</a>
     </nav>
     {details&&<nav className="wd-settings-tabs" aria-label="使用明细分页">
       {links.map(([id,label])=><a key={id} href={'#settings/usage/'+id} aria-current={focus===id?'page':undefined}>{label}</a>)}
@@ -532,44 +532,71 @@ function StorageSettings({focus}: {focus?: string}) {
 }
 
 type RunSummary = {
-  title: string; state: string; local_worker_alive?: boolean; pending_approvals?: number;
-  block_reasons?: string[]; manual_control?: { state: string }; work_items?: { manual: boolean }[];
+  title: string; state: string; local_worker_alive?: boolean; known_tools_exited?: boolean; stop_requested?: boolean;
+  pending_approvals?: number; pending_inputs?: number; manual_control?: { state: string; id:string; revision:string };
+  work_items?: { id:string; manual: boolean }[];
 };
 function OperationsSettings() {
   const { data, status, refresh } = useSettingsRead<{
-    runs: (RunSummary & { task_id: string })[];
+    runs: (RunSummary & { task_id: string; partner_href?: string })[];
+    partner_runs: (RunSummary & { id:string })[];
     api_chats: (RunSummary & { chat_id: string })[];
     limited: boolean;
   }>('monitor?scope=attention');
-  const active = new Set(['RESERVED', 'SEND_INTENT', 'RUNNING']);
-  const transient = new Set(['CURRENT_TURN', 'LOCAL_WORKER', 'EXIT_UNPROVED']);
-  const labels: Record<string, string> = { WAITING_APPROVAL: '待审批', WAITING_INPUT: '待补充', STOP_REQUESTED: '正在停止' };
-  const runs = [...(data?.runs || []).map(entry => ({ ...entry, href: '#control/task/' + encodeURIComponent(entry.task_id) })),
+  const activity=useSettingsRead<{active:boolean;details?:{label:string;href:string}[]}>('exit-activity');
+  const [feedback, setFeedback]=useState('');
+  const [busy,setBusy]=useState(false);
+  function reload(){ refresh(); activity.refresh(); }
+  async function release(control: NonNullable<RunSummary['manual_control']>) {
+    const support=(window as Window & {WorkdeskSupport?:{command:(kind:string,payload:object)=>Promise<unknown>}}).WorkdeskSupport;
+    if (!support || busy) return;
+    setBusy(true);
+    try {
+      await support.command('monitor.release',{id:control.id,revision:control.revision});
+      setFeedback('已结束人工接管。'); reload();
+    } catch(error) { setFeedback(error instanceof Error ? error.message : '无法结束人工接管，请刷新后重试。'); }
+    finally { setBusy(false); }
+  }
+  const active = new Set(['RESERVED','SEND_INTENT','RUNNING','QUEUED','WAITING_APPROVAL','WAITING_INPUT','STOP_REQUESTED',
+    'RESULT_RECEIVED','ERROR_RECEIVED','STOP_RESULT_RECEIVED']);
+  const runs: (RunSummary & { href:string })[] = [
+    ...(data?.runs || []).map(entry => ({ ...entry, href:entry.partner_href || '#control/task/' + encodeURIComponent(entry.task_id) })),
+    ...(data?.partner_runs || []).map(entry => ({ ...entry, href:'#work/partners/run/' + encodeURIComponent(entry.id) })),
     ...(data?.api_chats || []).map(entry => ({ ...entry, href: '#chat/' + encodeURIComponent(entry.chat_id) }))];
-  const pending: { title: string; label: string; href: string }[] = [];
+  const pending: { title: string; label: string; href: string; control?: RunSummary['manual_control'] }[] = [];
   const running: typeof pending = [];
   for (const { title, state, href, ...entry } of runs) {
-    const manual = entry.manual_control?.state === 'MANUAL' || entry.work_items?.some(item => item.manual);
-    const needsAttention = manual || entry.pending_approvals || labels[state] || state.endsWith('_UNKNOWN') ||
-      entry.block_reasons?.some(reason => !active.has(state) || !transient.has(reason));
-    if (needsAttention) pending.push({ title, href, label: manual ? '人工处理中' : labels[state] || '待核对' });
-    else if (active.has(state) || entry.local_worker_alive) running.push({ title, href, label: '运行中' });
+    const item=entry.work_items?.find(i=>i.manual);
+    const control=entry.manual_control?.state==='MANUAL'?entry.manual_control:undefined;
+    if (!entry.stop_requested && ['RUNNING','WAITING_APPROVAL','WAITING_INPUT'].includes(state) &&
+        (entry.pending_inputs || entry.pending_approvals)) {
+      pending.push({title,href,label:entry.pending_inputs?'补充输入':'处理审批'});
+    } else if (control || item) {
+      pending.push({title,href:item?'#work-items/item/'+encodeURIComponent(item.id):href,control,label:'人工处理中'});
+    } else if(entry.local_worker_alive || (active.has(state) && !entry.known_tools_exited)){
+      running.push({title,href,label:entry.stop_requested?'正在停止':'运行中'});
+    }
   }
   function list(title: string, list: typeof pending, empty: string) {
     return <Group title={title} inside>
-      {status ? <p className="wd-settings-empty" role="status">{status}</p> : list.length ? list.slice(0, 5).map(entry =>
-        <a className="wd-settings-row wd-settings-direct" href={entry.href} key={entry.href}>
+      {status ? <p className="wd-settings-empty" role="status">{status}</p> : list.length ? list.map((entry,i) =>
+        <div key={entry.href+i}><a className="wd-settings-row wd-settings-direct" href={entry.href}>
           <span className="wd-settings-icon"><History/></span><span>{entry.title}<small>{entry.label}</small></span><ChevronRight/>
-        </a>) : <p className="wd-settings-empty">{empty}</p>}
-      {(list.length > 5 || data?.limited) && <Row label="其余工作"><LinkButton href="#monitor">查看运行监控</LinkButton></Row>}
+        </a>{entry.control&&<Button className="wd-settings-button" disabled={busy} variant="outline" onClick={()=>void release(entry.control!)}>结束人工接管</Button>}</div>) :
+        <p className="wd-settings-empty">{empty}</p>}
     </Group>;
   }
   return <>
-    {list('待核对的工作', pending, '当前没有待核对的工作。')}
+    {list('需要回应', pending, '当前没有等待回应的工作。')}
     {list('正在运行', running, '当前没有运行中的工作。')}
+    {data?.limited&&<p className="wd-settings-empty">工作较多，仅显示最近的记录。可在原对话中查看其他工作。</p>}
+    {activity.data?.active&&<Group title="影响退出" inside>{activity.data.details?.map((item,i)=>
+      <Row label={item.label} key={i}>{item.href && item.href!=='#settings/operations'&&<LinkButton href={item.href}>查看</LinkButton>}</Row>)}
+      {!activity.data.details?.length&&<p className="wd-settings-empty">本机仍有活动，稍后刷新查看。</p>}</Group>}
+    {feedback&&<p className="wd-settings-empty" role="status">{feedback}</p>}
     <Group title="恢复工具" inside>
       <Row label="本地备份与恢复"><LinkButton href="#settings/storage">管理资料库</LinkButton></Row>
-      <Row label="任务状态"><Button className="wd-settings-button" variant="outline" onClick={refresh}>刷新</Button><LinkButton href="#monitor">运行监控</LinkButton></Row>
+      <Row label="任务状态"><Button className="wd-settings-button" variant="outline" onClick={reload}>刷新</Button><LinkButton href="#records">历史记录</LinkButton></Row>
     </Group>
     <details className="wd-settings-diagnostics">
       <summary><Wrench/><span>更多运行工具</span><ChevronDown/></summary>

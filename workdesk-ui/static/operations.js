@@ -15,12 +15,12 @@
   const detail=(title,body,key)=>`<details class="op-disclosure" data-op-section="${h(key)}"><summary>${h(title)}</summary><div class="op-disclosure-content">${body}</div></details>`;
   const row=(title,action,subtitle='')=>`<div class="op-row"><div><strong>${h(title)}</strong>${subtitle?`<p>${h(subtitle)}</p>`:''}</div><div class="op-actions">${action}</div></div>`;
   const stamp=value=>Number.isFinite(value)?new Date(value*1000).toLocaleString('zh-CN',{hour12:false}):'';
-  const shell=(title,body)=>`<div class="page op-page"><a class="op-back" href="#settings/operations">返回设置</a><div class="op-heading"><h1>${h(title)}</h1><div class="op-actions">${link('运行监控','#monitor')}${button('刷新','refresh')}</div></div>${body}</div>`;
+  const shell=(title,body)=>`<div class="page op-page"><a class="op-back" href="#settings/operations">返回设置</a><div class="op-heading"><h1>${h(title)}</h1><div class="op-actions">${button('刷新','refresh')}</div></div>${body}</div>`;
   const activeStates=new Set(['RESERVED','SEND_INTENT','RUNNING']);
   const attentionStates=new Set(['WAITING_APPROVAL','WAITING_INPUT','STOP_REQUESTED','SEND_UNKNOWN','STOP_UNKNOWN','ORPHANED_UNKNOWN']);
   const incidentalReasons=new Set(['CURRENT_TURN','LOCAL_WORKER','EXIT_UNPROVED']);
   function runtimeOverview(){
-    if(v.monitorError)return section('任务状态',`<p role="status" class="op-muted">暂时无法读取运行状态。请刷新或打开运行监控。</p>`);
+    if(v.monitorError)return section('任务状态',`<p role="status" class="op-muted">暂时无法读取运行状态。请刷新或返回运行与恢复。</p>`);
     const monitor=v.monitor||{},rows=[
       ...(monitor.runs||[]).map(r=>({...r,href:'#control/task/'+r.task_id,tag:r.cooperative?.member_name||r.provider})),
       ...(monitor.api_chats||[]).map(c=>({...c,href:'#chat/'+c.chat_id,tag:'Chat API'}))];
@@ -36,7 +36,7 @@
         running.push(row(r.title,`<span class="op-status active">${h(isRunning?WorkdeskSupport.state(r.state):'本地收尾中')}</span>${link('查看',r.href)}`,r.tag));
       }
     }
-    const group=(title,items,message)=>section(title,items.slice(0,6).join('')+(items.length>6?row('其余 '+(items.length-6)+' 项',link('查看运行监控','#monitor')):items.length?'':`<p class="op-muted">${message}</p>`));
+    const group=(title,items,message)=>section(title,items.slice(0,6).join('')+(items.length>6?row('其余 '+(items.length-6)+' 项',link('查看其余工作','#settings/operations')):items.length?'':`<p class="op-muted">${message}</p>`));
     return `<div class="op-runtime" data-op-runtime>${group('待核对的工作',pending,'当前没有待核对的工作。')}${group('正在运行',running,'当前没有运行中的工作。')}</div>`;
   }
   function handoffTools(){

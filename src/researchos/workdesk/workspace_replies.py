@@ -268,6 +268,9 @@ class WorkspaceReplies:
                 message['receipt_recovered'] = True
             if entry.get('retry_of'):
                 message['arrangement_retry'] = 'automatic' if entry.get('automatic_retry') else 'manual'
+            if current and not choice and not result.get('stop_requested'):
+                from .plan_protocol import receive
+                receive(self.s,db,request,message)
             row['messages'].append(message)
             row['messages'].sort(key=lambda item:item['at'])
             entry.update(status='completed',reply_id=message['id'],ended_at=message['at'])

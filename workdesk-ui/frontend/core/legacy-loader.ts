@@ -2,7 +2,7 @@ const loaded = new Map<string, Promise<void>>();
 
 const groups: Record<string, string[]> = {
   'work-items': ['cooperation-toolbar', 'results-page', 'work-items-page'],
-  files: ['files-page'], records: ['records-page'], results: ['results-page'], monitor: ['monitor-page'],
+  files: ['files-page'], records: ['records-page'], results: ['results-page'],
   projects: ['projects-page'], planning: ['planning-page'], libraries: ['libraries-page'],
   management: ['management'], extensions: ['extensions'], control: ['control'],
   collab: ['collaboration'], operations: ['operations'], settings: ['settings'],

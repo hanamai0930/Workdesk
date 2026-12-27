@@ -578,6 +578,8 @@ class DiscussionRooms:
             goal = self.prompt(db,row,request)
         if row.get('location') and not guest and request['kind'] == 'message':
             source = next(m for m in row['messages'] if m['id'] == request['message_ids'][0])
+            from .plan_protocol import prepare as prepare_plan
+            goal += prepare_plan(db,row,source,request)
             if source.get('privacy_review') == 'pending' and member['provider'] == source.get('privacy_partner'):
                 goal += memory_privacy.review_notice()
         payload={**{k:member[k] for k in ('provider','model','effort','tier')},'project_id':project,

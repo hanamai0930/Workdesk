@@ -121,8 +121,12 @@ def overview(service, days=7, *, quota_only=False):
         resources = service.resources.catalog(db=db)
         quotas = list(_quotas(service, resources, usage)) + _partner_quotas(service, resources, account_overview(db, receipts))
         partners, api_providers = partner_catalog()
+        from .api_credit import overview as credit_overview
+        legacy = {c['provider'] for c in resources['connections']
+                  if c.get('route') is None and c.get('status')=='LOCAL_REFERENCE_READY'}
+        api_credits = credit_overview(db, legacy)
         if quota_only:
-            return {'days':days, 'partners':partners, 'api_providers':api_providers, 'quotas':quotas}
+            return {'days':days, 'partners':partners, 'api_providers':api_providers, 'quotas':quotas, 'api_credits':api_credits}
 
         visible = service.work_records.visible('task', 't.id')
         # Read exact request receipts, plus Qwen's final per-attempt tally when
@@ -208,6 +212,6 @@ def overview(service, days=7, *, quota_only=False):
     # Removed records retain their accounting, without reappearing as links.
     rows = [dict(row) for row in records if row['visible']] + partner_tasks
     rows.sort(key=lambda row: (-row['activity_at'], row['id']))
-    return {'days': days, 'partners': partners, 'api_providers': api_providers,
+    return {'days': days, 'partners': partners, 'api_providers': api_providers, 'api_credits':api_credits,
             'model_summaries': model_summaries(receipts, partners, api_providers),
             'totals': totals, 'tasks': rows[:6], 'task_count': len(rows), 'quotas': quotas}

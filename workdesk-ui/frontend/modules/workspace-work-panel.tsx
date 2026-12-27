@@ -418,7 +418,7 @@ export function WorkInspector({id,view,onDelivered,onClose,onFollowup,onRefresh,
              {work.delivery&&<button type="button" className="chip" onClick={()=>files.length?setVersion({attempt:work.delivery!.attempt_id,tab:'after'}):setTab('activity')}>{files.length?'查看交付文件':'查看交付结果'}</button>}
           </div>
           {work.delivery&&<details><summary className="sub">后续安排</summary><div className="tabline">
-            <a className="chip" href={'#planning/schedule/'+encodeURIComponent(work.task_id)}>安排下一次执行</a>
+            <a className="chip" href={'#planning/schedule/'+encodeURIComponent(work.task_id)}>查看相关计划</a>
             <WorkGoalButton taskId={work.task_id} inline defaults={{title:work.title,goal:work.instructions[0]?.text}}/>
           </div></details>}
           {onTool&&<details><summary className="sub">手动工具</summary>

@@ -69,7 +69,7 @@ func TestKnowledgeBehaviourProjectMemoryLifecycle(t *testing.T) {
 		}
 	}
 	check(1, true)
-	change("memory.save", 1, map[string]any{"title": "PO 修正", "body": "同时判断遮挡", "area": "note"}, "ACTIVE")
+	change("memory.retain", 1, map[string]any{"retained": false}, "ACTIVE")
 	check(1, false)
 	check(2, true)
 	change("memory.archive", 2, map[string]any{"archived": true}, "ARCHIVED")

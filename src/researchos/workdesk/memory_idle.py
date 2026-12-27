@@ -68,7 +68,7 @@ def _credential(service, db, policy):
                     and connection.get('secret_version') == binding['version']
                     and snapshot(service, db, connection)['state'] == 'exhausted'):
                 raise ValueError('所选连接的额度已用尽。')
-    return issuer, key
+    return issuer, key, binding
 
 
 class IdleReview:
@@ -206,6 +206,9 @@ class _Review(threading.Thread):
                 self.receipt['outcome'] = state
                 try:
                     with self.s.store.write() as db:
+                        from .api_credit import settle
+                        settle(db, self.receipt['id'], self.receipt.get('usage'), self.receipt['model'],
+                               sent='model_requested_at' in self.receipt)
                         self.s.collaboration.put(db, 'memory_idle_usage', self.receipt)
                 except Exception:
                     # The pre-send receipt stays unresolved if the owner exited.
@@ -215,7 +218,7 @@ class _Review(threading.Thread):
         if self.stop.is_set():
             return ''
         with self.s.store.read() as db:
-            issuer, key = _credential(self.s, db, self.policy)
+            issuer, key, binding = _credential(self.s, db, self.policy)
         body = {'model': self.policy['idle_model'], 'messages': [{'role':'user', 'content':prompt}],
                 'max_tokens': 2048}
         if issuer in ('deepseek', 'qwen'):
@@ -238,6 +241,8 @@ class _Review(threading.Thread):
             if db.execute('SELECT 1 FROM collaboration WHERE id=?', (receipt['id'],)).fetchone():
                 return ''
             receipt['model_requested_at'] = pricing_now() if issuer == 'deepseek' else time.time()
+            from .api_credit import reserve
+            reserve(db, issuer, binding, receipt['id'], 'idle')
             self.s.collaboration.put(db, 'memory_idle_usage', receipt)
         self.receipt = receipt
         text, finish = '', None
@@ -246,6 +251,13 @@ class _Review(threading.Thread):
                 receipt.pop('model_requested_at')
                 return ''
             for chunk in transport(key, body, self.stop, self.opened):
+                if isinstance(chunk.get('usage'), dict):
+                    usage = chunk['usage']
+                    receipt['usage'] = {k: usage[k] for k in ('prompt_tokens','completion_tokens','total_tokens',
+                        'prompt_cache_hit_tokens','prompt_cache_miss_tokens') if type(usage.get(k)) is int and usage[k] >= 0}
+                    cached = (usage.get('prompt_tokens_details') or {}).get('cached_tokens')
+                    if type(cached) is int and cached >= 0:
+                        receipt['usage']['prompt_tokens_details'] = {'cached_tokens':cached}
                 if self.stop.is_set():
                     break
                 if chunk.get('error'):
@@ -259,13 +271,6 @@ class _Review(threading.Thread):
                     return ''
                 if issuer == 'deepseek' and type(chunk.get('created')) is int and 946684800 <= chunk['created'] < 4102444800:
                     receipt.setdefault('provider_requested_at', chunk['created'])
-                if isinstance(chunk.get('usage'), dict):
-                    usage = chunk['usage']
-                    receipt['usage'] = {k: usage[k] for k in ('prompt_tokens','completion_tokens','total_tokens',
-                        'prompt_cache_hit_tokens','prompt_cache_miss_tokens') if type(usage.get(k)) is int and usage[k] >= 0}
-                    cached = (usage.get('prompt_tokens_details') or {}).get('cached_tokens')
-                    if type(cached) is int and cached >= 0:
-                        receipt['usage']['prompt_tokens_details'] = {'cached_tokens':cached}
                 for choice in chunk.get('choices', []):
                     delta = choice.get('delta') or {}
                     if delta.get('tool_calls') or delta.get('function_call'):

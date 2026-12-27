@@ -114,6 +114,8 @@ async function loadRouteCode(page){
 // Existing links can identify an exact conversation, draft or execution.
 // Only generic entry points should follow the current workspace.
 function resolveEntry(hash){
+  if(/^monitor(?:[/?]|$)/.test(hash))return 'settings/operations';
+  if(/^schedules(?:[/?]|$)/.test(hash))return 'planning';
   if(hash==='connect/web')return 'official-chat';
   if(!hash||/^(?:chat\/?|chat\/api(?:\/.*)?|home)$/.test(hash))return 'workspace';
   if(document.body.hasAttribute('data-v21-chrome')){
@@ -255,7 +257,7 @@ async function route(){
   if(parts[0]==='settings')window.WorkdeskWorkbench?.renderSidebar();
   else if(parts[0]==='work-items'&&parts[1]==='view-chat')window.WorkdeskWorkbench?.setChatDetailMode(parts[2]);
   else window.WorkdeskWorkbench?.setWorkMode();
-  const supportPages={management:window.WorkdeskManagement,'work-items':window.WorkdeskWorkItemsPage,projects:window.WorkdeskProjectsPage,planning:window.WorkdeskPlanningPage,libraries:window.WorkdeskLibrariesPage,files:window.WorkdeskFilesPage,records:window.WorkdeskRecordsPage,results:window.WorkdeskResultsPage,monitor:window.WorkdeskMonitorPage};
+  const supportPages={management:window.WorkdeskManagement,'work-items':window.WorkdeskWorkItemsPage,projects:window.WorkdeskProjectsPage,planning:window.WorkdeskPlanningPage,libraries:window.WorkdeskLibrariesPage,files:window.WorkdeskFilesPage,records:window.WorkdeskRecordsPage,results:window.WorkdeskResultsPage};
   if(supportPages[parts[0]]){state.route=current;state.generation++;await supportPages[parts[0]].render();await window.WorkdeskSupport.refreshChrome(token);return;}
   await legacyRoute();
   if(!window.WorkdeskModules.isCurrent(token)||!window.WorkdeskWorkbench?.usesRecordSidebar())return;

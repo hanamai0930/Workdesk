@@ -141,6 +141,7 @@ class Handler(BaseHTTPRequestHandler):
                 api=self.server.service.ui_features.chats.api
                 value={item['provider']:item['models'] for item in api.describe_all()}
             elif parsed.path=='/api/v1/ui-state':value=self.server.service.ui_features.catalog()
+            elif parsed.path=='/api/v1/task-plans':value=self.server.service.ui_features.task_plans.catalog(args)
             elif parsed.path=='/api/v1/record-catalog':
                 from .record_catalog import catalog
                 value=catalog(self.server.service,query=args.get('q',[''])[0],mode=args.get('mode',['all'])[0],archive=args.get('archive',['all'])[0],cursor=args.get('cursor',[''])[0],limit=args.get('limit',[40])[0],scope=args.get('scope',['ordinary'])[0],project=args.get('project',[None])[0])
@@ -200,6 +201,8 @@ class Handler(BaseHTTPRequestHandler):
             elif parsed.path=='/api/v1/management':value=self.server.service.management.catalog()
             elif parsed.path=='/api/v1/management-request':value=self.server.service.management.detail(args.get('id',[''])[0])
             elif parsed.path=='/api/v1/appearance':value=self.server.service.ui_features.appearance.catalog()
+            elif parsed.path=='/api/v1/planning' and args.get('view')==['journal']:
+                value=self.server.service.planning.journal.catalog(*(args.get(k,[None])[0] for k in ('chat','channel','side')))
             elif parsed.path=='/api/v1/planning':value=self.server.service.planning.catalog()
             elif parsed.path=='/api/v1/libraries':value=self.server.service.libraries.catalog()
             elif parsed.path=='/api/v1/monitor':value=self.server.service.monitor.catalog(args.get('scope',['attention'])[0])

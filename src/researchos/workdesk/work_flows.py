@@ -461,6 +461,11 @@ class WorkFlows:
                 'automatic_retry': False}
 
     def schedule_block(self, db, item, row):
+        from .plan_journal import unreviewed, _rows
+        if unreviewed(db, 'work_flow', row['id']) or any(
+                plan['item_id']==item['id'] and plan.get('flow_generation')==row.get('generation') and
+                unreviewed(db, 'cooperative_job', plan['id']) for plan in _rows(db,'cooperative_job')):
+            return '原计划有调整，请先在原对话中核对。'
         if time.time() >= row['start_at'] + SCHEDULE_WINDOW_SECONDS:
             return '已错过预约启动窗口，请重新安排时间或明确启动'
         if row['credential_revision'] != self.s.locations.credential_revision:

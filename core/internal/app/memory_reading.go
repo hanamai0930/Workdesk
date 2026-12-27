@@ -336,34 +336,67 @@ func validateEditorial(row memoryRecord) error {
 	}
 	return nil
 }
-func correctMemory(s *storage.Session, command string, row memoryRecord, p map[string]any) (map[string]any, error) {
+func correctMemory(s *storage.Session, command string, original memoryRecord, p map[string]any) (map[string]any, error) {
 	body := strings.TrimSpace(str(p["body"]))
-	if row.State != "ACTIVE" || number(p["revision"]) != row.Revision || !liveMemory(s, row, 0) || body == "" || utf8.RuneCountInString(body) > memoryBriefLimit {
-		return nil, errors.New("请核对当前记忆版本和更正内容")
+	mode := str(p["mode"])
+	if mode == "" {
+		mode = "correction"
+	}
+	if mode != "supplement" && mode != "correction" {
+		return nil, errors.New("请选择补充或纠正")
+	}
+	if original.State != "ACTIVE" || number(p["revision"]) != original.Revision ||
+		!liveMemory(s, original, 0) || memoryHistoryOnly(original) || body == "" || utf8.RuneCountInString(body) > memoryBriefLimit {
+		return nil, errors.New("请核对当前记忆版本和补充内容")
+	}
+	replaced, err := s.Execute("SELECT 1 FROM collaboration WHERE kind=? AND json_extract(data,'$.supersedes')=? LIMIT 1", []any{memoryKind, original.ID})
+	if err != nil || len(replaced.Rows) != 0 {
+		return nil, errors.New("已有更新的纠正，请从当前记忆继续")
 	}
 	at := now()
-	input := map[string]any{"id": command, "text": body, "private_partner": row.PrivatePartner, "at": at, "command_id": command}
-	if e := putMemoryObject(s, "memory_user_input", command, input); e != nil {
-		return nil, e
+	input := map[string]any{"id": command, "text": body, "role": "user", "private_partner": original.PrivatePartner, "at": at, "command_id": command}
+	if err := putMemoryObject(s, "memory_user_input", command, input); err != nil {
+		return nil, err
 	}
-	row.Sources = []memorySource{{Kind: "user_input", ID: command, Hash: textMemoryHash(body), Revision: 1, Role: "user", At: at}}
-	row.Reason = strings.TrimSpace(str(p["reason"]))
+	// The parent and user input are independent evidence. Never take scope,
+	// links, ownership, record type or a replacement source from the caller.
+	row := memoryRecord{
+		ID: "memory:" + ID(), State: "ACTIVE", Annotation: mode, Author: "user", Occurred: at,
+		Title: original.Title, Body: body, Reason: strings.TrimSpace(str(p["reason"])),
+		Area: original.Area, Project: original.Project, Category: original.Category,
+		PrivatePartner: original.PrivatePartner, AppliesTo: original.AppliesTo, Retained: original.Retained,
+		Condition: original.Condition, Lifecycle: original.Lifecycle, TopicID: original.TopicID,
+		Subject: original.Subject, Links: original.Links, WorkID: original.WorkID,
+		RecordType: "user_note", Formation: "explicit", Status: original.Status,
+		Sources: []memorySource{{Kind: "memory", ID: original.ID, Revision: original.Revision},
+			{Kind: "user_input", ID: command, Hash: textMemoryHash(body), Revision: 1, Role: "user", At: at}},
+	}
+	if mode == "correction" {
+		row.Supersedes = original.ID
+	}
 	if utf8.RuneCountInString(row.Reason) > 200 {
-		return nil, errors.New("更正依据最多 200 字")
+		return nil, errors.New("补充依据最多 200 字")
 	}
 	if p["status"] != nil {
 		row.Status = str(p["status"])
 	}
-	if e := validateEditorial(row); e != nil {
-		return nil, e
+	if row.Category != "" {
+		if err := validateEditorial(row); err != nil {
+			return nil, err
+		}
 	}
-	row.Author = "user"
-	row.Body = body
-	row.Detail = ""
-	row.Occurred = at
-	row.Formation = "explicit"
-	if e := writeMemory(s, &row, command); e != nil {
-		return nil, e
+	row.Sources, err = validateMemorySources(s, row.Project, row.Sources)
+	if err != nil {
+		return nil, err
+	}
+	if err := checkMemoryAudience(s, row); err != nil {
+		return nil, err
+	}
+	if !liveMemory(s, row, 0) {
+		return nil, errors.New("无法核对原记忆和本次补充的来源")
+	}
+	if err := writeMemory(s, &row, command); err != nil {
+		return nil, err
 	}
 	return map[string]any{"memory_id": row.ID, "project_id": row.Project, "revision": row.Revision, "state": row.State}, nil
 }

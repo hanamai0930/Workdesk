@@ -160,6 +160,8 @@ def reserve(service, db, room, request):
         raise ValueError('排队期间 API 凭据或型号已变化，本条未发送。')
     prompt = service.discussion_rooms.prompt(db, room, request)
     question = next(m for m in room['messages'] if m['id'] == request['message_ids'][0])
+    from .plan_protocol import prepare as prepare_plan
+    prompt += prepare_plan(db, room, question, request)
     if question.get('privacy_review') == 'pending' and partner == question.get('privacy_partner'):
         from .memory_privacy import review_notice
         prompt += review_notice()
@@ -179,6 +181,8 @@ def reserve(service, db, room, request):
             'credential_revision':service.locations.credential_revision, 'chat_api_key_binding':binding}
     if request.get('knowledge_selection'):
         turn['knowledge_selection'] = request['knowledge_selection']
+    from .api_credit import reserve as reserve_credit
+    reserve_credit(db, issuer, binding, turn['id'], 'chat')
     service.collaboration.put(db, 'ui_chat_turn', turn)
     return {**request, 'api_turn_id': turn['id'], 'status':'running'}
 
@@ -206,6 +210,9 @@ def settle(replies, db, room, request):
                    'command_id':replies.s.command_identity, 'source':source}
         from .memory_privacy import inherit_reply
         inherit_reply(message, request, question)
+        if completed:
+            from .plan_protocol import receive
+            receive(replies.s,db,request,message)
         room['messages'].append(message)
         room['messages'].sort(key=lambda m:m['at'])
         entry['reply_id'] = message['id']

@@ -133,11 +133,45 @@ def task_destination(db, user, task_id, workspace):
     return _workspace_links(db, [task_id]).get(task_id)
 
 
+def native_task_runs(db, task_ids):
+    """Read the persisted task/attempt binding. Neither titles nor run order establish ownership."""
+    if not task_ids:
+        return {}
+    runs = {}
+    table = ("core_partner_objects" if db.execute(
+        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='core_partner_objects'").fetchone()
+        else "(SELECT NULL AS id,NULL AS kind,NULL AS data WHERE 0)")
+    # Project only the association evidence, never the prompt, result text or tool transcripts.
+    for task, attempt, started, state, count, exact in db.execute(f"""
+            SELECT t.id,a.id,a.started,a.state,COUNT(r.id),
+                MAX(CASE WHEN r.id=r.data->>'$.id'
+                     AND t.spec->>'$.provider'=r.data->>'$.partner_id'
+                     AND t.spec_hash=r.data->>'$.parent_spec_hash'
+                     AND coalesce(a.result->>'$.partner_run_id',r.id)=r.id THEN r.id END)
+            FROM tasks t LEFT JOIN attempts a ON a.task_id=t.id
+            LEFT JOIN {table} r ON r.kind='run' AND r.data->>'$.mode'='run'
+                AND r.data->>'$.parent_task_id'=t.id AND r.data->>'$.parent_attempt_id'=a.id
+            WHERE t.id IN (SELECT value FROM json_each(?)) AND t.spec->>'$.execution'='partner_native'
+            GROUP BY t.id,a.id ORDER BY a.started,a.id""", (json.dumps(task_ids),)):
+        history = runs.setdefault(task, [])
+        if not attempt:
+            continue
+        entry = dict(attempt_id=attempt, started=started, state=state)
+        if count == 1 and exact:
+            entry['run_id'] = exact
+        else:
+            entry['reason'] = ('同一回合关联了多条运行，无法确认对应记录。' if count > 1 else
+                               '运行与任务的关联信息不一致。' if count else '未找到这个回合对应的原生运行。')
+        history.append(entry)
+    return runs
+
+
 def _page_metadata(service, db, rows, scope):
     """Only the bounded page needs revision inputs. Keep them in one read transaction."""
     tasks = [row['id'] for row in rows if row['kind'] == 'task']
     ids = ['display:' + row['kind'] + ':' + row['id'] for row in rows if row['kind'] in ('task','dialogue')]
     links = _workspace_links(db, tasks) if scope == 'directory' else {}
+    native = native_task_runs(db, tasks) if scope == 'directory' else {}
     objects = {identity: json.loads(data) for identity, data in db.execute(
         "SELECT id,data FROM collaboration WHERE kind='display' AND id IN (SELECT value FROM json_each(?))",
         (json.dumps(ids),))} if ids else {}
@@ -165,6 +199,11 @@ def _page_metadata(service, db, rows, scope):
                 row['independent_work'] = source.get('work_mode') == 'independent'
             if kind == 'task' and identity in links:
                 row['workspace_href'] = links[identity]
+            if kind == 'task' and identity in native:
+                history = native[identity]
+                row['native_history'] = True
+                if len(history) == 1 and history[0].get('run_id'):
+                    row['native_run_id'] = history[0]['run_id']
 
 
 def _cooperation_fields(service, db, row):

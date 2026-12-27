@@ -136,6 +136,13 @@ def delete(chats, db, payload):
     db.execute("DELETE FROM collaboration WHERE kind=? AND data->>'$.location.chat_id'=?", (ROOM,chat['id']))
     db.execute("""DELETE FROM collaboration WHERE kind='workspace_decision' AND data->>'$.scope'='chat'
                   AND data->>'$.scope_id'=?""", (chat['id'],))
+    # Revoking a chat removes the authorization, even if the service keeps running.
+    from .store import uid
+    for plan in chats.s.collaboration.all(db,'partner_plan'):
+        if plan['origin']['chat_id']==chat['id'] and plan['state'] in ('PROPOSED','ACTIVE'):
+            plan.update(state='CANCELLED',trigger='原聊天已删除',revision=uid())
+            plan.pop('wake',None)
+            chats.s.collaboration.put(db,'partner_plan',plan)
     db.execute("DELETE FROM collaboration WHERE kind='workspace_chat' AND id=?",(chat['id'],))
     chats.s.collaboration.directory_changed(db)
     return {'id':chat['id'],'rooms_removed':len(rooms),'no_dispatch':True}

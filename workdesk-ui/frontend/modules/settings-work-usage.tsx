@@ -66,8 +66,8 @@ export function SettingsWorkUsage({identity=''}:{identity?:string}) {
   const filtered=tasks?.filter(t=>(project==='all'||t.project===project)&&(!query||[t.title,t.project,...t.models.map(who)].join(' ').toLocaleLowerCase().includes(query.toLocaleLowerCase())));
   const totals=tokenTotals(task?.models||[]);
   return <div className="wd-token-report">
-    <div className="wd-token-heading"><h2>{task?.title||'按工作任务'}</h2><div className="wd-token-filters"><Button asChild size="sm" variant="outline"><a href={identity?'#settings/usage/tasks':'#settings/usage'}>{identity?'返回任务列表':'用量与预算'}</a></Button><Button size="sm" variant="outline" onClick={()=>refresh(v=>v+1)}>刷新用量</Button></div></div>
-    {!identity&&<UsageDetails className="wd-settings-card wd-token-section" label="项目预算与用量"><SettingsProjectBudget/></UsageDetails>}
+    <div className="wd-token-heading"><h2>{task?.title||'按工作任务'}</h2><div className="wd-token-filters"><Button asChild size="sm" variant="outline"><a href={identity?'#settings/usage/tasks':'#settings/usage'}>{identity?'返回任务列表':'用量与额度'}</a></Button><Button size="sm" variant="outline" onClick={()=>refresh(v=>v+1)}>刷新用量</Button></div></div>
+    {!identity&&<UsageDetails className="wd-settings-card wd-token-section" label="项目用量"><SettingsProjectBudget usageOnly/></UsageDetails>}
     {failure&&<p role="alert">{failure}</p>}
     {!failure&&!tasks&&!task&&<p role="status">正在读取本地工作用量…</p>}
     {task&&<><p>项目：{task.project||'项目外工作'} · 已记录 {n(totals.tokens)} Token · {task.steps.length} 次执行尝试</p>

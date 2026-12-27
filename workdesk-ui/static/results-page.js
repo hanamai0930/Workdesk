@@ -11,8 +11,8 @@
     if(!id||origin==='from-tasks')return '<a class="text-button" href="#work-items">‹ 返回任务列表</a>';
     const item=task?.spec?.cooperative?.item_id;
     const href=item?'#work-items/item/'+encodeURIComponent(item)+'/delivery':
-      task?.spec?.work_mode==='independent'?'#work-items/view-work/'+encodeURIComponent(task.id)+(origin==='from-records'?'/from-records':''):'#monitor';
-    return `<a class="text-button" href="${href}">‹ ${href==='#monitor'?'返回运行':'返回任务详情'}</a>`;
+      task?.spec?.work_mode==='independent'?'#work-items/view-work/'+encodeURIComponent(task.id)+(origin==='from-records'?'/from-records':''):'#records';
+    return `<a class="text-button" href="${href}">‹ ${href==='#records'?'返回对话记录':'返回任务详情'}</a>`;
   }
 
   function replyPreview(v){

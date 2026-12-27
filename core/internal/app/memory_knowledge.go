@@ -238,7 +238,7 @@ func (walk *memoryWalk) knowledgeShareable(id string) bool {
 			memoryHistoryOnly(row) || blockedMemorySource(walk.session, memorySource{Kind: "memory", ID: row.ID}) {
 			return false
 		}
-		superseded, err := walk.session.Execute("SELECT 1 FROM collaboration WHERE kind=? AND json_extract(data,'$.supersedes')=? AND json_extract(data,'$.state')='ACTIVE' LIMIT 1", []any{memoryKind, row.ID})
+		superseded, err := walk.session.Execute("SELECT 1 FROM collaboration WHERE kind=? AND json_extract(data,'$.supersedes')=? LIMIT 1", []any{memoryKind, row.ID})
 		return err == nil && len(superseded.Rows) == 0
 	}
 	if src.Kind != "message" {

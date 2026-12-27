@@ -348,7 +348,7 @@ func (a *App) callback(method string, raw json.RawMessage) (any, error) {
 		a.sessions[id] = s
 		a.mu.Unlock()
 		return map[string]any{"session": id}, nil
-	case "db.execute", "db.check_attempt_budget", "db.commit", "db.rollback":
+	case "db.execute", "db.commit", "db.rollback":
 		id := str(p["session"])
 		a.mu.Lock()
 		s := a.sessions[id]
@@ -360,15 +360,6 @@ func (a *App) callback(method string, raw json.RawMessage) (any, error) {
 			return nil, errors.New("存储事务已结束")
 		}
 		switch method {
-		case "db.check_attempt_budget":
-			revision, e := checkBudget(s, str(p["project_id"]), "UNPRICED_EXECUTION")
-			if errors.Is(e, ErrToolBudgetBlocked) {
-				return nil, &bridge.RPCError{Type: "ValueError", Message: e.Error()}
-			}
-			if e != nil {
-				return nil, e
-			}
-			return map[string]any{"revision": revision}, nil
 		case "db.execute":
 			args, _ := normalize(p["args"]).([]any)
 			r, e := s.Execute(str(p["sql"]), args)

@@ -370,6 +370,8 @@ class Store:
                 if total['model_requests']>=limits['requests'] or known_total+reserve>limits['cny']:
                     raise ValueError('本轮实施累计限额已到，未发送。')
             identity=uid()
+            from .api_credit import reserve as reserve_credit
+            reserve_credit(db,task['spec']['provider'],{},identity,'gateway')
             from .network_time import pricing_now
             created=pricing_now() if task['spec']['provider']=='deepseek' else time.time()
             db.execute('INSERT INTO requests VALUES(?,?,?,?,?,?,?,?,?)',
@@ -380,3 +382,8 @@ class Store:
     def request_result(self, identity, state, usage=None):
         with self.write() as db:
             db.execute('UPDATE requests SET state=?,usage=? WHERE id=?',(state,canonical(usage),identity))
+            from .api_credit import settle
+            row = db.execute("SELECT json_extract(t.spec,'$.model') FROM requests r JOIN tasks t ON t.id=r.task_id WHERE r.id=?",
+                             (identity,)).fetchone()
+            if row:
+                settle(db, identity, usage, row[0])

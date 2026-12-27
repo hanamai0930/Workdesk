@@ -181,6 +181,9 @@ func applyPartnerAuthOptions(account, options map[string]any) {
 // Progress belongs to the original attempt; authentication remains an
 // independently observed official fact, including while a web login stays open.
 func (a *App) putPartnerRun(s *storage.Session, run map[string]any) error {
+	if err := settlePartnerCredit(s, run); err != nil {
+		return err
+	}
 	if err := accountPartnerBudget(s, run); err != nil {
 		return err
 	}
@@ -1173,6 +1176,9 @@ func (a *App) partnerCommandWithParent(command map[string]any, parent map[string
 					return e
 				}
 			}
+			if e = reservePartnerCredit(s, run); e != nil {
+				return e
+			}
 			if e = a.putPartnerRun(s, run); e != nil {
 				return e
 			}
@@ -1773,6 +1779,9 @@ func (a *App) runPartner(run map[string]any) {
 		}
 		key = str(secret["key"])
 		config["api_key"] = key
+		if run["api_credit"] != nil {
+			config["api_credit"] = run["api_credit"]
+		}
 		proc.secrets = append(proc.secrets, key)
 	}
 	if _, err := a.componentManager().Verify(ctx, str(run["release_id"])); err != nil {
@@ -1862,6 +1871,9 @@ func (a *App) runPartner(run map[string]any) {
 			eventErr = partnerEventFailure(e)
 			cancel()
 			break
+		}
+		if event["kind"] == "api_credit_blocked" && run["api_credit"] != nil {
+			cancel()
 		}
 	}
 	_ = in.Close()
@@ -1987,6 +1999,7 @@ func (a *App) partnerEvent(id string, event map[string]any) error {
 			return e
 		}
 		m["last_event"] = event
+		observePartnerCredit(m, event)
 		if model := reportedPartnerModel(event); model != "" {
 			if event["kind"] == "model_usage" {
 				m["model_report_source"] = "upstream"

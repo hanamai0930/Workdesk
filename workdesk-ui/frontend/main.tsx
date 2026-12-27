@@ -5,6 +5,7 @@ import { OfficialWebChat } from './modules/official-chat';
 import { ChatHistory } from './modules/api-chat';
 import { ChatRecords } from './modules/chat-records';
 import { WorkRecords } from './modules/work-records';
+import { TaskPlans } from './modules/task-plans';
 import { QuickWorkspace, WorkspaceTool } from './modules/quick-workspace';
 import { ConversationSummaryButton } from './modules/conversation-summary';
 import { Template } from './components/template';
@@ -30,7 +31,6 @@ import '../static/extensions.css';
 import '../static/files-page.css';
 import '../static/records-page.css';
 import '../static/results-page.css';
-import '../static/monitor-page.css';
 import '../static/management-navigation.css';
 import '../static/projects-page.css';
 import '../static/work-items-page.css';
@@ -178,6 +178,7 @@ window.WorkdeskReact = {
   connectionSetup(host:HTMLElement, props:any) { renderInto(host,<ConnectionSetup key={props.routeKey} {...props}/>); },
   chatRecords(host:HTMLElement,props:any){renderInto(host,<ChatRecords {...props}/>);},
   workRecords(host:HTMLElement,props:any){renderInto(host,<WorkRecords {...props}/>);},
+  taskPlans(host:HTMLElement,props:ComponentProps<typeof TaskPlans>){renderInto(host,<TaskPlans {...props}/>);},
   quickWorkspace(host:HTMLElement, {extra, ...props}:Omit<ComponentProps<typeof QuickWorkspace>,'children'>&{extra:string}) {
     renderInto(host,<QuickWorkspace {...props}><Template html={extra}/></QuickWorkspace>);
   },

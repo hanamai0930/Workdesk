@@ -198,12 +198,15 @@ class CooperativePlanning:
             if flow and flow['generation'] == row['flow_generation'] and flow['state'] in {'SCHEDULED', 'RUNNING'}:
                 item = self.s.work_items.item(db, row['item_id'])
                 self.s.work_flows.change(db, {'id': item['id'], 'revision': item['revision'], 'flow': self.s.work_flows.reference(flow), 'action': 'pause'})
-        row = self.put(db, row, state=target, reason='' if target == 'RUNNING' else '已停止后续周期派发；在途回合请在运行监控处理。')
+        row = self.put(db, row, state=target, reason='' if target == 'RUNNING' else '已停止后续周期派发；在途回合请在运行与恢复处理。')
         return {'job': row, 'no_dispatch': True}
 
     def advance(self, db, p):
         row = self.checked(db, p)
         if row['state'] != 'RUNNING':
+            return {'no_dispatch': True}
+        from .plan_journal import unreviewed
+        if unreviewed(db, KIND, row['id']):
             return {'no_dispatch': True}
         item, driver, plan, flow, auth = self.binding(db, row)
         if row['phase'] == 'CYCLE':

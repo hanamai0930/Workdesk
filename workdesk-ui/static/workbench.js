@@ -55,7 +55,7 @@
       if(location.hash!=='#'+next)window.history.pushState(null,'','#'+next);
       return route();
     }
-    if(['files','records','results','monitor','projects','planning','libraries','settings','work-items'].includes(target.slice(1).split('/')[0])){
+    if(['files','records','results','projects','planning','libraries','settings','work-items'].includes(target.slice(1).split('/')[0])){
       if(location.hash===target)return route();
       location.hash=target;return;
     }
@@ -155,7 +155,7 @@
     const managementSection=window.WorkdeskSupport?.managementRoute();
     const inResources=/^#resources(?:\/|$)/.test(location.hash);
     const inSettings=/^#(?:management|libraries|settings)(?:\/|$)/.test(location.hash);
-    $('#sidebar').setAttribute('aria-label',inSettings?'设置分类':inResources?'资料导航':inDiscussion?'讨论室':modern?'工作与记录':'项目与对话');
+    $('#sidebar').setAttribute('aria-label',inSettings?'设置分类':location.hash.startsWith('#planning')?'计划':(inResources||location.hash.startsWith('#files'))?'资料导航':inDiscussion?'讨论室':modern?'工作与记录':'项目与对话');
     const section=$('#wb-section-label');
     const page=location.hash.slice(1).split('/')[0];
     const sectionNames={maintenance:'维护中心',settings:'设置',resources:'资料空间',discussion:'讨论室',operations:'恢复工具与诊断',control:'工作端与执行控制',collab:'协作队列',history:'历史交接',libraries:'资料库管理',extensions:'扩展管理'};
@@ -165,7 +165,7 @@
     // A dedicated destination (e.g. planning) takes precedence over its section.
     const inRecords=managementSection||document.querySelector('.wk-v21-sidebar');
     const parentLink=({connect:'#settings',providers:'#settings',archives:'#settings',management:'#settings',libraries:'#settings',
-      operations:'#settings',control:'#records',collab:'#records',history:'#records',tasks:'#records',task:'#records',schedules:'#planning'})[page];
+      files:'#resources/library',operations:'#settings',control:'#records',collab:'#records',history:'#records',tasks:'#records',task:'#records',schedules:'#planning'})[page];
     const parent=location.hash.startsWith('#settings/notifications')?'#settings/notifications/inbox':parentLink;
     const current=railLinks.find(a=>a.getAttribute('href')===parent)||matching||railLinks.find(a=>
       (inRecords&&a.hasAttribute('data-management-entry'))||(inResources&&a.hasAttribute('data-resource-entry')));

@@ -6,6 +6,7 @@ import { coreClient } from './client';
 
 type PendingRequest = { id: string; kind: string; message?: string; options?: unknown; details?: unknown; native?: unknown; params?: unknown; sensitive?: boolean; input_type?: string };
 export type PartnerRun = {
+  parent_task_id?: string;
   work_label?: {project?:string;title?:string;summary?:string;limitations?:string};
   id: string; partner_id?: string; project_id?: string; workspace?: string; connection_id?: string; state: string; mode?: string;
   model?: string; reported_model?:string; resolved_model?:string; account_label?: string; output?: string; error?: string; pending_requests?: PendingRequest[];
@@ -60,8 +61,8 @@ function NativeEvents({id}: {id: string}) {
   </details>;
 }
 
-export function PartnerRunList({runs,busy,blocked,perform,label,apiProviders}: {runs:PartnerRun[];busy:boolean;blocked:boolean;perform:PartnerPerform;label?:string;apiProviders?:{id:string;name:string}[]}) {
-  return <div className="wd-partners-runs">{runs.map(run=><PartnerRunCard key={run.id} {...{run,busy,blocked,perform,label,apiProviders}}/>)}</div>;
+export function PartnerRunList({runs,busy,blocked,perform,label,apiProviders,readOnly}: {runs:PartnerRun[];readOnly?:boolean;busy:boolean;blocked:boolean;perform:PartnerPerform;label?:string;apiProviders?:{id:string;name:string}[]}) {
+  return <div className="wd-partners-runs">{runs.map(run=><PartnerRunCard key={run.id} {...{run,busy,blocked,perform,label,apiProviders,readOnly}}/>)}</div>;
 }
 export function PartnerRequests({run,blocked,perform}:{run:PartnerRun;blocked:boolean;perform:PartnerPerform}){
   const [input,setInput]=useState<Record<string,string>>({});
@@ -86,15 +87,15 @@ export function PartnerRequests({run,blocked,perform}:{run:PartnerRun;blocked:bo
     </div>;
   })}</>;
 }
-function PartnerRunCard({run,busy,blocked,perform,label,apiProviders}: {run:PartnerRun;busy:boolean;blocked:boolean;perform:PartnerPerform;label?:string;apiProviders?:{id:string;name:string}[]}) {
+function PartnerRunCard({run,busy,blocked,perform,label,apiProviders,readOnly}: {run:PartnerRun;readOnly?:boolean;busy:boolean;blocked:boolean;perform:PartnerPerform;label?:string;apiProviders?:{id:string;name:string}[]}) {
   const [closing,setClosing] = useState(false);
   const connection=run.connection_snapshot||{}, version=run.release_snapshot?.version;
   const model=run.model||connection.model, name=label||names[run.partner_id||'']||run.partner_id||'官方工作端';
   const apiProvider=connection.api_provider||connection.driver_provider||'deepseek',apiName=apiProviders?.find(provider=>provider.id===apiProvider)?.name||apiProvider;
   return <div className="wd-partners-run"><div className="wd-partners-run-heading"><strong>{name}{model?` ＋ ${model}`:''}</strong><span className="wd-partners-state" data-state={run.state}>{partnerStateLabel(run.state)}</span>
-    {!terminal(run.state)&&!unknown(run.state)&&<Button variant="outline" className="wd-settings-button" disabled={blocked||run.state==='STOP_REQUESTED'} onClick={()=>void perform('partner.stop',{run_id:run.id},'已提交停止，请等待运行核对结果。')}>停止</Button>}
-    {unknown(run.state)&&<Button variant="outline" className="wd-settings-button" disabled={busy} onClick={()=>void perform('partner.reconcile',{run_id:run.id},'已核对原运行的本地退出证据，没有重新发送任务。')}>核对原运行</Button>}
-    {unknown(run.state)&&run.result&&Object.keys(run.result).length>0&&<Button variant="outline" className="wd-settings-button" disabled={busy} onClick={()=>void perform('partner.reconcile',{run_id:run.id,resolution:'accept_received_result'},'已核对原有官方结果，没有重新发送任务。')}>核对并接纳原结果</Button>}
+    {!readOnly&&!terminal(run.state)&&!unknown(run.state)&&<Button variant="outline" className="wd-settings-button" disabled={blocked||run.state==='STOP_REQUESTED'} onClick={()=>void perform('partner.stop',{run_id:run.id},'已提交停止，请等待运行核对结果。')}>停止</Button>}
+    {!readOnly&&unknown(run.state)&&<Button variant="outline" className="wd-settings-button" disabled={busy} onClick={()=>void perform('partner.reconcile',{run_id:run.id},'已核对原运行的本地退出证据，没有重新发送任务。')}>核对原运行</Button>}
+    {!readOnly&&unknown(run.state)&&run.result&&Object.keys(run.result).length>0&&<Button variant="outline" className="wd-settings-button" disabled={busy} onClick={()=>void perform('partner.reconcile',{run_id:run.id,resolution:'accept_received_result'},'已核对原有官方结果，没有重新发送任务。')}>核对并接纳原结果</Button>}
   </div>
   <p className="wd-partners-note">{connection.route==='api'?`API：${apiName}`:'官方账号'}{run.account_label?` · 账号：${run.account_label}`:''}{version?` · 端版本：${version}`:''}</p>
   {run.work_label?.project&&<p className="wd-partners-note">项目 · {run.work_label.project}</p>}
@@ -104,10 +105,10 @@ function PartnerRunCard({run,busy,blocked,perform,label,apiProviders}: {run:Part
   {run.output&&<div className="wd-partners-output">{run.output}</div>}{run.error&&<p className="wd-partners-error">{run.error}</p>}
   <Usage run={run}/>
   {run.explicit_local_tracking_closed===true&&<p className="wd-partners-note">本地追踪已结束，远端结果仍未知。不会自动重新发送。</p>}
-  {unknown(run.state)&&run.result&&Object.keys(run.result).length>0&&<p className="wd-partners-note">已有官方结果。核对准确运行身份和本地退出证据后，可以接纳原结果；不会重新发送任务。</p>}
-  {unknown(run.state)&&run.local_exit_confirmed===false&&<p className="wd-partners-note">缺少本地进程退出记录。</p>}
-  {unknown(run.state)&&run.local_exit_confirmed===true&&<div className="wd-partners-request"><p>本地进程退出已确认，远端请求结果仍未知。</p>{closing?<div role="group" aria-label="确认结束本地追踪"><p>仅结束本地追踪。远端取消状态和费用以服务商记录为准。</p><div className="wd-partners-actions"><Button variant="outline" className="wd-settings-button" disabled={busy} onClick={()=>setClosing(false)}>继续保留追踪</Button><Button disabled={busy} onClick={()=>void perform('partner.reconcile',{run_id:run.id,resolution:'close_local_tracking'},'已结束本地追踪，远端结果仍保留未知。',()=>setClosing(false))}>确认结束本地追踪</Button></div></div>:<Button variant="outline" className="wd-settings-button" disabled={busy} onClick={()=>setClosing(true)}>保留远端结果未知，结束本地追踪</Button>}</div>}
-  <PartnerRequests key={run.id} run={run} blocked={blocked} perform={perform}/>
+  {!readOnly&&unknown(run.state)&&run.result&&Object.keys(run.result).length>0&&<p className="wd-partners-note">已有官方结果。核对准确运行身份和本地退出证据后，可以接纳原结果；不会重新发送任务。</p>}
+  {!readOnly&&unknown(run.state)&&run.local_exit_confirmed===false&&<p className="wd-partners-note">缺少本地进程退出记录。</p>}
+  {!readOnly&&unknown(run.state)&&run.local_exit_confirmed===true&&<div className="wd-partners-request"><p>本地进程退出已确认，远端请求结果仍未知。</p>{closing?<div role="group" aria-label="确认结束本地追踪"><p>仅结束本地追踪。远端取消状态和费用以服务商记录为准。</p><div className="wd-partners-actions"><Button variant="outline" className="wd-settings-button" disabled={busy} onClick={()=>setClosing(false)}>继续保留追踪</Button><Button disabled={busy} onClick={()=>void perform('partner.reconcile',{run_id:run.id,resolution:'close_local_tracking'},'已结束本地追踪，远端结果仍保留未知。',()=>setClosing(false))}>确认结束本地追踪</Button></div></div>:<Button variant="outline" className="wd-settings-button" disabled={busy} onClick={()=>setClosing(true)}>保留远端结果未知，结束本地追踪</Button>}</div>}
+  {!readOnly&&<PartnerRequests key={run.id} run={run} blocked={blocked} perform={perform}/>}
   <NativeEvents id={run.id}/>
   </div>;
 }

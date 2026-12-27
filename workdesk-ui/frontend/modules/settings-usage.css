@@ -1,7 +1,17 @@
 @scope ([data-ui-module="settings"]) {
   .wd-project-budget { display:grid;gap:12px;margin-bottom:16px;padding:16px; }
   .wd-project-budget-fields { display:flex;flex-wrap:wrap;align-items:flex-end;gap:12px; }
-  .wd-project-budget label { display:grid;gap:4px; }
+  .wd-project-budget label { display:grid;gap:4px;min-width:0;max-width:100%; }
+  .wd-project-budget select { max-width:100%;min-width:0; }
+  .wd-credit-form,.wd-credit-form fieldset { display:grid;gap:12px;min-width:0; }
+  .wd-credit-form fieldset { padding:0;margin:0;border:0; }
+  .wd-credit-form p { margin:0; }
+  .wd-credit-price { display:grid;grid-template-columns:minmax(115px,1.4fr) repeat(3,minmax(85px,1fr)) 64px;align-items:end;gap:8px; }
+  .wd-credit-price strong { align-self:center; }
+  .wd-credit-price button { white-space:nowrap; }
+  .wd-project-budget .wd-credit-confirm { display:flex;align-items:center;gap:8px; }
+  .wd-credit-form [role="alert"] { color:var(--wk-danger,#bd3140); }
+  @media (max-width:960px) { .wd-credit-price { grid-template-columns:repeat(auto-fit,minmax(min(100%,125px),1fr)); } }
   .wd-project-budget li { margin-block:4px;overflow-wrap:anywhere; }
   .wd-project-budget ul { max-height:18rem;overflow:auto; }
 

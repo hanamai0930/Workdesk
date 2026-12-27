@@ -300,8 +300,6 @@ def send(service, db, payload, *, cooperative=None, workspace_relocated=False,wo
     session=prior['session_id'] if prior and not (handoff or recovery or workspace_relocated) else fork['session_id'] if fork else uid()
     resume_mode=('workspace_relocation' if workspace_relocated else 'model_recovery' if recovery
                  else 'handoff' if handoff else 'native' if prior else 'native_fork' if fork else None)
-    from .project_usage import check_native_budget
-    check_native_budget(db, task)
     db.execute('INSERT INTO attempts VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)',
                (identity,task['id'],uid(),owner,'RESERVED',now,0,str(root),session,None,0,None,None,canonical(baseline),None,service.instance))
     db.execute("UPDATE tasks SET state='RESERVED',updated=? WHERE id=?",(now,task['id']))
@@ -459,6 +457,9 @@ def _legacy_run(service,task,attempt,tools,stop,resume,note):
             from .adapters import sdk_run
             secret=locations.credentials().get(task['spec']['provider'])
             if secret is None:raise ValueError('所选工作端的API凭据未配置。')
+            from .api_credit import reserve
+            with service.store.read() as db:
+                reserve(db, task['spec']['provider'], {}, attempt['id'], 'legacy', unmetered=True)
             entered=True
             result=sdk_run(locations,service.store,task,attempt,tools,stop,secret,{},resume,note,control_lock=service.lock)
     except Exception as exc:

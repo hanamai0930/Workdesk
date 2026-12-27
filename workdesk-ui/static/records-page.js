@@ -2,7 +2,7 @@
 (() => {
   'use strict';
   const $=window.WorkdeskModules.dom('records'),S=window.WorkdeskSupport,{h}=S;
-  const modes={all:'全部',chat:'Chat',independent:'独立 Work',cooperation:'合作 Work',documents:'文档作业'};
+  const modes={all:'全部',chat:'Chat',independent:'独立 Work',cooperation:'合作 Work'};
   const cooperationModes={fixed:'固定流程',leader:'负责人带队',host_experts:'主持人—专家'};
   const cooperationStates={DISCUSSING:'讨论中',PREPARING:'准备方案',PLAN_READY:'方案已就绪',PAUSED:'已暂停',SCHEDULED:'等待派发',ABANDONED:'已结束'};
   const archives=[['all','全部'],['active','未归档'],['archived','已归档']];
@@ -10,17 +10,18 @@
   const v={rows:[],data:null,q:'',mode:'all',archive:'all',input:{q:'',archive:'all'},seq:0,busy:false,error:'',edit:null,focusSearch:false,pages:[''],size:pageSize()};
   const active=()=>location.hash.split('/')[0]==='#records';
   const searchRoute='#records/search?';
-  let incomingSearch='', priorFilters=null;
+  let incomingSearch='', priorFilters=null, visitingDetail=false;
   const isCooperation=r=>r.kind==='cooperation';
 
   function detailHref(r){
     const id=encodeURIComponent(r.id);
+    if(r.kind==='partner_run'||r.native_run_id)return '#work/partners/run/'+encodeURIComponent(r.native_run_id||r.id)+'/from-records';
+    if(r.native_history)return '#work-items/view-work/'+id+'/from-records';
     if(r.workspace_href)return r.workspace_href;
-    if(r.kind==='partner_run')return r.href||'#work/partners/run/'+id;
     if(r.kind==='chat')return '#work-items/view-chat/'+id+'/from-records';
     if(r.kind==='task'&&r.independent_work)return '#work-items/view-work/'+id+'/from-records';
     if(isCooperation(r)&&r.detail_href)return r.detail_href+'/from-records';
-    return '';
+    return r.href;
   }
 
   function recordMetadata(r){
@@ -53,18 +54,12 @@
   }
 
   function recordCard(r){
-    if(r.kind==='document_job')return `<article class="records-card" data-record-kind="document_job">
-      <div class="records-card-heading"><strong>${h(r.title)}</strong><span class="sp-badge">${h(S.state(r.state))}</span></div>
-      ${r.error?`<p class="sp-error">${h(r.error)}</p>`:''}
-      <div class="records-facts"><span>${h(r.project_name||r.project_id)}</span><span>${h(S.when(r.updated||r.created))}</span></div>
-      <div class="sp-actions">${S.button('查看作业详情',`data-rec="open-document-job" data-id="${h(r.id)}" data-kind="document_job"`)}</div>
-    </article>`;
     const type=r.kind==='chat'?modes.chat:isCooperation(r)?modes.cooperation:r.kind==='dialogue'?'合作 Work · 历史讨论':
       r.independent_work||r.kind==='partner_run'?modes.independent:'独立／后台工作';
     const detail=detailHref(r);
     return `<article class="records-card" data-record-kind="${h(r.kind)}">
       <div class="records-card-heading">
-        <a class="sp-title" href="${h(r.href)}">${h(r.title)}</a>
+        <a class="sp-title" href="${h(r.kind==='partner_run'?detail:r.href)}">${h(r.title)}</a>
         <div class="records-card-aside"><span class="sp-badge">${h(type)}</span>${h(recordMetadata(r))}</div>
       </div>
       <div class="records-facts" aria-label="工作区、伙伴、状态和更新时间">
@@ -72,7 +67,7 @@
         <span>${h(cooperationStates[r.state]||(r.state==='COMPLETE'?'已完成':S.state(r.state))||'—')}</span>
         <span>${r.updated||r.created?h(S.when(r.updated||r.created)):'—'}</span>
       </div>
-      <div class="sp-actions">${detail&&detail!==r.href?`<a class="records-detail-link" href="${h(detail)}">查看详情</a>`:''}${recordActions(r)}</div>
+      <div class="sp-actions">${detail?`<a class="records-detail-link" href="${h(detail)}">查看详情</a>`:''}${recordActions(r)}</div>
     </article>`;
   }
 
@@ -83,29 +78,29 @@
     const pageFocus=document.activeElement?.dataset.rec;
     $('#main').innerHTML=`<section class="sp-page">
       ${S.nav('records')}
-      <header class="sp-heading"><div><h1>${v.mode==='documents'?'文档作业':'全部对话记录'}</h1></div></header>
+      <header class="sp-heading"><div><h1>全部对话记录</h1></div></header>
       ${S.subnav('records')}
       <div class="records-modes" role="group" aria-label="记录类型">
         ${Object.entries(modes).map(([mode,label])=>`<button type="button" data-record-mode="${mode}" aria-pressed="${mode===v.mode}">${label}</button>`).join('')}
       </div>
-      ${v.mode==='documents'?S.button('刷新作业','data-rec="refresh-documents"'):`<form id="records-filter" class="sp-filters">
+      <form id="records-filter" class="sp-filters">
         ${S.field('搜索名称或正文','q',v.input.q,'maxlength="200" placeholder="查找所有已保存记录"')}
         ${S.select('归档状态','archive',archives,v.input.archive)}
         <button type="submit">搜索</button>
         ${(v.q||v.mode!=='all'||v.archive!=='all')&&(!v.data||v.rows.length)?S.button('清除筛选','data-rec="clear"'):''}
-      </form>`}
+      </form>
       ${v.error?`<p class="sp-error" role="alert">${h(v.error)}</p>`:''}
       ${v.edit?`<form id="records-rename">${S.field('记录名称','title',v.edit.title,'required maxlength="160"')}
         <div class="records-edit-actions"><button type="submit">保存名称</button>${S.button('取消','data-rec="cancel"')}</div>
       </form>`:''}
-      ${v.data?`<div class="sp-list records-table">${v.rows.length?`${v.mode==='documents'?'':`<div class="records-table-head" aria-hidden="true"><span>任务与对话</span>
+      ${v.data?`<div class="sp-list records-table">${v.rows.length?`<div class="records-table-head" aria-hidden="true"><span>任务与对话</span>
         <div class="records-facts"><span>工作区</span><span>伙伴</span><span>状态</span><span>更新时间</span></div><span>操作</span></div>
-        `}${v.rows.map(recordCard).join('')}`:`<div class="sp-empty">${v.mode==='documents'?'暂无文档作业。':v.q||v.mode!=='all'||v.archive!=='all'?
+        ${v.rows.map(recordCard).join('')}`:`<div class="sp-empty">${v.q||v.mode!=='all'||v.archive!=='all'?
           `没有匹配记录。${S.button('清除筛选','data-rec="clear"')}`:
            document.body.hasAttribute('data-v21-chrome')?
              '暂无保存的对话。<a href="#chat">打开 Chat</a> · <a href="#workspace//group/work">开始工作</a>':
              '暂无保存的对话。<a href="#chat">新建 Chat</a> · <a href="#work">开始工作</a>'}</div>`}</div>
-        <nav class="records-pages" aria-label="记录分页"><span class="sp-note" aria-live="polite">${v.mode==='documents'?'第 '+v.pages.length+' 页':`共 ${h(v.data.total)} 条 · 第 ${v.pages.length} / ${Math.max(1,Math.ceil(v.data.total/v.size))} 页`}</span>
+        <nav class="records-pages" aria-label="记录分页"><span class="sp-note" aria-live="polite">共 ${h(v.data.total)} 条 · 第 ${v.pages.length} / ${Math.max(1,Math.ceil(v.data.total/v.size))} 页</span>
         ${S.button('上一页','data-rec="previous"'+(v.pages.length===1?' disabled':''))}
         ${S.button('下一页','data-rec="next"'+(!v.data.has_more?' disabled':''))}</nav>`:
         v.error?'':'<p class="sp-note" role="status">正在读取记录…</p>'}
@@ -122,14 +117,7 @@
     const params=new URLSearchParams({scope:'directory',q:v.q,mode:v.mode,archive:v.archive,limit:String(v.size)});
     if(cursor)params.set('cursor',cursor);
     try{
-      let data;
-      if(v.mode==='documents'){
-        const query=new URLSearchParams({tool_version:'document/1',limit:String(v.size)});
-        if(cursor)query.set('cursor',cursor);
-        const response=await window.WorkdeskCore.request('v2/jobs?'+query);
-        data={has_more:response.has_more,next_cursor:response.cursor,records:response.jobs.map(job=>({...job,kind:'document_job',
-          title:job.summary||job.parameters?.name||job.id}))};
-      }else data=await S.request('record-catalog?'+params);
+      const data=await S.request('record-catalog?'+params);
       if(seq!==v.seq||!active())return;
       v.rows=data.records;
       v.pages=pageStack;
@@ -231,15 +219,10 @@
       if(mode){if(mode!==v.mode)await changedFilters(mode);return;}
       const action=button.dataset.rec;
       if(action==='clear'){v.input={q:'',archive:'all'};return await changedFilters('all');}
-      if(action==='refresh-documents')return await load();
       if(action==='next'&&v.data?.next_cursor){const cursor=v.data.next_cursor;return await load(cursor,[...v.pages,cursor]);}
       if(action==='previous'&&v.pages.length>1){const pages=v.pages.slice(0,-1);return await load(pages.at(-1),pages);}
       if(action==='cancel'){v.edit=null;draw();return;}
       const r=v.rows.find(r=>r.id===button.dataset.id&&r.kind===button.dataset.kind);
-      if(r&&action==='open-document-job'){
-        window.dispatchEvent(new CustomEvent('workdesk-document-tools',{detail:{project_id:r.project_id,focus_job:r.id}}));
-        return;
-      }
       if(r && (action==='document-tools'||action==='computer-tools')){
         const {record}=await window.WorkdeskCore.request('v2/records/task/'+encodeURIComponent(r.id));
         if(active()&&record?.id===r.id&&record.project_id){
@@ -281,26 +264,38 @@
     if(active())void changedFilters();
     else v.pages=[''];
   });
-  window.WorkdeskModules.onLeave('records',()=>{++v.seq;v.edit=null;v.focusSearch=false;incomingSearch='';});
+  window.WorkdeskModules.onLeave('records',()=>{
+    ++v.seq;v.edit=null;v.focusSearch=false;visitingDetail=location.hash.endsWith('/from-records');
+  });
   window.WorkdeskRecordsPage={
     render:()=>{
       const hash=location.hash;
+      const returning=hash===incomingSearch||hash==='#records'&&(visitingDetail||incomingSearch.startsWith(searchRoute));
+      visitingDetail=false;
       if(hash==='#records/find'){
         priorFilters??={mode:v.mode,input:{...v.input}};
         v.focusSearch=true;
-        if(v.mode==='documents')v.mode='all';
-      }else if(priorFilters){
+      }else if(priorFilters&&!returning){
         Object.assign(v,priorFilters);priorFilters=null;
       }
       if(hash!==incomingSearch){
         incomingSearch=hash;
+        const legacy=hash.match(/^#records\/documents(?:\/([^/?]+))?(?:\?(.*))?$/);
+        if(legacy){
+          const params=new URLSearchParams(legacy[2]||'');
+          const focus=legacy[1]||params.get('job')||params.get('focus_job');
+          if(focus)window.dispatchEvent(new CustomEvent('workdesk-document-tools',{detail:{project_id:params.get('project_id')||'',focus_job:focus}}));
+          else{location.replace('#projects');return;}
+        }
         if(hash.startsWith(searchRoute)){
           const query=new URLSearchParams(hash.slice(searchRoute.length)).get('q')||'';
           v.input={q:[...query.trim()].slice(0,200).join(''),archive:'all'};
           v.mode='all';
         }
       }
-      v.edit=null;v.error='';v.size=pageSize();return changedFilters();
+      v.edit=null;v.error='';v.size=pageSize();
+      if(returning&&v.data){draw();return load();}
+      return changedFilters();
     }
   };
 })();

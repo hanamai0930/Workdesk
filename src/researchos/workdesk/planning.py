@@ -65,6 +65,8 @@ class Planning:
         self.s=service;self.c=service.collaboration
         from .planning_cooperation import CooperativePlanning
         self.cooperative=CooperativePlanning(self)
+        from .plan_journal import PlanJournal
+        self.journal=PlanJournal(self)
         with service.store.write() as db:
             for kind in ('scheduled_job','goal_job'):
                 for row in self.c.all(db,kind):
@@ -72,7 +74,7 @@ class Planning:
                         row.update(state='PAUSED',revision=uid(),reason='服务重启，核对后手动继续；不补发旧回合。');self.c.put(db,kind,row)
                         if kind=='goal_job':self.notice(db,row,'review',row.get('last_state_command_id'))
 
-    def handlers(self):return {'planning.schedule-save':self.schedule_save,'planning.goal-save':self.goal_save,'planning.goal-blocker':self.goal_blocker,'planning.state':self.state,'planning.advance':self.advance,**self.cooperative.handlers()}
+    def handlers(self):return {**self.journal.handlers(),'planning.schedule-save':self.schedule_save,'planning.goal-save':self.goal_save,'planning.goal-blocker':self.goal_blocker,'planning.state':self.state,'planning.advance':self.advance,**self.cooperative.handlers()}
 
     @staticmethod
     def task_title(db, task):
@@ -273,7 +275,7 @@ class Planning:
                 if row['frequency']=='once':raise ValueError('一次计划已错过，请新建执行时间，不补发。')
                 row['due']=next_due(self.s.locations,row,time.time())
         if state=='RUNNING':row['credential_revision']=self.job_credential(db,row)
-        row.update(state=state,revision=uid(),reason='' if state=='RUNNING' else '仅暂停后续派发；已运行回合请在运行监控中停止。')
+        row.update(state=state,revision=uid(),reason='' if state=='RUNNING' else '仅暂停后续派发；已运行回合请在运行与恢复中停止。')
         if kind=='goal_job':
             row.update(human_paused=state=='PAUSED',last_state_command_id=self.s.command_identity)
             if state=='RUNNING' and row.pop('awaiting_direction',False):
@@ -356,6 +358,9 @@ class Planning:
         if row['state']!='RUNNING':return {'no_dispatch':True}
         if row.get('credential_revision')!=self.job_credential(db,row):raise ValueError('账号引用已变化，请核对后重新确认自动计划。')
         if kind=='scheduled_job' and row['due']>time.time():return {'no_dispatch':True}
+        from .plan_journal import unreviewed, _snapshot
+        if unreviewed(db,kind,row['id']):
+            return {'no_dispatch':True}
         if kind=='scheduled_job' and time.time()-row['due']>300:
             row.setdefault('skipped',[]).append(row['due'])
             row.update(state='PAUSED' if row['frequency']=='once' else 'RUNNING',reason='错过执行窗口，已跳过，未补发。',revision=uid())
@@ -392,7 +397,7 @@ class Planning:
         launch=self.s.file_inspector.send(db,payload)
         if kind=='goal_job' and not scope:db.execute('UPDATE tasks SET title=? WHERE id=?',(row['title'],launch['task_id']))
         row.update(task_id=launch['task_id'],attempt_id=launch['launch_attempt'],binding=launch['spec_hash'],revision=uid(),reason='')
-        row['runs' if kind=='scheduled_job' else 'rounds'].append({'attempt_id':launch['launch_attempt'],'task_id':launch['task_id'],'command_id':self.s.command_identity,'at':time.time()})
+        row['runs' if kind=='scheduled_job' else 'rounds'].append({'snapshot':_snapshot(row),'attempt_id':launch['launch_attempt'],'task_id':launch['task_id'],'command_id':self.s.command_identity,'at':time.time()})
         if kind=='scheduled_job':
             if row['frequency']=='once' or len(row['runs'])>=row['max_runs']:row['state']='COMPLETE'
             else:row['due']=next_due(self.s.locations,row,time.time())
@@ -400,6 +405,7 @@ class Planning:
         return {**launch,'job':row}
 
     def tick(self):
+        self.journal.tick()
         self.cooperative.tick()
         with self.s.lock:
             if self.s.retiring:return
@@ -408,6 +414,8 @@ class Planning:
                 if any(w['thread'].is_alive() for w in self.s.workers.values()):return
                 if kind=='scheduled_job' and row['due']>time.time():continue
                 with self.s.store.read() as db:
+                    from .plan_journal import unreviewed
+                    if unreviewed(db,kind,row['id']):continue
                     a=db.execute('SELECT id,state FROM attempts WHERE task_id=? ORDER BY started DESC LIMIT 1',(row.get('task_id'),)).fetchone()
                     worker=self.s.workers.get(a['id']) if a else None
                     frontier=[a['id'],a['state'],bool(worker and worker['thread'].is_alive())] if a else None

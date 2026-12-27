@@ -42,7 +42,7 @@ def active_tasks(db):
 def inspect(service):
     actions, waiting, details = [], [], []
 
-    def detail(label, href='#monitor', started=None):
+    def detail(label, href='#settings/operations', started=None):
         details.append({'label':label, 'href':href, 'started':started})
 
     def action(command, identity, **payload):
@@ -124,7 +124,7 @@ def inspect(service):
                 WHERE a.kind='ui_chat_turn' AND a.data->>'$.state' IN (""" + _ACTIVE_PLACEHOLDERS + ')', tuple(ACTIVE)):
             label = ' · '.join(x for x in ((title or '文字聊天')[:60], PARTNERS.get(provider,provider),
                                           '正在停止' if stopped else '正在回复') if x)
-            detail(label, '#workspace/'+quote(chat)+'/'+quote(channel or 'group')+'/chat' if chat else '#monitor', created)
+            detail(label, '#workspace/'+quote(chat)+'/'+quote(channel or 'group')+'/chat' if chat else '#settings/operations', created)
             if stopped:
                 waiting.append('等待 Chat 请求结束')
             else:

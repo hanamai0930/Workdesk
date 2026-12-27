@@ -1,0 +1,17 @@
+@scope ([data-ui-module="workspace-chat"]) {
+  .wd-selected-plan { display:flex; align-items:center; gap:6px; min-width:0; max-width:100%; }
+  .wd-selected-plan .chip:first-child { min-width:0; display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
+  .wd-selected-plan small { white-space:nowrap; }
+  .workspace-frame dialog.wd-plan-chooser { margin:auto; max-width:calc(100vw - 24px); width:490px; max-height:80dvh;
+    overflow:auto; padding:18px; }
+  .wd-plan-chooser::backdrop { background:#11182745; }
+  .wd-plan-chooser header { display:flex; align-items:center; justify-content:space-between; margin-bottom:12px; }
+  .wd-plan-chooser :is(pre,h3,.wd-plan-option) { white-space:pre-wrap; overflow-wrap:anywhere; }
+  .wd-plan-chooser pre { padding:10px; font:inherit; max-height:38dvh; overflow:auto; }
+  .wd-plan-chooser :is(.wd-plan-option,input) { display:grid; width:100%; color:inherit; font:inherit; text-align:left; padding:10px;
+    background:none; border:1px solid var(--border); border-radius:8px; margin-bottom:6px; }
+  .wd-plan-chooser p { margin-block:8px; }
+  .wd-plan-chooser :is(small,p) { color:var(--sub); font-size:13px; }
+  .wd-plan-chooser .wd-plan-option:enabled:hover { background:color-mix(in srgb,var(--ink) 6%,transparent); }
+  .wd-plan-chooser .chip { margin-right:6px; }
+}

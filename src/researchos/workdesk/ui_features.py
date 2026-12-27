@@ -18,6 +18,8 @@ class UIFeatures:
         self.c = service.collaboration
         from .chat import ChatService
         self.chats = ChatService(service)
+        from .task_plans import TaskPlans
+        self.task_plans = TaskPlans(service)
         from .appearance import Appearance
         self.appearance = Appearance(service)
         # A missed deadline after restart must be reviewed, never replayed.
@@ -29,6 +31,7 @@ class UIFeatures:
 
     def handlers(self):
         return {'settings.appearance.save': self.appearance.save,
+                'task-plan.save': self.task_plans.save, 'task-plan.delete': self.task_plans.delete,
                 'ui.import': self.import_legacy, 'draft.save': self.draft_save,
                 'draft.delete': self.draft_delete, 'chat.create': self.chat_create,
                 'chat.send': self.chat_send, 'chat.record': self.chat_record,
@@ -342,7 +345,8 @@ class UIFeatures:
 
     def schedule_fire(self, db, p):
         row = self.c.get(db, 'ui_schedule', p.get('id'))
-        if row['state'] != 'ACTIVE' or row['due'] > time.time():
+        from .plan_journal import unreviewed
+        if row['state'] != 'ACTIVE' or row['due'] > time.time() or unreviewed(db,'ui_schedule',row['id']):
             return {'no_dispatch': True}
         expected = str(uuid.uuid5(uuid.NAMESPACE_URL, row['id'] + ':' + str(row['due'])))
         if self.s.command_identity != expected:
@@ -389,10 +393,10 @@ class UIFeatures:
             if self.s.retiring:
                 return
             with self.s.store.read() as db:
-                rows = self.c.all(db, 'ui_schedule')
+                from .plan_journal import unreviewed
+                rows = [r for r in self.c.all(db, 'ui_schedule') if r['state']=='ACTIVE' and
+                        r['due']<=time.time() and not unreviewed(db,'ui_schedule',r['id'])]
             for row in rows:
-                if row['state'] != 'ACTIVE' or row['due'] > time.time():
-                    continue
                 identity = str(uuid.uuid5(uuid.NAMESPACE_URL, row['id'] + ':' + str(row['due'])))
                 try:
                     self.s.command('schedule.fire', {'id': row['id']}, identity)

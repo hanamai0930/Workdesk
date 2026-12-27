@@ -4,16 +4,9 @@ from decimal import Decimal
 import json
 import time
 
-from . import bridge
 from .deepseek_pricing import RATE_BASIS
 from .partner_usage import run_records
 from .usage_report import TOKEN_KEYS, codex_records, gateway_records, sdk_records
-
-
-def check_native_budget(db, task):
-    # A native partner has a separate Go-owned run. It reserves exactly once there.
-    if bridge.enabled() and task['spec'].get('execution') != 'partner_native':
-        bridge.call('db.check_attempt_budget', {'session': db.session, 'project_id': task['project_id']})
 
 
 def report_project(store, args):

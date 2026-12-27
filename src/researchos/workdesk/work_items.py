@@ -6,6 +6,7 @@ import time
 from urllib.parse import urlsplit
 from .contracts import bounded_text
 from .store import ACTIVE, UNKNOWN, canonical, digest, uid
+from .work_item_progress import summarize
 
 
 STATES={'OPEN','PAUSED','CANCELLED'}
@@ -566,7 +567,7 @@ class WorkItems:
     def directory(self, db):
         """Summaries of saved, visible business tasks across projects."""
         rows = db.execute("""SELECT i.id, i.revision, i.title, i.state, i.goal, i.next_step, i.project_id,
-                   i.updated, COALESCE(plan.item_mode, json_extract(chat.data,'$.mode')) AS mode,
+                   i.created, i.updated, COALESCE(plan.item_mode, json_extract(chat.data,'$.mode')) AS mode,
                    chat.id IS NOT NULL AS cooperation_conversation
             FROM work_items i
             LEFT JOIN projects AS project ON project.id=i.project_id
@@ -614,6 +615,7 @@ class WorkItems:
                         item['delivery_saved'] = bool(self.s.work_flows.saved_delivery(db, flow, runs))
                     except (LookupError, TypeError, ValueError):
                         item['delivery_saved'] = False
+        summarize(self.s, db, items)
         return {'work_items': items, 'no_dispatch': True}
 
     def history_catalog(self, identity=None, project_id=None, scope=None):
@@ -625,13 +627,14 @@ class WorkItems:
                 return self.directory(db)
             if not identity:
                 self.project(db, project_id)
-                rows = db.execute("""SELECT id, revision, title, state, goal, next_step FROM work_items
+                rows = db.execute("""SELECT id, revision, title, state, goal, next_step, created, updated, project_id FROM work_items
                     WHERE project_id IS ? AND """+self.s.work_records.visible('item','work_items.id')+
                     ' ORDER BY updated DESC, id', (project_id,))
                 items = [{**dict(row),'cooperation_conversation':self.s.cooperation_conversation.exists(db,row['id'])} for row in rows]
                 result = {'work_items': items}
                 if project_id is not None:
                     result['open_item_id'] = self.project_entry(db, project_id, items)
+                summarize(self.s, db, items)
                 return result
             item = self.item(db, identity)
             self.s.work_records.guard(db,'item',identity)

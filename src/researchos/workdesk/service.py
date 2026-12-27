@@ -198,7 +198,14 @@ class Service(TaskDraftCommands, TaskExecutionCommands):
             referrals=attempt_referrals(db,identity)
             # Old bookmarks and external links to a task may have a more specific destination.
             # Keep ownership separate from a referral filed *from* an unrelated task.
-            from .record_catalog import task_destination
+            from .record_catalog import task_destination, native_task_runs
+            if task['spec'].get('execution')=='partner_native':
+                history=native_task_runs(db,[identity]).get(identity,[])
+                task['native_attempts']=history
+                if attempts:
+                    current=next((row for row in history if row['attempt_id']==attempts[-1]['id']),{})
+                    if current.get('run_id'):
+                        task['partner_run_id']=current['run_id']
             destination = task_destination(db, self.locations.user, identity,
                                            attempts[0].get('workspace') if attempts else None) if not cursor else None
             reverted={a for r in db.execute("SELECT payload FROM events WHERE task_id=? AND kind='native_history_reverted'",(identity,)) for a in json.loads(r[0]).get('attempt_ids',[])}
@@ -241,9 +248,6 @@ class Service(TaskDraftCommands, TaskExecutionCommands):
                     from .partner_task import model_recovery
                     if model_recovery(db,task,attempts[-1]):
                         attempts[-1]['model_recovery'] = True
-                linked=db.execute("SELECT id FROM core_partner_objects WHERE kind='run' AND json_extract(data,'$.parent_task_id')=? AND json_extract(data,'$.parent_attempt_id')=?",(identity,attempts[-1]['id'] if attempts else None)).fetchone()
-            if linked:
-                task['partner_run_id']=linked[0]
         return {**({'record_href':destination} if destination else {}),
                 'task':task,'work_items':work_items,'attempts':attempts,'events':events,'cursor':events[-1]['seq'] if events else int(cursor),
                 'native_controls':self._native_control_rows(identity),
@@ -324,7 +328,7 @@ class Service(TaskDraftCommands, TaskExecutionCommands):
         from .workspace_replies import WAKE as workspace_chat_wake
         from .workspace_actions import DECIDE as workspace_chat_decide, FORWARD as workspace_chat_forward
         from .workspace_actions import RETRY as workspace_chat_retry
-        workspace_chat_dispatches={workspace_chat_message,workspace_chat_settle,workspace_chat_stop,workspace_chat_open,workspace_chat_decide,workspace_chat_forward,workspace_chat_wake,workspace_chat_retry}
+        workspace_chat_dispatches={'planning.wake',workspace_chat_message,workspace_chat_settle,workspace_chat_stop,workspace_chat_open,workspace_chat_decide,workspace_chat_forward,workspace_chat_wake,workspace_chat_retry}
         handlers.update(self.workspace_chats.handlers())
         handlers.update(self.host_experts.handlers())
         handlers.update(self.leader_revisions.handlers())

@@ -114,8 +114,19 @@ window.WorkdeskFeatures = function(B) {
     }
     if(root==='drafts'){
       currentKey=null;
-      const drafts=data.drafts.filter(d=>d.value.input?.trim()||d.value.chatInput?.trim());
-      $('#main').innerHTML=`<section class="wk-content">${window.WorkdeskSupport.subnav("drafts")}<div class="wk-page-title"><h2>草稿箱</h2>${document.body.hasAttribute('data-v21-chrome')?'<a class="wk-menu-item" href="#workspace//group/work">进入 Work</a>':b('新工作','new')}</div><p class="wk-note">这里保存旧版工作与聊天草稿。恢复时只填入原编辑器，确认后才发送。</p>${drafts.map(d=>`<article class="wb-feature-card"><small>${d.value.mode==='chat'?'聊天':'工作'} · ${h(v.data?.projects?.find(p=>p.id===d.value.project)?.name||'无关联项目')}</small><strong>${h(d.value.title||d.value.input?.slice(0,60)||d.value.chatInput?.slice(0,60))}</strong><small>${h(new Date(d.updated*1000).toLocaleString())}</small><pre>${h(d.value.input||d.value.chatInput||'')}</pre><div class="wb-feature-actions">${b('恢复草稿','restore-draft',`data-id="${h(d.id)}"`,true)}${b('复制','copy-draft',`data-id="${h(d.id)}"`)}${b('删除','delete-draft',`data-id="${h(d.id)}"`)}</div></article>`).join('')||'<p class="wk-note">暂无草稿</p>'}</section>`;
+      const old=data.drafts.flatMap(d=>{
+        const value=d.value,body=value.input?.trim()?value.input:value.chatInput;
+        if(!body?.trim())return [];
+        return [{id:d.id,title:value.title?.trim()||'未命名输入',body,updated:d.updated,
+          mode:value.mode==='chat'?'聊天':'工作',project_id:value.project||null}];
+      });
+      window.WorkdeskReact.taskPlans($('#main'),{subnav:window.WorkdeskSupport.subnav('drafts'),old,
+        restore:id=>restoreDraft(id),copy:copyText,remove:async id=>{
+          const draft=data.drafts.find(row=>row.id===id);
+          if(!draft)throw Error('旧版输入已变化，请重新打开草稿箱。');
+          await command('draft.delete',{id,revision:draft.revision});
+          await refresh();if(location.hash==='#drafts')special();
+        }});
       renderSidebar();return true;
     }
     if(root==='archives'){
@@ -125,6 +136,12 @@ window.WorkdeskFeatures = function(B) {
     }
     if(root==='schedules'){currentKey=null;$('#main').innerHTML=`<section class="wk-content"><h2>计划任务</h2><p class="wk-note">控制服务运行时按指定时间派发。服务重启后暂停，错过时间不补发；沿用原任务或聊天的累计预算。</p>${scheduleList()}</section>`;renderSidebar();return true;}
     return false;
+  }
+  function restoreDraft(id){
+    const d=data.drafts.find(row=>row.id===id);
+    if(!d)throw Error('旧版输入已变化，请重新打开草稿箱。');
+    const conversation=d.id.startsWith('composer:chat:')&&v.chats.find(c=>'composer:chat:'+c.id===d.id);
+    go(conversation?'#chat/'+conversation.id:d.value.mode==='chat'?'#chat/draft/'+d.id:'#work/draft/'+d.id);
   }
   async function applyDraft(id){
     const d=data.drafts.find(d=>d.id===id);if(!d)throw Error('草稿不存在。');
@@ -537,11 +554,7 @@ window.WorkdeskFeatures = function(B) {
     if(action==='schedule-state'){await command('schedule.state',{id:el.dataset.id,state:el.dataset.state});await refresh();if(location.hash==='#schedules')special();else{ $('#wb-dialog').close();go('#schedules');}return true;}
     if(action==='unarchive-record'){await command(el.dataset.kind==='chat'?'chat.record':'work.record',{id:el.dataset.id,kind:el.dataset.kind,archived:false});await load();special();return true;}
     if(action==='unarchive'){await B.saveRecord({archived:false});draw();return true;}
-    if(action==='restore-draft'){
-      const d=data.drafts.find(d=>d.id===el.dataset.id);
-      const conversation=d.id.startsWith('composer:chat:')&&v.chats.find(c=>'composer:chat:'+c.id===d.id);
-      go(conversation?'#chat/'+conversation.id:d.value.mode==='chat'?'#chat/draft/'+d.id:'#work/draft/'+d.id);return true;
-    }
+    if(action==='restore-draft'){restoreDraft(el.dataset.id);return true;}
     if(action==='copy-draft'){const d=data.drafts.find(d=>d.id===el.dataset.id);await copyText(d.value.input||d.value.chatInput||'');return true;}
     if(action==='delete-draft'){const d=data.drafts.find(d=>d.id===el.dataset.id);await command('draft.delete',{id:d.id,revision:d.revision});await refresh();special();return true;}
     if(action==='browse-files'||action==='browse-folder'){await browseFiles(el.dataset.folder||'');return true;}

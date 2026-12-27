@@ -71,7 +71,7 @@ export function CompatibilityReview(){
  {data.partners.operations.filter(o=>failed(o.state)).slice(0,10).map(o=><p key={o.id}>{o.partner_id} · {o.kind} · {status(o.state)} {o.error} <a href="#settings/accounts">检查组件或连接</a></p>)}
  {ext.runs.filter(r=>failed(r.state)).slice(0,10).map(r=><p key={r.id}>{r.extension.name} · {status(r.state)} {r.task_id&&<a href={task(r.task_id)}>返回原任务</a>} · <a href="#extensions">检查扩展运行记录</a></p>)}
  {!data.jobs.some(j=>failed(j.state))&&!data.partners.runs.some(r=>failed(r.state))&&!data.partners.operations.some(o=>failed(o.state))&&!ext.runs.some(r=>failed(r.state))&&<p>近期无失败或待核操作。</p>}
- <p>已检查最近 {data.jobs.length} 项本地作业。 <a href="#monitor">查看运行监控</a></p>
+ <p>已检查最近 {data.jobs.length} 项本地作业。 <a href="#settings/operations">查看运行与恢复</a></p>
  </>}
  </section>;
 }

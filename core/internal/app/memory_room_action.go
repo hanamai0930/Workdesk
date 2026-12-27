@@ -175,8 +175,8 @@ func (a *App) roomMemoryAction(roomID, actionID string) (any, error) {
 				return e
 			}
 			receipt = map[string]any{"state": "SAVED", "message": "已保存记忆，可从来源查看原话。", "receipt": saved, "links": []map[string]any{{"title": "查看这条记忆", "href": memoryLink(project, str(saved["memory_id"]), number(saved["revision"]))}}}
-		case "edit_memory", "delete_memory", "archive_memory", "merge_memory":
-			operation := map[string]string{"edit_memory": "memory.save", "delete_memory": "memory.delete", "archive_memory": "memory.archive", "merge_memory": "memory.merge"}[kind]
+		case "delete_memory", "archive_memory", "merge_memory":
+			operation := map[string]string{"delete_memory": "memory.delete", "archive_memory": "memory.archive", "merge_memory": "memory.merge"}[kind]
 			params["request_source"] = resolved
 			prepared, e := memoryCommand(s, actionID, "memory.change-prepare", map[string]any{"operation": operation, "parameters": params}, 0)
 			if e != nil {

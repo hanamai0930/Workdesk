@@ -238,18 +238,18 @@ class Persistence:
                     continue
             when=time.strftime('%m 月 %d 日 %H:%M',time.localtime(started))
             problem='运行结果待核对' if state in UNKNOWN else '工作还未结束'
-            raise ValueError(f'{when} 的{problem}（任务 {task_id[:8]}）。请在「运行监控」核对原记录，再重新检查。')
+            raise ValueError(f'{when} 的{problem}（任务 {task_id[:8]}）。请在「运行与恢复」核对原记录，再重新检查。')
         # Nonterminal native runs have already been checked above. Only unmatched request
         # receipts need the full accounting view. Do not fetch every prompt to test idleness.
         if db.execute("SELECT 1 FROM requests WHERE state='UNKNOWN' LIMIT 1").fetchone() and self.store.usage(db=db)['unknown_requests']:
-            raise ValueError('有模型请求的回执待核对，请在运行监控中核对后重新检查。')
+            raise ValueError('有模型请求的回执待核对，请在运行与恢复中核对后重新检查。')
         resolved={item['attempt_id'] for item in pending}
         exits=db.execute("""SELECT id,task_id,json_extract(reconciliation,'$.known_local_scopes_exited'),
             json_extract(result,'$.known_tools_exited'),json_extract(result,'$.owned_job.active_processes')
             FROM attempts a WHERE """+latest)
         for identity,task_id,confirmed,tools,active in exits:
             if identity not in resolved and not (confirmed or tools and active==0):
-                raise ValueError(f'任务 {task_id[:8]} 已结束，但本地进程退出状态待核对。请在运行监控中核对后重新检查。')
+                raise ValueError(f'任务 {task_id[:8]} 已结束，但本地进程退出状态待核对。请在运行与恢复中核对后重新检查。')
         return pending
 
     def secret_values(self):
@@ -552,6 +552,10 @@ class Persistence:
             for kind in ('goal_job','scheduled_job','ui_schedule','cooperative_job'):
                 for saved in self.c.all(connection,kind):
                     if saved['state'] in {'RUNNING','ACTIVE'}:saved.update(state='PAUSED',reason='从备份恢复，核对后手动继续。',revision=uid());self.c.put(connection,kind,saved)
+            for plan in self.c.all(connection,'partner_plan'):
+                if plan.get('state')=='ACTIVE':
+                    plan.update(state='PROPOSED',trigger='从备份恢复，定时授权已失效。',revision=uid())
+                    self.c.put(connection,'partner_plan',plan)
             self.s.work_flows.pause_active(connection, '从备份恢复，核对责任后再明确启动', 'restore_paused')
             connection.execute('UPDATE tasks SET grant=NULL')
             connection.execute("UPDATE tasks SET state='PAUSED' WHERE state NOT IN ('CANCELLED','HANDED_OFF')")
@@ -625,6 +629,8 @@ class Persistence:
         result={'restore_id':restore['id'],'state':'ACTIVATED','new_data':str(target),'retire_service':True,
                 'budget_not_reset':True,'grants_revoked':True,'no_model_dispatch':True}
         with restored.write() as connection:
+            from .api_credit import retain_balances
+            retain_balances(db, connection)
             if connection.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='core_meta'").fetchone() and db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='core_meta'").fetchone():
                 # Retain the latest observed use and limits when the active ledger
                 # has advanced since this snapshot. Source records stay in its library.

@@ -13,6 +13,7 @@ from .chat_files import ChatFiles, metadata, user_content
 from .chat_context import CONTEXT_WINDOW, MAX_OUTPUT, count, status, text_tokens
 from .model_catalog import ENDPOINTS
 from .network_time import pricing_now
+from . import api_credit
 from .chat_api_credentials import PROVIDERS, resolve as resolve_credential
 from .partners.providers import provider_for
 from . import memory_privacy, memory_runtime
@@ -102,7 +103,10 @@ class ChatAPI:
             for turn in self.c.all(db,'ui_chat_turn'):
                 if turn['state'] in ACTIVE:
                     turn.update(state='ORPHANED_UNKNOWN',error='服务已重启；上次请求未自动重发，费用状态待核对。',ended=time.time())
+                    api_credit.settle(db,turn['id'],turn.get('usage'),turn['config']['model'],
+                                      sent='model_requested_at' in turn)
                     self._save(db,turn)
+            api_credit.recover(db)
 
     def secret(self,provider='deepseek',db=None):
         return resolve_credential(self.s,provider,db)[0]
@@ -192,6 +196,7 @@ class ChatAPI:
         if search and (guard or memory_privacy.identify(query)):
             raise ValueError('本轮含受限内容，请关闭联网搜索后发送。')
         identity=uid();config={'model':model,'thinking':thinking}
+        api_credit.reserve(db,provider,key_binding,identity,'chat',unmetered=search)
         created = time.time()
         turn={'id':identity,'chat_id':row['id'],'provider':provider,'state':'RESERVED','created':created,'text':'','reasoning':'',
               'config':config,'messages':messages,'stop_requested':False,'usage':None,'error':None,
@@ -256,7 +261,9 @@ class ChatAPI:
         except Exception:
             self.workers.pop(identity,None)
             with self.s.store.write() as db:
-                turn=self.c.get(db,'ui_chat_turn',identity);turn.update(state='FAILED_NO_SEND',error='本地请求线程未启动。',ended=time.time());self._save(db,turn)
+                turn=self.c.get(db,'ui_chat_turn',identity);turn.update(state='FAILED_NO_SEND',error='本地请求线程未启动。',ended=time.time())
+                api_credit.settle(db,identity,None,None,sent=False)
+                self._save(db,turn)
 
     def signal(self,identity):
         worker=self.workers.get(identity)
@@ -355,13 +362,6 @@ class ChatAPI:
                          knowledge_used=memory_runtime.knowledge_used(selected))
             sent=True
             for chunk in transport(secret,body,worker['stop'],opened):
-                if worker['stop'].is_set():break
-                if time.monotonic()-started>1800:raise TimeoutError('API请求超过30分钟，未自动重发。')
-                if chunk.get('done'):done=True;break
-                if chunk.get('error'):raise ValueError('官方 API 返回错误响应，未自动重发。')
-                created = chunk.get('created')
-                if provider=='deepseek' and provider_created is None and type(created) is int and 946684800 <= created < 4102444800:
-                    provider_created=created
                 if chunk.get('usage') is not None:
                     source=chunk['usage'];usage={k:source[k] for k in ('prompt_tokens','completion_tokens','total_tokens','prompt_cache_hit_tokens','prompt_cache_miss_tokens') if type(source.get(k)) is int and source[k]>=0}
                     details=source.get('prompt_tokens_details')
@@ -369,6 +369,13 @@ class ChatAPI:
                         cached=details.get('cached_tokens')
                         if type(cached) is int and cached>=0:
                             usage['prompt_tokens_details']={'cached_tokens':cached}
+                if worker['stop'].is_set():break
+                if time.monotonic()-started>1800:raise TimeoutError('API请求超过30分钟，未自动重发。')
+                if chunk.get('done'):done=True;break
+                if chunk.get('error'):raise ValueError('官方 API 返回错误响应，未自动重发。')
+                created = chunk.get('created')
+                if provider=='deepseek' and provider_created is None and type(created) is int and 946684800 <= created < 4102444800:
+                    provider_created=created
                 for choice in chunk.get('choices',[]):
                     delta=choice.get('delta') or {}
                     if delta.get('tool_calls'):raise ValueError('普通 API Chat 不执行工具调用。')
@@ -407,7 +414,9 @@ class ChatAPI:
                 turn['provider_requested_at']=provider_created
             turn.update(state=('INTERRUPTED' if final else 'STOP_REQUESTED') if turn['stop_requested'] else state,
                         text=text,reasoning=reasoning,usage=usage,error=error)
-            if final:turn['ended']=time.time()
+            if final:
+                turn['ended']=time.time()
+                api_credit.settle(db,identity,usage,turn['config']['model'],sent='model_requested_at' in turn)
             if final and review and text and not error:
                 from .privacy_trigger import complete_api
                 complete_api(self.s, db, turn, review)
