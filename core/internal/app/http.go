@@ -323,6 +323,9 @@ func (a *App) v2(w http.ResponseWriter, r *http.Request, path string) (any, erro
 		if q.Has("history") {
 			return a.officialVersionHistory(q.Get("history"))
 		}
+		if q.Has("catalog") {
+			return a.officialCatalogStatus(q.Get("catalog"), q.Get("route"))
+		}
 		return a.officialUpdatesView()
 	}
 	if path == "/api/v2/memory-context" || path == "/api/v2/memory-sources" || path == "/api/v2/memory-policy" || path == "/api/v2/memory-change" {

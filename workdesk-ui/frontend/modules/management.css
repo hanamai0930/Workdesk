@@ -1,4 +1,14 @@
 @scope ([data-ui-module="management"]) {
+ .wd-management-brief {display:grid;grid-template-columns:minmax(120px,1fr) minmax(0,2fr) auto auto;gap:12px;align-items:center;
+   padding:14px;border-bottom:1px solid var(--wk-line);text-decoration:none;background:var(--wk-bg);color:var(--wk-text)}
+ .wd-management-brief:first-of-type{border-radius:12px 12px 0 0}
+ .wd-management-brief:last-of-type{border-radius:0 0 12px 12px;border:0}
+ .wd-management-brief:only-of-type{border-radius:12px}
+ .wd-management-brief:hover{background:var(--wk-soft);color:var(--wk-action)}
+ .wd-management-brief>span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+ .wd-management-brief>time{color:var(--wk-muted);font-size:12px}
+ @media(max-width:850px){.wd-management-brief{grid-template-columns:minmax(0,1fr) auto}}
+
   .wd-management{width:100%;max-width:1040px;min-width:0;align-self:stretch;margin:0 auto;padding:32px 24px 64px;color:var(--text);}
   .wd-management header{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px;margin-bottom:24px;}
   .wd-management header>a{flex:1 0 100%;color:var(--wk-action);}

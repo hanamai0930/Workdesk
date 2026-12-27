@@ -145,7 +145,7 @@ func (a *App) toolCommandMemoryAccess(command map[string]any, memoryAccess int) 
 				return e
 			}
 		case "notice.create", "notice.state":
-			receipt, e = noticeCommand(s, id, kind, p)
+			receipt, e = a.noticeCommand(s, id, kind, p)
 			if e != nil {
 				return e
 			}

@@ -804,6 +804,21 @@
     background-color:var(--workspace-selected);
   }
   .workspace-frame .msg .actions:empty { display:none; }
+  .workspace-frame .msg .wd-message-more { max-width:100%; margin:0; padding:0; }
+  .workspace-frame .msg .wd-message-more summary {
+    display:grid; place-items:center; list-style:none; cursor:pointer;
+    width:30px; height:30px; border-radius:50%; color:inherit;
+  }
+  .workspace-frame .msg .wd-message-more svg { width:17px; height:17px; }
+  .workspace-frame .msg .wd-message-more[open] { display:flex; flex-wrap:wrap; gap:4px; }
+  .workspace-frame .msg .wd-message-more[open] summary,
+  .workspace-frame .msg .wd-message-more summary:is(:hover,:focus-visible) { color:var(--accent); background:var(--soft); }
+  .workspace-frame .msg .wd-message-more div { display:flex; flex-wrap:wrap; gap:3px; }
+  .workspace-frame .msg .wd-message-more button {
+    display:inline-flex; align-items:center; gap:5px; padding:4px 7px;
+    font-size:13px; color:var(--ink); background:var(--soft); border-radius:7px;
+  }
+  .workspace-frame .msg .wd-message-more button:is(:hover,:focus-visible) { color:var(--accent); }
   .workspace-frame .trace {
     font-size: 12px;
     display: inline-flex;

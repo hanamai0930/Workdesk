@@ -38,6 +38,12 @@
   }
   async function render(refresh=false){
     if(!isSettings())return;
+    const [,area,part]=location.hash.split('/');
+    if(area==='extensions'&&['plugins','skills','mcp','scenes','records'].includes(part)){
+      location.replace(location.hash.replace('#settings/extensions/','#extensions/'));return;
+    }
+    if(area==='records'&&['archives','export'].includes(part)){location.replace(part==='archives'?'#archives':'#records');return;}
+    if(area==='chat'){location.replace('#settings/partners');return;}
     const route=location.hash,sequence=++stateSettings.sequence;
     const changed=stateSettings.route!==route;
     if(changed){$('#main').scrollTop=0;stateSettings.diagnostics=false;stateSettings.route=route;}

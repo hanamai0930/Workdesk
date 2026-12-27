@@ -24,9 +24,10 @@ type Snapshot={id:string;task_id:string;attempt_id:string;title:string;revision:
   decision?:{value:string;note:string;command_id:string}};
 type Output={key:string;label:string;job?:Job;file?:Version;snapshot?:Snapshot;decision?:Decision};
 type Command=(kind:string,payload:Record<string,unknown>,id?:string)=>ReturnType<typeof core.command>;
-type Props={detail:TaskDetail;run:PartnerRun&{computer_window?:ComputerWindow|null};jobs:Job[];requests:ToolRequest[];info:Delivery|null;speaker:string;projectName?:string;turnEnded:boolean;
+type Props={detail:TaskDetail;run:PartnerRun&{computer_window?:ComputerWindow|null};jobs:Job[];requests:ToolRequest[];pendingOperations:ToolRequest[];info:Delivery|null;speaker:string;projectName?:string;turnEnded:boolean;
   blocked:boolean;busy:boolean;error:string;pending:{id:string;kind:string}[];refreshKey:number;act:(fn:()=>Promise<void>,recover?:boolean)=>Promise<void>;
-  command:Command;approve:(r:ToolRequest)=>Promise<void>;onRunChange:()=>Promise<void>;onDetails:()=>void;onRefresh:()=>void};
+  command:Command;approve:(r:ToolRequest)=>Promise<void>;onRunChange:()=>Promise<void>;onDetails:()=>void;onRefresh:()=>void;
+  renderDetails?:(files:ResultFile[],openFile:(file:ResultFile)=>void)=>ReactNode};
 const enc=encodeURIComponent;
 const fileName=(s:string)=>s.split(/[\\/]/).pop()||s;
 const snapshotRef=(s:Snapshot)=>({id:s.id,revision:s.revision,snapshot_hash:s.snapshot_hash});
@@ -68,7 +69,7 @@ function resultFiles(output:Output,round:number,request?:ToolRequest):ResultFile
     route:'v1/result-preview?'+new URLSearchParams({id:s.id,snapshot_hash:s.snapshot_hash,file})
   })):[];
 }
-function summary(r:ToolRequest){
+export function documentProposal(r:ToolRequest){
   const p=r.parameters;
   const name=typeof p.name==='string'?fileName(p.name):'文档';
   const cells=p.cells&&typeof p.cells==='object'?Object.entries(p.cells):[];
@@ -79,7 +80,7 @@ function summary(r:ToolRequest){
     {pptEdit && <p>{typeof p.slide==='number'?'第 '+p.slide+' 页':'整份演示文稿（含备注）'}{replacement && typeof replacement.from==='string' && typeof replacement.to==='string' && <>：将“{replacement.from}”替换为“{replacement.to}”</>}。</p>}{r.input_files.length>0&&<p>使用材料：{r.input_files.map(v=>typeof v==='string'?fileName(v):typeof v==='object'&&v&&'kind' in v&&v.kind==='job'?'所选交付文件':'所选材料').join('、')}</p>}
     {officeObject&&<p>{officeObject.kind==='picture'?'替换插图 '+officeObject.index:'修改图表 '+officeObject.index+' · 系列 '+officeObject.series+' 的第 '+officeObject.point+' 个值为 '+officeObject.value}</p>}
     {cells.length>0&&<p>{cells.slice(0,6).map(([cell,value])=>cell+' = '+String(value)).join('，')}{cells.length>6?' 等 '+cells.length+' 处':''}</p>}
-    <details><summary>本次操作内容</summary><pre>{JSON.stringify(r.parameters,null,2)}</pre></details></>;
+    <details><summary>本次操作内容</summary><pre>{JSON.stringify({输入:r.input_files,操作:r.parameters},null,2)}</pre></details></>;
 }
 type TurnMethod={id:string;revision:string;name:string;prompt:string;output:string;enabled:boolean};
 export function TaskChat(p:Props){
@@ -145,7 +146,7 @@ export function TaskChat(p:Props){
   const guidance=info?.guidance;
   const nickname=(window as Window & {WorkdeskSettingsPreferences?:{get:()=>{userNickname?:string}}}).WorkdeskSettingsPreferences?.get()?.userNickname||'你';
   const newestComputerJob=computerHistory.entries[0]?.job;
-  const pendingOperations=p.requests.filter(r=>r.run_id===run.id&&r.attempt_id===latest.id&&['PENDING','AUTHORIZED'].includes(r.state));
+  const {pendingOperations}=p;
   const windowRequest=pendingOperations.find(r=>r.tool_version==='computer/1'&&r.parameters.action==='desktop.select');
   const proposalState=pendingOperations.map(r=>r.id+r.state).join('|');
   useEffect(()=>{const el=log.current;if(el&&stick.current)el.scrollTop=el.scrollHeight;},[run.output,run.state,latest.id,p.jobs.length,p.requests.length,snapshots.length,guidance?.command_id,proposalState,newestComputerJob?.id,newestComputerJob?.state]);
@@ -209,6 +210,8 @@ export function TaskChat(p:Props){
   const missingFile=detail.events?.find(e=>e.kind==='work_result_capture_pending'&&e.attempt_id===latest.id);
   const shortTitle=snapshots.find(s=>s.attempt_id===latest.id)?.title||p.projectName||p.speaker+' · 工作记录';
   return <div className="wd-task-layout" data-expanded={workspace.open&&workspace.expanded}>
+    {p.renderDetails?.(items.flatMap(output=>resultFiles(output,attempts.length,
+      output.job&&p.requests.find(request=>request.invocation_id===output.job?.id))),openFile)}
     <section className="wd-task-chat" style={independentAppearance(run.partner_id||'') as CSSProperties} aria-label="工作对话" data-partner-work>
     <header><button className="wd-talk-heading-details" type="button" aria-label="任务详情" title="任务详情" onClick={p.onDetails}><Folder size={16}/></button><strong>{shortTitle}</strong>
       <button ref={workspace.toggleRef} className="wd-task-side-toggle" aria-label="工作侧栏" title="工作侧栏" aria-expanded={workspace.open}
@@ -286,7 +289,7 @@ export function TaskChat(p:Props){
         onConfirm={win=>void p.act(async()=>{await p.command('tool.select-window',{request_id:r.id,computer_window:win},r.command_id);await p.onRunChange();})}
         onReject={()=>void p.act(()=>currentCommand('document.reject',{request_id:r.id}))}/>
     </Message>:<Message key={r.id} name={p.speaker}>
-      {r.tool_version==='computer/1'?<ComputerProposal parameters={r.parameters} target={r.computer_window||boundWindow} entries={computerHistory.entries}/>:summary(r)}
+      {r.tool_version==='computer/1'?<ComputerProposal parameters={r.parameters} target={r.computer_window||boundWindow} entries={computerHistory.entries}/>:documentProposal(r)}
       <button disabled={p.blocked} onClick={()=>void p.act(()=>p.approve(r))}>{r.state==='AUTHORIZED'?'执行已授权操作':'允许本次操作'}</button>{r.state==='PENDING'&&<button disabled={p.blocked} onClick={()=>void p.act(()=>currentCommand('document.reject',{request_id:r.id}))}>拒绝</button>}
     </Message>)}
     {active&&run.pending_requests?.map(r=><Message key={r.id} name={p.speaker}><p>{r.message||'工作端需要你的确认。'}</p>
@@ -299,7 +302,7 @@ export function TaskChat(p:Props){
       {computer&&run.partner_id==='codex'&&run.connection_id&&/官方生效文件权限与本次选择不符/.test(run.error||'')&&task.spec.access!=='computer_only'&&
         <WindowPermissionRecovery connectionId={run.connection_id}/>}
       {run.state.includes('UNKNOWN')&&<button disabled={p.busy} onClick={()=>void p.act(()=>currentCommand('partner.reconcile',{run_id:run.id}),true)}>核对运行状态</button>}
-      {missingFile&&<p>{missingFile.payload.reason||'本轮未能核对交付清单。'} <a href={'#results/'+enc(task.id)}>查看交付记录</a></p>}
+      {missingFile&&<p>{missingFile.payload.reason||'本轮未能核对交付清单。'} <button type="button" onClick={p.onDetails}>查看交付记录</button></p>}
     </Message>}</div></div>
     <div className="wd-talk-compose">{p.pending.length>0&&<p>有操作尚待确认。{p.pending.map(c=><button key={c.id} disabled={p.busy} onClick={()=>void p.act(async()=>{const v=await core.receipt(c.id);if(v.state!=='RECORDED')throw Error('上次操作的结果仍未确认。');attachments.apply(c.kind,v.receipt);if(c.kind==='independent.send')attachments.clear();await p.onRunChange();if(live.current&&c.kind==='independent.send')location.reload();},true)}>核对原操作</button>)}</p>}
       {(p.error||snapshotError)&&<p role="alert">{p.error||snapshotError} <button onClick={p.onRefresh}>刷新</button></p>}

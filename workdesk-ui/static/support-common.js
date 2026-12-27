@@ -71,5 +71,30 @@ window.WorkdeskSupport=(()=>{
     document.getElementById('wb-title').textContent='';
   }
   async function directory(){return (await api('pick-directory',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'})).path;}
-  return {directory,refreshChrome,h,request,command,nav,subnav,managementRoute,renderManagementNavigation,button,field,text,select,raw,when,state,confirm,download};
+  const taskProvider=id=>({codex:'ChatGPT',claude:'Claude',deepseek:'DeepSeek',kimi:'Kimi',qwen:'Qwen',gemini:'Gemini',grok:'Grok',glm:'GLM'}[id]||id);
+  function taskRow(item,{origin,project='',remove}){
+    const base='#work-items/item/'+encodeURIComponent(item.id);
+    const detail=base+(item.mode||item.cooperation_conversation?'/controls':'')+'/from-'+origin;
+    const conversation=item.cooperation_conversation?'#work-items/conversation/'+encodeURIComponent(item.id)+'/from-'+origin:'';
+    let href=detail,label='查看详情';
+    if(item.progress_action==='delivery'){href=base+'/delivery/from-'+origin;label='查看交付';}
+    else if(item.progress_action==='files'&&item.progress_task_id){href='#work/task/'+encodeURIComponent(item.progress_task_id);label='查看交付';}
+    else if(item.progress_action==='reply'&&item.progress_task_id){href='#work/task/'+encodeURIComponent(item.progress_task_id);label='查看回复';}
+    else if(item.progress_action==='request'&&(conversation||item.progress_task_id)){
+      href=conversation||(item.mode?'#control/task/':'#work/task/')+encodeURIComponent(item.progress_task_id);label='处理请求';
+    }else if(conversation){href=conversation;label='打开对话';}
+    const title=item.summary_title||item.title, partners=(item.partner_names||[]).map(taskProvider);
+    return `<article class="project-task-row" data-task-directory-item="${h(item.id)}">
+      <div><strong>${h(title)}</strong>${project?`<small>${h(project)}</small>`:''}</div>
+      <span>${h(partners.join('、')||'—')}</span><div>${h(item.progress_state||item.pause_reason||'已登记')}
+        ${item.progress_reason?`<small>${h(item.progress_reason)}</small>`:''}</div>
+      <time>${h(when(item.progress_at||item.updated))}</time>
+      <a href="${h(href)}">${label}</a>
+      <details class="project-task-more"><summary aria-label="${h(title)}的更多操作">更多</summary>
+        <div>${detail!==href?`<a href="${h(detail)}">任务详情</a>`:''}
+          ${remove}
+        </div>
+      </details></article>`;
+  }
+  return {taskProvider,taskRow,directory,refreshChrome,h,request,command,nav,subnav,managementRoute,renderManagementNavigation,button,field,text,select,raw,when,state,confirm,download};
 })();

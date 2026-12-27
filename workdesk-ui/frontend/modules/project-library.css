@@ -55,6 +55,17 @@
   .wd-project-library .pl-preview :is(audio,video,img,canvas) { max-width:100%; }
   .wd-project-library .pl-preview .wd-object-table { overflow:auto; }
   .wd-project-library .pl-preview .wd-object-table :is(th,td) { padding:4px 8px;border:1px solid var(--rs-line);white-space:nowrap; }
+  .pl-entry{display:flex;align-items:center;gap:8px}
+  .pl-entry>a{flex:1;min-width:0}
+  .wd-project-library input[type=checkbox]{width:16px;height:16px;accent-color:var(--rs-accent);flex:none}
+  .pl-picker,.pl-comparison{margin:0 0 14px;padding:14px;background:var(--wk-soft);border:1px solid var(--rs-line);border-radius:12px;overflow-wrap:anywhere}
+  .pl-picker summary{cursor:pointer;font-size:13px;margin:5px 0}
+  .pl-picker label{display:block}
+  .pl-import{position:relative;cursor:pointer;background:var(--wk-bg);border:1px solid var(--rs-line);border-radius:8px;padding:5px 10px;color:var(--wk-text)}
+  .pl-import:focus-within{outline:2px solid var(--rs-accent)}
+  .pl-import input{position:absolute;inset:0;opacity:0;cursor:pointer;width:100%}
+  .pl-tools+.pl-tools,.pl-comparison{margin-top:12px}
+  .pl-comparison pre{white-space:pre-wrap;overflow-wrap:anywhere}
   @media(max-width:620px) {
     .wd-project-library .pl-list li>.pl-snapshot { position:relative;gap:7px;padding-inline:1px; }
     .wd-project-library .pl-snapshot>button { position:absolute;top:8px;right:1px;padding:0;width:32px;height:32px;margin:0; }

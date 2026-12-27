@@ -199,7 +199,7 @@ export function ModeLabel({side}:{side:'chat'|'work'}){
 }
 
 // Both roots must expose the same destinations, order, icons and accessible names.
-type UpdateSummary={last_check_id?:string;agents?:{name:string;state:string;current_version?:string;latest_version?:string;message?:string}[]};
+type UpdateSummary={last_check_id?:string;agents?:{name:string;state:string;pending?:boolean;current_version?:string;latest_version?:string;message?:string}[]};
 
 function AvailableUpdates({className}:{className:string}){
   const [summary,setSummary]=useState('');
@@ -207,7 +207,7 @@ function AvailableUpdates({className}:{className:string}){
     const abort=new AbortController();
     let sequence=0;
     function show(view:UpdateSummary){
-      const updates=view?.last_check_id?view.agents?.filter(agent=>agent.state==='AVAILABLE'):[];
+      const updates=view?.last_check_id?view.agents?.filter(agent=>agent.state==='AVAILABLE'&&agent.pending===true):[];
       setSummary((updates||[]).map(agent=>[
         agent.name,[agent.current_version,agent.latest_version].filter(Boolean).join(' → '),agent.message
       ].filter(Boolean).join(' · ')).join('\n'));
@@ -224,6 +224,7 @@ function AvailableUpdates({className}:{className:string}){
     }
     function changed(event:Event){++sequence;show((event as CustomEvent<UpdateSummary>).detail);}
     window.addEventListener('workdesk:official-updates',changed);
+    window.addEventListener('workdesk:inbox-changed',read);
     document.addEventListener('visibilitychange',read);
     const timer=window.setInterval(read,30000);
     void read();
@@ -231,13 +232,14 @@ function AvailableUpdates({className}:{className:string}){
       abort.abort();window.clearInterval(timer);
       document.removeEventListener('visibilitychange',read);
       window.removeEventListener('workdesk:official-updates',changed);
+      window.removeEventListener('workdesk:inbox-changed',read);
     };
   },[]);
   return summary?<a className={className} href="#maintenance/updates" aria-label="查看可用更新"
     title={'可用更新\n'+summary}><Download aria-hidden="true"/></a>:null;
 }
 
-export function WorkspaceRail({home=false,more,account}:{home?:boolean;more:ReactNode;account:ReactNode}){
+export function WorkspaceRail({home=false,account}:{home?:boolean;account:ReactNode}){
   const button=home?'ico':'wk-rail-button';
   function link(Glyph:typeof House,label:string,href:string,entry?:'resource'|'management'){
     const active=home&&href==='#workspace';
@@ -253,7 +255,6 @@ export function WorkspaceRail({home=false,more,account}:{home?:boolean;more:Reac
     {link(Clock3,'计划','#planning')}
     <i className={home?'line':'wk-rail-divider'} aria-hidden="true"/>
     {link(Shield,'维护中心','#maintenance')}
-    {more}
     <span className={home?'spacer':'wk-rail-spacer'}/>
     <AvailableUpdates className={button}/>
     {link(CircleHelp,'帮助与诊断','#settings/diagnostics')}
@@ -322,7 +323,6 @@ export function Shell() {
     <DevelopmentIdentity/>
     <div className="wk-shell" data-single-rail={singleRail||undefined}>
       {chrome?<WorkspaceRail
-        more={<button type="button" className="wk-rail-button" data-wb-menu="more" title="更多功能" aria-label="更多功能" aria-haspopup="menu" aria-expanded="false"><MoreHorizontal/></button>}
         account={<button type="button" className="wk-account" data-wb-menu="app" title="应用与设置" aria-label="应用与设置" aria-haspopup="menu" aria-expanded="false">W</button>}/>
       :<nav className="wk-rail" aria-label="功能分区">
         <div className="wk-rail-group">
@@ -336,7 +336,7 @@ export function Shell() {
         <div className="wk-rail-footer">
           <AvailableUpdates className="wk-rail-button"/>
           <a className="wk-rail-button" href="#settings/diagnostics" aria-label="帮助与诊断" title="帮助与诊断"><CircleHelp/></a>
-          <a className="wk-rail-button" href="#settings/notifications" aria-label="任务通知" title="任务通知"><Bell/></a>
+          <a className="wk-rail-button" href="#settings/notifications/inbox" aria-label="任务通知" title="任务通知"><Bell/></a>
           <QuotaPopup/>
           <a className="wk-rail-button" href="#settings" aria-label="设置" title="设置"><Settings/></a>
           <Button variant="ghost" className="wk-account" data-wb-menu="app" aria-haspopup="menu" aria-expanded="false" aria-label="应用与设置">W</Button>

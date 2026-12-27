@@ -6,6 +6,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"time"
 
 	"workdesk/core/internal/storage"
 )
@@ -58,16 +59,50 @@ const noticeRows = `WITH rounds AS (
  AND EXISTS (SELECT 1 FROM json_each(r.data,'$.pending_requests') x WHERE x.value->>'$.id'=pe.data->>'$.request_id'
     AND x.value->>'$.kind'=pe.data->>'$.type' AND coalesce(x.value->>'$.state','PENDING')='PENDING')
  GROUP BY r.id,json_extract(pe.data,'$.request_id')
+ UNION ALL SELECT json_object('id','notice:run:'||r.id,'category','failure',
+   'title',coalesce(nullif(r.data->>'$.partner_id',''),'伙伴')||' · 独立工作未完成',
+   'project_id',r.data->>'$.project_id','source_kind','partner_failure','source_state',r.data->>'$.state',
+   'at',coalesce(r.data->>'$.ended',r.data->>'$.started',r.data->>'$.created',0),'href','#work/partners/run/'||r.id)
+ FROM core_partner_objects r WHERE r.kind='run' AND coalesce(r.data->>'$.parent_task_id','')=''
+   AND r.data->>'$.state' IN ('FAILED','FAILED_NO_SEND')
+ UNION ALL SELECT json_object('id','notice:chat:'||t.id,'category','failure',
+   'title',coalesce(nullif(c.data->>'$.title',''),'独立聊天')||' · 请求未完成',
+   'project_id',c.data->>'$.project_id','source_kind','chat_failure','source_state',t.state,
+   'at',t.at,'href','#chat/'||c.id)
+ FROM (SELECT id,data->>'$.chat_id' AS chat_id,data->>'$.state' AS state,data->>'$.created' AS at,
+       row_number() OVER (PARTITION BY data->>'$.chat_id' ORDER BY data->>'$.created' DESC,id DESC) AS seq
+       FROM collaboration WHERE kind='ui_chat_turn' AND NOT coalesce(data->>'$.workspace_reply',0)) t
+ JOIN collaboration c ON c.kind='ui_chat' AND c.id=t.chat_id
+ WHERE t.seq=1 AND t.state IN ('FAILED','FAILED_NO_SEND')
 ), all_sources(data) AS (
  SELECT data FROM sources UNION ALL SELECT json_extract(m.data,'$.notice') FROM collaboration m WHERE m.kind='inbox_state_v1'
  AND coalesce(json_extract(m.data,'$.notice.id'),'') NOT LIKE 'notice:item:%'
  AND NOT EXISTS(SELECT 1 FROM sources n WHERE json_extract(n.data,'$.id')=json_extract(m.data,'$.notice.id'))
-) SELECT n.data,coalesce(json_extract(m.data,'$.state'),'OPEN'),coalesce(json_extract(m.data,'$.revision'),0),
- json_extract(m.data,'$.command_id'),json_extract(m.data,'$.note'),json_extract(m.data,'$.updated') FROM all_sources n
- LEFT JOIN collaboration m ON m.id='inbox-state:'||json_extract(n.data,'$.id') AND m.kind='inbox_state_v1' WHERE 1=1`
+), inbox AS (
+ SELECT n.data,m.data AS disposition,
+    CASE WHEN json_extract(n.data,'$.source_kind')='official_update'
+      AND json_extract(n.data,'$.id') NOT IN (SELECT value FROM json_each(?)) THEN 1 ELSE 0 END AS retired
+ FROM all_sources n LEFT JOIN collaboration m ON m.id='inbox-state:'||json_extract(n.data,'$.id') AND m.kind='inbox_state_v1'
+), visible AS (
+ SELECT *, CASE WHEN retired=1 THEN 'HANDLED' ELSE coalesce(json_extract(disposition,'$.state'),'OPEN') END AS inbox_state FROM inbox
+) SELECT n.data,inbox_state,coalesce(json_extract(disposition,'$.revision'),0),json_extract(disposition,'$.command_id'),
+  json_extract(disposition,'$.note'),json_extract(disposition,'$.updated'),retired FROM visible n WHERE 1=1`
 
-func notices(s *storage.Session, q url.Values) ([]map[string]any, error) {
-	query, args := noticeRows, []any{}
+func (a *App) notices(s *storage.Session, q url.Values) ([]map[string]any, error) {
+	// Reduce historical versions before filtering, counting and pagination.
+	// Preserve source rows and human handling receipts for history lookups.
+	view, err := a.visibleOfficialSchedule(s, time.Now().Unix())
+	if err != nil {
+		return nil, err
+	}
+	active := []string{}
+	for _, agent := range view.Agents {
+		if agent.State == "AVAILABLE" && len(agent.Targets) > 0 && (agent.Pending || view.State == "READY" || view.State == "WAITING_IDLE") {
+			active = append(active, agent.noticeID())
+		}
+	}
+	ids, _ := json.Marshal(active)
+	query, args := noticeRows, []any{string(ids)}
 	for _, filter := range []struct{ key, col string }{{"id", "id"}, {"project_id", "project_id"}, {"round_id", "round_id"}} {
 		if value := q.Get(filter.key); value != "" {
 			query += " AND json_extract(n.data,'$." + filter.col + "')=?"
@@ -78,8 +113,11 @@ func notices(s *storage.Session, q url.Values) ([]map[string]any, error) {
 		if state != "OPEN" && state != "HANDLED" {
 			return nil, errors.New("收件状态无效")
 		}
-		query += " AND coalesce(json_extract(m.data,'$.state'),'OPEN')=?"
+		query += " AND inbox_state=?"
 		args = append(args, state)
+	}
+	if q.Get("supplement") == "exclude" {
+		query += " AND coalesce(json_extract(n.data,'$.source_kind'),'') NOT IN ('partner_failure','chat_failure')"
 	}
 	// Filter before pagination so completion history cannot hide actionable notices.
 	switch q.Get("completion") {
@@ -112,6 +150,14 @@ func notices(s *storage.Session, q url.Values) ([]map[string]any, error) {
 		item["handling_command_id"] = r[3]
 		item["handling_note"] = r[4]
 		item["handled_updated"] = r[5]
+		if item["source_kind"] == "official_update" {
+			if validPartner(str(item["partner_id"])) {
+				item["href"] = "#maintenance/updates/" + str(item["partner_id"])
+			}
+			if number(r[6]) == 1 {
+				item["retired"] = true
+			}
+		}
 		if due, ok := item["due_at"].(float64); ok {
 			item["due"] = due <= now()
 		}
@@ -170,7 +216,7 @@ func (a *App) inbox(q url.Values) (any, error) {
 		return nil, e
 	}
 	defer s.Rollback()
-	items, e := notices(s, q)
+	items, e := a.notices(s, q)
 	if e != nil {
 		return nil, e
 	}
@@ -200,7 +246,7 @@ func (a *App) inbox(q url.Values) (any, error) {
 	return map[string]any{"notifications": items, "cursor": strconv.Itoa(off + len(items)), "has_more": more}, nil
 }
 
-func noticeCommand(s *storage.Session, command, kind string, p map[string]any) (map[string]any, error) {
+func (a *App) noticeCommand(s *storage.Session, command, kind string, p map[string]any) (map[string]any, error) {
 	if kind == "notice.create" {
 		category, title, project, task, attempt := str(p["category"]), strings.TrimSpace(str(p["title"])), str(p["project_id"]), str(p["task_id"]), str(p["attempt_id"])
 		if (category != "todo" && category != "reminder") || title == "" || len([]rune(title)) > 240 {
@@ -250,11 +296,11 @@ func noticeCommand(s *storage.Session, command, kind string, p map[string]any) (
 	if id == "" || !validRevision || parseErr != nil || revision < 0 || (state != "OPEN" && state != "HANDLED") {
 		return nil, errors.New("请指定通知、准确修订与处理状态")
 	}
-	rows, e := notices(s, url.Values{"id": {id}})
+	rows, e := a.notices(s, url.Values{"id": {id}})
 	if e != nil {
 		return nil, e
 	}
-	if len(rows) != 1 || number(rows[0]["revision"]) != revision || rows[0]["state"] == state {
+	if len(rows) != 1 || rows[0]["retired"] == true || number(rows[0]["revision"]) != revision || rows[0]["state"] == state {
 		return nil, errors.New("通知状态或修订已变化，请刷新")
 	}
 	item := rows[0]

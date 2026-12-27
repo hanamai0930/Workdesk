@@ -285,7 +285,7 @@ export function WorkspaceFileSidebar({project,initialFolder='',onClose,onReferen
     window.dispatchEvent(new CustomEvent('workdesk-document-tools',{detail:{project_id:project,...payload}}));
   }
 
-  const detailHref='#files/'+encodeURIComponent(project);
+  const detailHref='#resources/library?'+new URLSearchParams({project_id:project,folder});
   return <aside id="workspace-width-target-inspector" className="sidepanel wd-chat-inspector" aria-label="工作侧栏">
     <header className="panelhead"><PanelRight aria-hidden="true"/><span>工作侧栏</span>
       <button type="button" className="ico" aria-label="关闭工作侧栏" onClick={onClose}><X aria-hidden="true"/></button>

@@ -10,7 +10,11 @@
     ['repeat','周期任务','按固定间隔重复','<path d="m16 2 4 4-4 4M4 12v-2a4 4 0 0 1 4-4h12M8 22l-4-4 4-4m12-2v2a4 4 0 0 1-4 4H4"/>'],
     ['goal','持续目标','达到目标后停止','<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>']
   ];
-  let selectedType='', filterRoute='';
+  let selectedType='';
+  const positions=new Map(), typeByList=new Map();
+  $('#main').addEventListener('scroll',()=>{
+    if($('#plan-list')&&$('#main .wd-plans')?.dataset.list===location.hash)positions.set(location.hash,$('#main').scrollTop);
+  });
   function typeCards() {
     return `<div class="plan-types" role="group" aria-label="按计划类型筛选">
       ${categories.map(([type,label,hint,icon])=>`<button class="plan-type-card" type="button" data-plan-type="${type}"
@@ -28,15 +32,15 @@
   function detailLine(title,value) {
     return `<div class="plan-line"><dt>${h(title)}</dt><dd>${h(value)}</dd></div>`;
   }
-  function list(view, rows, byRef, scoped) {
+  function list(view, rows, byRef, scope) {
     const category=view==='plans'&&categories.find(([type])=>type===selectedType);
     if(category)rows=rows.filter(row=>row.type===category[0]);
-    const hint=category?'暂无'+category[1]+'。再次点击该类型可查看全部计划。':scoped?'这里还没有相关安排。':empty[view];
+    const hint=category?'暂无'+category[1]+'。再次点击该类型可查看全部计划。':scope?'这里还没有相关安排。':empty[view];
     const labels = view==='plans' ? ['类型','计划与伙伴','时间或条件','最近进展'] :
       view==='changes' ? ['变更','计划与经手人','变更时间','处理情况'] : ['类型','计划与伙伴','执行时间','执行结果'];
     return `<div class="plan-table"><div class="plan-columns" aria-hidden="true">${labels.map(s=>'<span>'+h(s)+'</span>').join('')}</div>${rows.map(row=>{
       const plan=byRef.get(row.ref), own=view==='plans', change=view==='changes';
-      const href=own ? item(plan) : link(view)+'/'+encode(row.id);
+      const href=(own?item(plan):link(view)+'/'+encode(row.id))+scope;
       const status=own&&plan.pending.length ? '有调整 · '+plan.status : row.status;
       return `<a class="plan-entry" href="${h(href)}"><span class="plan-type">${h(change?row.what:plan.category)}</span>
         <span class="plan-title"><strong>${h(view==='history'?row.what:plan.title)}</strong>
@@ -73,43 +77,50 @@
     editing=null;
     const [path, query]=route.split('?'), [,part,id]=path.split('/').map(decode);
     const view=['changes','history'].includes(part)?part:part==='round'?'history':'plans';
-    const project=part==='project'?id:new URLSearchParams(query).get('project_id');
+    const params=new URLSearchParams(query);
+    const project=part==='project'?id:params.get('project_id');
+    const related=part==='schedule'?id:params.get('schedule_id');
+    const scope=project?'?project_id='+encode(project):related?'?schedule_id='+encode(related):'';
+    const back=view==='plans'&&project?'#planning/project/'+encode(project):
+      view==='plans'&&related?'#planning/schedule/'+encode(related):link(view)+scope;
     try {
       const data=await S.request('planning?view=journal');
       if(seq!==sequence||location.hash!==route)return;
       const byRef=new Map(data.plans.map(p=>[p.ref,p]));
       let rows=data[view].filter(row=>byRef.has(row.ref)&&(!project||byRef.get(row.ref).project_id===project));
-      const related=part==='schedule'&&id;
-      if(related)rows=rows.filter(p=>p.task_id===id||p.id===id);
-      const row=id&&part!=='project' ? rows.find(r=>part==='item'?r.ref===id:r.id===id) : null;
+      if(related)rows=rows.filter(p=>p.task_id===related||p.id===related);
+      const isList=!id||part==='project'||part==='schedule';
+      const row=!isList ? rows.find(r=>part==='item'?r.ref===id:r.id===id) : null;
       let content;
       if(row) {
         const plan=byRef.get(row.ref);
         if(view==='plans'&&plan.editable)editing={route,plan};
-        content=detail(plan,row,view,link(view),typeof notice==='string'?notice:'');
-      } else if(id&&!related&&part!=='project') {
-        content=`<h1>未找到对应记录</h1><a href="${link(view)}">返回${titles[view]}</a>`;
+        content=detail(plan,row,view,back,typeof notice==='string'?notice:'');
+      } else if(!isList) {
+        content=`<h1>未找到对应记录</h1><a href="${h(back)}">返回${titles[view]}</a>`;
       } else {
-        if(filterRoute!==route){filterRoute=route;selectedType='';}
+        selectedType=typeByList.get(route)||'';
         content=`<header><div><h1>${titles[view]}</h1><p>${h(captions[view])}</p></div>
          ${project||related?'<a href="#planning">全部计划</a>':''}</header>
           ${view==='plans'?typeCards():''}
-          <div id="plan-list">${list(view,rows,byRef,project||related)}</div>`;
+          <div id="plan-list">${list(view,rows,byRef,scope)}</div>`;
       }
       $('#main').innerHTML=`<section class="wd-plans">${content}</section>`;
+      if(isList)$('#main .wd-plans').dataset.list=route;
       const cards=$('.plan-types');
       cards?.addEventListener('click',event=>{
         const button=event.target.closest('[data-plan-type]');
         if(!button||seq!==sequence||route!==location.hash)return;
         selectedType=button.dataset.planType===selectedType?'':button.dataset.planType;
+        typeByList.set(route,selectedType);
         for(const card of cards.querySelectorAll('[data-plan-type]')){
           const pressed=card.dataset.planType===selectedType;
           card.setAttribute('aria-pressed',String(pressed));
           card.title=pressed?'再次点击显示全部计划':'只看'+card.querySelector('strong').textContent;
         }
-        $('#plan-list').innerHTML=list(view,rows,byRef,project||related);
+        $('#plan-list').innerHTML=list(view,rows,byRef,scope);
       });
-      $('#main').scrollTop=0;
+      $('#main').scrollTop=isList?positions.get(route)||0:0;
     } catch(error) {
       if(seq===sequence&&location.hash===route)$('#main').innerHTML=`<section class="wd-plans"><p role="alert">${h(error.message)}</p><button data-plan-retry>重新读取</button></section>`;
     }
@@ -132,6 +143,6 @@
       if(editing===binding){field.readOnly=false;button.disabled=false;status.textContent=error.message;}
     }
   });
-  WorkdeskModules.onLeave('planning',()=>{sequence++;editing=null;selectedType='';filterRoute='';});
+  WorkdeskModules.onLeave('planning',()=>{sequence++;editing=null;selectedType='';});
   window.WorkdeskPlanningPage={render:load};
 })();

@@ -49,6 +49,15 @@ func (m *Manager) antigravityRelease(ctx context.Context) (antigravityManifest, 
 	return manifest, nil
 }
 
+func (manifest antigravityManifest) verifiedHash() ([]byte, error) {
+	object, validURL := strings.CutPrefix(manifest.URL, antigravityBinaryBase+manifest.Version+"-")
+	hash, err := hex.DecodeString(manifest.SHA512)
+	if !majorAtLeast(manifest.Version, "1") || !validURL || !antigravityWindowsObject.MatchString(object) || err != nil || len(hash) != 64 {
+		return nil, errors.New("Antigravity 官方 Windows 清单的版本、发布件或 SHA-512 无效")
+	}
+	return hash, nil
+}
+
 func (m *Manager) prepareAntigravity(ctx context.Context, version, program string, r *Release) error {
 	manifest := antigravityMigrationRelease
 	if version != manifest.Version {
@@ -61,10 +70,9 @@ func (m *Manager) prepareAntigravity(ctx context.Context, version, program strin
 	if version != "" && version != "latest" && version != manifest.Version {
 		return errors.New("Antigravity 官方 Windows 清单未列出所选版本")
 	}
-	object, validURL := strings.CutPrefix(manifest.URL, antigravityBinaryBase+manifest.Version+"-")
-	hash, err := hex.DecodeString(manifest.SHA512)
-	if !majorAtLeast(manifest.Version, "1") || !validURL || !antigravityWindowsObject.MatchString(object) || err != nil || len(hash) != 64 {
-		return errors.New("Antigravity 官方 Windows 清单的版本、发布件或 SHA-512 无效")
+	hash, err := manifest.verifiedHash()
+	if err != nil {
+		return err
 	}
 	archive, proof, err := m.download(ctx, manifest.URL, "", "sha512-"+base64.StdEncoding.EncodeToString(hash))
 	if err != nil {
@@ -95,17 +103,25 @@ func (m *Manager) unifiedGrokVersion(ctx context.Context) (string, string, error
 	return version, source, nil
 }
 
-func (m *Manager) prepareUnifiedGrok(ctx context.Context, version, program string, r *Release) error {
+func (m *Manager) unifiedGrokBinary(ctx context.Context, version string) (string, string, error) {
 	url := grokUnifiedBase + "agent-host-" + version + "-windows-x86_64.exe"
 	raw, err := m.get(ctx, url+".sha256", 4096)
 	if err != nil {
-		return err
+		return "", "", err
 	}
 	fields := strings.Fields(string(raw))
 	if len(fields) == 0 || !digestPattern.MatchString(fields[0]) {
-		return errors.New("Grok Build Windows 官方 SHA-256 无效")
+		return "", "", errors.New("Grok Build Windows 官方 SHA-256 无效")
 	}
-	archive, proof, err := m.download(ctx, url, fields[0], "")
+	return url, fields[0], nil
+}
+
+func (m *Manager) prepareUnifiedGrok(ctx context.Context, version, program string, r *Release) error {
+	url, hash, err := m.unifiedGrokBinary(ctx, version)
+	if err != nil {
+		return err
+	}
+	archive, proof, err := m.download(ctx, url, hash, "")
 	if err != nil {
 		return err
 	}

@@ -2,7 +2,7 @@
 (() => {
   'use strict';
   const $=window.WorkdeskModules.dom('operations');
-  const v={seq:0,workspace:null,operations:null,persistence:null,verification:null,handoff:null,monitor:null,monitorError:null};
+  const v={seq:0,workspace:null,operations:null,persistence:null,verification:null,handoff:null};
   const h=esc,field=(label,name,value='')=>`<label class="ctl-field"><span>${h(label)}</span><input name="${name}" value="${h(value)}"></label>`;
   const button=(label,action,id='')=>`<button type="button" class="button secondary" data-op="${action}" data-id="${h(id)}">${h(label)}</button>`;
   const raw=x=>rawBlock('准确范围与记录',JSON.stringify(x,null,2),false);
@@ -15,46 +15,29 @@
   const detail=(title,body,key)=>`<details class="op-disclosure" data-op-section="${h(key)}"><summary>${h(title)}</summary><div class="op-disclosure-content">${body}</div></details>`;
   const row=(title,action,subtitle='')=>`<div class="op-row"><div><strong>${h(title)}</strong>${subtitle?`<p>${h(subtitle)}</p>`:''}</div><div class="op-actions">${action}</div></div>`;
   const stamp=value=>Number.isFinite(value)?new Date(value*1000).toLocaleString('zh-CN',{hour12:false}):'';
-  const shell=(title,body)=>`<div class="page op-page"><a class="op-back" href="#settings/operations">返回设置</a><div class="op-heading"><h1>${h(title)}</h1><div class="op-actions">${button('刷新','refresh')}</div></div>${body}</div>`;
-  const activeStates=new Set(['RESERVED','SEND_INTENT','RUNNING']);
-  const attentionStates=new Set(['WAITING_APPROVAL','WAITING_INPUT','STOP_REQUESTED','SEND_UNKNOWN','STOP_UNKNOWN','ORPHANED_UNKNOWN']);
-  const incidentalReasons=new Set(['CURRENT_TURN','LOCAL_WORKER','EXIT_UNPROVED']);
-  function runtimeOverview(){
-    if(v.monitorError)return section('任务状态',`<p role="status" class="op-muted">暂时无法读取运行状态。请刷新或返回运行与恢复。</p>`);
-    const monitor=v.monitor||{},rows=[
-      ...(monitor.runs||[]).map(r=>({...r,href:'#control/task/'+r.task_id,tag:r.cooperative?.member_name||r.provider})),
-      ...(monitor.api_chats||[]).map(c=>({...c,href:'#chat/'+c.chat_id,tag:'Chat API'}))];
-    const pending=[],running=[];
-    for(const r of rows){
-      const manual=r.manual_control?.state==='MANUAL'||(r.work_items||[]).some(item=>item.manual);
-      const isRunning=activeStates.has(r.state);
-      const blocked=(r.block_reasons||[]).some(reason=>!isRunning||!incidentalReasons.has(reason));
-      if(manual||r.pending_approvals||attentionStates.has(r.state)||blocked){
-        const label=manual?'人工处理中':r.pending_approvals>0&&(r.state==='WAITING_APPROVAL'||r.state==='WAITING_INPUT')?WorkdeskSupport.state(r.state):attentionStates.has(r.state)?WorkdeskSupport.state(r.state):'待核对';
-        pending.push(row(r.title,`<span class="op-status attention">${h(label)}</span>${link('查看',r.href)}`,r.tag));
-      }else if(isRunning||r.local_worker_alive){
-        running.push(row(r.title,`<span class="op-status active">${h(isRunning?WorkdeskSupport.state(r.state):'本地收尾中')}</span>${link('查看',r.href)}`,r.tag));
-      }
-    }
-    const group=(title,items,message)=>section(title,items.slice(0,6).join('')+(items.length>6?row('其余 '+(items.length-6)+' 项',link('查看其余工作','#settings/operations')):items.length?'':`<p class="op-muted">${message}</p>`));
-    return `<div class="op-runtime" data-op-runtime>${group('待核对的工作',pending,'当前没有待核对的工作。')}${group('正在运行',running,'当前没有运行中的工作。')}</div>`;
-  }
+  const shell=(title,body,back="#settings/operations",label="返回运行与恢复")=>`<div class="page op-page"><a class="op-back" href="${back}">${label}</a><div class="op-heading"><h1>${h(title)}</h1><div class="op-actions">${button('刷新','refresh')}</div></div>${body}</div>`;
   function handoffTools(){
     const groups=v.operations.parallel_groups.map(g=>detail('并行组 · '+WorkdeskSupport.state(g.state),`<div class="op-actions">${button('开始已授权回合','parallel-start',g.id)}${button('暂停后续派发','parallel-pause',g.id)}</div>${g.tasks.map(id=>`<p><a href="#control/task/${h(id)}">${h(v.workspace.tasks.find(t=>t.id===id)?.title||'查看关联工作')}</a></p>`).join('')}${raw(g)}`,'parallel-'+g.id)).join('');
     return detail('人工接管与并行安排',`<form id="op-handoff" class="op-form"><label class="ctl-field"><span>预览接管范围</span><select name="task" required><option value="">选择原任务</option>${taskOptions()}</select></label><button class="button secondary" type="submit">查看交接范围</button></form><form id="op-parallel" class="op-form"><h3>设置并行任务</h3><label class="ctl-field"><span>任务一</span><select name="a" required><option value="">选择任务</option>${taskOptions(t=>t.state==='APPROVED')}</select></label><label class="ctl-field"><span>任务二</span><select name="b" required><option value="">选择任务</option>${taskOptions(t=>t.state==='APPROVED')}</select></label><label class="ctl-field"><span>任务三（可选）</span><select name="c"><option value="">不添加第三项</option>${taskOptions(t=>t.state==='APPROVED')}</select></label><button class="button secondary" type="submit">保存并行组</button></form>${groups}`,'handoff');
   }
-  function recoveryTools(){
+  function snapshotTools(){
     const backups=v.persistence.backups.map(b=>detail('阶段快照'+(stamp(b.created)?' · '+stamp(b.created):''),`<p>${h(b.root)}</p>${button('核对并暂存恢复','restore',b.id)}${raw(b)}`,'backup-'+b.id)).join('');
     const restores=v.persistence.restores.map(r=>detail((r.state==='STAGED'?'待切换的恢复':'恢复记录')+(stamp(r.created)?' · '+stamp(r.created):''),`<p>${h(r.target)}</p>${r.state==='STAGED'?button('确认切换资料库','activate',r.id):''}${raw(r)}`,'restore-'+r.id)).join('');
+    return section('阶段快照',`${button('创建阶段快照','backup')}${backups}${restores}<form id="op-import" class="op-form"><h3>导入同一台账的备份副本</h3>${button('选择备份目录','pick-backup')}<p role="status">读取清单并与本机登记核对。暂存后需另行切换。</p><button class="button secondary" type="submit" disabled>验证文件并暂存</button></form>`);
+  }
+  function relocationTools(project){
     const relocations=v.persistence.relocations.filter(r=>r.state==='PREPARED').map(r=>`<form id="op-relocate-commit-${h(r.id)}" data-relocation="${h(r.id)}" class="op-form"><h3>更新已核对项目的位置</h3>${field('新项目目录','new_root')}<button class="button secondary" type="submit">核对并更新项目路径</button>${raw(r)}</form>`).join('');
-    return detail('阶段快照与项目位置',`${button('创建阶段快照','backup')}${backups}${restores}<form id="op-import" class="op-form"><h3>导入同一台账的备份副本</h3>${button('选择备份目录','pick-backup')}<p role="status">读取清单并与本机登记核对。暂存后需另行切换。</p><button class="button secondary" type="submit" disabled>验证文件并暂存</button></form><form id="op-relocation" class="op-form"><h3>同一台电脑上的项目重新定位</h3><label class="ctl-field"><span>项目</span><select name="project" required><option value="">选择项目</option>${v.workspace.projects.map(p=>`<option value="${h(p.id)}">${h(p.name)}</option>`).join('')}</select></label><button class="button secondary" type="submit">保存移动前核对点</button></form>${relocations}`,'recovery-tools');
+    return section('移动前核对',`<form id="op-relocation" class="op-form"><h3>同一台电脑上的项目重新定位</h3><label class="ctl-field"><span>项目</span><select name="project" required><option value="">选择项目</option>${v.workspace.projects.map(p=>`<option value="${h(p.id)}" ${p.id===project?"selected":""}>${h(p.name)}</option>`).join('')}</select></label><button class="button secondary" type="submit">保存移动前核对点</button></form>${relocations}`);
   }
   function diagnosticTools(){
     const audits=(v.verification?.audits||[]).map(a=>detail('独立审查 · '+a.verdict,`${raw(a)}${button('核对并封闭本轮实施验证','seal',a.id)}`,'audit-'+a.id)).join('');
-    return detail('技术诊断与操作回执',`${row('操作回执',link('查看','#control/receipts'))}${row('服务与连接',link('打开诊断','#settings/diagnostics'))}${detail('数据位置与转交记录',`<p>当前数据：${h(v.persistence.current_data)}</p>${v.operations.handoffs.map(raw).join('')}${raw(v.persistence.dependencies)}`,'technical-records')}${detail('独立审查与工程批次',v.verification?`<form id="op-audit" class="op-form">${field('已完成的审查任务标识','task_id')}<label class="ctl-field"><span>审查类型</span><select name="review_kind"><option value="full">全部代码</option><option value="section">分段范围</option><option value="integration">跨模块衔接</option></select></label>${field('分段文件清单（JSON）','scope_files')}<button class="button secondary" type="submit">核对审查记录</button></form>${audits}<form id="op-audit-seal" class="op-form">${field('适用审查标识清单（JSON）','audit_ids')}<button class="button secondary" type="submit">核对并封闭整组审查</button></form>${raw(v.verification.rollout)}`:button('读取审查记录','load-verification'),'legacy-audit')}${storageSettings()}${storageRecovery()}`,'diagnostics');
+    return detail('技术诊断',`${row('服务与连接',link('打开诊断','#settings/diagnostics'))}${detail('数据位置与转交记录',`<p>当前数据：${h(v.persistence.current_data)}</p>${v.operations.handoffs.map(raw).join('')}${raw(v.persistence.dependencies)}`,'technical-records')}${detail('独立审查与工程批次',v.verification?`<form id="op-audit" class="op-form">${field('已完成的审查任务标识','task_id')}<label class="ctl-field"><span>审查类型</span><select name="review_kind"><option value="full">全部代码</option><option value="section">分段范围</option><option value="integration">跨模块衔接</option></select></label>${field('分段文件清单（JSON）','scope_files')}<button class="button secondary" type="submit">核对审查记录</button></form>${audits}<form id="op-audit-seal" class="op-form">${field('适用审查标识清单（JSON）','audit_ids')}<button class="button secondary" type="submit">核对并封闭整组审查</button></form>${raw(v.verification.rollout)}`:button('读取审查记录','load-verification'),'legacy-audit')}`,'diagnostics');
   }
   function home(){
-    return shell('恢复工具与诊断',`${runtimeOverview()}${section('恢复工具',`${row('本地资料与备份',link('打开备份与迁移','#libraries'))}${handoffTools()}${recoveryTools()}`)}${diagnosticTools()}`);
+    const [,view,id]=location.hash.split('/');
+    if(view==='storage')return shell('恢复与迁移',snapshotTools()+storageSettings()+storageRecovery(),'#settings/storage/restore','返回本地存储');
+    if(view==='relocate')return shell('项目文件夹迁移',relocationTools(id),'#projects','返回项目');
+    return shell('恢复工具与诊断',section('工作交接',handoffTools())+diagnosticTools()+link('操作回执','#control/receipts'));
   }
   function storageSettings(){
     const s=v.persistence.storage;if(!s)return '';const r=s.credential_references||{};
@@ -68,11 +51,12 @@
     const seq=++v.seq;
     const open=new Set([...$('#main').querySelectorAll('details[data-op-section][open]')].map(el=>el.dataset.opSection));
     try{
-      const [workspace,operations,persistence,monitor]=await Promise.all([
-        call('workspace?view=operations'),call('operations'),call('persistence'),
-        call('monitor?scope=attention').then(value=>({value}),error=>({error}))]);
+      const view=location.hash.split('/')[1];
+      const [workspace,operations,persistence]=await Promise.all([
+        view==='storage'?null:call('workspace?view=operations'),
+        view==='storage'||view==='relocate'?null:call('operations'),call('persistence')]);
       if(seq!==v.seq||location.hash.split('/')[0]!=='#operations')return;
-      Object.assign(v,{workspace,operations,persistence,monitor:monitor.value,monitorError:monitor.error,handoff:null});
+      Object.assign(v,{workspace,operations,persistence,handoff:null});
       $('#main').innerHTML=home();
       for(const el of $('#main').querySelectorAll('details[data-op-section]'))if(open.has(el.dataset.opSection))el.open=true;
     }catch(error){if(seq===v.seq&&location.hash.split('/')[0]==='#operations')$('#main').innerHTML=errorPage(error.message);}

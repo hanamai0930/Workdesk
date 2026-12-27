@@ -3,19 +3,16 @@ import {History} from 'lucide-react';
 import {coreClient as core} from '../core/client';
 
 type Policy={enabled:boolean;interval_minutes:number;mode:'notify'|'idle'|'auto';revision:number};
-type Agent={partner_id:string;name:string;state:string;current_version?:string;latest_version?:string;message?:string;source?:string;upgrade_id?:string;manual_only?:boolean};
+type Agent={partner_id:string;targets?:{version:string}[];pending?:boolean;name:string;state:string;current_version?:string;latest_version?:string;message?:string;source?:string;upgrade_id?:string;manual_only?:boolean};
 type LocalVersion={release_id:string;version:string;prepared_at:string;current:number;accounts:number;apis:number;older:boolean;reason?:string;snapshot?:string};
-type ModelCatalog={connection_id:string;connection_label?:string;provider:string;route:string;state:string;count:number;message?:string};
-type Snapshot={policy:Policy;state:string;message?:string;last_checked_at:number;next_check_at:number;last_check_id?:string;agents:Agent[];models:ModelCatalog[]};
+type Snapshot={policy:Policy;state:string;message?:string;last_checked_at:number;next_check_at:number;last_check_id?:string;agents:Agent[]};
 const route='v2/official-updates';
 const labels:Record<string,string>={READY:'就绪',CHECKING:'正在检查',APPLYING:'正在更新',WAITING_IDLE:'等待工作空闲',INTERRUPTED:'上次操作中断',
   CURRENT:'已是最新',AVAILABLE:'可更新',FAILED:'失败',NOT_INSTALLED:'未安装',AHEAD:'本机版本较新',INSTALLED:'已更新',RESTORED:'已切换',
-  NEEDS_ADAPTATION:'待适配',REFRESHED:'已刷新',OBSERVED:'已读取本地记录',UNAVAILABLE:'暂无目录',DEFERRED:'稍后核对'};
+  NEEDS_ADAPTATION:'待适配',EXPIRED:'需重新检查'};
 const status=(value:string)=>labels[value]||value;
 const date=(unix:number)=>new Date(unix*1000).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
 const errorText=(e:unknown)=>e instanceof Error?e.message:String(e);
-const routes:Record<string,string>={api:'Work API',chat_api:'Chat API',account:'官方账号'};
-const providerNames:Record<string,string>={codex:'ChatGPT',deepseek:'DeepSeek',kimi:'Kimi',claude:'Claude',gemini:'Gemini',qwen:'Qwen',grok:'Grok',glm:'GLM'};
 const modes={notify:'只提示，手动更新',idle:'工作台空闲时自动更新',auto:'发现新版后自动更新'};
 
 function UpdatePolicy({policy,save,busy}:{policy:Policy;save:(p:Policy)=>Promise<void>;busy:boolean}){
@@ -59,7 +56,7 @@ function VersionHistory({agent,disabled,change}:{agent:Agent;disabled:boolean;ch
           onClick={e=>{previous.current=e.currentTarget;setSelected(v);}}>{v.older?'回退':'切换到此版本'}</button>}
       </div>)}
       {!entries.some(v=>v.snapshot)&&<p>{entries.length?'暂无可切换的历史版本。':'本机尚未安装这位伙伴的工作端。'}</p>}
-      {agent.manual_only&&<p>当前版本仅手动更新。手动更新成功后恢复跟随更新设置。</p>}
+      {agent.manual_only&&<p>当前版本仅手动更新。更新到最新可用版后恢复跟随更新设置。</p>}
       {selected&&<div className="mc-version-confirm">
         <strong>将 {agent.name} {selected.older?'回退':'切换'}到 {selected.version}？</strong>
         <p>恢复该版本的{[selected.accounts?'官方账号连接 '+selected.accounts+' 个':'',selected.apis?'API 连接 '+selected.apis+' 个':''].filter(Boolean).join('、')}及原有型号设置。已有任务仍保留原版本。</p>
@@ -69,6 +66,33 @@ function VersionHistory({agent,disabled,change}:{agent:Agent;disabled:boolean;ch
       </div>}
     </>}
   </section>;
+}
+
+function TargetChoice({agent,disabled,apply}:{agent:Agent;disabled:boolean;apply:(version:string)=>void}){
+  const options=agent.targets||[];
+  const [selected,setSelected]=useState(options[0]?.version||''),[confirming,setConfirming]=useState(false);
+  const trigger=useRef<HTMLButtonElement>(null),cancelButton=useRef<HTMLButtonElement>(null);
+  useEffect(()=>{if(confirming)cancelButton.current?.focus();},[confirming]);
+  function cancel(){setConfirming(false);requestAnimationFrame(()=>trigger.current?.focus());}
+  const name=agent.name||agent.partner_id;
+  if(!options.length||!options.some(v=>v.version===selected))return <small>请重新检查版本</small>;
+  return <div className="mc-target" onKeyDown={e=>{if(confirming&&e.key==='Escape'){e.preventDefault();cancel();}}}>
+    <div className="mc-actions">
+      <select aria-label={name+' 目标版本'} value={selected} disabled={disabled||confirming} onChange={e=>setSelected(e.currentTarget.value)}>
+        {options.map((o,i)=><option key={o.version} value={o.version}>{o.version}{i===0?' · 最新可用':''}</option>)}
+      </select>
+      <button type="button" ref={trigger} disabled={disabled||confirming} aria-label={'更新 '+name} onClick={()=>setConfirming(true)}>更新</button>
+    </div>
+    {confirming&&<div className="mc-version-confirm" role="group" aria-label={'确认更新 '+name}>
+      <strong>仅将 {name} 从 {agent.current_version} 更新至 {selected}？</strong>
+      <p>只切换兼容的连接。已有任务保留原版本。</p>
+      {selected!==options[0].version&&<p>选择中间版本后，这位伙伴将暂停自动更新，直到手动更新到最新可用版。</p>}
+      <div className="mc-actions">
+        <button type="button" ref={cancelButton} onClick={cancel}>取消</button>
+        <button type="button" className="mc-primary" disabled={disabled} onClick={()=>{setConfirming(false);apply(selected);}}>确认更新</button>
+      </div>
+    </div>}
+  </div>;
 }
 
 export function OfficialUpdates(){
@@ -107,20 +131,33 @@ export function OfficialUpdates(){
     }catch(e){if(active.current)setError(errorText(e));}
     finally{editing.current=false;if(active.current){setBusy(false);wake.current();}}
   }
-  const agents=snapshot?.agents||[],models=snapshot?.models||[];
+  const agents=snapshot?.agents||[];
+  const focusId=location.hash.match(/^#maintenance\/updates\/([a-z0-9_-]+)(?:[/?]|$)/i)?.[1];
+  const hasFocusTarget=!!focusId&&agents.some(a=>a.partner_id===focusId);
+  useEffect(()=>{
+    if(!hasFocusTarget)return;
+    const row=document.getElementById('mc-update-'+focusId);
+    row?.focus({preventScroll:true});
+    row?.scrollIntoView({block:'center'});
+  },[focusId,hasFocusTarget]);
   const running=!!snapshot&&['CHECKING','APPLYING'].includes(snapshot.state);
   return <section className="mc-card"><div className="mc-title"><h2>官方更新</h2>{release&&<a href="#settings/diagnostics">Workdesk 发行版更新</a>}</div>
     {error&&<p className="mc-error" role="alert">{error}</p>}
     {!snapshot?<p role="status">正在读取更新记录…</p>:<>
       <p className="mc-dates">{snapshot.last_checked_at?'上次检查 '+date(snapshot.last_checked_at):'尚未完成首次检查'}
         {snapshot.policy.enabled&&snapshot.next_check_at>0?' · 下次检查 '+date(snapshot.next_check_at):''}</p>
-      <div className="mc-actions"><button className="mc-primary" disabled={busy||running} onClick={()=>void act({action:'check'})}>立即检查</button>
-        {agents.some(a=>a.state==='AVAILABLE')&&<button disabled={busy||running||!snapshot.last_check_id} onClick={()=>void act({action:'apply',check_id:snapshot.last_check_id})}>立即更新</button>}</div>
+      <div className="mc-actions"><button className="mc-primary" disabled={busy||running} onClick={()=>void act({action:'check'})}>立即检查</button></div>
+      {focusId&&!hasFocusTarget&&!running&&<p role="status">上次检查没有这位伙伴的记录，请重新检查。</p>}
       {(snapshot.message||snapshot.state!=='READY')&&<p role="status">{snapshot.message||status(snapshot.state)}</p>}
       <UpdatePolicy key={snapshot.policy.revision} policy={snapshot.policy} busy={busy} save={p=>act({action:'policy',...p})}/>
-      {agents.length>0&&<section><h3>官方工作端</h3><ul className="mc-results">{agents.map(a=><li key={a.partner_id}>
-        <div className="mc-agent-row"><strong>{a.name||a.partner_id}</strong><span>{a.current_version||''}{a.latest_version&&a.latest_version!==a.current_version&&a.state!=='RESTORED'?' → '+a.latest_version:''}</span>
-          <small>{status(a.state)}</small>
+      {agents.length>0&&<section><h3>官方工作端</h3><ul className="mc-results">{agents.map(a=><li key={a.partner_id} id={'mc-update-'+a.partner_id}
+        tabIndex={-1} aria-label={a.name||a.partner_id} data-highlight={focusId===a.partner_id||undefined}>
+        <div className="mc-agent-row">
+          <strong>{a.name||a.partner_id}</strong><span>{a.current_version?'当前 '+a.current_version:''}</span>
+          {a.state==='AVAILABLE'&&snapshot.last_check_id&&!running?
+            <TargetChoice key={snapshot.last_check_id+'/'+a.current_version} agent={a} disabled={busy}
+              apply={target_version=>void act({action:'apply',check_id:snapshot.last_check_id,partner_id:a.partner_id,target_version})}/>:
+            <small>{status(a.state)}</small>}
           <button type="button" className="mc-versions-trigger" aria-expanded={expanded===a.partner_id}
             aria-controls={expanded===a.partner_id?'versions-'+a.partner_id:undefined} aria-label={a.name+' 历史版本'}
             onClick={()=>setExpanded(expanded===a.partner_id?'':a.partner_id)}><History size={14} aria-hidden="true"/>历史版本</button>
@@ -130,8 +167,6 @@ export function OfficialUpdates(){
           agent={a} disabled={busy||running||snapshot.state==='WAITING_IDLE'}
           change={v=>void act({action:'switch',partner_id:a.partner_id,release_id:v.release_id,snapshot:v.snapshot})}/>}
       </li>)}</ul></section>}
-      {models.length>0&&<section><h3>连接的型号目录</h3><ul className="mc-results">{models.map(m=><li key={m.route+'/'+m.connection_id}>
-        <div><strong>{m.connection_label||providerNames[m.provider]||m.provider}</strong><span>{routes[m.route]||m.route}{m.state==='REFRESHED'||m.state==='OBSERVED'?' · '+m.count+' 个型号':''}</span><small>{status(m.state)}</small></div>{m.message&&<p>{m.message}</p>}</li>)}</ul></section>}
     </>}
   </section>;
 }

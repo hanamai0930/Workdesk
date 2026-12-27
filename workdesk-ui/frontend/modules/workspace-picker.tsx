@@ -1,5 +1,5 @@
 import {useEffect,useId,useLayoutEffect,useRef,useState,type DragEvent,type KeyboardEvent} from 'react';
-import {ArrowLeft,Check,ChevronRight,FileText,Folder,FolderPlus,MessageSquare,Paperclip,Quote,Search,Sparkles,Upload,X,type LucideIcon} from 'lucide-react';
+import {ArrowLeft,Check,ChevronRight,FileText,Folder,FolderPlus,MessageSquare,Quote,Search,Sparkles,Upload,X,type LucideIcon} from 'lucide-react';
 import {coreClient} from '../core/client';
 import {partnerIds} from '../lib/partner-labels';
 import {messageAuthor,quoteRange,roomName,type CapturedQuote,type ChatRead,type WorkspaceChat} from './workspace-chat-data';
@@ -188,19 +188,15 @@ export function WorkspacePicker({startFiles,startChat,project,projectName,chats,
   const group=(name:string)=>all?name:undefined;
   if(all){
     const quick:Row[]=[];
-    if(allowReferences)quick.push(
-      {key:'files',icon:Paperclip,label:'文件和文件夹',hint:localFiles?.independent?'添加本机文件，也可直接拖入':project?'引用项目资料或导入本机文件':'选择项目后引用资料',shortcut:'Ctrl+U',run:()=>go('file')},
-      {key:'chats',icon:MessageSquare,label:'引用聊天',hint:'选择要带入的消息',shortcut:'#',run:()=>go('chat')});
-    if(allowSkills)quick.push({key:'skills',icon:Sparkles,label:'选择技能',hint:'添加已启用的技能',shortcut:'/',run:()=>go('skill')});
     for(const action of actions)quick.push({...action,key:action.label,run:()=>{dismiss(false);action.run();}});
     if(chooseProject)quick.push({key:'project',icon:Folder,label:'在项目中工作',hint:projectName||'为新聊天选择项目',next:true,run:()=>{dismiss(false);chooseProject();}});
     rows.push(...quick.filter(row=>matches(row.label+' '+(row.hint||'')+' '+(row.shortcut||''))));
   }
-  if(allowReferences&&(all||tab==='chat')&&!source){
+  if(allowReferences&&(searchAll||tab==='chat')&&!source){
     const recent=matchingChats(chats,project,q);
-    for(const chat of all&&!q?recent.slice(0,3):recent){
+    for(const chat of recent){
       const room=chat.id===chatId?channel:chat.last_channel||'group';
-      rows.push({key:'chat:'+chat.id,group:group(q?'聊天':'最近聊天'),icon:MessageSquare,label:chat.title,
+      rows.push({key:'chat:'+chat.id,group:group('聊天'),icon:MessageSquare,label:chat.title,
         hint:chat.id===chatId?'当前聊天':roomName(room),next:true,run:()=>go('chat','',{chat,channel:room})});
     }
     if(!all&&!recent.length)notices.push(q?'没有匹配的聊天':project?'这个项目还没有聊天':'还没有独立聊天');
@@ -318,13 +314,13 @@ export function WorkspacePicker({startFiles,startChat,project,projectName,chats,
     </div>
     {!startChat&&<div className="wd-pick-tabs" role="group" aria-label="选择类别">
       {(Object.keys(tabs) as Category[]).map(key=>(key==='all'||(key==='skill'?allowSkills:allowReferences))&&
-        <button type="button" key={key} aria-pressed={tab===key} disabled={busy} onClick={()=>go(key)}>{tabs[key]}</button>)}
+        <button type="button" key={key} aria-pressed={tab===key} disabled={busy} title={{chat:'引用聊天 · #',skill:'选择技能 · /',file:'文件和文件夹 · Ctrl+U',all:'全部操作'}[key]} onClick={()=>go(key)}>{tabs[key]}</button>)}
     </div>}
     {(source||tab==='file'&&project||tab==='chat')&&<div className="wd-pick-path">
       <span className="cut" title={source?.chat.title||folder}>{source?.chat.title||folder||projectName||'独立聊天'}</span>
       {source?<select aria-label="选择聊天频道" value={source.channel} onChange={event=>go('chat','',{...source,channel:event.target.value})}>
         {['group',...partnerIds].map(key=><option key={key} value={key}>{roomName(key)}</option>)}
-      </select>:<small>{tab==='chat'?'选择聊天后引用消息':'引用资料'}</small>}
+      </select>:<small>{tab==='chat'?'最近聊天 · 选择后引用消息':'引用资料'}</small>}
     </div>}
     <input type="file" multiple={!!localFiles} hidden ref={local} aria-label="选择本机文件" onChange={event=>{
       const selected=Array.from(event.currentTarget.files||[]);event.currentTarget.value='';

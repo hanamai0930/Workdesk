@@ -15,7 +15,7 @@ import {WorkGoalButton} from './work-goal';
 import {DeliveryFiles,UnarchivedFiles} from './workspace-delivery-preview';
 import {FileButton,FileSurface,FileTools} from '../components/file-actions';
 import {previewActions,FileObjectContents,WorkspaceObjectSource,type WorkspaceFilePreview,type WorkspaceObjectReference} from './workspace-file-sidebar';
-import {reviewPending, restrictedMessage, type MessagePrivacy, effortLabel, messageAuthor, quoteHref, quoteKey, roomName, stamp, workspaceHref, workState, type CapturedQuote, type Version, type View, type Work, type WorkDetail} from './workspace-chat-data';
+import {reviewPending, restrictedMessage, type MessagePrivacy, effortLabel, quoteHref, quoteKey, roomName, stamp, workspaceHref, workState, type CapturedQuote, type Version, type View, type Work, type WorkDetail} from './workspace-chat-data';
 
 type FileEntry = {name:string; file:string; directory:boolean};
 const clock = new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false});
@@ -342,7 +342,8 @@ function taskFileVersion(work:WorkDetail):VersionSelection {
     {attempt:work.instructions.at(-1)!.attempt_id,tab:'before'};
 }
 
-export function WorkInspector({id,view,onDelivered,onClose,onFollowup,onRefresh,refreshKey,onReference,onTool,onDecisionSource}:{
+export function WorkInspector({id,view,onDelivered,onClose,onFollowup,onRefresh,refreshKey,onReference,onTool,onDecisionSource,onStop,disabled}:{
+  onStop:(runId:string)=>void; disabled?:boolean;
   onDelivered?:(work:WorkDetail)=>void;
   id:string;view:View;onClose:()=>void;onFollowup:(work:Work,basedOn?:string,currentBase?:FileTarget)=>void;onRefresh:()=>void;refreshKey:string;
   onReference?:(reference:WorkspaceObjectReference)=>void;
@@ -352,8 +353,9 @@ export function WorkInspector({id,view,onDelivered,onClose,onFollowup,onRefresh,
   const [work,setWork]=useState<WorkDetail>();
   const [error,setError]=useState('');
   const [selectedVersion,setVersion]=useState<VersionSelection>();
-  const [tab,setTab]=useState<'overview'|'activity'|'record'>(view.workAttempt?'activity':'overview');
-  useEffect(()=>{setTab(view.workAttempt?'activity':'overview');setVersion(undefined);},[id,view.workAttempt,view.workInstruction]);
+  const [recordRevision,setRecordRevision]=useState(0);
+  const [tab,setTab]=useState<'overview'|'record'>(view.workAttempt||view.workInstruction?'record':'overview');
+  useEffect(()=>{setTab(view.workAttempt||view.workInstruction?'record':'overview');setVersion(undefined);},[id,view.workAttempt,view.workInstruction]);
   useEffect(()=>{setWork(undefined);setError('');},[id]);
   const sourceShown=work?.id===id;
   useEffect(()=>{
@@ -368,8 +370,10 @@ export function WorkInspector({id,view,onDelivered,onClose,onFollowup,onRefresh,
         if(value.work.state==='DELIVERED'&&value.work.delivery)onDelivered?.(value.work);}})
       .catch(error=>{if(!ctl.signal.aborted)setError(error.message);});
     return ()=>ctl.abort();
-  },[id,view.chatId,refreshKey]);
+  },[id,view.chatId,refreshKey,recordRevision]);
   const files=work?workFiles(work):[];
+  const latest=work?.rounds.at(-1);
+  const live=latest?.run_id&&['RESERVED','SEND_INTENT','RUNNING','WAITING_APPROVAL','WAITING_INPUT'].includes(latest.state.toUpperCase())?latest:undefined;
   const fixed=!!(work?.files?.length||work?.file);
   const version=selectedVersion||(view.taskFile&&work&&files.length?
     view.workVersion?{attempt:view.workVersion,tab:'after' as const}:taskFileVersion(work):undefined);
@@ -390,12 +394,18 @@ export function WorkInspector({id,view,onDelivered,onClose,onFollowup,onRefresh,
           initialFile={version.file} onLocated={onRefresh} onReference={onReference} onContinue={()=>onFollowup(work,versionDelivery?.attempt_id)}
           onCurrent={fixed?current=>onFollowup(work,undefined,current):undefined}/>
       </>:<>
-        <SupplementQueue work={work} onRefresh={onRefresh}/>
+        <SupplementQueue work={work} disabled={disabled} onRefresh={onRefresh}/>
+        {live?.run_id&&<section className="detailbox" aria-label="当前工作操作">
+          <WorkspaceApprovals approvals={live.approvals} disabled={disabled} onRefresh={onRefresh}/>
+          <WorkspaceRunSupplement runId={live.run_id} attemptId={live.attempt_id} enabled={live.can_steer}
+            disabled={disabled} label="补充当前执行" onRefresh={onRefresh}/>
+          <a className="chip" href={'#work/partners/run/'+encodeURIComponent(live.run_id)}>打开原生运行与审批</a>
+          <button type="button" className="chip" disabled={disabled} onClick={()=>onStop(live.run_id!)}>停止本轮工作</button>
+        </section>}
         <nav className="wd-work-detail-tabs"  aria-label="任务详情分页">
-          {([['overview','任务详情'],['activity','运行记录'],['record','完整记录']] as const).map(([key,label])=>
+          {([['overview','任务详情'],['record','完整记录']] as const).map(([key,label])=>
             <button key={key} type="button" className={'chip'+(tab===key?' on':'')} aria-pressed={tab===key} onClick={()=>setTab(key)}>{label}</button>)}
         </nav>
-        {tab==='record'&&<WorkspaceFullRecord key={id} work={work} view={view} onVersion={(attempt,tab)=>setVersion({attempt,tab})}/>}
         {tab==='overview'&&<><section className="detailbox">
           <h4>任务要求</h4>
           <p><strong>{workSubject({...work,requirement:work.instructions[0]?.text})}</strong></p>
@@ -407,7 +417,9 @@ export function WorkInspector({id,view,onDelivered,onClose,onFollowup,onRefresh,
         </section>
         <section className="detailbox">
           <h4>分工与时间</h4>
-          <WorkActivity runId={work.rounds.at(-1)?.run_id} state={work.state} hasAgents={work.rounds.at(-1)?.has_subagents}/>
+          {live&&<WorkActivity runId={live.run_id} state={live.state} hasAgents={live.has_subagents}/>}
+          {latest?.problem&&<p role="status">{latest.problem}</p>}
+          {latest?.delivery&&<Verification delivery={latest.delivery}/>}
           <p>{partnerName(work.partner_id)} 执行</p>
           <p><span className="worktag">{workState(work.state)}</span>　委托 <time>{stamp.format(work.created*1000)}</time>
             {work.delivery&&<>　交付 <time>{stamp.format(work.delivery.at*1000)}</time></>}</p>
@@ -415,7 +427,14 @@ export function WorkInspector({id,view,onDelivered,onClose,onFollowup,onRefresh,
           <div className="tabline">
             <a className="chip" href={workspaceHref(work.origin.chat_id,work.origin.channel,'chat')}>回到{roomName(work.origin.channel)} Chat</a>
             <button type="button" className="chip" onClick={()=>onFollowup(work)}>{work.delivery?'继续修改':'补充修改'}</button>
-             {work.delivery&&<button type="button" className="chip" onClick={()=>files.length?setVersion({attempt:work.delivery!.attempt_id,tab:'after'}):setTab('activity')}>{files.length?'查看交付文件':'查看交付结果'}</button>}
+            {work.delivery&&<button type="button" className="chip" onClick={()=>{
+              const attempt=work.delivery!.attempt_id;
+              if(files.length)setVersion({attempt,tab:'after'});
+              else {
+                setTab('record');
+                location.hash=workspaceHref(view.chatId,view.channel,view.side,{kind:'task',id})+'/activity/'+encodeURIComponent(attempt);
+              }
+            }}>{files.length?'查看交付文件':'查看交付结果'}</button>}
           </div>
           {work.delivery&&<details><summary className="sub">后续安排</summary><div className="tabline">
             <a className="chip" href={'#planning/schedule/'+encodeURIComponent(work.task_id)}>查看相关计划</a>
@@ -428,7 +447,10 @@ export function WorkInspector({id,view,onDelivered,onClose,onFollowup,onRefresh,
             </div>
           </details>}
         </section>
-        {work.instructions.map((instruction,index)=><section key={instruction.id} id={'workspace-instruction-'+instruction.id} className="detailbox wd-chat-round">
+        </>}
+        {tab==='record'&&<WorkspaceFullRecord key={id+'/'+(view.workAttempt||view.workInstruction||'')} work={work} view={view}
+          onRefresh={()=>setRecordRevision(value=>value+1)} onVersion={(attempt,tab)=>setVersion({attempt,tab})}
+          renderInstruction={(instruction,index)=><section className="detailbox wd-chat-round">
           <h4>{index===0?'原委托':'后续指令'} · {roomName(instruction.origin.channel)} {instruction.origin.side==='chat'?'Chat':'Work'}</h4>
           <small><time>{stamp.format(instruction.at*1000)}</time></small> <MessageScope message={instruction}/>
           {instruction.configuration&&<p className="sub" aria-label="派工时的配置">{[instruction.configuration.source_label,modelName(instruction.configuration.model),effortLabel(instruction.configuration.effort),instruction.configuration.work_access_label||permissionSummary[instruction.configuration.work_access||'']].filter(Boolean).join(' · ')}</p>}
@@ -437,6 +459,7 @@ export function WorkInspector({id,view,onDelivered,onClose,onFollowup,onRefresh,
             {instruction.source_collaboration.candidate&&<> · 候选路径 {instruction.source_collaboration.candidate}</>}
             {instruction.source_collaboration.output&&<> · 原交付路径 {instruction.source_collaboration.output}</>}</p>}
           <p className="wd-chat-message-text">{instruction.text}</p>
+          {!instruction.source_message_id&&<a className="chip" href={workspaceHref(instruction.origin.chat_id,instruction.origin.channel,instruction.origin.side)}>回到原对话</a>}
           {instruction.source_message_id&&<a className="chip" href={workspaceHref(instruction.origin.chat_id,instruction.origin.channel,'chat',
             {kind:'message',id:instruction.source_message_id})}>回到原指令</a>}
           {instruction.continuation==='handoff'&&<p className="sub">原工作端无法准确续跑，此轮已在同一连接的新会话中接续，沿用原配置和交付文件。</p>}
@@ -451,18 +474,11 @@ export function WorkInspector({id,view,onDelivered,onClose,onFollowup,onRefresh,
             </li>)}
             {instruction.context_sources?.map(source=><li key={source.message_id}><a href={source.href}>{roomName(source.location.channel)} · {source.location.side==='work'?'Work':'Chat'} · {stamp.format(source.at*1000)}</a>{source.on_demand&&' · 按需回读'}</li>)}
           </ul></details>}
-        </section>)}
-        {!!work.source_messages?.length&&<details className="detailbox">
-          <summary>查看来源消息</summary>
-          {work.source_messages.map(message=><article key={message.id}>
-            {message.href?.startsWith('#workspace/')?<a href={message.href}>{messageAuthor(message)} · 查看原文</a>:<strong>{messageAuthor(message)}</strong>}
-            <p className="wd-chat-message-text">{message.text}</p>
-          </article>)}
-        </details>}</>}
-        {tab==='activity'&&work.rounds.map((round,index)=><section className="detailbox wd-chat-round" id={'workspace-round-'+round.attempt_id} key={round.attempt_id}>
+        </section>}
+          renderReply={(round,index)=><section className="detailbox wd-chat-round">
           <h4>第 {index+1} 轮 · {round.delivery?'已交付':workState(round.state)}</h4>
           {round.delivery&&<Verification delivery={round.delivery}/>}
-          {tab==='activity'&&<>{round.delivery&&round.answer&&/\]\(/.test(round.answer)&&
+          {round.delivery&&round.answer&&/\]\(/.test(round.answer)&&
             <ReplyAttachments work={work.id} attempt={round.attempt_id}/>}
           {round.compactions?.map(item=><div className="task-receipt" key={item.id}>
             <time dateTime={new Date(item.at*1000).toISOString()}>{stamp.format(item.at*1000)}</time>
@@ -473,16 +489,9 @@ export function WorkInspector({id,view,onDelivered,onClose,onFollowup,onRefresh,
             <button type="button" className="chip" onClick={()=>onDecisionSource(work,work.origin,round.attempt_id,round.answer!,'activity')}>设为约定</button>}
           {round.problem&&<p role="status">{round.problem}</p>}
           {round.run_id&&<>
-             <a className="chip" href={'#work/partners/run/'+encodeURIComponent(round.run_id)}>打开原生运行与审批</a>
-            <WorkActivity runId={round.run_id} state={round.state} hasAgents={round.has_subagents}/>
-            <WorkspaceApprovals approvals={round.approvals} onRefresh={onRefresh}/>
-            <WorkspaceRunSupplement runId={round.run_id} attemptId={round.attempt_id} enabled={round.can_steer}
-              label="补充当前执行" onRefresh={onRefresh}/>
-          </>}</>}
-          {round.version&&(!round.version.manifest||Object.keys(round.version.manifest).length>0)&&<div className="tabline">
-            <button type="button" className="chip" onClick={()=>setVersion({attempt:round.attempt_id,tab:'after'})}><FileText aria-hidden="true"/>{round.delivery?'交付文件':'本轮文件'}</button>
-          </div>}
-        </section>)}
+            <a className="chip" href={'#work/partners/run/'+encodeURIComponent(round.run_id)}>打开原生运行</a>
+          </>}
+        </section>}/>}
       </>)}
     </div>
   </aside>;

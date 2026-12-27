@@ -17,6 +17,29 @@ type officialModelUpdate struct {
 	CheckedAt       float64 `json:"checked_at"`
 }
 
+// The update page and rail only need work-endpoint versions. Provide the
+// saved, exact observation to the connection that owns it, without probing it.
+func (a *App) officialCatalogStatus(connection, route string) (map[string]any, error) {
+	if connection == "" || (route != "chat_api" && route != "account" && route != "api") {
+		return nil, errors.New("请选择需要查看型号的连接")
+	}
+	s, err := a.DB.OpenSession(false)
+	if err != nil {
+		return nil, err
+	}
+	defer s.Rollback()
+	row, _, err := a.readOfficialSchedule(s, time.Now().Unix())
+	if err != nil {
+		return nil, err
+	}
+	for _, item := range row.Models {
+		if item.ConnectionID == connection && item.Route == route {
+			return map[string]any{"catalog": item}, nil
+		}
+	}
+	return map[string]any{"catalog": nil}, nil
+}
+
 func (a *App) checkOfficialModels(ctx context.Context) ([]officialModelUpdate, error) {
 	var targets []map[string]any
 	if err := a.Legacy.Call(ctx, "partner.catalog.targets", map[string]any{}, &targets); err != nil {

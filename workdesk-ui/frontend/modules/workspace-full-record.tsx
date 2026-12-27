@@ -1,10 +1,10 @@
-import {useEffect,useMemo,useState} from 'react';
+import {useEffect,useMemo,useState,type ReactNode} from 'react';
 import {Button} from '../components/ui/button';
 import {OutputImages, type OutputImage} from '../components/output-images';
 import {coreClient} from '../core/client';
 import {agentState,mergeAgent,type AgentStep} from './turn-activity';
 import {partnerDisplayName as partnerName} from '../lib/partner-labels';
-import {messageAuthor,quoteHref,roomName,workspaceHref,workState,type View,type WorkDetail} from './workspace-chat-data';
+import {messageAuthor,workspaceHref,workState,type View,type WorkDetail} from './workspace-chat-data';
 import {objectReferenceLabel} from './workspace-file-sidebar';
 import {UnarchivedFiles} from './workspace-delivery-preview';
 import './workspace-full-record.css';
@@ -13,6 +13,7 @@ type VersionTab='before'|'after'|'diff';
 type Category='委托'|'分工'|'工作端事件'|'工具调用'|'审批'|'失败与重试'|'工作文件'|'交付记录';
 type Entry={
   id:string;at?:number;round?:number;actor:string;type:Category;title:string;body?:string;
+  content?:()=>ReactNode;anchor?:string;
   legacy?:{work:string;attempt:string};delivered?:boolean;images?:OutputImage[];
   links?:{label:string;href:string}[];version?:{attempt:string;tab:VersionTab};
 };
@@ -275,24 +276,29 @@ export function ReplyAttachments({work,attempt}:{work:string;attempt:string}) {
   return files?<UnarchivedFiles work={work} attempt={attempt} files={files}/>:null;
 }
 
-export function WorkspaceFullRecord({work,view,onVersion}:{
-  work:WorkDetail;view:View;
+export function WorkspaceFullRecord({work,view,onVersion,renderInstruction,renderReply,onRefresh}:{
+  work:WorkDetail;view:View;onRefresh:()=>void;
+  renderInstruction:(instruction:WorkDetail['instructions'][number],index:number)=>ReactNode;
+  renderReply:(round:WorkDetail['rounds'][number],index:number)=>ReactNode;
   onVersion:(attempt:string,tab:VersionTab)=>void;
 }) {
   const [refresh,setRefresh]=useState(0);
-  const [logs,setLogs]=useState<Entry[]>([]),[loading,setLoading]=useState(true),[unavailable,setUnavailable]=useState(0);
+  const [events,setEvents]=useState<number|'all'>();
+  const [logs,setLogs]=useState<Entry[]>([]),[loading,setLoading]=useState(false),[unavailable,setUnavailable]=useState(0);
   const runIds=work.rounds.map(round=>round.run_id||'').join('|');
   const attemptIds=work.rounds.map(round=>round.attempt_id).join('|');
   const roundStates=work.rounds.map(round=>round.state).join('|');
   const {task_id:taskId,partner_id:partnerId}=work;
   useEffect(()=>{
+    if(!events)return;
     const ctl=new AbortController(),runs=runIds.split('|'),attempts=attemptIds.split('|');
     const index=new Map(attempts.map((value,i)=>[value,i+1]));
     const actor=partnerName(partnerId);
     setLoading(true);
+    setLogs([]);
     const sources=[
       loadTaskEvents(taskId,ctl.signal).then(events=>events.flatMap(event=>stage(event,index,actor)||[])),
-      ...runs.flatMap((run,i)=>run?[loadNativeEvents(run,ctl.signal).then(events=>nativeEntries(events,i+1,actor,work.rounds[i].state))]:[]),
+      ...runs.flatMap((run,i)=>run&&(events==='all'||events===i+1)?[loadNativeEvents(run,ctl.signal).then(events=>nativeEntries(events,i+1,actor,work.rounds[i].state))]:[]),
     ];
     void Promise.allSettled(sources).then(results=>{
       if(ctl.signal.aborted)return;
@@ -301,23 +307,22 @@ export function WorkspaceFullRecord({work,view,onVersion}:{
       setLoading(false);
     });
     return ()=>ctl.abort();
-  },[taskId,partnerId,runIds,attemptIds,roundStates,refresh]);
+  },[events,taskId,partnerId,runIds,attemptIds,roundStates,refresh]);
 
   const entries=useMemo(()=>{
+    const byAttempt=new Map(work.rounds.map((round,index)=>[round.attempt_id,index+1]));
     const timeline:Entry[]=work.instructions.map((item,i)=>({
-      id:item.id,round:i+1,at:item.at,actor:'你',type:'委托',title:i?'补充任务要求':'原始委托',body:[item.text,...(item.references||[]).map(quote=>quote.text),
+      content:()=>renderInstruction(item,i),anchor:'workspace-instruction-'+item.id,
+      id:item.id,round:byAttempt.get(item.attempt_id)||i+1,at:item.at,actor:'你',type:'委托',title:i?'补充任务要求':'原始委托',body:[item.text,...(item.references||[]).map(quote=>quote.text),
         ...(item.object_references||[]).map(object=>[objectReferenceLabel(object),object.text].filter(Boolean).join('\n'))].join('\n\n'),
-      links:[{label:'打开'+roomName(item.origin.channel)+' '+(item.origin.side==='chat'?'Chat':'Work'),href:workspaceHref(item.origin.chat_id,item.origin.channel,item.origin.side)},
-        ...(item.references||[]).map(quote=>({label:'打开引用原文',href:quoteHref({...view,chatId:item.origin.chat_id,channel:item.origin.channel},quote)})),
-        ...(item.context_sources||[]).map(source=>({label:'查看本轮参考原文',href:source.href}))],
     }));
     for(const [i,round] of work.rounds.entries()){
       const actor=partnerName(work.partner_id);
       const links=round.run_id?[{label:'打开原生运行',href:'#work/partners/run/'+encodeURIComponent(round.run_id)}]:undefined;
-      if(round.answer||round.output_images?.length)timeline.push({id:round.attempt_id+'/answer',round:i+1,at:round.version?.at,actor,type:'工作端事件',title:'本轮回复',body:visibleReply(round.answer),images:round.output_images,links,delivered:!!round.delivery,
-        legacy:round.delivery&&!Object.keys(round.delivery.manifest||{}).length&&!round.delivery.sha256&&/\]\(/.test(round.answer||'')?
-          {work:work.id,attempt:round.attempt_id}:undefined});
-      if(round.problem)timeline.push({id:round.attempt_id+'/problem',round:i+1,actor,type:'失败与重试',title:workState(round.state),body:round.problem,links});
+      timeline.push({id:round.attempt_id+'/answer',round:i+1,at:round.version?.at??round.delivery?.at,
+        actor,type:round.problem?'失败与重试':'工作端事件',title:round.answer||round.output_images?.length?'本轮回复':workState(round.state),
+        body:[visibleReply(round.answer),round.problem].filter(Boolean).join('\n'),delivered:!!round.delivery,
+        content:()=>renderReply(round,i),anchor:'workspace-round-'+round.attempt_id});
       if(round.version){
         const files=round.version.manifest?Object.entries(round.version.manifest):work.file&&round.version.sha256?[[work.file,{sha256:round.version.sha256}]] as const:[];
         if(files.length)timeline.push({
@@ -329,13 +334,16 @@ export function WorkspaceFullRecord({work,view,onVersion}:{
     }
     for(const message of work.source_messages||[])timeline.push({id:message.id,at:message.at,actor:messageAuthor(message),type:'委托',title:'引用来源消息',body:message.text,
       links:message.href?.startsWith('#workspace/')?[{label:'打开原文',href:message.href}]:undefined});
-    return [...timeline,...logs].sort((a,b)=>(a.at??Infinity)-(b.at??Infinity));
-  },[work,logs,view]);
+    // A missing timestamp in an old response must not move it behind newer rounds.
+    return [...timeline,...logs].sort((a,b)=>(a.round||0)-(b.round||0)||(a.at??Infinity)-(b.at??Infinity));
+  },[work,logs,view,renderInstruction,renderReply]);
 
   const attempt=view.workAttempt||work.instructions.find(row=>row.id===view.workInstruction)?.attempt_id;
-  const selected=work.rounds.findIndex(row=>row.attempt_id===attempt)+1||work.rounds.length;
-  return <RecordTimeline entries={entries} focus={selected} rounds={work.rounds.length} loading={loading} unavailable={unavailable}
-    onRefresh={()=>setRefresh(n=>n+1)} onVersion={onVersion}/>;
+  const selected=work.rounds.findIndex(row=>row.attempt_id===attempt)+1||undefined;
+  const anchor=view.workInstruction?'workspace-instruction-'+view.workInstruction:
+    view.workAttempt?'workspace-round-'+view.workAttempt:undefined;
+  return <RecordTimeline entries={entries} focus={selected} anchor={anchor} onEvents={setEvents} rounds={work.rounds.length} loading={loading} unavailable={unavailable}
+    onRefresh={()=>{setRefresh(n=>n+1);onRefresh();}} onVersion={onVersion}/>;
 }
 
 type Scope='关键过程'|'本轮回复'|'审批'|'失败与重试'|'文件与交付'|'全部记录';
@@ -385,17 +393,22 @@ function eventTitle(entry:Entry){
   return entry.title;
 }
 
-function RecordTimeline({entries,rounds,focus,loading,unavailable,onRefresh,onVersion}:{
+function RecordTimeline({entries,rounds,focus,anchor,loading,unavailable,onRefresh,onVersion,onEvents}:{
+  anchor?:string;onEvents?:(round:number|'all')=>void;
   focus?:number;
   entries:Entry[];rounds:number;loading:boolean;unavailable:number;onRefresh:()=>void;
   onVersion?:(attempt:string,tab:VersionTab)=>void;
 }) {
-  const [query,setQuery]=useState(''),[kind,setKind]=useState(''),[filterRound,setFilterRound]=useState(''),[filterActor,setFilterActor]=useState('');
+  const [query,setQuery]=useState(''),[kind,setKind]=useState(''),[filterRound,setFilterRound]=useState(focus?String(focus):''),[filterActor,setFilterActor]=useState('');
   const [page,setPage]=useState(1);
   const [showFilters,setShowFilters]=useState(false);
-  const [expanded,setExpanded]=useState(new Set<string>());
+  const [expanded,setExpanded]=useState(()=>new Set(entries.filter(entry=>anchor&&entry.anchor===anchor).map(entry=>entry.id)));
   const search=query.trim().toLocaleLowerCase();
-  const [scope,setScope]=useState<Scope>('关键过程');
+  const [eventsVisible,setEventsVisible]=useState(!onEvents);
+  useEffect(()=>{
+    if(eventsVisible)onEvents?.(Number(filterRound)||'all');
+  },[eventsVisible,onEvents,filterRound]);
+  const [scope,setScope]=useState<Scope>(onEvents?'全部记录':'关键过程');
   const scopes:Scope[]=['关键过程','本轮回复','审批','失败与重试','文件与交付','全部记录'];
   const visible=search||kind?'全部记录':scope;
   const filtered=useMemo(()=>entries.filter(entry=>(!filterRound||String(entry.round)===filterRound)&&
@@ -406,16 +419,17 @@ function RecordTimeline({entries,rounds,focus,loading,unavailable,onRefresh,onVe
   // All rounds remain available. Start at the selected round, preserving the
   // chronological order inside each one. Searches put actual results first.
   result.sort((a,b)=>(search?searchRank(a)-searchRank(b):0)||
-    (focus?Number(b.round===focus)-Number(a.round===focus)||(b.round||0)-(a.round||0):0));
+    (anchor?Number(b.anchor===anchor)-Number(a.anchor===anchor):0));
   const limit=12, pages=Math.max(1,Math.ceil(result.length/limit)), current=Math.min(page,pages);
   return <section className="detailbox wd-work-full-record" aria-label="完整记录">
     <div className="row"><h4>完整记录{focus&&rounds>1&&!filterRound?' · 第 '+focus+' 轮优先':''}</h4><Button type="button" size="xs" variant="outline" disabled={loading} onClick={onRefresh}>刷新记录</Button></div>
+    {!eventsVisible?<button className="chip" type="button" onClick={()=>setEventsVisible(true)}>查看原生事件与工具记录</button>:
     <div className="row" role="group" aria-label="快速定位记录">
       {scopes.map(value=><Button key={value} type="button" size="xs" variant={visible===value?'default':'outline'}
         aria-pressed={visible===value} onClick={()=>{setScope(value);setQuery('');setKind('');setPage(1);}}>
         {value} {value==='关键过程'?key.length:filtered.filter(entry=>inScope(entry,value)).length}
       </Button>)}
-    </div>
+    </div>}
     <div className="wd-record-search">
       <input type="search" aria-label="搜索正文或文件名" placeholder="搜索正文或文件名" value={query} onChange={e=>{setQuery(e.currentTarget.value);setPage(1);}}/>
       <Button type="button" size="xs" variant="outline" aria-expanded={showFilters} onClick={()=>setShowFilters(open=>!open)}>
@@ -433,8 +447,8 @@ function RecordTimeline({entries,rounds,focus,loading,unavailable,onRefresh,onVe
     {loading&&<p role="status">正在读取执行记录…</p>}
     {unavailable>0&&<p role="alert">{unavailable} 个记录来源暂时无法读取。</p>}
     {!result.length&&!loading&&<p role="status">{entries.length?'未找到匹配记录。':'暂无工作记录。'}</p>}
-    <div className="wd-record-events">{result.slice((current-1)*limit,current*limit).map(entry=><details key={entry.id} onToggle={event=>{
-      if(!entry.legacy&&!entry.images?.length)return;
+    <div className="wd-record-events">{result.slice((current-1)*limit,current*limit).map(entry=><details key={entry.id} id={entry.anchor} open={entry.content?expanded.has(entry.id):undefined} onToggle={event=>{
+      if(!entry.content&&!entry.legacy&&!entry.images?.length)return;
       const open=event.currentTarget.open;
       setExpanded(previous=>{
         const next=new Set(previous);
@@ -449,13 +463,16 @@ function RecordTimeline({entries,rounds,focus,loading,unavailable,onRefresh,onVe
         </span>
       </summary>
       {entry.legacy&&expanded.has(entry.id)&&<ReplyAttachments {...entry.legacy}/>}
-      {entry.body&&<pre>{entry.body}</pre>}
+      {entry.content?expanded.has(entry.id)&&entry.content():entry.body&&<pre>{entry.body}</pre>}
+      {!eventsVisible&&entry.content&&entry.round&&<button className="chip" type="button" onClick={()=>{
+        setFilterRound(String(entry.round));setFilterActor('');setKind('');setQuery('');setPage(1);setEventsVisible(true);
+      }}>本轮原生事件</button>}
       {!!entry.images?.length&&expanded.has(entry.id)&&<OutputImages images={entry.images}/>}
       {(entry.links||entry.version)&&<div className="tabline">
         {entry.links?.map((link,i)=><a className="chip" key={link.href+i} href={link.href}>{link.label}</a>)}
         {entry.version&&onVersion&&<button className="chip" type="button" onClick={()=>onVersion(entry.version!.attempt,entry.version!.tab)}>查看工作文件</button>}
       </div>}
-      {!entry.body&&!entry.links&&!entry.version&&<p>此事件已记录状态和时间。</p>}
+      {!entry.content&&!entry.body&&!entry.links&&!entry.version&&<p>此事件已记录状态和时间。</p>}
     </details>)}</div>
     {result.length>0&&<div className="wd-full-record-pagination">
       <span>共 {result.length} 条 · 第 {current} / {pages} 页</span>

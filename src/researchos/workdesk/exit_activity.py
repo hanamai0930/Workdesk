@@ -42,8 +42,8 @@ def active_tasks(db):
 def inspect(service):
     actions, waiting, details = [], [], []
 
-    def detail(label, href='#settings/operations', started=None):
-        details.append({'label':label, 'href':href, 'started':started})
+    def detail(label, href='#settings/operations', started=None, **source):
+        details.append({'label':label, 'href':href, 'started':started, **source})
 
     def action(command, identity, **payload):
         actions.append({'kind': command, 'key': command + ':' + digest(identity), 'payload': payload})
@@ -104,7 +104,7 @@ def inspect(service):
                     if chat else '#control/task/'+quote(task))
             if chat and work:
                 href += '/task/' + quote(work, safe='')
-            detail(label, href, started)
+            detail(label, href, started, task_id=task)
             if stopped or state == 'STOP_REQUESTED':
                 waiting.append('等待任务回合退出')
             else:
@@ -124,7 +124,7 @@ def inspect(service):
                 WHERE a.kind='ui_chat_turn' AND a.data->>'$.state' IN (""" + _ACTIVE_PLACEHOLDERS + ')', tuple(ACTIVE)):
             label = ' · '.join(x for x in ((title or '文字聊天')[:60], PARTNERS.get(provider,provider),
                                           '正在停止' if stopped else '正在回复') if x)
-            detail(label, '#workspace/'+quote(chat)+'/'+quote(channel or 'group')+'/chat' if chat else '#settings/operations', created)
+            detail(label, '#workspace/'+quote(chat)+'/'+quote(channel or 'group')+'/chat' if chat else '#chat/'+quote(room), created, turn_id=turn)
             if stopped:
                 waiting.append('等待 Chat 请求结束')
             else:

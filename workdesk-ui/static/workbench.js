@@ -431,8 +431,7 @@
     else if(kind==='app')body=`<div class="wk-menu-item">${icon('cpu')}<span>Workdesk<small>本地工作台</small></span></div><div class="wk-menu-divider"></div>${link('伙伴连接','#settings/partners','cpu')}${link('额度与用量','#settings/usage','history')}${link('插件与 Skills','#extensions','plug')}${item('切换明暗主题','theme','sun')}${link('设置','#settings','settings')}<div class="wk-menu-divider"></div>${diagnosticsLink()}${link('运行与恢复','#settings/operations','refresh')}`;
     else if(kind==='compact')body=newChat()+item('搜索对话','search','search')+link('草稿箱','#drafts','file')+
       item('切换明暗主题','theme','sun')+item('使用说明','help','circle')+diagnosticsLink()+item('开发实例详情','instance-details','panel');
-    else if(kind==='more'&&chrome)body=link('项目文件','#files','folder');
-    else if(kind==='more')body=item('新建页面','more-tool','edit','data-tool="page"')+
+    else if(kind==='more'&&!chrome)body=item('新建页面','more-tool','edit','data-tool="page"')+
       item('新建演示文稿','more-tool','panel','data-tool="presentation"')+item('打开文件','more-tool','folder','data-tool="files"')+
       (v.mode==='chat'?'':item('侧边聊天','sidechat','chat'));
     else if(kind==='conversation'){

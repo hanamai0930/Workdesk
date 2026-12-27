@@ -69,12 +69,19 @@ func defaultClient() *http.Client {
 }
 
 func (m *Manager) get(ctx context.Context, raw string, limit int64) ([]byte, error) {
+	return m.getMetadata(ctx, raw, limit, "")
+}
+
+func (m *Manager) getMetadata(ctx context.Context, raw string, limit int64, accept string) ([]byte, error) {
 	if !allowedURL(raw) {
 		return nil, errors.New("组件来源不在官方允许清单")
 	}
 	req, e := http.NewRequestWithContext(ctx, "GET", raw, nil)
 	if e != nil {
 		return nil, e
+	}
+	if accept != "" {
+		req.Header.Set("Accept", accept)
 	}
 	req.Header.Set("User-Agent", "Workdesk-Components/1")
 	res, e := m.Client.Do(req)

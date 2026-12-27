@@ -3,8 +3,8 @@ import { ArrowUpRight, ChevronRight, RefreshCw } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { NativeSelect } from '../components/ui/native-select';
 import { formatMoney } from '../lib/format';
-import type { APIProvider, Partner } from './partners';
-import { UsageName, shortUsageText, granularity } from './settings-work-usage';
+import type { Partner } from './partners';
+import { UsageName, shortUsageText, granularity, SettingsWorkUsage, type Work } from './settings-work-usage';
 import { keyLabel, UsageSourceFilters, usageMatches, useUsageSource, type ReceiptSource, type UsageSources } from './settings-usage-source';
 import './settings-token-usage.css';
 
@@ -15,9 +15,11 @@ type UsageIdentity = {partner_id?:string;api_provider?:string;account_id?:string
 type Call = Tokens & UsageIdentity & ReceiptSource & { id: string; at: number; provider: string; model: string; source: string; status: string;
   task_id?:string;business_task_id?:string;chat_title?:string;project?:string;stage?:string;granularity?:string;
   estimate: { amount: string|null; period: 'peak' | 'off_peak'; time_basis: string; currency: string } | null };
-type Report = {partners?:Partner[];api_providers?:APIProvider[];partner_id?:string; rate_basis?: {version:string;reference_date:string;source:string}; days: number; provider: string; page: number; page_size: number; count: number;
-  date_first: string; date_last: string; totals: Counts; daily: Bucket[]; usage_sources?:UsageSources;
-  billing?: { api?: Counts; deepseek_harness?: Counts }; models: (Counts & UsageIdentity & { provider: string; model: string })[]; rows: Call[] };
+type Report = {partners:Partner[];view:ViewName;rate_basis?:{version:string;reference_date:string;source:string};
+  as_of:number; days:number; page:number; page_size:number; count:number; date_first:string; date_last:string;
+  totals:Counts; daily:Bucket[]; usage_sources:UsageSources; tasks?:Work[];task?:Work|null;
+  vendors:{id:string;name:string;account?:Counts;api?:Counts;unknown?:Counts}[];
+  models:(Counts & {vendor:string;model:string;partner_id?:string})[];rows:Call[] };
 type View = 'daily' | 'weekly' | 'cumulative';
 type Chart = 'heatmap' | 'bars';
 
@@ -27,8 +29,9 @@ const fields = [['tokens','总 Tokens'], ['cache_hit','缓存命中输入'], ['c
 const breakdown = [['input','输入合计'], ...fields.slice(1), fields[0]] as const;
 const token = (value?: number | null) => value == null ? '—' : count.format(value);
 const partnerName = (report:Report,key:string) => report.partners?.find(item=>item.id===key)?.name||key;
-const apiName = (report:Report,key:string) => report.usage_sources?.providers.find(item=>item.id===key)?.name||report.api_providers?.find(item=>item.id===key)?.name||key;
+const apiName = (report:Report,key:string) => report.usage_sources?.providers.find(item=>item.id===key)?.name||(key==='unknown'?'待核对':key);
 function origin(report:Report,row:UsageIdentity&{provider:string;source?:string}){
+  if(row.provider==='unknown')return '来源待核对';
   const api=row.api_provider||(['api_chat','gateway','search'].includes(row.source||'')?row.provider:undefined);
   const channel=row.billing_channel==='deepseek_harness'?'DeepSeek Harness':api?apiName(report,api)+' API':'官方账号';
   return api?channel:channel+' · '+(row.account_label||'账号未记录');
@@ -37,50 +40,7 @@ const identityKey=(row:UsageIdentity&{provider:string;model:string})=>[row.partn
 const shortDate = (date: string) => date.slice(5).replace('-', '/');
 const iso = (time: number) => new Date(time).toISOString().slice(0, 10);
 const price = (amount: string|null|undefined, currency = 'CNY') => amount==null?'—':formatMoney(amount, currency);
-const beijingTime = new Intl.DateTimeFormat('zh-CN', {
-  timeZone: 'Asia/Shanghai', month: '2-digit', day: '2-digit', weekday: 'short',
-  hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
-});
-type ClockSample = { now: number; status: 'synced' | 'estimated' | 'local'; source: string; last_synced_at: number | null };
-
-function BeijingClock() {
-  const [sample,setSample] = useState<ClockSample | null>(null);
-  const [now,setNow] = useState(Date.now);
-  useEffect(()=>{
-    const controller = new AbortController();
-    let base = Date.now(), start = performance.now(), reading = false;
-    const tick = () => setNow(base + performance.now() - start);
-    async function sync() {
-      if (reading || document.hidden) return;
-      reading = true;
-      try {
-        const response = await fetch('api/v1/settings-network-time', {signal:controller.signal,cache:'no-store'});
-        if (!response.ok) throw Error();
-        const result: ClockSample = await response.json();
-        if (controller.signal.aborted) return;
-        base = result.now * 1000;
-        start = performance.now();
-        setSample(result);
-      } catch {
-        if (controller.signal.aborted) return;
-        base = Date.now();
-        start = performance.now();
-        setSample({now:base/1000,status:'local',source:'本机',last_synced_at:null});
-      } finally { reading = false; }
-      tick();
-    }
-    void sync();
-    const ticker = window.setInterval(tick,1000);
-    const resync = window.setInterval(sync,60000);
-    document.addEventListener('visibilitychange',sync);
-    return () => {controller.abort();window.clearInterval(ticker);window.clearInterval(resync);document.removeEventListener('visibilitychange',sync);};
-  },[]);
-  const label = !sample ? '校时中' : sample.status === 'synced' ? '已联网校时'
-    : sample.status === 'estimated' ? '沿用上次校时' : '联网校时失败，使用本机时间';
-  return <span className="wd-token-clock" title={sample?.last_synced_at
-    ? sample.source+' · 最近校时 '+beijingTime.format(sample.last_synced_at*1000) : label}>
-    北京时间 {beijingTime.format(now)} · {label}</span>;
-}
+const cutoffTime=new Intl.DateTimeFormat('zh-CN',{timeZone:'Asia/Shanghai',timeStyle:'medium',hourCycle:'h23'});
 const dayLabel = (date: string, value?: Bucket) =>
   date + (value?.tokens != null ? ' · ' + token(value.tokens) + ' Tokens' : ' · 无 Token 回执');
 const sources: Record<string, string> = {
@@ -155,7 +115,7 @@ function Heatmap({ report }: { report: Report }) {
 }
 
 type Bar = { label: string; value: number; description: string; details?: string };
-function Bars({ bars, label, unit }: { bars: Bar[]; label: string; unit: 'Tokens' | 'CNY' | '条' }) {
+function Bars({ bars, label, unit }: { bars: Bar[]; label: string; unit: 'Tokens' | 'CNY' | '次' }) {
   const [selected, setSelected] = useState<number | null>(null);
   const observedMax=Math.max(0,...bars.map(bar=>Number.isFinite(bar.value)?bar.value:0));
   const max=observedMax||1;
@@ -230,23 +190,36 @@ function TokenActivity({ report }: { report: Report }) {
   const [view,setView]=useState<View>('daily');
   const [chart,setChart]=useState<Chart>('heatmap');
   const series=tokenSeries(report,view);
-  const chartKey=view+report.provider+report.days;
+  const [metric,setMetric]=useState<'tokens'|'cost'|'calls'>('tokens');
+  const chartKey=view+metric+report.as_of;
+  const byDay=new Map(report.daily.map(day=>[day.date,day]));
+  const bars=Array.from({length:report.days},(_,i)=>{
+    const date=iso(Date.parse(report.date_first)+i*dayMs), day=byDay.get(date),label=shortDate(date);
+    if(metric==='cost')return {label,value:Number(day?.amount??0),description:date+' · '+(day?.amount!=null?
+      price(day.amount)+'（原始估算 CNY '+day.amount+'）':'没有可估算的回执')};
+    return {label,value:day?.calls??0,description:date+' · '+(day?.calls?token(day.calls)+' 次已核实请求':day?'请求次数未提供':'暂无记录')};
+  });
   return <>
     <Metrics items={fields.map(([key,label])=>[label,token(report.totals[key])])}/>
     <section className="wd-settings-card wd-token-section" aria-label="Token 活动图">
-      <div className="wd-token-heading"><h3>活动趋势</h3>
-        <div className="wd-token-filters"><div className="wd-settings-theme" role="group" aria-label="活动统计方式">
+      <div className="wd-token-heading">
+        <NativeSelect aria-label="趋势指标" size="sm" value={metric} onChange={e=>setMetric(e.target.value as typeof metric)}>
+          <option value="tokens">Token 用量</option><option value="calls">已核实请求次数</option><option value="cost">估算费用</option>
+        </NativeSelect>
+        {metric==='tokens'&&<div className="wd-token-filters"><div className="wd-settings-theme" role="group" aria-label="活动统计方式">
           {([['daily','每天'],['weekly','每周'],['cumulative','累计总量']] as const).map(([key,label])=>
             <Button key={key} type="button" variant="ghost" aria-pressed={view===key} onClick={()=>setView(key)}>{label}</Button>)}
         </div><div className="wd-settings-theme" role="group" aria-label="活动图表类型">
           {([['heatmap','热力图'],['bars','柱状图']] as const).map(([key,label])=>
             <Button key={key} type="button" variant="ghost" aria-pressed={chart===key} onClick={()=>setChart(key)}>{label}</Button>)}
-        </div></div>
+        </div></div>}
       </div>
-      {chart==='bars'?<Bars key={chartKey} bars={series} label="Token 活动柱状图" unit="Tokens"/>:
+      {metric!=='tokens'?<Bars key={chartKey} bars={bars} label={metric==='calls'?'每日已核实请求':'每日估算费用'} unit={metric==='calls'?'次':'CNY'}/>:
+        chart==='bars'?<Bars key={chartKey} bars={series} label="Token 活动柱状图" unit="Tokens"/>:
         view==='daily'?<Heatmap key={chartKey} report={report}/>:<PeriodHeatmap key={chartKey} series={series}/>}
     </section>
-    <p className="wd-settings-note">每日、每周和累计均按所选周期、伙伴和 API 来源统计。</p>
+    {metric==='cost'&&<p className="wd-settings-note">估算覆盖 {token(report.totals.estimated_records)} / {token(report.totals.records)} 条回执，实际扣款以厂商账单为准。</p>}
+    {!report.totals.records&&<p className="wd-token-detail">所选范围内暂无用量。</p>}
   </>;
 }
 
@@ -254,50 +227,59 @@ function ModelSummary({ report }: { report: Report }) {
   return <>
     <Metrics items={fields.map(([key,label])=>[label,token(report.totals[key])])}/>
     <section className="wd-settings-card wd-token-section" aria-label="按模型统计">
-      <h3>按模型统计</h3>
-      {report.models.length?<div className="wd-token-scroll"><table className="wd-token-table">
-        <thead><tr><th>伙伴 / 型号</th><th>来源 / 账号</th><th>输入</th>{fields.slice(1).map(([key,label])=><th key={key}>{label}</th>)}<th>总计</th><th>Token 费用估算</th></tr></thead>
-        <tbody>{report.models.map(row=><tr key={identityKey(row)}><th scope="row">{partnerName(report,row.partner_id||row.provider)} / {row.model}</th><td>{origin(report,row)}{row.usage_note&&<small className="wd-token-usage-note">{row.usage_note}</small>}</td>
-          <td>{token(row.input)}</td>{fields.slice(1).map(([key])=><td key={key}>{token(row[key])}</td>)}<td>{token(row.tokens)}{row.run_ids?.length ? <details><summary>{row.run_ids.length} 次原生运行</summary>{row.run_ids.map((id,i)=><p key={id}><a href={'#work/partners/run/'+encodeURIComponent(id)}>第 {i+1} 次运行</a></p>)}</details>:null}</td><td>{price(row.amount)}</td></tr>)}</tbody>
-      </table></div>:<p className="wd-token-detail">这一周期暂无用量记录。</p>}
+      {report.models.length?<div className="wd-token-scroll"><table className="wd-token-table wd-usage-models">
+        <thead><tr><th>模型</th><th>总 Token</th><th>输入</th><th>缓存命中</th><th>未命中</th><th>输出</th></tr></thead>
+        <tbody>{report.models.map(row=><tr key={JSON.stringify([row.vendor,row.model,row.partner_id])}>
+          <th scope="row"><span title={row.model}>{row.model}</span>
+            <small>{row.vendor==='unknown'?'厂商待核对':apiName(report,row.vendor)}{row.partner_id&&' · '+partnerName(report,row.partner_id)}</small></th>
+          <td data-title="总 Token">{known(row)}</td><td data-title="输入">{token(row.input)}</td><td data-title="缓存命中">{token(row.cache_hit)}</td>
+          <td data-title="未命中">{token(row.cache_miss)}</td><td data-title="输出">{token(row.output)}</td>
+        </tr>)}</tbody>
+      </table></div>:<p className="wd-token-detail">所选范围内暂无模型用量。</p>}
     </section>
-    <p className="wd-settings-note">缓存拆分覆盖 {count.format(report.totals.cache_receipts)} / {count.format(report.totals.records)} 条用量记录。缺失的字段显示为「—」。</p>
-    {report.totals.unknown_usage_records!=null&&<p className="wd-settings-note">用量回执未知：{count.format(report.totals.unknown_usage_records)} 条。</p>}
+    {!!report.totals.records&&<p className="wd-settings-note">缓存明细覆盖 {token(report.totals.cache_receipts)} / {token(report.totals.records)} 条记录。</p>}
+  </>;
+}
+
+function known(row?:Counts){
+  return (row?.tokens!=null&&row.unknown_usage_records?'已知 ':'')+token(row?.tokens);
+}
+
+function ByPartner({report}:{report:Report}){
+  const {vendors}=report;
+  const pending=vendors.some(v=>v.unknown);
+  return <>
+    <section className="wd-settings-card wd-token-section" aria-label="按厂商统计">
+      <div className="wd-token-scroll"><table className="wd-token-table wd-usage-vendors">
+        <thead><tr><th>伙伴</th><th>账号</th><th>API</th>{pending&&<th>渠道待核对</th>}<th>总 Token</th></tr></thead>
+        <tbody>{vendors.map(v=>{
+          const name=apiName(report,v.id);
+          const channels=[v.account,v.api,v.unknown].filter((n):n is Counts=>!!n);
+          const sum=channels.reduce<number|null>((n,t)=>t.tokens==null?n:(n??0)+t.tokens,null);
+          return <tr key={v.id}><th scope="row">{v.name}{v.id!=='unknown'&&name!==v.name&&<small>{name}</small>}</th>
+            <td data-title="账号">{known(v.account)}</td><td data-title="API">{known(v.api)}</td>{pending&&<td data-title="渠道待核对">{known(v.unknown)}</td>}
+            <td data-title="总 Token">{sum!=null&&channels.some(c=>c.unknown_usage_records)?'已知 ':''}{token(sum)}</td>
+          </tr>;
+        })}</tbody>
+      </table></div>
+      {!report.totals.records&&<p className="wd-token-detail">所选范围内暂无用量。</p>}
+    </section>
+    <p className="wd-settings-note">按提供模型服务的厂商归集。指定密钥后只统计该密钥的 API 用量。执行伙伴见明细。</p>
   </>;
 }
 
 const callTime=(at:number)=>new Date(at*1000).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false});
 function CallDetails({ report, setPage }: { report: Report; setPage: (page: number) => void }) {
-  const [graph,setGraph]=useState<'calls'|'cost'>('calls');
   const [call,setCall]=useState<Call>();
   const dialog=useRef<HTMLDialogElement>(null);
   useEffect(()=>{if(call&&!dialog.current?.open)dialog.current?.showModal();},[call]);
   const maxPage=Math.max(1,Math.ceil(report.count/report.page_size));
-  const days=Array.from({length:report.days},(_,i)=>iso(Date.parse(report.date_first)+i*dayMs));
-  const daily=new Map(report.daily.map(day=>[day.date,day]));
-  const bars=days.map(date=>{
-    const day=daily.get(date), label=shortDate(date);
-    if(graph==='cost') return {label,value:Number(day?.amount??0),description:label+' · '+(day?.estimated_records?price(day.amount)+'（原始估算 CNY '+day.amount+'）':'无估算记录')};
-    const value=(day?.calls??0)+(day?.native??0);
-    return {label,value,description:label+' · '+(day?token(day.calls)+' 次 API 请求 / '+token(day.native)+' 条原生用量':'无调用记录')};
-  });
+  const unverified=report.totals.records-report.count;
   return <>
-    <Metrics items={[
-      ['API 请求', count.format(report.totals.calls)], ['原生用量记录', count.format(report.totals.native)],
-      ['总 Tokens',token(report.totals.tokens)],
-      ['Token 费用估算',report.totals.estimated_records ? price(report.totals.amount) : '—',report.totals.estimated_records ? '原始估算 CNY '+report.totals.amount : undefined],
-    ]}/>
-    {report.billing?.deepseek_harness&&<p className="wd-settings-note">DeepSeek Harness {price(report.billing.deepseek_harness.amount)}{report.billing.api&&' · API 连接 '+price(report.billing.api.amount)}</p>}
-    <p className="wd-settings-note">请求回执数量不等于计费次数。{report.totals.unknown_usage_records!=null&&<> 用量回执未知：{count.format(report.totals.unknown_usage_records)} 条，不计作已确认的 API 请求。</>}</p>
-    <section className="wd-settings-card wd-token-section" aria-label="调用消耗图">
-      <div className="wd-token-heading"><h3>{graph==='calls'?'每日调用记录':'每日 Token 费用估算'}</h3>
-        <div className="wd-settings-theme" role="group" aria-label="调用图表">
-          <Button type="button" variant="ghost" aria-pressed={graph==='calls'} onClick={()=>setGraph('calls')}>调用记录</Button>
-          <Button type="button" variant="ghost" aria-pressed={graph==='cost'} onClick={()=>setGraph('cost')}>估算费用</Button>
-        </div>
-      </div>
-      <Bars key={graph+report.provider+report.days} bars={bars} label={graph==='calls'?'每日调用记录':'每日估算费用'} unit={graph==='calls'?'条':'CNY'}/>
-    </section>
+    <div className="wd-usage-confirmed">
+      <strong>已核实请求 {report.count?token(report.count)+' 次':report.totals.records?'未提供':'暂无记录'}</strong>
+      {!!unverified&&<p className="wd-settings-note">另有 {token(unverified)} 条原生或待核记录，未计入请求次数。<a href="#settings/usage/tasks">查看项目任务用量</a></p>}
+    </div>
     <section className="wd-settings-card wd-token-section" aria-label="调用明细">
       <h3>调用明细</h3>
       {report.rows.length?<div className="wd-usage-list">
@@ -306,7 +288,7 @@ function CallDetails({ report, setPage }: { report: Report; setPage: (page: numb
           aria-label={'查看调用详情 '+((report.page-1)*report.page_size+index+1)+' '+shortUsageText(row.project||'无项目',18)+' '+shortUsageText(row.chat_title||'未关联聊天')}>
           <UsageName row={row} stacked hint={callTime(row.at)+' · '+row.model}/><ChevronRight aria-hidden="true" size={16}/>
         </button>)}
-      </div>:<p className="wd-token-detail">这一周期暂无调用记录。</p>}
+      </div>:<p className="wd-token-detail">所选范围内暂无可核实的请求。</p>}
       {maxPage>1&&<div className="wd-token-page">
         <Button type="button" variant="outline" className="wd-settings-button" disabled={report.page<=1} onClick={()=>setPage(report.page-1)}>上一页</Button>
         <span>第 {report.page} / {maxPage} 页</span>
@@ -318,7 +300,7 @@ function CallDetails({ report, setPage }: { report: Report; setPage: (page: numb
       <UsageName row={call} stacked/>
       <dl>{([
         ['调用时间',callTime(call.at)],
-        ['伙伴 / 型号',partnerName(report,call.partner_id||call.provider)+' / '+call.model],
+        ['执行伙伴 / 型号',partnerName(report,call.partner_id||call.provider)+' / '+call.model],
         ['来源 / 账号',origin(report,call)],...(call.api_provider?[['密钥名称',keyLabel(call)]]:[]),
         ['阶段',shortUsageText(call.stage||'—')],
         ['渠道',sources[call.source]||'工作端回执'],['状态',statuses[call.status]||call.status||'待核对'],
@@ -328,19 +310,21 @@ function CallDetails({ report, setPage }: { report: Report; setPage: (page: numb
       ]).map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
       {call.estimate&&<p className="wd-settings-note">原始估算 {call.estimate.currency} {call.estimate.amount} · {timeBasis[call.estimate.time_basis]||'记录时间'}</p>}
       <div className="wd-token-filters">
-        {call.business_task_id&&<a href={'#settings/usage/tasks/'+encodeURIComponent(call.business_task_id)}>查看工作用量</a>}
+        {call.business_task_id&&<a href={'#settings/usage/tasks/'+encodeURIComponent(call.business_task_id)}>查看项目任务用量</a>}
         {call.run_id&&<a href={'#work/partners/run/'+encodeURIComponent(call.run_id)}>查看原生运行</a>}
       </div>
       {call.usage_note&&<p className="wd-settings-note">{call.usage_note}</p>}
     </dialog>}
-    <div className="wd-settings-note">Token 费用按 Workdesk 已保存的用量和费率估算，覆盖 {count.format(report.totals.estimated_records)} 条记录。缺少价格或用量的记录显示为「—」。{report.rate_basis && <details><summary>计价依据 · {report.rate_basis.version}</summary><div>费率核对日 {report.rate_basis.reference_date}。<a href={report.rate_basis.source} target="_blank" rel="noreferrer">定价来源 <ArrowUpRight aria-hidden="true"/></a></div></details>}账号全部消费与搜索、抓取等费用请查看厂商官方账单。</div>
+    <p className="wd-settings-note">按请求回执统计，实际计费以厂商账单为准。
+      {report.rate_basis&&<> <a href={report.rate_basis.source} target="_blank" rel="noreferrer">参考费率 <ArrowUpRight aria-hidden="true"/></a></>}
+    </p>
   </>;
 }
 
-export function SettingsTokenUsage({ mode }: { mode: 'models' | 'activity' | 'calls' }) {
-  const {selection,receive}=useUsageSource();
-  const [provider,setProvider]=useState('all');
-  const [days,setDays]=useState(mode==='activity'?365:30);
+type ViewName='models'|'partners'|'activity'|'calls'|'tasks';
+const headings={models:'按模型',partners:'按伙伴',activity:'按日期',calls:'按调用次数',tasks:'按项目任务'};
+export function SettingsTokenUsage({mode,identity,initialProject}:{mode:ViewName;identity:string;initialProject:string}) {
+  const {selection,choose,receive,cutoff}=useUsageSource();
   const [page,setPage]=useState(1);
   const [report,setReport]=useState<Report|null>(null);
   const [loading,setLoading]=useState(false);
@@ -350,35 +334,47 @@ export function SettingsTokenUsage({ mode }: { mode: 'models' | 'activity' | 'ca
     const control=new AbortController();
     setError(false);
     setLoading(true);
-    fetch('api/v1/settings-token-usage?'+new URLSearchParams({partner_id:provider,days:String(days),page:String(page),...selection}),{signal:control.signal,cache:'no-store'})
+    const params=new URLSearchParams({view:mode,page:String(page),...selection});
+    if(identity)params.set('id',identity);
+    if(cutoff.current)params.set('as_of',cutoff.current);
+    fetch('api/v1/settings-token-usage?'+params,{signal:control.signal,cache:'no-store'})
       .then(response=>{if(!response.ok)throw Error();return response.json() as Promise<Report>;})
-      .then(value=>{if(!control.signal.aborted){setReport(value);receive(value.usage_sources);}})
+      .then(value=>{
+        if(control.signal.aborted)return;
+        if(value.view!==mode||!value.as_of||!usageMatches(value.usage_sources,selection))throw Error();
+        cutoff.current=String(value.as_of);
+        setReport(value);
+        receive(value.usage_sources);
+      })
       .catch(()=>{if(!control.signal.aborted)setError(true);})
       .finally(()=>{if(!control.signal.aborted)setLoading(false);});
     return ()=>control.abort();
-  },[provider,days,page,retry,selection,receive]);
-  const current=(report?.partner_id??report?.provider)===provider&&report?.days===days&&report.page===page
-    &&usageMatches(report.usage_sources,selection)?report:null;
+  },[mode,identity,page,retry,selection,receive,cutoff]);
+  const current=report?.days===Number(selection.days)&&(report.page??1)===page&&usageMatches(report.usage_sources,selection)?report:null;
   return <div className="wd-token-report" aria-busy={loading}>
     <div className="wd-token-heading">
-      <div className="wd-token-heading">
-        <h2>{mode==='models'?'按伙伴／模型':mode==='activity'?'按日期':'按调用'}</h2>
-        {mode==='calls' && <BeijingClock/>}
+      <div><h2>{identity?'项目任务用量':headings[mode]}</h2>
+        {current&&<div className="wd-token-clock">北京时间 {current.date_first} 至 {current.date_last} {cutoffTime.format(current.as_of*1000)}</div>}
       </div>
       <div className="wd-token-filters wd-token-range">
         <UsageSourceFilters onChange={()=>setPage(1)}/>
-        <NativeSelect aria-label="伙伴" size="sm" value={provider} onChange={e=>{setProvider(e.target.value);setPage(1);}}>
-          <option value="all">全部伙伴</option>{report?.partners?.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}
+        <NativeSelect aria-label="用量周期" size="sm" value={selection.days}
+          onChange={e=>{choose({...selection,days:e.target.value});setPage(1);}}>
+          {[1,7,30,90,365].map(value=><option key={value} value={value}>{value===1?'今天':'近 '+value+' 天'}</option>)}
         </NativeSelect>
-        <NativeSelect aria-label="用量周期" size="sm" value={days} onChange={e=>{setDays(Number(e.target.value));setPage(1);}}>
-          {[7,30,90,365].map(value=><option key={value} value={value}>{value===365?'近一年':'近 '+value+' 天'}</option>)}
-        </NativeSelect>
-        <Button size="sm" variant="outline" className="wd-settings-button" disabled={loading} onClick={()=>setRetry(value=>value+1)} aria-label="刷新用量"><RefreshCw size={14}/>刷新</Button>
+        <Button size="sm" variant="outline" className="wd-settings-button" disabled={loading}
+          onClick={()=>{cutoff.current='';setPage(1);setRetry(value=>value+1);}} aria-label="刷新用量"><RefreshCw size={14}/>刷新</Button>
       </div>
     </div>
     {error&&current&&<p className="wd-token-detail" role="alert">刷新失败，仍显示上次读取的记录。</p>}
     {!current?(error?<p className="wd-token-detail" role="status">暂时无法读取记录，请稍后刷新。</p>:
-      <p className="wd-token-detail" role="status">正在读取本地用量…</p>):
-      mode==='models'?<ModelSummary report={current}/>:mode==='activity'?<TokenActivity report={current}/>:<CallDetails report={current} setPage={setPage}/>}
+      <p className="wd-token-detail" role="status">正在读取本地用量…</p>):<>
+      {mode==='models'?<ModelSummary report={current}/>:mode==='partners'?<ByPartner report={current}/>:
+        mode==='activity'?<TokenActivity report={current}/>:mode==='calls'?<CallDetails report={current} setPage={setPage}/>:
+        <SettingsWorkUsage identity={identity} initialProject={initialProject} tasks={current.tasks} task={current.task}/>}
+      {mode!=='calls'&&mode!=='tasks'&&!!current.totals.records&&<p className="wd-settings-note">
+        — 表示未提供，0 表示用量为零。{!!current.totals.unknown_usage_records&&<>有 {token(current.totals.unknown_usage_records)} 条用量不完整，合计仅含已知值。</>}
+      </p>}
+    </>}
   </div>;
 }

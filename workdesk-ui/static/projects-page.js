@@ -15,6 +15,7 @@
       <p class="sp-note">通过所选文件核对新文件夹，历史记录保留原路径。</p>
       ${p.identity_files.map(n=>`<label><input type="checkbox" data-project-proof="${h(n)}"> ${h(n)}</label><br>`).join('')||'<p>尚无可核对文件；请先保存一个材料选择，或将新文件夹作为新项目添加。</p>'}
       ${S.button('选择新位置并核对',`data-project="location" data-id="${h(p.id)}"`)}
+      <a class="button secondary" href="#operations/relocate/${encodeURIComponent(p.id)}">移动前核对与恢复</a>
       ${v.preview?`<section class="project-location-preview"><h3 id="project-location-preview-title" tabindex="-1">目录核对预览</h3>
         <p>${h(v.preview.old_root)} → ${h(v.preview.new_root)}</p>
         <p class="sp-note">确认后保留项目身份，撤销旧位置授权。核对范围仅限所选文件。</p>
@@ -22,123 +23,16 @@
       </section>`:''}
     </section>`;
   }
-  const versionLabels={reply:'任务回复',selection:'选定材料',input:'工具输入',previous_result:'修订所用成果',result:'任务成果',job:'工具成果'};
-  async function projectVersions(panel,project,more,signal){
-    const query=new URLSearchParams({limit:'30'});
-    if(more)query.set('cursor',panel.dataset.cursor||'0');
-    const response=await fetch('api/v2/projects/'+encodeURIComponent(project)+'/materials?'+query,{cache:'no-store',signal});
-    const value=await response.json();
-    if(!response.ok)throw Error(value.error||'项目清单读取失败');
-    if(!panel.isConnected)return;
-    const rows=value.materials||[];
-    if(!more)panel.innerHTML='<div data-version-rows></div>';
-    const list=panel.querySelector('[data-version-rows]');
-    for(const row of rows){
-      const line=document.createElement('div'),label=document.createElement('label'),input=document.createElement('input');
-      input.type='checkbox';input.dataset.version=JSON.stringify(row.version);
-      label.append(input,document.createTextNode(' '+(versionLabels[row.kind]||row.kind)+' · '+row.name+' · '+row.bytes+' 字节'+(row.at?' · '+S.when(row.at):'')));
-      line.append(label);list.append(line);
-    }
-    panel.querySelector('[data-version-actions]')?.remove();
-    if(!list.children.length){list.textContent='尚无已登记的材料或交付。';return;}
-    panel.dataset.cursor=value.cursor;
-    const actions=document.createElement('div');actions.dataset.versionActions='';
-    actions.innerHTML=(value.has_more?S.button('查看更多',`data-project="versions-more" data-id="${h(project)}"`):'')+
-      S.button('比较两个文件',`data-project="versions-compare" data-id="${h(project)}"`)+
-      S.button('导出选定文件',`data-project="versions-export" data-id="${h(project)}"`);
-    panel.append(actions);
-  }
-  async function compareVersions(panel,project,signal){
-    const refs=[...panel.querySelectorAll('[data-version]:checked')];
-    if(refs.length!==2)throw Error('请选择要比较的两个文件。');
-    const q=new URLSearchParams({left:refs[0].dataset.version,right:refs[1].dataset.version});
-    const response=await fetch('api/v2/projects/'+encodeURIComponent(project)+'/compare?'+q,{cache:'no-store',signal});
-    const d=await response.json();if(!response.ok)throw Error(d.error||'文件比较失败');
-    if(!panel.isConnected)return;
-    panel.querySelector('[data-comparison]')?.remove();
-    const box=document.createElement('section');box.dataset.comparison='';
-    const h=document.createElement('h4');h.textContent=d.identical?'文件内容一致':'文件内容有变化';box.append(h);
-    d.versions.forEach((v,i)=>{
-      const p=document.createElement('p');p.textContent=(i?'第二个文件':'第一个文件')+' · '+v.name+' · '+v.bytes+' 字节';box.append(p);
-      if(!d.identical&&d.mode==='text'){
-        const n=i?d.right_lines:d.left_lines;
-        const pre=document.createElement('pre');pre.textContent='从第 '+d.start_line+' 行起，变化范围 '+n+' 行'+(n>80?'（显示前 80 行）':'')+'\n'+(i?d.right_excerpt:d.left_excerpt).join('\n');box.append(pre);
-      }
-    });
-    panel.append(box);
-  }
-  async function exportVersions(panel,project,signal){
-    const refs=[...panel.querySelectorAll('[data-version]:checked')];
-    if(!refs.length||refs.length>32)throw Error('请选择 1 至 32 个文件。');
-    const q=new URLSearchParams();for(const el of refs)q.append('version',el.dataset.version);
-    const reply=await fetch('api/v2/projects/'+encodeURIComponent(project)+'/export?'+q,{cache:'no-store',signal});
-    if(!reply.ok){const error=await reply.json();throw Error(error.error||'文件导出失败');}
-    const url=URL.createObjectURL(await reply.blob());
-    const a=document.createElement('a');a.href=url;a.download='Workdesk-项目材料与成果.zip';a.click();
-    setTimeout(()=>URL.revokeObjectURL(url),30000);
-  }
-  const versionReads=new Map();
-  const versionMessages={
-    versions:'正在读取材料与交付…','versions-more':'正在读取更多文件…',
-    'versions-compare':'正在比较两个文件…','versions-export':'正在准备导出文件…'
-  };
-  async function readVersions(button,action){
-    const card=button.closest('[data-project-card]'),panel=card.querySelector('[data-project-versions]');
-    if(versionReads.has(panel))return;
-    const controller=new AbortController();
-    versionReads.set(panel,controller);
-    for(const previous of panel.querySelectorAll('[role="alert"],[data-version-feedback]'))previous.remove();
-    const controls=card.querySelectorAll('[data-project^="versions"]');
-    controls.forEach(control=>control.disabled=true);
-    const feedback=document.createElement('p');feedback.dataset.versionFeedback='';
-    const status=document.createElement('span');status.setAttribute('role','status');status.textContent=versionMessages[action];
-    const cancel=document.createElement('button');cancel.type='button';cancel.textContent='取消读取';
-    cancel.onclick=()=>controller.abort();feedback.append(status,' ',cancel);panel.prepend(feedback);
-    try{
-      if(action==='versions-compare')await compareVersions(panel,card.dataset.projectCard,controller.signal);
-      else if(action==='versions-export')await exportVersions(panel,card.dataset.projectCard,controller.signal);
-      else await projectVersions(panel,card.dataset.projectCard,action==='versions-more',controller.signal);
-      feedback.remove();
-    }catch(error){
-      cancel.remove();
-      if(controller.signal.aborted)status.textContent='已取消读取。';
-      else{
-        status.setAttribute('role','alert');
-        status.textContent=error instanceof TypeError?'本机服务连接失败，可重新执行此操作。':error.message;
-      }
-    }finally{controls.forEach(control=>control.disabled=false);versionReads.delete(panel);}
-  }
   const filters={project:'all',state:'all',q:''};
   const expandedProjects=new Set();
   const rememberScroll=new Map();
   const flat=()=>location.hash==='#projects/tasks';
-  const providerName=id=>({codex:'ChatGPT',claude:'Claude',deepseek:'DeepSeek',kimi:'Kimi',qwen:'Qwen',gemini:'Gemini',grok:'Grok',glm:'GLM'}[id]||id);
+  const providerName=S.taskProvider;
   const keyOf=item=>item.project_id||'unfiled';
   const projectTitle=id=>id==='unfiled'?'未归项目':v.data.projects.find(p=>p.id===id)?.name||'原项目';
   function taskRow(item){
-    const base='#work-items/item/'+encodeURIComponent(item.id);
-    const origin=flat()||!item.project_id?'from-tasks':'from-project';
-    const detail=base+(item.mode?'/controls':'')+'/'+origin;
-    const conversation=item.cooperation_conversation?'#work-items/conversation/'+encodeURIComponent(item.id):'';
-    let href=detail,label='查看详情';
-    if(item.progress_action==='delivery'){href=base+'/delivery/'+origin;label='查看交付';}
-    else if(item.progress_action==='files'&&item.progress_task_id){href='#work/task/'+encodeURIComponent(item.progress_task_id);label='查看交付';}
-    else if(item.progress_action==='reply'&&item.progress_task_id){href='#work/task/'+encodeURIComponent(item.progress_task_id);label='查看回复';}
-    else if(item.progress_action==='request'){
-      href=conversation||(item.mode?'#control/task/':'#work/task/')+encodeURIComponent(item.progress_task_id);label='处理请求';
-    }else if(conversation){href=conversation;label='打开对话';}
-    const title=item.summary_title||item.title, partners=(item.partner_names||[]).map(providerName);
-    return `<article class="project-task-row" data-task-directory-item="${h(item.id)}">
-      <div><strong>${h(title)}</strong>${flat()?`<small>${h(projectTitle(keyOf(item)))}</small>`:''}</div>
-      <span>${h(partners.join('、')||'—')}</span><div>${h(item.progress_state||'已登记')}
-        ${item.progress_reason?`<small>${h(item.progress_reason)}</small>`:''}</div>
-      <time>${h(S.when(item.progress_at||item.updated))}</time>
-      <a href="${h(href)}">${label}</a>
-      <details class="project-task-more"><summary aria-label="${h(title)}的更多操作">更多</summary>
-        <div>${detail!==href?`<a href="${h(detail)}">任务详情</a>`:''}
-          ${S.button('删除任务',`data-project="delete-task" data-id="${h(item.id)}" data-revision="${h(item.revision)}" class="project-remove"`)}
-        </div>
-      </details></article>`;
+    return S.taskRow(item,{origin:flat()?'tasks':'directory',project:flat()?projectTitle(keyOf(item)):'',
+      remove:S.button('删除任务',`data-project="delete-task" data-id="${h(item.id)}" data-revision="${h(item.revision)}" class="project-remove"`)});
   }
   function directoryRows(){
     const q=filters.q.trim().toLowerCase(),selected=filters.project;
@@ -168,12 +62,19 @@
   }
   function projectCard(p,tasks,filtering){
     const values=edited(p),dirty=changed(p),reason=removalReason(p);
+    const states=new Map();
+    for(const item of tasks){
+      const state=item.progress_state||'已登记';
+      states.set(state,(states.get(state)||0)+1);
+    }
+    const attention=tasks.filter(item=>item.progress_action==='request').length;
+    const progress=[...states].map(([state,count])=>state+' '+count).join(' · ');
     return `<details class="sp-card project-group" data-project-card="${h(p.id)}" ${filtering||dirty||v.relocate===p.id||expandedProjects.has(p.id)?'open':''}>
       <summary>${h(p.name)} <span>${tasks.length} 项任务</span></summary>
-      ${tasks.map(taskRow).join('')||'<p class="sp-note">暂无任务。</p>'}
+      <p class="sp-note">${progress?h(progress):'暂无任务。'}${attention?` · <strong>${attention} 项需回应</strong>`:''}</p>
       <div class="sp-actions">
         <a class="project-primary-link" href="#work-items/project/${encodeURIComponent(p.id)}">项目任务与对话</a>
-        <a href="#files/${encodeURIComponent(p.id)}">项目文件</a>
+        <a href="#resources/library?project_id=${encodeURIComponent(p.id)}">项目文件</a>
         <a href="#planning/project/${encodeURIComponent(p.id)}">查看计划</a>
       </div>
       <p class="sp-note">${p.exists?'目录可用':'目录不可用'} · ${p.project_conversations} 条对话${p.drafts ? ` · ${p.drafts} 个草稿` : ''}</p>
@@ -181,9 +82,9 @@
         <a href="#projects/coordination/${encodeURIComponent(p.id)}" data-coord-project="${h(p.id)}">统筹此项目</a>
         ${S.button('电脑与开发工具',`data-project="computer-tools" data-id="${h(p.id)}"`)}
         ${S.button('文档工具',`data-project="document-tools" data-id="${h(p.id)}"`)}
-        ${S.button('材料与交付',`data-project="versions" data-id="${h(p.id)}"`)}
+        <a href="#resources/library?project_id=${encodeURIComponent(p.id)}&amp;versions=1">交付文件</a>
         ${S.button('项目文件归档',`data-project="project-archive" data-id="${h(p.id)}"`)}
-      </div><section aria-label="项目文件清单" aria-live="polite" data-project-versions></section></details>`:''}
+      </div></details>`:''}
       <details data-project-settings="${h(p.id)}" ${dirty||v.relocate===p.id?'open':''}><summary>项目设置与文件夹位置</summary>
         <p class="sp-note">${h(p.root)} · ${p.records} 条执行记录</p><form data-project-edit="${h(p.id)}">
         ${S.field('项目名称','title',values.title,'required maxlength="100"')}${S.select('工作场景','scene',scenes,values.scene)}
@@ -261,7 +162,6 @@
   document.addEventListener('change',e=>{if(!active())return;const form=e.target.closest('form');if(form?.dataset.projectEdit)return updateEdit(form);if(form?.id==='projects-add'&&e.target.name==='scene')v.scene=e.target.value;});
   document.addEventListener('click',async e=>{const el=e.target.closest('[data-project]');if(!active()||!el||el.disabled)return;
     const a=el.dataset.project;
-    if(Object.hasOwn(versionMessages,a)){await readVersions(el,a);return;}
     if(v.busy)return;
     v.busy=true;try{const p=v.data.projects.find(p=>p.id===el.dataset.id);
     if(a==='reset'){Object.assign(filters,{q:'',state:'all',project:'all'});draw();return;}
@@ -301,5 +201,5 @@
     }
   }
   $('#main').addEventListener('scroll',()=>{if(active()&&v.data)rememberScroll.set(location.hash,$('#main').scrollTop);});
-  WorkdeskModules.onLeave('projects',()=>{++v.seq;for(const controller of versionReads.values())controller.abort();});window.WorkdeskProjectsPage={render};
+  WorkdeskModules.onLeave('projects',()=>{++v.seq;});window.WorkdeskProjectsPage={render};
 })();

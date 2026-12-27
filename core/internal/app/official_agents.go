@@ -18,19 +18,27 @@ import (
 	"workdesk/core/internal/storage"
 )
 
+type officialAgentTarget struct {
+	Version   string `json:"version"`
+	ReleaseID string `json:"release_id,omitempty"`
+}
+
 type officialAgentUpdate struct {
-	PartnerID         string   `json:"partner_id"`
-	Name              string   `json:"name"`
-	CurrentVersion    string   `json:"current_version,omitempty"`
-	InstalledVersions []string `json:"installed_versions"`
-	LatestVersion     string   `json:"latest_version,omitempty"`
-	Source            string   `json:"source"`
-	State             string   `json:"state"`
-	Message           string   `json:"message,omitempty"`
-	Baseline          string   `json:"baseline,omitempty"`
-	ReleaseID         string   `json:"release_id,omitempty"`
-	UpgradeID         string   `json:"upgrade_id,omitempty"`
-	ManualOnly        bool     `json:"manual_only,omitempty"`
+	ManualTarget      bool                  `json:"manual_target,omitempty"`
+	Targets           []officialAgentTarget `json:"targets,omitempty"`
+	Pending           bool                  `json:"pending"`
+	PartnerID         string                `json:"partner_id"`
+	Name              string                `json:"name"`
+	CurrentVersion    string                `json:"current_version,omitempty"`
+	InstalledVersions []string              `json:"installed_versions"`
+	LatestVersion     string                `json:"latest_version,omitempty"`
+	Source            string                `json:"source"`
+	State             string                `json:"state"`
+	Message           string                `json:"message,omitempty"`
+	Baseline          string                `json:"baseline,omitempty"`
+	ReleaseID         string                `json:"release_id,omitempty"`
+	UpgradeID         string                `json:"upgrade_id,omitempty"`
+	ManualOnly        bool                  `json:"manual_only,omitempty"`
 }
 
 const activeAgentConnections = `SELECT c.data, account.revision FROM core_partner_objects c
@@ -72,6 +80,48 @@ func sortVersions(values []string) []string {
 	return slices.Compact(values)
 }
 
+// An update changes existing, compatible connections only. A different
+// generation or an unsupported API belongs in connection setup, never here.
+func (target officialAgentTarget) compatible(partner string, conns []map[string]any) bool {
+	if len(conns) == 0 {
+		return true
+	}
+	release := components.Release{ComponentID: partner, Version: target.Version}
+	for _, c := range conns {
+		snapshot, _ := c["release_snapshot"].(map[string]any)
+		if n, ok := components.CompareVersions(str(snapshot["version"]), target.Version); ok && n < 0 && workEndpointAllowsUpgrade(release, c) {
+			return true
+		}
+	}
+	return false
+}
+
+func (row officialAgentUpdate) selected(version string) (officialAgentUpdate, error) {
+	if row.State == "AVAILABLE" && validPartner(row.PartnerID) && len(row.Baseline) == 64 {
+		for _, t := range row.Targets {
+			if t.Version != version {
+				continue
+			}
+			if n, ok := components.CompareVersions(version, row.LatestVersion); !ok || n > 0 {
+				break
+			}
+			canAdvance := false
+			for _, current := range strings.Split(row.CurrentVersion, "、") {
+				if n, ok := components.CompareVersions(current, version); ok && n < 0 {
+					canAdvance = true
+					break
+				}
+			}
+			if !canAdvance {
+				break
+			}
+			row.LatestVersion, row.ReleaseID = version, t.ReleaseID
+			return row, nil
+		}
+	}
+	return row, errors.New("所选工作端版本不在本次可用清单，请重新检查")
+}
+
 func (a *App) checkOfficialAgents(ctx context.Context) ([]officialAgentUpdate, error) {
 	m := a.componentManager()
 	all, err := m.List()
@@ -86,7 +136,12 @@ func (a *App) checkOfficialAgents(ctx context.Context) ([]officialAgentUpdate, e
 	}
 	defer session.Rollback()
 	current := make([][]string, len(catalog))
+	connections := make([][]map[string]any, len(catalog))
 	held := make([]officialAgentUpdate, len(catalog))
+	disabled, err := disabledOfficialReleases(session)
+	if err != nil {
+		return nil, err
+	}
 	for i, p := range catalog {
 		if _, e := budgetRow(session, "official_agent_gap/1/"+a.Implementation+"/"+p.ID, &held[i]); e != nil {
 			return nil, e
@@ -95,6 +150,7 @@ func (a *App) checkOfficialAgents(ctx context.Context) ([]officialAgentUpdate, e
 		if err != nil {
 			return nil, err
 		}
+		connections[i] = conns
 		r := officialAgentUpdate{PartnerID: p.ID, Name: p.Name, Baseline: agentBaseline(conns), InstalledVersions: []string{}}
 		for _, item := range all {
 			if item.ComponentID == p.ID && item.State == "AVAILABLE" {
@@ -136,44 +192,61 @@ func (a *App) checkOfficialAgents(ctx context.Context) ([]officialAgentUpdate, e
 				return
 			}
 			row.LatestVersion = latest
-			found := 0
-			for _, local := range all {
-				if local.ComponentID == row.PartnerID && local.State == "AVAILABLE" && local.Version == latest {
-					found++
-					row.ReleaseID = local.ID
-				}
-			}
-			if found > 1 {
-				row.ReleaseID = ""
-			}
 			if len(row.InstalledVersions) == 0 {
-				row.State = "NOT_INSTALLED"
-				row.Message = "本机尚未准备官方组件"
+				row.State, row.Message = "NOT_INSTALLED", "本机尚未准备官方组件"
 				return
 			}
 			row.State = "CURRENT"
 			for _, v := range current[i] {
-				if row.ReleaseID != "" && partnerWorkEndpoint(row.PartnerID, v) != partnerWorkEndpoint(row.PartnerID, latest) {
-					// Both families may stay installed for independent connections.
-					continue
-				}
 				n, ok := components.CompareVersions(v, latest)
 				if !ok {
-					row.State = "FAILED"
-					row.Message = "无法比较本机连接的准确版本"
-					break
-				}
-				if n < 0 {
-					row.State = "AVAILABLE"
-					if prior := held[i]; prior.Baseline == row.Baseline && prior.LatestVersion == latest && row.ReleaseID != "" && prior.ReleaseID == row.ReleaseID {
-						row.State, row.Message, row.UpgradeID = prior.State, prior.Message, prior.UpgradeID
-					}
-					break
+					row.State, row.Message = "FAILED", "无法比较本机连接的准确版本"
+					return
 				}
 				if n > 0 {
-					row.State = "AHEAD"
-					row.Message = "本机使用较新版本"
+					row.State, row.Message = "AHEAD", "本机使用较新版本"
 				}
+			}
+			minimum := current[i][0]
+			if n, _ := components.CompareVersions(minimum, latest); n >= 0 {
+				return
+			}
+			versions, err := m.OfficialTargets(timer, row.PartnerID, minimum, latest)
+			if err != nil {
+				row.State, row.Message = "FAILED", err.Error()
+				return
+			}
+			row.State, row.Message = "NEEDS_ADAPTATION", "没有适用于当前连接的官方升级包，已保留现有版本。"
+			for _, v := range versions {
+				target := officialAgentTarget{Version: v}
+				matches := 0
+				for _, local := range all {
+					if local.ComponentID == row.PartnerID && local.State == "AVAILABLE" && local.Version == v {
+						target.ReleaseID = local.ID
+						matches++
+					}
+				}
+				if disabled[target.ReleaseID] {
+					row.Message = "本机已停用该发布版本，请在伙伴连接中核对。"
+					continue
+				}
+				if matches > 1 {
+					row.Message = "本机有多个同版发布包，请从历史版本选择准确的发布。"
+					continue
+				}
+				if !target.compatible(row.PartnerID, connections[i]) {
+					continue
+				}
+				if prior := held[i]; prior.Baseline == row.Baseline && prior.LatestVersion == v && target.ReleaseID != "" && prior.ReleaseID == target.ReleaseID {
+					row.Message, row.UpgradeID = prior.Message, prior.UpgradeID
+					continue
+				}
+				row.Targets = append(row.Targets, target)
+			}
+			if len(row.Targets) > 0 {
+				row.State, row.Message = "AVAILABLE", ""
+				row.LatestVersion, row.ReleaseID = row.Targets[0].Version, row.Targets[0].ReleaseID
+				row.ManualTarget = row.LatestVersion != latest
 			}
 		}()
 	}
@@ -255,7 +328,7 @@ func (a *App) agentUpdateConnections(s *storage.Session, row officialAgentUpdate
 	if number(tables.Rows[0][0]) == 2 {
 		pending, e := s.Execute(`SELECT 1 FROM attempts a JOIN tasks t ON t.id=a.task_id
 			WHERE a.state IN ('RESERVED','SEND_INTENT','RUNNING','STOP_REQUESTED','WAITING_APPROVAL','WAITING_INPUT','SEND_UNKNOWN','STOP_UNKNOWN','ORPHANED_UNKNOWN')
-			AND coalesce(json_extract(t.spec,'$.partner_connection.provider'),json_extract(t.spec,'$.execution_connection.provider'),json_extract(t.spec,'$.provider'))=?
+			AND coalesce(json_extract(t.spec,'$.partner_connection.partner_id'),json_extract(t.spec,'$.partner_connection.provider'),json_extract(t.spec,'$.execution_connection.partner_id'),json_extract(t.spec,'$.execution_connection.provider'),json_extract(t.spec,'$.provider'))=?
 			AND NOT `+queuedCancellationForUpdate+` LIMIT 1`, []any{row.PartnerID, a.Process})
 		if e != nil {
 			return nil, e
@@ -402,7 +475,11 @@ func (a *App) activateOfficialAgent(ctx context.Context, row officialAgentUpdate
 			}
 		}
 		row.State = "INSTALLED"
-		row.ManualOnly = false
+		if len(row.Targets) > 0 {
+			row.ManualOnly = release.Version != row.Targets[0].Version
+		} else {
+			row.ManualOnly = false
+		}
 		versions := []string{release.Version}
 		for _, c := range conns {
 			snap, _ := c["release_snapshot"].(map[string]any)
@@ -441,6 +518,9 @@ func (a *App) applyOfficialAgent(ctx context.Context, row officialAgentUpdate) (
 		return row, err
 	}
 	conns, err := a.agentUpdateConnections(s, row)
+	if err == nil && row.ReleaseID != "" {
+		err = releaseEnabled(s, row.ReleaseID)
+	}
 	s.Rollback()
 	if err != nil {
 		return row, err
@@ -450,10 +530,30 @@ func (a *App) applyOfficialAgent(ctx context.Context, row officialAgentUpdate) (
 	if err != nil {
 		return row, err
 	}
+	if len(row.Targets) == 0 {
+		return row, errors.New("缺少官方版本清单，请重新检查")
+	}
+	if !(officialAgentTarget{Version: row.LatestVersion}).compatible(row.PartnerID, conns) {
+		return row, errors.New("目标版本不适用于当前连接，已保留现有版本")
+	}
+	if len(conns) == 0 {
+		var local []string
+		for _, r := range releases {
+			if r.ComponentID == row.PartnerID && r.State == "AVAILABLE" {
+				local = append(local, r.Version)
+			}
+		}
+		if !slices.Equal(sortVersions(local), row.InstalledVersions) {
+			return row, errors.New("本机工作端已变化，请重新检查")
+		}
+	}
 	var candidate components.Release
 	for _, r := range releases {
 		if r.ComponentID != row.PartnerID || r.Version != row.LatestVersion || r.State != "AVAILABLE" {
 			continue
+		}
+		if row.ReleaseID == "" {
+			return row, errors.New("本机已安装包发生变化，请重新检查")
 		}
 		if row.ReleaseID != "" && r.ID != row.ReleaseID {
 			continue

@@ -58,11 +58,11 @@ const categories = {
   file: { label: '文件', Icon: FileIcon },
 };
 const destinations = [
-  { route: 'library', label: '资料库', Icon: FolderOpen },
+  { route: 'library', label: '项目文件', Icon: FolderOpen },
   { route: 'knowledge', label: '知识库', Icon: BookOpen },
   { route: 'memory', label: '记忆与项目接续', Icon: BookOpen },
   { route: '', label: '笔记与收藏', Icon: Library },
-  { route: 'recent', label: '最近', Icon: Clock3 },
+  { route: 'recent', label: '最近更新', Icon: Clock3 },
   { route: 'trash', label: '回收站', Icon: Trash2 },
 ];
 
@@ -514,6 +514,7 @@ export function ResourceSpace({ routeKey, onNewPresentation }: { routeKey?: stri
   }, [rawRoute]);
 
   useEffect(() => {
+    if(showingLibrary||showingMemory)return;
     const controller = new AbortController();
     const {signal} = controller;
     setCatalogError('');
@@ -531,7 +532,7 @@ export function ResourceSpace({ routeKey, onNewPresentation }: { routeKey?: stri
     const timer = new URLSearchParams(listingKey).has('q') ? setTimeout(read,180) : undefined;
     if(timer===undefined)read();
     return () => {controller.abort();clearTimeout(timer);};
-  }, [listingKey, revision]);
+  }, [listingKey, revision,showingLibrary,showingMemory]);
 
   useEffect(()=>{
     setItem(null);
@@ -623,12 +624,11 @@ export function ResourceSpace({ routeKey, onNewPresentation }: { routeKey?: stri
         <header><Library size={20} aria-hidden="true"/><span>资料空间</span></header>
         <nav aria-label="资料分类">
           {destinations.map(({ route, label, Icon }) => <a key={route} href={href(route)} aria-current={!showingItem && route === view && !collectionId ? 'page' : undefined}><Icon aria-hidden="true"/>{label}</a>)}
-          <a href="#files"><FolderOpen aria-hidden="true"/>项目文件</a>
         </nav>
-        <section className="wd-resource-collections" aria-label="我的知识方向">
-          <header><h2>我的知识方向</h2><Button type="button" variant="ghost" size="icon-sm" aria-label="新建知识方向" onClick={() => begin('collection')}><Plus/></Button></header>
+        {view==='knowledge'&&!writing&&<section className="wd-resource-collections" aria-label="我的知识方向">
+          <header><h2>我的知识方向</h2></header>
           <nav aria-label="知识方向列表">{catalog.collections.map(row => <a key={row.id} href={href('knowledge', row.id)} aria-current={collectionId === row.id ? 'page' : undefined}><BookOpen aria-hidden="true"/><span title={row.title}>{row.title}</span></a>)}</nav>
-        </section>
+        </section>}
       </div>
     </aside>
     {showingMemory?<ProjectMemory route={rawRoute}/>:showingLibrary?<ProjectLibrary route={rawRoute}/>:<div className="wd-resource-content" aria-busy={busy}>
@@ -638,9 +638,11 @@ export function ResourceSpace({ routeKey, onNewPresentation }: { routeKey?: stri
           {showingItem && <a href={backTo.current} className="wd-resource-back"><ArrowLeft size={15}/>返回资料</a>}
           <h1>{title}</h1>
           {description && <p>{description}</p>}
+          {view==='recent'&&<p>最近更新的 20 条笔记、收藏和知识。</p>}
+          {inTrash&&<p>已移入回收站的笔记、收藏和知识。</p>}
         </div>
         {view==='knowledge'&&!writing&&<Button asChild><a href={writeHref(collectionId)}><Plus size={16}/>新增知识标题</a></Button>}
-        {!showingItem && !inTrash && view!=='knowledge' && <div className="wd-resource-heading-actions">
+        {view==='' && <div className="wd-resource-heading-actions">
           <Button asChild variant="ghost"><a href="#settings/resources">设置</a></Button>
           <details {...menuProps} ref={newMenu} className="wd-resource-menu"><summary><Plus size={16}/>新建</summary>
             <div>
@@ -648,7 +650,6 @@ export function ResourceSpace({ routeKey, onNewPresentation }: { routeKey?: stri
               {onNewPresentation && <button type="button" onClick={() => { if (newMenu.current) newMenu.current.open = false; onNewPresentation(); }}><Presentation/>新建演示文稿</button>}
               <button type="button" onClick={() => begin('link')}><Link2/>收录链接</button>
               <button type="button" onClick={() => begin('file')}><Upload/>收录文件</button>
-              <button type="button" onClick={() => begin('collection')}><BookOpen/>新建知识方向</button>
             </div>
           </details>
         </div>}
@@ -712,7 +713,7 @@ export function ResourceSpace({ routeKey, onNewPresentation }: { routeKey?: stri
         </article>)}
       </div> : !busy && !error && <Empty icon={inTrash ? <Trash2 size={26}/> : <FolderOpen size={26}/>} title={collectionId?(knowledgeType||query.trim()?'没有匹配条目':'这个方向还没有知识条目'):query.trim() || category ? '没有匹配的资料' : inTrash ? '回收站为空' : '无收录资料'}>
         {canClear && <Button type="button" variant="outline" onClick={clearFilters}>清除筛选</Button>}
-        {!query.trim() && !category && !inTrash && !collectionId && <div className="wd-resource-empty-actions"><Button type="button" variant="outline" onClick={() => begin('page')}><FilePlus2 size={15}/>新建页面</Button><Button type="button" variant="ghost" onClick={() => begin('file')}><Upload size={15}/>收录文件</Button></div>}
+        {!query.trim() && !category && view==='' && <div className="wd-resource-empty-actions"><Button type="button" variant="outline" onClick={() => begin('page')}><FilePlus2 size={15}/>新建页面</Button><Button type="button" variant="ghost" onClick={() => begin('file')}><Upload size={15}/>收录文件</Button></div>}
       </Empty>)}
     </div>}
     {editor && <ResourceDialog state={editor} collectionId={collectionId} collections={catalog.collections} onClose={() => setEditor(null)} onSave={save}/>}

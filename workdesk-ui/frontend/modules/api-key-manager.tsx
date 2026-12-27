@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { ChevronDown, KeyRound, Plus } from 'lucide-react';
+import { Plus } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { NativeSelect } from '../components/ui/native-select';
@@ -122,10 +122,12 @@ function AddKey({provider,disabled,cancel,save}:{provider:string;disabled:boolea
 }
 
 type Edit={row:ApiKeyInfo;action:'rename'|'delete'};
-function ManageList({initialProvider,...controls}:Controls&{initialProvider?:string}) {
+function ManageList({initialProvider,initialKey,...controls}:Controls&{initialProvider?:string;initialKey?:string}) {
   const {catalog,credits,blocked,run,feedback,clear}=useDirectory(controls,()=>close());
   const [selected,setSelected]=useState(initialProvider||'deepseek'),[editing,setEditing]=useState<Edit|'new'|null>(null);
   const [name,setName]=useState('');
+  const focusRow=useRef<HTMLDivElement>(null);
+  useEffect(()=>{if(initialKey&&catalog)focusRow.current?.scrollIntoView({block:'nearest'});},[catalog,initialKey]);
   const provider=catalog?.providers.find(p=>p.id===selected)||catalog?.providers[0];
   const rows=catalog?.keys.filter(row=>row.provider===provider?.id)||[];
   useEffect(()=>{
@@ -147,7 +149,7 @@ function ManageList({initialProvider,...controls}:Controls&{initialProvider?:str
     {provider&&!rows.length&&!editing&&<p>{provider.name} 尚未添加密钥。</p>}
     {rows.map(row=>{
       const edit=editing&&editing!=='new'&&editing.row.id===row.id?editing:null;
-      return <div className="wd-api-key-row" key={row.id}>
+      return <div className="wd-api-key-row" key={row.id} ref={row.id===initialKey?focusRow:undefined} aria-current={row.id===initialKey||undefined}>
         <div><strong>{row.name}</strong>{row.legacy&&<small> · 本地配置</small>}<p>{usage(row)}</p></div>
         <KeyBudget row={row} credits={credits}/>
         {!edit&&<div className="wd-api-key-actions">
@@ -175,13 +177,13 @@ function ManageList({initialProvider,...controls}:Controls&{initialProvider?:str
   </div>;
 }
 
-export function ApiKeyManager({initialProvider,...controls}:Controls&{initialProvider?:string}) {
-  const [open,setOpen]=useState(!!initialProvider),[busy,setBusy]=useState(false);
-  return <section className="wd-api-key-manager">
-    <Button type="button" variant="ghost" aria-expanded={open} disabled={busy} onClick={()=>setOpen(!open)}>
-      <KeyRound size={15}/>管理 API 密钥<ChevronDown size={15}/>
-    </Button>
-    {open&&<ManageList initialProvider={initialProvider} {...controls} onBusy={setBusy}/>}
+export function ApiKeyManager({initialProvider,returnToBudget,initialKey}:{initialProvider:string;returnToBudget:boolean;initialKey?:string}) {
+  const back=returnToBudget?'#settings/usage/budget/'+encodeURIComponent(initialProvider)+(initialKey?'/'+initialKey:''):'#settings/partners';
+  return <section className="wd-partners wd-api-key-manager" data-partners-panel>
+    <header className="wd-partners-heading"><h1>API 密钥</h1>
+      <a className="wd-partners-back" href={back}>{returnToBudget?'返回 API 额度':'返回伙伴连接'}</a>
+    </header>
+    <ManageList initialProvider={initialProvider} initialKey={initialKey} disabled={false} onRefresh={()=>{}}/>
   </section>;
 }
 

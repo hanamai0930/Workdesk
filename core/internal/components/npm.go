@@ -117,6 +117,30 @@ func (m *Manager) ensureNode(ctx context.Context) (Dependency, error) {
 	return saved.Dependency, nil
 }
 
+// nativePackage selects exactly the platform dependency that preparation uses.
+func nativePackage(p Partner, meta npmMetadata) (string, string, error) {
+	nodePlatform := map[string]string{"windows": "win32", "linux": "linux", "darwin": "darwin"}[runtime.GOOS]
+	arch := map[string]string{"amd64": "x64", "arm64": "arm64"}[runtime.GOARCH]
+	if p.ID == "codex" {
+		alias := meta.OptionalDependencies["@openai/codex-"+nodePlatform+"-"+arch]
+		v, ok := strings.CutPrefix(alias, "npm:@openai/codex@")
+		if !ok || v != meta.Version+"-"+nodePlatform+"-"+arch || !versionPattern.MatchString(v) {
+			return "", "", errors.New("官方Codex未公布该平台包")
+		}
+		return p.Package, v, nil
+	}
+	if p.ID == "claude" {
+		name := "@anthropic-ai/claude-code-" + nodePlatform + "-" + arch
+		if v := meta.OptionalDependencies[name]; v != "" {
+			if v != meta.Version {
+				return "", "", errors.New("官方 Claude 平台包版本不匹配")
+			}
+			return name, v, nil
+		}
+	}
+	return p.Package, meta.Version, nil
+}
+
 func (m *Manager) prepareNPM(ctx context.Context, p Partner, version, program string, r *Release) error {
 	meta, e := m.metadata(ctx, p.Package, version)
 	if e != nil {
@@ -126,29 +150,18 @@ func (m *Manager) prepareNPM(ctx context.Context, p Partner, version, program st
 	r.Source = "https://registry.npmjs.org/" + p.Package + "/" + meta.Version
 	r.License = meta.License
 	selected := meta
-	if p.ID == "codex" {
-		nodePlatform := map[string]string{"windows": "win32", "linux": "linux", "darwin": "darwin"}[runtime.GOOS]
-		arch := map[string]string{"amd64": "x64", "arm64": "arm64"}[runtime.GOARCH]
-		alias := meta.OptionalDependencies["@openai/codex-"+nodePlatform+"-"+arch]
-		at := strings.LastIndex(alias, "@")
-		if !strings.HasPrefix(alias, "npm:@openai/codex@") || at < 0 {
-			return errors.New("官方Codex未公布该平台包")
-		}
-		selected, e = m.metadata(ctx, "@openai/codex", alias[at+1:])
+	name, v, err := nativePackage(p, meta)
+	if err != nil {
+		return err
+	}
+	if name != p.Package || v != meta.Version {
+		selected, e = m.metadata(ctx, name, v)
 		if e != nil {
 			return e
 		}
-	} else if p.ID == "claude" {
-		nodePlatform := map[string]string{"windows": "win32", "linux": "linux", "darwin": "darwin"}[runtime.GOOS]
-		arch := map[string]string{"amd64": "x64", "arm64": "arm64"}[runtime.GOARCH]
-		name := "@anthropic-ai/claude-code-" + nodePlatform + "-" + arch
-		ver := meta.OptionalDependencies[name]
-		if ver != "" {
-			selected, e = m.metadata(ctx, name, ver)
-			if e != nil {
-				return e
-			}
-		}
+	}
+	if !publishedPackage(selected, name, v) {
+		return errors.New("官方平台包的来源或校验信息与所选版本不符")
 	}
 	archive, proof, e := m.download(ctx, selected.Dist.Tarball, "", selected.Dist.Integrity)
 	if e != nil {

@@ -2,7 +2,7 @@
 (() => {
   'use strict';
   const $=window.WorkdeskModules.dom('extensions'),h=esc;
-  const v={data:null,edit:null,busy:false,timer:null,seq:0,path:'',error:'',taskFilter:'',catalogs:new Map()};
+  const v={data:null,edit:null,busy:false,timer:null,seq:0,path:'',error:'',taskFilter:'',searchRecords:'',catalogs:new Map()};
   let currentRead,visit=0,catalogUntil=0;
   const call=(route,options)=>api('v1/'+route,options),tab=()=>location.hash.split('/')[1]||'plugins';
   const tabs={plugins:'插件',skills:'技能',mcp:'MCP 连接',scenes:'提示词与预设',records:'加载与操作记录'};
@@ -12,7 +12,8 @@
   const input=(label,name,value='',extra='')=>`<label class="ex-field"><span>${h(label)}</span><input aria-label="${h(label)}" name="${name}" value="${h(value)}" ${extra}></label>`;
   const text=(label,name,value='',rows=4)=>`<label class="ex-field"><span>${h(label)}</span><textarea aria-label="${h(label)}" name="${name}" rows="${rows}">${h(value)}</textarea></label>`;
   const status=yes=>`<span class="ex-status ${yes?'is-on':''}">${yes?'已启用':'已停用'}</span>`;
-  const short=value=>String(value||'').slice(0,8),empty=m=>`<div class="ex-empty">${h(m)}</div>`,note=m=>`<p class="ex-note">${h(m)}</p>`;
+  const stamp=value=>Number(value)>0?new Date(value*1000).toLocaleString('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',second:'2-digit',hour12:false}):'时间未知';
+  const empty=m=>`<div class="ex-empty">${h(m)}</div>`,note=m=>`<p class="ex-note">${h(m)}</p>`;
   const caps=()=>v.data.capabilities||[],options=(rows,value)=>rows.map(([id,label])=>`<option value="${h(id)}" ${id===value?'selected':''}>${h(label)}</option>`).join('');
   const activeRun=r=>['QUEUED','RUNNING','STOP_REQUESTED'].includes(r.state);
   const pendingCheck=r=>r.operation==='check'&&activeRun(r);
@@ -54,7 +55,7 @@
     const view=viewState(category),label=tabs[category];
     return `<div class="ex-catalog-tools"><h2>${label}</h2><div class="ex-catalog-tools-actions">
       <label class="ex-catalog-search">${icon('search')}<input type="search" data-ex-search aria-label="搜索${label}" placeholder="搜索${label}" value="${h(view.query)}"></label>
-      <a href="#settings/extensions/${category}">扩展设置</a>${action}</div></div><div data-ex-results>${catalogResults(category)}</div>`;
+      ${action}</div></div><div data-ex-results>${catalogResults(category)}</div>`;
   }
   function catalogDetail(category){
     const [, , action, encoded]=location.hash.split('/');
@@ -65,7 +66,7 @@
   const catalogBack=category=>`<a class="detail-back" href="#extensions/${category}">返回${tabs[category]}</a>`;
   function versionHistory(row, kind){
     const versions=v.data.versions.filter(r=>r.owner===row.id&&r.revision!==row.revision);
-    return versions.length?`<details><summary>历史版本与回退</summary>${versions.map(r=>btn('恢复 '+short(r.revision),'restore-'+kind,row.id,'data-revision="'+h(r.revision)+'"')).join('')}</details>`:'';
+    return versions.length?`<details><summary>历史版本与回退</summary>${versions.map((r,i)=>btn('恢复 '+stamp(r.updated)+(versions.filter(item=>stamp(item.updated)===stamp(r.updated)).length>1?' · 第 '+(i+1)+' 项':''),'restore-'+kind,row.id,'data-revision="'+h(r.revision)+'"')).join('')}</details>`:'';
   }
   const sceneLimits={name:100,prompt:16000,output:4000};
   function sceneField(label,name,value,rows){
@@ -124,20 +125,19 @@
         const missing=bindings.filter(b=>!b?.enabled).length;
         return `<article class="ex-card">
           <div class="ex-card-title"><h3>${h(p.name)}</h3>${status(p.enabled)}</div>
-          <div class="ex-tags">${p.default&&p.enabled?'<span>当前场景默认</span>':''}${counts.get(nameKey(p))>1?`<span>版本 ${h(short(p.revision))}</span>`:''}${bindings.length?`<span>${bindings.length} 项能力</span>`:''}</div>
-          <p class="ex-description">${h(p.prompt||'未填写提示词')}</p>
+          <div class="ex-tags">${p.default&&p.enabled?'<span>当前场景默认</span>':''}${counts.get(nameKey(p))>1?`<span>更新于 ${h(stamp(p.updated))}</span>`:''}${bindings.length?`<span>${bindings.length} 项能力</span>`:''}</div>
           ${missing?`<p class="ex-error">${missing} 项能力缺失或已停用，需调整后才能使用。</p>`:''}
           <details><summary>提示词与输出要求</summary>
             <p class="ex-description">${h(p.prompt||'未填写提示词')}</p><strong>输出要求</strong>
             <p class="ex-description">${h(p.output||'未填写')}</p>
             ${bindings.map(b=>`<span class="ex-inline-tag">${h(b?.name||'已移除能力')}</span>`).join('')}
-            <p class="ex-note">版本 ${short(p.revision)}</p>
+            <p class="ex-note">更新于 ${h(stamp(p.updated))}</p>
           </details>
           <div class="ex-actions">${btn('编辑','edit-scene',p.id)}${!p.default&&p.enabled?btn('设为默认','default-scene',p.id):''}${btn(p.enabled?'停用':'启用','toggle-scene',p.id)}${btn('移除','remove-scene',p.id)}</div>
         </article>`;
       }).join('')||empty('没有预设，将使用工作端原有配置。')}</section>`;
     }).join('');
-    return `<div class="ex-intro"><div><h1>场景与能力预设</h1></div>${btn('新建预设','new-scene','','class="primary"')}</div><div class="ex-grid ex-scenes">${cards}</div>`;
+    return `<div class="ex-intro"><div><h2>场景与能力预设</h2></div><a href="#settings/extensions/sharing">分享或导入预设</a>${btn('新建预设','new-scene','','class="primary"')}</div><div class="ex-grid ex-scenes">${cards}</div>`;
   }
   function bundleEditor(kind){
     if(!v.edit)return '';const e=v.edit.row;
@@ -148,7 +148,7 @@
     if(v.edit)return catalogBack(category)+bundleEditor(kind);
     if(detail===null)return catalogBack(category)+empty('此条配置已不存在。');
     if(!detail)return catalogPage(category,btn(kind==='skill'?'导入技能':'导入插件包','new-bundle',kind,'class="primary"'));
-    return `${catalogBack(category)}<div class="ex-detail">${[detail].map(c=>`<article class="ex-card" data-ext-record="${h(c.id)}"><div class="ex-card-title"><h2>${h(c.name)}</h2>${status(c.enabled)}</div><p class="ex-description">${h(c.skills[0]?.description||c.source)}</p><div class="ex-tags"><span>${c.skills.length} Skills</span><span>${Object.keys(c.servers).length} MCP</span><span>${short(c.content_hash)}</span></div>${note('来源：'+c.source)}${c.warnings.map(w=>`<p class="ex-warning">${h(w)}</p>`).join('')}<details><summary>内容和版本</summary>${c.skills.map(s=>`<h3>${h(s.name)}</h3><p>${h(s.description)}</p><pre class="ex-skill-body">${h(s.body)}</pre>`).join('')}${Object.entries(c.servers).map(([name,config])=>`<h3>${h(name)}</h3>${raw(config)}${btn('添加到 MCP 管理','register-server',c.id,'data-server="'+h(name)+'"')}`).join('')}${note('版本：'+c.revision)}${note('原文件夹：'+c.source_path)}${note('保存位置：'+c.path)}</details>${versionHistory(c,'bundle')}<div class="ex-actions">${btn(c.enabled?'停用':'启用','toggle-bundle',c.id)}${btn('更新版本','edit-bundle',c.id)}${btn('移除','remove-bundle',c.id)}</div></article>`).join('')||empty('暂无已导入的项目。')}</div>${note('启用后可在场景预设中选用。官方工作端的全局插件需在该工作端单独管理。')}`;
+    return `${catalogBack(category)}<div class="ex-detail">${[detail].map(c=>`<article class="ex-card" data-ext-record="${h(c.id)}"><div class="ex-card-title"><h2>${h(c.name)}</h2>${status(c.enabled)}</div><p class="ex-description">${h(c.skills[0]?.description||c.source)}</p><div class="ex-tags"><span>${c.skills.length} Skills</span><span>${Object.keys(c.servers).length} MCP</span></div>${note('来源：'+c.source)}${c.warnings.map(w=>`<p class="ex-warning">${h(w)}</p>`).join('')}<details><summary>内容和版本</summary>${c.skills.map(s=>`<h3>${h(s.name)}</h3><p>${h(s.description)}</p><pre class="ex-skill-body">${h(s.body)}</pre>`).join('')}${Object.entries(c.servers).map(([name,config])=>`<h3>${h(name)}</h3>${raw(config)}${btn('添加到 MCP 管理','register-server',c.id,'data-server="'+h(name)+'"')}`).join('')}${note('版本：'+c.revision)}${note('原文件夹：'+c.source_path)}${note('保存位置：'+c.path)}</details>${versionHistory(c,'bundle')}<div class="ex-actions">${btn(c.enabled?'停用':'启用','toggle-bundle',c.id)}${btn('更新版本','edit-bundle',c.id)}${btn('移除','remove-bundle',c.id)}</div></article>`).join('')||empty('暂无已导入的项目。')}</div>${note('启用后可在场景预设中选用。官方工作端的全局插件需在该工作端单独管理。')}`;
   }
   function mcpEditor(){
     if(!v.edit)return '';
@@ -229,13 +229,70 @@
     return `${catalogBack('mcp')}<div class="ex-detail">${[detail].map(e=>{
       const pending=checking(e),tools=v.data.checked_tools[e.id],checked=Array.isArray(tools);
       const available=checked&&tools.length>0&&!pending;
-      return `<article class="ex-card"><div class="ex-card-title"><h2>${h(e.name)}</h2>${status(e.enabled)}</div>${note(e.source)}<p class="ex-endpoint">${h(e.config.url||e.config.command)}</p><div class="ex-tags"><span>${e.config.transport==='http'?'HTTP':'本地 stdio'}</span><span>${pending?'正在检查':!checked?'尚未检查':available?tools.length+' 个工具 · 检查通过':'暂无可调用工具'}</span><span>版本 ${short(e.revision)}</span></div><div class="ex-actions">${btn(e.enabled?'停用':'启用','toggle-mcp',e.id)}${btn('编辑','edit-mcp',e.id)}${e.enabled&&!pending?btn('连接检查','check-mcp',e.id):''}${btn('移除','remove-mcp',e.id)}</div>${available?`<details><summary>${e.enabled?'工具目录 / 调用一次':'工具目录'}</summary>${tools.map(t=>`<div class="ex-tool"><h3>${h(t.title||t.name)}</h3><code>${h(t.name)}</code><p>${h(t.description||'未提供说明')}</p><details><summary>参数格式</summary>${raw(t.inputSchema||{})}</details></div>`).join('')}${e.enabled?`<form data-ex-call="${h(e.id)}"><label class="ex-field"><span>工具</span><select name="tool" aria-label="工具">${options(tools.map(t=>[t.name,t.name]),tools[0].name)}</select></label><label class="ex-field"><span>使用任务</span><select name="context">${options([['','单独手动调用'],...v.data.contexts.map(c=>[c.attempt_id,c.task_id+' / '+c.attempt_id])],'')}</select></label>${text('调用参数（JSON 对象）','arguments','{}',3)}<button type="submit">调用一次</button></form>`:''}</details>`:''}<details><summary>连接、依赖与权限</summary>${raw({config:e.config,dependencies:e.dependencies,permissions:e.permissions,bundle:e.bundle})}</details>${versionHistory(e,'mcp')}</article>`;
+      return `<article class="ex-card"><div class="ex-card-title"><h2>${h(e.name)}</h2>${status(e.enabled)}</div>${note(e.source)}<p class="ex-endpoint">${h(e.config.url||e.config.command)}</p><div class="ex-tags"><span>${e.config.transport==='http'?'HTTP':'本地 stdio'}</span><span>${pending?'正在检查':!checked?'尚未检查':available?tools.length+' 个工具 · 检查通过':'暂无可调用工具'}</span></div><div class="ex-actions">${btn(e.enabled?'停用':'启用','toggle-mcp',e.id)}${btn('编辑','edit-mcp',e.id)}${e.enabled&&!pending?btn('连接检查','check-mcp',e.id):''}${btn('移除','remove-mcp',e.id)}</div>${available?`<details><summary>${e.enabled?'工具目录 / 调用一次':'工具目录'}</summary>${tools.map(t=>`<div class="ex-tool"><h3>${h(t.title||t.name)}</h3><code>${h(t.name)}</code><p>${h(t.description||'未提供说明')}</p><details><summary>参数格式</summary>${raw(t.inputSchema||{})}</details></div>`).join('')}${e.enabled?`<form data-ex-call="${h(e.id)}"><label class="ex-field"><span>工具</span><select name="tool" aria-label="工具">${options(tools.map(t=>[t.name,t.name]),tools[0].name)}</select></label><label class="ex-field"><span>使用任务</span><select name="context">${options([['','单独手动调用'],...v.data.contexts.map(c=>[c.attempt_id,c.task_id+' / '+c.attempt_id])],'')}</select></label>${text('调用参数（JSON 对象）','arguments','{}',3)}<button type="submit">调用一次</button></form>`:''}</details>`:''}<details><summary>连接、依赖与权限</summary>${raw({config:e.config,dependencies:e.dependencies,permissions:e.permissions,bundle:e.bundle})}</details>${versionHistory(e,'mcp')}</article>`;
     }).join('')||empty('暂无 MCP 服务。')}</div><details><summary>官方伙伴支持的任务 MCP 路由</summary>${raw(v.data.partner_releases.map(r=>({partner:r.partner_id,version:r.version,mcp:r.mcp||null})))}</details><div class="ex-footnote">本地服务使用当前系统账号权限。手动调用只发送填写的参数。</div>`;
   }
+  const providers={codex:'ChatGPT',deepseek:'DeepSeek',claude:'Claude',qwen:'Qwen',grok:'Grok',gemini:'Gemini',kimi:'Kimi',glm:'GLM'};
+  const loadStates={FROZEN:'等待工作端加载',NATIVE_INPUT_ACCEPTED:'已接收配置',NATIVE_OBSERVED:'已返回能力目录',FAILED:'失败',SUCCEEDED:'成功',UNKNOWN:'待核对',RUNNING:'运行中',QUEUED:'排队中',STOP_REQUESTED:'正在停止',STOPPED:'已停止',CANCELLED:'已取消'};
+  const mcpHistory=()=>location.hash.split('/')[2]==='mcp';
+  function historyIssue(r,mcp,expanded=false){
+    if(r.state!=='FAILED')return '';
+    const line=String(r.error||'').trim().split(/\r?\n/,1)[0];
+    const chars=Array.from(line);
+    const reason=chars.length>52?chars.slice(0,52).join('')+'…':line;
+    const connection=mcp&&v.data.extensions?.some(e=>e.id===r.extension.id);
+    const action=connection?'#extensions/mcp/view/'+encodeURIComponent(r.extension.id):
+      !expanded&&r.task_id?'#work/task/'+encodeURIComponent(r.task_id):'';
+    return '<div class="ex-issue"><span>'+h((expanded?r.error:reason)||'未收到失败原因')+'</span>'+
+      (action?'<a href="'+h(action)+'">'+(connection?'查看连接':'打开工作')+'</a>':'')+'</div>';
+  }
+  function historyRows(){
+    const mcp=mcpHistory(),rows=mcp?(v.data.filteredRuns||v.data.runs):v.data.scenes.loads;
+    const q=v.searchRecords.trim().toLocaleLowerCase();
+    const parts=rows.map(r=>{
+      const title=mcp?r.extension.name:r.preset.name,
+        label=mcp?(r.operation==='call'?r.tool||'调用工具':'连接检查'):providers[r.provider]||r.provider;
+      const source=v.data.display_sources?.[r.task_id]||r;
+      const context=[source.project_name,source.chat_title].filter(Boolean).join(' · ');
+      if(q&&![title,label,context,r.task_id,loadStates[r.state]].some(s=>String(s||'').toLocaleLowerCase().includes(q)))return '';
+      const tone=r.state==='FAILED'?'error':['SUCCEEDED','NATIVE_OBSERVED'].includes(r.state)?'ok':r.state==='FROZEN'?'waiting':'pending';
+      return `<article class="ex-entry">
+        <details data-history-id="${h(r.id)}">
+          <summary><span class="ex-item"><strong>${h(title)}</strong><small>${h(label)}</small></span>
+            <span class="ex-state" data-tone="${tone}">${h(loadStates[r.state]||'状态待核对')}</span>
+            <time>${h(stamp(r.updated||r.finished||r.at||r.created))}</time></summary>
+          <div class="ex-history-content">
+            ${r.state==='FAILED'?historyIssue(r,mcp,true):r.error?`<p class="ex-error">${h(r.error)}</p>`:''}
+            ${context?`<p>${h(context)}</p>`:''}
+            ${!mcp?note('配置包含 '+r.skills.length+' 项技能和 '+r.mcp.length+' 个 MCP 服务'):''}
+            ${r.task_id?`<div class="ex-actions"><a href="#work/task/${encodeURIComponent(r.task_id)}">打开工作</a><a href="#control/task/${encodeURIComponent(r.task_id)}">查看运行事件</a></div>`:''}
+            <details><summary>${mcp?'查看输入、工具和结果':'查看实际回执'}</summary>${raw(r)}</details>
+          </div>
+        </details>
+        ${historyIssue(r,mcp)}
+        ${mcp&&activeRun(r)?btn('停止','stop',r.id):''}
+      </article>`;
+    }).join('');
+    return parts?`<div class="ex-log-list">${parts}</div>`:empty(q||mcp&&v.taskFilter?'没有匹配的记录。':mcp?'尚无 MCP 检查或调用记录。':'尚无场景加载记录。');
+  }
+  function failureCount(){
+    const count=(v.data.runs||[]).filter(r=>r.state==='FAILED').length;
+    return count?'近期 '+count+' 次失败':'';
+  }
   function records(){
-    const filter=`<form id="ex-filter">${input('按任务标识筛选 MCP 记录','task',v.taskFilter)}<button type="submit">筛选</button>${v.taskFilter?btn('显示最近记录','clear-filter'):''}</form>`;
-    const labels={FROZEN:'配置已保存，等待工作端',NATIVE_INPUT_ACCEPTED:'原生输入已接收',NATIVE_OBSERVED:'已收到原生目录',FAILED:'失败',SUCCEEDED:'成功',UNKNOWN:'状态待核对',RUNNING:'正在连接',QUEUED:'等待运行',STOP_REQUESTED:'正在停止'};
-    return `<div class="ex-intro"><div><h1>加载与操作记录</h1><p>配置保存、原生加载、工具执行分别记录。</p></div>${btn('刷新','refresh')}</div><h2>场景能力加载</h2>${v.data.scenes.loads.map(r=>`<article class="ex-card"><div class="ex-card-title"><h3>${h(r.preset.name)} · ${h(r.provider)}</h3><span>${h(labels[r.state]||r.state)}</span></div>${note('更新于 '+new Date(r.updated*1000).toLocaleString())}<p>${r.skills.length} Skills / ${r.mcp.length} MCP</p><div class="ex-actions"><a href="#work/task/${h(r.task_id)}">打开工作</a><a href="#control/task/${h(r.task_id)}">原生控制与事件</a></div><details><summary>实际回执</summary>${raw(r)}</details></article>`).join('')||empty('尚无加载记录。')}<h2>MCP 检查与调用</h2>${filter}${(v.data.filteredRuns||v.data.runs).map(r=>`<article class="ex-card"><div class="ex-card-title"><h3>${h(r.extension.name)} · ${r.operation==='call'?'调用工具':'连接检查'}</h3><span>${h(labels[r.state]||r.state)}</span></div>${r.error?`<p class="ex-error">${h(r.error)}</p>`:''}${['QUEUED','RUNNING','STOP_REQUESTED'].includes(r.state)?btn('停止','stop',r.id):''}<details><summary>准确输入、工具目录与结果</summary>${raw(r)}</details></article>`).join('')||empty('尚无操作记录。')}`;
+    const mcp=mcpHistory();
+    return `<section class="ex-history">
+      <header><nav aria-label="记录分类">
+        <a href="#extensions/records" ${!mcp?'aria-current="page"':''}>场景加载</a>
+        <a href="#extensions/records/mcp" ${mcp?'aria-current="page"':''}>MCP 检查与调用<small data-history-failures>${failureCount()}</small></a>
+      </nav>${btn('刷新','refresh')}</header>
+      <div class="ex-log-controls">
+        <label class="ex-catalog-search"><input type="search" aria-label="搜索加载与操作记录" placeholder="搜索名称、项目或聊天" data-history-search value="${h(v.searchRecords)}"></label>
+        ${mcp?`<details ${v.taskFilter?'open':''}><summary>按任务编号查询</summary><form id="ex-filter">${input('任务编号','task',v.taskFilter)}
+          <button type="submit">查询</button>${v.taskFilter?btn('显示最近记录','clear-filter'):''}</form></details>`:''}
+      </div>
+      <div data-history-results>${historyRows()}</div>
+    </section>`;
   }
   function showRecord(id){
     const row=[...$('#main').querySelectorAll('[data-ext-record]')].find(node=>node.dataset.extRecord===id);
@@ -251,7 +308,7 @@
     alert.textContent=message;alert.hidden=!message;
     if(message)alert.scrollIntoView({block:'nearest'});
   }
-  function draw(){if(location.hash.startsWith('#extensions'))$('#main').innerHTML=`<div class="ex-page"><h1 class="ex-page-title">插件与 Skills</h1><nav class="ex-tabs" aria-label="能力管理">${Object.entries(tabs).map(([id,name])=>`<a href="#extensions/${id}" aria-current="${id===tab()?'page':'false'}">${name}</a>`).join('')}</nav><p class="ex-error" data-ex-alert role="alert" ${v.error?'':'hidden'}>${h(v.error)}</p>${tab()==='scenes'?scenes():tab()==='skills'?bundles('skill'):tab()==='plugins'?bundles('plugin'):tab()==='mcp'?mcp():records()}</div>`;}
+  function draw(){if(location.hash.startsWith('#extensions'))$('#main').innerHTML=`<div class="ex-page"><h1 class="ex-page-title">插件与 Skills</h1><nav class="ex-tabs" aria-label="能力管理">${Object.entries(tabs).map(([id,name])=>`<a href="#extensions/${id}" aria-current="${id===tab()?'page':'false'}">${name}</a>`).join('')}<a href="#settings/extensions/tools">自定义工具</a><a href="#settings/extensions/native">伙伴自带能力</a></nav><p class="ex-error" data-ex-alert role="alert" ${v.error?'':'hidden'}>${h(v.error)}</p>${tab()==='scenes'?scenes():tab()==='skills'?bundles('skill'):tab()==='plugins'?bundles('plugin'):tab()==='mcp'?mcp():records()}</div>`;}
   function applyEditorLink(data, route){
     const [,category,action,encodedId]=route.split('/');
     const type={skills:'skill',plugins:'plugin',mcp:'mcp',scenes:'scene'}[category];
@@ -279,6 +336,7 @@
     const seq=++v.seq, route=location.hash;
     const changed=v.route!==route;
     if(changed){
+      if(tab()==='records'){v.searchRecords='';v.taskFilter='';}
       ++visit;v.route=route;v.edit=null;v.path='';v.error='';
       $('#main').scrollTop=0;
       // These tabs and their detail views share a single versioned catalogue.
@@ -289,15 +347,18 @@
       $('#main').innerHTML='<div class="loading" role="status">正在读取扩展…</div>';
     }
     currentRead=new AbortController();
-    const options={signal:currentRead.signal},filter=tab()==='records'&&v.taskFilter;
+    const options={signal:currentRead.signal},filter=tab()==='records'&&mcpHistory()&&v.taskFilter;
     try{
-      const [data,filtered]=await Promise.all([call('extensions',options),
-        filter?call('extensions?task_id='+encodeURIComponent(filter),options):null]);
+      const [data,filtered]=await Promise.all([call(tab()==='records'?'extensions?view=history':'extensions',options),
+        filter?call('extensions?view=history&task_id='+encodeURIComponent(filter),options):null]);
       if(seq!==v.seq||route!==location.hash||!route.startsWith('#extensions'))return;
       if(poll&&(v.edit||v.busy))return;
-      if(filtered)data.filteredRuns=filtered.runs;
-      const unchanged=poll&&v.data&&JSON.stringify([data.scenes.loads,data.filteredRuns||data.runs])===
-        JSON.stringify([v.data.scenes.loads,v.data.filteredRuns||v.data.runs]);
+      if(filtered){
+        data.filteredRuns=filtered.runs;
+        data.display_sources={...data.display_sources,...filtered.display_sources};
+      }
+      const unchanged=poll&&v.data&&JSON.stringify([data.scenes.loads,data.filteredRuns,data.runs,data.display_sources])===
+        JSON.stringify([v.data.scenes.loads,v.data.filteredRuns,v.data.runs,v.data.display_sources]);
       v.data=data;
       // Returning from records before the next poll must not freeze an
       // unfinished check in the five-second catalogue cache.
@@ -307,7 +368,15 @@
       if(!unchanged){
         const input=poll&&$('#ex-filter [name=task]'),focused=input&&input===document.activeElement;
         const start=focused&&input.selectionStart,end=focused&&input.selectionEnd;
-        if(poll&&tab()==='mcp'&&$('[data-ex-results]'))$('[data-ex-results]').innerHTML=catalogResults('mcp');
+        if(poll&&tab()==='records'&&$('[data-history-results]')){
+          const results=$('[data-history-results]');
+          const expanded=new Map([...results.querySelectorAll('[data-history-id][open]')].map(d=>[d.dataset.historyId,!!d.querySelector('details[open]')]));
+          $('[data-history-failures]').textContent=failureCount();
+          results.innerHTML=historyRows();
+          for(const d of results.querySelectorAll('[data-history-id]')){
+            if(expanded.has(d.dataset.historyId)){d.open=true;d.querySelector('details').open=expanded.get(d.dataset.historyId);}
+          }
+        }else if(poll&&tab()==='mcp'&&$('[data-ex-results]'))$('[data-ex-results]').innerHTML=catalogResults('mcp');
         else draw();
         if(input){
           const replacement=$('#ex-filter [name=task]');
@@ -369,6 +438,11 @@
     Object.assign(viewState(tab()),{query:event.target.value,page:1});
     updateCatalog();
   });
+  document.addEventListener('input',event=>{
+    if(!event.target.matches('[data-history-search]')||tab()!=='records')return;
+    v.searchRecords=event.target.value;
+    $('[data-history-results]').innerHTML=historyRows();
+  });
   document.addEventListener('click',async event=>{
     if(v.edit?.type==='scene'&&location.hash.startsWith('#extensions/scenes')){
       const link=event.target.closest('.ex-tabs a');
@@ -413,7 +487,7 @@
     if(action.startsWith('toggle-'))return command(action==='toggle-scene'?'scene.enable':action==='toggle-bundle'?'capability.enable':'extension.enable',{...version,enabled:!row.enabled});
     if(action.startsWith('remove-'))return command(action==='remove-scene'?'scene.remove':action==='remove-bundle'?'capability.remove':'extension.remove',version,'从列表移除；已有工作版本、历史记录和原文件保留。');
     if(action==='register-server')return command('extension.save',{name:(row.name+'-'+el.dataset.server).slice(0,64),source:row.source,config:row.servers[el.dataset.server],bundle:{id:row.id,revision:row.revision,server:el.dataset.server}});
-    if(action==='check-mcp'){if(await command('extension.run',{...version,operation:'check'},'连接此服务并读取工具目录；不调用工具、不发送模型请求。'))location.hash='#extensions/records';}
+    if(action==='check-mcp'){if(await command('extension.run',{...version,operation:'check'},'连接此服务并读取工具目录；不调用工具、不发送模型请求。'))location.hash='#extensions/records/mcp';}
   });
   document.addEventListener('input',e=>{
     const form=e.target.form;
@@ -455,7 +529,7 @@
         if(!grant||location.hash!==origin)return;
         payload.authorization_id=grant.receipt.authorization_id;
       }
-      if(await command('extension.run',payload,context?null:'只发送填写的准确参数，调用此工具一次。'))location.hash='#extensions/records';
+      if(await command('extension.run',payload,context?null:'只发送填写的准确参数，调用此工具一次。'))location.hash='#extensions/records/mcp';
     }catch(e){showError(e.message);}
   });
   window.addEventListener('hashchange',()=>{v.edit=null;v.path='';v.error='';});

@@ -5,7 +5,7 @@ import { NativeSelect } from '../components/ui/native-select';
 import { coreClient } from '../core/client';
 import { apiVendors } from '../lib/api-credit';
 import { chatApiNames } from '../lib/partner-labels';
-import { SettingsPartners } from './partners';
+import { ConnectionCatalogStatus, SettingsPartners } from './partners';
 import { ApiKeyPicker, changeApiKey, keyRef, type ApiKeyInfo } from './api-key-manager';
 import './connection-setup.css';
 
@@ -236,7 +236,8 @@ export function ConnectionSetup({ initialStatus, initialMode='work', initialChat
         </div>
         <p>{chatApiProvider==='kimi'?'Kimi 讨论或工作端无法接话时':'工作端无法接话时'}由同厂商 API 补位，按用量计费。{chatApiProvider==='kimi'&&'请使用 Moonshot 国际开放平台的 Key，Kimi Code 订阅不适用。'}</p>
         {pendingKeys.map(item=><Button key={item.id} type="button" variant="outline" disabled={locked} onClick={()=>void checkKeyReceipt(item.id,item.kind)}>核对原保存</Button>)}
-        {chatKeyFeedback&&<p role="status">{chatKeyFeedback}</p>}
+        {status.chat_api_connections?.[chatApiProvider]&&<ConnectionCatalogStatus chatProvider={chatApiProvider}/>}
+          {chatKeyFeedback&&<p role="status">{chatKeyFeedback}</p>}
       </div>:<SettingsPartners mode={mode} refreshRevision={partnerRefresh} onReady={setPartnerReady} onApiBusy={setSavingChatKey} onApiChange={updateApiStatus}/>}
       {error && <p className="wd-connect-error" role="alert">{error}</p>}
       <footer className="wd-connect-footer">

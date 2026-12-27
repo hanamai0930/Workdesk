@@ -22,7 +22,7 @@ const tierNames:Record<string,string>={fast:'快速',standard:'标准'};
 const modelLabel=(value:any)=>[providers[value?.provider]||value?.provider,value?.model].filter(Boolean).join(' · ');
 const configurationLabel=(value:any)=>value.kind==='partner_connection'?value.name:`思考 ${effortNames[value.effort]||value.effort} · ${tierNames[value.tier]||value.tier} · 配置 ${value.id.split(':').at(-1).slice(0,8)}`;
 const parserKey=(row:any)=>row.id||JSON.stringify([row.selection?.connection_id,String(row.selection?.connection_revision),row.model,row.selection?.effort,row.selection?.tier]);
-const states:any={PARSING:'正在解析',WAITING_INPUT:'等待具体条件',NEEDS_RECONCILIATION:'原回合待核对',APPLIED:'已处理',FAILED:'处理失败',CANCELLED:'已取消'};
+const states:any={COMPLETED:'已完成',PARSING:'正在解析',WAITING_INPUT:'等待具体条件',NEEDS_RECONCILIATION:'原回合待核对',APPLIED:'已处理',FAILED:'处理失败',CANCELLED:'已取消'};
 const effects:any={APPLICATION_APPEARANCE:'应用界面外观',NEW_WORK_ONLY:'该场景以后创建的工作',FUTURE_MEMBER_SELECTIONS:'以后选择该模型配置的工作',DEVELOPMENT_WORK_REGISTERED:'已登记开发工作，尚未修改程序',READ_ONLY_SEARCH:'仅查找，未安装',SELECTED_SCENE_NEW_WORK_ONLY:'所选场景以后创建的工作'};
 
 function ManagementField({ label, compact, children }: { label: string; compact: boolean; children: ReactNode }) {
@@ -91,31 +91,60 @@ export function ManagementForm({ data, draft, busy, pending, error, onField, com
   </form>;
 }
 
+const operations:Record<string,string>={
+  'settings.appearance.save':'调整外观','scene.save':'更新预设','resource.member-save':'调整模型配置',
+  'development.register':'登记开发工作','skill.search':'查找技能','skill.install':'安装技能',
+  'management.restore':'撤回变更',wait:'等待补充'
+};
+function requestLabel(row:any){
+  const subject=row.scope.kind==='member'?modelLabel(row.target):row.target?.name;
+  const action=operations[row.proposal?.operation]||operations[row.outcome?.command]||effects[row.effect];
+  return [action,subject].filter(Boolean).join(' · ')||'管理请求';
+}
 export function ManagementPage(props: any) {
   const {data,busy,pending,focusRecord}=props;
   const records=data?.requests||[];
   const recordsRef=useRef<HTMLElement>(null);
-  const hasFocusRecord=records.some((row:any)=>row.id===focusRecord);
+  const row=records.find((r:any)=>r.id===focusRecord);
+  const hasFocusRecord=!!row;
+  const previous=useRef<string|undefined>(undefined);
+  const composing=!!props.draft.text&&!focusRecord;
   useEffect(()=>{
-    if(!focusRecord)return;
+    if(!focusRecord){
+      if(previous.current){
+        const original=[...recordsRef.current?.querySelectorAll<HTMLElement>('[data-record-link]')||[]]
+          .find(link=>link.dataset.recordLink===previous.current);
+        if(original){original.focus({preventScroll:true});original.scrollIntoView({block:'nearest'});previous.current=undefined;}
+      }
+      return;
+    }
+    previous.current=focusRecord;
     const record=Array.from(recordsRef.current?.querySelectorAll<HTMLElement>('[data-management-record]')||[])
       .find(item=>item.dataset.managementRecord===focusRecord);
     record?.scrollIntoView({block:'nearest'});
     record?.focus({preventScroll:true});
   },[focusRecord,hasFocusRecord]);
   return <section className="wd-management" data-react-management>
-    <header><a href="#settings/records">返回数据与记录</a><h1>{props.draft.text?'确认管理请求':'管理记录'}</h1>
+    <header>{focusRecord?<a href="#management">返回管理记录</a>:<a href="#settings/records">返回数据与记录</a>}<h1>{composing?'确认管理请求':focusRecord?'管理请求详情':'管理记录'}</h1>
       {!props.draft.text&&<Button variant="outline" data-management="refresh" disabled={busy}>刷新记录</Button>}
     </header>
-    {props.draft.text?<Card className="wd-management-compose"><ManagementForm {...props}/></Card>:<>
+    {composing?<Card className="wd-management-compose"><ManagementForm {...props}/></Card>:<>
       {props.error&&<p role="alert" className="wd-management-error">{props.error}</p>}
       <div className="wd-management-actions">
         {pending&&<Button data-management="receipt" disabled={busy}>核对原命令</Button>}
 
       </div>
     </>}
-    <section ref={recordsRef} aria-labelledby="management-records-title"><h2 id="management-records-title">请求与变化记录</h2>{records.length===0&&<p className="wd-management-empty">暂无管理记录。可以从聊天中的本人消息发起管理请求。</p>}
-      {records.map((row:any)=><Card key={row.id} className="wd-management-record" data-management-record={row.id} tabIndex={focusRecord===row.id?-1:undefined}>
+    {!composing&&<section ref={recordsRef} aria-label="管理请求">
+      {!data?<p role="status">正在读取管理记录…</p>:focusRecord&&!row?<p role="status">找不到这条管理请求。</p>:
+        !records.length&&<p className="wd-management-empty">暂无管理记录。</p>}
+      {!focusRecord&&records.map((row:any)=><a className="wd-management-brief" key={row.id} data-record-link={row.id}
+        href={'#management/'+encodeURIComponent(row.id)}>
+        <strong>{names[row.scope.kind]||'管理请求'}</strong>
+        <span>{requestLabel(row)}</span>
+        <span>{states[row.state]||row.state}</span><time>{new Date(row.created*1000).toLocaleString()}</time>
+      </a>)}
+      {row&&<Card key={row.id} className="wd-management-record" data-management-record={row.id} tabIndex={-1}>
         <div className="wd-management-record-head"><strong>{names[row.scope.kind]}</strong><span>{states[row.state]||row.state}</span><time>{new Date(row.created*1000).toLocaleString()}</time></div>
         <p className="wd-management-request">{row.text}</p><p>作用范围：{row.scope.kind==='member'?modelLabel(row.target):row.target?.name||names[row.scope.kind]}{row.target?.revision!=null?` · 提交时版本 ${row.target.revision}`:''}</p>
         {row.parser_selection&&<p>解析模型：{modelLabel(row.parser_selection)}</p>}
@@ -125,9 +154,9 @@ export function ManagementPage(props: any) {
         {row.outcome?.matches?.length===0&&<p>在当前公开目录中没有匹配条目。</p>}
         {row.outcome?.preview&&<div className="wd-management-preview"><p>已安装版本：{row.outcome.preview.name} · {row.outcome.preview.origin.commit}</p><a href={row.outcome.preview.origin.url} target="_blank" rel="noopener noreferrer">查看固定来源</a><details><summary>准确文件预览与内容校验</summary><ul>{row.outcome.preview.files.map((f:any)=><li key={f.path}>{f.path} · {f.bytes} 字节<small>{f.sha256}</small></li>)}</ul></details></div>}
         {row.outcome?.href&&<a href={row.outcome.href}>打开已登记的开发工作</a>}
-        <div className="wd-management-actions">{['PARSING','NEEDS_RECONCILIATION'].includes(row.state)&&<Button variant="outline" data-management="check" data-id={row.id} data-revision={row.revision} disabled={busy}>核对原回合</Button>}{!['APPLIED','CANCELLED'].includes(row.state)&&<Button variant="outline" data-management="cancel" data-id={row.id} data-revision={row.revision} disabled={busy}>取消请求</Button>}{row.state==='APPLIED'&&row.outcome?.restore&&row.scope.kind!=='development'&&<Button variant="outline" data-management="restore" data-id={row.id} disabled={busy}>预览撤回请求</Button>}{row.task_id&&<a href={`#work/task/${row.task_id}`}>解析回合记录</a>}</div>
+        <div className="wd-management-actions">{['PARSING','NEEDS_RECONCILIATION'].includes(row.state)&&<Button variant="outline" data-management="check" data-id={row.id} data-revision={row.revision} disabled={busy}>核对原回合</Button>}{!['APPLIED','COMPLETED','CANCELLED'].includes(row.state)&&<Button variant="outline" data-management="cancel" data-id={row.id} data-revision={row.revision} disabled={busy}>取消请求</Button>}{row.state==='APPLIED'&&row.outcome?.restore&&row.scope.kind!=='development'&&<Button variant="outline" data-management="restore" data-id={row.id} disabled={busy}>预览撤回请求</Button>}{row.task_id&&<a href={`#work/task/${row.task_id}`}>解析回合记录</a>}</div>
         <details><summary>提案与操作回执</summary><pre>{JSON.stringify({id:row.id,scope:row.scope,target:row.target,parser_selection:row.parser_selection,member_id:row.member_id,selection:row.selection,authorization:row.authorization,proposal:row.proposal,evidence:row.evidence,outcome:row.outcome},null,2)}</pre></details>
-      </Card>)}
-    </section>
+      </Card>}
+    </section>}
   </section>;
 }

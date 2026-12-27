@@ -466,7 +466,7 @@ function LibraryNavigation({scope,data,view,busy,draftProject,onProjectRemoved,o
         {!projectArchived(menu.project)&&action('在这里新建聊天',<Plus/>,()=>onNew(menu.project.id),disabled)}
         {hasOverview(menu.project)&&action('项目总览',<ListTree/>,()=>onOverview(menu.project.id))}
         {action('查看工作区',<FolderOpen/>,()=>setDirectoryId(menu.project.id))}
-        {action('项目文件',<LibraryBig/>,()=>{location.hash='#files/'+encodeURIComponent(menu.project.id);})}
+        {action('项目文件',<LibraryBig/>,()=>{location.hash='#resources/library?project_id='+encodeURIComponent(menu.project.id);})}
       </>}
       {categoryRoot&&!projectArchived(categoryRoot)&&action('设置项目分类',<Layers/>,()=>setCategoryAction({kind:'assign',project:categoryRoot}))}
       <hr/>

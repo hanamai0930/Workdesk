@@ -13,9 +13,12 @@
   .wd-partners { display:grid; gap:16px; min-width:0; }
   .wd-partners-detail { width:min(100%,752px); margin-inline:auto; gap:14px; }
   .wd-partners-directory { gap:17px; }
-  .wd-api-key-manager { min-width:0; border:1px solid var(--wk-line); border-radius:10px; background:var(--wk-bg); padding:5px 8px; }
-  .wd-api-key-manager>button { color:var(--wk-action); }
-  .wd-api-key-manager>button[aria-expanded="true"] svg:last-child { transform:rotate(180deg); }
+  .wd-api-key-manager .wd-api-key-panel { border:1px solid var(--wk-line); border-radius:12px; background:var(--wk-bg); padding:16px; gap:16px; }
+  .wd-api-key-row[aria-current=true] { background:var(--wk-hover); box-shadow:inset 3px 0 var(--wk-action); padding:12px; border-radius:8px; }
+  .wd-partners-history.wd-settings-card { padding:16px; }
+  .wd-partners-history h2 { margin-bottom:12px; font-size:16px; }
+  .wd-partners-history li+li { border-top:1px solid var(--wk-line); }
+  .wd-partners-detail>nav.wd-partners-filter { flex-wrap:wrap; max-width:100%; }
   .wd-api-key-panel,.wd-api-key-picker,.wd-api-key-form,.wd-api-key-confirm { display:grid; gap:10px; min-width:0; font-size:13px; }
   .wd-api-key-panel { padding:8px 10px; }
   .wd-api-key-panel p,.wd-api-key-picker p { margin:0; color:var(--wk-muted); font-size:13px; overflow-wrap:anywhere; }

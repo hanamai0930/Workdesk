@@ -20,8 +20,7 @@ const defaultDuties:Record<Strategy,string[]>={
   host_experts:['确定议题并汇总专家结论','独立检查事实、方法和依据','独立检查结构、表达和可读性'],
 };
 type MCPConnection = Connection & {capabilities?:{mcp_transports?:string[];mcp_project_trust?:boolean}};
-type CollaborationRead={extension:{revision:string; enabled:boolean}; records:{id:string; title:string; strategy:Strategy; state?:string; reason?:string; href:string; approvals?:WorkspaceApproval[]}[]};
-const flowState:Record<string,string>={RUNNING:'执行中',WAITING_APPROVAL:'等待审批',PAUSED:'已暂停',BLOCKED:'待处理',RESULTS_AVAILABLE:'成果已齐备',ACTION_REQUIRED:'待确认'};
+type CollaborationRead={extension:{revision:string;enabled:boolean}};
 
 type Assignment={id?:string;duty?:string};
 export type CollaborationHandle={show:()=>void;sendPrepared:()=>Promise<void>};
@@ -107,19 +106,16 @@ export function WorkspaceCollaboration({ref,currentProvider,currentConnection,se
   });
   useEffect(()=>{
     if(!open)return;
-    let active=true,looking=false;
-    const path='v1/workspace-collaboration?'+new URLSearchParams({id:view.chatId,channel:view.channel});
-    async function read(){
-      if(looking)return;
-      looking=true;
-      try {const value=await coreClient.request<CollaborationRead>(path);if(active)setData(value);}
-      catch {if(active)setError('无法读取伙伴协作。');}
-      finally {looking=false;}
-    }
-    void read();
-    const timer=window.setInterval(()=>void read(),2500);
-    return ()=>{active=false;window.clearInterval(timer);};
-  },[view.chatId,view.channel,open,refresh]);
+    // A new assignment only needs the extension state. Prior runs and
+    // permission requests belong to their own Work conversation.
+    let active=true;
+    setData(undefined);
+    void coreClient.request<CollaborationRead>('v1/workspace-collaboration').then(
+      value=>{if(active)setData(value);},
+      ()=>{if(active)setError('无法读取伙伴协作。');},
+    );
+    return ()=>{active=false;};
+  },[open,refresh]);
   function show(){
     if(disabled||busy||open)return;
     if(!pending&&instruction!==draftSource.current){
@@ -287,11 +283,6 @@ export function WorkspaceCollaboration({ref,currentProvider,currentConnection,se
       </section>
       {error&&<p role="alert">{error}<CreditIssueLinks message={error}/></p>}
       {pending&&<button type="button" className="secondary" disabled={busy} onClick={()=>void checkReceipt()}>核对原协作回执</button>}
-      {!!data?.records.length&&<details open={data.records.some(record=>record.approvals?.length)?true:undefined}><summary>最近的伙伴协作 · {data.records.length}</summary><ul>{data.records.map(record=><li key={record.id}>
-        <a href={record.href}>{record.title}</a> · {strategies[record.strategy]?.name} · {flowState[record.state||'']||record.state}
-        {record.reason&&record.state!=='RUNNING'&&<p>{record.reason}</p>}
-        <WorkspaceApprovals approvals={record.approvals} disabled={disabled} onRefresh={()=>update(value=>value+1)}/>
-      </li>)}</ul></details>}
       {data&&!data.extension.enabled&&<a href="#settings/extensions/mcp">启用伙伴协作</a>}
     </div>
   </>;

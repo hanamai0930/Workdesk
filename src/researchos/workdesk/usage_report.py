@@ -89,6 +89,7 @@ def chat_records(db, start, end):
             json_extract(value,'$.chat_api_key_binding.version') AS binding_version,
             json_extract(value,'$.chat_api_key_binding.source') AS binding_source,
             CASE WHEN json_extract(value,'$.workspace_reply')=1 THEN json_extract(value,'$.chat_id') END AS room_id,
+            CASE WHEN coalesce(json_extract(value,'$.workspace_reply'),0)=0 THEN json_extract(value,'$.chat_id') END AS legacy_chat_id,
             json_extract(value,'$.state') AS state, json_extract(value,'$.usage') AS usage,
             coalesce(json_extract(value,'$.config.model'),json_extract(value,'$.model')) AS model,
             json_extract(value,'$.created') AS created, json_extract(value,'$.model_requested_at') AS sent,
@@ -100,7 +101,8 @@ def chat_records(db, start, end):
     """, (start,end,start,end)):
         provider = row['provider'] or ('qwen' if (row['model'] or '').startswith('qwen') else 'deepseek')
         key = receipt_key(row['provider'], row['api_key_id'], row['binding_version'], row['binding_source'])
-        source = {'api_key_id': key, 'room_id': row['room_id']}
+        source = {'api_key_id': key, 'room_id': row['room_id'], 'legacy_chat_id': row['legacy_chat_id'],
+                  'provider_recorded': bool(row['provider'])}
         numbers = usage(json.loads(row['usage']) if row['usage'] else None)
         if row['sent'] is not None or row['official_at'] is not None or any(numbers[key] is not None for key in TOKEN_KEYS):
             at = row['official_at'] or row['sent'] or row['created']
@@ -109,7 +111,9 @@ def chat_records(db, start, end):
                 partner = provider_for(provider)['partner_id']
             except ValueError:
                 partner = provider
-            yield record(provider,row['model'],'api_chat',at,row['state'],numbers,id=row['id'],time_basis=basis,partner_id=partner,**source)
+            yield record(provider,row['model'],'api_chat',at,row['state'],numbers,id=row['id'],time_basis=basis,partner_id=partner,
+                         has_request_receipt=bool(row['official_at'] or row['state'] in ('COMPLETE','COMPLETED')
+                                                  or any(n is not None for n in numbers.values())),**source)
         if row['searched'] is not None or row['search_state'] in ('REQUEST_INTENT','EMPTY','COMPLETED'):
             settled = row['search_state'] in ('EMPTY','COMPLETED')
             yield record('deepseek','联网搜索','search',row['searched'] or row['created'],
@@ -276,7 +280,10 @@ def add(target,row):
         if row[key] is not None:
             target[key]=(target[key] or 0)+row[key]
     target['records']+=1
-    if row['source'] in ('api_chat','gateway','search'):
+    if 'verified' in row:
+        target['calls'] += int(row['verified'])
+        target['native'] += int(row['source'] in ('partner_native','qwen_native','deepseek_native','codex_native'))
+    elif row['source'] in ('api_chat','gateway','search'):
         target['calls']+=1
     elif row['source'] == 'partner_gateway':
         target['calls']+=int(row.get('has_request_receipt') is True)
@@ -297,7 +304,7 @@ def summary(value):
             'price_complete':value['records'] > 0 and value['estimated_records']==value['records']}
 
 
-def period_records(db, start, end, provider='all', partner_id='all', api_provider='all', account_id='all', route='all', *, _runs=None, _tasks=None, _quota_only=False):
+def period_records(db, start, end, provider='all', partner_id='all', api_provider='all', account_id='all', route='all', *, _runs=None, _tasks=None, _quota_only=False, include_unknown=False):
     readers = [chat_records, gateway_records]
     if provider in ('all', 'deepseek', 'qwen'):
         readers.append(sdk_records)
@@ -310,7 +317,7 @@ def period_records(db, start, end, provider='all', partner_id='all', api_provide
         else:
             records = read(db, start, end)
         for row in records:
-            if (row['provider'] in PROVIDERS and (provider == 'all' or row['provider'] == provider)
+            if ((include_unknown or row['provider'] in PROVIDERS) and (provider == 'all' or row['provider'] == provider)
                     and (partner_id == 'all' or row.get('partner_id') == partner_id)
                     and (api_provider == 'all' or row.get('api_provider') == api_provider)
                     and (account_id == 'all' or row.get('account_id') == account_id)
@@ -375,7 +382,7 @@ def work_context(db, service, *, selected=None, _runs=None):
             FROM collaboration WHERE kind='work_dispatch' GROUP BY task_id
             HAVING count(DISTINCT json_extract(data,'$.item_id'))=1
         )
-        SELECT t.id,t.title,json_extract(t.spec,'$.cooperative') AS cooperative,p.name AS project,i.id AS item_id,i.title AS item_title,
+        SELECT t.id,t.title,json_extract(t.spec,'$.cooperative') AS cooperative,p.id AS project_id,p.name AS project,i.id AS item_id,i.title AS item_title,
             room.id AS room_id,json_extract(room.data,'$.title') AS room_title,d.id AS dialogue_id,
             {USAGE_CHAT_TITLE}
         FROM tasks t LEFT JOIN dispatches ON dispatches.task_id=t.id
@@ -392,14 +399,14 @@ def work_context(db, service, *, selected=None, _runs=None):
         if row['room_id']:
             stage = '讨论整理草稿' if cooperative.get('room_operation')=='organize' else '自由讨论'
         contexts[row['id']] = {'business_task_id': row['item_id'] or row['room_id'] or row['dialogue_id'] or row['id'],
-            'chat_title': row['chat_title'],
+            'chat_title': row['chat_title'], 'project_id': row['project_id'],
             'task_title': row['item_title'] or row['room_title'] or row['title'], 'project': row['project'],
             'stage': stage or ('合作工作' if cooperative else '独立工作')}
     project_names = {row['id']: row['name'] for row in db.execute('SELECT id,name FROM projects')}
     for run in (_usage_runs(db, titles=False) if _runs is None else _runs):
         if run.get('mode') == 'run' and not run.get('parent_task_id'):
             contexts[run['id']] = {'business_task_id': run['id'],
-                'task_title': '独立工作', 'chat_title': None,
+                'task_title': '独立工作', 'chat_title': None, 'project_id': run.get('project_id'),
                 'project': project_names.get(run.get('project_id')), 'stage': '独立工作'}
     return contexts
 

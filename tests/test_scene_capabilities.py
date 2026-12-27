@@ -151,6 +151,10 @@ class SceneCapabilities(LocalFlowCase):
         self.assertEqual(run['state'],'SUCCEEDED')
         self.assertEqual(self.s.extensions.catalog(run_id=run['id'])['run'],run)
         self.assertEqual(self.s.extensions.catalog(task_id=scope['task_id'])['runs'],[run])
+        history = self.s.extensions.catalog(task_id=scope['task_id'], history=True)
+        self.assertEqual(history['runs'], [run])
+        self.assertEqual(history['display_sources'][scope['task_id']],
+                         {'project_name': 'neutral-project', 'chat_title': None})
         self.assertEqual((run['command_id'],run['authorization_id'],run['extension']['revision']),
                          (command_id,grant,version['revision']))
         self.assertEqual(len(run['dependencies']),3)

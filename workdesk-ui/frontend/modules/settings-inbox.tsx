@@ -1,10 +1,10 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState } from 'react';
 import { Button } from '../components/ui/button';
 import { Input } from '../components/ui/input';
 import { NativeSelect } from '../components/ui/native-select';
 import { coreClient } from '../core/client';
 
-type Notice={id:string;project_id?:string;category:string;title:string;state:string;revision:number;at:number;reason?:string;
+type Notice={id:string;retired?:boolean;partner_id?:string;project_id?:string;category:string;title:string;state:string;revision:number;at:number;reason?:string;
   href:string;source_kind:string;source_state:string;task_id?:string;attempt_id?:string;job_id?:string;round_id?:string;
   source_command_id?:string;handling_command_id?:string;handling_note?:string;due_at?:number;due?:boolean};
 const labels:Record<string,string>={todo:'待办',reminder:'提醒',approval:'待审批',failure:'未完成',completion:'已完成',review:'待核对'};
@@ -15,11 +15,12 @@ function shortTitle(title:string){
   return chars.length>48?chars.slice(0,47).join('')+'…':first||'任务通知';
 }
 function statusLabel(n:Notice){
+  if(n.retired)return '已失效';
   if(n.due_at)return n.due?'已到期':'预约提醒';
   return labels[n.category]||n.category;
 }
 
-export function SettingsInbox({supplement}: {supplement?: (items?: Notice[]) => ReactNode}){
+export function SettingsInbox({showFailures=true}: {showFailures?:boolean}){
   const [revision,setRevision]=useState(0);
   const [projects,setProjects]=useState<{id:string;name:string}[]>([]);
   const [project,setProject]=useState(''),[status,setStatus]=useState('OPEN'),[limit,setLimit]=useState(25);
@@ -48,7 +49,10 @@ export function SettingsInbox({supplement}: {supplement?: (items?: Notice[]) => 
         if(status==='COMPLETED')q.set('completion','only');
         else {
           q.set('state',status);
-          if(status==='OPEN')q.set('completion','exclude');
+          if(status==='OPEN'){
+            q.set('completion','exclude');
+            if(!showFailures)q.set('supplement','exclude');
+          }
         }
         const data=await coreClient.request<{notifications:Notice[];cursor:string;has_more:boolean}>('v2/notifications?'+q,{signal});
         rows.push(...data.notifications);cursor=data.cursor;hasMore=data.has_more;
@@ -61,10 +65,11 @@ export function SettingsInbox({supplement}: {supplement?: (items?: Notice[]) => 
     };
     void refresh();
     return ()=>{controller.abort();window.clearTimeout(timer);};
-  },[revision,status,project,limit]);
+  },[revision,status,project,limit,showFailures]);
   async function submit(kind:string,payload:object){
     if(busy)return;setBusy(true);setError('');
-    try{await coreClient.command(kind,payload);if(kind==='notice.create'){setTitle('');setDue('');setTask('');}
+    try{await coreClient.command(kind,payload);if(kind==='notice.state')window.dispatchEvent(new Event('workdesk:inbox-changed'));
+      if(kind==='notice.create'){setTitle('');setDue('');setTask('');}
       setRevision(n=>n+1);
     }catch(e){setError(e instanceof Error?e.message:String(e));}finally{setBusy(false);}
   }
@@ -88,7 +93,7 @@ export function SettingsInbox({supplement}: {supplement?: (items?: Notice[]) => 
     {!!items.length&&<div className="wd-inbox-list">{items.map(n=>{
       const time=n.due_at||n.at;
       const projectName=projects.find(p=>p.id===n.project_id)?.name;
-      const target=n.href?.startsWith('#')&&n.href!=='#settings/notifications'?n.href:'';
+      const target=n.source_kind==='official_update'&&n.partner_id?'#maintenance/updates/'+encodeURIComponent(n.partner_id):n.href?.startsWith('#')&&n.href!=='#settings/notifications'?n.href:'';
       return <article key={n.id} className="wd-inbox-entry" data-notice-id={n.id}>
         <details>
           <summary>
@@ -107,13 +112,13 @@ export function SettingsInbox({supplement}: {supplement?: (items?: Notice[]) => 
         </details>
         <div className="wd-inbox-actions">
           {target&&<a href={target}>{n.round_id?'打开原轮次':'打开来源'}</a>}
-          <Button size="sm" variant="outline" disabled={busy} onClick={()=>void submit('notice.state',{id:n.id,revision:n.revision,
-            state:n.state==='OPEN'?'HANDLED':'OPEN'})}>{n.state==='OPEN'?'标为已处理':'重新打开'}</Button>
+          {!n.retired&&<Button size="sm" variant="outline" disabled={busy} onClick={()=>void submit('notice.state',{id:n.id,revision:n.revision,
+            state:n.state==='OPEN'?'HANDLED':'OPEN'})}>{n.state==='OPEN'?'标为已处理':'重新打开'}</Button>}
         </div>
       </article>;
     })}</div>}
     {current?.more&&<Button variant="outline" onClick={()=>setLimit(n=>n+25)}>加载更多通知</Button>}
   </section>
-  {status==='OPEN'&&!project&&(current||error)&&supplement?.(current?.items)}
+
   </>;
 }

@@ -14,6 +14,34 @@ import (
 // The official npm 2.8.0 manifest references an unpublished acp-server package.
 // Use the publisher's checksum-pinned standalone distribution instead of
 // omitting that dependency, substituting another Agent or patching its loop.
+func (m *Manager) kimiBinary(ctx context.Context, version string) (string, string, error) {
+	const base = "https://code.kimi.com/kimi-code/"
+	raw, err := m.get(ctx, base+"binaries/"+version+"/manifest.json", 1<<20)
+	if err != nil {
+		return "", "", err
+	}
+	var manifest struct {
+		Version   string `json:"version"`
+		Platforms map[string]struct {
+			Filename string `json:"filename"`
+			Checksum string `json:"checksum"`
+		} `json:"platforms"`
+	}
+	if err = json.Unmarshal(raw, &manifest); err != nil {
+		return "", "", err
+	}
+	osName := runtime.GOOS
+	if osName == "windows" {
+		osName = "win32"
+	}
+	arch := map[string]string{"amd64": "x64", "arm64": "arm64"}[runtime.GOARCH]
+	entry, ok := manifest.Platforms[osName+"-"+arch]
+	if manifest.Version != version || !ok || !digestPattern.MatchString(entry.Checksum) || entry.Filename == "" || strings.ContainsAny(entry.Filename, "/\\?#%") || entry.Filename == "." || entry.Filename == ".." || filepath.Base(entry.Filename) != entry.Filename {
+		return "", "", errors.New("Kimi官方平台清单身份或摘要无效")
+	}
+	return base + "binaries/" + version + "/" + entry.Filename, entry.Checksum, nil
+}
+
 func (m *Manager) prepareKimi(ctx context.Context, version, program string, r *Release) error {
 	base := "https://code.kimi.com/kimi-code/"
 	if version == "" || version == "latest" {
@@ -26,30 +54,11 @@ func (m *Manager) prepareKimi(ctx context.Context, version, program string, r *R
 	if !versionPattern.MatchString(version) {
 		return errors.New("Kimi官方版本指针无效")
 	}
-	raw, err := m.get(ctx, base+"binaries/"+version+"/manifest.json", 1<<20)
+	url, hash, err := m.kimiBinary(ctx, version)
 	if err != nil {
 		return err
 	}
-	var manifest struct {
-		Version   string `json:"version"`
-		Platforms map[string]struct {
-			Filename string `json:"filename"`
-			Checksum string `json:"checksum"`
-		} `json:"platforms"`
-	}
-	if err = json.Unmarshal(raw, &manifest); err != nil {
-		return err
-	}
-	osName := runtime.GOOS
-	if osName == "windows" {
-		osName = "win32"
-	}
-	arch := map[string]string{"amd64": "x64", "arm64": "arm64"}[runtime.GOARCH]
-	entry, ok := manifest.Platforms[osName+"-"+arch]
-	if manifest.Version != version || !ok || !digestPattern.MatchString(entry.Checksum) || filepath.Base(entry.Filename) != entry.Filename {
-		return errors.New("Kimi官方平台清单身份或摘要无效")
-	}
-	archive, proof, err := m.download(ctx, base+"binaries/"+version+"/"+entry.Filename, entry.Checksum, "")
+	archive, proof, err := m.download(ctx, url, hash, "")
 	if err != nil {
 		return err
 	}
@@ -160,12 +169,30 @@ func copyFile(from, to string, mode os.FileMode) error {
 }
 
 type githubRelease struct {
-	Tag    string `json:"tag_name"`
-	Assets []struct {
+	Draft      bool   `json:"draft"`
+	Prerelease bool   `json:"prerelease"`
+	Tag        string `json:"tag_name"`
+	Assets     []struct {
 		Name   string `json:"name"`
 		URL    string `json:"browser_download_url"`
 		Digest string `json:"digest"`
 	} `json:"assets"`
+}
+
+func (release githubRelease) windowsBinary(version string) (string, string, error) {
+	arch := map[string]string{"amd64": "x64", "arm64": "arm64"}[runtime.GOARCH]
+	name := "ZCode-" + version + "-win-" + arch + ".exe"
+	source, digest := "", ""
+	for _, a := range release.Assets {
+		if a.Name == name {
+			source = a.URL
+			digest = strings.TrimPrefix(a.Digest, "sha256:")
+		}
+	}
+	if release.Draft || release.Prerelease || source != "https://github.com/zai-org/ZCode/releases/download/v"+version+"/"+name || !digestPattern.MatchString(digest) {
+		return "", "", errors.New("ZCode官方发布未提供平台安装包及摘要")
+	}
+	return source, digest, nil
 }
 
 func (m *Manager) prepareZCode(ctx context.Context, version, program string, r *Release) error {
@@ -191,17 +218,9 @@ func (m *Manager) prepareZCode(ctx context.Context, version, program string, r *
 	if !versionPattern.MatchString(version) {
 		return errors.New("ZCode官方发布版本无效")
 	}
-	arch := map[string]string{"amd64": "x64", "arm64": "arm64"}[runtime.GOARCH]
-	name := "ZCode-" + version + "-win-" + arch + ".exe"
-	source, digest := "", ""
-	for _, a := range release.Assets {
-		if a.Name == name {
-			source = a.URL
-			digest = strings.TrimPrefix(a.Digest, "sha256:")
-		}
-	}
-	if source == "" || len(digest) != 64 {
-		return errors.New("ZCode官方发布未提供平台安装包及摘要")
+	source, digest, e := release.windowsBinary(version)
+	if e != nil {
+		return e
 	}
 	archive, proof, e := m.download(ctx, source, digest, "")
 	if e != nil {
@@ -299,6 +318,7 @@ func (m *Manager) prepareZCode(ctx context.Context, version, program string, r *
 			return errors.New("官方ZCode发布内的provider资源不一致；未覆盖")
 		}
 	}
+	arch := map[string]string{"amd64": "x64", "arm64": "arm64"}[runtime.GOARCH]
 	if e = extractZCodeKeyring(ctx, seven, payload, program, stage, env, arch); e != nil {
 		return e
 	}

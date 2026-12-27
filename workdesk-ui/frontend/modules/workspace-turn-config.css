@@ -26,6 +26,14 @@
     .wd-turn-dialog > :not(.wd-turn-layout) { flex:none; }
     .wd-turn-layout { min-height:0;overflow:auto;overscroll-behavior:contain; }
   }
+  .wd-turn-dialog.wd-people-dialog {width:min(440px,calc(100vw - 24px));}
+  .wd-reply-list {padding:8px 14px;}
+  .wd-reply-list > div,.wd-reply-list label {display:flex;align-items:center;gap:8px;font-size:13px;min-width:0;}
+  .wd-reply-list > div {justify-content:space-between;min-height:40px;flex-wrap:wrap;padding:4px 0;}
+  .wd-reply-list input {accent-color:var(--accent);}
+  .wd-reply-list .av {width:23px;height:23px;}
+  .wd-reply-list select,.wd-reply-list small {min-width:0;max-width:100%;overflow-wrap:anywhere;}
+  .wd-reply-list select {flex:1;max-width:55%;}
   .wd-turn-dialog::backdrop { background:#18213b54; }
   .wd-turn-head,.wd-turn-footer { display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:10px 14px; }
   .wd-turn-head { border-bottom:1px solid var(--border);justify-content:space-between; }

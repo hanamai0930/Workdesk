@@ -32,13 +32,37 @@ class Extensions:
         return {'extension.save':self.save,'extension.enable':self.enable,
                 'extension.restore':self.restore,'extension.authorize':self.authorize,'extension.run':self.prepare,'extension.stop':self.stop,'extension.remove':self.remove}
 
-    def catalog(self, run_id=None, task_id=None):
+    @staticmethod
+    def _display_sources(db, records):
+        # Attach saved names only. A task prompt is not a conversation title.
+        from .usage_report import USAGE_CHAT_JOINS, USAGE_CHAT_TITLE
+        ids = list({r['task_id'] for r in records if r.get('task_id')})
+        names = {}
+        for start in range(0, len(ids), 250):
+            batch = ids[start:start+250]
+            rows = db.execute(f"""
+                SELECT t.id, p.name, {USAGE_CHAT_TITLE}
+                FROM tasks t
+                LEFT JOIN work_items i ON i.id=json_extract(t.spec,'$.cooperative.item_id')
+                LEFT JOIN collaboration room ON room.kind='discussion_room'
+                    AND room.id=json_extract(t.spec,'$.cooperative.room_id')
+                {USAGE_CHAT_JOINS}
+                WHERE t.id IN ({','.join('?' for _ in batch)})""", batch)
+            for identity, project, chat in rows:
+                names[identity] = {'project_name': project, 'chat_title': chat}
+        return names
+
+    def catalog(self, run_id=None, task_id=None, *, history=False):
         with self.s.store.read() as db:
             if run_id:
                 return {'run':self.c.get(db,'extension_run',run_id)}
             if task_id:
                 rows=db.execute("SELECT data FROM collaboration WHERE kind='extension_run' AND json_extract(data,'$.task_id')=? ORDER BY updated DESC",(task_id,))
-                return {'task_id':task_id,'runs':[json.loads(row[0]) for row in rows]}
+                runs = [json.loads(row[0]) for row in rows]
+                result = {'task_id':task_id,'runs':runs}
+                if history:
+                    result['display_sources'] = self._display_sources(db, runs)
+                return result
             entries=self.c.all(db,'extension')
             runs=[json.loads(r[0]) for r in db.execute("SELECT data FROM collaboration WHERE kind='extension_run' ORDER BY updated DESC LIMIT 40")]
             checked={e['id']:r['tools'] for e in entries if (r:=self.checked(db,e))}
@@ -48,9 +72,10 @@ class Extensions:
                 versions.extend({'owner':r[owner],'revision':r['revision'],'updated':r['updated']} for r in self.c.all(db,kind))
             contexts=access.contexts(db)
             capabilities=self.s.capabilities.catalog(db);scenes=self.s.scenes.catalog(db)
+            sources = self._display_sources(db, runs + scenes['loads']) if history else {}
             from .workspace_collaboration import extension_entry
             builtin=extension_entry(self.s, db)
-        return {'extensions':entries,'builtin_extensions':[builtin],'checked_tools':checked,'versions':versions,'contexts':contexts,'runs':runs,'capabilities':capabilities,'scenes':scenes,'no_dispatch':True,
+        return {**({'display_sources':sources} if history else {}),'extensions':entries,'builtin_extensions':[builtin],'checked_tools':checked,'versions':versions,'contexts':contexts,'runs':runs,'capabilities':capabilities,'scenes':scenes,'no_dispatch':True,
                 'execution_path':'EXPLICIT_LOCAL_MCP_OPERATION',
                 'task_auto_mount':'EXPLICIT_SCENE_SELECTION','credentials':'NOT_READ_OR_FORWARDED',
                 'partner_releases':[{'release_id':key,**value} for key,value in native_catalog().items()],

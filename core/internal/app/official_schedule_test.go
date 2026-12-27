@@ -2,9 +2,11 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
+	"runtime"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -48,8 +50,16 @@ func (officialVersionFixture) RoundTrip(r *http.Request) (*http.Response, error)
 	if pkg != "@openai/codex" && pkg != "@deepseek-ai/dsh" {
 		return nil, errors.New("unexpected version lookup")
 	}
-	body := `{"name":"` + pkg + `","version":"2.0.0","dist":{"tarball":"https://registry.npmjs.org/test.tgz","integrity":"fixture"}}`
-	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+	os := map[string]string{"windows": "win32", "darwin": "darwin", "linux": "linux"}[runtime.GOOS]
+	tag := os + "-" + map[string]string{"amd64": "x64", "arm64": "arm64"}[runtime.GOARCH]
+	dist := map[string]string{"tarball": "https://registry.npmjs.org/" + pkg + "/-/test.tgz", "integrity": "sha256-AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA="}
+	meta := map[string]any{"name": pkg, "version": "2.0.0", "dist": dist, "bin": map[string]string{"dsh": "bin/dsh"}, "optionalDependencies": map[string]string{"@openai/codex-" + tag: "npm:@openai/codex@2.0.0-" + tag}}
+	var result any = meta
+	if !strings.HasSuffix(r.URL.Path, "/latest") {
+		result = map[string]any{"name": pkg, "versions": map[string]any{"2.0.0": meta, "2.0.0-" + tag: map[string]any{"name": pkg, "version": "2.0.0-" + tag, "dist": dist}}}
+	}
+	body, _ := json.Marshal(result)
+	return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(string(body)))}, nil
 }
 
 func TestOfficialCheckSnapshotsAfterAccountInspection(t *testing.T) {
@@ -80,7 +90,7 @@ func TestOfficialCheckSnapshotsAfterAccountInspection(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			view, err := a.reserveOfficialCommand(map[string]any{"action": "apply", "id": ID(), "check_id": job.Operation}, 2001, func(officialUpdateRecord) {})
+			view, err := a.reserveOfficialCommand(map[string]any{"action": "apply", "id": ID(), "check_id": job.Operation, "partner_id": partner, "target_version": "2.0.0"}, 2001, func(officialUpdateRecord) {})
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -180,7 +190,7 @@ func TestOfficialUpdateSchedulePolicy(t *testing.T) {
 	}
 	finish := func(job officialUpdateRecord, at int64) {
 		t.Helper()
-		err := a.finishOfficialCheck(job, []officialAgentUpdate{{PartnerID: "test", State: "AVAILABLE"}}, nil, nil, nil, at, start)
+		err := a.finishOfficialCheck(job, []officialAgentUpdate{{PartnerID: "claude", Name: "Claude", State: "AVAILABLE", CurrentVersion: "1.0.0", Baseline: agentBaseline(nil), LatestVersion: "1.3.0", Targets: []officialAgentTarget{{Version: "1.3.0"}}}}, nil, nil, nil, at, start)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -229,11 +239,17 @@ func TestOfficialUpdateSchedulePolicy(t *testing.T) {
 	if err := a.executeOfficialApply(context.Background(), jobs[3]); err != nil {
 		t.Fatal(err)
 	}
-	v, e = a.officialUpdatesView()
+	s, e := a.DB.OpenSession(false)
+	if e != nil {
+		t.Fatal(e)
+	}
+	saved, e := a.visibleOfficialSchedule(s, 90230)
+	s.Rollback()
+	v = saved.officialUpdateView
 	if e != nil || v.State != "READY" || v.NextCheck != 0 || v.Agents[0].State != "AVAILABLE" {
 		t.Fatalf("revoked policy: %+v %v", v, e)
 	}
-	command(map[string]any{"action": "apply", "check_id": v.LastCheckID, "id": ID()}, 90230)
+	command(map[string]any{"action": "apply", "check_id": v.LastCheckID, "id": ID(), "partner_id": "claude", "target_version": "1.3.0"}, 90230)
 	if len(jobs) != 5 || jobs[4].Scheduled || jobs[4].State != "APPLYING" {
 		t.Fatal("explicit install unavailable with checks disabled")
 	}
@@ -389,7 +405,7 @@ func TestOfficialUpdateScheduleInbox(t *testing.T) {
 	}
 	defer s.Rollback()
 	r, err := s.Execute("SELECT n.id,json_extract(n.data,'$.href'),json_extract(n.data,'$.at'),coalesce(json_extract(m.data,'$.state'),'OPEN') FROM collaboration n LEFT JOIN collaboration m ON m.kind='inbox_state_v1' AND m.id='inbox-state:'||n.id WHERE n.kind='inbox_notice_v1' ORDER BY n.id", nil)
-	if err != nil || len(r.Rows) != 2 || r.Rows[0][0] != id || r.Rows[0][1] != "#maintenance/updates" || number(r.Rows[0][2]) != 90001 || r.Rows[0][3] != "HANDLED" || r.Rows[1][3] != "OPEN" {
+	if err != nil || len(r.Rows) != 2 || r.Rows[0][0] != id || r.Rows[0][1] != "#maintenance/updates/one" || number(r.Rows[0][2]) != 90001 || r.Rows[0][3] != "HANDLED" || r.Rows[1][3] != "OPEN" {
 		t.Fatalf("unexpected notices %+v %v", r, err)
 	}
 }

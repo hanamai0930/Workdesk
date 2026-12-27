@@ -57,9 +57,12 @@
     const type=r.kind==='chat'?modes.chat:isCooperation(r)?modes.cooperation:r.kind==='dialogue'?'合作 Work · 历史讨论':
       r.independent_work||r.kind==='partner_run'?modes.independent:'独立／后台工作';
     const detail=detailHref(r);
+    const original=r.kind!=='partner_run'&&r.href&&r.href!==detail?r.href:'';
+    const action=!original&&(detail===r.workspace_href||detail===r.href&&r.kind==='chat')?'继续对话':'查看详情';
+    const more=recordActions(r);
     return `<article class="records-card" data-record-kind="${h(r.kind)}">
       <div class="records-card-heading">
-        <a class="sp-title" href="${h(r.kind==='partner_run'?detail:r.href)}">${h(r.title)}</a>
+        <strong class="sp-title">${h(r.title)}</strong>
         <div class="records-card-aside"><span class="sp-badge">${h(type)}</span>${h(recordMetadata(r))}</div>
       </div>
       <div class="records-facts" aria-label="工作区、伙伴、状态和更新时间">
@@ -67,7 +70,10 @@
         <span>${h(cooperationStates[r.state]||(r.state==='COMPLETE'?'已完成':S.state(r.state))||'—')}</span>
         <span>${r.updated||r.created?h(S.when(r.updated||r.created)):'—'}</span>
       </div>
-      <div class="sp-actions">${detail?`<a class="records-detail-link" href="${h(detail)}">查看详情</a>`:''}${recordActions(r)}</div>
+      ${detail||original||more?`<div class="sp-actions">
+        ${original?`<a href="${h(original)}">继续对话</a>`:''}
+        ${detail?`<a class="records-detail-link" href="${h(detail)}">${action}</a>`:''}${more}
+      </div>`:''}
     </article>`;
   }
 

@@ -1,5 +1,5 @@
 import {useEffect, useLayoutEffect, useMemo, useRef, useState, type ComponentType, type ReactNode} from 'react';
-import {ArrowLeft, ArrowRight, Ellipsis, FolderPlus, HardDrive, Menu, MessagesSquare, PanelLeft, Plus, Search, SquarePen, X, type LucideProps} from 'lucide-react';
+import {ArrowLeft, ArrowRight, FolderPlus, HardDrive, Menu, MessagesSquare, PanelLeft, Plus, Search, SquarePen, X, type LucideProps} from 'lucide-react';
 import {draftHref,workspaceHref, roomName, stamp, type Side, type Project, type View, type WorkspaceChat, type WorkspaceSpaceRead} from './workspace-chat-data';
 import {isWorkspaceReference,resolveWorkspaceReference} from './workspace-chat-link';
 import {coreClient} from '../core/client';
@@ -69,7 +69,7 @@ export function WorkspaceList<T>({items,height,keyOf,render,selected=-1}:{
 }
 
 type Mode = 'chat' | 'work' | 'split';
-type MenuName = 'file' | 'edit' | 'layout' | 'help' | 'compact' | 'more' | 'account';
+type MenuName = 'file' | 'edit' | 'layout' | 'help' | 'compact' | 'account';
 type Icon = ComponentType<LucideProps>;
 type FrameProps = {
   view: View;
@@ -99,6 +99,13 @@ function IconButton({icon: Glyph,label,onClick,className='',pressed,expanded}: {
 export function WorkspaceFrame({view,navigation,children,folder,chats=[],projects=[],localRecordsBytes,space,
   chatOnly,draftChannel,onNewChat,newChatVersion,onRegisterWorkspace,mode,onModeChange}:FrameProps) {
   const [navOpen,setNavOpen]=useState(true);
+  const [narrow,setNarrow]=useState(()=>matchMedia('(max-width:680px)').matches);
+  useLayoutEffect(()=>{
+    const media=matchMedia('(max-width:680px)');
+    const change=()=>{setNarrow(media.matches);setDrawer(false);};
+    media.addEventListener('change',change);
+    return ()=>media.removeEventListener('change',change);
+  },[]);
   const [compactSplit,setCompactSplit]=useState(false);
   const [drawer,setDrawer]=useState(false);
   const [menu,setMenu]=useState<MenuName|null>(null);
@@ -176,7 +183,6 @@ export function WorkspaceFrame({view,navigation,children,folder,chats=[],project
       <button type="button" onClick={()=>selectAction(showSearch)}>搜索工作区</button>
       {help}
     </>,
-    more:<a href="#files">项目文件</a>,
     account:<><a href="#settings/partners">伙伴连接</a><a href="#settings/usage">余额与用量</a><a href="#settings">设置总览</a></>,
   };
   const localUse=useMemo(()=>space?null:projects.reduce<number|null>((total,p)=>
@@ -208,13 +214,11 @@ export function WorkspaceFrame({view,navigation,children,folder,chats=[],project
           <ModeLabel side={side}/>
         </button>)}
       </div>
-      <div className="right"><IconButton icon={Plus} label="开始新聊天" onClick={onNewChat}/></div>
+      <div className="right">{!drawer&&(narrow||!navOpen||compactSplit)&&<IconButton icon={Plus} label="开始新聊天" onClick={onNewChat}/>}</div>
     </header>
 
     <div className="root" ref={root}>
-      <WorkspaceRail home more={<div className="workspace-menu workspace-menu-rail" data-frame-menu>
-        <IconButton icon={Ellipsis} label="更多功能" expanded={menu==='more'} onClick={()=>toggleMenu('more')}/>{dropdown('more')}
-      </div>} account={<div className="workspace-menu workspace-menu-rail workspace-menu-bottom" data-frame-menu>
+      <WorkspaceRail home account={<div className="workspace-menu workspace-menu-rail workspace-menu-bottom" data-frame-menu>
         <button type="button" className="account" aria-label="应用与设置" title="应用与设置" aria-expanded={menu==='account'} onClick={()=>toggleMenu('account')}>W</button>{dropdown('account')}
       </div>}/>
       <aside className={'nav'+((!navOpen||compactSplit)&&!drawer?' hid':'')+(drawer?' drawer':'')} id="workspace-width-target-workspace" aria-label="工作区">

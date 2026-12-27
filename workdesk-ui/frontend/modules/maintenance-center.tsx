@@ -194,6 +194,31 @@ function CenterHeader({section}:{section:Section}){
 }
 
 type CenterProps={section:Section;recordId?:string;handoffId?:string};
+const ticketDate=new Intl.DateTimeFormat('zh-CN',{year:'numeric',month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hourCycle:'h23'});
+function ticketTitle(text:string){
+  const line=text.trim().split(/[\r\n]/,1)[0].replace(/\s+/g,' ');
+  const chars=Array.from(line);
+  return chars.length>38?chars.slice(0,37).join('')+'…':line||'未命名请求';
+}
+function ticketStatus(row:RecordRow){
+  if(row.resolution==='open')return label(row.state)||'处理中';
+  return row.request_type==='upgrade'?(row.resolution==='resolved'?'升级已确认':'暂未达成'):label(row.resolution);
+}
+function RequestHistory({records,query,search,upgrade,failed}:{records?:RecordRow[];query:string;search:(q:string)=>void;upgrade:boolean;failed:boolean}){
+  const term=query.trim().toLocaleLowerCase();
+  const matches=records?.map(row=>({row,status:ticketStatus(row),time:row.updated>0?
+    ticketDate.format(row.updated<1e11?row.updated*1000:row.updated):'时间未记录'}))
+    .filter(({row,status,time})=>!term||[row.request,status,time].join(' ').toLocaleLowerCase().includes(term));
+  return <section className="mc-history">
+    <div className="mc-title"><h2>{upgrade?'升级记录':'维护记录'}</h2>
+      <a href="#settings/storage/maintenance">历史维护副本</a></div>
+    <input type="search" aria-label="搜索请求记录" placeholder="搜索请求摘要、时间或状态" value={query} onChange={e=>search(e.target.value)}/>
+    {!matches?!failed&&<p role="status">正在读取记录…</p>:!matches.length?
+      <p role="status">{term?'没有匹配的记录。':upgrade?'暂无升级记录。':'暂无维护记录。'}</p>:
+      matches.map(({row,status,time})=><a className="mc-ticket" key={row.id} href={'#maintenance/'+encodeURIComponent(row.id)}>
+        <span>{ticketTitle(row.request)}</span><time>{time}</time><small>{status}</small><ChevronRight aria-hidden="true" size={15}/></a>)}
+  </section>;
+}
 export function MaintenanceCenter(props:CenterProps){
   if(props.section==='updates')return <main className="mc-page"><CenterHeader section="updates"/><OfficialUpdates/></main>;
   return <RequestPage key={props.recordId?'record:'+props.recordId:'new:'+props.section+':'+(props.handoffId||'')} {...props}/>;
@@ -208,6 +233,7 @@ function RequestPage({section,recordId,handoffId}:CenterProps){
   const alive=useRef(false), stableId=useRef(handoffId||crypto.randomUUID()), acting=useRef(false);
   const [notice,setNotice]=useState<Notice>(),[needsRefresh,setNeedsRefresh]=useState(false);
   const [showHistory,setShowHistory]=useState(false);
+  const [listing,setListing]=useState(false),[query,setQuery]=useState('');
   const reads=useRef(core.createReadScope());
   const selected=choices.find(c=>c.id===choice);
   const upgrade=section==='upgrades'||row?.request_type==='upgrade';
@@ -396,17 +422,21 @@ function RequestPage({section,recordId,handoffId}:CenterProps){
   return <main className="mc-page">
     <CenterHeader section={upgrade?'upgrades':'repair'}/>
     {error&&<p role="alert" className="mc-error">{error}</p>}
-    {!recordId?<><form className="mc-card" onSubmit={e=>{e.preventDefault();if(!blocked)void act('file',file);}}>
+    {!recordId?<><div className="mc-request-mode" role="group" aria-label={upgrade?'升级申请与记录':'维护申请与记录'}>
+      <button type="button" aria-pressed={!listing} disabled={busy} onClick={()=>setListing(false)}>{upgrade?'新建升级需求':'新建维护请求'}</button>
+      <button type="button" aria-pressed={listing} disabled={busy} onClick={()=>setListing(true)}>{upgrade?'升级记录':'维护记录'}</button>
+    </div>
+    {listing?<RequestHistory records={history} query={query} search={setQuery} upgrade={upgrade} failed={!!error}/>:
+    <form className="mc-card" onSubmit={e=>{e.preventDefault();if(!blocked)void act('file',file);}}>
       <h2>{upgrade?'提出升级需求':'报告问题'}</h2>{handoff&&<a href={handoff.source_route}>来自{handoff.source_label}</a>}
       <label htmlFor="wd-maint-request">{upgrade?'希望 Workdesk 增加或改变什么？':'遇到了什么问题？'}</label>
       <textarea id="wd-maint-request" rows={4} maxLength={4000} value={request} placeholder={upgrade?'例如，希望在任务结果里直接预览仪器导出的数据，并显示单位。':'描述出现问题的位置、当时的操作和看到的结果…'} onChange={e=>{edited.current=true;setRequest(e.target.value);}}/>
-      {upgrade&&<details><summary>添加验收方式</summary><label>怎样算完成？<textarea rows={2} maxLength={2000} value={acceptance} onChange={e=>setAcceptance(e.target.value)}/></label></details>}
+      {upgrade&&<details><summary>补充升级验证要求</summary><label>如何验证程序升级？<textarea rows={2} maxLength={2000} value={acceptance} onChange={e=>setAcceptance(e.target.value)}/></label></details>}
       <div className="mc-compose">{partner}<button className="mc-primary" disabled={blocked||!catalogReady||!request.trim()}>{busy?'正在登记…':selected?(upgrade?'提交并开始升级':'提交并诊断'):(upgrade?'登记升级需求':'登记问题')}</button></div>
       {feedback('file')}
-    </form><section className="mc-history"><h2>{upgrade?'升级记录':'维护记录'}</h2>{!history?!error&&<p role="status">正在读取记录…</p>:!history.length?<p>{upgrade?'暂无升级记录':'暂无维护记录'}</p>:history.map(r=><a key={r.id} href={'#maintenance/'+r.id}>
-      <span>{r.request}</span><small>{upgrade&&r.resolution==='resolved'?'已验收':upgrade&&r.resolution==='unresolved'?'暂未达成':label(r.resolution)}</small><ChevronRight size={15}/></a>)}</section></>:row?<><section className="mc-card">
-      <div className="mc-title"><h2>{upgrade?'升级需求':'问题记录'}</h2><small>{upgrade&&row.resolution==='resolved'?'已验收':upgrade&&row.resolution==='unresolved'?'暂未达成':label(row.resolution)}</small></div><p className="mc-answer">{row.request}</p>
-      {row.acceptance&&<div><h3>验收方式</h3><p className="mc-answer">{row.acceptance}</p></div>}
+    </form>}</>:row?<><section className="mc-card">
+      <div className="mc-title"><h2>{upgrade?'升级需求':'问题记录'}</h2><small>{label(row.resolution)}</small></div><p className="mc-answer">{row.request}</p>
+      {row.acceptance&&<div><h3>程序升级验证要求</h3><p className="mc-answer">{row.acceptance}</p></div>}
       {row.context&&<details><summary>查看参考资料</summary><pre>{JSON.stringify(row.context,null,2)}</pre></details>}
       {row.source_route&&<a href={row.source_route}>返回{row.source_label||'来源'}</a>}
       {row.task_id&&<><div className="mc-title mc-partner-title">
@@ -439,7 +469,7 @@ function RequestPage({section,recordId,handoffId}:CenterProps){
           row.task_id?'正在提交补充说明…':'正在准备工作…',row.task_id?'补充说明已提交。':'已提交给'+partnerLabel+'。')}>{row.task_id?'发送补充说明':upgrade?'开始升级':'开始诊断'}</button></div>}
       {feedback('start')}
       {((row.task_id&&!running)||row.state==='APPLIED'||row.state==='REVIEWED'||!!row.patch)&&<div className="mc-update">
-        <h3>程序更新</h3>
+        <h3>Workdesk 程序验证与安装</h3>
         {previousUpdate&&update?.state==='FAILED'&&<details><summary>上次验证失败</summary><p>{update.message||'已保留上次验证记录。'}</p></details>}
         {pastInstall&&<details><summary>上次安装未完成</summary><p>{update.message}</p></details>}
         {currentUpdate?.state==='INSTALLED'&&currentUpdate.message&&<details><summary>查看上次操作回执</summary><p>{currentUpdate.message}</p></details>}
@@ -462,7 +492,7 @@ function RequestPage({section,recordId,handoffId}:CenterProps){
             <button type="button" onClick={refreshUpdate}>重新检查</button></>)}
       </div>}
       {feedback('update')}
-      {!running&&!updating&&<div className="mc-actions">{(row.resolution==='open'?[['resolved',upgrade?'验收完成':'标记已解决'],['unresolved',upgrade?'暂未达成':'标记未解决']]:[['open','重新打开']]).map(([value,title])=>
+      {!running&&!updating&&<div className="mc-actions">{(row.resolution==='open'?[['resolved',upgrade?'确认升级完成':'标记已解决'],['unresolved',upgrade?'暂未达成':'标记未解决']]:[['open','重新打开']]).map(([value,title])=>
         <button key={value} disabled={blocked} onClick={()=>act('resolve',()=>command('resolve',{resolution:value}),'正在更新记录…',value==='open'?'已重新打开。':'已'+title+'。')}>{title}</button>)}</div>}
       {feedback('resolve')}
     </section>{!upgrade&&row.resolution==='unresolved'&&<IssueFeedback id={row.id}/>}</>:!error&&<p role="status">正在读取维护记录…</p>}

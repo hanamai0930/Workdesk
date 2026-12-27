@@ -82,6 +82,9 @@ class Handler(BaseHTTPRequestHandler):
                 from .settings_usage import overview
                 value=overview(self.server.service,args.get('days',[7])[0],
                                quota_only=args.get('scope',[''])[0]=='quotas')
+            elif parsed.path=='/api/v1/settings-token-usage' and 'view' in args:
+                from .usage_details import report
+                value=report(self.server.service,args)
             elif parsed.path=='/api/v1/settings-token-usage':
                 from .usage_report import report
                 value=report(self.server.service,*(args.get(key,[default])[0] for key,default in
@@ -132,7 +135,8 @@ class Handler(BaseHTTPRequestHandler):
             elif parsed.path=='/api/v1/handoff-preview':value=self.server.service.operations.preview(args.get('id',[''])[0])
             elif parsed.path=='/api/v1/persistence':value=self.server.service.persistence.catalog()
             elif parsed.path=='/api/v1/verification':value=self.server.service.verification.catalog()
-            elif parsed.path=='/api/v1/extensions':value=self.server.service.extensions.catalog(args.get('run_id',[None])[0],args.get('task_id',[None])[0])
+            elif parsed.path=='/api/v1/extensions':value=self.server.service.extensions.catalog(
+                args.get('run_id',[None])[0],args.get('task_id',[None])[0],history=args.get('view')==['history'])
             elif parsed.path=='/api/v1/research/publications':
                 from .publications import publications
                 value=publications(args)

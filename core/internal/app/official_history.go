@@ -260,13 +260,14 @@ func (a *App) executeVersionSwitch(ctx context.Context, job officialUpdateRecord
 				}
 				agent.CurrentVersion = strings.Join(sortVersions(versions), "、")
 				agent.State = "RESTORED"
+				agent.Targets = nil
 				agent.ReleaseID, agent.UpgradeID = "", ""
 				agent.Baseline = agentBaseline(current)
 				agent.ManualOnly = item.Older
 				agent.Message = fmt.Sprintf("已切换到 %s，恢复 %d 个原连接。", r.Version, len(item.pairs))
 				row.Message = agent.Name + " " + agent.Message
 			}
-			row.State, row.LastCheckID, row.Switch = "READY", "", nil
+			row.State, row.Switch = "READY", nil
 			return nil
 		})
 		a.admission.Unlock()

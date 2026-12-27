@@ -1,19 +1,24 @@
-import { createContext, useContext, useState, type ReactNode } from 'react';
+import { createContext, useContext, useRef, useState, type ReactNode } from 'react';
 import { NativeSelect } from '../components/ui/native-select';
 
-type Selection = { api_provider:string; api_key_id:string };
+type Selection = { vendor:string; api_key_id:string; days:string };
 type Key = { id:string; provider:string; name:string; deleted?:boolean };
-export type UsageSources = Selection & {providers:{id:string;name:string}[];keys:Key[]};
+export type UsageSources = Omit<Selection,'days'> & {providers:{id:string;name:string}[];keys:Key[]};
 export type ReceiptSource = {
   api_provider?:string;api_provider_name?:string;api_key_id?:string|null;
   api_key_name?:string|null;api_key_deleted?:boolean;
 };
-const all:Selection={api_provider:'all',api_key_id:'all'};
+const all:Selection={vendor:'all',api_key_id:'all',days:'30'};
 type SourceState = {
   selection:Selection;
   choose:(value:Selection)=>void;
   options?:UsageSources;
   receive:(value?:UsageSources)=>void;
+  cutoff:{current:string};
+  project:string;
+  setProject:(value:string)=>void;
+  query:string;
+  setQuery:(value:string)=>void;
 };
 const Context=createContext<SourceState|null>(null);
 
@@ -22,7 +27,10 @@ const Context=createContext<SourceState|null>(null);
 export function UsageSourceScope({children}:{children:ReactNode}){
   const [selection,choose]=useState(all);
   const [options,receive]=useState<UsageSources>();
-  return <Context.Provider value={{selection,choose,options,receive}}>{children}</Context.Provider>;
+  const cutoff=useRef('');
+  const [project,setProject]=useState('all');
+  const [query,setQuery]=useState('');
+  return <Context.Provider value={{selection,choose,options,receive,cutoff,project,setProject,query,setQuery}}>{children}</Context.Provider>;
 }
 export function useUsageSource(){
   const state=useContext(Context);
@@ -30,29 +38,30 @@ export function useUsageSource(){
   return state;
 }
 export function usageMatches(sources:UsageSources|undefined, selection:Selection){
-  return (sources?.api_provider??'all')===selection.api_provider&&(sources?.api_key_id??'all')===selection.api_key_id;
+  return sources?.vendor===selection.vendor&&sources.api_key_id===selection.api_key_id;
 }
 export function keyLabel(row:ReceiptSource){
   return row.api_key_name?row.api_key_name+(row.api_key_deleted?'（已删除）':''):'历史 API（未关联）';
 }
 export function UsageSourceFilters({onChange}:{onChange?:()=>void}){
   const {selection,choose,options}=useUsageSource();
-  const {api_provider:provider,api_key_id:key}=selection;
+  const {vendor:provider,api_key_id:key}=selection;
   const keys=(options?.keys||[]).filter(k=>provider==='all'||k.provider===provider);
   const keyName=(k:Key)=>{
     const vendor=options?.providers.find(p=>p.id===k.provider)?.name||k.provider;
     return (provider==='all'?vendor+' · ':'')+k.name+(k.deleted?'（已删除）':'');
   };
   const update=(value:Selection)=>{choose(value);onChange?.();};
-  return <div className="wd-usage-sources" role="group" aria-label="筛选 API 用量">
-    <NativeSelect aria-label="API 厂商" size="sm" value={provider}
-      onChange={e=>update({api_provider:e.target.value,api_key_id:'all'})}>
+  return <div className="wd-usage-sources" role="group" aria-label="用量来源">
+    <NativeSelect aria-label="厂商" size="sm" value={provider}
+      onChange={e=>update({...selection,vendor:e.target.value,api_key_id:'all'})}>
       <option value="all">全部厂商</option>
       {options?.providers.map(p=><option value={p.id} key={p.id}>{p.name}</option>)}
+      <option value="unknown">厂商待核对</option>
     </NativeSelect>
     <NativeSelect aria-label="API 密钥" size="sm" value={key}
       onChange={e=>update({...selection,api_key_id:e.target.value})}>
-      <option value="all">全部密钥</option>
+      <option value="all">账号和全部 API 密钥</option>
       {key!=='all'&&key!=='unknown'&&!keys.some(k=>k.id===key)&&<option value={key}>原密钥不可用</option>}
       {keys.map(k=><option value={k.id} key={k.id}>{keyName(k)}</option>)}
       <option value="unknown">历史 API（未关联）</option>

@@ -26,10 +26,17 @@ type officialUpdateView struct {
 	NextCheck   int64                 `json:"next_check_at"`
 	LastCheckID string                `json:"last_check_id"`
 	Agents      []officialAgentUpdate `json:"agents"`
-	Models      []officialModelUpdate `json:"models"`
+	Models      []officialModelUpdate `json:"models,omitempty"`
+}
+
+type officialSelection struct {
+	Partner string `json:"partner_id"`
+	Version string `json:"target_version"`
 }
 
 type officialUpdateRecord struct {
+	CheckedUntil int64              `json:"checked_until,omitempty"`
+	Target       *officialSelection `json:"target,omitempty"`
 	officialUpdateView
 	Operation      string                 `json:"operation,omitempty"`
 	Process        string                 `json:"process,omitempty"`
@@ -64,9 +71,16 @@ func (a *App) readOfficialSchedule(s *storage.Session, at int64) (officialUpdate
 func (r officialUpdateRecord) running() bool {
 	return r.State == "CHECKING" || r.State == "APPLYING" || r.State == "WAITING_IDLE"
 }
+
+// A new check, a restart during an update, or the end of the checked
+// interval invalidates a selection. A stale result must never fall back to latest.
+func (r officialUpdateRecord) validCheck(at int64) bool {
+	return r.LastCheckID != "" && r.LastChecked > 0 && at < r.CheckedUntil
+}
+
 func (r officialUpdateRecord) available(automatic bool) bool {
 	for _, agent := range r.Agents {
-		if agent.State == "AVAILABLE" && !(automatic && agent.ManualOnly) {
+		if agent.State == "AVAILABLE" && !(automatic && (agent.ManualOnly || agent.ManualTarget)) {
 			return true
 		}
 	}
@@ -78,12 +92,16 @@ func (a *App) officialUpdatesView() (officialUpdateView, error) {
 		return officialUpdateView{}, err
 	}
 	defer s.Rollback()
-	row, _, err := a.readOfficialSchedule(s, time.Now().Unix())
+	row, err := a.visibleOfficialSchedule(s, time.Now().Unix())
+	row.Models = nil
 	return row.officialUpdateView, err
 }
 
 func (a *App) officialUpdatesCommand(p map[string]any) (officialUpdateView, error) {
-	return a.reserveOfficialCommand(p, time.Now().Unix(), a.launchOfficialUpdate)
+	if _, err := a.reserveOfficialCommand(p, time.Now().Unix(), a.launchOfficialUpdate); err != nil {
+		return officialUpdateView{}, err
+	}
+	return a.officialUpdatesView()
 }
 
 func (a *App) launchOfficialUpdate(job officialUpdateRecord) { go a.doOfficialUpdate(job) }
@@ -125,6 +143,21 @@ func (a *App) reserveOfficialCommand(p map[string]any, at int64, start func(offi
 			// A lost UI response or a stale browser tab must not launch the job again.
 			receiptKey := a.officialScheduleKey() + "/command/" + id
 			fingerprint := action + "/" + str(p["check_id"])
+			var target *officialSelection
+			if action == "apply" {
+				for key := range p {
+					switch key {
+					case "id", "action", "partner_id", "target_version", "check_id":
+					default:
+						return errors.New("更新只接受本次检查中的伙伴及版本")
+					}
+				}
+				target = &officialSelection{str(p["partner_id"]), str(p["target_version"])}
+				if !validPartner(target.Partner) || target.Version == "" || len(target.Version) > 128 {
+					return errors.New("请选择要更新的伙伴和准确版本")
+				}
+				fingerprint = strings.Join([]string{action, str(p["check_id"]), target.Partner, target.Version}, "\x00")
+			}
 			var change *officialVersionSwitch
 			if action == "switch" {
 				change = &officialVersionSwitch{Partner: str(p["partner_id"]), Release: str(p["release_id"]), Snapshot: str(p["snapshot"])}
@@ -154,9 +187,29 @@ func (a *App) reserveOfficialCommand(p map[string]any, at int64, start func(offi
 				}
 				return errOfficialMaintenanceBusy
 			}
-			if action == "apply" && (!row.available(false) || row.LastCheckID == "" || str(p["check_id"]) != row.LastCheckID) {
-				return errors.New("可用更新已变化，请重新检查")
+			if target != nil {
+				if !row.validCheck(at) || str(p["check_id"]) != row.LastCheckID {
+					return errors.New("本次更新检查已失效，请重新检查")
+				}
+				selected, e := row.selectedAgent(*target)
+				if e != nil {
+					return e
+				}
+				conns, e := a.agentUpdateConnections(s, selected)
+				if e != nil {
+					return e
+				}
+				if !(officialAgentTarget{Version: target.Version}).compatible(target.Partner, conns) {
+					return errors.New("目标版本不适用于当前连接，请重新检查")
+				}
+				if selected.ReleaseID != "" {
+					if e = releaseEnabled(s, selected.ReleaseID); e != nil {
+						return e
+					}
+				}
+				row.Message = "正在更新 " + selected.Name + " 至 " + target.Version
 			}
+			row.Target = target
 			row.Switch = change
 			if change != nil {
 				if _, _, err := a.versionSwitchPlan(s, *change); err != nil {
@@ -166,7 +219,6 @@ func (a *App) reserveOfficialCommand(p map[string]any, at int64, start func(offi
 				row.Message = "正在校验历史版本和原连接"
 			} else if action == "apply" {
 				row.State = "APPLYING"
-				row.Message = "正在更新已检查的工作端"
 			} else {
 				row.State = "CHECKING"
 				row.Message = "正在查询官方更新"
@@ -250,12 +302,13 @@ func (a *App) tickOfficialUpdates(at int64, start func(officialUpdateRecord)) er
 				return err
 			}
 		}
-		if row.State == "WAITING_IDLE" {
+		if row.State == "WAITING_IDLE" && row.validCheck(at) {
 			row.State = "APPLYING"
 			row.Message = "已空闲，正在更新工作端"
 		} else {
 			row.State = "CHECKING"
 			row.Switch = nil
+			row.Target = nil
 			row.Message = "正在定时检查官方更新"
 			row.Operation = ID()
 		}
@@ -440,6 +493,7 @@ func (a *App) finishOfficialCheck(job officialUpdateRecord, agents []officialAge
 		row.State = "READY"
 		row.Message = "官方更新检查已完成"
 		row.LastChecked = at
+		row.CheckedUntil = at + row.Policy.Interval*60
 		row.LastCheckID = job.Operation
 		if row.Policy.Enabled && row.Policy.Revision == job.PolicyRevision {
 			row.NextCheck = at + row.Policy.Interval*60
@@ -459,10 +513,11 @@ func (a *App) finishOfficialCheck(job officialUpdateRecord, agents []officialAge
 			problems = append(problems, "工作端检查："+agentErr.Error())
 			row.LastCheckID = ""
 		}
-		if modelErr == nil {
-			row.Models = models
-		} else {
-			problems = append(problems, "型号检查："+modelErr.Error())
+		// Model refresh belongs to the individual connections. Its failure
+		// must not turn a successful work-endpoint check into a failure.
+		row.Models = models
+		if modelErr != nil {
+			row.Models = nil
 		}
 		if row.Agents == nil {
 			row.Agents = []officialAgentUpdate{}
@@ -473,10 +528,21 @@ func (a *App) finishOfficialCheck(job officialUpdateRecord, agents []officialAge
 		if len(problems) > 0 {
 			row.Message = strings.Join(problems, "；")
 		}
-		if job.Scheduled && row.Policy.Enabled && row.Policy.Revision == job.PolicyRevision && agentErr == nil && row.available(row.Policy.Mode != "notify") {
-			if row.Policy.Mode == "notify" {
-				return recordOfficialUpdateNotices(s, agents, job.Operation, at)
+		if agentErr == nil && row.available(false) && (!job.Scheduled || (row.Policy.Enabled && row.Policy.Revision == job.PolicyRevision)) {
+			reminders := agents
+			if job.Scheduled && row.Policy.Mode != "notify" {
+				reminders = nil
+				for _, agent := range agents {
+					if agent.ManualOnly || agent.ManualTarget {
+						reminders = append(reminders, agent)
+					}
+				}
 			}
+			if err := recordOfficialUpdateNotices(s, reminders, job.Operation, at); err != nil {
+				return err
+			}
+		}
+		if job.Scheduled && row.Policy.Enabled && row.Policy.Revision == job.PolicyRevision && row.Policy.Mode != "notify" && agentErr == nil && row.available(true) {
 			if row.Policy.Mode == "idle" {
 				row.State = "WAITING_IDLE"
 				row.Message = "发现可用更新，等待工作台空闲"
@@ -499,7 +565,7 @@ func recordOfficialUpdateNotices(s *storage.Session, agents []officialAgentUpdat
 		if agent.State != "AVAILABLE" || agent.LatestVersion == "" {
 			continue
 		}
-		id := "notice:official-update:" + agent.PartnerID + ":" + agent.LatestVersion
+		id := agent.noticeID()
 		prior, err := s.Execute("SELECT 1 FROM collaboration WHERE kind='inbox_notice_v1' AND id=?", []any{id})
 		if err != nil {
 			return err
@@ -509,7 +575,7 @@ func recordOfficialUpdateNotices(s *storage.Session, agents []officialAgentUpdat
 		}
 		notice := map[string]any{"id": id, "category": "reminder", "title": agent.Name + " 可更新至 " + agent.LatestVersion,
 			"source_kind": "official_update", "source_state": agent.State, "partner_id": agent.PartnerID, "version": agent.LatestVersion,
-			"check_id": checkID, "at": at, "href": "#maintenance/updates"}
+			"check_id": checkID, "at": at, "href": "#maintenance/updates/" + agent.PartnerID}
 		if err := putMemoryObject(s, "inbox_notice_v1", id, notice); err != nil {
 			return err
 		}
@@ -569,10 +635,25 @@ func (a *App) officialActivationAllowed(ctx context.Context, s *storage.Session)
 }
 
 func (a *App) executeOfficialApply(ctx context.Context, job officialUpdateRecord) error {
+	return a.executeOfficialApplyWith(ctx, job, a.applyOfficialAgent)
+}
+
+func (a *App) executeOfficialApplyWith(ctx context.Context, job officialUpdateRecord, apply func(context.Context, officialAgentUpdate) (officialAgentUpdate, error)) error {
 	ctx = context.WithValue(ctx, officialActivationContext{}, job)
+	if !job.Scheduled && job.Target == nil {
+		return errors.New("手动更新缺少伙伴和目标版本，请重新选择")
+	}
+	if job.Target != nil {
+		if _, e := job.selectedAgent(*job.Target); e != nil {
+			return e
+		}
+	}
 	for index, item := range job.Agents {
-		if item.State != "AVAILABLE" || (job.Scheduled && item.ManualOnly) {
+		if item.State != "AVAILABLE" || (job.Scheduled && (item.ManualOnly || item.ManualTarget)) || (job.Target != nil && item.PartnerID != job.Target.Partner) {
 			continue
+		}
+		if job.Target != nil {
+			item, _ = item.selected(job.Target.Version)
 		}
 		session, err := a.DB.OpenSession(false)
 		if err != nil {
@@ -582,7 +663,7 @@ func (a *App) executeOfficialApply(ctx context.Context, job officialUpdateRecord
 		session.Rollback()
 		updated := item
 		if err == nil {
-			updated, err = a.applyOfficialAgent(ctx, item)
+			updated, err = apply(ctx, item)
 		}
 		if ctx.Err() != nil {
 			return ctx.Err()
@@ -594,7 +675,10 @@ func (a *App) executeOfficialApply(ctx context.Context, job officialUpdateRecord
 		}
 		detail := err
 		err = a.changeOfficialJob(job, func(_ *storage.Session, row *officialUpdateRecord) error {
-			row.Agents[index] = updated
+			if !held {
+				updated.Targets = nil
+				row.Agents[index] = updated
+			}
 			if held {
 				row.State = "READY"
 				if job.Scheduled && (errors.Is(detail, errOfficialWaitingIdle) || errors.Is(detail, errOfficialMaintenanceBusy)) && row.Policy.Enabled && row.Policy.Revision == job.PolicyRevision {
@@ -614,6 +698,7 @@ func (a *App) executeOfficialApply(ctx context.Context, job officialUpdateRecord
 	return a.changeOfficialJob(job, func(_ *storage.Session, row *officialUpdateRecord) error {
 		row.State = "READY"
 		row.Message = "工作端更新已结束，结果见各伙伴记录"
+		row.Target = nil
 		return nil
 	})
 }
