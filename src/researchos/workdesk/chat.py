@@ -221,7 +221,7 @@ class ChatService:
             # Retain only accounting metadata, not conversation bodies. The
             # tombstone also prevents legacy browser imports resurrecting it.
             self.c.put(db,'ui_chat_deleted',{'id':'deleted:'+identity,'chat_id':identity,'deleted_at':time.time(),
-                'usage':[{**{key:t.get(key) for key in ('id','state','usage','created','model_requested_at','provider_requested_at',
+                'usage':[{**{key:t.get(key) for key in ('id','state','usage','created','api_key_id','model_requested_at','provider_requested_at',
                     'search_requested_at','search_state')},'provider':t.get('provider') or existing[identity]['provider'],
                     'model':t['config']['model']} for t in own]})
             for t in own:db.execute("DELETE FROM collaboration WHERE kind='ui_chat_turn' AND id=?",(t['id'],))

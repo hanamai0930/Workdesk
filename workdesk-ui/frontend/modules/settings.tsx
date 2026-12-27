@@ -15,6 +15,7 @@ import { SettingsUsage } from './settings-usage';
 import { SettingsInbox } from './settings-inbox';
 import { SettingsTokenUsage } from './settings-token-usage';
 import { SettingsWorkUsage } from './settings-work-usage';
+import { UsageSourceScope } from './settings-usage-source';
 import { ApiCredits, SettingsProjectUsage } from './settings-project-budget';
 import { SettingsExtensions, SettingsManagementSummary } from './settings-extensions';
 import { connectionName, partnerIds, partnerName } from '../lib/partner-labels';
@@ -848,14 +849,16 @@ export function SettingsPage(props: SettingsProps) {
       break;
     case 'accounts': content = focus === 'legacy' ? <SettingsAccounts key={'legacy'+(preferences?.recovery?.revision||'ready')} preferenceBlocked={blocked}/> : <SettingsPartners key={focus || 'partners'} initialPartner={focus} initialMethod={partnerMethod}/>; break;
     case 'models': content = <SettingsPartners key={'models-'+(focus||'')+'-'+props.detail} initialPartner={focus} initialDefaults={props.detail} mode="defaults"/>; break;
-    case 'partners': content = <SettingsPartners key={focus || 'partners'} initialPartner={focus} initialMethod={partnerMethod}/>; break;
-    case 'usage': content = <><UsageNavigation focus={focus}/>
+    case 'partners': content = focus==='keys'
+      ? <SettingsPartners key={'keys-'+props.detail} initialKeyProvider={props.detail||'deepseek'}/>
+      : <SettingsPartners key={focus || 'partners'} initialPartner={focus} initialMethod={partnerMethod}/>; break;
+    case 'usage': content = <UsageSourceScope><UsageNavigation focus={focus}/>
       {focus === 'activity' || focus === 'calls' || focus === 'models'
         ? <SettingsTokenUsage key={focus} mode={focus}/>
         : focus === 'tasks' ? <SettingsWorkUsage key={props.detail||'tasks'} identity={props.detail?decodeURIComponent(props.detail):''}/>
         : focus === 'projects' ? <SettingsProjectUsage initialProject={props.detail?decodeURIComponent(props.detail):''}/>
-          : focus === 'budget' ? <ApiCredits/> : <SettingsUsage/>}
-    </>; break;
+          : focus === 'budget' ? <ApiCredits key={location.hash} initialProvider={props.detail} initialKey={location.hash.split('/')[4]}/> : <SettingsUsage/>}
+    </UsageSourceScope>; break;
     case 'resources': content = <Group title="资料浏览">
       <SelectRow label="默认视图" value={preferences?.resourceView || 'cards'} onChange={value=>void save('resourceView',value as Snapshot['resourceView'])} values={{cards:'卡片',list:'列表'}} disabled={blocked}/>
       <Row label="显示所属知识方向"><input className="wd-settings-switch" type="checkbox" role="switch" aria-label="显示所属知识方向" checked={preferences?.resourceCollection !== false} onChange={event=>void save('resourceCollection',event.currentTarget.checked)} disabled={blocked}/></Row>

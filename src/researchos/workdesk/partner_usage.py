@@ -185,11 +185,18 @@ def _record(run, account, value, at, source, identity, *, protocol=None, model=N
                     account_id=run.get('account_id'), run_id=run['id'], request_intents=intents,
                     input=numbers['input'], output=numbers['output'], usage_complete=complete)
     harness = partner == 'deepseek' and route == 'account'
+    key = None
+    if route == 'api':
+        from .usage_sources import receipt_key
+        # The native projection retains the version fixed when the run began.
+        # Do not reuse _provider's compatibility default to identify a key.
+        issuer = connection.get('api_provider') or connection.get('driver_provider') or run.get('api_provider')
+        key = receipt_key(issuer, None, run.get('secret_version'))
     pricing_provider = api if route == 'api' else 'deepseek' if harness and scope == 'NATIVE_MESSAGE' else None
     price = estimate(pricing_provider, model, numbers, at, time_basis or 'response_observed')
     return {'id': identity, 'provider': api or partner, 'partner_id': partner, 'api_provider': api,
             'account_id': run.get('account_id'), 'account_label': display_account_label(partner,account.get('label')), 'route': route,
-            'billing_channel': DEEPSEEK_HARNESS if harness else None,
+            'billing_channel': DEEPSEEK_HARNESS if harness else None, 'api_key_id': key,
             'run_id': run['id'], 'task_id': run.get('parent_task_id') or run['id'], 'attempt_id': run.get('parent_attempt_id') or run['id'],
             'parent_task_id':run.get('parent_task_id'),'parent_attempt_id':run.get('parent_attempt_id'), 'model': model, 'source': source,
             'at': at, 'status': run.get('state'), **numbers, 'estimate': price,
@@ -371,16 +378,23 @@ def run_records(db, start=0, end=None, *, partner_id='all', api_provider='all', 
                 yield record(run, account, None, at, 'partner_native_unknown', run['id'] + ':unknown', scope='NO_USAGE_RECEIPT')
 
 
-def model_rows(records):
+def model_rows(records, *, by_model=False):
     from .usage_report import add, empty, summary
     groups = {}
     metadata = {}
     keys = ('provider', 'partner_id', 'api_provider', 'account_id', 'route', 'model', 'billing_channel')
+    if not by_model:
+        keys += ('api_key_id', 'api_key_name', 'api_key_deleted')
     for row in records:
-        identity = tuple(row.get(key) for key in keys)
+        # A model summary combines receipts across the selected API keys.
+        # Account / run attribution remains exact in the underlying calls.
+        identity = tuple(None if by_model and row.get('api_provider') and key=='account_id'
+                         else row.get(key) for key in keys)
         if identity not in groups:
             groups[identity] = empty()
-            metadata[identity] = {'account_label': row.get('account_label'), 'run_ids': {}}
+            metadata[identity] = {'account_id':row.get('account_id'), 'account_label': row.get('account_label'), 'run_ids': {}}
+        elif metadata[identity]['account_id'] != row.get('account_id'):
+            metadata[identity].update(account_id=None, account_label=None)
         add(groups[identity], row)
         if row.get('run_id'):
             metadata[identity]['run_ids'][row['run_id']] = None
@@ -391,13 +405,15 @@ def model_rows(records):
              **summary(value)} for identity, value in groups.items()]
 
 
-def work_report(db, identity=None, records=None, *, _runs=None):
+def work_report(db, identity=None, records=None, *, _runs=None, sources=None):
     runs = {row['id']: row for row in (_usage_runs(db,run_id=identity) if _runs is None else _runs)}
     projects = {row['id']: row['name'] for row in db.execute('SELECT id,name FROM projects')}
     bounded = records is not None
     records = run_records(db, run_id=identity, parent=False if identity is None else None, _runs=runs.values()) if records is None else records
     by_run = {}
     for row in records:
+        if sources and not sources.include(row):
+            continue
         by_run.setdefault(row.get('run_id'), []).append(row)
     groups = []
     for run in runs.values():
@@ -406,7 +422,7 @@ def work_report(db, identity=None, records=None, *, _runs=None):
         if identity is None and run.get('parent_task_id'):
             continue
         rows = by_run.get(run['id'], [])
-        if bounded and not rows:
+        if (bounded or sources and sources.filtered and identity is None) and not rows:
             continue
         models = model_rows(rows)
         dimensions = {key: (rows[0].get(key) if rows else None) for key in ('partner_id', 'api_provider', 'account_id', 'account_label', 'route', 'run_id')}
@@ -417,7 +433,8 @@ def work_report(db, identity=None, records=None, *, _runs=None):
                        **dimensions, 'models': models, 'steps': [{'id': run['id'], 'task_id': run['id'], **dimensions,
                        'title': '官方伙伴运行', 'started': run.get('created'), 'ended': run.get('updated') if run.get('local_exit_confirmed') else None,
                        'state': run.get('state'), 'reserved': None, 'models': models,
-                       'calls': [{**row, 'granularity': row.get('usage_scope') or 'NATIVE_CUMULATIVE'} for row in rows]}] if identity is not None else []})
+                       'calls': [{**row, 'granularity': row.get('usage_scope') or 'NATIVE_CUMULATIVE'} for row in rows]}]
+                       if identity is not None and (rows or not sources or not sources.filtered) else []})
     return sorted(groups, key=lambda row: (-row['updated'], row['id']))
 
 

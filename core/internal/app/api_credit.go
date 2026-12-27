@@ -23,13 +23,19 @@ func reservePartnerCredit(s *storage.Session, run map[string]any) error {
 		return nil
 	}
 	provider := connectionAPIProvider(connection)
+	// Once a key is known, its credential version is authoritative. An account
+	// can be rebound without granting the replacement key its previous balance.
+	version := str(run["secret_version"])
+	if version != "" {
+		run["api_key_id"] = apiKeyID(provider, version)
+	}
 	rows, err := s.Execute(`SELECT data FROM collaboration c WHERE kind='api_credit'
         AND json_extract(data,'$.provider')=? AND json_extract(data,'$.mode')!='off'
-        AND (json_extract(data,'$.binding')=? OR EXISTS (
-            SELECT 1 FROM json_each(c.data,'$.owners') o WHERE o.value=? OR o.value IN (
-            SELECT CASE WHEN kind='account' THEN id ELSE json_extract(data,'$.account_id') END
-            FROM core_partner_objects WHERE kind IN ('account','chat-api-key')
-            AND json_extract(data,'$.secret_version')=?)))`, []any{provider, run["secret_version"], run["account_id"], run["secret_version"]})
+        AND (json_extract(data,'$.binding')=?
+          OR (json_extract(data,'$.binding')='legacy' AND ?=?)
+          OR (coalesce(json_extract(data,'$.binding'),'')='' AND EXISTS (
+            SELECT 1 FROM json_each(c.data,'$.owners') o WHERE o.value=?)))`,
+		[]any{provider, version, version, legacyAPIKeyVersion(provider), run["account_id"]})
 	if err != nil || len(rows.Rows) == 0 {
 		return err
 	}
@@ -40,18 +46,22 @@ func reservePartnerCredit(s *storage.Session, run map[string]any) error {
 	if err = json.Unmarshal([]byte(str(rows.Rows[0][0])), &policy); err != nil {
 		return err
 	}
+	prefix := str(policy["label"]) + " · "
+	if key := str(run["api_key_id"]); key != "" {
+		policy["key_id"] = key
+	}
 	if policy["uncertain"] == true {
-		return errors.New(apiCreditUnknown)
+		return errors.New(prefix + apiCreditUnknown)
 	}
 	balance := str(policy["remaining"])
 	if !apiBalance.MatchString(balance) || (policy["mode"] != "amount" && policy["mode"] != "tokens") {
 		return errors.New("该 API 来源的额度设置无效，请到设置核对")
 	}
 	if balance == "0" {
-		return errors.New(apiCreditEmpty)
+		return errors.New(prefix + apiCreditEmpty)
 	}
 	if str(policy["hold"]) != "" {
-		return errors.New("该 API 来源的余额正由另一项工作预留，请等本次用量结算后再试。")
+		return errors.New(prefix + "该 API 来源的余额正由另一项工作预留，请等本次用量结算后再试。")
 	}
 	policy["hold"], policy["channel"] = run["id"], "native"
 	policy["revision"] = number(policy["revision"]) + 1
@@ -142,13 +152,18 @@ func settlePartnerCredit(s *storage.Session, run map[string]any) error {
 		notice = apiCreditEmpty
 	}
 	if notice != "" {
-		run["api_credit_notice"] = notice
+		href := "#settings/usage/budget"
+		if keyID := str(policy["key_id"]); keyID != "" && str(policy["binding"]) != "" {
+			href += "/" + str(policy["provider"]) + "/" + keyID
+		}
+		run["api_credit_notice"] = str(policy["label"]) + " · " + notice
+		run["api_credit_href"] = href
 		if run["state"] != "COMPLETED" {
-			run["error"] = notice
+			run["error"] = run["api_credit_notice"]
 		}
 		key := "notice:api-credit:" + str(run["id"])
 		if err = putMemoryObject(s, "inbox_notice_v1", key, map[string]any{"id": key, "category": "reminder",
-			"title": str(policy["label"]) + " · " + notice, "source_kind": "api_credit", "href": "#settings/usage/budget", "at": now()}); err != nil {
+			"title": str(policy["label"]) + " · " + notice, "source_kind": "api_credit", "href": href, "at": now()}); err != nil {
 			return err
 		}
 	}

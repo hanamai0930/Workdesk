@@ -1,3 +1,4 @@
+import { CreditIssueLinks } from '../core/api-credit-issue';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {transferUserRequest} from './maintenance-handoff';
 import { Button } from '../components/ui/button';
@@ -78,7 +79,7 @@ export function PartnerWork({runId,detail}: {runId?:string;detail?:TaskDetail}) 
   }
   return <section className="wd-partners wd-partner-work" data-partner-work>
     <header className="wd-partner-work-header"><div><h1>{fromRecords?'伙伴工作详情':task?.title||'独立 Work · 伙伴连接'}</h1><p className="wd-partners-note">{fromRecords?'本次工作的结果、用量与工具记录。':task?'本次工作的原生运行与工具请求。':'选择已保存的官方工作端组合，在指定项目中工作。'}</p></div><div className="wd-partners-actions">{fromRecords?<Button asChild variant="outline"><a href="#records">返回对话记录</a></Button>:<><Button asChild variant="outline"><a href="#work">返回独立 Work</a></Button><Button asChild variant="outline"><a href="#settings/accounts">账号与模型</a></Button></>}<Button variant="outline" disabled={busy||loading} onClick={()=>void refresh()}>刷新状态</Button></div></header>
-    {error&&<p role="alert" className="wd-partners-error">{error}</p>}{notice&&<p role="status" className="wd-partners-note">{notice}</p>}
+    {error&&<p role="alert" className="wd-partners-error">{error}<CreditIssueLinks message={error}/></p>}{notice&&<p role="status" className="wd-partners-note">{notice}</p>}
     {pending.length>0&&<div className="wd-partners-request" role="alert"><p>有操作回执待核对。新工作暂不发送；核对不会重复执行。</p>{pending.map(item=><Button key={item.id} variant="outline" disabled={busy} onClick={()=>void receipt(item.id)}>核对原操作 · {item.id.slice(0,8)}</Button>)}</div>}
     {loading&&<p role="status">正在读取伙伴连接与项目…</p>}
     {!runId&&data&&!choices.length&&<p>暂无可用连接。 <a href="#settings/accounts">配置账号与模型</a></p>}

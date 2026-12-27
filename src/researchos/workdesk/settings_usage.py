@@ -3,6 +3,8 @@ import json
 import time
 
 from .usage_report import period_records, task_usage_source
+from .api_credit import provider_name
+from .usage_sources import UsageSources
 from .partner_usage import _usage_runs, account_overview, catalog as partner_catalog, display_account_label, work_report as partner_work_report
 
 PROVIDERS = {'codex': 'ChatGPT', 'deepseek': 'DeepSeek', 'qwen': 'Qwen'}
@@ -12,6 +14,7 @@ def model_summaries(records, partners, providers):
     """Compact display over already deduplicated receipts, across accounts/runs."""
     names = {row['id']: row['name'] for row in (*partners, *providers)}
     groups = {}
+    labels = {}
     for row in records:
         provider = row.get('api_provider') or row['provider']
         route = 'api' if row.get('api_provider') else 'account' if row.get('run_id') else 'legacy'
@@ -28,9 +31,25 @@ def model_summaries(records, partners, providers):
                 'model': model, 'source_label': source, 'tokens': None, 'partial': False,
             }
         group = groups[identity]
+        if route == 'api':
+            label = row.get('api_key_name')
+            if label and row.get('api_key_deleted'):
+                label += '（已删除）'
+            labels.setdefault(identity, set()).add(label)
         if row.get('tokens') is not None:
             group['tokens'] = (group['tokens'] or 0) + row['tokens']
         group['partial'] |= row.get('tokens') is None or row.get('usage_complete') is False
+    # Keep one total per model even when several partners share one key.
+    for identity, used in labels.items():
+        if used == {None}:
+            continue
+        listed = sorted(used - {None})
+        display = '、'.join(listed[:2])
+        if len(listed) > 2:
+            display += f' 等 {len(listed)} 把密钥'
+        if None in used:
+            display += '、历史 API（未关联）'
+        groups[identity]['source_label'] = provider_name(identity[0]) + ' · ' + display
     return list(groups.values())
 
 
@@ -128,6 +147,9 @@ def overview(service, days=7, *, quota_only=False):
         if quota_only:
             return {'days':days, 'partners':partners, 'api_providers':api_providers, 'quotas':quotas, 'api_credits':api_credits}
 
+        sources = UsageSources(db)
+        for row in receipts:
+            sources.include(row)
         visible = service.work_records.visible('task', 't.id')
         # Read exact request receipts, plus Qwen's final per-attempt tally when
         # the run used its direct SDK and did not write to the request ledger.

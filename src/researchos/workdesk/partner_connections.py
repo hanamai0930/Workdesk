@@ -292,6 +292,8 @@ def _projection(db, locations=None, *, historical_connection=None):
         access_defaults = desktop_preferences(getattr(locations,'user',None))['workAccess']
     except (OSError, ValueError):
         access_defaults = {}
+    from .api_credit import key_catalog, provider_name
+    key_names = {(k['provider'], k['secret_version']): k['name'] for k in key_catalog(db) if not k.get('deleted')}
     connections = []
     for row in rows:
         account = accounts.get(row.get('account_id'), {})
@@ -330,7 +332,12 @@ def _projection(db, locations=None, *, historical_connection=None):
         # The account label is user supplied; include each visible field only once.
         model_name = '默认模型' if model == 'official-default' else model
         account_label = display_account_label(partner,account.get('label'))
-        parts = (names.get(partner, partner), model_name, account_label)
+        if route == 'api' and (key_name := key_names.get((api, account.get('secret_version')))):
+            account_label = key_name
+            source = provider_name(api)
+            parts = (names.get(partner, partner), model_name, source, key_name)
+        else:
+            parts = (names.get(partner, partner), model_name, account_label)
         choice_label = ' · '.join(dict.fromkeys(part for part in parts if part))
         row['native_adapter'] = adapters.get(row.get('release_id'))
         features = capabilities({'provider':partner,'route':route,'api_provider':api,'native_adapter':row['native_adapter'],

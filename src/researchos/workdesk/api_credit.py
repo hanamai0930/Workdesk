@@ -5,7 +5,9 @@ turn reserves one whole source, never an estimated maximum. We do not debit
 official logins, infer missing receipts, or promise a vendor-side spending cap.
 """
 from decimal import Decimal, localcontext
+import hashlib
 import json
+import uuid
 import re
 import time
 
@@ -93,61 +95,139 @@ def _write(db, value):
         WHERE collaboration.kind='api_credit'""", (value['id'], canonical(value), time.time()))
 
 
-def _sources(db):
-    """Only non-secret local references. Batch-saved Work accounts share one credential version."""
-    _, providers = catalog()
-    names = {p['id']: p.get('name') or p['id'] for p in providers}
-    by_key = {}
+_PROVIDERS = {'openai': 'OpenAI', 'deepseek': 'DeepSeek', 'anthropic': 'Anthropic',
+              'qwen': '阿里云百炼', 'kimi': 'Moonshot', 'gemini': 'Google', 'glm': '智谱', 'xai': 'xAI'}
+
+
+def provider_name(provider):
+    return _PROVIDERS.get(provider, provider)
+
+
+def _legacy_version(provider):
+    # Same stable reference as the Go key registry, independent of the secret bytes.
+    return str(uuid.UUID(bytes=hashlib.sha256((provider + ':legacy').encode()).digest()[:16], version=4))
+
+
+def key_id(provider, version):
+    return 'key-' + hashlib.sha256((provider + ':' + version).encode()).hexdigest()[:32]
+
+
+def binding_id(provider, binding):
+    version = binding.get('version')
+    if binding.get('source') == 'legacy':
+        version = _legacy_version(provider)
+    return key_id(provider, version) if version else None
+
+
+def _references(db):
+    """Read references only. A Work account can point at another key tomorrow."""
+    entries, work, chat = {}, {}, {}
     if has_partner_tables(db):
         for kind, raw in db.execute("""SELECT kind,data FROM core_partner_objects
-                WHERE kind IN ('account','chat-api-key') ORDER BY id"""):
+                WHERE kind IN ('api-key','account','chat-api-key') ORDER BY id"""):
             row = json.loads(raw)
-            if kind == 'chat-api-key':
-                if row.get('mode') != 'chat':
-                    continue  # Work reuse follows exactly the selected Work account.
-                provider, account, label = row['id'], row.get('account_id'), 'Chat 专用'
-            else:
-                if row.get('kind') not in ('api','deepseek_api') or row.get('state') == 'DISCONNECTED':
-                    continue
-                provider, account = row.get('api_provider') or 'deepseek', row['id']
-                label = row.get('label') or row.get('partner_id') or '工作连接'
-            if account and provider in names:
-                group = by_key.setdefault((provider, row.get('secret_version') or account), {})
-                group[account] = label
-    for provider in ('deepseek','qwen'):
-        by_key[(provider, 'legacy')] = {'legacy': '本地 API 配置'}
-    configured = {(p['provider'],p['binding']):p['id'] for p in _stored(db)
-                  if p.get('binding') and p['mode'] != 'off'}
-    for (provider, version), group in by_key.items():
-        owners = sorted(group)
-        # A Chat-only key can later become the selected Work key. Its former
-        # Chat row may no longer exist, but the non-secret version stays fixed.
-        identity = configured.get((provider,version), 'api-credit:' + digest([provider,owners[0]]))
+            if kind == 'api-key':
+                entries[row['id']] = row
+            elif kind == 'chat-api-key':
+                chat[row['id']] = row
+            elif (row.get('kind') in ('api', 'deepseek_api') and row.get('state') != 'DISCONNECTED'
+                  and row.get('secret_version') and row.get('key_ready', True)):
+                work[row['id']] = row
+    groups = {}
+    for account, row in work.items():
+        provider = row.get('api_provider') or 'deepseek'
+        groups.setdefault((provider, row['secret_version']), {})[account] = row.get('partner_id')
+    for provider, row in chat.items():
+        if row.get('mode') == 'chat' and row.get('secret_version') and row.get('account_id'):
+            groups.setdefault((provider, row['secret_version']), {}).setdefault(row['account_id'], None)
+    # Mirror the initial registry allocation for read-only snapshots opened before
+    # the manager. Saved ordinals, including deleted entries, are never recycled.
+    for (provider, version), owners in sorted(groups.items()):
+        identity = key_id(provider, version)
+        if identity in entries or provider not in _PROVIDERS:
+            continue
+        same = [e for e in entries.values() if e['provider'] == provider]
+        ordinal = max((int(e.get('ordinal', 0)) for e in same), default=0) + 1
+        names = {e['name'].casefold() for e in same if not e.get('deleted')}
+        while (name := f'{provider_name(provider)}-API-{ordinal:03d}').casefold() in names:
+            ordinal += 1
+        entries[identity] = dict(id=identity, provider=provider, name=name, ordinal=ordinal,
+                                 account_id=min(owners), secret_version=version)
+    return list(entries.values()), groups, chat
+
+
+def key_catalog(db):
+    """Internal only. Never return vault references in public responses."""
+    return _references(db)[0]
+
+
+def _sources(db, legacy_providers=None):
+    entries, groups, chat = _references(db)
+    partners = {row['id']: row['name'] for row in catalog()[0]}
+    stored = _stored(db)
+    # Legacy profile references are still used by the old SDK and gateway.
+    for provider in ('deepseek', 'qwen'):
+        same = [e for e in entries if e['provider'] == provider]
+        if not any(e.get('legacy') for e in same):
+            version = _legacy_version(provider)
+            n = max((int(e.get('ordinal', 0)) for e in same), default=0) + 1
+            names = {e['name'].casefold() for e in same if not e.get('deleted')}
+            while (name := f'{provider_name(provider)}-API-{n:03d}').casefold() in names:
+                n += 1
+            entries.append(dict(provider=provider, id=key_id(provider, version), legacy=True,
+                                secret_version=version, name=name, ordinal=n))
+    for entry in entries:
+        provider, version = entry['provider'], entry['secret_version']
+        if provider not in _PROVIDERS or entry.get('deleted'):
+            continue
+        refs = groups.get((provider, version), {})
+        legacy = bool(entry.get('legacy'))
+        accounts = sorted(a for a, partner in refs.items() if partner)
+        owners = sorted(set(refs) | ({'legacy'} if legacy else set()))
+        selected = chat.get(provider, {})
+        used_by = sorted({partners.get(p, p) for p in refs.values() if p})
+        work_versions = {v for (p, v), accounts_for_version in groups.items()
+                         if p == provider and any(accounts_for_version.values())}
+        implicit_legacy = provider in (legacy_providers or ())
+        if ((selected.get('mode') == 'chat' and selected.get('secret_version') == version)
+                or (selected.get('mode') == 'work' and selected.get('account_id') in refs)
+                or (not selected and (legacy if implicit_legacy else work_versions == {version}))):
+            used_by.append('Chat')
+        prior = next((p for p in stored if p['provider'] == provider and (
+            p.get('binding') == version or legacy and p.get('binding') == 'legacy'
+            or not p.get('binding') and set(p.get('owners', [])).intersection(owners))), None)
+        # Preserve the existing ledger row, even if every partner has been rebound.
+        identity = prior['id'] if prior else 'api-credit:' + digest([provider, entry['id']])
         yield {'provider':provider, 'owners':owners, 'id':identity, 'binding':version,
-               'label': names[provider] + ' · ' + '、'.join(dict.fromkeys(group.values()))}
+               'key_id':entry['id'], 'name':entry['name'], 'account_ids':accounts, 'partners':used_by,
+               'legacy':legacy, 'ordinal':entry.get('ordinal', 0),
+               'label':provider_name(provider) + ' · ' + entry['name']}
 
 
 def _describe(value):
-    return {**{k:value[k] for k in ('id','provider','label','revision','mode','remaining','prices')},
+    fields = ('id','provider','label','key_id','name','account_ids','partners','legacy','ordinal',
+              'revision','mode','remaining','prices')
+    return {**{k:value[k] for k in fields if k in value},
             'busy': bool(value.get('hold')), 'uncertain': bool(value.get('uncertain'))}
 
 
 def overview(db, legacy=None):
     saved = {p['id']: p for p in _stored(db)}
     result = []
-    for source in _sources(db):
+    for source in _sources(db, legacy):
         prior = saved.pop(source['id'], None)
-        if (legacy is not None and source['owners']==['legacy'] and source['provider'] not in legacy
-                and (not prior or prior['mode']=='off')):
+        if (legacy is not None and source['legacy'] and source['owners'] == ['legacy']
+                and source['provider'] not in legacy and (not prior or prior['mode'] == 'off')):
             continue
-        if prior:
-            result.append(_describe({**prior, 'label':source['label']}))
-        else:
-            result.append(_describe({**source, 'revision':0, 'mode':'off', 'remaining':'0', 'prices':[]}))
+        default = {'revision':0, 'mode':'off', 'remaining':'0', 'prices':[]}
+        result.append(_describe({**default, **(prior or {}), **source}))
+    deleted = {(e['provider'], version) for e in key_catalog(db) if e.get('deleted')
+               for version in ([e['secret_version'], 'legacy'] if e.get('legacy') else [e['secret_version']])}
     for old in saved.values():
-        if old['mode'] != 'off':
-            result.append(_describe({**old, 'label':old['label']+'（原凭据）'}))
-    return result
+        if old['mode'] != 'off' and (old['provider'], old.get('binding')) not in deleted:
+            result.append(_describe({**old, 'label':'历史 API（未关联）', 'name':'历史 API（未关联）',
+                                     'account_ids':[], 'partners':[]}))
+    return sorted(result, key=lambda x: (x['provider'], x.get('ordinal', 0)))
 
 
 def _active(db, source):
@@ -155,15 +235,18 @@ def _active(db, source):
     owners = canonical(source['owners'])
     if has_partner_tables(db) and db.execute("""SELECT 1 FROM core_partner_objects
         WHERE kind='run' AND data->>'$.mode'='run' AND data->>'$.connection_snapshot.route'='api'
-        AND data->>'$.account_id' IN (SELECT value FROM json_each(?))
+        AND (data->>'$.secret_version'=? OR (data->>'$.secret_version' IS NULL
+             AND data->>'$.account_id' IN (SELECT value FROM json_each(?))))
         AND data->>'$.state' NOT IN ('COMPLETED','FAILED','FAILED_NO_SEND','CANCELLED','STOPPED_RUNTIME')
-        AND coalesce(data->>'$.local_exit_confirmed',0)!=1 LIMIT 1""",(owners,)).fetchone():
+        AND coalesce(data->>'$.local_exit_confirmed',0)!=1 LIMIT 1""",(source['binding'],owners)).fetchone():
         return True
     return db.execute("""SELECT 1 FROM collaboration WHERE kind='ui_chat_turn'
         AND data->>'$.state' IN ('RESERVED','SEND_INTENT','RUNNING','STOP_REQUESTED')
         AND coalesce(data->>'$.provider','deepseek')=?
-        AND coalesce(data->>'$.chat_api_key_binding.account_id','legacy') IN (SELECT value FROM json_each(?))
-        LIMIT 1""",(source['provider'],owners)).fetchone() is not None
+        AND (data->>'$.api_key_id'=? OR data->>'$.chat_api_key_binding.version'=? OR (
+          data->>'$.chat_api_key_binding.version' IS NULL AND
+          coalesce(data->>'$.chat_api_key_binding.account_id','legacy') IN (SELECT value FROM json_each(?))))
+        LIMIT 1""",(source['provider'],source['key_id'],source['binding'],owners)).fetchone() is not None
 
 
 def save(db, payload):
@@ -184,7 +267,7 @@ def save(db, payload):
     if prior.get('hold') or (mode != 'off' and _active(db, source)):
         raise ValueError(BUSY)
     if mode != 'off' and any(p['id'] != source['id'] and p['provider'] == source['provider']
-                             and p['mode'] != 'off' and set(p['owners']).intersection(source['owners']) for p in rows):
+                             and p['mode'] != 'off' and p.get('binding') == source['binding'] for p in rows):
         raise ValueError('这些工作连接已共用其他额度，请先核对原来源。')
     value = {**source, 'revision':payload['revision'], 'mode':mode,
              'remaining':_amount(payload['remaining'], 0 if mode == 'tokens' else 12),
@@ -196,32 +279,49 @@ def save(db, payload):
 def current(db, provider, binding):
     owner = binding.get('account_id') or 'legacy'
     policies = [p for p in _stored(db) if p['mode'] != 'off' and p['provider'] == provider]
-    if not policies:
-        return None
-    owners = {owner}
-    if binding.get('version') and has_partner_tables(db):
-        owners.update(row[0] for row in db.execute("""SELECT CASE WHEN kind='account' THEN id
-            ELSE data->>'$.account_id' END FROM core_partner_objects
-            WHERE kind IN ('account','chat-api-key') AND data->>'$.secret_version'=?""",(binding['version'],)))
-    matches = [p for p in policies if owners.intersection(p['owners'])
-               or (binding.get('version') and binding['version']==p.get('binding'))]
+    version = binding.get('version')
+    # A versioned reference wins over any past use of the same account.
+    if not version and owner != 'legacy' and has_partner_tables(db):
+        row = db.execute("""SELECT data->>'$.secret_version' FROM core_partner_objects
+            WHERE (kind='account' AND id=?) OR (kind='chat-api-key' AND data->>'$.account_id'=?)
+            ORDER BY kind LIMIT 1""", (owner, owner)).fetchone()
+        if row:
+            version = row[0]
+    if not version and owner == 'legacy':
+        version = _legacy_version(provider)
+    if version and has_partner_tables(db) and db.execute("""SELECT 1 FROM core_partner_objects
+            WHERE kind='api-key' AND id=? AND data->>'$.deleted'=1""", (key_id(provider,version),)).fetchone():
+        raise ValueError('该 API 密钥已停用，请在伙伴连接中重新选择。')
+    matches = [p for p in policies if (
+        p.get('binding') == version and version
+        or version == _legacy_version(provider) and p.get('binding') == 'legacy'
+        or (not p.get('binding') or not version) and owner in p['owners'])]
     if len(matches) > 1:
         raise ValueError('此 API 来源的额度设置重复，请到设置核对。')
-    return matches[0] if matches else None
+    if not matches:
+        return None
+    policy = matches[0]
+    if version:
+        identity = key_id(provider, version)
+        entry = next((k for k in key_catalog(db) if k['id'] == identity), None)
+        if entry:
+            policy.update(key_id=identity, label=provider_name(provider) + ' · ' + entry['name'])
+    return policy
 
 
 def reserve(db, provider, binding, request, channel, *, unmetered=False):
     policy = current(db, provider, binding)
     if not policy:
         return
+    prefix = policy['label'] + ' · '
     if policy.get('uncertain'):
-        raise ValueError(UNKNOWN)
+        raise ValueError(prefix + UNKNOWN)
     if policy['remaining'] == '0':
-        raise ValueError(EXHAUSTED)
+        raise ValueError(prefix + EXHAUSTED)
     if policy.get('hold'):
-        raise ValueError(BUSY)
+        raise ValueError(prefix + BUSY)
     if unmetered:
-        raise ValueError(UNMETERED)
+        raise ValueError(prefix + UNMETERED)
     policy.update(hold=request, channel=channel)
     _write(db, policy)
 
@@ -248,8 +348,11 @@ def settle(db, request, usage, model, *, sent=True):
     if message:
         identity = 'notice:api-credit:' + request
         now = time.time()
+        href = '#settings/usage/budget'
+        if policy.get('key_id'):
+            href += '/' + policy['provider'] + '/' + policy['key_id']
         notice = {'id':identity, 'category':'reminder', 'source_kind':'api_credit', 'at':now,
-                  'title':policy['label'] + ' · ' + message, 'href':'#settings/usage/budget'}
+                  'title':policy['label'] + ' · ' + message, 'href':href}
         db.execute("INSERT OR IGNORE INTO collaboration(kind,id,data,updated) VALUES('inbox_notice_v1',?,?,?)",
                    (identity,canonical(notice),now))
     return message

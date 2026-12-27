@@ -204,7 +204,8 @@ class ChatAPI:
               'input_estimate':tokens,
               'memory_restricted':bool(guard), **guard,
               'memory_selection':memory_refs(selected['memories']), 'memory_scope':memory_scope, 'memory_topic':topic,
-              'credential_revision':self.s.locations.credential_revision,'chat_api_key_binding':key_binding,'instance':self.s.instance}
+              'credential_revision':self.s.locations.credential_revision,'chat_api_key_binding':key_binding,
+              'api_key_id':api_credit.binding_id(provider, key_binding),'instance':self.s.instance}
         for f in files:f['chat_id']=row['id'];self.c.put(db,'ui_chat_attachment',f)
         row['messages'] += [{**question,'turn_id':identity,'state':'RESERVED','created':created,
                              'attachment_ids':[f['id'] for f in files],'attachments':[metadata(f) for f in files]},

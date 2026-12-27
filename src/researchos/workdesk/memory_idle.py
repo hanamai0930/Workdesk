@@ -241,7 +241,8 @@ class _Review(threading.Thread):
             if db.execute('SELECT 1 FROM collaboration WHERE id=?', (receipt['id'],)).fetchone():
                 return ''
             receipt['model_requested_at'] = pricing_now() if issuer == 'deepseek' else time.time()
-            from .api_credit import reserve
+            from .api_credit import binding_id, reserve
+            receipt['api_key_id'] = binding_id(issuer, binding)
             reserve(db, issuer, binding, receipt['id'], 'idle')
             self.s.collaboration.put(db, 'memory_idle_usage', receipt)
         self.receipt = receipt

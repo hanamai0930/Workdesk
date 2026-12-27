@@ -15,7 +15,7 @@ export type WorkspaceChat = {workspace_owner_id?:string;section?:string;organize
   initial_turn?:Member&{side:Side};
   handoff?:{chat_id:string;title:string;note:string;href:string;references:Original[];decision_refs?:DecisionProof[];pending_work?:ChapterTask[]}};
 export type Member = {provider:string; model:string; effort:string; tier:string; connection_id:string; connection_revision:string; api_reason?:string};
-export type ChatApiOptions = Record<string,{member:Member;unavailable?:string|null;preferred?:string|null}>;
+export type ChatApiOptions = Record<string,{member:Member;key_label?:string;unavailable?:string|null;preferred?:string|null}>;
 type Model = {id:string; name?:string; default_effort?:string; efforts?:string[]; tiers?:string[]};
 type ConnectionRoute = 'account'|'api';
 export type PermissionMode = {id:string; name:string; description?:string; supported?:boolean; requires_computer_window?:boolean};

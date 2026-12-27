@@ -193,7 +193,7 @@ class Legacy:
             if type(pid) is not int or pid <= 0:
                 raise ValueError('进程核对需要准确PID。')
             return process_identity(pid)
-        if method in {'partner.secret.same', 'partner.secret.valid-chat', 'partner.secret.legacy-ready'}:
+        if method in {'partner.secret.same', 'partner.secret.valid-chat', 'partner.secret.legacy-ready', 'partner.secret.legacy-matches'}:
             import hmac
             from ..chat_api_credentials import PROVIDERS, legacy_secret, read_key, vault_secret
             provider = params.get('provider')
@@ -201,6 +201,13 @@ class Legacy:
                 raise ValueError('所选普通 Chat API 厂商无效。')
             if method == 'partner.secret.legacy-ready':
                 return {'available': legacy_secret(self.service, provider) is not None}
+            if method == 'partner.secret.legacy-matches':
+                secret = legacy_secret(self.service, provider)
+                key = params.get('key')
+                if not isinstance(key, str) or not key or len(key) > 8192:
+                    raise ValueError('请输入有效 API Key。')
+                return {'matches': secret is not None and hmac.compare_digest(
+                    secret.reveal_for_provider().encode('utf-8'), key.encode('utf-8'))}
             raw = read_key(self.service.locations, params['account_id'], params['version'])
             if method == 'partner.secret.same':
                 source = read_key(self.service.locations, params['source_account_id'], params['source_version'])
@@ -218,12 +225,22 @@ class Legacy:
                 raise ValueError('尚未配置此厂商普通 Chat API Key。')
             return self.dispatch('partner.secret.store', {'account_id':params['account_id'], 'version':params['version'],
                                                            'key':secret.reveal_for_provider()})
+        if method == 'partner.secret.retire':
+            from ..chat_api_credentials import retirement_marker
+            from ..paths import atomic_bytes
+            marker = retirement_marker(self.service.locations, params['version'])
+            marker.parent.mkdir(parents=True, exist_ok=True)
+            if not marker.exists():
+                atomic_bytes(marker, b'retired\n')
+            return {'retired': True}
         if method in {'partner.secret.store', 'partner.secret.read', 'partner.secret.matches', 'partner.secret.reuse'}:
             import uuid
+            from ..chat_api_credentials import require_active_version
             from ..credential_vault import encode, decode
             from ..paths import atomic_bytes
             identity = str(uuid.UUID(params['account_id']))
             version = str(uuid.UUID(params['version']))
+            require_active_version(self.service.locations, version)
             secret_root = self.service.locations.user / 'providers' / 'partner-secrets'
             secret_root.mkdir(parents=True, exist_ok=True)
             path = secret_root / (identity + '-' + version + '.vault')
@@ -233,6 +250,7 @@ class Legacy:
                 import hmac
                 source_id = str(uuid.UUID(params['source_account_id']))
                 source_version = str(uuid.UUID(params['source_version']))
+                require_active_version(self.service.locations, source_version)
                 source = secret_root / (source_id + '-' + source_version + '.vault')
                 plain(source, self.service.locations.user)
                 sealed = source.read_bytes()

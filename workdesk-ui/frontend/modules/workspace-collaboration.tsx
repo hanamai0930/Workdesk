@@ -1,7 +1,8 @@
+import { CreditIssueLinks } from '../core/api-credit-issue';
 import {useEffect,useImperativeHandle,useRef,useState,type Ref} from 'react';
 import {X} from 'lucide-react';
 import {coreClient} from '../core/client';
-import {partnerDisplayName as partnerName} from '../lib/partner-labels';
+import {connectionName,partnerDisplayName as partnerName} from '../lib/partner-labels';
 import {choices,effectiveTurn,confirmedAccess,partnerAccess,selectionStamp,quoteWire,type AccessConfirmations,type EffectiveTurn,type CapturedQuote,type Catalog,type Choice,type Connection,type TurnSelection,type View} from './workspace-chat-data';
 import './workspace-methods.css';
 
@@ -74,8 +75,9 @@ export function WorkspaceCollaboration({ref,currentProvider,currentConnection,se
   function roleOption(item:Choice){
     const same=options.filter(other=>other.member.provider===item.member.provider);
     const partner=partnerName(item.member.provider);
+    if(item.connection.route==='api')return partner+' · '+connectionName(item.connection);
     if(same.length===1)return partner;
-    const route=item.connection.route==='api'?'API':'官方账号';
+    const route='官方账号';
     const routes=same.filter(other=>other.connection.route===item.connection.route);
     if(routes.length===1)return partner+' · '+route;
     const name=item.connection.name;
@@ -283,7 +285,7 @@ export function WorkspaceCollaboration({ref,currentProvider,currentConnection,se
           </>}
         </fieldset>
       </section>
-      {error&&<p role="alert">{error}</p>}
+      {error&&<p role="alert">{error}<CreditIssueLinks message={error}/></p>}
       {pending&&<button type="button" className="secondary" disabled={busy} onClick={()=>void checkReceipt()}>核对原协作回执</button>}
       {!!data?.records.length&&<details open={data.records.some(record=>record.approvals?.length)?true:undefined}><summary>最近的伙伴协作 · {data.records.length}</summary><ul>{data.records.map(record=><li key={record.id}>
         <a href={record.href}>{record.title}</a> · {strategies[record.strategy]?.name} · {flowState[record.state||'']||record.state}

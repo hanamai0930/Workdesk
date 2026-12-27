@@ -7,9 +7,11 @@ import time
 from .usage_report import USAGE_CHAT_JOINS, USAGE_CHAT_TITLE, add, codex_records, empty, gateway_records, sdk_records, summary, call_context, work_context
 from .partner_usage import work_report as partner_work_report
 from .partner_usage import run_records as partner_receipts
+from .usage_sources import UsageSources
 from itertools import chain
 
-MODEL_FIELDS = ('provider','partner_id','api_provider','account_id','account_label','route','run_id','model','billing_channel')
+MODEL_FIELDS = ('provider','partner_id','api_provider','account_id','account_label','route','run_id','model','billing_channel',
+                'api_key_id','api_key_name','api_key_deleted')
 
 
 def model_rows(models, runs=None):
@@ -22,14 +24,16 @@ def model_rows(models, runs=None):
     return result
 
 
-def report(service, identity=None):
+def report(service, identity=None, *, api_provider='all', api_key_id='all'):
     item_visible = service.work_records.visible('item', 'i.id')
     task_visible = service.work_records.visible('task', 't.id')
     dialogue_visible = service.work_records.visible('dialogue', 'd.id')
     with service.store.read() as db:
-        partner_groups = partner_work_report(db, identity)
+        sources = UsageSources(db, api_provider, api_key_id)
+        options = sources.options()
+        partner_groups = partner_work_report(db, identity, sources=sources)
         if identity is not None and partner_groups:
-            return {'task': partner_groups[0]}
+            return {'task': partner_groups[0], 'usage_sources': options}
         # Frozen unit ownership or an unambiguous dispatch binds the costs.
         # Manually linked references can belong to a different business task.
         rows = db.execute(f"""
@@ -80,10 +84,10 @@ def report(service, identity=None):
                 """, (identity,)).fetchone()
                 if not item:
                     raise ValueError('找不到这项工作的用量记录。')
-                return {'task': {**dict(item), 'models': [], 'steps': []}}
+                return {'task': {**dict(item), 'models': [], 'steps': []}, 'usage_sources': options}
             rows = [row for row in rows if row['group_id']==selected]
         if not rows:
-            return {'tasks': partner_groups}
+            return {'tasks': partner_groups, 'usage_sources': options}
 
         plans = {}
         for row in db.execute("SELECT id,data FROM collaboration WHERE kind='teamwork_plan'"):
@@ -108,13 +112,13 @@ def report(service, identity=None):
                        partner_receipts(db,0,end,parent_task_ids=tasks))
         for receipt in receipts:
             task = tasks.get(receipt['task_id'])
-            if task is None:
+            if task is None or not sources.include(receipt):
                 continue
             key = tuple(receipt.get(field) for field in MODEL_FIELDS)
             add(by_attempt[receipt['attempt_id']][key], receipt)
             if identity is not None:
                 calls_by_attempt[receipt['attempt_id']].append(call_context(receipt, contexts))
-            # Task totals group the same account/model across runs; attempt
+            # Task totals group the same account/key/model across runs; attempt
             # details below retain the exact native run identity.
             group_key = (*key[:6], None, *key[7:])
             add(groups[task['group_id']]['models'][group_key], receipt)
@@ -136,8 +140,10 @@ def report(service, identity=None):
             if task is None:
                 continue
             group = groups[task['group_id']]
-            group['started'] = max(group.get('started', 0), attempt['started'] or 0)
             models = by_attempt.get(attempt['id'])
+            if not models and sources.filtered:
+                continue
+            group['started'] = max(group.get('started', 0), attempt['started'] or 0)
             if not models:
                 key = (task['provider'], attempt['model'] or task['model'] or '未知型号')
                 models = {key: empty()}
@@ -157,5 +163,7 @@ def report(service, identity=None):
                     'models': model_rows(models)})
         for group in groups.values():
             group['models'] = model_rows(group['models'], runs_by_group[group['id']])
-        ordered = sorted((*groups.values(), *partner_groups), key=lambda group: (-(group.get('started') or group['updated']), group['id']))
-        return {'task': ordered[0]} if identity is not None else {'tasks': ordered}
+        visible = (group for group in (*groups.values(), *partner_groups)
+                   if identity is not None or not sources.filtered or group['models'])
+        ordered = sorted(visible, key=lambda group: (-(group.get('started') or group['updated']), group['id']))
+        return {'task': ordered[0], 'usage_sources': options} if identity is not None else {'tasks': ordered, 'usage_sources': options}

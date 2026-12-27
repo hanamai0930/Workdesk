@@ -5,17 +5,18 @@ import { NativeSelect } from '../components/ui/native-select';
 import { formatMoney } from '../lib/format';
 import type { APIProvider, Partner } from './partners';
 import { UsageName, shortUsageText, granularity } from './settings-work-usage';
+import { keyLabel, UsageSourceFilters, usageMatches, useUsageSource, type ReceiptSource, type UsageSources } from './settings-usage-source';
 import './settings-token-usage.css';
 
 type Tokens = { input: number | null; cache_hit: number | null; cache_miss: number | null; output: number | null; tokens: number | null };
 type Counts = Tokens & { calls: number; native: number; records: number; cache_receipts: number; estimated_records: number; amount: string|null;unknown_usage_records?:number };
 type Bucket = Counts & { date: string };
 type UsageIdentity = {partner_id?:string;api_provider?:string;account_id?:string;account_label?:string;route?:'account'|'api';run_id?:string;run_ids?:string[];usage_note?:string;usage_complete?:boolean;billing_channel?:string};
-type Call = Tokens & UsageIdentity & { id: string; at: number; provider: string; model: string; source: string; status: string;
+type Call = Tokens & UsageIdentity & ReceiptSource & { id: string; at: number; provider: string; model: string; source: string; status: string;
   task_id?:string;business_task_id?:string;chat_title?:string;project?:string;stage?:string;granularity?:string;
   estimate: { amount: string|null; period: 'peak' | 'off_peak'; time_basis: string; currency: string } | null };
 type Report = {partners?:Partner[];api_providers?:APIProvider[];partner_id?:string; rate_basis?: {version:string;reference_date:string;source:string}; days: number; provider: string; page: number; page_size: number; count: number;
-  date_first: string; date_last: string; totals: Counts; daily: Bucket[];
+  date_first: string; date_last: string; totals: Counts; daily: Bucket[]; usage_sources?:UsageSources;
   billing?: { api?: Counts; deepseek_harness?: Counts }; models: (Counts & UsageIdentity & { provider: string; model: string })[]; rows: Call[] };
 type View = 'daily' | 'weekly' | 'cumulative';
 type Chart = 'heatmap' | 'bars';
@@ -26,11 +27,11 @@ const fields = [['tokens','总 Tokens'], ['cache_hit','缓存命中输入'], ['c
 const breakdown = [['input','输入合计'], ...fields.slice(1), fields[0]] as const;
 const token = (value?: number | null) => value == null ? '—' : count.format(value);
 const partnerName = (report:Report,key:string) => report.partners?.find(item=>item.id===key)?.name||key;
-const apiName = (report:Report,key:string) => report.api_providers?.find(item=>item.id===key)?.name||key;
+const apiName = (report:Report,key:string) => report.usage_sources?.providers.find(item=>item.id===key)?.name||report.api_providers?.find(item=>item.id===key)?.name||key;
 function origin(report:Report,row:UsageIdentity&{provider:string;source?:string}){
   const api=row.api_provider||(['api_chat','gateway','search'].includes(row.source||'')?row.provider:undefined);
   const channel=row.billing_channel==='deepseek_harness'?'DeepSeek Harness':api?apiName(report,api)+' API':'官方账号';
-  return channel+' · '+(row.account_label||row.account_id||'账号未记录');
+  return api?channel:channel+' · '+(row.account_label||'账号未记录');
 }
 const identityKey=(row:UsageIdentity&{provider:string;model:string})=>[row.partner_id||row.provider,row.api_provider,row.account_id,row.route,row.run_id,row.model,row.billing_channel].join(':');
 const shortDate = (date: string) => date.slice(5).replace('-', '/');
@@ -245,7 +246,7 @@ function TokenActivity({ report }: { report: Report }) {
       {chart==='bars'?<Bars key={chartKey} bars={series} label="Token 活动柱状图" unit="Tokens"/>:
         view==='daily'?<Heatmap key={chartKey} report={report}/>:<PeriodHeatmap key={chartKey} series={series}/>}
     </section>
-    <p className="wd-settings-note">每日、每周和累计均按当前所选周期及伙伴统计。</p>
+    <p className="wd-settings-note">每日、每周和累计均按所选周期、伙伴和 API 来源统计。</p>
   </>;
 }
 
@@ -318,7 +319,8 @@ function CallDetails({ report, setPage }: { report: Report; setPage: (page: numb
       <dl>{([
         ['调用时间',callTime(call.at)],
         ['伙伴 / 型号',partnerName(report,call.partner_id||call.provider)+' / '+call.model],
-        ['来源 / 账号',origin(report,call)],['阶段',shortUsageText(call.stage||'—')],
+        ['来源 / 账号',origin(report,call)],...(call.api_provider?[['密钥名称',keyLabel(call)]]:[]),
+        ['阶段',shortUsageText(call.stage||'—')],
         ['渠道',sources[call.source]||'工作端回执'],['状态',statuses[call.status]||call.status||'待核对'],
         ['记录方式',granularity(call.granularity)],
         ...breakdown.map(([key,label])=>[label,token(call[key])]),
@@ -336,6 +338,7 @@ function CallDetails({ report, setPage }: { report: Report; setPage: (page: numb
 }
 
 export function SettingsTokenUsage({ mode }: { mode: 'models' | 'activity' | 'calls' }) {
+  const {selection,receive}=useUsageSource();
   const [provider,setProvider]=useState('all');
   const [days,setDays]=useState(mode==='activity'?365:30);
   const [page,setPage]=useState(1);
@@ -347,14 +350,15 @@ export function SettingsTokenUsage({ mode }: { mode: 'models' | 'activity' | 'ca
     const control=new AbortController();
     setError(false);
     setLoading(true);
-    fetch('api/v1/settings-token-usage?'+new URLSearchParams({partner_id:provider,days:String(days),page:String(page)}),{signal:control.signal,cache:'no-store'})
+    fetch('api/v1/settings-token-usage?'+new URLSearchParams({partner_id:provider,days:String(days),page:String(page),...selection}),{signal:control.signal,cache:'no-store'})
       .then(response=>{if(!response.ok)throw Error();return response.json() as Promise<Report>;})
-      .then(value=>{if(!control.signal.aborted)setReport(value);})
+      .then(value=>{if(!control.signal.aborted){setReport(value);receive(value.usage_sources);}})
       .catch(()=>{if(!control.signal.aborted)setError(true);})
       .finally(()=>{if(!control.signal.aborted)setLoading(false);});
     return ()=>control.abort();
-  },[provider,days,page,retry]);
-  const current=(report?.partner_id??report?.provider)===provider&&report?.days===days&&report.page===page?report:null;
+  },[provider,days,page,retry,selection,receive]);
+  const current=(report?.partner_id??report?.provider)===provider&&report?.days===days&&report.page===page
+    &&usageMatches(report.usage_sources,selection)?report:null;
   return <div className="wd-token-report" aria-busy={loading}>
     <div className="wd-token-heading">
       <div className="wd-token-heading">
@@ -362,6 +366,7 @@ export function SettingsTokenUsage({ mode }: { mode: 'models' | 'activity' | 'ca
         {mode==='calls' && <BeijingClock/>}
       </div>
       <div className="wd-token-filters wd-token-range">
+        <UsageSourceFilters onChange={()=>setPage(1)}/>
         <NativeSelect aria-label="伙伴" size="sm" value={provider} onChange={e=>{setProvider(e.target.value);setPage(1);}}>
           <option value="all">全部伙伴</option>{report?.partners?.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}
         </NativeSelect>

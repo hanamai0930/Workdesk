@@ -168,6 +168,17 @@ func (a *App) api(w http.ResponseWriter, r *http.Request, path string) {
 			}
 		}
 	}
+	if path == "/api/v1/api-keys" {
+		result, err := a.apiKeys(r.Context(), body, a.Legacy.Call)
+		if errors.Is(err, errAPIKeyRetirementPending) {
+			uncertain(w, err)
+		} else if err != nil {
+			failed(w, err)
+		} else {
+			response(w, 200, result)
+		}
+		return
+	}
 	if r.Method == "POST" {
 		action := map[string]string{"/api/v1/chat-api-key": "save", "/api/v1/chat-api-key/reuse": "reuse", "/api/v1/chat-api-key/select": "select"}[path]
 		if action != "" {

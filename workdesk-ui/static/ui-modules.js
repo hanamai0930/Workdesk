@@ -32,10 +32,12 @@
   definitions.resources.sources.push('../frontend/modules/memory-paths.tsx');
   definitions.settings.sources.push('../frontend/modules/settings-token-usage.tsx','../frontend/modules/settings-inbox.tsx','../frontend/modules/settings-project-budget.tsx');
   definitions.settings.sources.push('../frontend/modules/settings-work-usage.tsx');
+  definitions.settings.sources.push('../frontend/modules/settings-usage-source.tsx');
   definitions.settings.sources.push('../frontend/modules/settings-workspace.tsx');
   definitions.settings.styles.push('../frontend/modules/settings-workspace.css');
   definitions.settings.styles.push('../frontend/modules/settings-token-usage.css');
-  definitions.settings.sources.push('../frontend/modules/partners.tsx');
+  definitions.connect.sources.push('../frontend/modules/api-key-manager.tsx');
+  definitions.settings.sources.push('../frontend/modules/partners.tsx','../frontend/modules/api-key-manager.tsx');
   definitions.settings.sources.push('../frontend/modules/native-capabilities.tsx');
   definitions.connect.sources.push('../frontend/modules/partners.tsx');
   definitions.settings.styles.push('../frontend/modules/partners.css');
@@ -111,7 +113,7 @@
       sources:['../index.html','../package.json','../pnpm-lock.yaml','../pnpm-workspace.yaml','../components.json','../tsconfig.json','../vite.config.ts',
         '../frontend/main.tsx','../frontend/core/launch.ts','../frontend/bridge.d.ts','../frontend/styles.css','../frontend/lib/utils.ts','../frontend/lib/render.tsx',
         '../frontend/core/client.ts','../frontend/core/project-context.ts','../frontend/core/legacy-loader.ts','../frontend/core/workspace.tsx','../frontend/core/workspace.css','../frontend/core/partner-runtime.tsx',
-        '../frontend/modules/shell.tsx','../frontend/components/template.tsx','../frontend/components/partner-model-select.tsx','../frontend/lib/format.ts','../frontend/lib/partner-labels.ts','../frontend/lib/preset-labels.ts',
+        '../frontend/modules/shell.tsx','../frontend/components/template.tsx','../frontend/components/partner-model-select.tsx','../frontend/lib/format.ts','../frontend/lib/api-credit.ts','../frontend/core/api-credit-issue.tsx','../frontend/lib/partner-labels.ts','../frontend/lib/preset-labels.ts',
         '../frontend/modules/conversation-scroll.tsx',
         '../frontend/components/safe-markdown.tsx','../frontend/components/safe-markdown.css','../frontend/modules/turn-activity.css',
         '../frontend/components/output-images.tsx','../frontend/components/output-images.css',

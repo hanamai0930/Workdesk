@@ -48,14 +48,14 @@ class ReleaseResetTests(unittest.TestCase):
             db.executescript("""CREATE TABLE meta(key,value);
                 INSERT INTO meta VALUES('schema','3');
                 CREATE TABLE core_partner_objects(kind,id,revision,data,updated);""")
-            for kind in ('account','connection','chat-api-key','run','operation','preferred-route'):
+            for kind in ('account','connection','chat-api-key','api-key','run','operation','preferred-route'):
                 db.execute('INSERT INTO core_partner_objects VALUES(?,?,?,?,?)',
                            (kind, kind, 1, json.dumps({'id':kind}), 0))
 
     def test_reset_moves_only_verified_account_rows_and_keeps_working_files(self):
         def initialize(new, rows):
             self.assertEqual(new, self.new)
-            self.assertEqual({row[0] for row in rows}, {'account','connection','chat-api-key'})
+            self.assertEqual({row[0] for row in rows}, {'account','connection','chat-api-key','api-key'})
             self.assertFalse(self.lib.exists())
         with patch.object(reset, 'initialize', initialize):
             reset.reset(self.old, self.new, self.root)

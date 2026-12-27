@@ -107,7 +107,7 @@ export function WorkspaceTurnConfig({side,pureChat,grouped,partners,focusPermiss
             {selected.includes(active)?'移除点名':'点名'}</button>}
           {grouped&&side==='work'&&value&&pickedWork!==active&&<button className="chip" type="button" onClick={()=>choose(value,value.settings)}>设为执行伙伴</button>}
         </div>
-        {reason&&<p className="sub">{reason}。API 回复按用量计费。{own.length>0&&'下方配置适用于工作端。'}</p>}
+        {reason&&<p className="sub">{reason}。{api?.key_label||'API'} 按用量计费。{own.length>0&&'下方配置适用于工作端。'}</p>}
         {own.length>0?<div className="wd-turn-fields">
           <label>连接<select aria-label={side==='chat'?'点名 '+partnerName(active):'执行连接'} value={value?.connection.id||''} onChange={event=>{
             const next=own.find(item=>item.connection.id===event.target.value);

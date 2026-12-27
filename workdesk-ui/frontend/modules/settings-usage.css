@@ -14,7 +14,33 @@
   @media (max-width:960px) { .wd-credit-price { grid-template-columns:repeat(auto-fit,minmax(min(100%,125px),1fr)); } }
   .wd-project-budget { grid-template-columns:minmax(0,1fr);min-width:0;gap:16px; }
   .wd-project-budget .wd-credit-source { flex:1 1 240px;max-width:min(32rem,100%); }
-  .wd-credit-state { padding:6px 10px;border-radius:8px;background:var(--wk-bg);font-size:13px;overflow-wrap:anywhere; }
+  .wd-credit-toolbar { display:flex;gap:12px;align-items:end;justify-content:space-between;flex-wrap:wrap; }
+  .wd-credit-toolbar .wd-credit-source { max-width:260px; }
+  .wd-credit-toolbar a { padding-block:8px; }
+  .wd-credit-empty { padding:28px 8px;text-align:center;border-block:1px solid var(--wk-line); }
+  .wd-credit-empty a { display:inline-flex;align-items:center;gap:5px;margin-top:12px; }
+  .wd-credit-columns { display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1.25fr) minmax(105px,1fr) 120px;gap:12px;align-items:center;padding:12px 8px; }
+  .wd-credit-columns>* { min-width:0;overflow-wrap:anywhere; }
+  .wd-credit-columns>:last-child { justify-self:end; }
+  .wd-credit-columns strong { font-weight:600; }
+  .wd-credit-head { font-size:13px;color:var(--wk-muted);padding-block:7px; }
+  .wd-credit-entry { border-top:1px solid var(--wk-line); }
+  .wd-credit-entry[data-open] { background:var(--wk-soft);border-radius:8px; }
+  .wd-credit-entry .wd-credit-form { border-top:1px solid var(--wk-line);padding:16px; }
+  .wd-credit-left { font-variant-numeric:tabular-nums; }
+  .wd-credit-left[data-warning] { color:var(--wk-danger,#bd3140); }
+  .wd-credit-impact,.wd-credit-users { color:var(--wk-muted);overflow-wrap:anywhere; }
+  .wd-credit-impact strong { color:var(--wk-text); }
+  .wd-local-credit { display:flex;gap:6px;justify-content:space-between;flex-wrap:wrap;overflow-wrap:anywhere; }
+  @container wd-settings (max-width:630px) {
+    .wd-credit-head { display:none; }
+    .wd-credit-entry .wd-credit-columns { grid-template-columns:minmax(0,1fr) auto;gap:5px 8px; }
+    .wd-credit-users { grid-column:1; }
+    .wd-credit-columns button { grid-row:1/3;grid-column:2; }
+    .wd-credit-left { grid-column:1/-1; }
+    .wd-credit-left::before { content:"剩余额度 ";color:var(--wk-muted); }
+    .wd-credit-entry .wd-credit-form { padding:12px 8px; }
+  }
   .wd-project-filters label { display:grid;gap:4px;min-width:0;flex:1 1 115px;font-size:13px; }
   .wd-project-filters label:first-child { flex:2 1 210px; }
   .wd-project-filters button { min-height:35px; }

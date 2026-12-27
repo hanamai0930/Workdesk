@@ -6,6 +6,8 @@ import { formatMoney } from '../lib/format';
 import type { APIProvider, Partner } from './partners';
 import './settings-usage.css';
 
+import { apiVendors, creditFor, creditHref, creditState, type Credit } from '../lib/api-credit';
+
 type Quota = {
   provider: string;
   legacy?:boolean;
@@ -30,6 +32,7 @@ type Quota = {
 type QuotaWindow = { duration_minutes: number | null; remaining_percent: number | null; resets_at: number | null };
 export type Usage = {
   quotas: Quota[];
+  api_credits?:Credit[];
   partners?:Partner[];api_providers?:APIProvider[];
   model_summaries?:{id:string;model:string;provider:string;source_label:string;tokens:number|null;partial:boolean}[];
 };
@@ -174,7 +177,7 @@ function QwenQuotaDetails({ sources, snapshots, refresh }: {
 const accountKey=(quota:Quota)=>[quota.partner_id||quota.provider,quota.route,quota.api_provider,quota.account_id||quota.label].join(':');
 const partnerDisplay=(id:string,name?:string)=>id==='codex'?'ChatGPT':name||id;
 
-function QuotaRow({ quota, refresh, apiName }: { quota: Quota; refresh: () => void;apiName?:string }) {
+function QuotaRow({ quota, refresh, apiName, credit }: { quota: Quota; credit?:Credit; refresh: () => void;apiName?:string }) {
   const [checking, setChecking] = useState(false);
   const [failed, setFailed] = useState(false);
   const buckets = quota.buckets ?? [], balances = quota.balances ?? [];
@@ -197,11 +200,11 @@ function QuotaRow({ quota, refresh, apiName }: { quota: Quota; refresh: () => vo
       setChecking(false);
     }
   }
-  const apiLabel=apiName||quota.api_provider;
+  const apiLabel=apiVendors[quota.api_provider||'']||apiName||quota.api_provider;
   const subtitle=quota.legacy?'历史连接':quota.route==='api'?(apiLabel?apiLabel+' API':'API'):'官方账号';
   const connectHref=!quota.account_id&&!quota.legacy&&quota.partner_id&&quota.route?
     '#settings/partners/'+encodeURIComponent(quota.partner_id)+'/'+quota.route:undefined;
-  const accountName=quota.account_label||(connectHref?'未连接':'');
+  const accountName=credit?.name||quota.account_label||(connectHref?'未连接':'');
   const statusText=quota.refresh?'点击刷新读取官方额度。':!quota.account_id?'请先连接账号。':
     quota.quota_state==='UNAVAILABLE'?'此连接暂不可用。':quota.quota_state==='SEPARATE_CONSOLE'?
     '百炼余额和免费额度需要单独授权查询。':'此连接暂未接通官方额度查询。';
@@ -212,7 +215,9 @@ function QuotaRow({ quota, refresh, apiName }: { quota: Quota; refresh: () => vo
         disabled={checking} onClick={check} aria-label={`刷新 ${quota.label} ${subtitle} 额度`}><RefreshCw size={14}/>{checking ? '查询中…' : '刷新'}</Button>}
     </div>
     <div className="wd-settings-quota-body">
-    {quota.legacy&&<small>历史连接额度，未关联当前账号。</small>}
+    {credit&&<div className="wd-local-credit"><small>本机额度</small>
+        <a className="wd-settings-text-link" href={creditHref(credit)}>{creditState(credit)} ↗</a></div>}
+      {quota.legacy&&<small>历史连接额度，未关联当前账号。</small>}
     {(failed || quota.refresh_status === 'FAILED') && <small role="status">
       {quota.official_at != null ? '最近一次刷新失败，显示上次结果。' : '暂时无法查询官方额度。'}</small>}
     {buckets.map(bucket => <div className="wd-settings-quota-bucket" key={bucket.limit_id}>
@@ -225,7 +230,7 @@ function QuotaRow({ quota, refresh, apiName }: { quota: Quota; refresh: () => vo
         <div className="wd-settings-quota-line"><span>Credits</span><span>{bucket.credits.unlimited ? '不限量' : count.format(bucket.credits.balance!)}</span></div>}
     </div>)}
     {balances.map(balance => <div className="wd-settings-quota-bucket" key={balance.currency}>
-      <div className="wd-settings-quota-money"><small>可用金额</small><strong title={balance.currency+' '+balance.total_balance}>{formatMoney(balance.total_balance,balance.currency)}</strong></div>
+      <div className="wd-settings-quota-money"><small>{quota.route==='api'?'厂商余额':'可用金额'}</small><strong title={balance.currency+' '+balance.total_balance}>{formatMoney(balance.total_balance,balance.currency)}</strong></div>
       <small>赠金 <span title={balance.currency+' '+balance.granted_balance}>{formatMoney(balance.granted_balance,balance.currency)}</span>
         {' · '}充值余额 <span title={balance.currency+' '+balance.topped_up_balance}>{formatMoney(balance.topped_up_balance,balance.currency)}</span></small>
     </div>)}
@@ -285,7 +290,7 @@ export function SettingsUsage() {
   const historical=visible.filter(quota=>quota.legacy&&(quota!==qwenConsole||!showConsole||quota.official_at!=null||quota.remaining!=null||
     quota.refresh||quota.buckets?.length||quota.balances?.length||quota.usage?.input_tokens!=null||quota.usage?.output_tokens!=null));
   const refresh=()=>setRetry(value=>value+1);
-  const quotaRows=(rows:Quota[])=>rows.map(quota=><QuotaRow key={accountKey(quota)} quota={quota} apiName={data?.api_providers?.find(provider=>provider.id===quota.api_provider)?.name} refresh={refresh}/>);
+  const quotaRows=(rows:Quota[])=>rows.map(quota=><QuotaRow key={accountKey(quota)} quota={quota} credit={creditFor(data?.api_credits,quota)} apiName={data?.api_providers?.find(provider=>provider.id===quota.api_provider)?.name} refresh={refresh}/>);
   const consoleDetails=qwenConsole&&<div className="wd-settings-quota-body">
     <details><summary>阿里云控制台额度</summary><small>单独授权的阿里云账号额度，与上方 API Key 独立。</small>
       <QwenQuotaDetails sources={qwenConsole.console_sources ?? []} snapshots={qwenConsole.console_snapshots ?? []} refresh={refresh}/>
@@ -295,7 +300,7 @@ export function SettingsUsage() {
     <section className="wd-settings-quota-page" aria-label="账户额度">
       <div className="wd-settings-quota-filters">
         <NativeSelect aria-label="额度伙伴" size="sm" value={partnerId} onChange={event=>{setPartnerId(event.currentTarget.value);setSelectedAccount('all');}}><option value="all">全部伙伴</option>{data?.partners?.map(partner=><option value={partner.id} key={partner.id}>{partnerDisplay(partner.id,partner.name)}</option>)}</NativeSelect>
-        <NativeSelect aria-label="额度账号" size="sm" value={account} onChange={event=>setSelectedAccount(event.currentTarget.value)}><option value="all">全部账号</option>{accountChoices.map(quota=><option value={accountKey(quota)} key={accountKey(quota)}>{partnerDisplay(quota.partner_id||quota.provider,quota.label)} · {quota.route==='api'?'API':'官方账号'} · {quota.account_label}</option>)}</NativeSelect>
+        <NativeSelect aria-label="额度账号" size="sm" value={account} onChange={event=>setSelectedAccount(event.currentTarget.value)}><option value="all">全部账号</option>{accountChoices.map(quota=><option value={accountKey(quota)} key={accountKey(quota)}>{partnerDisplay(quota.partner_id||quota.provider,quota.label)} · {quota.route==='api'?(creditFor(data?.api_credits,quota)?.label||quota.account_label||'API'):'官方账号 · '+quota.account_label}</option>)}</NativeSelect>
       </div>
       {partners.map(partner=><section className="wd-settings-quota-partner" key={partner.id} aria-label={`${partnerDisplay(partner.id,partner.name)} 额度`}>
         <h2>{partnerDisplay(partner.id,partner.name)}</h2><div className="wd-settings-quota-pair">

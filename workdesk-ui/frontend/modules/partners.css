@@ -13,6 +13,24 @@
   .wd-partners { display:grid; gap:16px; min-width:0; }
   .wd-partners-detail { width:min(100%,752px); margin-inline:auto; gap:14px; }
   .wd-partners-directory { gap:17px; }
+  .wd-api-key-manager { min-width:0; border:1px solid var(--wk-line); border-radius:10px; background:var(--wk-bg); padding:5px 8px; }
+  .wd-api-key-manager>button { color:var(--wk-action); }
+  .wd-api-key-manager>button[aria-expanded="true"] svg:last-child { transform:rotate(180deg); }
+  .wd-api-key-panel,.wd-api-key-picker,.wd-api-key-form,.wd-api-key-confirm { display:grid; gap:10px; min-width:0; font-size:13px; }
+  .wd-api-key-panel { padding:8px 10px; }
+  .wd-api-key-panel p,.wd-api-key-picker p { margin:0; color:var(--wk-muted); font-size:13px; overflow-wrap:anywhere; }
+  .wd-api-key-row,.wd-api-key-budget,.wd-api-key-actions { display:flex; align-items:center; gap:8px; flex-wrap:wrap; min-width:0; }
+  .wd-api-key-panel>.wd-api-key-actions { align-items:end; }
+  .wd-api-key-panel>.wd-api-key-actions label { width:min(100%,235px); }
+  .wd-api-key-row { border-top:1px solid var(--wk-line); padding:10px 0 0; column-gap:18px; }
+  .wd-api-key-row>div:first-child { flex:1 1 180px; overflow-wrap:anywhere; }
+  .wd-api-key-row>form,.wd-api-key-confirm { flex-basis:100%; }
+  .wd-api-key-row>form input { flex:1 1 180px; }
+  .wd-api-key-row small,.wd-api-key-budget { color:var(--wk-muted); }
+  .wd-api-key-budget a { color:var(--wk-action); }
+  .wd-api-key-budget a:hover { text-decoration:underline; }
+  .wd-api-key-form,.wd-api-key-confirm { padding:12px; background:var(--wk-soft); border-radius:8px; }
+  .wd-api-key-confirm p,.wd-api-key-panel [role="alert"],.wd-api-key-picker [role="alert"] { color:light-dark(#a72b2b,#ffb4ad); }
   .wd-partners-heading { display:flex; align-items:center; min-width:0; gap:12px; }
   .wd-partners .wd-partners-heading h1 { margin:0; color:var(--wk-text); font-size:28px; font-weight:700; line-height:1.2; }
   .wd-partners-heading p,.wd-partners-method-heading p { margin:4px 0 0; color:var(--wk-muted); font-size:13px; line-height:1.5; }

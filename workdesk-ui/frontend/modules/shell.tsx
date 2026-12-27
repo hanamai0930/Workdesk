@@ -5,6 +5,7 @@ import { Button } from '../components/ui/button';
 import { Separator } from '../components/ui/separator';
 import { type ReactNode, lazy, Suspense, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import type { Usage } from './settings-usage';
+import { apiVendors, creditFor, creditState } from '../lib/api-credit';
 import { formatMoney } from '../lib/format';
 import { coreClient, type InstanceIdentity } from '../core/client';
 import { initialIdentity } from '../core/launch';
@@ -15,11 +16,17 @@ const quotaNumber=new Intl.NumberFormat('zh-CN');
 type PopupBalanceGroup={id:string;name:string;source:string;lines:Set<string>;balance?:{text:string;exact:string;at:number}};
 function popupBalances(data:Usage|null){
   const groups=new Map<string,PopupBalanceGroup>();
+  for(const credit of data?.api_credits||[]){
+    if(!credit.key_id||credit.mode==='off')continue;
+    groups.set(credit.key_id,{id:credit.key_id,name:apiVendors[credit.provider]||credit.provider,source:credit.name,
+      lines:new Set(['本机额度 '+creditState(credit)])});
+  }
   for(const quota of data?.quotas||[]){
     const provider=quota.api_provider||quota.provider;
-    const name=data?.api_providers?.find(item=>item.id===provider)?.name||data?.partners?.find(item=>item.id===provider)?.name||quota.label;
-    const source=quota.legacy||!quota.route?'历史连接':quota.route==='api'?`${name} API`:'官方账号';
-    const id=provider+':'+source;
+    const credit=creditFor(data?.api_credits,quota);
+    const name=apiVendors[provider]||data?.api_providers?.find(item=>item.id===provider)?.name||data?.partners?.find(item=>item.id===provider)?.name||quota.label;
+    const source=credit?.name||(quota.legacy||!quota.route?'历史连接':quota.route==='api'?`${name} API`:'官方账号');
+    const id=credit?.key_id||provider+':'+source;
     const group:PopupBalanceGroup=groups.get(id)||{id,name,source,lines:new Set<string>()};
     const main=(quota.buckets||[]).find(bucket=>bucket.limit_id==='codex')||quota.buckets?.[0];
     for(const window of [main?.primary,main?.secondary])if(window?.remaining_percent!=null){
@@ -31,7 +38,7 @@ function popupBalances(data:Usage|null){
     const cash=quota.console_snapshots?.find(snapshot=>snapshot.source==='cash');
     const available=(quota.balances||[]).map(balance=>({amount:balance.total_balance,currency:balance.currency,at:quota.official_at||0}));
     if(cash)available.push({amount:cash.rows.available,currency:cash.rows.currency,at:cash.observed_at});
-    for(const balance of available)if(balance.amount!=null&&String(balance.amount).trim()&&Number.isFinite(Number(balance.amount))&&(!group.balance||balance.at>group.balance.at))group.balance={text:'可用余额 '+formatMoney(balance.amount,balance.currency),exact:balance.currency+' '+balance.amount,at:balance.at};
+    for(const balance of available)if(balance.amount!=null&&String(balance.amount).trim()&&Number.isFinite(Number(balance.amount))&&(!group.balance||balance.at>group.balance.at))group.balance={text:(credit?'厂商余额 ':'可用余额 ')+formatMoney(balance.amount,balance.currency),exact:balance.currency+' '+balance.amount,at:balance.at};
     const free=quota.console_snapshots?.find(snapshot=>snapshot.source==='free');
     for(const row of free?.rows||[])if(row.remaining!=null)group.lines.add(`${row.model} 剩余 ${quotaNumber.format(row.remaining)} Tokens`);
     if(group.lines.size||group.balance)groups.set(id,group);

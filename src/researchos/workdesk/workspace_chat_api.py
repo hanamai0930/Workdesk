@@ -27,7 +27,7 @@ def connection_revision(issuer, binding, key, model):
     return digest([issuer, binding, model])
 
 
-def option(service, db, partner):
+def _read_option(service, db, partner):
     issuer = ISSUERS.get(partner)
     if not issuer:
         return None
@@ -40,7 +40,12 @@ def option(service, db, partner):
         return None
     return {'provider': partner, 'connection_id': PREFIX + issuer,
             'connection_revision': connection_revision(issuer, binding, key, models[0]), 'model': models[0],
-            'tier': 'standard', 'effort': 'default'}
+            'tier': 'standard', 'effort': 'default'}, binding
+
+
+def option(service, db, partner):
+    result = _read_option(service, db, partner)
+    return result[0] if result else None
 
 
 def unavailable(catalog, partner):
@@ -53,12 +58,17 @@ def unavailable(catalog, partner):
 
 
 def catalog(service, db, connections):
+    from .api_credit import binding_id, key_catalog, provider_name
+    keys = {row['id']: row['name'] for row in key_catalog(db)}
     result = {}
-    for partner in ISSUERS:
-        member = option(service, db, partner)
-        if not member:
+    for partner, issuer in ISSUERS.items():
+        resolved = _read_option(service, db, partner)
+        if not resolved:
             continue
-        result[partner] = {'member': member, 'unavailable': unavailable(connections, partner),
+        member, binding = resolved
+        # Labels may change without invalidating a prepared member or its revision.
+        name = keys.get(binding_id(issuer, binding), '本地 API')
+        result[partner] = {'member': member, 'key_label': provider_name(issuer) + ' · ' + name, 'unavailable': unavailable(connections, partner),
                            'preferred': KIMI_REASON if partner == 'kimi' else None}
     return result
 
@@ -181,7 +191,8 @@ def reserve(service, db, room, request):
             'credential_revision':service.locations.credential_revision, 'chat_api_key_binding':binding}
     if request.get('knowledge_selection'):
         turn['knowledge_selection'] = request['knowledge_selection']
-    from .api_credit import reserve as reserve_credit
+    from .api_credit import binding_id, reserve as reserve_credit
+    turn['api_key_id'] = binding_id(issuer, binding)
     reserve_credit(db, issuer, binding, turn['id'], 'chat')
     service.collaboration.put(db, 'ui_chat_turn', turn)
     return {**request, 'api_turn_id': turn['id'], 'status':'running'}

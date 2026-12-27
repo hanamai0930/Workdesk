@@ -1,3 +1,4 @@
+import { CreditIssueLinks } from '../core/api-credit-issue';
 import {takePlan,type PlanRow} from '../core/task-plans';
 import {discussionLead,PlanChooser,requestedPlan,SelectedPlan,type PlanSelection} from './workspace-plan';
 import {Handoff} from './workspace-handoff';
@@ -1892,7 +1893,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
             target?.scrollIntoView({block:'center',behavior:'instant'});
           }}><Shield/>{partnerName(reply.member.provider)} · {replyStatus(reply)}</button>)}
       </div>}
-      {issue&&<div className="wd-chat-error" role="alert">{issue}{(readError||workError)&&<button className="chip" onClick={reload}>重新读取记录</button>}</div>}
+      {issue&&<div className="wd-chat-error" role="alert">{issue}<CreditIssueLinks message={issue}/>{(readError||workError)&&<button className="chip" onClick={reload}>重新读取记录</button>}</div>}
       {focusedSide===side&&uncertain.map(item=><button className="chip" key={item.id} disabled={busy} onClick={()=>void check(item.id)}>核对原操作 · {item.id.slice(0,8)}</button>)}
       {question&&answerDraft?<form className="composer" aria-label={onWork?'Work 消息':'Chat 消息'} onSubmit={event=>{
         event.preventDefault();

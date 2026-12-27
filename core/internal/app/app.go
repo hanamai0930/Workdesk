@@ -163,6 +163,11 @@ func New(p *instance.Profile, db *storage.Store, implementation, source string, 
 		a.Legacy.Close()
 		return nil, fmt.Errorf("初始化兼容业务: %w", err)
 	}
+	if version, err := db.Schema(); err == nil && version == "3" {
+		if err := a.finishAPIKeyRetirements(ctx, a.Legacy.Call); err != nil && log != nil {
+			fmt.Fprintln(log, "本机密钥停用标记待重试，请刷新密钥列表核对")
+		}
+	}
 	go a.watchBridge()
 	go a.tick()
 	go a.autoBackups()

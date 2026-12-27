@@ -8,6 +8,7 @@ import json
 from .deepseek_pricing import LOCAL, RATE_BASIS, estimate
 from .partner_usage import DEEPSEEK_HARNESS, _usage_runs, catalog as partner_catalog
 from .partners.providers import provider_for
+from .usage_sources import UsageSources, receipt_key
 
 PROVIDERS = tuple(dict.fromkeys(row['id'] for group in partner_catalog() for row in group))
 TOKEN_KEYS = ('input', 'cache_hit', 'cache_miss', 'output', 'tokens')
@@ -67,11 +68,12 @@ def deepseek_usage(value):
 
 def record(provider, model, source, at, status, numbers, *, time_basis=None, **metadata):
     harness = source == 'deepseek_native'
+    via_api = source in ('api_chat','gateway','search')
     return {'provider':provider, 'model':model or '未知型号', 'source':source, 'at':at, 'status':status,
             **numbers, 'estimate':estimate(provider, model, numbers, at, time_basis) if harness or source in ('api_chat','gateway') else None,
             'billing_channel': DEEPSEEK_HARNESS if harness else None,
-            'partner_id': provider, 'api_provider': provider if source in ('api_chat','gateway') else None,
-            'account_id': None, 'account_label': None, 'route': 'api' if source in ('api_chat','gateway') else 'account', 'run_id': None,
+            'partner_id': provider, 'api_provider': provider if via_api else None,
+            'account_id': None, 'account_label': None, 'route': 'api' if via_api else 'account', 'run_id': None,
             **metadata}
 
 
@@ -83,6 +85,10 @@ def chat_records(db, start, end):
             SELECT item.value FROM collaboration, json_each(data,'$.usage') AS item WHERE kind='ui_chat_deleted'
         )
         SELECT json_extract(value,'$.provider') AS provider, json_extract(value,'$.id') AS id,
+            json_extract(value,'$.api_key_id') AS api_key_id,
+            json_extract(value,'$.chat_api_key_binding.version') AS binding_version,
+            json_extract(value,'$.chat_api_key_binding.source') AS binding_source,
+            CASE WHEN json_extract(value,'$.workspace_reply')=1 THEN json_extract(value,'$.chat_id') END AS room_id,
             json_extract(value,'$.state') AS state, json_extract(value,'$.usage') AS usage,
             coalesce(json_extract(value,'$.config.model'),json_extract(value,'$.model')) AS model,
             json_extract(value,'$.created') AS created, json_extract(value,'$.model_requested_at') AS sent,
@@ -93,6 +99,8 @@ def chat_records(db, start, end):
            OR (searched>=? AND searched<?)
     """, (start,end,start,end)):
         provider = row['provider'] or ('qwen' if (row['model'] or '').startswith('qwen') else 'deepseek')
+        key = receipt_key(row['provider'], row['api_key_id'], row['binding_version'], row['binding_source'])
+        source = {'api_key_id': key, 'room_id': row['room_id']}
         numbers = usage(json.loads(row['usage']) if row['usage'] else None)
         if row['sent'] is not None or row['official_at'] is not None or any(numbers[key] is not None for key in TOKEN_KEYS):
             at = row['official_at'] or row['sent'] or row['created']
@@ -101,11 +109,30 @@ def chat_records(db, start, end):
                 partner = provider_for(provider)['partner_id']
             except ValueError:
                 partner = provider
-            yield record(provider,row['model'],'api_chat',at,row['state'],numbers,id=row['id'],time_basis=basis,partner_id=partner)
+            yield record(provider,row['model'],'api_chat',at,row['state'],numbers,id=row['id'],time_basis=basis,partner_id=partner,**source)
         if row['searched'] is not None or row['search_state'] in ('REQUEST_INTENT','EMPTY','COMPLETED'):
             settled = row['search_state'] in ('EMPTY','COMPLETED')
             yield record('deepseek','联网搜索','search',row['searched'] or row['created'],
-                         'COMPLETED' if settled else 'SEND_UNKNOWN',usage(None),id=row['id']+':search')
+                         'COMPLETED' if settled else 'SEND_UNKNOWN',usage(None),id=row['id']+':search',**source)
+
+
+def chat_context(db, rows):
+    """Resolve visible workspace names only for receipts linked to a saved room."""
+    ids = {row['room_id'] for row in rows if row.get('room_id')}
+    if not ids:
+        return
+    names = {item['id']: dict(item) for item in db.execute("""
+        SELECT room.id,p.id AS project_id,p.name AS project,chat.data->>'$.title' AS chat_title
+        FROM collaboration room JOIN collaboration chat ON chat.kind='workspace_chat'
+            AND chat.id=room.data->>'$.location.chat_id'
+            AND (chat.data->>'$.project_id') IS (room.data->>'$.project_id')
+        LEFT JOIN projects p ON p.id=room.data->>'$.project_id'
+        WHERE room.kind='discussion_room' AND room.id IN (SELECT value FROM json_each(?))
+    """, (json.dumps(sorted(ids)),))}
+    for row in rows:
+        context = names.get(row.get('room_id'))
+        if context:
+            row.update(project_id=context['project_id'], project=context['project'], chat_title=context['chat_title'])
 
 
 def task_usage_source(db):
@@ -383,7 +410,7 @@ def call_context(row, contexts):
             ('REQUEST_RECEIPT' if row['source'] in ('api_chat', 'gateway', 'search') else 'NATIVE_CUMULATIVE')}
 
 
-def report(service,provider='all',days='365',page='1',partner_id='all',api_provider='all',account_id='all',route='all'):
+def report(service,provider='all',days='365',page='1',partner_id='all',api_provider='all',account_id='all',route='all',api_key_id='all'):
     if provider not in ('all',*PROVIDERS) or str(days) not in ('7','30','90','365'):
         raise ValueError('请选择支持的厂商和日期范围。')
     if not str(page).isdigit() or not 1<=int(page)<=10000:
@@ -400,8 +427,11 @@ def report(service,provider='all',days='365',page='1',partner_id='all',api_provi
     billing=defaultdict(empty)
     rows=[]
     with service.store.read() as db:
+        sources = UsageSources(db, api_provider, api_key_id)
         runs = _usage_runs(db, titles=False)
         for row in period_records(db, start.timestamp(), end.timestamp(), provider,partner_id,api_provider,account_id,route,_runs=runs):
+            if not sources.include(row):
+                continue
             day=datetime.fromtimestamp(row['at'],LOCAL).date().isoformat()
             add(total,row)
             add(by_day[day],row)
@@ -410,14 +440,16 @@ def report(service,provider='all',days='365',page='1',partner_id='all',api_provi
             rows.append(row)
         rows.sort(key=lambda row:(row['at'],row['id']),reverse=True)
         selected=rows[(page-1)*PAGE_SIZE:page*PAGE_SIZE]
+        chat_context(db, selected)
         contexts = work_context(db, service, selected=selected, _runs=runs) if selected else {}
     from .partner_usage import model_rows
     return {'rate_basis': RATE_BASIS, 'provider':provider,'partner_id':partner_id,'api_provider':api_provider,'account_id':account_id,'route':route,
             'calls_basis':'RECORDED_REQUEST_RECEIPTS_NOT_BILLED_COUNT',
+            'usage_sources':sources.options(),
             'partners':partners,'api_providers':api_providers,'days':days,'page':page,'page_size':PAGE_SIZE,'count':len(rows),
             'date_first':start.date().isoformat(),'date_last':end.date().isoformat(),
             'totals':summary(total),
             'billing':{key:summary(value) for key,value in billing.items()},
             'daily':[{'date':day,**summary(value)} for day,value in sorted(by_day.items())],
-            'models':model_rows(rows),
+            'models':model_rows(rows, by_model=True),
             'rows':[call_context(row, contexts) for row in selected]}

@@ -4,9 +4,10 @@ import { Input } from '../components/ui/input';
 import { NativeSelect } from '../components/ui/native-select';
 import { coreClient } from '../core/client';
 import { formatMoney } from '../lib/format';
+import { keyLabel, UsageSourceFilters, useUsageSource, type ReceiptSource, type UsageSources } from './settings-usage-source';
 import './settings-token-usage.css';
 
-type Model = { provider:string;partner_id?:string;api_provider?:string;account_id?:string;account_label?:string;route?:string;run_id?:string;model:string;billing_channel?:string;
+type Model = ReceiptSource & { provider:string;partner_id?:string;account_id?:string;account_label?:string;route?:string;run_id?:string;model:string;billing_channel?:string;
   tokens:number|null;input:number|null;cache_hit:number|null;cache_miss:number|null;output:number|null;calls:number;native:number;records:number;unknown_usage_records:number;amount:string|null };
 type Call = Model & {id:string;at:number;source:string;status:string;granularity?:string;estimate?:{amount:string;currency:string}|null};
 type Step = { id:string;run_id?:string;task_id:string;title?:string;state:string;started:number;ended:number|null;models:Model[];calls?:Call[] };
@@ -47,7 +48,13 @@ function totalLabel(rows:Model[]) {
 const when = (v:number) => dateTime.format(v*1000);
 export const partners:Record<string,string> = {deepseek:'DeepSeek',codex:'ChatGPT',claude:'Claude',qwen:'Qwen',kimi:'Kimi',glm:'GLM',grok:'Grok',gemini:'Gemini'};
 const who = (m:Model) => (partners[m.partner_id||m.provider]||m.partner_id||m.provider)+' / '+m.model;
-const source = (m:Model) => (m.billing_channel==='deepseek_harness'?'DeepSeek Harness':m.api_provider?(partners[m.api_provider]||m.api_provider)+' API':'官方账号')+' · '+(m.account_label||'账号未记录');
+function source(m:Model|Call,options?:UsageSources) {
+  if(m.api_provider){
+    const vendor=options?.providers.find(p=>p.id===m.api_provider)?.name||m.api_provider;
+    return vendor+' API · '+keyLabel(m);
+  }
+  return (m.billing_channel==='deepseek_harness'?'DeepSeek Harness':'官方账号')+' · '+(m.account_label||'账号未记录');
+}
 const states:Record<string,string> = {COMPLETE:'完成',COMPLETED:'已完成',OBSERVED:'已记录',FAILED:'失败',FAILED_NO_SEND:'派发前失败',INTERRUPTED:'已中断',STOPPED_RUNTIME:'已停止',RUNNING:'运行中',REMOTE_UNKNOWN:'远端待核对',SEND_UNKNOWN:'派发待核对',SEND_INTENT:'已发起',CANCELLED:'已取消'};
 function UsageDetails({label,children,className}:{label:ReactNode;children:ReactNode;className?:string}) {
   const [open,setOpen]=useState(false);
@@ -56,12 +63,13 @@ function UsageDetails({label,children,className}:{label:ReactNode;children:React
   </details>;
 }
 function Receipt({row}:{row:Model|Call}) {
+  const {options}=useUsageSource();
   const isCall='at' in row;
   const cost=isCall?row.estimate?.amount:row.amount;
   return <div className="wd-usage-receipt">
     <div>
       <strong title={who(row)}>{shortUsageText(who(row),40)}</strong>
-      <small>{shortUsageText(source(row),42)}</small>
+      <small>{source(row,options)}</small>
       {isCall?<small>{when(row.at)} · {granularity(row.granularity)} · {states[row.status]||row.status}
         {row.run_id&&<> · <a href={'#work/partners/run/'+encodeURIComponent(row.run_id)}>查看原生运行</a></>}</small>
         :<small>API 请求 {n(row.calls||0)} 条 · 原生记录 {n(row.native||0)} 条
@@ -87,6 +95,7 @@ function Calls({rows}:{rows:Call[]}) {
   </UsageDetails>:null;
 }
 export function SettingsWorkUsage({identity=''}:{identity?:string}) {
+  const {selection,receive}=useUsageSource();
   const [tasks,setTasks] = useState<Work[]>();
   const [task,setTask] = useState<Work>();
   const [failure,setFailure] = useState('');
@@ -95,11 +104,13 @@ export function SettingsWorkUsage({identity=''}:{identity?:string}) {
   const [retry,refresh] = useState(0);
   useEffect(()=>{
     const abort=new AbortController();setFailure('');setTask(undefined);setTasks(undefined);
-    coreClient.request<{tasks?:Work[];task?:Work}>('v1/work-usage'+(identity?'?'+new URLSearchParams({id:identity}):''),{signal:abort.signal})
-      .then(value=>{if(!abort.signal.aborted){setTasks(value.tasks);setTask(value.task);}})
+    const args=new URLSearchParams(selection);
+    if(identity)args.set('id',identity);
+    coreClient.request<{tasks?:Work[];task?:Work;usage_sources?:UsageSources}>('v1/work-usage?'+args,{signal:abort.signal})
+      .then(value=>{if(!abort.signal.aborted){setTasks(value.tasks);setTask(value.task);receive(value.usage_sources);}})
       .catch(error=>{if(!abort.signal.aborted)setFailure(error.message||'读取工作用量失败。');});
     return ()=>abort.abort();
-  },[identity,retry]);
+  },[identity,retry,selection,receive]);
   const projects=new Map(tasks?.flatMap(t=>t.project_id&&t.project?[[t.project_id,t.project] as const]:[]));
   const search=query.trim().toLocaleLowerCase();
   const filtered=tasks?.filter(t=>(project==='all'||(t.project_id||'none')===project)
@@ -108,6 +119,7 @@ export function SettingsWorkUsage({identity=''}:{identity?:string}) {
     <div className="wd-token-heading">
       <h2>{identity?'工作用量详情':'按工作任务'}</h2>
       <div className="wd-token-filters">
+        <UsageSourceFilters onChange={()=>setProject('all')}/>
         {identity&&<Button asChild size="sm" variant="outline"><a href="#settings/usage/tasks">返回任务列表</a></Button>}
         <Button size="sm" variant="outline" onClick={()=>refresh(v=>v+1)}>刷新用量</Button>
       </div>
@@ -118,7 +130,7 @@ export function SettingsWorkUsage({identity=''}:{identity?:string}) {
       <section className="wd-settings-card wd-token-section">
         <div className="wd-usage-row wd-usage-summary"><UsageName row={task}/><strong>{totalLabel(task.models)}</strong>
           <time>{dateOnly.format((task.started||task.updated)*1000)}</time></div>
-        <h3>任务合计</h3><Models rows={task.models}/>
+        <h3>{selection.api_key_id==='all'&&selection.api_provider==='all'?'任务合计':'筛选结果合计'}</h3><Models rows={task.models}/>
       </section>
       <section className="wd-settings-card wd-token-section"><h3>执行明细</h3>
         {task.steps.length?task.steps.map((step,i)=><UsageDetails key={step.id}

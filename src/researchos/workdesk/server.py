@@ -85,10 +85,11 @@ class Handler(BaseHTTPRequestHandler):
             elif parsed.path=='/api/v1/settings-token-usage':
                 from .usage_report import report
                 value=report(self.server.service,*(args.get(key,[default])[0] for key,default in
-                    (('provider','all'),('days','365'),('page','1'),('partner_id','all'),('api_provider','all'),('account_id','all'),('route','all'))))
+                    (('provider','all'),('days','365'),('page','1'),('partner_id','all'),('api_provider','all'),('account_id','all'),('route','all'),('api_key_id','all'))))
             elif parsed.path=='/api/v1/work-usage':
                 from .work_usage import report
-                value=report(self.server.service,args.get('id',[None])[0])
+                value=report(self.server.service,args.get('id',[None])[0],
+                             api_provider=args.get('api_provider',['all'])[0], api_key_id=args.get('api_key_id',['all'])[0])
             elif parsed.path=='/api/v1/collaboration':value=self.server.service.collaboration.catalog(args.get('view',[None])[0])
             elif parsed.path=='/api/v1/discussion-rooms':value=self.server.service.discussion_rooms.catalog(args.get('id',[None])[0])
             elif parsed.path=='/api/v1/workspace-quota':

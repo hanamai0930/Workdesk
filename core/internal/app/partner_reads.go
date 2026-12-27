@@ -95,6 +95,21 @@ func (a *App) decoratePartnerRuns(runs, accounts []map[string]any) error {
 	for _, row := range counts {
 		byID[str(row["run_id"])] = row["n"]
 	}
+	// Resolve the immutable version recorded by the run, never today's account.
+	keys := map[string]string{}
+	for _, run := range runs {
+		if str(run["secret_version"]) == "" {
+			continue
+		}
+		rows, e := a.query(`SELECT id, json_extract(data,'$.name') AS name FROM core_partner_objects WHERE kind='api-key'`)
+		if e != nil {
+			return e
+		}
+		for _, row := range rows {
+			keys[str(row["id"])] = str(row["name"])
+		}
+		break
+	}
 	for _, run := range runs {
 		delete(run, "scene_mcp") // Private frozen transport configuration; expose only receipts.
 		run["model_request_intent_count"] = 0
@@ -106,6 +121,12 @@ func (a *App) decoratePartnerRuns(runs, accounts []map[string]any) error {
 			if str(c["route"]) == "api" {
 				run["api_provider"] = connectionAPIProvider(c)
 				run["driver_provider"] = connectionAPIProvider(c)
+				provider := connectionAPIProvider(c)
+				run["api_provider_name"] = apiKeyProviderName(provider)
+				if version := str(run["secret_version"]); version != "" {
+					id := apiKeyID(provider, version)
+					run["api_key_id"], run["api_key_name"] = id, keys[id]
+				}
 			}
 		}
 		if observed := str(run["resolved_model"]); observed != "" {

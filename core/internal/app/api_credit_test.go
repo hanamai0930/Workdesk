@@ -168,3 +168,44 @@ func TestAPICreditNoSendUnknownAndInvalidBalance(t *testing.T) {
 		})
 	}
 }
+
+func TestAPICreditFollowsExactKeyWhenWorkAccountChanges(t *testing.T) {
+	a := creditFixture(t)
+	old := ID()
+	replacement := ID()
+	owner := "a"
+	if err := a.write(func(s *storage.Session) error {
+		for _, row := range []map[string]any{
+			{"id": "source", "label": "DeepSeek · qwe", "binding": old, "remaining": "0"},
+			{"id": "second", "label": "DeepSeek · asd", "binding": replacement, "remaining": "30"},
+		} {
+			row["owners"], row["provider"], row["revision"], row["mode"] = []string{owner}, "deepseek", 2, "tokens"
+			if err := putMemoryObject(s, "api_credit", str(row["id"]), row); err != nil {
+				return err
+			}
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	blocked := creditRun("other", "new-partner", "api")
+	blocked["secret_version"] = old
+	if err := submitCreditRun(a, blocked); err == nil || !strings.Contains(err.Error(), "qwe") {
+		t.Fatalf("exhausted shared key: %v", err)
+	}
+	run := creditRun("new-project", owner, "api")
+	run["secret_version"] = replacement
+	if err := submitCreditRun(a, run); err != nil {
+		t.Fatal(err)
+	}
+	if run["api_key_id"] != apiKeyID("deepseek", replacement) {
+		t.Fatal("incorrect work billing identity")
+	}
+	creditEvent(t, a, run, "model_request_intent", "")
+	creditEvent(t, a, run, "model_usage", "0")
+	finishCreditRun(t, a, run, "COMPLETED")
+	notices, err := a.query(`SELECT data FROM collaboration WHERE kind='inbox_notice_v1'`)
+	if err != nil || len(notices) != 1 || !strings.Contains(str(notices[0]["data"]), "#settings/usage/budget/deepseek/"+apiKeyID("deepseek", replacement)) {
+		t.Fatalf("expected exact API credit link: %v %v", notices, err)
+	}
+}

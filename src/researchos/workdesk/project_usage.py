@@ -6,7 +6,8 @@ import time
 
 from .deepseek_pricing import RATE_BASIS
 from .partner_usage import run_records
-from .usage_report import TOKEN_KEYS, codex_records, gateway_records, sdk_records, work_context
+from .usage_report import TOKEN_KEYS, chat_context, chat_records, codex_records, gateway_records, sdk_records, work_context
+from .usage_sources import UsageSources
 
 
 def report_project(store, args, *, service=None):
@@ -28,7 +29,7 @@ def report_project(store, args, *, service=None):
     rows = []
     seen = set()
     def add(row):
-        if any(row.get(k) != value for k, value in filters.items()):
+        if not sources.include(row) or any(row.get(k) != value for k, value in filters.items()):
             return
         identity = row['source'], row['id']
         if identity not in seen:
@@ -36,6 +37,7 @@ def report_project(store, args, *, service=None):
             rows.append(row)
 
     with store.read() as db:
+        sources = UsageSources(db, args.get('api_provider', ['all'])[0], args.get('api_key_id', ['all'])[0])
         if not db.execute('SELECT 1 FROM projects WHERE id=?', (project,)).fetchone():
             raise ValueError('未找到用量项目。')
         tasks = {r[0] for r in db.execute('SELECT id FROM tasks WHERE project_id=?', (project,))}
@@ -47,6 +49,11 @@ def report_project(store, args, *, service=None):
                     add({**row, 'project_id': project, 'meter': 'PROVIDER_RECEIPT'})
         for row in run_records(db, start, end, project_id=project):
             add({**row, 'project_id': project, 'meter': 'PROVIDER_RECEIPT'})
+        chats = [row for row in chat_records(db, start, end) if row.get('room_id')]
+        chat_context(db, chats)
+        for row in chats:
+            if row.get('project_id') == project:
+                add({**row, 'meter': 'PROVIDER_RECEIPT'})
         for row in db.execute("SELECT a.id,a.task_id,a.started,a.state,t.spec FROM attempts a JOIN tasks t ON t.id=a.task_id "
                               "WHERE t.project_id=? AND a.started>=? AND a.started<? "
                               "AND coalesce(json_extract(t.spec,'$.execution'),'')!='partner_native'", (project,start,end)):
@@ -98,6 +105,7 @@ def report_project(store, args, *, service=None):
             values['known_tokens'] += row['tokens']
     offset=(page-1)*100
     return {'project_id':project, 'from':start,'to':end,'observed_at':end,'days':int(days),'filters':filters,
+            'usage_sources':sources.options(),
             'record_count':len(rows),'tokens':model_fields,'cost':{
                 'known_model_cny':'0' if cost_types['known'] else None,'known_records':cost_types['known'],
                 'estimated_cny':format(sum((Decimal(e['amount']) for e in estimates),Decimal(0)),'f') if estimates else None,

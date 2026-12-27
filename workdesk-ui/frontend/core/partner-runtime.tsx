@@ -7,6 +7,7 @@ import { coreClient } from './client';
 type PendingRequest = { id: string; kind: string; message?: string; options?: unknown; details?: unknown; native?: unknown; params?: unknown; sensitive?: boolean; input_type?: string };
 export type PartnerRun = {
   parent_task_id?: string;
+  api_provider_name?:string; api_key_name?:string; api_credit_notice?:string; api_credit_href?:string;
   work_label?: {project?:string;title?:string;summary?:string;limitations?:string};
   id: string; partner_id?: string; project_id?: string; workspace?: string; connection_id?: string; state: string; mode?: string;
   model?: string; reported_model?:string; resolved_model?:string; account_label?: string; output?: string; error?: string; pending_requests?: PendingRequest[];
@@ -97,12 +98,15 @@ function PartnerRunCard({run,busy,blocked,perform,label,apiProviders,readOnly}: 
     {!readOnly&&unknown(run.state)&&<Button variant="outline" className="wd-settings-button" disabled={busy} onClick={()=>void perform('partner.reconcile',{run_id:run.id},'已核对原运行的本地退出证据，没有重新发送任务。')}>核对原运行</Button>}
     {!readOnly&&unknown(run.state)&&run.result&&Object.keys(run.result).length>0&&<Button variant="outline" className="wd-settings-button" disabled={busy} onClick={()=>void perform('partner.reconcile',{run_id:run.id,resolution:'accept_received_result'},'已核对原有官方结果，没有重新发送任务。')}>核对并接纳原结果</Button>}
   </div>
-  <p className="wd-partners-note">{connection.route==='api'?`API：${apiName}`:'官方账号'}{run.account_label?` · 账号：${run.account_label}`:''}{version?` · 端版本：${version}`:''}</p>
+  <p className="wd-partners-note">{connection.route==='api'
+    ? (run.api_provider_name||apiName)+' · '+(run.api_key_name||'历史 API（未关联）')
+    : '官方账号'+(run.account_label?' · '+run.account_label:'')}{version?` · 端版本：${version}`:''}</p>
   {run.work_label?.project&&<p className="wd-partners-note">项目 · {run.work_label.project}</p>}
   {run.work_label?.summary&&<p>{run.work_label.summary}</p>}
   {run.work_label?.limitations&&<p className="wd-partners-error">{run.work_label.limitations}</p>}
   {run.prompt&&<details><summary>本次工作要求</summary><p className="wd-partners-output">{run.prompt}</p></details>}
-  {run.output&&<div className="wd-partners-output">{run.output}</div>}{run.error&&<p className="wd-partners-error">{run.error}</p>}
+  {run.output&&<div className="wd-partners-output">{run.output}</div>}{run.error&&run.error!==run.api_credit_notice&&<p className="wd-partners-error">{run.error}</p>}
+  {run.api_credit_notice&&<p role="alert" className="wd-partners-error">{run.api_credit_notice} <a href={run.api_credit_href?.startsWith('#settings/usage/budget')?run.api_credit_href:'#settings/usage/budget'}>查看额度</a></p>}
   <Usage run={run}/>
   {run.explicit_local_tracking_closed===true&&<p className="wd-partners-note">本地追踪已结束，远端结果仍未知。不会自动重新发送。</p>}
   {!readOnly&&unknown(run.state)&&run.result&&Object.keys(run.result).length>0&&<p className="wd-partners-note">已有官方结果。核对准确运行身份和本地退出证据后，可以接纳原结果；不会重新发送任务。</p>}

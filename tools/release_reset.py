@@ -14,7 +14,7 @@ import uuid
 
 
 FORMAT = 'task-format-214'
-ACCOUNT_KINDS = ('account', 'chat-api-key', 'connection')
+ACCOUNT_KINDS = ('account', 'chat-api-key', 'connection', 'api-key')
 AUTH_FILES = ('credential-references.json', 'provider-keys.env', 'codex-profile.json')
 # Component installations, providers (native account homes and protected secrets),
 # workspace-files and separately saved external files never enter the discard set.
@@ -71,7 +71,7 @@ def accounts(library):
             return []
         rows = []
         for kind, key, revision, raw, updated in db.execute(
-                'SELECT kind,id,revision,data,updated FROM core_partner_objects WHERE kind IN (?,?,?)', ACCOUNT_KINDS):
+                'SELECT kind,id,revision,data,updated FROM core_partner_objects WHERE kind IN (?,?,?,?)', ACCOUNT_KINDS):
             value = json.loads(raw)
             if not isinstance(value, dict) or value.get('id') != key:
                 raise ValueError('旧账号登记不完整，无法安全重装。')

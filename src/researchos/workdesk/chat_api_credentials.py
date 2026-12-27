@@ -76,9 +76,26 @@ def shared_reference(db, provider, locations):
     return ('work', anchor['id'], anchor['secret_version']), selected is not None
 
 
+def retirement_marker(locations, version):
+    """Every protected alias of a version uses one retirement marker."""
+    if not canonical_uuid(version):
+        raise ValueError('凭据引用无效。')
+    marker = Path(locations.user) / 'providers' / 'partner-secrets' / f'{version}.retired'
+    return plain(marker, locations.user, missing=True)
+
+
+def require_active_version(locations, version):
+    try:
+        retirement_marker(locations, version).lstat()
+    except FileNotFoundError:
+        return
+    raise ValueError('该 API 密钥已停用，请重新选择。')
+
+
 def read_key(locations, owner, version):
     if not canonical_uuid(owner) or not canonical_uuid(version):
         raise ValueError('凭据引用无效。')
+    require_active_version(locations, version)
     path = Path(locations.user) / 'providers' / 'partner-secrets' / f'{owner}-{version}.vault'
     plain(path, locations.user)
     if path.stat().st_size > 64 * 1024:

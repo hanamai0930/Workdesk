@@ -2,9 +2,11 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowRight, Check, KeyRound, ShieldCheck, X } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { NativeSelect } from '../components/ui/native-select';
-import { coreClient, CoreRequestError } from '../core/client';
+import { coreClient } from '../core/client';
+import { apiVendors } from '../lib/api-credit';
 import { chatApiNames } from '../lib/partner-labels';
-import { SettingsPartners, type PartnerAccount } from './partners';
+import { SettingsPartners } from './partners';
+import { ApiKeyPicker, changeApiKey, keyRef, type ApiKeyInfo } from './api-key-manager';
 import './connection-setup.css';
 
 type Provider = string;
@@ -86,7 +88,6 @@ export function ConnectionSetup({ initialStatus, initialMode='work', initialChat
   const [status, setStatus] = useState(initialStatus);
   const [mode, setMode] = useState<Mode>(initialMode);
   const [chatApiProvider,setChatApiProvider]=useState<ChatApiProvider>(isChatApiProvider(initialChatApi)?initialChatApi:'deepseek');
-  const [chatKey,setChatKey]=useState(''),[sourceAccount,setSourceAccount]=useState('');
   const [chatKeyFeedback,setChatKeyFeedback]=useState(''),[savingChatKey,setSavingChatKey]=useState(false);
   const keyLock=useRef(false);
   const readPending=()=>coreClient.uncertainCommands().filter(item=>item.kind.startsWith('chat.api-key.'));
@@ -95,9 +96,8 @@ export function ConnectionSetup({ initialStatus, initialMode='work', initialChat
   useEffect(()=>{let active=true;void coreClient.loadIdentity().then(()=>{if(active){setKeyServiceKnown(true);setPendingKeys(readPending());}}).catch(()=>{});return()=>{active=false;};},[]);
   const [partners,setPartners]=useState<{id:string;name:string}[]>([]);
   const [apiProviders,setApiProviders]=useState<{id:string;name:string}[]>([]);
-  const [workKeyAccounts,setWorkKeyAccounts]=useState<PartnerAccount[]>([]);
   const [partnerReady,setPartnerReady]=useState(false),[partnerRefresh,setPartnerRefresh]=useState(0);
-  useEffect(()=>{const controller=new AbortController();coreClient.request('v2/partners?view=settings',{signal:controller.signal}).then(value=>{if(!controller.signal.aborted){setPartners(value.partners||[]);setApiProviders(value.api_providers||[]);setWorkKeyAccounts((value.accounts||[]).filter((a:PartnerAccount)=>a.key_ready===true&&a.state!=='DISCONNECTED'));}}).catch(()=>{if(!controller.signal.aborted)setError('暂时无法读取伙伴列表，请刷新。');});return()=>controller.abort();},[partnerRefresh]);
+  useEffect(()=>{const controller=new AbortController();coreClient.request('v2/partners?view=settings',{signal:controller.signal}).then(value=>{if(!controller.signal.aborted){setPartners(value.partners||[]);setApiProviders(value.api_providers||[]);}}).catch(()=>{if(!controller.signal.aborted)setError('暂时无法读取伙伴列表，请刷新。');});return()=>controller.abort();},[partnerRefresh]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
   const preference = bridges().WorkdeskSettingsPreferences;
@@ -165,18 +165,13 @@ export function ConnectionSetup({ initialStatus, initialMode='work', initialChat
     return true;
   }
 
-  async function saveChatKey(useWorkSource=false) {
-    if(keyLock.current||!keyServiceKnown||pendingKeys.length)return;
-    const provider=chatApiProvider,key=chatKey.trim();
-    const exactAccount=workKeyAccounts.find(a=>a.id===sourceAccount&&accountApi(a)===provider);
-    if(useWorkSource?!exactAccount:!key)return;
-    keyLock.current=true;setSavingChatKey(true);setError('');setChatKeyFeedback('');setChatKey('');
-    const id=crypto.randomUUID();
-    try{
-      const data=await coreClient.request<KeyReceipt>(useWorkSource?'v1/chat-api-key/select':'v1/chat-api-key',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(useWorkSource?{id,provider,source_account_id:exactAccount!.id}:{id,provider,key})});
-      if(alive.current&&!acceptKey(data,provider))setError('尚未确认 API Chat 的 Key 已保存，请刷新核对。');
-    }catch(e){if(alive.current)setError(e instanceof CoreRequestError&&e.unknown?'保存回执待核对，没有重发。':'未能保存 Key，请检查配置后重试。');}
-    finally{keyLock.current=false;if(alive.current){setSavingChatKey(false);setPendingKeys(readPending());}}
+  async function bindChatKey(row:ApiKeyInfo) {
+    if(!keyServiceKnown||pendingKeys.length||row.provider!==chatApiProvider)return false;
+    setError('');setChatKeyFeedback('');
+    await changeApiKey({...keyRef(row),action:'bind-chat'});
+    if(!alive.current)return false;
+    announce(chatApiProvider,'chat-api');
+    return true;
   }
 
   async function checkKeyReceipt(id:string,kind:string){
@@ -193,9 +188,8 @@ export function ConnectionSetup({ initialStatus, initialMode='work', initialChat
     finally{keyLock.current=false;if(alive.current){setSavingChatKey(false);setPendingKeys(readPending());}}
   }
 
-  function updateApiStatus(){
-    void request<ConnectionStatus>().then(updated=>{if(alive.current)setStatus(updated);}).catch(()=>{if(alive.current)setError('连接状态读取失败。');});
-    setPartnerRefresh(value=>value+1);
+  async function updateApiStatus(){
+    await request<ConnectionStatus>().then(updated=>{if(alive.current)setStatus(updated);}).catch(()=>{if(alive.current)setError('连接状态读取失败。');});
   }
 
   async function changeSeconds(value: number) {
@@ -209,9 +203,6 @@ export function ConnectionSetup({ initialStatus, initialMode='work', initialChat
   }
 
   const locked=busy||savingChatKey;
-  const chatApiReady=status?.chat_api_connections?.[chatApiProvider]===true;
-  const accountApi=(a:PartnerAccount)=>a.kind==='deepseek_api'&&(!a.api_provider||a.api_provider==='deepseek')?'deepseek':a.kind==='api'?a.api_provider:undefined;
-  const availableSources=workKeyAccounts.filter(a=>accountApi(a)===chatApiProvider);
   const dismiss = (id: number) => setNotices(previous => previous.filter(item => item.id !== id));
   return <div className="wd-connect-container"><div className="wd-connect">
     <aside className="wd-connect-intro">
@@ -229,28 +220,24 @@ export function ConnectionSetup({ initialStatus, initialMode='work', initialChat
             aria-pressed={mode === id} disabled={locked} onClick={() => {
               // The native Work login bridge accepts only the exact Work setup page.
               if(id==='work'&&location.hash!=='#connect')history.replaceState(history.state,'','#connect');
-              setMode(id);setChatKey('');setSourceAccount('');setChatKeyFeedback('');setError('');
+              setMode(id);setChatKeyFeedback('');setError('');
             }}>
             <Icon aria-hidden="true"/>{label}
           </Button>)}
         </div>}
       </div>
       {!status ? <div className="wd-connect-form"><p>请重新读取工作台的本地连接状态。</p><Button type="button" variant="outline" onClick={refresh} disabled={busy}>重试</Button></div> : mode==='chat-api'?<div className="wd-connect-form wd-connect-api-chat">
-        <form className="wd-connect-api-key" onSubmit={event=>{event.preventDefault();void saveChatKey();}}>
-          <label className="wd-connect-field">API 厂商<NativeSelect aria-label="Chat API 厂商" value={chatApiProvider} disabled={locked} onChange={event=>{const value=event.currentTarget.value;if(!isChatApiProvider(value))return;setChatApiProvider(value);setChatKey('');setSourceAccount('');setChatKeyFeedback('');setError('');}}>
-            {Object.entries(chatApiNames).map(([id,name])=><option value={id} key={id}>{name}</option>)}
+        <div className="wd-connect-api-key">
+          <label className="wd-connect-field">API 厂商<NativeSelect aria-label="Chat API 厂商" value={chatApiProvider} disabled={locked} onChange={event=>{const value=event.currentTarget.value;if(!isChatApiProvider(value))return;setChatApiProvider(value);setChatKeyFeedback('');setError('');}}>
+            {Object.entries(chatApiNames).map(([id,name])=><option value={id} key={id}>{apiVendors[id]||name}</option>)}
           </NativeSelect></label>
-          <label className="wd-connect-field">API Key<input type="password" autoComplete="off" spellCheck={false} aria-label={chatApiNames[chatApiProvider]+' Chat API Key'} value={chatKey} disabled={locked||!keyServiceKnown||pendingKeys.length>0} onChange={event=>setChatKey(event.currentTarget.value)}/></label>
-          <div className="wd-connect-actions wd-connect-api-actions"><span role="status">{chatApiReady?'Key 已就绪':'未设置 Key'}</span><Button type="submit" variant="outline" disabled={locked||!keyServiceKnown||pendingKeys.length>0||!chatKey.trim()}>{savingChatKey?'正在核对…':'保存 Key'}</Button></div>
-        </form>
-        <p>{chatApiProvider==='kimi'?'Kimi 讨论或工作端无法接话时':'工作端无法接话时'}由同厂商 API 补位，按用量计费。{availableSources.length>0?'保存新 Key 会同步更新共用此 Key 的 Work 连接。':'可复用同厂商的 Work API Key。'}{chatApiProvider==='kimi'&&'请使用 Moonshot 国际开放平台的 Key，Kimi Code 订阅不适用。'}</p>
-        {availableSources.length>0&&<details className="wd-connect-api-sources"><summary>从 Work 选择已有 Key</summary>
-          <label className="wd-connect-field">Work 来源<NativeSelect aria-label="Work Key 来源" value={sourceAccount} disabled={locked||pendingKeys.length>0} onChange={event=>setSourceAccount(event.currentTarget.value)}><option value="">请选择</option>{availableSources.map(a=><option value={a.id} key={a.id}>{a.label}</option>)}</NativeSelect></label>
-          <Button type="button" variant="outline" disabled={locked||!keyServiceKnown||pendingKeys.length>0||!sourceAccount} onClick={()=>void saveChatKey(true)}>使用所选 Work Key</Button>
-        </details>}
-        {pendingKeys.map(item=><Button key={item.id} type="button" variant="outline" disabled={locked} onClick={()=>void checkKeyReceipt(item.id,item.kind)}>核对原保存 · {item.id.slice(0,8)}</Button>)}
+          <ApiKeyPicker key={chatApiProvider} provider={chatApiProvider} chat disabled={locked||!keyServiceKnown||pendingKeys.length>0}
+            onBind={bindChatKey} onBusy={setSavingChatKey} onRefresh={updateApiStatus} refreshRevision={partnerRefresh}/>
+        </div>
+        <p>{chatApiProvider==='kimi'?'Kimi 讨论或工作端无法接话时':'工作端无法接话时'}由同厂商 API 补位，按用量计费。{chatApiProvider==='kimi'&&'请使用 Moonshot 国际开放平台的 Key，Kimi Code 订阅不适用。'}</p>
+        {pendingKeys.map(item=><Button key={item.id} type="button" variant="outline" disabled={locked} onClick={()=>void checkKeyReceipt(item.id,item.kind)}>核对原保存</Button>)}
         {chatKeyFeedback&&<p role="status">{chatKeyFeedback}</p>}
-      </div>:<SettingsPartners mode={mode} refreshRevision={partnerRefresh} onReady={setPartnerReady} chatApiConnections={status.chat_api_connections} onApiChange={updateApiStatus}/>}
+      </div>:<SettingsPartners mode={mode} refreshRevision={partnerRefresh} onReady={setPartnerReady} onApiBusy={setSavingChatKey} onApiChange={updateApiStatus}/>}
       {error && <p className="wd-connect-error" role="alert">{error}</p>}
       <footer className="wd-connect-footer">
         <label className="wd-connect-duration">
