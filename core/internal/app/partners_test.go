@@ -144,7 +144,7 @@ func TestPartnerPolicyRecoveryReferencesAndExplicitReconciliation(t *testing.T) 
 	partnerCommandReceipt(t, a, ID(), "connection.save", payload)
 	putPartnerFixture(t, a, "recovery", map[string]any{"id": ID(), "release_ids": []string{release.ID}, "state": "PROTECTED"})
 	tx, _ := a.DB.OpenSession(false)
-	if e := a.protectRelease(tx, release.ID); e == nil {
+	if e := a.protectRelease(tx, map[string]any{"release_id": release.ID}, ""); e == nil {
 		t.Fatal("recovery dependency was not protected")
 	}
 	_ = tx.Rollback()
@@ -186,10 +186,10 @@ func TestPartnerRecoveryDependencyRemovalNeedsExplicitScope(t *testing.T) {
 	putPartnerFixture(t, a, "recovery", map[string]any{"id": ID(), "state": "PROTECTED", "release_ids": []string{r.ID}})
 	tx, _ := a.DB.OpenSession(false)
 	defer tx.Rollback()
-	if e := a.protectRelease(tx, r.ID); e == nil {
+	if e := a.protectRelease(tx, map[string]any{"release_id": r.ID}, ""); e == nil {
 		t.Fatal("unconfirmed removal bypassed recovery retention")
 	}
-	if e := a.protectRelease(tx, r.ID, recoveryRemovalFlag(map[string]any{"allow_restore_download": true})); e != nil {
+	if e := a.protectRelease(tx, map[string]any{"release_id": r.ID, "allow_restore_download": true}, ""); e != nil {
 		t.Fatal("explicit program-only uninstall could not retain recovery metadata:", e)
 	}
 }
@@ -252,7 +252,9 @@ func TestPartnerActiveAndUnknownRunProtectAccountAndRelease(t *testing.T) {
 			if _, err := a.partnerCommand(map[string]any{"id": ID(), "kind": "account.disconnect", "payload": map[string]any{"account_id": accountID}}); err == nil {
 				t.Fatal("active/unknown account was disconnected")
 			}
-			if err := a.write(func(s *storage.Session) error { return a.protectRelease(s, "protected-release") }); err == nil {
+			if err := a.write(func(s *storage.Session) error {
+				return a.protectRelease(s, map[string]any{"release_id": "protected-release"}, "")
+			}); err == nil {
 				t.Fatal("active/unknown component reference was removable")
 			}
 			row := readPartnerObject(t, a, "account", accountID)
@@ -419,24 +421,120 @@ func TestPartnerApprovalRejectsStoppedOrTerminalRun(t *testing.T) {
 func TestPartnerComponentRemovalDoesNotProtectItsOwnOperation(t *testing.T) {
 	a := partnerFixture(t)
 	release := localPartnerRelease(t, a, "codex")
-	result := partnerCommandReceipt(t, a, ID(), "component.remove", map[string]any{"release_id": release.ID})
-	opID := str(result["receipt"].(map[string]any)["operation_id"])
-	deadline := time.Now().Add(3 * time.Second)
-	for {
-		op := readPartnerObject(t, a, "operation", opID)
-		if str(op["state"]) == "COMPLETED" {
-			break
-		}
-		if terminalPartner(str(op["state"])) || time.Now().After(deadline) {
-			t.Fatalf("unreferenced component removal self-blocked: %+v", op)
-		}
-		time.Sleep(5 * time.Millisecond)
-	}
+	removeTestRelease(t, a, map[string]any{"release_id": release.ID})
 	if _, err := os.Stat(release.Path); !os.IsNotExist(err) {
 		t.Fatalf("component program remained after removal: %v", err)
 	}
 	recorded, err := a.componentManager().Get(release.ID)
 	if err != nil || recorded.State != "REMOVED" {
 		t.Fatalf("removal discarded provenance or failed to mark release: %+v %v", recorded, err)
+	}
+}
+
+func removeTestRelease(t *testing.T, a *App, payload map[string]any) {
+	t.Helper()
+	result := partnerCommandReceipt(t, a, ID(), "component.remove", payload)
+	opID := str(result["receipt"].(map[string]any)["operation_id"])
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		op := readPartnerObject(t, a, "operation", opID)
+		if op["state"] == "COMPLETED" {
+			return
+		}
+		if terminalPartner(str(op["state"])) || time.Now().After(deadline) {
+			t.Fatalf("component removal did not complete: %+v", op)
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+}
+
+func TestPartnerRemovalAfterVersionRollback(t *testing.T) {
+	// Both account and API have a superseded record for the newer version.
+	a, r, _ := versionFixture(t)
+	switchFixture(t, a, historyCommand(t, a, r[0].ID), nil)
+	snapshot := func() string {
+		rows, err := a.partnerObjects("connection")
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, _ := json.Marshal(rows)
+		return string(b)
+	}
+	before := snapshot()
+	removeTestRelease(t, a, map[string]any{"release_id": r[2].ID})
+	if _, err := os.Stat(r[2].Path); !os.IsNotExist(err) {
+		t.Fatal("did not remove exact version")
+	}
+	if _, err := os.Stat(r[0].Path); err != nil || snapshot() != before {
+		t.Fatal("changed a current or historical connection")
+	}
+	// Reinstall identical bytes: history still works and remains opt-in.
+	reinstalled := localPartnerReleaseVersion(t, a, "qwen", r[2].Version)
+	switchFixture(t, a, historyCommand(t, a, reinstalled.ID), nil)
+	for _, kind := range []string{"account", "api"} {
+		c := readPartnerObject(t, a, "connection", kind)
+		if c["superseded_by"] == nil {
+			t.Fatalf("%s did not switch back", kind)
+		}
+	}
+}
+
+func TestPartnerRemovalConfirmsExactConnections(t *testing.T) {
+	a := partnerFixture(t)
+	r := localPartnerRelease(t, a, "qwen")
+	account := newPartnerAccount(t, a, "qwen", "official_login", "Local")
+	config := map[string]any{"account_id": account, "partner_id": "qwen", "release_id": r.ID, "route": "account"}
+	c := partnerCommandReceipt(t, a, ID(), "connection.save", config)["receipt"].(map[string]any)
+	id := str(c["connection_id"])
+	payload := map[string]any{"release_id": r.ID}
+	deny := func() {
+		t.Helper()
+		if _, err := a.partnerCommand(map[string]any{"kind": "component.remove", "id": ID(), "payload": payload}); err == nil {
+			t.Fatal("unexpected removal")
+		}
+		if current := readPartnerObject(t, a, "connection", id); current["state"] == "DISABLED" || number(current["revision"]) != 1 {
+			t.Fatal("rejected removal disabled a connection")
+		}
+	}
+	deny()
+	payload["disable_connections"] = map[string]any{id: 2}
+	deny()
+	payload["disable_connections"] = map[string]any{id: 1}
+	run := map[string]any{"id": ID(), "partner_id": "qwen", "release_id": r.ID, "state": "ORPHANED_UNKNOWN", "mode": "run"}
+	putPartnerFixture(t, a, "run", run)
+	deny()
+	run["state"] = "COMPLETED"
+	putPartnerFixture(t, a, "run", run)
+	a.partnerProcesses[str(run["id"])] = &partnerProcess{}
+	deny()
+	delete(a.partnerProcesses, str(run["id"]))
+	run["state"] = "RUNNING"
+	run["release_id"] = "different-version"
+	putPartnerFixture(t, a, "run", run)
+	removeTestRelease(t, a, payload)
+	current := readPartnerObject(t, a, "connection", id)
+	if current["state"] != "DISABLED" || current["account_id"] != account {
+		t.Fatal("confirmed connection was lost or still enabled")
+	}
+	// Reinstalling a partner never authorizes its login or API use on its own.
+	localPartnerRelease(t, a, "qwen")
+	if readPartnerObject(t, a, "connection", id)["state"] != "DISABLED" {
+		t.Fatal("reinstall silently re-enabled the account")
+	}
+	config["id"], config["revision"] = id, current["revision"]
+	partnerCommandReceipt(t, a, ID(), "connection.save", config)
+	if readPartnerObject(t, a, "connection", id)["state"] != "SAVED_UNVERIFIED" {
+		t.Fatal("cannot explicitly restore connection")
+	}
+}
+
+func TestPartnerReinstallAfterDisablingVersion(t *testing.T) {
+	a := partnerFixture(t)
+	r := localPartnerRelease(t, a, "qwen")
+	partnerCommandReceipt(t, a, ID(), "component.disable", map[string]any{"release_id": r.ID})
+	removeTestRelease(t, a, map[string]any{"release_id": r.ID})
+	installed := localPartnerRelease(t, a, "qwen")
+	if err := a.write(func(s *storage.Session) error { return releaseEnabled(s, installed.ID) }); err != nil {
+		t.Fatal("removed installation left its disable flag behind:", err)
 	}
 }

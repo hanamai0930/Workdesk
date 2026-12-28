@@ -20,11 +20,12 @@ import './partners.css';
 type Support = boolean | string | {state?:string;supported?:boolean;reason?:string};
 export type Partner = {id:string;name:string;endpoint?:string;account_support?:Support;api_support?:Support;sources?:string[]};
 export type APIProvider = {id:string;name:string;default_model:string;models:{id:string;name:string}[];compatibility:Record<string,{state:'supported'|'isolated';reason?:string;validation?:string}>};
-export type PartnerRelease = {id:string;component_id:string;partner_id?:string;version:string;path:string;state:string;managed?:boolean;work_endpoint?:string;api_provider_allowlist?:string[]};
+export type PartnerRelease = {id:string;component_id:string;partner_id?:string;version:string;path:string;state:string;managed?:boolean;work_endpoint?:string;api_provider_allowlist?:string[];removal_connections?:Record<string,number>|null};
 export type PartnerAccount = {id:string;partner_id:string;label:string;kind:string;state:string;revision:number;work_endpoint?:string;api_provider?:string;auth_state?:'AUTHENTICATED'|'UNAUTHENTICATED'|'UNKNOWN';auth_options?:Record<string,string>;key_ready?:boolean;login_run_id?:string;login_state?:string;login_release_id?:string;login_url?:string;user_code?:string;instructions?:string};
 export type PartnerConnection = {id:string;partner_id:string;release_id:string;route:'account'|'api';account_id:string;api_provider?:string;driver_provider?:string;model:string;options?:Record<string,unknown>;state:string;revision:number;superseded_by?:string};
 type Operation = {id:string;kind:string;partner_id?:string;state:string;error?:string;created?:number;updated?:number;result?:{id?:string};progress?:{phase:string;done:number;total:number}};
-type LoginRun = PartnerRun & {account_id?:string;login_url?:string;user_code?:string;instructions?:string};
+type Removal = {target:PartnerRelease;connections:Record<string,number>};
+type LoginRun = PartnerRun & {release_id?:string;account_id?:string;login_url?:string;user_code?:string;instructions?:string};
 export type PartnersSnapshot = {installed?:string[];partners:Partner[];api_providers?:APIProvider[];components:PartnerRelease[];accounts:PartnerAccount[];connections:PartnerConnection[];operations:Operation[];runs:LoginRun[];preferred_routes?:Partial<Record<string,ConnectionMethod>>};
 type Receipt = {account_id?:string;connection_id?:string;run_id?:string;operation_id?:string};
 const empty:PartnersSnapshot={partners:[],components:[],accounts:[],connections:[],operations:[],runs:[]};
@@ -64,8 +65,9 @@ function operationTime(op:Operation){return op.created??op.updated??0;}
 function visibleOperations(operations:Operation[]){
  const ordered=[...operations].sort((left,right)=>operationTime(right)-operationTime(left)||(right.updated??0)-(left.updated??0));
  const newestSuccess=ordered.find(installSucceeded);
- const visible=ordered.filter(op=>!installSucceeded(op)&&!(newestSuccess&&installFailed(op)&&operationTime(op)<=operationTime(newestSuccess)));
- return [...visible.filter(op=>!terminal(op.state)),...visible.filter(op=>terminal(op.state)).slice(0,3)];
+ const visible=ordered.filter(op=>op.kind!=='component.remove'&&!installSucceeded(op)&&!(newestSuccess&&installFailed(op)&&operationTime(op)<=operationTime(newestSuccess)));
+ const removal=ordered.filter(op=>op.kind==='component.remove'&&!terminal(op.state));
+ return [...removal,...visible.filter(op=>!terminal(op.state)),...visible.filter(op=>terminal(op.state)).slice(0,3)];
 }
 function InstallProgress({op,name}:{op:Operation;name:string}){
  const progress=op.progress;
@@ -283,7 +285,8 @@ export function SettingsPartners({initialPartner,initialDefaults,initialMethod,s
  useEffect(()=>{setNotice('');setError('');setRemove(null);setEditing('');},[section]);
  const [keyRefresh,setKeyRefresh]=useState(0);
  const [newLabel,setNewLabel]=useState(''),[site,setSite]=useState(''),[reply,setReply]=useState<Record<string,string>>({});
- const [busy,setBusy]=useState(false),[loaded,setLoaded]=useState(false),[notice,setNotice]=useState(''),[error,setError]=useState(''),[remove,setRemove]=useState<PartnerRelease|null>(null);
+ const [busy,setBusy]=useState(false),[loaded,setLoaded]=useState(false),[notice,setNotice]=useState(''),[error,setError]=useState(''),[remove,setRemove]=useState<Removal|null>(null);
+ const [removeRequest,setRemoveRequest]=useState<string|null>(null);
  const [installRequest,setInstallRequest]=useState<string|null>(null),[pickingBundle,setPickingBundle]=useState(false);
  const pickInFlight=useRef(false);
  const [closingLogin,setClosingLogin]=useState<string|null>(null);
@@ -361,7 +364,13 @@ export function SettingsPartners({initialPartner,initialDefaults,initialMethod,s
  const connections=data.connections.filter(c=>c.partner_id===id&&!c.superseded_by),bound=connections.filter(c=>c.route===releaseMethod&&
   c.account_id===(releaseMethod==='api'?api?.id:currentAccount?.id)).map(c=>c.release_id);
  const componentOperations=data.operations.filter(op=>op.partner_id===id&&op.kind.startsWith('component.'));
- const removalBlocked=data.runs.some(run=>run.partner_id===id&&!terminal(run.state));
+ const pendingRuns=data.runs.filter(run=>run.partner_id===id&&!terminal(run.state));
+ function removalReason(target:PartnerRelease){
+  const run=pendingRuns.find(r=>!r.release_id||r.release_id===target.id);
+  if(!run)return '';
+  if(unknown(run.state))return '有运行记录待核对，暂时无法卸载。';
+  return run.mode==='login'?'正在登录，请完成或取消登录后再卸载。':'任务运行或退出中，请结束后再卸载。';
+ }
  const release=ready.find(r=>r.id===releaseId)||ready.find(r=>r.id===currentAccount?.login_release_id&&!!currentAccount?.login_state&&!terminal(currentAccount.login_state))||
   (new Set(bound.filter(value=>ready.some(r=>r.id===value))).size===1?ready.find(r=>bound.includes(r.id)):undefined)||
   ready.find(r=>r.work_endpoint&&(releaseMethod!=='api'||allowsApi(r,selectedApiProvider)))||(ready.length===1?ready[0]:undefined);
@@ -390,7 +399,7 @@ export function SettingsPartners({initialPartner,initialDefaults,initialMethod,s
    model:route==='api'?(model||current?.model||apiProvider?.default_model||''):(current?.model||''),options:current?.options||{}},'连接配置已保存。');
  }
  async function useRelease(target:PartnerRelease){
-  if(removalBlocked)return;
+  if(pendingRuns.length)return;
   setReleaseId(target.id);
   if(!allowsApi(target,selectedApiProvider)&&target.api_provider_allowlist?.length)setApiProviderId(target.api_provider_allowlist[0]);
   if(dedicated){
@@ -447,7 +456,26 @@ export function SettingsPartners({initialPartner,initialDefaults,initialMethod,s
   const receipt=await perform('component.prepare',{partner_id:id,version:'latest',...(bundlePath?{bundle_path:bundlePath}:{})},'');
   if(mounted.current&&receipt?.operation_id)setInstallRequest(receipt.operation_id);
  }
- async function removeRelease(target:PartnerRelease){if(removalBlocked||blocked)return;for(const current of connections.filter(c=>c.release_id===target.id&&c.state!=='DISABLED'))if(!await perform('connection.disable',{connection_id:current.id},'正在停用此版本的连接。'))return;if(await perform('component.remove',{release_id:target.id,allow_restore_download:true},'已提交卸载。'))setRemove(null);}
+ function confirmRemoval(target:PartnerRelease){
+  setNotice('');setError('');
+  setRemove({target,connections:target.removal_connections??{}});
+ }
+ async function removeRelease(plan:Removal){
+  if(removalReason(plan.target)||installBlocked)return;
+  const result=await perform('component.remove',{release_id:plan.target.id,disable_connections:plan.connections,allow_restore_download:true},'');
+  if(!mounted.current)return;
+  setRemove(null);
+  if(result?.operation_id)setRemoveRequest(result.operation_id);
+  else if(!result)await refresh();
+ }
+ useEffect(()=>{
+  if(!removeRequest||busy||!loaded)return;
+  const op=componentOperations.find(item=>item.id===removeRequest);
+  if(!op||!terminal(op.state))return;
+  setRemoveRequest(null);
+  if(op.state==='COMPLETED')setNotice(installed.has(id)?'已卸载所选版本。':'已卸载，可从「新增伙伴」重新安装。');
+  else setError(op.error||'卸载未完成，请刷新后再试。');
+ },[removeRequest,data,busy,loaded,id]);
  useEffect(()=>{if(!installRequest||busy||!loaded||uncertain.length)return;const operation=data.operations.find(op=>op.id===installRequest&&op.partner_id===id);if(!operation||!terminal(operation.state))return;setInstallRequest(null);if(installSucceeded(operation)&&operation.result?.id){const target=ready.find(r=>r.id===operation.result?.id);if(target){if(dedicated){setReleaseId(target.id);setNotice('已安装，可在连接管理中设置连接。');}else void useRelease(target);}}},[installRequest,data,busy,loaded,uncertain.length,id,dedicated]);
  const canContinueLogin=active&&loginState!=='STOP_REQUESTED';
  const loginUrl=canContinueLogin?link(account?.login_url||loginRun?.login_url):undefined,code=canContinueLogin?(account?.user_code||loginRun?.user_code):undefined,requests=canContinueLogin?loginRun?.pending_requests||[]:[];
@@ -629,16 +657,35 @@ export function SettingsPartners({initialPartner,initialDefaults,initialMethod,s
       <Button variant="outline" disabled={installBlocked} onClick={()=>void installComponent(false)}>联网安装</Button>}
      <Button variant="outline" disabled={installBlocked} onClick={()=>void installComponent(true)}>{pickingBundle?'正在选择补充包…':'导入本地补充包'}</Button>
     </div></div>
-    {removalBlocked&&<p className="wd-partners-note">此工作端仍有登录或工作待完成，请先处理后再卸载。</p>}
     {ready.length>1&&detailRoutes.length>1&&<label className="wd-partners-preferred-label">切换版本的连接
      <NativeSelect size="sm" aria-label="切换版本的连接" disabled={blocked} value={method} onChange={e=>{setReleaseId('');setVersionMethod(e.currentTarget.value as ConnectionMethod);}}>
       {detailRoutes.map(route=><option value={route.method} key={route.method}>{route.source}</option>)}
      </NativeSelect></label>}
-    {releases.map(target=><div key={target.id} className="wd-partners-release"><div><strong>{endpointLabel(partner,target)} {target.version}</strong> <Status state={target.state}/>{release?.id===target.id&&<p className="wd-partners-note">本页所选版本</p>}</div><div className="wd-partners-actions">{usable(target)&&<Button variant="outline" disabled={blocked||removalBlocked} onClick={()=>void useRelease(target)}>使用此版本</Button>}{target.state==='DISABLED'?<Button variant="outline" disabled={blocked} onClick={()=>void perform('component.enable',{release_id:target.id},'已启用工作端。')}>启用</Button>:<Button variant="outline" disabled={blocked||!usable(target)} onClick={()=>void perform('component.disable',{release_id:target.id},'已停用工作端。')}>停用</Button>}<Button variant="outline" disabled={blocked||removalBlocked||target.managed===false||target.state==='REMOVED'} onClick={()=>setRemove(target)}>卸载</Button></div></div>)}
-    {remove&&<div className="wd-partners-confirm" role="group" aria-label="确认卸载组件"><strong>卸载 {partner.name} {remove.version}？</strong><p>{remove.path}</p><p>先停用引用此版本的 {connections.filter(c=>c.release_id===remove.id&&c.state!=='DISABLED').length} 条连接，再移除此版本的程序；项目、成果、账号与会话记录保留。恢复时可能需要重新下载该版本。仍有运行中或结果未知的任务时无法卸载。</p><div className="wd-partners-actions"><Button variant="outline" disabled={blocked} onClick={()=>setRemove(null)}>保留</Button><Button variant="destructive" disabled={blocked||removalBlocked} onClick={()=>void removeRelease(remove)}>确认卸载</Button></div></div>}
+    {releases.map(target=>{
+     const reason=removalReason(target);
+     return <div key={target.id} className="wd-partners-release">
+      <div><strong>{endpointLabel(partner,target)} {target.version}</strong> <Status state={target.state}/>
+       {reason?<p className="wd-partners-note">{reason}</p>:release?.id===target.id&&<p className="wd-partners-note">本页所选版本</p>}
+      </div>
+      <div className="wd-partners-actions">
+       {usable(target)&&<Button variant="outline" disabled={installBlocked||pendingRuns.length>0} onClick={()=>void useRelease(target)}>使用此版本</Button>}
+       {target.state==='DISABLED'?<Button variant="outline" disabled={installBlocked} onClick={()=>void perform('component.enable',{release_id:target.id},'已启用工作端。')}>启用</Button>:
+        <Button variant="outline" disabled={installBlocked||!usable(target)} onClick={()=>void perform('component.disable',{release_id:target.id},'已停用工作端。')}>停用</Button>}
+       <Button variant="outline" disabled={installBlocked||!!reason||target.managed===false} onClick={()=>confirmRemoval(target)}>卸载</Button>
+      </div>
+     </div>;
+    })}
+    {remove&&<div className="wd-partners-confirm" role="group" aria-label="确认卸载组件">
+     <strong>卸载 {partner.name} {remove.target.version}？</strong>
+     <p>{Object.keys(remove.connections).length>0?'卸载成功后将停用使用此版本的 '+Object.keys(remove.connections).length+' 条连接。':'仅移除此版本的程序。'}项目、成果、账号与会话记录保留。恢复时可能需要重新下载此版本。</p>
+     <div className="wd-partners-actions">
+      <Button variant="outline" disabled={blocked} onClick={()=>setRemove(null)}>保留</Button>
+      <Button variant="destructive" disabled={installBlocked||!!removalReason(remove.target)} onClick={()=>void removeRelease(remove)}>确认卸载</Button>
+     </div>
+    </div>}
     {installationNotices.map(op=><div key={op.id} className="wd-partners-operation">
-     {installing(op)&&activeOperation(op.state)?<InstallProgress op={op} name={partner.name}/>:<Status state={op.state}/>}
-     {unknown(op.state)&&<Button variant="outline" disabled={busy} onClick={()=>void perform('component.reconcile',{operation_id:op.id},'已核对原安装结果。')}>核对安装结果</Button>}
+     {installing(op)&&activeOperation(op.state)?<InstallProgress op={op} name={partner.name}/>:<Status state={op.state} text={op.kind==='component.remove'&&!unknown(op.state)?'正在卸载…':undefined}/>}
+     {unknown(op.state)&&<Button variant="outline" disabled={busy} onClick={()=>void perform('component.reconcile',{operation_id:op.id},'已核对组件操作。')}>{op.kind==='component.remove'?'核对卸载结果':'核对安装结果'}</Button>}
      {op.error&&<p className="wd-partners-error">{op.error}</p>}
     </div>)}
    </div></section>}

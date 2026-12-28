@@ -564,12 +564,31 @@ func (a *App) partnerSnapshot(path, view string) (any, error) {
 		return nil, e
 	}
 	visibleReleases := []map[string]any{}
+	// The confirmation must use the same bindings as removal, regardless of
+	// pagination or the account status label shown on the connection panel.
+	refs := map[string]map[string]int64{}
+	if view == "settings" {
+		rows, err := a.query(releaseBindingQuery)
+		if err != nil {
+			return nil, err
+		}
+		for _, row := range rows {
+			id := str(row["release_id"])
+			if refs[id] == nil {
+				refs[id] = map[string]int64{}
+			}
+			refs[id][str(row["id"])] = number(row["revision"])
+		}
+	}
 	policies, e := a.partnerObjects("release-policy")
 	if e != nil {
 		return nil, e
 	}
 	for _, r := range releases {
 		m := partnerReleaseView(r)
+		if view == "settings" {
+			m["removal_connections"] = refs[r.ID]
+		}
 		for _, policy := range policies {
 			if r.State == "AVAILABLE" && policy["id"] == m["id"] && policy["state"] == "DISABLED" {
 				m["state"] = "DISABLED"
@@ -942,7 +961,7 @@ func (a *App) partnerCommandWithParent(command map[string]any, parent map[string
 				return e
 			}
 			if kind == "component.disable" {
-				rows, e := s.Execute(`SELECT data FROM core_partner_objects WHERE kind='connection'`, nil)
+				rows, e := s.Execute(`SELECT data FROM core_partner_objects WHERE kind='connection' AND json_extract(data,'$.superseded_by') IS NULL`, nil)
 				if e != nil {
 					return e
 				}
@@ -969,16 +988,14 @@ func (a *App) partnerCommandWithParent(command map[string]any, parent map[string
 				partner = str(c["partner_id"])
 				releaseID = str(c["release_id"])
 			}
-			if kind == "component.remove" || kind == "component.disable" {
+			if kind == "component.remove" {
 				r, e := a.partnerRelease(releaseID)
 				if e != nil {
 					return e
 				}
 				partner = str(r["component_id"])
-				if kind == "component.remove" {
-					if e = a.protectRelease(s, releaseID, recoveryRemovalFlag(p)); e != nil {
-						return e
-					}
+				if e = a.protectRelease(s, p, ""); e != nil {
+					return e
 				}
 			}
 			if !validPartner(partner) {
@@ -998,6 +1015,9 @@ func (a *App) partnerCommandWithParent(command map[string]any, parent map[string
 				}
 			}
 			op := map[string]any{"id": ID(), "kind": kind, "partner_id": partner, "release_id": releaseID, "version": str(p["version"]), "allow_restore_download": p["allow_restore_download"], "state": "QUEUED", "command_id": id, "created": now(), "owner_epoch": a.Epoch, "process_instance": a.Process}
+			if kind == "component.remove" {
+				op["disable_connections"] = p["disable_connections"]
+			}
 			if kind == "component.prepare" {
 				op["bundle_path"] = str(p["bundle_path"])
 				op["expected_release"] = str(p["expected_release"])
@@ -1498,6 +1518,10 @@ func (a *App) partnerCommandWithParent(command map[string]any, parent map[string
 			if op["kind"] == "component.remove" {
 				if r, e := a.componentManager().Get(str(op["release_id"])); e == nil && r.State == "REMOVED" {
 					op["state"] = "COMPLETED"
+					if e = finishReleaseRemoval(s, op); e != nil {
+						return e
+					}
+					delete(op, "error")
 					op["reconciliation"] = "EXACT_RELEASE_REMOVAL_RECORD"
 					op["result"] = r
 					found = true
@@ -1568,52 +1592,95 @@ func (a *App) protectAccount(s *storage.Session, id string) error {
 	return nil
 }
 
-const restoreRedownloadFlag = "@explicit-restore-redownload"
+const releaseBindingQuery = `SELECT id,revision,json_extract(data,'$.release_id') AS release_id
+ FROM core_partner_objects WHERE kind='connection' AND json_extract(data,'$.superseded_by') IS NULL
+ AND coalesce(json_extract(data,'$.state'),'') NOT IN ('DISABLED','DISCONNECTED','REMOVED')`
 
-func recoveryRemovalFlag(p map[string]any) string {
-	if p["allow_restore_download"] == true {
-		return restoreRedownloadFlag
+// Check the exact version twice, at confirmation and immediately before removal.
+// Replaced connection snapshots are history. Their runs still protect the program.
+func (a *App) protectRelease(s *storage.Session, request map[string]any, ownOperation string) error {
+	id := str(request["release_id"])
+	confirmed, _ := request["disable_connections"].(map[string]any)
+	links, err := s.Execute(releaseBindingQuery+` AND json_extract(data,'$.release_id')=?`, []any{id})
+	if err != nil {
+		return err
 	}
-	return ""
-}
-func containsRecoveryRemovalFlag(values []string) bool {
-	for _, v := range values {
-		if v == restoreRedownloadFlag {
-			return true
+	if len(links.Rows) != len(confirmed) {
+		return errRemovalConnectionsChanged
+	}
+	for _, row := range links.Rows {
+		if rev, ok := confirmed[str(row[0])]; !ok || number(rev) != number(row[1]) {
+			return errRemovalConnectionsChanged
 		}
 	}
-	return false
-}
-func (a *App) protectRelease(s *storage.Session, id string, ignore ...string) error {
-	r, e := s.Execute(`SELECT kind,data FROM core_partner_objects WHERE kind IN ('run','connection','operation','recovery')`, nil)
-	if e != nil {
-		return e
+	rows, err := s.Execute(`SELECT kind,data FROM core_partner_objects
+ WHERE (kind IN ('operation','run') AND json_extract(data,'$.release_id')=?)
+ OR kind='recovery'`, []any{id})
+	if err != nil {
+		return err
 	}
-	for _, v := range r.Rows {
+	for _, row := range rows.Rows {
 		var m map[string]any
-		_ = json.Unmarshal([]byte(str(v[1])), &m)
-		if v[0] == "recovery" && !containsRecoveryRemovalFlag(ignore) {
-			refs, _ := m["release_ids"].([]any)
-			for _, ref := range refs {
-				if str(ref) == id {
-					return errors.New("此组件版本受已登记恢复点保护；请保留程序或按明确范围处理恢复点")
+		if err = json.Unmarshal([]byte(str(row[1])), &m); err != nil {
+			return err
+		}
+		key, state := str(m["id"]), str(m["state"])
+		switch row[0] {
+		case "recovery":
+			if request["allow_restore_download"] != true {
+				refs, _ := m["release_ids"].([]any)
+				for _, ref := range refs {
+					if str(ref) == id {
+						return errors.New("此组件版本受已登记恢复点保护，请保留程序或按明确范围处理恢复点")
+					}
 				}
 			}
-		}
-		a.mu.Lock()
-		active := a.partnerProcesses[str(m["id"])] != nil
-		a.mu.Unlock()
-		skip := false
-		for _, value := range ignore {
-			if str(m["id"]) == value {
-				skip = true
+		case "operation":
+			if key != ownOperation && !terminalPartner(state) {
+				return errors.New("此版本有未完成的组件操作，请在安装与本地版本中核对")
 			}
-		}
-		if !skip && str(m["release_id"]) == id && (active || (v[0] == "connection" && str(m["state"]) != "DISABLED") || (v[0] != "connection" && !terminalPartner(str(m["state"])))) {
-			return errors.New("此版本仍被连接、在途或待核对记录引用；请先停用连接并处理原运行")
+		case "run":
+			a.mu.Lock()
+			active := a.partnerProcesses[key] != nil
+			a.mu.Unlock()
+			if active || !terminalPartner(state) {
+				if strings.HasSuffix(state, "UNKNOWN") {
+					return errors.New("此版本有尚未核对的运行记录，请先核对该次运行")
+				}
+				if m["mode"] == "login" {
+					return errors.New("此版本正在登录，请完成或取消登录后再卸载")
+				}
+				return errors.New("此版本仍有任务在运行或正在退出，请在任务结束后卸载")
+			}
 		}
 	}
 	return nil
+}
+
+var errRemovalConnectionsChanged = errors.New("此版本的连接与确认时不一致，请刷新后重新确认卸载")
+
+// Only after the program has actually been removed do we retire its live
+// bindings. Never disable a replacement connection during crash recovery.
+func finishReleaseRemoval(s *storage.Session, op map[string]any) error {
+	id := str(op["release_id"])
+	confirmed, _ := op["disable_connections"].(map[string]any)
+	for key, rev := range confirmed {
+		c, err := partnerObject(s, "connection", key)
+		if err != nil {
+			return err
+		}
+		if c["release_id"] != id || c["superseded_by"] != nil || number(c["revision"]) != number(rev) {
+			continue
+		}
+		c["state"] = "DISABLED"
+		if err = putPartner(s, "connection", c); err != nil {
+			return err
+		}
+	}
+	// A reinstallation can have the same content-derived ID. The old installation's
+	// disable flag must not carry over, while its accounts stay opt-in.
+	_, err := s.Execute(`DELETE FROM core_partner_objects WHERE kind='release-policy' AND id=?`, []any{id})
+	return err
 }
 
 func (a *App) componentOperation(op map[string]any) {
@@ -1652,30 +1719,28 @@ func (a *App) componentOperation(op map[string]any) {
 	case "component.remove":
 		a.admission.Lock()
 		err = a.write(func(s *storage.Session) error {
-			return a.protectRelease(s, str(op["release_id"]), str(op["id"]), recoveryRemovalFlag(op))
+			return a.protectRelease(s, op, str(op["id"]))
 		})
 		if err == nil {
 			err = manager.Remove(ctx, str(op["release_id"]))
 		}
-		a.admission.Unlock()
-	case "component.disable":
-		err = a.write(func(s *storage.Session) error {
-			r, e := s.Execute(`SELECT data FROM core_partner_objects WHERE kind='connection'`, nil)
-			if e != nil {
-				return e
-			}
-			for _, row := range r.Rows {
-				var c map[string]any
-				_ = json.Unmarshal([]byte(str(row[0])), &c)
-				if str(c["release_id"]) == str(op["release_id"]) {
-					c["state"] = "DISABLED"
-					if e = putPartner(s, "connection", c); e != nil {
-						return e
-					}
+		if err == nil {
+			err = a.write(func(s *storage.Session) error {
+				if e := finishReleaseRemoval(s, op); e != nil {
+					return e
 				}
+				op["state"] = "COMPLETED"
+				return putPartner(s, "operation", op)
+			})
+			if err != nil {
+				op["state"] = "ORPHANED_UNKNOWN"
+				op["error"] = "程序已移除，请核对卸载结果以同步连接状态"
+				_ = a.savePartner("operation", op)
 			}
-			return nil
-		})
+			a.admission.Unlock()
+			return
+		}
+		a.admission.Unlock()
 	case "connection.inspect":
 		result, err = manager.Inspect(ctx, str(op["release_id"]))
 	}

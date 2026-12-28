@@ -10,7 +10,7 @@ import (
 // never their instructions, results, file lists or execution configuration.
 func (a *App) partnerSettingsRuns() ([]map[string]any, error) {
 	rows, err := a.query(`SELECT id, json_extract(data,'$.mode') AS mode,
-		json_extract(data,'$.partner_id') AS partner_id, json_extract(data,'$.state') AS state,
+		json_extract(data,'$.partner_id') AS partner_id, json_extract(data,'$.release_id') AS release_id, json_extract(data,'$.state') AS state,
 		CASE WHEN json_extract(data,'$.mode')='login' THEN data END AS login
 		FROM core_partner_objects WHERE kind='run' ORDER BY updated DESC LIMIT 200`)
 	if err != nil {

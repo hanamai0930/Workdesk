@@ -148,6 +148,18 @@ func TestManagedReleaseLifecycleAndTampering(t *testing.T) {
 	if e != nil || saved.State != "REMOVED" {
 		t.Fatal("uninstall did not retain history")
 	}
+	m.OperationID = "00000000-0000-4000-8000-000000000003"
+	reinstalled, err := m.Prepare(context.Background(), "codex", version)
+	if err != nil || reinstalled.ID != r.ID || reinstalled.State != "AVAILABLE" {
+		t.Fatalf("reinstall failed: %+v %v", reinstalled, err)
+	}
+	if _, err = m.Verify(context.Background(), r.ID); err != nil {
+		t.Fatal(err)
+	}
+	if old, err := m.OperationRelease(firstOperation); err != nil || old.OperationID != firstOperation {
+		t.Fatal("reinstall erased earlier operation")
+	}
+
 }
 
 func TestDiagnosticEnvironmentDoesNotInheritCredentials(t *testing.T) {
