@@ -255,6 +255,36 @@ func (a *App) partnerTaskRead(run map[string]any, after int64) (any, error) {
 	return result, nil
 }
 
+// Only the frozen parent task can select a service tier. A standard turn must
+// explicitly clear Fast when the official account resumes an existing thread.
+func partnerTaskTier(spec, binding map[string]any) (string, error) {
+	account := binding["provider"] == "codex" && binding["route"] == "account"
+	switch str(spec["tier"]) {
+	case "", "default", "standard":
+		if account {
+			return "default", nil
+		}
+		return "", nil
+	case "fast":
+		if account && binding["tier"] == "fast" && binding["model"] == spec["model"] && str(spec["model"]) != "" && spec["model"] != "official-default" {
+			models, _ := binding["turn_models"].([]any)
+			for _, raw := range models {
+				model, _ := raw.(map[string]any)
+				if model["id"] != spec["model"] {
+					continue
+				}
+				tiers, _ := model["tiers"].([]any)
+				for _, tier := range tiers {
+					if tier == "fast" {
+						return "fast", nil
+					}
+				}
+			}
+		}
+	}
+	return "", errors.New("此工作端、账号或型号未提供所选速度模式")
+}
+
 func (a *App) partnerTask(method string, p map[string]any) (any, error) {
 	if method != "partner.task.poll" {
 		a.admission.Lock()
@@ -383,6 +413,13 @@ func (a *App) partnerTask(method string, p map[string]any) (any, error) {
 		}
 		if effort := str(spec["effort"]); effort != "" {
 			link["turn_effort"] = effort
+		}
+		tier, err := partnerTaskTier(spec, binding)
+		if err != nil {
+			return nil, err
+		}
+		if tier != "" {
+			link["turn_tier"] = tier
 		}
 		for key, value := range resume {
 			link[key] = value

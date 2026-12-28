@@ -18,7 +18,7 @@ const noticeRows = `WITH rounds AS (
  CASE WHEN j.state IN ('COMPLETED','FAILED','CANCELLED','ORPHANED_UNKNOWN','OUTCOME_UNKNOWN','STOP_UNKNOWN') THEN j.state
  ELSE json_extract(c.data,'$.state') END AS outcome,coalesce(j.updated,c.updated) AS at
  FROM collaboration c LEFT JOIN core_tool_jobs j ON j.id=json_extract(c.data,'$.job_id') WHERE c.kind='tool_schedule_round'
-), sources(data) AS (
+), current_updates(id,data) AS (SELECT key,value FROM json_each(?)), sources(data) AS (
  SELECT json_object('id','notice:round:'||round_id||':'||outcome,'category',
    CASE WHEN outcome='COMPLETED' THEN 'completion' WHEN outcome LIKE '%UNKNOWN%' THEN 'review'
         WHEN outcome='MISSED' THEN 'reminder' ELSE 'failure' END,
@@ -32,19 +32,21 @@ const noticeRows = `WITH rounds AS (
    'href','#planning/round/'||round_id||'?project_id='||json_extract(round,'$.project_id'))
  FROM rounds WHERE outcome IN ('COMPLETED','FAILED','CANCELLED','ORPHANED_UNKNOWN','OUTCOME_UNKNOWN','STOP_UNKNOWN','MISSED','BLOCKED_SCOPE','BLOCKED_BUDGET')
  UNION ALL SELECT data FROM collaboration WHERE kind='inbox_notice_v1'
- UNION ALL SELECT json_object('id','notice:approval:'||r.id,'category','approval','title',t.title||' · 审批请求',
+UNION ALL SELECT u.data FROM current_updates u WHERE NOT EXISTS (
+    SELECT 1 FROM collaboration WHERE kind='inbox_notice_v1' AND id=u.id)
+ UNION ALL SELECT json_object('id','notice:approval:'||r.id,'category','approval','title','审批请求',
    'project_id',t.project_id,'task_id',r.task_id,'attempt_id',r.attempt_id,'approval_id',r.id,
    'source_kind','approval','source_state',r.state,'at',r.created,'href','#control/task/'||t.id)
  FROM approvals r JOIN tasks t ON t.id=r.task_id JOIN attempts ar ON ar.id=r.attempt_id
  WHERE r.state='PENDING' AND ar.state IN ('RUNNING','WAITING_APPROVAL','WAITING_INPUT') AND ar.stop_requested=0
- UNION ALL SELECT json_object('id','notice:native:'||r.id,'category','approval','title',t.title||' · 原生请求',
+ UNION ALL SELECT json_object('id','notice:native:'||r.id,'category','approval','title','原生请求',
    'project_id',t.project_id,'task_id',r.task_id,'attempt_id',r.attempt_id,'request_id',r.id,
    'source_kind','native_request','source_state',r.state,'at',r.created,'href','#control/task/'||t.id)
  FROM native_requests r JOIN tasks t ON t.id=r.task_id JOIN attempts ar ON ar.id=r.attempt_id
  WHERE r.state='PENDING' AND ar.state IN ('RUNNING','WAITING_APPROVAL','WAITING_INPUT') AND ar.stop_requested=0
  UNION ALL SELECT json_object('id','notice:attempt:'||a.id||':'||a.state,'category',
    CASE WHEN a.state IN ('COMPLETED','SUCCEEDED') THEN 'completion' WHEN a.state LIKE '%UNKNOWN%' THEN 'review' ELSE 'failure' END,
-   'title',t.title,'project_id',t.project_id,'task_id',t.id,'attempt_id',a.id,'source_kind','attempt','source_state',a.state,
+   'title','任务记录','project_id',t.project_id,'task_id',t.id,'attempt_id',a.id,'source_kind','attempt','source_state',a.state,
    'at',coalesce(json_extract(a.result,'$.ended_at'),a.started),'href','#control/task/'||t.id)
  FROM attempts a JOIN tasks t ON t.id=a.task_id WHERE a.state IN ('COMPLETED','SUCCEEDED','FAILED','FAILED_NO_START','INTERRUPTED','CANCELLED','ORPHANED_UNKNOWN','SEND_UNKNOWN','STOP_UNKNOWN','OUTCOME_UNKNOWN','UNKNOWN')
  UNION ALL SELECT json_object('id','notice:partner:'||r.id||':'||json_extract(pe.data,'$.request_id'),'category','approval',
@@ -81,7 +83,7 @@ const noticeRows = `WITH rounds AS (
 ), inbox AS (
  SELECT n.data,m.data AS disposition,
     CASE WHEN json_extract(n.data,'$.source_kind')='official_update'
-      AND json_extract(n.data,'$.id') NOT IN (SELECT value FROM json_each(?)) THEN 1 ELSE 0 END AS retired
+      AND json_extract(n.data,'$.id') NOT IN (SELECT id FROM current_updates) THEN 1 ELSE 0 END AS retired
  FROM all_sources n LEFT JOIN collaboration m ON m.id='inbox-state:'||json_extract(n.data,'$.id') AND m.kind='inbox_state_v1'
 ), visible AS (
  SELECT *, CASE WHEN retired=1 THEN 'HANDLED' ELSE coalesce(json_extract(disposition,'$.state'),'OPEN') END AS inbox_state FROM inbox
@@ -95,14 +97,14 @@ func (a *App) notices(s *storage.Session, q url.Values) ([]map[string]any, error
 	if err != nil {
 		return nil, err
 	}
-	active := []string{}
+	current := map[string]map[string]any{}
 	for _, agent := range view.Agents {
-		if agent.State == "AVAILABLE" && len(agent.Targets) > 0 && (agent.Pending || view.State == "READY" || view.State == "WAITING_IDLE") {
-			active = append(active, agent.noticeID())
+		if agent.reminder {
+			current[agent.noticeID()] = agent.notice(view.LastCheckID, view.LastChecked)
 		}
 	}
-	ids, _ := json.Marshal(active)
-	query, args := noticeRows, []any{string(ids)}
+	payload, _ := json.Marshal(current)
+	query, args := noticeRows, []any{string(payload)}
 	for _, filter := range []struct{ key, col string }{{"id", "id"}, {"project_id", "project_id"}, {"round_id", "round_id"}} {
 		if value := q.Get(filter.key); value != "" {
 			query += " AND json_extract(n.data,'$." + filter.col + "')=?"
@@ -151,7 +153,11 @@ func (a *App) notices(s *storage.Session, q url.Values) ([]map[string]any, error
 		item["handling_note"] = r[4]
 		item["handled_updated"] = r[5]
 		if item["source_kind"] == "official_update" {
-			if validPartner(str(item["partner_id"])) {
+			if latest, ok := current[str(item["id"])]; ok {
+				for _, field := range []string{"title", "version", "source_state", "check_id", "partner_id", "href"} {
+					item[field] = latest[field]
+				}
+			} else if validPartner(str(item["partner_id"])) {
 				item["href"] = "#maintenance/updates/" + str(item["partner_id"])
 			}
 			if number(r[6]) == 1 {
@@ -162,6 +168,9 @@ func (a *App) notices(s *storage.Session, q url.Values) ([]map[string]any, error
 			item["due"] = due <= now()
 		}
 		result = append(result, item)
+	}
+	if e := inboxTaskTitles(s, result); e != nil {
+		return nil, e
 	}
 	return result, nil
 }

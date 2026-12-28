@@ -28,6 +28,7 @@ def codex_account_models(row, locations, login_at=0):
 
 
 def codex_cache_models(path,release_version):
+    from .partners.model_options import codex_tiers
     try:
         if path.stat().st_size > 16 * 1024 * 1024:
             return []
@@ -36,7 +37,7 @@ def codex_cache_models(path,release_version):
             return []
         return [{'id':m['slug'], 'name':m.get('display_name') or m['slug'],
                  'efforts':[r['effort'] for r in m.get('supported_reasoning_levels',[]) if isinstance(r.get('effort'),str)],
-                 'default_effort':m.get('default_reasoning_level')}
+                 'default_effort':m.get('default_reasoning_level'),'tiers':codex_tiers(m)}
                 for m in sorted(cache['models'],key=lambda m:m.get('priority',9999))
                 if m.get('visibility')=='list' and isinstance(m.get('slug'),str) and m['slug']]
     except (ValueError, OSError, KeyError, TypeError, AttributeError):
@@ -165,6 +166,10 @@ def turn_models(db, row, api, default_model, locations=None, saved=None, observe
     entries=[{'id':m['id'],'name':m.get('name') or m['id'],
               'efforts':m.get('efforts') or [],'default_effort':m.get('default_effort')}
              for m in models if isinstance(m,dict) and isinstance(m.get('id'),str) and m['id']]
+    if row.get('partner_id')=='codex' and row.get('route')=='account':
+        for entry,native in zip(entries,(m for m in models if isinstance(m,dict) and isinstance(m.get('id'),str) and m['id'])):
+            if native.get('tiers')==['standard','fast']:
+                entry['tiers']=['standard','fast']
     if entries and row.get('partner_id')=='deepseek' and (row.get('route')=='account' or api.get('id')=='deepseek') and stock_deepseek_efforts(row,locations):
         for entry,native in zip(entries,(m for m in models if isinstance(m,dict) and isinstance(m.get('id'),str) and m['id'])):
             if 'efforts' not in native and (not saved or entry['id']=='deepseek-flash'):
@@ -399,6 +404,8 @@ def check_frozen(db, frozen, locations=None):
         if expected != (current.get('configured_model',current.get(key)) if key=='model' else current.get(key)):
             raise ValueError('伙伴账号、凭据、版本或模型已变化；未改用其他连接。')
     result={**current,'model':frozen['model'],'effort':frozen.get('effort','default')}
+    if frozen.get('tier')=='fast':
+        result['tier']='fast'
     result.pop('saved_model',None)
     if 'saved_model' in frozen:
         result['saved_model']=frozen['saved_model']
@@ -409,10 +416,12 @@ def model_member(connection):
     version={k:connection.get(k) for k in ('id','revision','account_id','auth_generation','secret_version','release_id')}
     if connection.get('saved_model') is not None or connection.get('effort','default')!='default':
         version.update(model=connection['model'],effort=connection.get('effort','default'))
+    if connection.get('tier')=='fast':
+        version['tier']='fast'
     revision=int(digest(version)[:13],16)+1
     return {'id': 'partner-member:' + connection['id'], 'revision': revision,
             'name': connection['name'], 'choice_label': connection['choice_label'], 'role': '工作伙伴', 'provider': connection['provider'],
-            'model': connection['model'], 'effort': connection.get('effort','default'), 'tier': 'standard',
+            'model': connection['model'], 'effort': connection.get('effort','default'), 'tier': connection.get('tier','standard'),
             'connection_id': connection['id'], 'connection_revision': connection['revision'],
             'kind': 'partner_connection', 'enabled': True, 'available': connection['available']}
 

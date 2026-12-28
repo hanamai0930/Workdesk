@@ -94,6 +94,8 @@ def resolve_members(service, db, values, side, *, bindings=None):
             try:
                 resolved.extend(service.discussion_rooms.members(db, [value], bindings=bindings))
             except ValueError:
+                if value.get('tier') == 'fast':
+                    raise  # A text-only fallback cannot honor an explicit native tier.
                 # The login may expire between rendering and sending. Only an
                 # actually unavailable connection of this exact partner qualifies.
                 connections = connections or service.resources.public_catalog(db)
@@ -129,6 +131,8 @@ def route(service, db, member, *, execution=False):
     if reason:
         target = option(service, db, partner)
         if target:
+            if member.get('tier') == 'fast':
+                raise ValueError('本轮快速模式仅适用于原生工作端。请关闭快速模式后再使用聊天 API。')
             return direct(target, reason)
     return member
 
@@ -140,7 +144,7 @@ def has_uploaded_files(message):
 
 def after_no_send(service, db, room, request, attempt, result):
     """Fall back only after a conclusive, local non-send. Never retry an ambiguous receipt."""
-    if (request.get('instance') != service.instance or attempt['state'] != 'FAILED_NO_SEND'
+    if (request['member'].get('tier') == 'fast' or request.get('instance') != service.instance or attempt['state'] != 'FAILED_NO_SEND'
             or attempt.get('stop_requested') or result.get('stop_requested') or result.get('answer')
             or result.get('remote_model_state') != 'NOT_SENT' or result.get('known_tools_exited') is not True):
         return None

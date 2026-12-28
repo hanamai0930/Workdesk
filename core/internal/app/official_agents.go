@@ -24,6 +24,7 @@ type officialAgentTarget struct {
 }
 
 type officialAgentUpdate struct {
+	reminder          bool
 	ManualTarget      bool                  `json:"manual_target,omitempty"`
 	Targets           []officialAgentTarget `json:"targets,omitempty"`
 	Pending           bool                  `json:"pending"`
@@ -82,9 +83,11 @@ func sortVersions(values []string) []string {
 
 // An update changes existing, compatible connections only. A different
 // generation or an unsupported API belongs in connection setup, never here.
-func (target officialAgentTarget) compatible(partner string, conns []map[string]any) bool {
+func (target officialAgentTarget) compatible(agent *officialAgentUpdate, conns []map[string]any) bool {
+	partner := agent.PartnerID
 	if len(conns) == 0 {
-		return true
+		n, ok := components.CompareVersions(agent.CurrentVersion, target.Version)
+		return ok && n < 0 && partnerWorkEndpoint(partner, agent.CurrentVersion) == partnerWorkEndpoint(partner, target.Version)
 	}
 	release := components.Release{ComponentID: partner, Version: target.Version}
 	for _, c := range conns {
@@ -122,6 +125,36 @@ func (row officialAgentUpdate) selected(version string) (officialAgentUpdate, er
 	return row, errors.New("所选工作端版本不在本次可用清单，请重新检查")
 }
 
+func (agent officialAgentUpdate) adaptationMessage(conns []map[string]any) string {
+	if len(conns) == 0 && agent.LatestVersion != "" && partnerWorkEndpoint(agent.PartnerID, agent.CurrentVersion) != partnerWorkEndpoint(agent.PartnerID, agent.LatestVersion) {
+		return agent.CurrentVersion + " 与 " + agent.LatestVersion + " 使用不同的工作端。请在版本管理中单独安装对应版本，再新建连接。"
+	}
+	for _, c := range conns {
+		snap, _ := c["release_snapshot"].(map[string]any)
+		current := str(snap["version"])
+		if agent.LatestVersion == "" {
+			break
+		}
+		if n, ok := components.CompareVersions(current, agent.LatestVersion); !ok || n >= 0 {
+			continue
+		}
+		if partnerWorkEndpoint(agent.PartnerID, current) != partnerWorkEndpoint(agent.PartnerID, agent.LatestVersion) {
+			return current + " 与 " + agent.LatestVersion + " 使用不同的工作端。请保留现有连接，在伙伴连接中新建对应版本的连接。"
+		}
+		if str(c["route"]) == "api" && !workEndpointAllowsAPI(agent.PartnerID, agent.LatestVersion, connectionAPIProvider(c)) {
+			provider := connectionAPIProvider(c)
+			if provider == "deepseek" {
+				provider = "DeepSeek"
+			}
+			return agent.LatestVersion + " 尚未适配 " + provider + " API。可继续使用 " + current + "，或在伙伴连接中选择已适配的版本。"
+		}
+	}
+	if agent.Message != "" {
+		return agent.Message
+	}
+	return "本次未找到兼容当前连接的官方升级包。请保留现有版本，或在伙伴连接中查看可用版本。"
+}
+
 func (a *App) checkOfficialAgents(ctx context.Context) ([]officialAgentUpdate, error) {
 	m := a.componentManager()
 	all, err := m.List()
@@ -152,30 +185,17 @@ func (a *App) checkOfficialAgents(ctx context.Context) ([]officialAgentUpdate, e
 		}
 		connections[i] = conns
 		r := officialAgentUpdate{PartnerID: p.ID, Name: p.Name, Baseline: agentBaseline(conns), InstalledVersions: []string{}}
-		for _, item := range all {
-			if item.ComponentID == p.ID && item.State == "AVAILABLE" {
-				r.InstalledVersions = append(r.InstalledVersions, item.Version)
-			}
+		if !r.localState(all, disabled, conns) {
+			continue
 		}
-		r.InstalledVersions = sortVersions(r.InstalledVersions)
-		for _, c := range conns {
-			snap, _ := c["release_snapshot"].(map[string]any)
-			current[i] = append(current[i], str(snap["version"]))
-		}
-		current[i] = sortVersions(current[i])
-		if len(current[i]) == 0 && len(r.InstalledVersions) > 0 {
-			current[i] = []string{r.InstalledVersions[len(r.InstalledVersions)-1]}
-		}
-		r.CurrentVersion = strings.Join(current[i], "、")
+		current[i] = strings.Split(r.CurrentVersion, "、")
 		rows[i] = r
 	}
 	// Release the database snapshot before contacting any publisher.
 	session.Rollback()
 	var wg sync.WaitGroup
 	for i := range rows {
-		if len(rows[i].InstalledVersions) == 0 && len(current[i]) == 0 {
-			rows[i].State = "NOT_INSTALLED"
-			rows[i].Message = "本机尚未准备官方组件"
+		if rows[i].PartnerID == "" || rows[i].State != "" {
 			continue
 		}
 		wg.Add(1)
@@ -216,7 +236,7 @@ func (a *App) checkOfficialAgents(ctx context.Context) ([]officialAgentUpdate, e
 				row.State, row.Message = "FAILED", err.Error()
 				return
 			}
-			row.State, row.Message = "NEEDS_ADAPTATION", "没有适用于当前连接的官方升级包，已保留现有版本。"
+			row.State, row.Message = "NEEDS_ADAPTATION", row.adaptationMessage(connections[i])
 			for _, v := range versions {
 				target := officialAgentTarget{Version: v}
 				matches := 0
@@ -234,7 +254,7 @@ func (a *App) checkOfficialAgents(ctx context.Context) ([]officialAgentUpdate, e
 					row.Message = "本机有多个同版发布包，请从历史版本选择准确的发布。"
 					continue
 				}
-				if !target.compatible(row.PartnerID, connections[i]) {
+				if !target.compatible(row, connections[i]) {
 					continue
 				}
 				if prior := held[i]; prior.Baseline == row.Baseline && prior.LatestVersion == v && target.ReleaseID != "" && prior.ReleaseID == target.ReleaseID {
@@ -254,7 +274,7 @@ func (a *App) checkOfficialAgents(ctx context.Context) ([]officialAgentUpdate, e
 	if ctx.Err() != nil {
 		return nil, ctx.Err()
 	}
-	return rows, nil
+	return slices.DeleteFunc(rows, func(r officialAgentUpdate) bool { return r.PartnerID == "" }), nil
 }
 
 // New work is routed through the current connection. Historical work keeps
@@ -518,6 +538,10 @@ func (a *App) applyOfficialAgent(ctx context.Context, row officialAgentUpdate) (
 		return row, err
 	}
 	conns, err := a.agentUpdateConnections(s, row)
+	disabled, policyErr := disabledOfficialReleases(s)
+	if err == nil {
+		err = policyErr
+	}
 	if err == nil && row.ReleaseID != "" {
 		err = releaseEnabled(s, row.ReleaseID)
 	}
@@ -530,22 +554,14 @@ func (a *App) applyOfficialAgent(ctx context.Context, row officialAgentUpdate) (
 	if err != nil {
 		return row, err
 	}
-	if len(row.Targets) == 0 {
-		return row, errors.New("缺少官方版本清单，请重新检查")
+	if !row.localState(releases, disabled, conns) || row.State != "AVAILABLE" {
+		return row, errors.New("本机工作端已变化，请重新检查")
 	}
-	if !(officialAgentTarget{Version: row.LatestVersion}).compatible(row.PartnerID, conns) {
+	if selected, checkErr := row.selected(row.LatestVersion); checkErr != nil || selected.ReleaseID != row.ReleaseID {
+		return row, errors.New("缺少有效的官方版本清单，请重新检查")
+	}
+	if !(officialAgentTarget{Version: row.LatestVersion}).compatible(&row, conns) {
 		return row, errors.New("目标版本不适用于当前连接，已保留现有版本")
-	}
-	if len(conns) == 0 {
-		var local []string
-		for _, r := range releases {
-			if r.ComponentID == row.PartnerID && r.State == "AVAILABLE" {
-				local = append(local, r.Version)
-			}
-		}
-		if !slices.Equal(sortVersions(local), row.InstalledVersions) {
-			return row, errors.New("本机工作端已变化，请重新检查")
-		}
 	}
 	var candidate components.Release
 	for _, r := range releases {

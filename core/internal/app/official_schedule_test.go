@@ -169,6 +169,7 @@ func TestOfficialUpdateScheduleReservations(t *testing.T) {
 
 func TestOfficialUpdateSchedulePolicy(t *testing.T) {
 	a := officialScheduleFixture(t)
+	localPartnerReleaseVersion(t, a, "claude", "1.0.0")
 	var jobs []officialUpdateRecord
 	start := func(job officialUpdateRecord) { jobs = append(jobs, job) }
 	tick := func(at int64) {
@@ -257,6 +258,7 @@ func TestOfficialUpdateSchedulePolicy(t *testing.T) {
 
 func TestOfficialUpdateScheduleIdle(t *testing.T) {
 	a := officialScheduleFixture(t)
+	localPartnerReleaseVersion(t, a, "claude", "1.0.0")
 	var jobs []officialUpdateRecord
 	start := func(job officialUpdateRecord) { jobs = append(jobs, job) }
 	tick := func(at int64) {
@@ -276,7 +278,7 @@ func TestOfficialUpdateScheduleIdle(t *testing.T) {
 	}
 	runScheduleSQL(t, a, "UPDATE collaboration SET data='{\"state\":\"COMPLETED\"}'")
 	tick(2061)
-	err := a.finishOfficialCheck(jobs[0], []officialAgentUpdate{{PartnerID: "test", State: "AVAILABLE"}}, nil, nil, nil, 2062, start)
+	err := a.finishOfficialCheck(jobs[0], []officialAgentUpdate{checkedAgent("claude", "1.3.0")}, nil, nil, nil, 2062, start)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -298,7 +300,13 @@ func TestOfficialUpdateScheduleIdle(t *testing.T) {
 	if err := a.executeOfficialApply(context.Background(), jobs[1]); err != nil {
 		t.Fatal(err)
 	}
-	v, e = a.officialUpdatesView()
+	s, e := a.DB.OpenSession(false)
+	if e != nil {
+		t.Fatal(e)
+	}
+	saved, e := a.visibleOfficialSchedule(s, 2064)
+	s.Rollback()
+	v = saved.officialUpdateView
 	if e != nil || v.State != "WAITING_IDLE" || v.Agents[0].State != "AVAILABLE" {
 		t.Fatalf("deferred item %+v %v", v, e)
 	}

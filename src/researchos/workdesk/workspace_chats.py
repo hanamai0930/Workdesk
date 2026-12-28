@@ -334,7 +334,10 @@ class WorkspaceChats:
             choice_reply, answer = resolve_choice(room, payload['choice'])
             if choice_reply.get('location', {}).get('side', 'chat') != side:
                 raise ValueError('请在原会话位置答复。')
-            raw = [choice_reply['member']]
+            # Answering an already finished turn starts a new request. Keep the
+            # connection and reasoning, but never repeat a one-turn priority charge.
+            original = choice_reply['member']
+            raw = [{**original, 'tier':'standard'} if original.get('tier') == 'fast' else original]
             # A native partner can ask a clarifying question before deciding on an action.
             # Bind only the original roster. Do not replay a previous one-turn grant.
             origin = next((m for m in room['messages'] if m['id'] == choice_reply['source']['in_reply_to']), {})

@@ -12,7 +12,7 @@ type Prompts=Awaited<ReturnType<typeof workspacePromptOptions>>;
 type Suggestion={key:string;label:string;detail?:string;provider?:string;token:string;match?:string;skill?:Skills[number]['value'];chat?:WorkspaceChat;preset?:Prompts[number]};
 export type ComposerHandle={mention:()=>void;replace:(start:number,caret:number,quotes:CapturedQuote[])=>void};
 type Props={
-  ref?:Ref<ComposerHandle>;destination:string;units?:ComposerUnit[];quotes:CapturedQuote[];chats:WorkspaceChat[];project:string|null;work:boolean;allowChat:boolean;
+  ref?:Ref<ComposerHandle>;installed:readonly string[];destination:string;units?:ComposerUnit[];quotes:CapturedQuote[];chats:WorkspaceChat[];project:string|null;work:boolean;allowChat:boolean;
   chooseChat:(chat:WorkspaceChat,start:number,caret:number)=>void;
   text:string;method?:WorkspaceMethod;allowSkills:boolean;group:boolean;disabled:boolean;
   label:string;placeholder:string;inputRef:(node:HTMLTextAreaElement|null)=>void;
@@ -21,7 +21,7 @@ type Props={
 
 // Keep the native textarea and its IME/selection. A top-layer list can extend
 // past a scrollable composer without moving either half of a split view.
-export function WorkspaceComposerInput({ref,destination,units,quotes,chats,project,work,allowChat,chooseChat,text,method,allowSkills,group,disabled,label,placeholder,inputRef,update}:Props){
+export function WorkspaceComposerInput({ref,installed,destination,units,quotes,chats,project,work,allowChat,chooseChat,text,method,allowSkills,group,disabled,label,placeholder,inputRef,update}:Props){
   const field=useRef<HTMLTextAreaElement>(null),panel=useRef<HTMLDivElement>(null);
   const composing=useRef(false),restore=useRef<number|null>(null);
   const [cursor,setCursor]=useState<{value:string;at:number;dismissed?:boolean}>();
@@ -31,7 +31,7 @@ export function WorkspaceComposerInput({ref,destination,units,quotes,chats,proje
   // Preserve textarea focus when a new draft receives its permanent chat id.
   useLayoutEffect(()=>{setCursor(undefined);restore.current=null;},[destination]);
   const query=useMemo(()=>!disabled&&cursor?.value===text&&!cursor.dismissed&&!wordAt(units,text,cursor.at)?
-    workspaceCompletion(text,cursor.at,allowSkills,allowChat):undefined,[disabled,cursor,text,units,allowSkills,allowChat]);
+    workspaceCompletion(text,cursor.at,allowSkills,allowChat,installed):undefined,[disabled,cursor,text,units,allowSkills,allowChat,installed]);
   const skillsOpen=query?.kind==='skill'||query?.kind==='command',promptsOpen=query?.kind==='prompt';
   const [skills,setSkills]=useState<Skills>(),[prompts,setPrompts]=useState<Prompts>(),[error,setError]=useState('');
   useEffect(()=>{

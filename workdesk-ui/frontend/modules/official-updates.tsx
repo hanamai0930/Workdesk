@@ -9,7 +9,7 @@ type Snapshot={policy:Policy;state:string;message?:string;last_checked_at:number
 const route='v2/official-updates';
 const labels:Record<string,string>={READY:'就绪',CHECKING:'正在检查',APPLYING:'正在更新',WAITING_IDLE:'等待工作空闲',INTERRUPTED:'上次操作中断',
   CURRENT:'已是最新',AVAILABLE:'可更新',FAILED:'失败',NOT_INSTALLED:'未安装',AHEAD:'本机版本较新',INSTALLED:'已更新',RESTORED:'已切换',
-  NEEDS_ADAPTATION:'待适配',EXPIRED:'需重新检查'};
+  NEEDS_ADAPTATION:'查看适配',DISABLED:'已停用',EXPIRED:'重新检查'};
 const status=(value:string)=>labels[value]||value;
 const date=(unix:number)=>new Date(unix*1000).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
 const errorText=(e:unknown)=>e instanceof Error?e.message:String(e);
@@ -96,7 +96,7 @@ function TargetChoice({agent,disabled,apply}:{agent:Agent;disabled:boolean;apply
 }
 
 export function OfficialUpdates(){
-  const [expanded,setExpanded]=useState('');
+  const [expanded,setExpanded]=useState(''),[reason,setReason]=useState('');
   const [snapshot,setSnapshot]=useState<Snapshot>(),[release,setRelease]=useState(false),[error,setError]=useState(''),[busy,setBusy]=useState(false);
   useEffect(()=>{
     if(snapshot)window.dispatchEvent(new CustomEvent('workdesk:official-updates',{detail:{last_check_id:snapshot.last_check_id,agents:snapshot.agents}}));
@@ -118,8 +118,9 @@ export function OfficialUpdates(){
       if(!abort.signal.aborted){clearTimeout(timer);timer=setTimeout(refresh,delay);}
     }
     wake.current=()=>{clearTimeout(timer);timer=setTimeout(refresh,750);};
+    window.addEventListener('workdesk:installed-partners',wake.current);
     void refresh();void core.loadIdentity(abort.signal).then(v=>{if(!abort.signal.aborted)setRelease(v.channel==='release');}).catch(()=>{});
-    return()=>{active.current=false;abort.abort();clearTimeout(timer);};
+    return()=>{window.removeEventListener('workdesk:installed-partners',wake.current);active.current=false;abort.abort();clearTimeout(timer);};
   },[]);
   async function act(action:Record<string,unknown>){
     if(editing.current)return;
@@ -154,15 +155,33 @@ export function OfficialUpdates(){
         tabIndex={-1} aria-label={a.name||a.partner_id} data-highlight={focusId===a.partner_id||undefined}>
         <div className="mc-agent-row">
           <strong>{a.name||a.partner_id}</strong><span>{a.current_version?'当前 '+a.current_version:''}</span>
-          {a.state==='AVAILABLE'&&snapshot.last_check_id&&!running?
+          {a.state==='AVAILABLE'&&snapshot.last_check_id&&a.targets?.length&&!running?
             <TargetChoice key={snapshot.last_check_id+'/'+a.current_version} agent={a} disabled={busy}
               apply={target_version=>void act({action:'apply',check_id:snapshot.last_check_id,partner_id:a.partner_id,target_version})}/>:
-            <small>{status(a.state)}</small>}
+            running?<small>{status(snapshot.state)}</small>:
+        ['NEEDS_ADAPTATION','FAILED','DISABLED'].includes(a.state)?
+          <button type="button" aria-expanded={reason===a.partner_id} aria-controls={reason===a.partner_id?'mc-reason-'+a.partner_id:undefined}
+            onClick={()=>setReason(reason===a.partner_id?'':a.partner_id)}>
+            {a.state==='NEEDS_ADAPTATION'?'查看适配原因':a.state==='DISABLED'?'已停用 · 管理':'查看失败原因'}
+          </button>:
+        ['AVAILABLE','EXPIRED','NOT_INSTALLED'].includes(a.state)?
+          <button type="button" disabled={busy} title={a.message||'重新核对官方版本，检查不会安装更新'} onClick={()=>void act({action:'check'})}>重新检查</button>:
+          <small>{a.state==='INSTALLED'&&!a.manual_only?'已是最新':status(a.state)}</small>}
           <button type="button" className="mc-versions-trigger" aria-expanded={expanded===a.partner_id}
             aria-controls={expanded===a.partner_id?'versions-'+a.partner_id:undefined} aria-label={a.name+' 历史版本'}
             onClick={()=>setExpanded(expanded===a.partner_id?'':a.partner_id)}><History size={14} aria-hidden="true"/>历史版本</button>
         </div>
-        {a.message&&<p>{a.message}</p>}{a.upgrade_id&&<a href={'#maintenance/'+encodeURIComponent(a.upgrade_id)}>查看适配需求</a>}
+        {reason===a.partner_id&&['NEEDS_ADAPTATION','FAILED','DISABLED'].includes(a.state)&&
+          <section className="mc-versions" id={'mc-reason-'+a.partner_id} aria-label={a.name+' 版本说明'}>
+            {a.latest_version&&<strong>官方版本 {a.latest_version}</strong>}
+            <p>{a.message||'当前连接暂无可用的升级版本，请查看伙伴连接设置。'}</p>
+            <div className="mc-actions">
+              <a href={'#settings/partners/'+encodeURIComponent(a.partner_id)}>管理连接</a>
+              <a href={'#settings/partners/'+encodeURIComponent(a.partner_id)+'/versions'}>管理版本</a>
+              {a.upgrade_id&&<a href={'#maintenance/'+encodeURIComponent(a.upgrade_id)}>查看适配需求</a>}
+              <button type="button" disabled={busy||running} onClick={()=>void act({action:'check'})}>重新检查</button>
+            </div>
+          </section>}
         {expanded===a.partner_id&&<VersionHistory key={[a.partner_id,snapshot.state,a.current_version,snapshot.last_checked_at].join('/')}
           agent={a} disabled={busy||running||snapshot.state==='WAITING_IDLE'}
           change={v=>void act({action:'switch',partner_id:a.partner_id,release_id:v.release_id,snapshot:v.snapshot})}/>}

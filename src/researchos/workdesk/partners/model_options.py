@@ -88,6 +88,16 @@ def zcode_models(snapshot):
         refs[ref['modelId']]={'providerId':active['providerId'],'modelId':ref['modelId']}
     return result,active.get('modelId'),refs
 
+def codex_tiers(model):
+    """Use only the selected official model's advertised account capability."""
+    services = model.get('serviceTiers') or model.get('service_tiers') or []
+    legacy = model.get('additionalSpeedTiers') or model.get('additional_speed_tiers') or []
+    fast = (isinstance(services, list) and any(
+        isinstance(item, dict) and item.get('id') in ('fast', 'priority') for item in services
+    )) or (isinstance(legacy, list) and 'fast' in legacy)
+    return ['standard', 'fast'] if fast else ['standard']
+
+
 def codex_protocol_catalog(rpc):
     entries=[]
     cursor=None
@@ -99,7 +109,7 @@ def codex_protocol_catalog(rpc):
                 continue
             entries.append({'id':item['model'],'name':item.get('displayName') or item['model'],'is_default':item.get('isDefault') is True,
                             'efforts':[e['reasoningEffort'] for e in item.get('supportedReasoningEfforts',[]) if isinstance(e.get('reasoningEffort'),str)],
-                            'default_effort':item.get('defaultReasoningEffort')})
+                            'default_effort':item.get('defaultReasoningEffort'),'tiers':codex_tiers(item)})
         cursor=page.get('nextCursor')
         if not cursor:
             break

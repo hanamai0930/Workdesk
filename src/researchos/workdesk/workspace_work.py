@@ -168,7 +168,7 @@ class WorkspaceWork:
             fields.update({'id', 'based_on_attempt_id', 'base_mode'})
         else:
             fields.update({'file', 'partner_id', 'connection_id', 'connection_revision',
-                           'model', 'effort', 'work_access', 'confirm_full_access', 'method',
+                           'model', 'effort', 'tier', 'work_access', 'confirm_full_access', 'method',
                            'title', 'computer_window', 'display_side', 'source_collaboration'})
         side = payload.get('side')
         deliver = payload.get('deliver', True)
@@ -292,7 +292,7 @@ class WorkspaceWork:
             effective = {'project_id': project_id, 'provider': partner, 'connection_id': connection,
                          'connection_revision': revision, 'goal': goal, 'files': files, 'attachments': attachments,
                          'deliverable_files': names}
-            for key,label in (('model','模型型号'),('effort','思考强度')):
+            for key,label in (('model','模型型号'),('effort','思考强度'),('tier','速度模式')):
                 if key in payload:
                     effective[key] = bounded_text(payload[key],label,200)
         self.s.monitor.guard(db, effective)
@@ -399,7 +399,7 @@ class WorkspaceWork:
         binding=spec.get('partner_connection',{})
         access=spec.get('access')
         access_mode=next((mode for mode in binding.get('permission_modes',()) if mode['id']==access),{})
-        instruction['configuration']={'model':spec['model'],'effort':spec['effort'],'work_access':access,
+        instruction['configuration']={'model':spec['model'],'effort':spec['effort'],'tier':spec['tier'],'work_access':access,
                                       'work_access_label':access_mode.get('label'),
                                       'source_label':binding.get('source_label')}
         instruction['file_reference'] = True

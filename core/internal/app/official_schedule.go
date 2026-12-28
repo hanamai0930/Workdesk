@@ -80,7 +80,7 @@ func (r officialUpdateRecord) validCheck(at int64) bool {
 
 func (r officialUpdateRecord) available(automatic bool) bool {
 	for _, agent := range r.Agents {
-		if agent.State == "AVAILABLE" && !(automatic && (agent.ManualOnly || agent.ManualTarget)) {
+		if agent.State == "AVAILABLE" && !(automatic && (agent.ManualOnly || agent.ManualTarget || len(agent.Targets) == 0)) {
 			return true
 		}
 	}
@@ -191,7 +191,11 @@ func (a *App) reserveOfficialCommand(p map[string]any, at int64, start func(offi
 				if !row.validCheck(at) || str(p["check_id"]) != row.LastCheckID {
 					return errors.New("本次更新检查已失效，请重新检查")
 				}
-				selected, e := row.selectedAgent(*target)
+				live, e := a.visibleOfficialSchedule(s, at)
+				if e != nil {
+					return e
+				}
+				selected, e := live.selectedAgent(*target)
 				if e != nil {
 					return e
 				}
@@ -199,7 +203,7 @@ func (a *App) reserveOfficialCommand(p map[string]any, at int64, start func(offi
 				if e != nil {
 					return e
 				}
-				if !(officialAgentTarget{Version: target.Version}).compatible(target.Partner, conns) {
+				if !(officialAgentTarget{Version: target.Version}).compatible(&selected, conns) {
 					return errors.New("目标版本不适用于当前连接，请重新检查")
 				}
 				if selected.ReleaseID != "" {
@@ -302,7 +306,7 @@ func (a *App) tickOfficialUpdates(at int64, start func(officialUpdateRecord)) er
 				return err
 			}
 		}
-		if row.State == "WAITING_IDLE" && row.validCheck(at) {
+		if row.State == "WAITING_IDLE" && row.validCheck(at) && row.available(true) {
 			row.State = "APPLYING"
 			row.Message = "已空闲，正在更新工作端"
 		} else {
@@ -503,7 +507,14 @@ func (a *App) finishOfficialCheck(job officialUpdateRecord, agents []officialAge
 			for i := range agents {
 				for _, prior := range row.Agents {
 					if prior.PartnerID == agents[i].PartnerID {
-						agents[i].ManualOnly = prior.ManualOnly
+						agent := &agents[i]
+						agent.ManualOnly = prior.ManualOnly
+						// A publisher timeout doesn't invalidate the last observed newer
+						// version. It does invalidate every selectable target.
+						if agent.State == "FAILED" && agent.LatestVersion == "" && (prior.State == "AVAILABLE" || prior.State == "RECHECK") && prior.LatestVersion != "" &&
+							prior.CurrentVersion == agent.CurrentVersion && prior.Baseline == agent.Baseline {
+							agent.State, agent.LatestVersion, agent.ReleaseID, agent.Targets = "RECHECK", prior.LatestVersion, prior.ReleaseID, nil
+						}
 						break
 					}
 				}
@@ -560,6 +571,20 @@ func (a *App) finishOfficialCheck(job officialUpdateRecord, agents []officialAge
 	return err
 }
 
+func (agent officialAgentUpdate) notice(checkID string, at int64) map[string]any {
+	name := agent.Name
+	if name == "" {
+		name = partnerName(agent.PartnerID)
+	}
+	title := name + " 可更新至 " + agent.LatestVersion
+	if agent.State == "EXPIRED" {
+		title, checkID = name+" 上次发现 "+agent.LatestVersion+" · 请重新检查", ""
+	}
+	return map[string]any{"id": agent.noticeID(), "category": "reminder", "title": title,
+		"source_kind": "official_update", "source_state": agent.State, "partner_id": agent.PartnerID,
+		"version": agent.LatestVersion, "check_id": checkID, "at": at, "href": "#maintenance/updates/" + agent.PartnerID}
+}
+
 func recordOfficialUpdateNotices(s *storage.Session, agents []officialAgentUpdate, checkID string, at int64) error {
 	for _, agent := range agents {
 		if agent.State != "AVAILABLE" || agent.LatestVersion == "" {
@@ -573,9 +598,7 @@ func recordOfficialUpdateNotices(s *storage.Session, agents []officialAgentUpdat
 		if len(prior.Rows) > 0 {
 			continue
 		}
-		notice := map[string]any{"id": id, "category": "reminder", "title": agent.Name + " 可更新至 " + agent.LatestVersion,
-			"source_kind": "official_update", "source_state": agent.State, "partner_id": agent.PartnerID, "version": agent.LatestVersion,
-			"check_id": checkID, "at": at, "href": "#maintenance/updates/" + agent.PartnerID}
+		notice := agent.notice(checkID, at)
 		if err := putMemoryObject(s, "inbox_notice_v1", id, notice); err != nil {
 			return err
 		}
@@ -649,7 +672,7 @@ func (a *App) executeOfficialApplyWith(ctx context.Context, job officialUpdateRe
 		}
 	}
 	for index, item := range job.Agents {
-		if item.State != "AVAILABLE" || (job.Scheduled && (item.ManualOnly || item.ManualTarget)) || (job.Target != nil && item.PartnerID != job.Target.Partner) {
+		if item.State != "AVAILABLE" || (job.Scheduled && (item.ManualOnly || item.ManualTarget || len(item.Targets) == 0)) || (job.Target != nil && item.PartnerID != job.Target.Partner) {
 			continue
 		}
 		if job.Target != nil {

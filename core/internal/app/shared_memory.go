@@ -983,7 +983,7 @@ func (a *App) memoryCallback(method string, p map[string]any) (any, error) {
 			result["question"] = question
 		}
 	}
-	if e == nil && policy.Recall && p["include_knowledge"] == true {
+	if e == nil && p["include_knowledge"] == true {
 		project := q.Get("project_id")
 		walk := newMemoryWalk(s)
 		lookup, _ := p["knowledge_lookup"].(map[string]any)

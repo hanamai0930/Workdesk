@@ -234,10 +234,10 @@ class ResourceSpace:
         self.store = store
 
     def handlers(self, command_id, service):
-        from .knowledge import save_scope, reindex, search
+        from .knowledge import reindex, search
         from .references import import_bibtex, export_bibtex
         return {'knowledge.capture': lambda db,p: self.capture_knowledge(service,db,p),
-                'knowledge.scope-save': lambda db,p: save_scope(db,p,command_id), 'knowledge.reindex': reindex, 'knowledge.search': search,
+                'knowledge.reindex': reindex, 'knowledge.search': search,
                 'knowledge.bibtex-import': import_bibtex, 'knowledge.bibtex-export': export_bibtex,
                 'resource-space.collection-create': self.collection_create, 'resource-space.create': self.create,
                 'resource-space.import-workspace-file': lambda db,p: self.import_workspace_file(service, db, p),

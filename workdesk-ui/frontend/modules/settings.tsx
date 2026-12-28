@@ -827,11 +827,11 @@ export function SettingsPage(props: SettingsProps) {
         <Diagnostics {...props}/>
       </>;
       break;
-    case 'accounts': content = focus === 'legacy' ? <SettingsAccounts key={'legacy'+(preferences?.recovery?.revision||'ready')} preferenceBlocked={blocked}/> : <SettingsPartners key={focus || 'partners'} initialPartner={focus} initialMethod={partnerMethod}/>; break;
+    case 'accounts': content = focus === 'legacy' ? <SettingsAccounts key={'legacy'+(preferences?.recovery?.revision||'ready')} preferenceBlocked={blocked}/> : <SettingsPartners key={focus || 'partners'} initialPartner={focus} initialMethod={partnerMethod} section={props.detail}/>; break;
     case 'models': content = <SettingsPartners key={'models-'+(focus||'')+'-'+props.detail} initialPartner={focus} initialDefaults={props.detail} mode="defaults"/>; break;
     case 'partners': content = focus==='keys'
       ? <ApiKeyManager key={location.hash} initialProvider={props.detail||'deepseek'} returnToBudget={location.hash.split('/')[4]==='budget'} initialKey={location.hash.split('/')[5]}/>
-      : <SettingsPartners key={focus || 'partners'} initialPartner={focus} initialMethod={partnerMethod}/>; break;
+      : <SettingsPartners key={focus || 'partners'} initialPartner={focus} initialMethod={partnerMethod} section={props.detail}/>; break;
     case 'usage': content = <UsageSourceScope><UsageNavigation focus={focus}/>
       {focus === 'activity' || focus === 'calls' || focus === 'models' || focus === 'partners' || focus === 'tasks' || focus === 'projects'
         ? <SettingsTokenUsage key={focus+'/'+(props.detail||'')} mode={focus==='projects'?'tasks':focus}

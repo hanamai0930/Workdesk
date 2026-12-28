@@ -487,6 +487,25 @@ func (a *App) recoverPartners() error {
 		return nil
 	})
 }
+
+// installedPartners counts a partner once across versions. Connection status,
+// account access and per-release policies affect eligibility, not installation.
+func installedPartners(releases []components.Release) []string {
+	available := map[string]bool{}
+	for _, release := range releases {
+		if release.State == "AVAILABLE" {
+			available[release.ComponentID] = true
+		}
+	}
+	ids := []string{}
+	for _, partner := range components.Catalog() {
+		if available[partner.ID] {
+			ids = append(ids, partner.ID)
+		}
+	}
+	return ids
+}
+
 func (a *App) partnersView(path string) (any, error) {
 	return a.partnerSnapshot(path, "")
 }
@@ -552,7 +571,7 @@ func (a *App) partnerSnapshot(path, view string) (any, error) {
 	for _, r := range releases {
 		m := partnerReleaseView(r)
 		for _, policy := range policies {
-			if policy["id"] == m["id"] && policy["state"] == "DISABLED" {
+			if r.State == "AVAILABLE" && policy["id"] == m["id"] && policy["state"] == "DISABLED" {
 				m["state"] = "DISABLED"
 			}
 		}
@@ -605,7 +624,7 @@ func (a *App) partnerSnapshot(path, view string) (any, error) {
 	if deepseek, ok := byProvider["deepseek"].(map[string]any); ok {
 		verification = str(deepseek["state"])
 	}
-	return map[string]any{"partners": components.Catalog(), "api_providers": apiProviders, "api_catalog_sha256": catalogHash, "api_catalog_source": "FROZEN_IMPLEMENTATION", "components": visibleReleases, "accounts": accounts, "connections": connections, "preferred_routes": preferredRoutes, "operations": operations, "runs": runs, "storage_schema": 3, "api_verification": verification, "api_verification_by_provider": byProvider}, nil
+	return map[string]any{"partners": components.Catalog(), "api_providers": apiProviders, "api_catalog_sha256": catalogHash, "api_catalog_source": "FROZEN_IMPLEMENTATION", "installed": installedPartners(releases), "components": visibleReleases, "accounts": accounts, "connections": connections, "preferred_routes": preferredRoutes, "operations": operations, "runs": runs, "storage_schema": 3, "api_verification": verification, "api_verification_by_provider": byProvider}, nil
 }
 
 func releaseEnabled(s *storage.Session, id string) error {
@@ -1009,16 +1028,21 @@ func (a *App) partnerCommandWithParent(command map[string]any, parent map[string
 					// This map is the run snapshot. The saved connection remains at its original revision.
 					connection["model"] = model
 				}
-				if effort, selected := parent["turn_effort"]; selected {
+				if effort, selected := parent["turn_effort"]; selected || parent["turn_tier"] != nil {
 					options, _ := connection["options"].(map[string]any)
 					updated := map[string]any{}
 					for k, v := range options {
 						updated[k] = v
 					}
-					if effort == "default" {
-						delete(updated, "reasoningEffort")
-					} else {
-						updated["reasoningEffort"] = effort
+					if selected {
+						if effort == "default" {
+							delete(updated, "reasoningEffort")
+						} else {
+							updated["reasoningEffort"] = effort
+						}
+					}
+					if tier, present := parent["turn_tier"]; present {
+						updated["serviceTier"] = tier
 					}
 					connection["options"] = updated
 				}

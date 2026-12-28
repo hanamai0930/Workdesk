@@ -648,9 +648,13 @@ class PartnerWorker:
             model=catalog[0]["id"]
         self.config["model"]=model
         params = {"cwd": self.spec.cwd, **({"model":model} if model else {})}
-        for key in ("serviceTier", "personality"):
-            if key in options:
-                params[key] = options[key]
+        if "personality" in options:
+            params["personality"] = options["personality"]
+        tier=options.get("serviceTier")
+        if tier is not None:
+            if self.spec.route!="account" or tier not in ("default","fast"):
+                raise NativeRejected("此连接不支持所选速度模式，未发送消息。")
+            params["serviceTier"]=tier
         servers = scene_mcp(self.config, self.spec.cwd)
         if servers:
             params['config'] = {'mcp_servers.'+name:({'url':cfg['url']} if cfg['transport']=='http' else {k:cfg[k] for k in ('command','args','cwd')})
@@ -696,6 +700,10 @@ class PartnerWorker:
         result = self.rpc.request("thread/resume" if self.config.get("resume") else "thread/start", params)
         if model and result.get('model') and result['model'] != model:
             raise NativeModelUnavailable('Codex 线程返回的型号与本回合明确选择不一致；未发送消息。')
+        if tier is not None:
+            from ..adapters import codex_tier_matches
+            if not codex_tier_matches('standard' if tier=='default' else tier,result.get('serviceTier')):
+                raise NativeRejected("官方工作端未确认所选速度模式，未发送消息。请在本轮设置中核对。")
         validate_codex_receipt(result, permission)
         if window_only:
             inventory = self.rpc.request('mcpServerStatus/list', {'threadId':result['thread']['id'],'detail':'full'})
@@ -728,9 +736,11 @@ class PartnerWorker:
         self.emit(type="event", kind="native_session_bound", native=result)
         result = self.rpc.request("turn/start", {"threadId": self.thread_id, **({"environments":[]} if window_only else {}),
             "input": [{"type": "text", "text": self.config.get("prompt", "")}], **({"model":model} if model else {}),
+            **({"serviceTierForTurn":tier} if tier is not None else {}),
             **({"effort":options["reasoningEffort"]} if options.get("reasoningEffort") not in (None,"default") else {})})
         self.turn_id = result["turn"]["id"]
         self.emit(type="event", kind="native_turn_bound", turn_id=self.turn_id,
+                  requested_tier=tier, confirmed_tier=result['turn'].get('serviceTier'),
                   requested_model=model, requested_effort=options.get('reasoningEffort'),
                   confirmed_model=result['turn'].get('model'), confirmed_effort=result['turn'].get('effort'))
         self.done.wait()

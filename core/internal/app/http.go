@@ -416,6 +416,13 @@ func (a *App) v2(w http.ResponseWriter, r *http.Request, path string) (any, erro
 	if path == "/api/v2/native-capabilities" {
 		return a.partnerInventory(q.Get("release"))
 	}
+	if path == "/api/v2/partners" && q.Get("view") == "installed" {
+		releases, err := a.componentManager().List()
+		if err != nil {
+			return nil, err
+		}
+		return map[string]any{"installed": installedPartners(releases)}, nil
+	}
 	if path == "/api/v2/partners" && q.Get("view") == "settings" {
 		return a.partnerSnapshot(path, "settings")
 	}

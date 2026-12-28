@@ -37,6 +37,9 @@
   definitions.settings.styles.push('../frontend/modules/settings-workspace.css');
   definitions.settings.styles.push('../frontend/modules/settings-token-usage.css');
   definitions.connect.sources.push('../frontend/modules/api-key-manager.tsx');
+  for (const key of ['settings','connect','workspace-chat','workbench']) {
+    definitions[key].sources.push('../frontend/modules/installed-partners.tsx');
+  }
   definitions.settings.sources.push('../frontend/modules/partners.tsx','../frontend/modules/api-key-manager.tsx');
   definitions.settings.sources.push('../frontend/modules/native-capabilities.tsx');
   definitions.connect.sources.push('../frontend/modules/partners.tsx');

@@ -113,6 +113,7 @@ def descriptor(binding):
 
 def model_selection(binding):
     return {'source': 'FROZEN_PARTNER_CONNECTION', 'provider': binding['provider'],
+            'tier': binding.get('tier','standard'),
             'model': binding.get('model', ''), 'effort': binding.get('effort','default'), 'connection_id': binding['id'],
             'connection_revision': binding['revision'], 'route': binding.get('route'),
             'api_provider': binding.get('api_provider'), 'account_id': binding.get('account_id'),

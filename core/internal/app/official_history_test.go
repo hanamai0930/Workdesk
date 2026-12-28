@@ -35,7 +35,8 @@ func versionFixture(t *testing.T) (*App, []components.Release, string) {
 			c = readPartnerObject(t, a, "connection", str(readPartnerObject(t, a, "connection", str(c["id"]))["superseded_by"]))
 		}
 	}
-	putPartnerFixture(t, a, "connection", map[string]any{"id": "separate", "partner_id": "codex", "state": "VERIFIED", "release_id": "original"})
+	other := localPartnerReleaseVersion(t, a, "codex", "1.0.0")
+	putPartnerFixture(t, a, "connection", map[string]any{"id": "separate", "partner_id": "codex", "state": "VERIFIED", "release_id": other.ID, "release_snapshot": partnerReleaseView(other)})
 	var job officialUpdateRecord
 	start := func(j officialUpdateRecord) { job = j }
 	if _, err := a.reserveOfficialCommand(map[string]any{"action": "check", "id": ID()}, 100, start); err != nil {
@@ -107,7 +108,7 @@ func TestOfficialHistoryRoundTrip(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if readPartnerObject(t, a, "connection", "separate")["release_id"] != "original" {
+	if ref := readPartnerObject(t, a, "connection", "separate"); str(ref["release_id"]) != str(ref["release_snapshot"].(map[string]any)["id"]) {
 		t.Fatal("changed another partner")
 	}
 	// Scheduled installation must not undo the user's rollback.

@@ -4,11 +4,11 @@ import { Input } from '../components/ui/input';
 import { NativeSelect } from '../components/ui/native-select';
 import { formatMoney } from '../lib/format';
 import { keyLabel, useUsageSource, type ReceiptSource, type UsageSources } from './settings-usage-source';
+import type { Call } from './settings-token-usage';
 import './settings-token-usage.css';
 
 type Model = ReceiptSource & { provider:string;partner_id?:string;account_id?:string;account_label?:string;route?:string;run_id?:string;model:string;billing_channel?:string;
   tokens:number|null;input:number|null;cache_hit:number|null;cache_miss:number|null;output:number|null;calls:number;native:number;records:number;unknown_usage_records:number;amount:string|null };
-type Call = Model & {id:string;at:number;source:string;status:string;granularity?:string;estimate?:{amount:string;currency:string}|null};
 type Step = { id:string;run_id?:string;task_id:string;title?:string;state:string;started:number;ended:number|null;models:Model[];calls?:Call[] };
 export type Work = {id:string;unassigned?:boolean;chat_title?:string;started?:number;project?:string;project_id?:string;mode?:string;updated:number;models:Model[];steps:Step[]};
 const count = new Intl.NumberFormat('zh-CN');
@@ -46,7 +46,7 @@ function totalLabel(rows:Model[]) {
 }
 const when = (v:number) => dateTime.format(v*1000);
 export const partners:Record<string,string> = {deepseek:'DeepSeek',codex:'ChatGPT',claude:'Claude',qwen:'Qwen',kimi:'Kimi',glm:'GLM',grok:'Grok',gemini:'Gemini',unknown:'待核对'};
-const who = (m:Model) => (partners[m.partner_id||m.provider]||m.partner_id||m.provider)+' / '+m.model;
+const who = (m:Model|Call) => (partners[m.partner_id||m.provider]||m.partner_id||m.provider)+' / '+m.model;
 function source(m:Model|Call,options?:UsageSources) {
   if(m.provider==='unknown'||m.api_provider==='unknown')return '来源待核对';
   if(m.api_provider){
@@ -55,14 +55,14 @@ function source(m:Model|Call,options?:UsageSources) {
   }
   return (m.billing_channel==='deepseek_harness'?'DeepSeek Harness':'官方账号')+' · '+(m.account_label||'账号未记录');
 }
-const states:Record<string,string> = {COMPLETE:'完成',COMPLETED:'已完成',OBSERVED:'已记录',FAILED:'失败',FAILED_NO_SEND:'派发前失败',INTERRUPTED:'已中断',STOPPED_RUNTIME:'已停止',RUNNING:'运行中',REMOTE_UNKNOWN:'远端待核对',SEND_UNKNOWN:'派发待核对',SEND_INTENT:'已发起',CANCELLED:'已取消'};
+const states:Record<string,string> = {COMPLETE:'完成',COMPLETED:'已完成',OBSERVED:'已记录',FAILED:'失败',HTTP_ERROR:'厂商返回错误',FAILED_NO_SEND:'派发前失败',INTERRUPTED:'已中断',STOPPED_RUNTIME:'已停止',RUNNING:'运行中',REMOTE_UNKNOWN:'远端待核对',SEND_UNKNOWN:'派发待核对',SEND_INTENT:'已发起',CANCELLED:'已取消'};
 function UsageDetails({label,children,className}:{label:ReactNode;children:ReactNode;className?:string}) {
   const [open,setOpen]=useState(false);
   return <details className={className} onToggle={event=>setOpen(event.currentTarget.open)}>
     <summary>{label}</summary>{open&&children}
   </details>;
 }
-function Receipt({row}:{row:Model|Call}) {
+function Receipt({row,onReceipt}:{row:Model|Call;onReceipt?:(call:Call)=>void}) {
   const {options}=useUsageSource();
   const isCall='at' in row;
   const cost=isCall?row.estimate?.amount:row.amount;
@@ -70,6 +70,7 @@ function Receipt({row}:{row:Model|Call}) {
     <div>
       <strong title={who(row)}>{shortUsageText(who(row),40)}</strong>
       <small>{source(row,options)}</small>
+      {isCall&&onReceipt&&<button type="button" className="wd-usage-call" onClick={()=>onReceipt(row)}>查看调用详情</button>}
       {isCall?<small>{when(row.at)} · {granularity(row.granularity)} · {states[row.status]||row.status}
         {row.run_id&&<> · <a href={'#work/partners/run/'+encodeURIComponent(row.run_id)}>查看原生运行</a></>}</small>
         :<small>已核实请求 {row.calls?n(row.calls)+' 次':'未提供'}{row.native>0&&' · 原生记录 '+n(row.native)+' 条'}
@@ -82,6 +83,8 @@ function Receipt({row}:{row:Model|Call}) {
   </div>;
 }
 export function granularity(value?:string) {
+  if(value==='NON_MODEL_REQUEST')return '模型目录或计数查询';
+  if(value==='TOOL_RECEIPT')return '工具调用回执';
   return value==='REQUEST_INTENT_ONLY'?'请求未核实':value==='REQUEST_RECEIPT'?'逐请求回执':value==='NATIVE_CUMULATIVE'?'原生运行汇总':
     value==='NATIVE_MESSAGE'?'原生消息用量':value==='NO_USAGE_RECEIPT'?'缺少用量回执':'原生观测记录';
 }
@@ -89,7 +92,7 @@ function Models({rows}:{rows:Model[]}) {
   return rows.length?<div>{rows.map((row,i)=><Receipt key={i} row={row}/>)}</div>
     :<p className="wd-token-detail">暂无用量回执。</p>;
 }
-export function SettingsWorkUsage({tasks,task,identity,initialProject}:{tasks?:Work[];task?:Work|null;identity:string;initialProject:string}) {
+export function SettingsWorkUsage({tasks,task,identity,initialProject,onReceipt}:{tasks?:Work[];task?:Work|null;identity:string;initialProject:string;onReceipt:(call:Call)=>void}) {
   const {selection,query,setQuery,project,setProject}=useUsageSource();
   useEffect(()=>{if(initialProject){setProject(initialProject);setQuery('');}},[initialProject,setProject,setQuery]);
   const projects=new Map(tasks?.flatMap(t=>t.project_id&&t.project?[[t.project_id,t.project] as const]:[]));
@@ -110,7 +113,7 @@ export function SettingsWorkUsage({tasks,task,identity,initialProject}:{tasks?:W
           label={shortUsageText(step.title||'第 '+(i+1)+' 次执行')+' · '+(states[step.state]||step.state)+' · '+when(step.started)}>
           {step.ended!=null&&<p>运行耗时 {n(Math.max(0,Math.round(step.ended-step.started)))} 秒</p>}
           {step.task_id&&!step.run_id&&<a href={'#control/task/'+encodeURIComponent(step.task_id)}>查看工作回合</a>}
-          {step.calls?.length?step.calls.map(row=><Receipt key={row.source+':'+row.id} row={row}/>):<Models rows={step.models}/>}
+          {step.calls?.length?step.calls.map(row=><Receipt key={row.source+':'+row.id} row={row} onReceipt={onReceipt}/>):<Models rows={step.models}/>}
         </UsageDetails>):<p>暂无执行记录。</p>}
       </section>
       <p className="wd-settings-note">费用按已保存的用量估算，实际扣款以服务商账单为准。</p>

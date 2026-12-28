@@ -61,6 +61,10 @@
   .wd-turn-fields select { min-width:0;width:100%;padding:7px 8px;border:1px solid var(--border);border-radius:7px;background:var(--workspace-white);font-weight:400; }
   .wd-turn-fields select:disabled { color:var(--muted);background:var(--workspace-bg); }
   .wd-turn-model-row { display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px; }
+  .wd-turn-model-row .wd-model-field { grid-column:1/-1; }
+  .wd-turn-model-row > label { align-content:start; }
+  .wd-turn-model-row > label > span { display:flex;align-items:center;gap:4px; }
+  .wd-turn-model-row > label > span svg { color:var(--accent); }
   .wd-turn-permission { border:1px solid var(--border);border-radius:8px;padding:8px 10px; }
   .wd-turn-permission p,.wd-turn-confirm { display:flex;align-items:center;gap:7px;font-size:12px; }
   .wd-turn-permission p svg { color:var(--accent);width:15px;height:15px; }

@@ -6,7 +6,7 @@ import (
 	"workdesk/core/internal/storage"
 )
 
-func TestMemoryKnowledgeProjectGrantAndRevocation(t *testing.T) {
+func TestMemoryKnowledgeLibraryScopeAndRevocation(t *testing.T) {
 	a := memoryFixture(t)
 	write := func(sql string, args ...any) {
 		t.Helper()
@@ -30,7 +30,7 @@ func TestMemoryKnowledgeProjectGrantAndRevocation(t *testing.T) {
 		write(`INSERT INTO resource_space_items VALUES (?,1,'permitted',?,?,'page','["专业知识"]',NULL)`, id, id, strings.Repeat("示例", 400)+"可重复性检验 "+id)
 	}
 	write("UPDATE resource_space_items SET trashed_at=1 WHERE id='trashed'")
-	write("UPDATE resource_space_items SET collection_id='other' WHERE id='disabled'")
+	write("UPDATE resource_space_items SET collection_id='missing' WHERE id='disabled'")
 	write("UPDATE resource_space_items SET tags='[]' WHERE id='wrong-tag'")
 	write("UPDATE resource_space_items SET kind='file' WHERE id='not-page'")
 	write("UPDATE resource_space_items SET body='天气记录' WHERE id='other-topic'")
@@ -51,11 +51,15 @@ func TestMemoryKnowledgeProjectGrantAndRevocation(t *testing.T) {
 		return anyRows(result["knowledge"])
 	}
 	topic := "帮我看一下可重复性检验怎么做"
-	if len(get(memoryTestProject, topic, nil)) != 0 {
-		t.Fatal("missing grant")
+	if len(get(memoryTestProject, topic, nil)) != 2 || len(get("", topic, nil)) != 2 {
+		t.Fatal("knowledge unavailable in the current library without a grant or project")
+	}
+	memoryCmd(t, a, "memory.policy-save", map[string]any{"revision": 0, "automatic": false, "recall": false}, memoryUIAccess)
+	if len(get("", topic, nil)) != 2 {
+		t.Fatal("private memory settings blocked the public knowledge library")
 	}
 	grant(1, "permitted")
-	if len(get("", topic, nil))+len(get(ID(), topic, nil))+len(get(memoryTestProject, "帮我看看这个问题", nil)) != 0 {
+	if len(get(ID(), topic, nil))+len(get(memoryTestProject, "帮我看看这个问题", nil)) != 0 {
 		t.Fatal("unexpected context")
 	}
 	hits := get(memoryTestProject, topic, nil)
@@ -124,14 +128,16 @@ func TestMemoryKnowledgeProjectGrantAndRevocation(t *testing.T) {
 	write("UPDATE resource_space_items SET revision=2 WHERE id=?", hits[0]["source_id"])
 	check(hits[:1], false)
 	check(hits[1:], true)
+	legacy := knowledgePointer(memoryTestProject, []any{hits[1]["source_id"], int64(1), "permitted", str(hits[1]["source_id"]), strings.Repeat("示例", 400) + "可重复性检验 " + str(hits[1]["source_id"]), int64(1), ID()})
 	grant(2)
-	check(hits[1:], false)
-	if len(get(memoryTestProject, topic, hits)) != 0 {
-		t.Fatal("revoked grant")
+	check([]map[string]any{legacy}, true)
+	check(hits[1:], true)
+	if len(get(memoryTestProject, topic, nil)) != 2 {
+		t.Fatal("empty legacy grant blocked knowledge")
 	}
-	grant(3, "permitted")
+	grant(3, "unrelated")
+	check(hits[1:], true)
+	write("UPDATE resource_space_items SET trashed_at=1 WHERE id=?", hits[1]["source_id"])
 	check(hits[1:], false)
-	if len(get(memoryTestProject, topic, hits)) != 2 {
-		t.Fatal("new grant should allow a fresh selection")
-	}
+	check([]map[string]any{legacy}, false)
 }

@@ -106,13 +106,8 @@ func TestOfficialAgentReservedWorkBeforeNativeRun(t *testing.T) {
 func TestOfficialAgentEmptyInstallationCheck(t *testing.T) {
 	a := partnerFixture(t)
 	rows, err := a.checkOfficialAgents(context.Background())
-	if err != nil || len(rows) != 8 {
+	if err != nil || len(rows) != 0 {
 		t.Fatal(rows, err)
-	}
-	for _, r := range rows {
-		if r.State != "NOT_INSTALLED" || r.Source != "" || r.LatestVersion != "" {
-			t.Fatal(r)
-		}
 	}
 }
 

@@ -333,6 +333,8 @@ class RunGateway:
         attempt = uuid.uuid4().hex
         common = {"request_id": attempt, "api_provider": self.provider_id, "provider": self.provider_id,
                   "model": self.model, "protocol": wire, "binding": self.binding}
+        if operation:
+            common["operation"] = operation
         if google and self.antigravity_deepseek:
             common.update(native_model_alias=selected, reasoning_mode="disabled")
         elif self.grok_deepseek and wire == "chat_completions":

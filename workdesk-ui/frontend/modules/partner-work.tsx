@@ -1,3 +1,4 @@
+import {installedPartnerIds} from './installed-partners';
 import { CreditIssueLinks } from '../core/api-credit-issue';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {partnerDisplayName} from '../lib/partner-labels';
@@ -58,7 +59,8 @@ export function PartnerWork({runId,detail}: {runId?:string;detail?:TaskDetail}) 
         const [snapshot,workspace]=await Promise.all([coreClient.request<PartnersSnapshot>('v2/partners',{signal:read.signal}),
           coreClient.request<{partner_connections?:{connections:DispatchConnection[]}}>('v1/workspace?view=connections',{signal:read.signal})]);
         if(!alive.current||!read.isCurrent())return;
-        setChoices((workspace?.partner_connections?.connections||[]).filter(row=>row.available));
+        const installed=new Set(installedPartnerIds(snapshot));
+        setChoices((workspace?.partner_connections?.connections||[]).filter(row=>row.available&&installed.has(row.partner_id)));
         setData(snapshot);
       }
       setError('');

@@ -22,6 +22,11 @@ function statusLabel(n:Notice){
 
 export function SettingsInbox({showFailures=true}: {showFailures?:boolean}){
   const [revision,setRevision]=useState(0);
+  useEffect(()=>{
+    const refresh=()=>setRevision(r=>r+1);
+    window.addEventListener('workdesk:installed-partners',refresh);
+    return()=>window.removeEventListener('workdesk:installed-partners',refresh);
+  },[]);
   const [projects,setProjects]=useState<{id:string;name:string}[]>([]);
   const [project,setProject]=useState(''),[status,setStatus]=useState('OPEN'),[limit,setLimit]=useState(25);
   const [result,setResult]=useState<{status:string;project:string;items:Notice[];more:boolean}>();

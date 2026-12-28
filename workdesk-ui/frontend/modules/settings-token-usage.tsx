@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { ArrowUpRight, ChevronRight, RefreshCw } from 'lucide-react';
+import { ArrowUpRight, RefreshCw } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { NativeSelect } from '../components/ui/native-select';
 import { formatMoney } from '../lib/format';
@@ -12,14 +12,14 @@ type Tokens = { input: number | null; cache_hit: number | null; cache_miss: numb
 type Counts = Tokens & { calls: number; native: number; records: number; cache_receipts: number; estimated_records: number; amount: string|null;unknown_usage_records?:number };
 type Bucket = Counts & { date: string };
 type UsageIdentity = {partner_id?:string;api_provider?:string;account_id?:string;account_label?:string;route?:'account'|'api';run_id?:string;run_ids?:string[];usage_note?:string;usage_complete?:boolean;billing_channel?:string};
-type Call = Tokens & UsageIdentity & ReceiptSource & { id: string; at: number; provider: string; model: string; source: string; status: string;
+export type Call = Tokens & UsageIdentity & ReceiptSource & { id: string; at: number; provider: string; model: string; source: string; status: string;
   task_id?:string;business_task_id?:string;chat_title?:string;project?:string;stage?:string;granularity?:string;
   estimate: { amount: string|null; period: 'peak' | 'off_peak'; time_basis: string; currency: string } | null };
 type Report = {partners:Partner[];view:ViewName;rate_basis?:{version:string;reference_date:string;source:string};
   as_of:number; days:number; page:number; page_size:number; count:number; date_first:string; date_last:string;
   totals:Counts; daily:Bucket[]; usage_sources:UsageSources; tasks?:Work[];task?:Work|null;
   vendors:{id:string;name:string;account?:Counts;api?:Counts;unknown?:Counts}[];
-  models:(Counts & {vendor:string;model:string;partner_id?:string})[];rows:Call[] };
+  models:(Counts & {vendor:string;model:string;partner_id?:string})[];trends:Trend[] };
 type View = 'daily' | 'weekly' | 'cumulative';
 type Chart = 'heatmap' | 'bars';
 
@@ -36,7 +36,6 @@ function origin(report:Report,row:UsageIdentity&{provider:string;source?:string}
   const channel=row.billing_channel==='deepseek_harness'?'DeepSeek Harness':api?apiName(report,api)+' API':'官方账号';
   return api?channel:channel+' · '+(row.account_label||'账号未记录');
 }
-const identityKey=(row:UsageIdentity&{provider:string;model:string})=>[row.partner_id||row.provider,row.api_provider,row.account_id,row.route,row.run_id,row.model,row.billing_channel].join(':');
 const shortDate = (date: string) => date.slice(5).replace('-', '/');
 const iso = (time: number) => new Date(time).toISOString().slice(0, 10);
 const price = (amount: string|null|undefined, currency = 'CNY') => amount==null?'—':formatMoney(amount, currency);
@@ -51,7 +50,7 @@ const sources: Record<string, string> = {
   partner_native_unknown: '原生用量待核',
 };
 const statuses: Record<string, string> = {
-  COMPLETE: '完成', COMPLETED: '完成', FAILED: '失败', INTERRUPTED: '已停止',
+  COMPLETE: '完成', COMPLETED: '完成', FAILED: '失败', INTERRUPTED: '已停止', HTTP_ERROR: '厂商返回错误',
   STOPPED_RUNTIME: '已停止', RUNNING: '进行中', SEND_INTENT: '已发起', SEND_UNKNOWN: '待核对',
 };
 const timeBasis: Record<string,string> = {
@@ -67,53 +66,70 @@ function Metrics({ items }: { items: [string, string, string?][] }) {
   </div>;
 }
 
-function Heatmap({ report }: { report: Report }) {
-  const byDate = new Map(report.daily.map(row => [row.date,row]));
-  const [preview,setPreview] = useState<string | null>(null);
-  const scroll = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const container = scroll.current;
-    if (container) container.scrollLeft = container.scrollWidth;
-  }, []);
-  const current = preview || report.daily.at(-1)?.date || report.date_last;
-  const start = Date.parse(report.date_first), end = Date.parse(report.date_last);
-  const firstMonday = start - ((new Date(start).getUTCDay() + 6) % 7) * dayMs;
-  const weeks = Array.from({length: Math.ceil((end - firstMonday + dayMs) / (dayMs * 7))}, (_,i) => firstMonday + i * 7 * dayMs);
-  const magnitude = Math.max(1,...report.daily.map(row=>row.tokens??0));
-  return <div className="wd-token-plot">
-    <div className="wd-token-scroll" ref={scroll}>
-      <div className="wd-token-calendar" aria-label="每日 Token 活动图">
-        {weeks.map((week,i) => {
-          const days = Array.from({length:7}, (_,j)=>week+j*dayMs);
-          const monthStart = days.find(day=>day>=start&&day<=end&&new Date(day).getUTCDate()===1);
-          const month = monthStart!=null||i===0 ? new Date(monthStart??start).getUTCMonth()+1 : null;
-          return <div className="wd-token-week" key={week}>
-            {days.map(day=>{
-              const date=iso(day), value=byDate.get(date);
-              const total=value?.tokens??0, level=total>0?Math.max(1,Math.ceil(4*Math.sqrt(total/magnitude))):0;
-              return day < start || day > end ? <div key={day} className="wd-token-blank"/> :
-                <button type="button" key={day} data-level={level} data-day={date}
-                  className="wd-token-square" title={dayLabel(date,value)} aria-label={dayLabel(date,value)}
-                  aria-pressed={date===current} tabIndex={value||date===current?0:-1}
-                  onMouseEnter={()=>setPreview(date)} onFocus={()=>setPreview(date)} onClick={()=>setPreview(date)}>
-                  <span aria-hidden="true"/>
-                </button>;
-            })}
-            <span className="wd-token-month">{month==null?'':month+'月'}</span>
-          </div>;
-        })}
+function Heatmap({report}:{report:Report}) {
+  const byDate=new Map(report.daily.map(row=>[row.date,row]));
+  const [preview,setPreview]=useState('');
+  const scroll=useRef<HTMLDivElement>(null);
+  const current=preview||report.daily.at(-1)?.date||report.date_last;
+  const start=Date.parse(report.date_first);
+  const annual=report.days===365;
+  const rows=annual?7:report.days===90?5:report.days===30?2:1;
+  const offset=annual?(new Date(start).getUTCDay()+6)%7:0;
+  const columns=Math.ceil((report.days+offset)/rows);
+  const dates=Array.from({length:report.days},(_,i)=>iso(start+i*dayMs));
+  const maximum=Math.max(1,...report.daily.map(row=>row.tokens??0));
+  const months:{column:number;label:string}[]=[];
+  if(annual)dates.forEach((date,i)=>{
+    const column=Math.floor((i+offset)/7)+1;
+    if((i===0&&Number(date.slice(-2))<=10||date.endsWith('-01'))&&column<=columns-2&&column-(months.at(-1)?.column??-5)>=3)
+      months.push({column,label:Number(date.slice(5,7))+'月'});
+  });
+  useEffect(()=>{
+    const box=scroll.current;
+    if(box)box.scrollLeft=box.scrollWidth;
+  },[report.days,report.date_first]);
+  const selected=byDate.get(current);
+  const position={gridTemplateColumns:'repeat('+columns+', minmax(0,1fr))'};
+  return <div className="wd-token-plot wd-date-plot" data-period={report.days}>
+    <div className="wd-date-scroll" ref={scroll}>
+      <div className="wd-date-chart">
+        <div className="wd-date-grid" role="group" aria-label="每日 Token 活动图"
+          style={{...position,gridTemplateRows:'repeat('+rows+', minmax(0,1fr))'}}>
+          {dates.map((date,i)=>{
+            const value=byDate.get(date);
+            const level=Math.ceil(4*Math.sqrt((value?.tokens??0)/maximum));
+            return <button type="button" key={date} data-level={level} data-day={date}
+              className="wd-token-square" aria-pressed={date===current} tabIndex={date===current?0:-1}
+              style={annual?{gridColumn:Math.floor((i+offset)/7)+1,gridRow:(i+offset)%7+1}:undefined}
+              title={dayLabel(date,value)} aria-label={dayLabel(date,value)}
+              onMouseMove={()=>setPreview(date)} onFocus={()=>setPreview(date)} onClick={()=>setPreview(date)}
+              onKeyDown={event=>{
+                const horiz=annual?7:1, vert=annual?1:columns;
+                const target=({ArrowLeft:i-horiz,ArrowRight:i+horiz,ArrowUp:i-vert,ArrowDown:i+vert,
+                  Home:0,End:dates.length-1} as Record<string,number>)[event.key];
+                if(target==null)return;
+                event.preventDefault();
+                const index=Math.min(dates.length-1,Math.max(0,target));
+                event.currentTarget.parentElement?.querySelectorAll<HTMLButtonElement>('[data-day]')[index].focus();
+              }}>
+              <span aria-hidden="true">{!annual&&<b>{Number(date.slice(-2))}</b>}</span>
+            </button>;
+          })}
+        </div>
+        {annual?<div className="wd-date-months" style={position}>
+          {months.map(m=><span key={m.column} style={{gridColumn:m.column+' / span 3'}}>{m.label}</span>)}
+        </div>:<div className="wd-date-edges">
+          <span>{shortDate(report.date_first)}</span>{report.days>1&&<span>{shortDate(report.date_last)}</span>}
+        </div>}
       </div>
     </div>
     <div className="wd-token-plot-readout">
-      <strong>{dayLabel(current,byDate.get(current))}</strong>
+      <strong>{dayLabel(current,selected)}</strong>
       <span className="wd-token-scale" aria-label="颜色由少到多">少 {[0,1,2,3,4].map(level=><i data-level={level} key={level}/>)} 多</span>
     </div>
-    {byDate.get(current)?.tokens!=null&&<p className="wd-token-detail">
-      命中 {token(byDate.get(current)?.cache_hit)} · 未命中 {token(byDate.get(current)?.cache_miss)} · 输出 {token(byDate.get(current)?.output)}
-    </p>}
+    <p className="wd-token-detail">命中 {token(selected?.cache_hit)} · 未命中 {token(selected?.cache_miss)} · 输出 {token(selected?.output)}</p>
   </div>;
 }
-
 type Bar = { label: string; value: number; description: string; details?: string };
 function Bars({ bars, label, unit }: { bars: Bar[]; label: string; unit: 'Tokens' | 'CNY' | '次' }) {
   const [selected, setSelected] = useState<number | null>(null);
@@ -190,21 +206,20 @@ function TokenActivity({ report }: { report: Report }) {
   const [view,setView]=useState<View>('daily');
   const [chart,setChart]=useState<Chart>('heatmap');
   const series=tokenSeries(report,view);
-  const [metric,setMetric]=useState<'tokens'|'cost'|'calls'>('tokens');
+  const [metric,setMetric]=useState<'tokens'|'cost'>('tokens');
   const chartKey=view+metric+report.as_of;
   const byDay=new Map(report.daily.map(day=>[day.date,day]));
   const bars=Array.from({length:report.days},(_,i)=>{
     const date=iso(Date.parse(report.date_first)+i*dayMs), day=byDay.get(date),label=shortDate(date);
-    if(metric==='cost')return {label,value:Number(day?.amount??0),description:date+' · '+(day?.amount!=null?
+    return {label,value:Number(day?.amount??0),description:date+' · '+(day?.amount!=null?
       price(day.amount)+'（原始估算 CNY '+day.amount+'）':'没有可估算的回执')};
-    return {label,value:day?.calls??0,description:date+' · '+(day?.calls?token(day.calls)+' 次已核实请求':day?'请求次数未提供':'暂无记录')};
   });
   return <>
     <Metrics items={fields.map(([key,label])=>[label,token(report.totals[key])])}/>
     <section className="wd-settings-card wd-token-section" aria-label="Token 活动图">
       <div className="wd-token-heading">
         <NativeSelect aria-label="趋势指标" size="sm" value={metric} onChange={e=>setMetric(e.target.value as typeof metric)}>
-          <option value="tokens">Token 用量</option><option value="calls">已核实请求次数</option><option value="cost">估算费用</option>
+          <option value="tokens">Token 用量</option><option value="cost">估算费用</option>
         </NativeSelect>
         {metric==='tokens'&&<div className="wd-token-filters"><div className="wd-settings-theme" role="group" aria-label="活动统计方式">
           {([['daily','每天'],['weekly','每周'],['cumulative','累计总量']] as const).map(([key,label])=>
@@ -214,7 +229,7 @@ function TokenActivity({ report }: { report: Report }) {
             <Button key={key} type="button" variant="ghost" aria-pressed={chart===key} onClick={()=>setChart(key)}>{label}</Button>)}
         </div></div>}
       </div>
-      {metric!=='tokens'?<Bars key={chartKey} bars={bars} label={metric==='calls'?'每日已核实请求':'每日估算费用'} unit={metric==='calls'?'次':'CNY'}/>:
+      {metric!=='tokens'?<Bars key={chartKey} bars={bars} label="每日估算费用" unit="CNY"/>:
         chart==='bars'?<Bars key={chartKey} bars={series} label="Token 活动柱状图" unit="Tokens"/>:
         view==='daily'?<Heatmap key={chartKey} report={report}/>:<PeriodHeatmap key={chartKey} series={series}/>}
     </section>
@@ -269,32 +284,107 @@ function ByPartner({report}:{report:Report}){
 }
 
 const callTime=(at:number)=>new Date(at*1000).toLocaleString('zh-CN',{timeZone:'Asia/Shanghai',hour12:false});
-function CallDetails({ report, setPage }: { report: Report; setPage: (page: number) => void }) {
+type CountSeries={total:number|null;partial:boolean;daily:Record<string,number|null>;items:{name:string;count:number}[]};
+type Trend={id:string;name:string;requests:CountSeries;tools:CountSeries};
+const totalCalls=(series:CountSeries)=>series.total==null?'未提供':(series.partial?'已核实 ':'')+token(series.total)+' 次';
+
+function CallCurve({series,title,dates,kind}:{series:CountSeries;title:string;dates:string[];kind:'requests'|'tools'}) {
+  const latest=dates.map(date=>series.daily[date]!=null).lastIndexOf(true);
+  const [index,select]=useState(latest===-1?dates.length-1:latest);
+  const date=dates[index]||dates.at(-1)!;
+  const active=series.daily[date];
+  const readout=date+' · '+(active!=null?token(active)+' 次':active===null?'未提供次数':'无记录');
+  const values=dates.map(d=>series.daily[d]);
+  const peak=Math.max(1,...values.map(value=>value??0));
+  const step=10**Math.max(0,Math.floor(Math.log10(peak))-1);
+  const max=Math.ceil(peak/(step*2))*step*2;
+  const toX=(i:number)=>dates.length===1?500:i/(dates.length-1)*1000;
+  const toY=(n:number)=>100-(n/max)*96;
+  // Keep unmeasured days separate. Draw isolated points even when the
+  // adjacent days have no telemetry and a continuous area would mislead.
+  const paths:{line:string;begin:number;end:number;value:number}[]=[];
+  values.forEach((value,i)=>{
+    if(value===null)return;
+    const y=toY(value??0),x=toX(i),last=paths.at(-1);
+    if(!last||values[i-1]===null)paths.push({line:'M'+x+' '+y,begin:x,end:x,value:y});
+    else{
+      const mid=(x+last.end)/2;
+      last.line+='C'+mid+' '+last.value+' '+mid+' '+y+' '+x+' '+y;
+      last.end=x;last.value=y;
+    }
+  });
+  const ticks=dates.length===1?[0]:Array.from({length:5},(_,i)=>Math.round(i*(dates.length-1)/4));
+  return <section className="wd-settings-card wd-token-section wd-call-card" data-curve={kind} aria-label={title}>
+    <div className="wd-call-top"><h3>{title}</h3><strong>{totalCalls(series)}</strong></div>
+    <div className="wd-call-readout">{readout}</div>
+    <div className="wd-curve-layout">
+      <div className="wd-curve-scale" aria-hidden="true"><span>{token(max)}</span><span>{max>1?token(Math.round(max/2)):''}</span><span>0</span></div>
+      <div className="wd-curve-area" tabIndex={0} role="slider" aria-label={title+'日期'} aria-valuemin={1}
+        aria-valuemax={dates.length} aria-valuenow={index+1} aria-valuetext={readout}
+        onPointerMove={event=>{
+          const area=event.currentTarget.getBoundingClientRect();
+          select(Math.max(0,Math.min(dates.length-1,Math.round((event.clientX-area.left)/area.width*(dates.length-1)))));
+        }}
+        onKeyDown={event=>{
+          const i=({ArrowLeft:index-1,ArrowDown:index-1,ArrowRight:index+1,ArrowUp:index+1,
+            Home:0,End:dates.length-1} as Record<string,number>)[event.key];
+          if(i!=null){event.preventDefault();select(Math.max(0,Math.min(dates.length-1,i)));}
+        }}>
+        <svg viewBox="0 0 1000 100" preserveAspectRatio="none" aria-hidden="true">
+          <defs><linearGradient id={'wd-curve-'+kind} x1="0" x2="0" y1="0" y2="1">
+            <stop offset="0%" stopColor="currentColor" stopOpacity=".24"/>
+            <stop offset="100%" stopColor="currentColor" stopOpacity=".035"/>
+          </linearGradient></defs>
+          {[4,52,100].map(y=><path key={y} d={'M0 '+y+'H1000'} stroke="var(--wk-line)" vectorEffect="non-scaling-stroke" strokeDasharray={y===100?'':'4 4'}/>)}
+          {series.total!=null&&paths.map(p=><g key={p.begin}>
+            <path fill={'url(#wd-curve-'+kind+')'} d={p.line+'L'+p.end+' 100H'+p.begin+'Z'}/>
+            <path fill="none" stroke="currentColor" strokeWidth="2" vectorEffect="non-scaling-stroke" d={p.line}/>
+          </g>)}
+        </svg>
+        {series.total==null?<span className="wd-curve-none">暂无已核实的{title}</span>:<>
+          <span className="wd-curve-cursor" style={{left:toX(index)/10+'%'}}/>
+          {values.map((v,i)=>v!=null&&(i===index||values[i-1]==null&&values[i+1]==null)?
+            <i key={i} className="wd-curve-dot" style={{left:toX(i)/10+'%',top:toY(v)+'%'}}/>:null)}
+        </>}
+      </div>
+      <div className="wd-curve-dates">{ticks.map(i=><span key={i} style={{left:dates.length===1?0:toX(i)/10+'%'}}>{shortDate(dates[i])}</span>)}</div>
+    </div>
+  </section>;
+}
+
+function CallTrends({report}:{report:Report}){
+  const [selected,setSelected]=useState('all');
+  const trend=report.trends.find(row=>row.id===selected)||report.trends[0];
+  const dates=Array.from({length:report.days},(_,i)=>iso(Date.parse(report.date_first)+i*dayMs));
+  const partners=trend.id==='all'?report.trends.slice(1):[trend];
+  return <>
+    <div className="wd-call-filter"><NativeSelect aria-label="执行伙伴" size="sm" value={trend.id} onChange={e=>setSelected(e.target.value)}>
+      {report.trends.map(row=><option key={row.id} value={row.id}>{row.name}</option>)}
+    </NativeSelect></div>
+    <div className="wd-call-curves" key={trend.id+report.as_of}>
+      <CallCurve series={trend.requests} title="模型请求次数" dates={dates} kind="requests"/>
+      <CallCurve series={trend.tools} title="工具调用次数" dates={dates} kind="tools"/>
+    </div>
+    {[['requests','按伙伴和模型查看'],['tools','按伙伴和工具查看']].map(([type,title])=>
+      <details className="wd-call-breakdown" key={type}>
+        <summary>{title}</summary>
+        {partners.length?partners.map(row=>{
+          const series=row[type as 'requests'|'tools'];
+          return <div key={row.id}><div className="wd-call-top"><strong>{row.name}</strong><span>{totalCalls(series)}</span></div>
+            {series.items.map(item=><div className="wd-call-top" key={item.name}><span>{item.name}</span><span>{token(item.count)} 次</span></div>)}
+          </div>;
+        }):<p className="wd-token-detail">所选范围内暂无记录。</p>}
+      </details>)}
+    <p className="wd-settings-note">按执行伙伴统计。原生运行汇总不折算为请求。缺少回执的次数不计入合计，逐条回执见<a href="#settings/usage/tasks">按项目任务</a>。</p>
+  </>;
+}
+
+function TaskUsage({report,identity,initialProject}:{report:Report;identity:string;initialProject:string}){
   const [call,setCall]=useState<Call>();
   const dialog=useRef<HTMLDialogElement>(null);
   useEffect(()=>{if(call&&!dialog.current?.open)dialog.current?.showModal();},[call]);
-  const maxPage=Math.max(1,Math.ceil(report.count/report.page_size));
-  const unverified=report.totals.records-report.count;
   return <>
-    <div className="wd-usage-confirmed">
-      <strong>已核实请求 {report.count?token(report.count)+' 次':report.totals.records?'未提供':'暂无记录'}</strong>
-      {!!unverified&&<p className="wd-settings-note">另有 {token(unverified)} 条原生或待核记录，未计入请求次数。<a href="#settings/usage/tasks">查看项目任务用量</a></p>}
-    </div>
-    <section className="wd-settings-card wd-token-section" aria-label="调用明细">
-      <h3>调用明细</h3>
-      {report.rows.length?<div className="wd-usage-list">
-        {report.rows.map((row,index)=><button key={identityKey(row)+row.source+row.id}
-          className="wd-usage-call" type="button" onClick={()=>setCall(row)}
-          aria-label={'查看调用详情 '+((report.page-1)*report.page_size+index+1)+' '+shortUsageText(row.project||'无项目',18)+' '+shortUsageText(row.chat_title||'未关联聊天')}>
-          <UsageName row={row} stacked hint={callTime(row.at)+' · '+row.model}/><ChevronRight aria-hidden="true" size={16}/>
-        </button>)}
-      </div>:<p className="wd-token-detail">所选范围内暂无可核实的请求。</p>}
-      {maxPage>1&&<div className="wd-token-page">
-        <Button type="button" variant="outline" className="wd-settings-button" disabled={report.page<=1} onClick={()=>setPage(report.page-1)}>上一页</Button>
-        <span>第 {report.page} / {maxPage} 页</span>
-        <Button type="button" variant="outline" className="wd-settings-button" disabled={report.page>=maxPage} onClick={()=>setPage(report.page+1)}>下一页</Button>
-      </div>}
-    </section>
+    <SettingsWorkUsage identity={identity} initialProject={initialProject} tasks={report.tasks} task={report.task} onReceipt={setCall}/>
     {call&&<dialog ref={dialog} className="wd-token-call-detail" aria-label="调用详情" onClose={()=>setCall(undefined)}>
       <div className="wd-token-heading"><h3>调用详情</h3><Button size="sm" variant="ghost" onClick={()=>dialog.current?.close()}>关闭</Button></div>
       <UsageName row={call} stacked/>
@@ -310,14 +400,11 @@ function CallDetails({ report, setPage }: { report: Report; setPage: (page: numb
       ]).map(([label,value])=><div key={label}><dt>{label}</dt><dd>{value}</dd></div>)}</dl>
       {call.estimate&&<p className="wd-settings-note">原始估算 {call.estimate.currency} {call.estimate.amount} · {timeBasis[call.estimate.time_basis]||'记录时间'}</p>}
       <div className="wd-token-filters">
-        {call.business_task_id&&<a href={'#settings/usage/tasks/'+encodeURIComponent(call.business_task_id)}>查看项目任务用量</a>}
         {call.run_id&&<a href={'#work/partners/run/'+encodeURIComponent(call.run_id)}>查看原生运行</a>}
       </div>
       {call.usage_note&&<p className="wd-settings-note">{call.usage_note}</p>}
     </dialog>}
-    <p className="wd-settings-note">按请求回执统计，实际计费以厂商账单为准。
-      {report.rate_basis&&<> <a href={report.rate_basis.source} target="_blank" rel="noreferrer">参考费率 <ArrowUpRight aria-hidden="true"/></a></>}
-    </p>
+    {identity&&report.rate_basis&&<p className="wd-settings-note"><a href={report.rate_basis.source} target="_blank" rel="noreferrer">参考费率 <ArrowUpRight aria-hidden="true"/></a></p>}
   </>;
 }
 
@@ -325,7 +412,6 @@ type ViewName='models'|'partners'|'activity'|'calls'|'tasks';
 const headings={models:'按模型',partners:'按伙伴',activity:'按日期',calls:'按调用次数',tasks:'按项目任务'};
 export function SettingsTokenUsage({mode,identity,initialProject}:{mode:ViewName;identity:string;initialProject:string}) {
   const {selection,choose,receive,cutoff}=useUsageSource();
-  const [page,setPage]=useState(1);
   const [report,setReport]=useState<Report|null>(null);
   const [loading,setLoading]=useState(false);
   const [error,setError]=useState(false);
@@ -334,7 +420,7 @@ export function SettingsTokenUsage({mode,identity,initialProject}:{mode:ViewName
     const control=new AbortController();
     setError(false);
     setLoading(true);
-    const params=new URLSearchParams({view:mode,page:String(page),...selection});
+    const params=new URLSearchParams({view:mode,...selection});
     if(identity)params.set('id',identity);
     if(cutoff.current)params.set('as_of',cutoff.current);
     fetch('api/v1/settings-token-usage?'+params,{signal:control.signal,cache:'no-store'})
@@ -349,29 +435,29 @@ export function SettingsTokenUsage({mode,identity,initialProject}:{mode:ViewName
       .catch(()=>{if(!control.signal.aborted)setError(true);})
       .finally(()=>{if(!control.signal.aborted)setLoading(false);});
     return ()=>control.abort();
-  },[mode,identity,page,retry,selection,receive,cutoff]);
-  const current=report?.days===Number(selection.days)&&(report.page??1)===page&&usageMatches(report.usage_sources,selection)?report:null;
+  },[mode,identity,retry,selection,receive,cutoff]);
+  const current=report?.days===Number(selection.days)&&usageMatches(report.usage_sources,selection)?report:null;
   return <div className="wd-token-report" aria-busy={loading}>
     <div className="wd-token-heading">
       <div><h2>{identity?'项目任务用量':headings[mode]}</h2>
         {current&&<div className="wd-token-clock">北京时间 {current.date_first} 至 {current.date_last} {cutoffTime.format(current.as_of*1000)}</div>}
       </div>
       <div className="wd-token-filters wd-token-range">
-        <UsageSourceFilters onChange={()=>setPage(1)}/>
+        <UsageSourceFilters/>
         <NativeSelect aria-label="用量周期" size="sm" value={selection.days}
-          onChange={e=>{choose({...selection,days:e.target.value});setPage(1);}}>
+          onChange={e=>{choose({...selection,days:e.target.value});}}>
           {[1,7,30,90,365].map(value=><option key={value} value={value}>{value===1?'今天':'近 '+value+' 天'}</option>)}
         </NativeSelect>
         <Button size="sm" variant="outline" className="wd-settings-button" disabled={loading}
-          onClick={()=>{cutoff.current='';setPage(1);setRetry(value=>value+1);}} aria-label="刷新用量"><RefreshCw size={14}/>刷新</Button>
+          onClick={()=>{cutoff.current='';setRetry(value=>value+1);}} aria-label="刷新用量"><RefreshCw size={14}/>刷新</Button>
       </div>
     </div>
     {error&&current&&<p className="wd-token-detail" role="alert">刷新失败，仍显示上次读取的记录。</p>}
     {!current?(error?<p className="wd-token-detail" role="status">暂时无法读取记录，请稍后刷新。</p>:
       <p className="wd-token-detail" role="status">正在读取本地用量…</p>):<>
       {mode==='models'?<ModelSummary report={current}/>:mode==='partners'?<ByPartner report={current}/>:
-        mode==='activity'?<TokenActivity report={current}/>:mode==='calls'?<CallDetails report={current} setPage={setPage}/>:
-        <SettingsWorkUsage identity={identity} initialProject={initialProject} tasks={current.tasks} task={current.task}/>}
+        mode==='activity'?<TokenActivity report={current}/>:mode==='calls'?<CallTrends report={current}/>:
+        <TaskUsage report={current} identity={identity} initialProject={initialProject}/>}
       {mode!=='calls'&&mode!=='tasks'&&!!current.totals.records&&<p className="wd-settings-note">
         — 表示未提供，0 表示用量为零。{!!current.totals.unknown_usage_records&&<>有 {token(current.totals.unknown_usage_records)} 条用量不完整，合计仅含已知值。</>}
       </p>}

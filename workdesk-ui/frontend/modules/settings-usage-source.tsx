@@ -8,7 +8,7 @@ export type ReceiptSource = {
   api_provider?:string;api_provider_name?:string;api_key_id?:string|null;
   api_key_name?:string|null;api_key_deleted?:boolean;
 };
-const all:Selection={vendor:'all',api_key_id:'all',days:'30'};
+const all:Selection={vendor:'all',api_key_id:'all',days:'365'};
 type SourceState = {
   selection:Selection;
   choose:(value:Selection)=>void;

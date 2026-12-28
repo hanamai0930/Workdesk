@@ -1103,7 +1103,7 @@
       select.replaceChildren(new Option(placeholder,''),...rows.map(([id,name])=>new Option(name,id)));
       select.value=rows.some(([id])=>id===current)?current:'';
     }
-    fill(family,window.WorkdeskReact.partnerIds.map(id=>[id,window.WorkdeskReact.partnerName(id)]),'选择伙伴',provider);
+    fill(family,window.WorkdeskReact.partnerIds.filter(id=>choices.some(c=>c.provider===id)).map(id=>[id,window.WorkdeskReact.partnerName(id)]),'选择伙伴',provider);
     for(const option of family.options)if(option.value)option.disabled=!choices.some(c=>c.provider===option.value);
     function updateBindings(key){
       const matches=choices.filter(c=>c.provider===family.value&&c.model===models.value);
@@ -1222,7 +1222,7 @@
     const key=connection?connection.id+'@'+connection.revision:'';
     return `<div class="wi-followup-selection" data-followup-selection="${h(path)}"><strong>${h(label)}</strong>
       <label>伙伴<select data-followup-field="provider" required aria-label="${h(label)}伙伴"><option value="">选择伙伴</option>
-        ${window.WorkdeskReact.partnerIds.map(id=>`<option value="${h(id)}" ${selected?.provider===id?'selected':''} ${connections.some(c=>c.provider===id&&c.turn_models?.length)?'':'disabled'}>${h(window.WorkdeskReact.partnerName(id))}</option>`).join('')}</select></label>
+        ${window.WorkdeskReact.partnerIds.filter(id=>connections.some(c=>c.provider===id)).map(id=>`<option value="${h(id)}" ${selected?.provider===id?'selected':''} ${connections.some(c=>c.provider===id&&c.turn_models?.length)?'':'disabled'}>${h(window.WorkdeskReact.partnerName(id))}</option>`).join('')}</select></label>
       <label>型号<select data-followup-field="model" required ${family.length?'':'disabled'} aria-label="${h(label)}型号">
         ${options([['','选择型号'],...[...models.values()].map(m=>[m.id,window.WorkdeskReact.modelName(m.id,m.name)])],selected?.model||'')}</select></label>
       ${matching.length>1||matching.length===1&&!connection?`<label>连接<select data-followup-field="connection" required aria-label="${h(label)}连接">

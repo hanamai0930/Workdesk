@@ -1,6 +1,6 @@
 import { CreditIssueLinks } from '../core/api-credit-issue';
 import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowLeft, ChevronRight, ExternalLink, KeyRound, RefreshCw, Search, Shield, UserRound } from 'lucide-react';
+import { ArrowLeft, ChevronRight, ExternalLink, KeyRound, RefreshCw, Plus, Settings2, Shield, UserRound } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { Card } from '../components/ui/card';
 import { Input } from '../components/ui/input';
@@ -14,6 +14,7 @@ import {effortNames,modelEffort,reasoningLevels} from './work-model-picker';
 import type {TurnConnection} from './task-model-picker';
 import {WorkspaceAvatar} from './workspace-avatar';
 import { ApiKeyPicker, changeApiKey, keyRef, type ApiKeyInfo } from './api-key-manager';
+import {installedPartnerIds} from './installed-partners';
 import './partners.css';
 
 type Support = boolean | string | {state?:string;supported?:boolean;reason?:string};
@@ -24,7 +25,7 @@ export type PartnerAccount = {id:string;partner_id:string;label:string;kind:stri
 export type PartnerConnection = {id:string;partner_id:string;release_id:string;route:'account'|'api';account_id:string;api_provider?:string;driver_provider?:string;model:string;options?:Record<string,unknown>;state:string;revision:number;superseded_by?:string};
 type Operation = {id:string;kind:string;partner_id?:string;state:string;error?:string;created?:number;updated?:number;result?:{id?:string};progress?:{phase:string;done:number;total:number}};
 type LoginRun = PartnerRun & {account_id?:string;login_url?:string;user_code?:string;instructions?:string};
-export type PartnersSnapshot = {partners:Partner[];api_providers?:APIProvider[];components:PartnerRelease[];accounts:PartnerAccount[];connections:PartnerConnection[];operations:Operation[];runs:LoginRun[];preferred_routes?:Partial<Record<string,ConnectionMethod>>};
+export type PartnersSnapshot = {installed?:string[];partners:Partner[];api_providers?:APIProvider[];components:PartnerRelease[];accounts:PartnerAccount[];connections:PartnerConnection[];operations:Operation[];runs:LoginRun[];preferred_routes?:Partial<Record<string,ConnectionMethod>>};
 type Receipt = {account_id?:string;connection_id?:string;run_id?:string;operation_id?:string};
 const empty:PartnersSnapshot={partners:[],components:[],accounts:[],connections:[],operations:[],runs:[]};
 const usable=(release:PartnerRelease)=>['AVAILABLE','READY','INSTALLED','VERIFIED'].includes(release.state);
@@ -89,7 +90,8 @@ function Status({state,text}:{state?:string;text?:string}){return <span classNam
 
 function partnerSummary(id:string,data:PartnersSnapshot,catalog:TurnConnection[]) {
  const accounts=data.accounts.filter(a=>a.partner_id===id&&a.state!=='DISCONNECTED');
- const connections=data.connections.filter(c=>c.partner_id===id&&!c.superseded_by);
+ const local=new Set(data.components.filter(r=>!['REMOVED','MISSING'].includes(r.state)).map(r=>r.id));
+ const connections=data.connections.filter(c=>c.partner_id===id&&!c.superseded_by&&local.has(c.release_id));
  const available=new Set(catalog.filter(model=>model.available&&model.partner_id===id).map(model=>model.id));
  const preferred=data.preferred_routes?.[id];
  const routes=connectionMethods.map(method=>{
@@ -114,22 +116,37 @@ function partnerSummary(id:string,data:PartnersSnapshot,catalog:TurnConnection[]
  return {routes,preferred,method,connected:!!connection};
 }
 
-function PartnerDirectory({data,catalog,loaded,refresh,feedback,missing,failed}:{data:PartnersSnapshot;catalog:TurnConnection[];loaded:boolean;refresh:()=>void;feedback:ReactNode;missing?:boolean;failed:boolean}){
- const [filter,setFilter]=useState<'all'|'connected'|'pending'>('all'),[query,setQuery]=useState('');
- const rows=[...data.partners].sort((left,right)=>directoryOrder.indexOf(left.id)-directoryOrder.indexOf(right.id)).map(partner=>({partner,...partnerSummary(partner.id,data,catalog)}))
-  .filter(row=>row.partner.name.toLowerCase().includes(query.trim().toLowerCase())&&(filter==='all'||row.connected===(filter==='connected')));
+function PartnerDirectory({data,catalog,loaded,refresh,feedback,missing,failed,adding}:{adding:boolean;data:PartnersSnapshot;catalog:TurnConnection[];loaded:boolean;refresh:()=>void;feedback:ReactNode;missing?:boolean;failed:boolean}){
+ const [filter,setFilter]=useState<'all'|'connected'|'pending'>('all');
+ const installed=new Set(installedPartnerIds(data));
+ const ordered=[...data.partners].sort((a,b)=>directoryOrder.indexOf(a.id)-directoryOrder.indexOf(b.id));
+ const candidates=ordered.filter(p=>!installed.has(p.id));
+ const rows=ordered.filter(p=>installed.has(p.id)).map(partner=>({partner,...partnerSummary(partner.id,data,catalog)}))
+  .filter(row=>filter==='all'||row.connected===(filter==='connected'));
+ if(adding)return <div className="wd-partners wd-partners-directory" data-partners-panel>
+  <header className="wd-partners-heading"><div><h1>新增伙伴</h1><p>选择伙伴后，可以联网安装或导入本地补充包。</p></div>
+   <a className="wd-partners-back" href={partnerRoute()}><ArrowLeft size={15}/>返回伙伴连接</a></header>
+  {feedback}
+  {failed&&!loaded&&<Button variant="outline" onClick={refresh}>重新读取伙伴</Button>}
+  {loaded&&<Card className="wd-settings-card wd-partners-sheet gap-0 py-0 shadow-none" aria-label="可安装的伙伴">
+   {candidates.map(p=><a className="wd-partners-list-row wd-partners-add-row" key={p.id} href={partnerRoute(p.id)+'/versions'}>
+    <span className="wd-partners-person"><span className="wd-partners-avatar"><WorkspaceAvatar provider={p.id}/></span><strong>{p.name}</strong></span>
+    <span className="wd-partners-row-next">安装或导入<ChevronRight size={14}/></span></a>)}
+   {!candidates.length&&<p className="wd-partners-list-empty">已安装全部伙伴。添加其他版本请进入对应伙伴的「安装与本地版本」。</p>}
+  </Card>}
+ </div>;
  return <div className="wd-partners wd-partners-directory" data-partners-panel>
-  <header className="wd-partners-heading"><div><h1>伙伴连接</h1><p>进入伙伴的独立页面，登录官方账号或连接 API。</p></div><a className="wd-partners-back" href="#settings/partners/keys/deepseek"><KeyRound size={15}/>管理 API 密钥</a></header>
+  <header className="wd-partners-heading"><div><h1>伙伴连接</h1><p>{loaded?`已安装 ${installed.size} 位伙伴`:'正在读取安装信息…'}</p></div><a className="wd-partners-back" href="#settings/partners/keys/deepseek"><KeyRound size={15}/>管理 API 密钥</a></header>
   {feedback}
   {missing&&<p role="status" className="wd-partners-note">找不到此伙伴，请从列表选择。</p>}
   <Card className="wd-settings-card wd-partners-sheet gap-0 py-0 shadow-none" aria-label="伙伴连接列表">
    <div className="wd-partners-list-bar">
     <div className="wd-partners-filter" role="group" aria-label="连接筛选">{([['all','全部伙伴'],['connected','已连接'],['pending','待连接']] as const).map(([key,label])=>
      <button key={key} type="button" aria-pressed={filter===key} onClick={()=>setFilter(key)}>{label}</button>)}</div>
-    <label className="wd-partners-search"><Search size={15}/><input aria-label="搜索伙伴" type="search" placeholder="搜索伙伴" value={query} onChange={event=>setQuery(event.currentTarget.value)}/></label>
+    <a className="wd-partners-back wd-partners-add" href={partnerRoute('add')}><Plus size={15}/>新增伙伴</a>
    </div>
    {!loaded&&failed&&<div className="wd-partners-list-empty"><Button variant="outline" onClick={refresh}><RefreshCw size={14}/>重新读取伙伴</Button></div>}
-   {loaded&&!rows.length&&<p className="wd-partners-list-empty">没有匹配的伙伴。</p>}
+   {loaded&&!rows.length&&<p className="wd-partners-list-empty">{installed.size?'没有符合筛选条件的伙伴。':'还没有安装伙伴，点击「新增伙伴」开始安装。'}</p>}
    {rows.map(({partner,routes,connected})=>{
     const visible=routes.filter(route=>route.configured||route.preferred);
     const action=connected?'管理':visible.some(route=>route.status==='需要重连')?'重连':'连接';
@@ -246,11 +263,11 @@ export function ConnectionCatalogStatus({connection,chatProvider}:{connection?:P
  if(!result||result.connection_id!==connectionId||result.route!==route)return null;
  const ok=['REFRESHED','OBSERVED'].includes(result.state);
  return <p className="wd-partners-note" role={ok?undefined:'status'}>
-  型号目录 · {ok?result.count+' 个型号':result.message||'上次未能读取'}
-  {result.checked_at?' · '+new Date(result.checked_at*1000).toLocaleString('zh-CN'):''}</p>;
+  {ok?'共 '+result.count+' 个型号':result.message||'上次未能读取型号目录'}
+  {result.checked_at?' · '+new Date(result.checked_at*1000).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'})+(ok?' 更新':' 检查'):''}</p>;
 }
 
-export function SettingsPartners({initialPartner,initialDefaults,initialMethod,mode='all',onReady,refreshRevision=0,onApiChange,onApiBusy}:{initialPartner?:string;initialDefaults?:string;initialMethod?:ConnectionMethod;mode?:'all'|'work'|'api'|'defaults';onReady?:(ready:boolean)=>void;refreshRevision?:number;onApiChange?:()=>void|Promise<void>;onApiBusy?:(value:boolean)=>void}){
+export function SettingsPartners({initialPartner,initialDefaults,initialMethod,section,mode='all',onReady,refreshRevision=0,onApiChange,onApiBusy}:{initialPartner?:string;initialDefaults?:string;initialMethod?:ConnectionMethod;section?:string;mode?:'all'|'work'|'api'|'defaults';onReady?:(ready:boolean)=>void;refreshRevision?:number;onApiChange?:()=>void|Promise<void>;onApiBusy?:(value:boolean)=>void}){
  const [data,setData]=useState<PartnersSnapshot>(empty),[partnerId,setPartnerId]=useState(initialPartner||'codex'),[accountId,setAccountId]=useState(''),[releaseId,setReleaseId]=useState('');
  const [modelConnections,setModelConnections]=useState<TurnConnection[]>([]);
  const [defaultsConnectionId,setDefaultsConnectionId]=useState(()=>connectionFromRoute(initialDefaults));
@@ -258,15 +275,12 @@ export function SettingsPartners({initialPartner,initialDefaults,initialMethod,m
  const [catalogUnavailable,setCatalogUnavailable]=useState(false);
  const settingsPage=mode==='all'||mode==='defaults';
  const [apiProviderId,setApiProviderId]=useState(''),[apiModel,setApiModel]=useState(''),[apiLabel,setApiLabel]=useState('');
- const [panel,setPanel]=useState<'connection'|'versions'|'history'>('connection');
- const versions=useRef<HTMLDivElement>(null);
- function showVersions(){
-  setPanel('versions');
-  requestAnimationFrame(()=>{
-   versions.current?.scrollIntoView({block:'start'});
-   versions.current?.focus({preventScroll:true});
-  });
- }
+ const installed=new Set(installedPartnerIds(data));
+ const panel=section==='history'?'history':section==='versions'||(mode==='all'&&!installed.has(partnerId))?'versions':'connection';
+ const [versionMethod,setVersionMethod]=useState<ConnectionMethod>();
+ const [editing,setEditing]=useState('');
+ function showVersions(){setVersionMethod(initialMethod);window.location.hash=partnerRoute(partnerId)+'/versions';}
+ useEffect(()=>{setNotice('');setError('');setRemove(null);setEditing('');},[section]);
  const [keyRefresh,setKeyRefresh]=useState(0);
  const [newLabel,setNewLabel]=useState(''),[site,setSite]=useState(''),[reply,setReply]=useState<Record<string,string>>({});
  const [busy,setBusy]=useState(false),[loaded,setLoaded]=useState(false),[notice,setNotice]=useState(''),[error,setError]=useState(''),[remove,setRemove]=useState<PartnerRelease|null>(null);
@@ -302,6 +316,13 @@ export function SettingsPartners({initialPartner,initialDefaults,initialMethod,m
   }).catch(e=>{if(!controller.signal.aborted){pendingRead.current=null;setError(e instanceof Error?e.message:'暂时无法连接本地服务。');}});
   return()=>{controller.abort();mounted.current=false;reads.current.cancel();};
  },[refresh]);
+ const previousRoster=useRef<string|null>(null);
+ useEffect(()=>{
+  if(!loaded)return;
+  const next=installedPartnerIds(data).join(',');
+  if(previousRoster.current!==null&&previousRoster.current!==next)window.dispatchEvent(new Event('workdesk:installed-partners'));
+  previousRoster.current=next;
+ },[data,loaded]);
  const previousRefresh=useRef(refreshRevision);
  useEffect(()=>{if(previousRefresh.current!==refreshRevision){previousRefresh.current=refreshRevision;if(mounted.current)void refresh();}},[refreshRevision,refresh]);
  const ongoing=data.runs.some(run=>partnerRunning(run.state))||data.operations.some(op=>activeOperation(op.state));
@@ -315,12 +336,13 @@ export function SettingsPartners({initialPartner,initialDefaults,initialMethod,m
  },[ongoing,refresh]);
  useEffect(()=>{if(!settingsPage)return;const focus=()=>{if(!document.hidden)void refresh(true);};window.addEventListener('focus',focus);return()=>window.removeEventListener('focus',focus);},[settingsPage,refresh]);
  const dedicated=mode==='all';
- const matchingPartner=data.partners.find(p=>p.id===partnerId);
- const partner=matchingPartner||(dedicated?undefined:data.partners[0]),id=partner?.id||partnerId;
+ const selectable=dedicated?data.partners:data.partners.filter(p=>installed.has(p.id));
+ const matchingPartner=selectable.find(p=>p.id===partnerId);
+ const partner=matchingPartner||(dedicated||mode==='defaults'&&!!initialPartner?undefined:selectable[0]),id=partner?.id||partnerId;
  const summary=partnerSummary(id,data,modelConnections);
  const [officialRoute,apiRoute]=summary.routes;
  const detailRoutes=summary.routes.filter(route=>route.configured||route.preferred);
- const method=initialMethod||summary.method;
+ const method=initialMethod||(panel==='versions'&&versionMethod)||summary.preferred||summary.method;
  const savedApiAccount=data.accounts.find(a=>a.partner_id===id&&a.key_ready&&a.state!=='DISCONNECTED'&&accountProvider(a));
  const suggestedProvider=dedicated||mode==='api'?(apiRoute.connection?connectionProvider(apiRoute.connection):
   savedApiAccount?accountProvider(savedApiAccount):providerDefaults[id]||id):'deepseek';
@@ -334,9 +356,9 @@ export function SettingsPartners({initialPartner,initialDefaults,initialMethod,m
  const api=apiAccounts.find(a=>a.id===apiRoute.connection?.account_id)||apiAccounts[0];
  const currentAccount=allOfficial.find(a=>a.id===accountId)||allOfficial.find(a=>a.id===officialRoute.connection?.account_id)||
   allOfficial.find(a=>a.login_state&&!terminal(a.login_state))||allOfficial.find(a=>a.auth_state==='AUTHENTICATED')||allOfficial[0];
- const releases=data.components.filter(r=>(r.partner_id||r.component_id)===id),ready=releases.filter(usable);
+ const releases=data.components.filter(r=>(r.partner_id||r.component_id)===id&&!['MISSING','REMOVED'].includes(r.state)),ready=releases.filter(usable);
  const releaseMethod=dedicated?method:mode==='api'?'api':'account';
- const connections=data.connections.filter(c=>c.partner_id===id),bound=connections.filter(c=>c.route===releaseMethod&&
+ const connections=data.connections.filter(c=>c.partner_id===id&&!c.superseded_by),bound=connections.filter(c=>c.route===releaseMethod&&
   c.account_id===(releaseMethod==='api'?api?.id:currentAccount?.id)).map(c=>c.release_id);
  const componentOperations=data.operations.filter(op=>op.partner_id===id&&op.kind.startsWith('component.'));
  const removalBlocked=data.runs.some(run=>run.partner_id===id&&!terminal(run.state));
@@ -350,7 +372,6 @@ export function SettingsPartners({initialPartner,initialDefaults,initialMethod,m
  const familyConnections=connections.filter(c=>!release||c.release_id===release.id||
   releases.some(r=>r.id===c.release_id&&r.work_endpoint===release.work_endpoint));
  const apiConnection=familyConnections.find(c=>c.route==='api'&&c.account_id===api?.id);
- const apiModels=modelConnections.find(c=>c.id===apiConnection?.id&&c.available)?.turn_models||[];
  const loginRun=data.runs.find(run=>run.id===account?.login_run_id)||[...data.runs].filter(run=>run.account_id===account?.id&&run.mode==='login').sort((a,b)=>(b.created||0)-(a.created||0))[0];
  const loginState=account?.login_state||loginRun?.state,active=!!loginState&&!terminal(loginState)&&!unknown(loginState),auth=account?.auth_state||(account?.state==='AUTHENTICATED'?'AUTHENTICATED':'UNKNOWN');
  const blocked=busy||savingApi||pickingBundle||!loaded||uncertain.length>0,authOptions=id==='glm'?{provider:site||account?.auth_options?.provider||'bigmodel'}:id==='kimi'?{region:site||account?.auth_options?.region||'global'}:{};
@@ -358,7 +379,7 @@ export function SettingsPartners({initialPartner,initialDefaults,initialMethod,m
  const installBlocked=blocked||componentOperations.some(op=>!terminal(op.state));
  useEffect(()=>{setAccountId('');setReleaseId('');setNewLabel('');setReply({});setSite('');setRemove(null);setNotice('');setError('');},[partnerId]);
  useEffect(()=>{setSite('');setReply({});setClosingLogin(null);},[account?.id]);
- useEffect(()=>{setApiModel('');setApiLabel('');},[id,selectedApiProvider,initialMethod]);
+ useEffect(()=>{setApiLabel('');},[id,selectedApiProvider,initialMethod]);
  async function perform(kind:string,payload:Record<string,unknown>,message:string):Promise<Receipt|undefined>{if(lock.current||busy||!loaded||(uncertain.length&&!kind.endsWith('.reconcile')))return;lock.current=true;setBusy(true);setNotice('');setError('');try{const response=await coreClient.command<Receipt>(kind,payload);if(!mounted.current)return;setNotice(message);await refresh();return response.receipt;}catch(e){if(mounted.current)setError(e instanceof Error?e.message:'操作尚未完成，请核对状态。');}finally{lock.current=false;if(mounted.current){setBusy(false);setUncertain(pendingPartnerCommands());}}}
  async function receipt(id:string){if(lock.current)return;lock.current=true;setBusy(true);setError('');try{const value=await coreClient.receipt(id);if(mounted.current){setNotice(value.state==='RECORDED'?'已找到操作记录。':'尚无结果，请稍后再次查询原操作。');setUncertain(pendingPartnerCommands());await refresh();}}catch(e){if(mounted.current)setError(e instanceof Error?e.message:'无法查询操作记录。');}finally{lock.current=false;if(mounted.current)setBusy(false);}}
  async function saveConnection(accountId:string,route:ConnectionMethod,target:PartnerRelease,model?:string){
@@ -406,8 +427,8 @@ export function SettingsPartners({initialPartner,initialDefaults,initialMethod,m
   if(!alreadyBound)await changeApiKey({...keyRef(row),action:'bind-work',account_id:target});
   if(!mounted.current)return false;
   const current=familyConnections.find(c=>c.account_id===target&&c.route==='api');
-  if(release&&(!current||current.state==='DISABLED'||apiModelChanged)){
-   if(!await saveConnection(target,'api',release,apiModel.trim()))return false;
+  if(release&&(!current||current.state==='DISABLED')){
+   if(!await saveConnection(target,'api',release))return false;
   }
   return true;
  }
@@ -427,24 +448,24 @@ export function SettingsPartners({initialPartner,initialDefaults,initialMethod,m
   if(mounted.current&&receipt?.operation_id)setInstallRequest(receipt.operation_id);
  }
  async function removeRelease(target:PartnerRelease){if(removalBlocked||blocked)return;for(const current of connections.filter(c=>c.release_id===target.id&&c.state!=='DISABLED'))if(!await perform('connection.disable',{connection_id:current.id},'正在停用此版本的连接。'))return;if(await perform('component.remove',{release_id:target.id,allow_restore_download:true},'已提交卸载。'))setRemove(null);}
- useEffect(()=>{if(!installRequest||busy||!loaded||uncertain.length)return;const operation=data.operations.find(op=>op.id===installRequest&&op.partner_id===id);if(!operation||!terminal(operation.state))return;setInstallRequest(null);if(installSucceeded(operation)&&operation.result?.id){const target=ready.find(r=>r.id===operation.result?.id);if(target)void useRelease(target);}},[installRequest,data,busy,loaded,uncertain.length,id]);
+ useEffect(()=>{if(!installRequest||busy||!loaded||uncertain.length)return;const operation=data.operations.find(op=>op.id===installRequest&&op.partner_id===id);if(!operation||!terminal(operation.state))return;setInstallRequest(null);if(installSucceeded(operation)&&operation.result?.id){const target=ready.find(r=>r.id===operation.result?.id);if(target){if(dedicated){setReleaseId(target.id);setNotice('已安装，可在连接管理中设置连接。');}else void useRelease(target);}}},[installRequest,data,busy,loaded,uncertain.length,id,dedicated]);
  const canContinueLogin=active&&loginState!=='STOP_REQUESTED';
  const loginUrl=canContinueLogin?link(account?.login_url||loginRun?.login_url):undefined,code=canContinueLogin?(account?.user_code||loginRun?.user_code):undefined,requests=canContinueLogin?loginRun?.pending_requests||[]:[];
  const loginInstructions=(account?.instructions||loginRun?.instructions)?.replace(/https?:\/\/\S+/g,'官方登录页面').slice(0,300);
  const loginPageSlow=!!loginRun?.created&&Date.now()-loginRun.created*1000>=20000;
- const loginProgress=active?(loginState==='STOP_REQUESTED'?'正在取消本次登录，等待确认。':loginUrl?'登录页面已准备，请打开继续授权。':requests.some(request=>Array.isArray(request.options)&&request.options.length>0)?'请选择下方官方登录方式。':requests.length?'请填写授权信息。':code?'设备码已准备，请完成官方授权。':loginPageSlow?'登录页尚未返回。可查看进度或取消登录。':'正在准备官方登录页面…'):loginState==='COMPLETED'?(auth==='AUTHENTICATED'?'账号登录成功。':'登录流程已结束，请刷新账号状态。'):loginState?'最近登录：'+stateLabel(loginState):'';
+ const loginProgress=active?(loginState==='STOP_REQUESTED'?'正在取消本次登录，等待确认。':loginUrl?'登录页面已准备，请打开继续授权。':requests.some(request=>Array.isArray(request.options)&&request.options.length>0)?'请选择下方官方登录方式。':requests.length?'请填写授权信息。':code?'设备码已准备，请完成官方授权。':loginPageSlow?'登录页尚未返回。可查看进度或取消登录。':'正在准备官方登录页面…'):loginState==='COMPLETED'?(auth==='AUTHENTICATED'?'':'登录流程已结束，请刷新账号状态。'):loginState?'最近登录：'+stateLabel(loginState):'';
  const accountConnection=connections.find(c=>c.route==='account'&&c.account_id===account?.id&&c.release_id===release?.id);
- const rowsForPartner=modelConnections.filter(c=>c.partner_id===id);
+ const managed=connections.filter(c=>releases.some(r=>r.id===c.release_id)&&!['REMOVED','DISCONNECTED'].includes(c.state))
+  .sort((a,b)=>connectionMethods.indexOf(a.route)-connectionMethods.indexOf(b.route));
+ const rowsForPartner=modelConnections.filter(c=>c.partner_id===id&&managed.some(m=>m.id===c.id));
  const defaultsConnection=rowsForPartner.find(c=>c.id===defaultsConnectionId)||rowsForPartner.find(c=>c.available)||rowsForPartner[0];
  const modelDefaults=(row?:Pick<TurnConnection,'id'>,scope:ModelScope='work')=><ModelDefaults connection={modelConnections.find(c=>c.id===row?.id)} scope={scope} disabled={blocked} save={(model,effort,work_access,confirm_full_access)=>{const current=modelConnections.find(c=>c.id===row?.id);if(current)void perform('resource.partner-defaults',{connection_id:current.id,connection_revision:String(current.revision),scope,model,effort,...(scope==='work'?{work_access,confirm_full_access}:{})},'默认配置已保存。');}}/>;
- const readyForWork=data.accounts.some(account=>account.auth_state==='AUTHENTICATED'||account.key_ready===true);
+ const readyForWork=data.accounts.some(account=>installed.has(account.partner_id)&&(account.auth_state==='AUTHENTICATED'||account.key_ready===true));
  useEffect(()=>{onReady?.(readyForWork);},[readyForWork,onReady]);
   const setupControl=(!release&&!unsupported(partner?.account_support))&&
    <div className="wd-partners-install-callout">
     <p className="wd-partners-note">{ready.length?'请选择此伙伴的工作端版本。':`请先安装 ${endpointLabel(partner)}。`}</p>
-    <Button type="button" variant="outline" disabled={installBlocked&&!ready.length} onClick={()=>{if(ready.length)showVersions();else{setPanel('versions');void installComponent(false);}}}>
-     {ready.length?'选择版本':'联网安装'}
-    </Button>
+    <Button type="button" variant="outline" onClick={showVersions}>选择版本</Button>
    </div>;
   const accountAvailable=rowsForPartner.some(row=>row.id===accountConnection?.id&&row.available);
   const apiAvailable=rowsForPartner.some(row=>row.id===apiConnection?.id&&row.available);
@@ -470,7 +491,6 @@ export function SettingsPartners({initialPartner,initialDefaults,initialMethod,m
   {uncertain.length>0&&<div className="wd-partners-uncertain" role="alert"><p>有操作回执待核对。</p>{uncertain.map(item=><Button key={item.id} variant="outline" disabled={busy} onClick={()=>void receipt(item.id)}>核对原操作 · {item.id.slice(0,8)}</Button>)}</div>}
    {!loaded&&!error&&<p role="status">正在读取账号…</p>}
   </>;
-  const apiModelChanged=!!(dedicated&&release&&api?.key_ready&&apiModel.trim()&&apiModel.trim()!==apiConnection?.model);
   const apiStep=apiSupported&&!release?'可先设置密钥，选好工作端版本后即可启用连接。':'';
   const apiPanel=()=> <Panel title="Work API" plain>
    {dedicated&&<div className="wd-partners-method-heading"><div><h2>连接 API</h2>{release&&<p>{endpointLabel(partner,release)} · {release.version}</p>}</div>{apiAvailable&&<Status state={apiConnection?.state} text={apiConnection?.state==='VERIFIED'?'已连接':'已配置'}/>}</div>}
@@ -482,23 +502,85 @@ export function SettingsPartners({initialPartner,initialDefaults,initialMethod,m
     <label>{dedicated?'API 服务':'大模型 API'}<NativeSelect aria-label={dedicated?'API 服务':'大模型 API'} value={selectedApiProvider} disabled={blocked||!apiProviders.length} onChange={event=>{setNotice('');setError('');setApiProviderId(event.currentTarget.value);}}>{!apiProviders.length&&<option value="">API 列表暂不可用</option>}{apiProviders.map(provider=><option key={provider.id} value={provider.id} disabled={provider.compatibility[id]?.state!=='supported'||!allowsApi(release,provider.id)}>{apiVendors[provider.id]||provider.name}</option>)}</NativeSelect></label>
     {!apiSupported&&<p className="wd-partners-note">{permittedApiNames?.length===0?`${endpointLabel(partner,release)} 使用官方账号连接。`:permittedApiNames?.length?`${endpointLabel(partner,release)} 支持 ${permittedApiNames.join('、')}。`:compatibility?.reason||'当前工作端不支持所选 API。'}</p>}
     {apiSupported&&<ApiKeyPicker key={id+':'+selectedApiProvider} accountId={api?.id} provider={selectedApiProvider}
-     disabled={blocked} canSaveCurrent={apiModelChanged||!!release&&(!apiConnection||apiConnection.state==='DISABLED')}
+     disabled={blocked} canSaveCurrent={!!release&&(!apiConnection||apiConnection.state==='DISABLED')}
      onBind={bindApiKey} onBusy={apiBusy} onRefresh={refreshApi} refreshRevision={keyRefresh+refreshRevision}/>}
-    {dedicated&&apiSupported&&<details className="wd-partners-secondary wd-partners-connection-options"><summary>连接选项</summary><div className="wd-partners-fields">
-      {apiModels.length>0&&<div className="wd-model-field">模型<PartnerModelSelect key={apiConnection?.id} variant="settings" label="可用连接模型" models={apiModels} value={apiModel||apiConnection?.model||''} disabled={blocked||!release} onChange={setApiModel}/></div>}
-      <details><summary>{apiModels.length?'自定义型号':'指定型号（可选）'}</summary><label>模型<Input aria-label="连接模型" value={apiModel} maxLength={200} placeholder={apiConnection?.model||apiProvider?.default_model} disabled={blocked||!release} onChange={event=>setApiModel(event.currentTarget.value)}/></label></details>
-      <label>连接名称{api?<span>{apiConnection?connectionName({source_label:apiProvider?.name,account_label:api.label}):api.label}</span>:<Input aria-label="连接名称" value={apiLabel} maxLength={100} placeholder={`${partner?.name} · ${apiProvider?.name}`} disabled={blocked} onChange={event=>setApiLabel(event.currentTarget.value)}/>}</label>
-    </div></details>}
+    {dedicated&&apiSupported&&!api&&<label>连接名称（选填）<Input aria-label="连接名称" value={apiLabel} maxLength={100} placeholder={`${partner?.name} · ${apiProvider?.name}`} disabled={blocked} onChange={event=>setApiLabel(event.currentTarget.value)}/></label>}
     {dedicated&&apiStep&&<p className="wd-partners-note" role="status">{apiStep}</p>}
     <div className="wd-partners-api-footer"><Status state={apiConnection?.state==='VERIFIED'&&apiAvailable?'VERIFIED':api?.key_ready?'SAVED_UNVERIFIED':'UNKNOWN'} text={apiConnection?.state==='VERIFIED'&&apiAvailable?'已连接':api?.key_ready?'Key 已保存':'未设置 Key'}/>
      {dedicated&&<Button type="button" variant="outline" disabled={blocked} onClick={()=>{setKeyRefresh(value=>value+1);void refresh();}}><RefreshCw size={14}/>刷新状态</Button>}
     </div>
    </div>
-   {dedicated&&release&&apiAvailable&&apiConnection?.state!=='VERIFIED'&&<p className="wd-partners-note">API 连接配置已就绪，等工作端首次成功使用后可确认连接结果。</p>}
+
    {mode==='api'&&modelDefaults(apiConnection)}
   </Panel>;
+  // Restore this exact saved route. The provider chosen on the API form may be different.
+  function updateSaved(c:PartnerConnection,model=c.model){
+   const {id,revision,partner_id,release_id,account_id,route,options}=c;
+   const provider=connectionProvider(c);
+   return perform('connection.save',{id,revision,partner_id,release_id,account_id,route,model,options:options||{},
+    ...(route==='api'?{api_provider:provider,driver_provider:provider}:{})},c.state==='DISABLED'?'已启用连接。':'连接型号已保存。');
+  }
+  function management(){
+   return <div className="wd-partners-panel-body wd-partners-manage">
+    {(detailRoutes.length>1||summary.preferred)&&<div className="wd-partners-preference">
+     <label className="wd-partners-preferred-label"><strong>默认连接</strong><NativeSelect size="sm" aria-label="默认连接" value={summary.preferred||''} disabled={blocked||catalogUnavailable}
+      onChange={event=>void perform('connection.preferred-route',{partner_id:id,route:event.currentTarget.value},'默认连接已保存。')}>
+      <option value="">自动选择</option>
+      {summary.routes.map(route=><option key={route.method} value={route.method} disabled={!route.available&&!route.preferred}>{connectionMethodLabels[route.method]}{!route.available?' · 暂不可用':''}</option>)}
+     </NativeSelect></label>
+     {summary.routes.some(route=>route.preferred&&!route.available)&&<p className="wd-partners-note" role="status">默认连接暂不可用，请恢复连接或选择其他方式。</p>}
+    </div>}
+    {!managed.length&&<p className="wd-partners-note">尚未配置连接。请前往「官方账号」登录，或在「API」中绑定密钥。</p>}
+    {managed.map(c=>{
+     const row=rowsForPartner.find(r=>r.id===c.id);
+     const candidate=data.accounts.find(a=>a.id===c.account_id);
+     const version=releases.find(r=>r.id===c.release_id);
+     const disabled=c.state==='DISABLED',open=editing===c.id;
+     const label=c.route==='account'?'官方账号':(apiProviders.find(p=>p.id===connectionProvider(c))?.name||connectionProvider(c))+' API';
+     const status=disabled?'已停用':row?.available?(c.route==='api'&&c.state!=='VERIFIED'?'已配置':'已连接'):'暂不可用';
+     const model=row?.model||c.model;
+     const canEnable=version&&usable(version)&&candidate&&candidate.state!=='DISCONNECTED'&&(c.route==='account'||candidate.key_ready);
+     return <div key={c.id} className="wd-partners-managed">
+      <div className="wd-partners-release">
+       <div><div className="wd-partners-release-title"><strong>{label}</strong><Status state={disabled?'DISABLED':row?.available?'CONNECTED':undefined} text={status}/></div>
+        <p className="wd-partners-note">{[row?.account_label||candidate?.label,model].filter(Boolean).join(' · ')}</p>
+        {version?.state==='DISABLED'?<a className="wd-partners-back" href={partnerRoute(id)+'/versions'}>前往启用工作端</a>:
+         !disabled&&!row?.available&&<p className="wd-partners-note">{row?.reason}</p>}
+       </div>
+       <div className="wd-partners-actions">
+        {row?.available&&!disabled&&<Button variant="outline" aria-expanded={open} disabled={blocked}
+          onClick={()=>{setEditing(open?'':c.id);setApiModel('');setNotice('');setModelScope('chat');}}>型号设置</Button>}
+        {(!row?.available&&!disabled||disabled&&!canEnable)&&version?.state!=='DISABLED'&&
+         <a className="wd-partners-back" href={partnerRoute(id,c.route)} onClick={()=>{
+          setReleaseId(c.release_id);if(c.route==='api')setApiProviderId(connectionProvider(c));else setAccountId(c.account_id);
+         }}>重新连接</a>}
+        {disabled?canEnable&&<Button variant="outline" disabled={blocked} onClick={()=>void updateSaved(c)}>启用</Button>:
+         <Button variant="outline" disabled={blocked} onClick={()=>void perform('connection.disable',{connection_id:c.id},'已停用此连接。')}>停用</Button>}
+       </div>
+      </div>
+      {open&&row?.available&&!disabled&&<div className="wd-partners-config">
+       <div className="wd-partners-config-title">
+        <div className="wd-partners-filter" role="group" aria-label="默认配置范围">{(['chat','work'] as const).map(scope=><button key={scope} type="button" aria-pressed={modelScope===scope} onClick={()=>setModelScope(scope)}>{scope==='chat'?'Chat 默认':'Work 默认'}</button>)}</div>
+        <ConnectionCatalogStatus connection={c}/>
+       </div>
+       {modelDefaults(row,modelScope)}
+       {c.route==='api'&&<details className="wd-partners-secondary"><summary>自定义 API 型号</summary>
+        <form onSubmit={event=>{event.preventDefault();if(!blocked&&apiModel.trim()&&apiModel.trim()!==c.model)void updateSaved(c,apiModel.trim());}}>
+         <Input aria-label="连接模型" value={apiModel} maxLength={200} placeholder={c.model} disabled={blocked} onChange={event=>setApiModel(event.currentTarget.value)}/>
+         <Button variant="outline" disabled={blocked||!apiModel.trim()||apiModel.trim()===c.model}>保存连接型号</Button>
+        </form></details>}
+      </div>}
+     </div>;
+    })}
+   </div>;
+  }
   if(dedicated&&(!initialPartner||loaded&&!partner))return <PartnerDirectory data={data} catalog={modelConnections} loaded={loaded} refresh={()=>void refresh()} feedback={feedback}
-   missing={!!initialPartner} failed={!!error}/>;
+   adding={initialPartner==='add'} missing={!!initialPartner&&initialPartner!=='add'} failed={!!error}/>;
+  if(!settingsPage&&loaded&&!partner)return <div className="wd-connect-form wd-partners-embedded" data-partners-panel>
+   {feedback}<p className="wd-partners-note">还没有安装伙伴。</p>
+   <Button asChild variant="outline"><a href={partnerRoute('add')}><Plus size={15}/>新增伙伴</a></Button>
+  </div>;
+  if(mode==='defaults'&&loaded&&!partner)return <div className="wd-partners" data-partners-panel><p>尚未安装此伙伴。</p><a href={partnerRoute('add')}>新增伙伴</a></div>;
   if(dedicated&&!partner)return <div className="wd-partners wd-partners-detail" data-partners-panel>{feedback}<div className="wd-partners-actions">
    {error&&<Button variant="outline" onClick={()=>void refresh()}><RefreshCw size={14}/>重新读取伙伴</Button>}
    <a className="wd-partners-back" href={partnerRoute()}><ArrowLeft size={15}/>切换伙伴</a>
@@ -507,10 +589,11 @@ export function SettingsPartners({initialPartner,initialDefaults,initialMethod,m
   return <div className={settingsPage?'wd-partners'+(dedicated?' wd-partners-detail':''):'wd-connect-form wd-partners-embedded'} data-partners-panel>
    {dedicated&&partner?<header className="wd-partners-heading wd-partners-detail-heading">
     <span className="wd-partners-avatar"><WorkspaceAvatar provider={id}/></span>
-    <div><div className="wd-partners-title"><h1>{partner.name}</h1>{!detailRoutes.length&&<Status text="未连接"/>}</div>
-     {detailRoutes.length?<div className="wd-partners-detail-status">{detailRoutes.map(route=><span key={route.method}>{route.source} <Status state={route.available?'CONNECTED':undefined} text={route.status}/></span>)}</div>:<p>选择连接方式</p>}</div>
+     <h1>{partner.name}</h1>
     <a className="wd-partners-back" href={partnerRoute()}><ArrowLeft size={15}/>切换伙伴</a>
-   </header>:<div className="wd-settings-section-header wd-partners-toolbar"><label className="wd-partners-endpoint">{settingsPage?'官方工作端':'工作端'}<NativeSelect aria-label={settingsPage?'官方工作端':'工作端'} value={id} disabled={busy||savingApi||pickingBundle||!loaded} onChange={event=>{setPartnerId(event.currentTarget.value);setDefaultsConnectionId('');setApiProviderId('');}}>{data.partners.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</NativeSelect></label>{settingsPage&&<Button variant="outline" className="wd-settings-button" disabled={busy} onClick={()=>void refresh()}><RefreshCw size={14}/>刷新状态</Button>}</div>}
+   </header>:<div className="wd-settings-section-header wd-partners-toolbar"><label className="wd-partners-endpoint">{settingsPage?'官方工作端':'工作端'}<NativeSelect aria-label={settingsPage?'官方工作端':'工作端'} value={id} disabled={busy||savingApi||pickingBundle||!loaded} onChange={event=>{setPartnerId(event.currentTarget.value);setDefaultsConnectionId('');setApiProviderId('');}}>{selectable.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</NativeSelect></label>
+    {!settingsPage&&loaded&&selectable.length<data.partners.length&&<a className="wd-partners-back" href={partnerRoute('add')}><Plus size={15}/>新增伙伴</a>}
+    {settingsPage&&<Button variant="outline" className="wd-settings-button" disabled={busy} onClick={()=>void refresh()}><RefreshCw size={14}/>刷新状态</Button>}</div>}
    {feedback}
   {partner&&mode==='defaults'&&<Panel title={partner.name+' 默认设置'}>
     {catalogUnavailable?<p role="alert">模型目录读取失败，请刷新状态。</p>:<>
@@ -525,59 +608,33 @@ export function SettingsPartners({initialPartner,initialDefaults,initialMethod,m
     </>}
   </Panel>}
   {partner&&mode!=='defaults'&&<>
-    {dedicated&&<nav className="wd-partners-filter" aria-label="连接管理">
-     <button type="button" aria-pressed={panel==='connection'} onClick={()=>setPanel('connection')}>连接设置</button>
-     <button type="button" aria-pressed={panel==='versions'} onClick={showVersions}>安装与本地版本</button>
-     <button type="button" aria-pressed={panel==='history'} onClick={()=>setPanel('history')}>连接记录</button>
+    {dedicated&&<nav className="wd-partners-methods" aria-label="伙伴设置">
+     {installed.has(id)&&<>
+      <a href={partnerRoute(id)} aria-current={panel==='connection'&&!initialMethod?'page':undefined}><Settings2 size={15}/>连接管理</a>
+      <a href={partnerRoute(id,'account')} aria-current={panel==='connection'&&initialMethod==='account'?'page':undefined}><UserRound size={15}/>官方账号</a>
+      <a href={partnerRoute(id,'api')} aria-current={panel==='connection'&&initialMethod==='api'?'page':undefined}><KeyRound size={15}/>API</a>
+     </>}
+     <a href={partnerRoute(id)+'/versions'} onClick={()=>setVersionMethod(initialMethod)} aria-current={panel==='versions'?'page':undefined}>安装与本地版本</a>
+     <a href={partnerRoute(id)+'/history'} aria-current={panel==='history'?'page':undefined}>连接记录</a>
     </nav>}
-    {(!dedicated||panel==='connection')&&<>
-    {dedicated?<Card className="wd-settings-card wd-partners-sheet gap-0 py-0 shadow-none">
-     <nav className="wd-partners-methods" aria-label="连接方式">
-      <a href={partnerRoute(id,'account')} aria-current={method==='account'?'page':undefined}><UserRound size={15}/>官方账号</a>
-      <a href={partnerRoute(id,'api')} aria-current={method==='api'?'page':undefined}><KeyRound size={15}/>API</a>
-     </nav>
-     {method==='api'?apiPanel():officialPanel()}
-    <ConnectionCatalogStatus connection={method==='api'?apiConnection:accountConnection}/>
-    </Card>:mode==='work'?officialPanel():apiPanel()}
-    {dedicated&&(detailRoutes.length>1||summary.preferred)&&<Card className="wd-settings-card wd-partners-sheet wd-partners-preferred gap-0 py-0 shadow-none">
-     <label className="wd-partners-preferred-label"><strong>默认连接</strong><NativeSelect size="sm" aria-label="默认连接" value={summary.preferred||''} disabled={blocked||catalogUnavailable}
-      onChange={event=>void perform('connection.preferred-route',{partner_id:id,route:event.currentTarget.value},'默认连接已保存。')}>
-      <option value="">自动选择</option>
-      {summary.routes.map(route=><option key={route.method} value={route.method} disabled={!route.available&&!route.preferred}>{connectionMethodLabels[route.method]}{!route.available?' · 暂不可用':''}</option>)}
-     </NativeSelect></label>
-     <p className="wd-partners-note">新调用默认使用所选连接，用量计入实际使用的连接。</p>
-     {summary.routes.some(route=>route.preferred&&!route.available)&&<p className="wd-partners-note" role="status">默认连接暂不可用。请恢复连接或选择其他方式。</p>}
-    </Card>}
-    {dedicated&&<div className="wd-partners-actions">
-     {defaultsConnection?.available&&<a className="wd-partners-back" href={'#settings/models/'+encodeURIComponent(id)+'/work~'+encodeURIComponent((method==='api'?apiConnection:accountConnection)?.id||defaultsConnection.id)}>默认模型与思考强度</a>}
-     <a className="wd-partners-back" href={'#settings/extensions/native-'+encodeURIComponent(id)}>查看原生能力</a>
-    </div>}
-    {dedicated&&connections.length>0&&<details className="wd-partners-management wd-partners-sheet"><summary>已保存的连接 · {connections.length}</summary><div className="wd-partners-management-body">
-     {connections.map(connection=>{
-      const candidate=data.accounts.find(a=>a.id===connection.account_id);
-      const row=rowsForPartner.find(c=>c.id===connection.id);
-      const label=connection.route==='account'?'官方账号':(apiProviders.find(p=>p.id===connectionProvider(connection))?.name||connectionProvider(connection))+' API';
-      return <div className="wd-partners-release" key={connection.id}><div><strong>{label}</strong> <Status state={row?.available?'CONNECTED':connection.state}
-       text={row?.available?(connection.route==='api'&&connection.state!=='VERIFIED'?'已配置':'可用'):connection.state==='DISABLED'?'已停用':row?.reason||'待启用'}/><p className="wd-partners-note">{candidate?.label}</p></div>
-       <div className="wd-partners-actions"><a className="wd-partners-back" href={partnerRoute(id,connection.route)} onClick={()=>{
-        setReleaseId(connection.release_id);if(connection.route==='api')setApiProviderId(connectionProvider(connection));else setAccountId(connection.account_id);
-       }}>管理</a>{connection.state!=='DISABLED'&&<Button variant="outline" disabled={blocked} onClick={()=>void perform('connection.disable',{connection_id:connection.id},'已停用此连接。')}>停用</Button>}</div></div>;
-     })}
-    </div></details>}
-    {dedicated&&installationNotices.length>0&&<button className="wd-partners-back" type="button" onClick={showVersions}>
-     工作端安装 · <Status state={installationNotices[0].state}/> 查看详情
-    </button>}
-    </>}
+    {!dedicated?(mode==='work'?officialPanel():apiPanel()):panel==='connection'&&
+     <Card className="wd-settings-card wd-partners-sheet gap-0 py-0 shadow-none">
+      {initialMethod==='api'?apiPanel():initialMethod==='account'?officialPanel():management()}
+     </Card>}
     {dedicated&&panel==='history'&&<ConnectionHistory id={id} name={partner.name} data={data}/>}
     {dedicated&&panel==='versions'&&<section className="wd-partners-management wd-partners-sheet"><div className="wd-partners-management-body">
-     <div ref={versions} tabIndex={-1} className="wd-partners-release"><div><strong>{endpointLabel(partner)}</strong><p className="wd-partners-note">{ready.length?'已安装工作端':'尚未安装'}</p></div>
+     <div tabIndex={-1} className="wd-partners-release"><div><strong>{endpointLabel(partner)}</strong><p className="wd-partners-note">{installed.has(id)?'已安装工作端':'尚未安装'}</p></div>
     <div className="wd-partners-actions" role="group" aria-label="工作端安装来源">
-     {ready.length?<a className="wd-partners-back" href={'#maintenance/updates/'+encodeURIComponent(id)}>选择更新版本</a>:
+     {installed.has(id)?<a className="wd-partners-back" href={'#maintenance/updates/'+encodeURIComponent(id)}>选择更新版本</a>:
       <Button variant="outline" disabled={installBlocked} onClick={()=>void installComponent(false)}>联网安装</Button>}
      <Button variant="outline" disabled={installBlocked} onClick={()=>void installComponent(true)}>{pickingBundle?'正在选择补充包…':'导入本地补充包'}</Button>
     </div></div>
     {removalBlocked&&<p className="wd-partners-note">此工作端仍有登录或工作待完成，请先处理后再卸载。</p>}
-    {releases.map(target=><div key={target.id} className="wd-partners-release"><div><strong>{endpointLabel(partner,target)} {target.version}</strong> <Status state={target.state}/>{release?.id===target.id&&<p className="wd-partners-note">本页所选版本</p>}</div><div className="wd-partners-actions">{usable(target)&&<Button variant="outline" disabled={blocked} onClick={()=>void useRelease(target)}>使用此版本</Button>}{target.state==='DISABLED'?<Button variant="outline" disabled={blocked} onClick={()=>void perform('component.enable',{release_id:target.id},'已启用工作端。')}>启用</Button>:<Button variant="outline" disabled={blocked||!usable(target)} onClick={()=>void perform('component.disable',{release_id:target.id},'已停用工作端。')}>停用</Button>}<Button variant="outline" disabled={blocked||removalBlocked||target.managed===false||target.state==='REMOVED'} onClick={()=>setRemove(target)}>卸载</Button></div></div>)}
+    {ready.length>1&&detailRoutes.length>1&&<label className="wd-partners-preferred-label">切换版本的连接
+     <NativeSelect size="sm" aria-label="切换版本的连接" disabled={blocked} value={method} onChange={e=>{setReleaseId('');setVersionMethod(e.currentTarget.value as ConnectionMethod);}}>
+      {detailRoutes.map(route=><option value={route.method} key={route.method}>{route.source}</option>)}
+     </NativeSelect></label>}
+    {releases.map(target=><div key={target.id} className="wd-partners-release"><div><strong>{endpointLabel(partner,target)} {target.version}</strong> <Status state={target.state}/>{release?.id===target.id&&<p className="wd-partners-note">本页所选版本</p>}</div><div className="wd-partners-actions">{usable(target)&&<Button variant="outline" disabled={blocked||removalBlocked} onClick={()=>void useRelease(target)}>使用此版本</Button>}{target.state==='DISABLED'?<Button variant="outline" disabled={blocked} onClick={()=>void perform('component.enable',{release_id:target.id},'已启用工作端。')}>启用</Button>:<Button variant="outline" disabled={blocked||!usable(target)} onClick={()=>void perform('component.disable',{release_id:target.id},'已停用工作端。')}>停用</Button>}<Button variant="outline" disabled={blocked||removalBlocked||target.managed===false||target.state==='REMOVED'} onClick={()=>setRemove(target)}>卸载</Button></div></div>)}
     {remove&&<div className="wd-partners-confirm" role="group" aria-label="确认卸载组件"><strong>卸载 {partner.name} {remove.version}？</strong><p>{remove.path}</p><p>先停用引用此版本的 {connections.filter(c=>c.release_id===remove.id&&c.state!=='DISABLED').length} 条连接，再移除此版本的程序；项目、成果、账号与会话记录保留。恢复时可能需要重新下载该版本。仍有运行中或结果未知的任务时无法卸载。</p><div className="wd-partners-actions"><Button variant="outline" disabled={blocked} onClick={()=>setRemove(null)}>保留</Button><Button variant="destructive" disabled={blocked||removalBlocked} onClick={()=>void removeRelease(remove)}>确认卸载</Button></div></div>}
     {installationNotices.map(op=><div key={op.id} className="wd-partners-operation">
      {installing(op)&&activeOperation(op.state)?<InstallProgress op={op} name={partner.name}/>:<Status state={op.state}/>}

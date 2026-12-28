@@ -98,14 +98,19 @@ def destination_member(service, db, payload, model, effort):
     if effort != 'default' and effort not in (item.get('efforts') or ()):
         raise ValueError(f'型号「{item["id"]}」未提供所要求的思考强度「{effort}」。')
     tiers = item.get('tiers') or ('standard',)
+    if payload.get('tier') == 'fast' and ('fast' not in tiers or
+            row['provider'] != 'codex' or row.get('route') != 'account' or
+            payload.get('selected_model') != item['id'] or payload.get('selected_effort') != effort):
+        raise ValueError('新聊天的型号、思考强度或快速模式与本轮设置不符，请重新选择。')
     return {'provider': row['provider'], 'model': item['id'], 'effort': effort,
-            'tier': 'standard' if 'standard' in tiers else tiers[0],
+            'tier': payload.get('tier') or ('standard' if 'standard' in tiers else tiers[0]),
             'connection_id': row['id'], 'connection_revision': str(row['revision'])}
 
 
 def execute(service, db, payload):
     required = {'chat_id', 'channel', 'revision', 'side', 'text'}
-    optional = {'work_id', 'connection_id', 'connection_revision', 'quotes', 'object_references', 'targets', 'method', 'partner_access'}
+    speed = {'tier', 'selected_model', 'selected_effort'}
+    optional = {'work_id', 'connection_id', 'connection_revision', 'quotes', 'object_references', 'targets', 'method', 'partner_access'} | speed
     if (not required <= set(payload) <= required | optional or payload['side'] not in ('chat', 'work')
             or ('connection_id' in payload) != ('connection_revision' in payload)):
         raise ValueError('请核对新聊天指令的来源和所选连接。')
@@ -114,6 +119,11 @@ def execute(service, db, payload):
     if identify(text):
         raise ValueError('新聊天交接不能包含受限内容。请在对应的伙伴私聊中接续。')
     title, model, effort, goal = intent(text)
+    if speed.intersection(payload):
+        if payload.get('tier') != 'fast' or not payload.get('connection_id') or payload.get('work_id'):
+            raise ValueError('请为新聊天选择支持快速模式的工作端。')
+        model = model or bounded_text(payload.get('selected_model'), '模型型号', 200)
+        effort = effort or bounded_text(payload.get('selected_effort'), '思考强度', 200)
     chats = service.workspace_chats
     original = chats.chat(db, payload['chat_id'])
     room = chats.room(db, original['id'], payload['channel'])
@@ -143,7 +153,7 @@ def execute(service, db, payload):
         spec = service.store.task(work['task_id'], db)['spec']
         binding = spec.get('partner_connection') or {}
         member = {'provider': spec['provider'], 'model': spec['model'], 'effort': spec['effort'],
-                  'tier': spec.get('tier', 'standard'), 'connection_id': binding.get('id'),
+                  'tier': 'standard', 'connection_id': binding.get('id'),
                   'connection_revision': str(binding.get('revision'))}
         if model or effort or 'connection_id' in payload:
             selected = {**payload, 'connection_id': payload.get('connection_id', binding.get('id')),
@@ -206,7 +216,7 @@ def execute(service, db, payload):
                     permissions['confirm_full_access'] = True
             dispatch = service.workspace_work.send(db, {**arguments, 'side': 'work',
                 'targets': payload.get('targets', []), 'references': payload.get('quotes', []), 'deliver': True,
-                'partner_id': member['provider'], 'model': member['model'], 'effort': member['effort'],
+                'partner_id': member['provider'], 'model': member['model'], 'effort': member['effort'], 'tier': member['tier'],
                 'connection_id': member['connection_id'], 'connection_revision': member['connection_revision'],
                 **permissions})
             detail['href'] = href + '/task/' + quote(dispatch['id'], safe='')

@@ -207,9 +207,9 @@ function AvailableUpdates({className}:{className:string}){
     const abort=new AbortController();
     let sequence=0;
     function show(view:UpdateSummary){
-      const updates=view?.last_check_id?view.agents?.filter(agent=>agent.state==='AVAILABLE'&&agent.pending===true):[];
+      const updates=view?.agents?.filter(agent=>agent.pending===true&&(agent.state==='EXPIRED'||agent.state==='AVAILABLE'&&!!view.last_check_id));
       setSummary((updates||[]).map(agent=>[
-        agent.name,[agent.current_version,agent.latest_version].filter(Boolean).join(' → '),agent.message
+        agent.name,agent.state==='EXPIRED'?agent.message||'需要重新检查版本':[agent.current_version,agent.latest_version].filter(Boolean).join(' → ')
       ].filter(Boolean).join(' · ')).join('\n'));
     }
     // Read the saved schedule only. Checks, downloads and installs belong to
@@ -225,6 +225,7 @@ function AvailableUpdates({className}:{className:string}){
     function changed(event:Event){++sequence;show((event as CustomEvent<UpdateSummary>).detail);}
     window.addEventListener('workdesk:official-updates',changed);
     window.addEventListener('workdesk:inbox-changed',read);
+    window.addEventListener('workdesk:installed-partners',read);
     document.addEventListener('visibilitychange',read);
     const timer=window.setInterval(read,30000);
     void read();
@@ -233,10 +234,11 @@ function AvailableUpdates({className}:{className:string}){
       document.removeEventListener('visibilitychange',read);
       window.removeEventListener('workdesk:official-updates',changed);
       window.removeEventListener('workdesk:inbox-changed',read);
+      window.removeEventListener('workdesk:installed-partners',read);
     };
   },[]);
   return summary?<a className={className} href="#maintenance/updates" aria-label="查看可用更新"
-    title={'可用更新\n'+summary}><Download aria-hidden="true"/></a>:null;
+    title={'更新提醒\n'+summary}><Download aria-hidden="true"/></a>:null;
 }
 
 export function WorkspaceRail({home=false,account}:{home?:boolean;account:ReactNode}){

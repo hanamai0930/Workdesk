@@ -1,10 +1,10 @@
 import {useLayoutEffect,useRef,useState} from 'react';
 import {coreClient} from '../core/client';
-import {Settings2,X} from 'lucide-react';
+import {Settings2,X,Zap} from 'lucide-react';
 import {connectionName,partnerDisplayName as partnerName} from '../lib/partner-labels';
 import {PartnerModelSelect} from '../components/partner-model-select';
 import {WorkspaceAvatar} from './workspace-avatar';
-import {availablePermissions,confirmedAccess,effortLabel,effortLevels,effectiveTurn,selectedTurn,selectionFor,selectionStamp,type AccessConfirmations,type Choice,type Side,type TurnSelection,type TurnSelections} from './workspace-chat-data';
+import {availablePermissions,confirmedAccess,effortLabel,effortLevels,effectiveTurn,selectedTurn,selectionFor,selectionStamp,supportsFast,type AccessConfirmations,type Choice,type Side,type TurnSelection,type TurnSelections} from './workspace-chat-data';
 import './workspace-turn-config.css';
 
 export const workSlot='work';
@@ -31,8 +31,8 @@ export function WorkspaceTurnConfig({side,pureChat,grouped,partners,panel,onSetu
   const title={session:strings[side],people:'本轮回复伙伴',model:'本轮模型与思考',permission:'本轮操作权限'}[panel];
   const dialog=useRef<HTMLDialogElement>(null);
   const permissionField=useRef<HTMLSelectElement>(null);
-  const [active,setActive]=useState(current||recipients[0]||partners.find(id=>choices.some(item=>item.member.provider===id))||partners[0]);
-  const [selected,setSelected]=useState(recipients);
+  const [active,setActive]=useState(current&&partners.includes(current)?current:recipients.find(id=>partners.includes(id))||partners.find(id=>choices.some(item=>item.member.provider===id))||partners[0]||'');
+  const [selected,setSelected]=useState(()=>recipients.filter(id=>partners.includes(id)));
   const [changes,setChanges]=useState<Changes>({});
   const [accepted,setAccepted]=useState<AccessConfirmations>(confirmation||{});
   useLayoutEffect(()=>{
@@ -66,21 +66,22 @@ export function WorkspaceTurnConfig({side,pureChat,grouped,partners,panel,onSetu
   const source=edited!==undefined&&!anotherPartner?'待保存':!explicit||anotherPartner?'沿用伙伴默认':
     prepared[slot]?'当前选择':handoff?'沿用 Chat 配置':'已保存';
   const effort=effortLevels(options.find(model=>model.id===value?.member.model)?.efforts);
+  const fast=supportsFast(value,value?.member.model);
   const workTurn=side==='work'?effectiveTurn(choices,side,resolveSlot(workSlot),!grouped?defaultChoice(partners[0]):undefined):undefined;
   const cardKey=active+'/'+value?.member.model;
   const card=profiles?.[cardKey];
   const [profileStatus,setProfileStatus]=useState('');
   const [saving,setSaving]=useState(false);
   const allowed=partners.filter(id=>['discuss','execute'].includes(resolveSlot(id)?.invitation||''));
-  const approvals=panel==='model'||panel==='people'?[]:side==='work'?(workTurn?.requiresConfirmation?[workTurn]:[]):pureChat?[]:
-    [...new Set([...selected,...allowed])].flatMap(id=>{
+  const approvals=panel==='people'?[]:side==='work'?(workTurn?.requiresConfirmation?[workTurn]:[]):pureChat?[]:
+    [...new Set([...selected,...allowed,...Object.keys(changes)])].flatMap(id=>{
       if(apiReplies.includes(id))return [];
       const item=effectiveTurn(choices.filter(choice=>choice.member.provider===id),'chat',resolveSlot(id),defaultChoice(id));
       return item?.requiresConfirmation?[item]:[];
     });
   const confirmed=approvals.every(item=>confirmedAccess(item,accepted));
   const editsValid=Object.values(changes).every(value=>!value||!!effectiveTurn(choices,side,value));
-  const canApply=editsValid&&confirmed&&(panel==='model'?Object.keys(changes).length>0:
+  const canApply=editsValid&&confirmed&&(panel==='model'?Object.keys(changes).length>0||approvals.length>0:
     Object.keys(changes).length>0||side==='chat'&&grouped||
     !!(side==='work'?workTurn:value)
   );
@@ -92,6 +93,12 @@ export function WorkspaceTurnConfig({side,pureChat,grouped,partners,panel,onSetu
   function choose(choice:Choice,update?:Partial<TurnSelection>) {
     change(selectionFor(choice,side,{invitation:explicit?.invitation,retryOnce:explicit?.retryOnce,...update}));
   }
+
+  if(!partners.length)return <dialog className="wd-turn-dialog" aria-label="伙伴安装" ref={dialog} onCancel={event=>{event.preventDefault();onCancel();}}>
+    <div className="wd-turn-panel"><p>当前没有可选的已安装伙伴。</p>
+      <div className="wd-turn-footer"><a href="#settings/partners/add" onClick={onCancel}>新增伙伴</a><button type="button" className="secondary" onClick={onCancel}>关闭</button></div>
+    </div>
+  </dialog>;
 
   if(panel==='people'){
     const available=(id:string)=>choices.some(item=>item.member.provider===id)||!!(chatApi?.[id]?.unavailable||chatApi?.[id]?.preferred);
@@ -133,7 +140,7 @@ export function WorkspaceTurnConfig({side,pureChat,grouped,partners,panel,onSetu
     <header className="wd-turn-head"><h2>{title}</h2><button className="ico" type="button" aria-label="关闭配置" onClick={onCancel}><X/></button></header>
     <div className={'wd-turn-layout'+(partners.length>1?' grouped':'')}>
       {partners.length>1&&<aside className="wd-turn-people" aria-label="选择伙伴">{partners.map(id=>{
-        const available=choices.some(item=>item.member.provider===id)||chatApi?.[id]?.unavailable;
+        const available=choices.some(item=>item.member.provider===id)||chatApi?.[id]?.unavailable||chatApi?.[id]?.preferred;
         return <button type="button" key={id} aria-pressed={id===active} onClick={()=>setActive(id)}>
           <WorkspaceAvatar provider={id}/><span className="cut">{partnerName(id)}</span>
           {(!available||selected.includes(id)||pickedWork===id)&&<small>{!available?'无连接':side==='work'?'执行伙伴':'已点名'}</small>}
@@ -146,7 +153,15 @@ export function WorkspaceTurnConfig({side,pureChat,grouped,partners,panel,onSetu
           {sessionMode&&grouped&&side==='work'&&value&&pickedWork!==active&&<button className="chip" type="button" onClick={()=>choose(value,value.settings)}>设为执行伙伴</button>}
         </div>
         {reason&&<p className="sub">{reason}。{api?.key_label||'API'} 按用量计费。{sessionMode&&own.length>0&&'下方配置适用于工作端。'}</p>}
-        {!sessionMode&&reason?null:!sessionMode&&own.length>0&&!value?
+        {!sessionMode&&reason?<div className="wd-turn-fields">
+          {!focusPermission&&<div className="wd-turn-model-row">
+            <div className="wd-model-field">模型型号<span>{api?.member.model||'API'}</span></div>
+            <label>思考强度<select aria-label="思考强度" disabled><option>API 默认</option></select></label>
+            <label><span><Zap size={14} aria-hidden="true"/> 快速模式</span><select aria-label="快速模式" disabled><option>不可用</option></select></label>
+          </div>}
+          {value?.member.tier==='fast'&&<button type="button" className="chip" onClick={()=>choose(value,{...value.settings,tier:'standard'})}>关闭本轮快速模式</button>}
+          <div className="wd-turn-permission"><b>操作权限</b><p>本轮通过 API 回复，不执行本机操作。</p></div>
+        </div>:!sessionMode&&own.length>0&&!value?
           <button type="button" className="chip" onClick={onSetup}>在会话设置中选择连接</button>:
           own.length>0?<div className="wd-turn-fields">
           {sessionMode&&<label>连接<select aria-label={side==='chat'?'点名 '+partnerName(active):'执行连接'} value={value?.connection.id||''} onChange={event=>{
@@ -162,11 +177,19 @@ export function WorkspaceTurnConfig({side,pureChat,grouped,partners,panel,onSetu
           </select></label>}
           {!focusPermission&&<div className="wd-turn-model-row">
             <div className="wd-model-field">模型型号<PartnerModelSelect key={value?.connection.id} label="模型型号" models={options} value={value?.member.model||''} disabled={!value}
-              onChange={model=>value&&choose(value,{model,access:value.settings.access})}/></div>
+              onChange={model=>value&&choose(value,{model,access:value.settings.access,
+                tier:value.settings.tier==='fast'&&supportsFast(value,model)?'fast':'standard'})}/></div>
             <label>思考强度<select aria-label="思考强度" value={value?.member.effort||'default'} disabled={!value||!effort.length}
               onChange={event=>value&&choose(value,{...value.settings,effort:event.target.value})}>
               <option value="default">工作端默认</option>{effort.map(level=><option key={level} value={level}>{effortLabel(level)}</option>)}
             </select></label>
+            {!sessionMode&&<label className="wd-turn-speed"><span><Zap size={14} aria-hidden="true"/> 快速模式</span>
+              <select aria-label="快速模式" value={fast?value?.member.tier:'unavailable'} disabled={!fast}
+                onChange={event=>value&&choose(value,{...value.settings,tier:event.target.value==='fast'?'fast':'standard'})}>
+                {fast?<><option value="standard">关闭</option><option value="fast">开启</option></>:<option value="unavailable">此型号或连接不可用</option>}
+              </select>
+              {value?.member.tier==='fast'&&<small>仅本轮开启，可能消耗更多额度。</small>}
+            </label>}
           </div>}
           {sessionMode&&side==='chat'&&value&&<details className="wd-invites" key={cardKey}>
             <summary>协作邀请与能力简介</summary>
@@ -192,7 +215,7 @@ export function WorkspaceTurnConfig({side,pureChat,grouped,partners,panel,onSetu
               finally{setSaving(false);}
             }}>保存型号简介</button><small role="status">{profileStatus}</small>
           </details>}
-          {panel!=='model'&&<div className="wd-turn-permission">
+          <div className="wd-turn-permission">
             {!pureChat?<>
               <label>操作权限<select ref={permissionField} aria-label="操作权限" value={value?.value.access||''} disabled={!value||!modes.length}
                 onChange={event=>{
@@ -206,8 +229,8 @@ export function WorkspaceTurnConfig({side,pureChat,grouped,partners,panel,onSetu
                 {modes.map(mode=><option key={mode.id} value={mode.id}>{mode.name}{mode.id===(value?.connection.work_access||'workspace')?'（连接默认）':''}</option>)}
               </select></label>
               <small>{value&&!value.settings.access&&'沿用连接默认权限。'}{modes.find(mode=>mode.id===value?.value.access)?.description}</small>
-            </>:<p>纯聊天保存对话。转为正式工作区后可设置委托权限。</p>}
-          </div>}
+            </>:<><b>操作权限</b><p>纯聊天不执行本机操作。转为正式工作区后可设置权限。</p></>}
+          </div>
         </div>:!reason&&<div className="wd-turn-unavailable"><p>请先连接 {partnerName(active)}。</p><a href={'#settings/partners/'+encodeURIComponent(active)} onClick={onCancel}>查看伙伴连接</a></div>}
         {approvals.map(item=><label className="wd-turn-confirm" key={item.member.provider}>
           <input type="checkbox" checked={confirmedAccess(item,accepted)} onChange={event=>{

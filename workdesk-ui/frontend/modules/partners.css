@@ -40,8 +40,7 @@
   .wd-partners .wd-partners-detail-heading h1 { font-size:25px; }
   .wd-partners-detail-heading .wd-partners-back { margin-left:auto;flex:none;white-space:nowrap; }
   .wd-partners-detail-heading>div {min-width:0;overflow-wrap:anywhere;}
-  .wd-partners-title,.wd-partners-person,.wd-partners-row-next,.wd-partners-back { display:inline-flex; align-items:center; gap:8px; min-width:0; }
-  .wd-partners-title { flex-wrap:wrap; }
+  .wd-partners-person,.wd-partners-row-next,.wd-partners-back { display:inline-flex; align-items:center; gap:8px; min-width:0; }
   .wd-partners-avatar { display:inline-flex; flex:none; }
   .wd-partners-avatar .av { display:grid; place-items:center; flex:none; width:34px; height:34px; border-radius:8px; background:var(--tint); color:var(--fg); font-size:13px; font-weight:700; }
   .wd-partners-avatar img { width:22px; height:22px; object-fit:contain; }
@@ -54,10 +53,10 @@
   .wd-partners-filter { display:flex; flex-wrap:wrap; gap:2px; padding:3px; border:1px solid var(--wk-line); border-radius:8px; background:var(--wk-soft); }
   .wd-partners .wd-partners-filter button { padding:4px 9px; min-height:28px; border-radius:5px; color:var(--wk-muted); font-size:13px; white-space:nowrap; }
   .wd-partners .wd-partners-filter button[aria-pressed="true"] { background:var(--wk-bg); color:var(--wk-action); font-weight:600; }
-  .wd-partners label.wd-partners-search { display:flex; align-items:center; gap:8px; width:min(100%,250px); padding:4px 8px; border:1px solid var(--wk-line); border-radius:7px; background:var(--wk-bg); }
-  .wd-partners-search svg { flex:none; color:var(--wk-muted); }
-  .wd-partners-search input { background:transparent; border:0; padding:2px; color:var(--wk-text); }
-  .wd-partners-search:focus-within { outline:1px solid var(--wk-action); }
+  .wd-partners-heading .wd-partners-back { margin-left:auto; white-space:nowrap; }
+  .wd-partners-back.wd-partners-add { gap:5px; padding:7px 12px; border-radius:7px; background:var(--wk-action); color:var(--wk-bg); font-weight:600; }
+  .wd-partners-back.wd-partners-add:hover { filter:brightness(1.08); }
+  .wd-partners .wd-partners-add-row { grid-template-columns:minmax(0,1fr) auto; }
   .wd-partners-list-row { display:grid; grid-template-columns:minmax(0,1.4fr) minmax(75px,.75fr) minmax(0,1fr) auto; align-items:center; min-height:59px; gap:10px; padding:7px 16px; color:var(--wk-text); }
   .wd-partners-list-row+.wd-partners-list-row { border-top:1px solid var(--wk-line); }
   .wd-partners-list-row:hover { background:var(--wk-soft); }
@@ -70,18 +69,24 @@
   .wd-partners-route-default { flex:none; padding:0 5px; border-radius:4px; background:var(--wk-soft); color:var(--wk-action); font-size:11px; white-space:nowrap; }
   .wd-partners-row-next { justify-self:end; color:var(--wk-action); font-size:12px; white-space:nowrap; }
   .wd-partners-list-empty { margin:0; padding:22px 16px; color:var(--wk-muted); text-align:center; }
-  .wd-partners-methods { display:flex; align-items:center; gap:17px; padding:0 18px; border-bottom:1px solid var(--wk-line); }
+  .wd-partners-methods { display:flex; align-items:center; gap:0 20px; flex-wrap:wrap; border-bottom:1px solid var(--wk-line); }
   .wd-partners-methods a { display:flex; gap:6px; align-items:center; min-height:43px; padding:4px 2px; border-bottom:2px solid transparent; color:var(--wk-muted); font-size:13px; font-weight:600; }
+  .wd-partners-methods a:nth-last-child(2):not(:first-child) { margin-left:auto; }
   .wd-partners-methods a[aria-current="page"] { border-color:var(--wk-action); color:var(--wk-action); }
   .wd-partners-method-heading { display:flex; flex-wrap:wrap; justify-content:space-between; gap:9px; align-items:flex-start; }
   .wd-partners .wd-partners-method-heading h2 { margin:0; color:var(--wk-text); font-size:16px; font-weight:650; }
-  .wd-partners-detail-status { display:flex; flex-wrap:wrap; align-items:center; gap:5px 14px; margin-top:4px; color:var(--wk-muted); font-size:13px; }
-  .wd-partners-detail-status>span { display:inline-flex; align-items:center; flex-wrap:wrap; gap:5px; }
-  .wd-partners-preferred { padding:12px 16px; }
+  .wd-partners-managed { min-width:0; }
+  .wd-partners-managed+.wd-partners-managed,.wd-partners-preference+.wd-partners-managed { padding-top:16px; border-top:1px solid var(--wk-line); }
+  .wd-partners-managed .wd-partners-release { align-items:center; }
+  .wd-partners-managed .wd-partners-note { margin-top:3px; }
+  .wd-partners-config { display:grid; min-width:0; gap:14px; margin-top:14px; padding:16px; background:var(--wk-soft); border-radius:9px; }
+  .wd-partners-config-title,.wd-partners-config form { display:flex; align-items:center; justify-content:space-between; gap:8px 14px; flex-wrap:wrap; }
+  .wd-partners-config form input { flex:1 1 160px; min-width:0; }
+  .wd-partners-config-title .wd-partners-note { margin:0; font-size:12px; }
+  .wd-partners-config-title .wd-partners-filter { align-self:start; }
   .wd-partners .wd-partners-preferred-label { grid-template-columns:minmax(0,1fr) minmax(130px,196px); align-items:center; }
   .wd-partners-detail .wd-partners-panel-body { padding:16px 18px 18px; }
   .wd-partners-install-callout { display:flex; align-items:center; flex-wrap:wrap; justify-content:space-between; gap:8px; padding:9px 11px; border-radius:7px; background:var(--wk-soft); }
-  .wd-partners-connection-options { padding-top:10px; border-top:1px solid var(--wk-line); }
   .wd-partners-sheet summary { font-weight:600; }
   .wd-partners :is(.wd-partners-filter button,.wd-partners-methods a,.wd-partners-list-row,.wd-partners-back):focus-visible { outline:2px solid var(--wk-action); outline-offset:-2px; }
   .wd-partners-endpoint { width:min(100%,420px); }
@@ -202,6 +207,8 @@
     .wd-partners-detail-heading .av img { width:25px; height:25px; }
     .wd-partners .wd-partners-detail-heading h1 { font-size:21px; }
     .wd-partners-detail .wd-partners-panel-body { padding:12px; }
-    .wd-partners-methods { padding-inline:12px; }
+    .wd-partners-methods { gap:0 12px; }
+    .wd-partners-methods a:nth-last-child(2):not(:first-child) { margin-left:0; }
+    .wd-partners-config { padding:12px; }
   }
 }

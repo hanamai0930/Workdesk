@@ -1,4 +1,4 @@
-"""Versioned, project-scoped retrieval over the existing local resource library."""
+"""Versioned, library-local retrieval over the existing local resource library."""
 import base64
 from collections import Counter
 import hashlib
@@ -12,7 +12,6 @@ from .store import canonical
 
 ENGINE = 'corpus-lsa/1'
 INDEX_VERSION = 'resource-passages/1'
-SCOPE = 'knowledge_scope_v1'
 INDEX = 'knowledge_passages_v1'
 MODEL = 'knowledge_collection_lsa_v1'
 
@@ -31,7 +30,10 @@ def put_object(db, kind, identity, value):
 def scope(db, project_id):
     if not db.execute('SELECT 1 FROM projects WHERE id=?', (valid_id(project_id),)).fetchone():
         raise ValueError('未找到所选项目。')
-    return get_object(db, SCOPE, project_id) or {'project_id': project_id, 'revision': 0, 'collection_ids': []}
+    # Old per-project grants no longer restrict reading. Keep the response
+    # fields for previously saved references and older read-only clients.
+    ids = [row[0] for row in db.execute('SELECT id FROM resource_space_collections ORDER BY id').fetchall()]
+    return {'project_id': project_id, 'revision': 0, 'authorization_id': '', 'collection_ids': ids}
 
 
 def collection_ids(ids):
@@ -40,26 +42,11 @@ def collection_ids(ids):
     return sorted({valid_id(value) for value in ids})
 
 
-def save_scope(db, payload, command_id):
-    if set(payload) != {'project_id', 'collection_ids', 'revision', 'confirm'} or payload['confirm'] is not True:
-        raise ValueError('请确认该项目可以使用的知识库。')
-    grant = scope(db, payload['project_id'])
-    if type(payload['revision']) is not int or grant['revision'] != payload['revision']:
-        raise ValueError('项目知识库授权已变更，请重新读取。')
-    ids = collection_ids(payload['collection_ids'])
-    for identity in ids:
-        if not db.execute('SELECT 1 FROM resource_space_collections WHERE id=?', (identity,)).fetchone():
-            raise ValueError('所选知识库不存在。')
-    grant.update(collection_ids=ids, revision=grant['revision'] + 1, authorization_id=command_id)
-    put_object(db, SCOPE, grant['project_id'], grant)
-    return {'scope': grant, 'no_dispatch': True}
-
-
 def selected(db, project_id, ids):
     grant = scope(db, project_id)
     ids = collection_ids(ids)
     if not ids or not set(ids).issubset(grant['collection_ids']):
-        raise ValueError('请选择该项目已获准使用的知识库。')
+        raise ValueError('请选择当前资料库中的知识方向。')
     return grant, ids
 
 
@@ -280,7 +267,7 @@ def freeze_turn_sources(service, db, project_id, references):
     for reference in references:
         match = verify_citation(db, project_id, reference)
         if match['state'] != 'CURRENT':
-            raise ValueError('原文已变化或超出当前项目授权，请重新选择。')
+            raise ValueError('原文已变化或不属于本次引用范围，请重新选择。')
         origin = get_object(db, 'knowledge_origin_v1', reference['source_id'])
         if origin and not ResourceSpace.origin_current(service, db, origin):
             raise ValueError('知识条目的原文已变化或不再允许共享，请重新选择。')

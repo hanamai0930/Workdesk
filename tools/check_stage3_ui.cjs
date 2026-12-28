@@ -32,13 +32,9 @@ const {chromium} = require(require.resolve('playwright',{paths:[
       await page.screenshot({path:path.join(fixture,'computer-tools.png')});
     }else if(batch==='C'){
       await page.goto('http://127.0.0.1:'+state.port+'/s/'+state.token+'/#resources/knowledge');
-      const panel=page.getByRole('region',{name:'项目知识检索'});
-      await panel.getByLabel('检索项目').selectOption(config.default_project_id);
-      await panel.getByLabel('检索方式').selectOption('keyword');
-      await panel.getByLabel('检索内容').fill('报销');
-      await panel.getByRole('button',{name:'检索',exact:true}).click();
-      const source=panel.locator('[data-knowledge-source]').first();
-      await source.getByRole('button',{name:'核对引用'}).click();
+      await page.getByRole('searchbox',{name:'搜索知识库'}).fill('报销');
+      await page.locator('.wd-knowledge-entry').first().waitFor();
+      if(await page.locator('.wd-knowledge-access').count())throw Error('旧授权面板仍在');
       await page.screenshot({path:path.join(fixture,'knowledge.png')});
       await page.goto('http://127.0.0.1:'+state.port+'/s/'+state.token+'/#resources/memory?project_id='+config.default_project_id);
       await page.getByText('样本决定汇总',{exact:true}).first().waitFor();

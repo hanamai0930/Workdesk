@@ -16,8 +16,10 @@ import (
 func updateInboxFixture(t *testing.T) *App {
 	t.Helper()
 	a := officialScheduleFixture(t)
+	localPartnerReleaseVersion(t, a, "claude", "1.0.0")
+	localPartnerReleaseVersion(t, a, "qwen", "1.0.0")
 	runScheduleSQL(t, a,
-		"ALTER TABLE tasks ADD COLUMN title TEXT", "ALTER TABLE tasks ADD COLUMN project_id TEXT",
+		"ALTER TABLE projects ADD COLUMN name TEXT", "ALTER TABLE tasks ADD COLUMN title TEXT", "ALTER TABLE tasks ADD COLUMN project_id TEXT",
 		"ALTER TABLE attempts ADD COLUMN started REAL", "ALTER TABLE attempts ADD COLUMN stop_requested INTEGER DEFAULT 0",
 		"CREATE TABLE approvals(id TEXT,state TEXT,task_id TEXT,attempt_id TEXT,created REAL)",
 		"CREATE TABLE native_requests(id TEXT,state TEXT,task_id TEXT,attempt_id TEXT,created REAL)")
@@ -123,6 +125,21 @@ func TestOfficialApplyExactSelectionAndRelease(t *testing.T) {
 	at := time.Now().Unix()
 	claude, qwen := checkedAgent("claude", "1.3.0"), checkedAgent("qwen", "1.4.0")
 	history := localPartnerReleaseVersion(t, a, "claude", "1.1.0")
+	current := localPartnerReleaseVersion(t, a, "claude", "1.0.0")
+	bind := func(id string, snapshot map[string]any) string {
+		putPartnerFixture(t, a, "connection", map[string]any{"id": "active", "partner_id": "claude", "state": "VERIFIED", "release_id": id, "release_snapshot": snapshot, "route": "account"})
+		s, err := a.DB.OpenSession(false)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer s.Rollback()
+		connections, err := agentConnections(s, "claude")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return agentBaseline(connections)
+	}
+	claude.Baseline = bind(current.ID, partnerReleaseView(current))
 	claude.Targets[1].ReleaseID = history.ID
 	check := finishOfflineCheck(t, a, []officialAgentUpdate{claude, qwen}, at)
 	var jobs []officialUpdateRecord
@@ -184,6 +201,7 @@ func TestOfficialApplyExactSelectionAndRelease(t *testing.T) {
 		if agent.PartnerID != "claude" || agent.LatestVersion != "1.1.0" || agent.ReleaseID != history.ID {
 			t.Fatal("wrong target", agent)
 		}
+		agent.Baseline = bind(history.ID, partnerReleaseView(history))
 		agent.State = "INSTALLED"
 		agent.CurrentVersion = agent.LatestVersion
 		return agent, nil

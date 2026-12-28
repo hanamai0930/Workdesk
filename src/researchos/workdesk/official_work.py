@@ -138,7 +138,8 @@ def send(service, db, payload, *, cooperative=None, workspace_relocated=False,wo
                 raise ValueError('所选模型不支持当前会话的权限设置。')
             spec.update(provider=binding['provider'],partner_connection=dict(binding),independent_service=partner_task.descriptor(binding))
             spec.pop('execution_resource',None)
-        changed_partner = partner and (model_change or any(spec.get(k) != binding.get(k) for k in ('model','effort')))
+        changed_partner = partner and (model_change or any(spec.get(k) != binding.get(k) for k in ('model','effort'))
+                                       or spec.get('tier','standard') != binding.get('tier','standard'))
         if changed_partner:
             spec['partner_connection'] = dict(binding)
         if not partner or changed_partner:

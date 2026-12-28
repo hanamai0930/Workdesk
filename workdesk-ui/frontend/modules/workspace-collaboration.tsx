@@ -129,6 +129,10 @@ export function WorkspaceCollaboration({ref,currentProvider,currentConnection,se
   }
   useImperativeHandle(ref,()=>({show,async sendPrepared(){
     if(!prepared.current||busy||pending||disabled||!text||text.length>8000)throw Error('请检查本轮分工与委托内容。');
+    if(prepared.current.bindings.some(({member})=>!member||!options.some(item=>
+      item.member.provider===member.provider&&item.connection.id===member.connection_id&&
+      item.member.connection_revision===member.connection_revision&&item.models.some(model=>model.id===member.model))))
+      throw Error('分工中的伙伴、连接或型号已不可用，请重新选择。草稿已保留。');
     const id=crypto.randomUUID();
     draftSource.current=instruction;
     try {

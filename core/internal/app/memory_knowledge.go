@@ -12,19 +12,15 @@ import (
 	"workdesk/core/internal/storage"
 )
 
-// Only explicitly granted, live knowledge pages qualify. No reindex, network
-// call, grant write, or fallback from an empty scope to the whole library.
+// The active library is the storage boundary. A supplied project still has
+// to exist, but its legacy grant is no longer a filter. Only live knowledge
+// pages can be recalled, never ordinary resources or files.
 const knowledgePagesSQL = `
-SELECT r.id,r.revision,r.collection_id,r.title,r.body,
-       json_extract(g.data,'$.revision'),json_extract(g.data,'$.authorization_id')
-FROM projects p
-JOIN collaboration g ON g.kind='knowledge_scope_v1' AND g.id='knowledge_scope_v1:'||p.id
-JOIN json_each(g.data,'$.collection_ids') c
-JOIN resource_space_collections a ON a.id=c.value
-JOIN resource_space_items r ON r.collection_id=a.id
-WHERE p.id=? AND json_extract(g.data,'$.project_id')=p.id
-  AND json_type(g.data,'$.collection_ids')='array'
-  AND json_extract(g.data,'$.revision')>0 AND json_extract(g.data,'$.authorization_id')<>''
+SELECT r.id,r.revision,r.collection_id,r.title,r.body,0,''
+FROM resource_space_items r
+JOIN resource_space_collections a ON a.id=r.collection_id
+JOIN (SELECT ? AS project) q
+WHERE (q.project='' OR EXISTS(SELECT 1 FROM projects p WHERE p.id=q.project))
   AND r.kind='page' AND r.trashed_at IS NULL AND r.revision>0 AND trim(r.body)<>''
   AND EXISTS (SELECT 1 FROM json_each(r.tags) WHERE value IN ('专业知识','长期共识')) `
 
@@ -280,14 +276,11 @@ func (walk *memoryWalk) authorizedKnowledge(project, topic string) []map[string]
 }
 
 // An explicit lookup can replace the query or focus one page. It uses the
-// same grant, provenance, revision and withdrawal checks as initial recall.
+// same provenance, revision and withdrawal checks as initial recall.
 func (walk *memoryWalk) lookupKnowledge(project, topic string, lookup map[string]any) []map[string]any {
 	s := walk.session
 	result := []map[string]any{}
 	topic = strings.TrimSpace(topic)
-	if project == "" {
-		return result
-	}
 	limit := 300
 	if lookup != nil {
 		topic = strings.TrimSpace(str(lookup["query"]))
@@ -347,14 +340,20 @@ func (walk *memoryWalk) lookupKnowledge(project, topic string, lookup map[string
 
 func (walk *memoryWalk) knowledgeAvailable(project string, ref map[string]any) bool {
 	s := walk.session
-	if project == "" || str(ref["project_id"]) != project || ref["record_type"] != "knowledge" || str(ref["source_id"]) == "" {
+	if str(ref["project_id"]) != project || ref["record_type"] != "knowledge" || str(ref["source_id"]) == "" {
 		return false
 	}
 	rows, e := s.Execute(knowledgePagesSQL+" AND r.id=?", []any{project, str(ref["source_id"])})
 	if e != nil || len(rows.Rows) != 1 || !walk.knowledgeShareable(str(ref["source_id"])) {
 		return false
 	}
-	current := knowledgePointer(project, rows.Rows[0])
+	// Legacy hashes included the grant identity. Reconstruct that hash with
+	// the original pointer, while still verifying the live body and revision.
+	row := rows.Rows[0]
+	if number(ref["scope_revision"]) > 0 && str(ref["authorization_id"]) != "" {
+		row[5], row[6] = number(ref["scope_revision"]), str(ref["authorization_id"])
+	}
+	current := knowledgePointer(project, row)
 	for _, key := range []string{"id", "collection_id", "authorization_id"} {
 		if str(ref[key]) != str(current[key]) {
 			return false

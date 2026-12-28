@@ -247,7 +247,7 @@ func validateMemorySources(s *storage.Session, project string, refs []memorySour
 					return nil, errRestricted
 				}
 				if project != "" {
-					return nil, errors.New("项目知识来源须携带集合授权、段落定位和版本")
+					return nil, errors.New("项目知识来源须携带集合、段落定位和版本")
 				}
 				query = "SELECT title,revision FROM resource_space_items WHERE id=? AND trashed_at IS NULL"
 				args = []any{ref.ID}
@@ -270,8 +270,8 @@ func validateMemorySources(s *storage.Session, project string, refs []memorySour
 				return nil, errRestricted
 			}
 			rows, err := s.Execute(`SELECT r.title,json_extract(chunk.value,'$.text') FROM resource_space_items r
-                JOIN collaboration grantScope ON grantScope.kind='knowledge_scope_v1' AND grantScope.id='knowledge_scope_v1:'||?
-                JOIN json_each(grantScope.data,'$.collection_ids') allowed ON allowed.value=r.collection_id
+                JOIN projects p ON p.id=?
+                JOIN resource_space_collections a ON a.id=r.collection_id
                 JOIN collaboration idx ON idx.kind='knowledge_passages_v1' AND idx.id='knowledge_passages_v1:'||r.id
                     AND json_extract(idx.data,'$.source_revision')=r.revision AND json_extract(idx.data,'$.index_version')='resource-passages/1'
                 JOIN json_each(idx.data,'$.chunks') chunk ON json_extract(chunk.value,'$.locator')=?
@@ -281,7 +281,7 @@ func validateMemorySources(s *storage.Session, project string, refs []memorySour
 				return nil, err
 			}
 			if len(rows.Rows) != 1 || fmt.Sprintf("%x", sha256.Sum256([]byte(str(rows.Rows[0][1])))) != c.Hash {
-				return nil, errors.New("知识段落、修订或集合授权已变化；请重建索引后重新选择")
+				return nil, errors.New("知识段落、修订或所属方向已变化，请重建索引后重新选择")
 			}
 			ref = memorySource{Kind: "knowledge", ID: c.Source, Revision: c.Revision, Citation: c, Title: str(rows.Rows[0][0]) + " · " + c.Locator, Href: "#resources/item/" + url.PathEscape(c.Source)}
 		case "material":

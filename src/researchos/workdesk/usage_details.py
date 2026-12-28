@@ -7,9 +7,10 @@ import math
 from .deepseek_pricing import LOCAL, RATE_BASIS
 from .network_time import pricing_now
 from .partner_usage import _usage_runs, catalog, model_rows
-from .usage_report import (PAGE_SIZE, TOKEN_KEYS, add, call_context, chat_context,
+from .usage_report import (TOKEN_KEYS, add, call_context, chat_context,
                            empty, period_records, summary, work_context)
 from .usage_sources import UsageSources
+from .usage_calls import classify_gateway, trends
 
 
 def _window(days, stamp):
@@ -25,10 +26,12 @@ def _window(days, stamp):
 
 
 def _verified(row):
+    if row.get('transport'):
+        return row['transport']=='rejected'
     if row['source'] == 'gateway':
         return row['status'] in ('COMPLETE', 'COMPLETED', 'HTTP_ERROR') or row['tokens'] is not None
     if row['source'] == 'search':
-        return row['status'] == 'COMPLETED'
+        return False
     return row.get('has_request_receipt') is True
 
 
@@ -160,10 +163,22 @@ def report(service, args):
             row['vendor'] = brand if brand in sources.providers else 'unknown'
             if (vendor != 'all' and vendor != row['vendor']) or not sources.include(row):
                 continue
-            row['verified'] = _verified(row)
-            if not row['verified'] and row['source'] in ('gateway', 'search', 'api_chat', 'partner_gateway'):
-                row['usage_scope'] = 'REQUEST_INTENT_ONLY'
             rows.append(row)
+        gateway_runs = {r['run_id']: owners[r['run_id']] for r in rows
+                        if r['source'] in ('partner_gateway', 'partner_request_unknown') and r.get('run_id') in owners}
+        transports = classify_gateway(db, gateway_runs, end.timestamp())
+        for row in rows:
+            if row.get('run_id') in gateway_runs and row['id'] in transports:
+                row['transport']=transports[row['id']]
+            row['verified'] = _verified(row)
+            if row.get('transport')=='metadata':
+                row['usage_scope']='NON_MODEL_REQUEST'
+            elif row.get('transport')=='rejected':
+                row.update(usage_scope='REQUEST_RECEIPT',status='HTTP_ERROR')
+            elif row.get('transport') in ('search','fetch') or row['source']=='search' and row['status']=='COMPLETED':
+                row['usage_scope'] = 'TOOL_RECEIPT'
+            elif not row['verified'] and row['source'] in ('gateway', 'search', 'api_chat', 'partner_gateway'):
+                row['usage_scope'] = 'REQUEST_INTENT_ONLY'
         if view == 'tasks' and vendor in ('all', 'unknown') and key == 'all':
             rows.extend(_unmeasured(db, service, observed, start.timestamp(), end.timestamp()))
         rows.sort(key=lambda r: (r['at'], r['source'], r['id']), reverse=True)
@@ -196,10 +211,9 @@ def report(service, args):
         elif view == 'activity':
             result['daily'] = [dict(date=day, **summary(t)) for day,t in sorted(daily.items())]
         elif view == 'calls':
-            verified = [r for r in rows if r['verified']]
-            selected = verified[(page-1)*PAGE_SIZE:page*PAGE_SIZE]
-            _owners(db, service, selected, runs)
-            result.update(count=len(verified), page=page, page_size=PAGE_SIZE, rows=selected)
+            result['trends'] = trends(db, runs, rows, sources, brands, vendor, start.timestamp(), end.timestamp(), partners)
+            result['count'] = result['trends'][0]['requests']['total']
+            result['totals']['calls'] = result['count']
         else:
             _owners(db, service, rows, runs)
             result.update(_tasks(db, rows, arg('id')))

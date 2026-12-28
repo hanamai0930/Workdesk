@@ -71,7 +71,7 @@ export type WorkReceipt = ImageReply & {provider?:string;id:string; work_id:stri
 export type TeamTurn = {partner_run_id?:string;outcome?:string[];progress?:WorkProgress;id:string; attempt_id:string; provider:string; step:string; at:number; state:string; answer:string; truncated:boolean; file?:string; sha256?:string};
 export type TeamWork = {alternate_connection?:{id:string;revision:string|number}|null;quota_wait?:boolean;turns?:TeamTurn[]; output?:string|null; candidate?:string|null; reason?:string|null; handoff_revision?:string|null; id:string; origin:Origin; title:string; requirement:string; participants:string[]; state:string; created:number; href:string; strategy:string; approvals?:WorkspaceApproval[]};
 export type WorkRead = {delegations?:DelegatedWork[];tasks:Work[]; followups?:Work[]; receipts:WorkReceipt[]; collaborations?:TeamWork[]};
-export type WorkDetail = Work & {instructions:(MessagePrivacy & {continuation?:'handoff';id:string; source_collaboration?:CollaborationSource; source_message_id?:string; origin:Origin; text:string; references:CapturedQuote[]; object_references?:import('./workspace-file-sidebar').FrozenWorkspaceObject[]; context_sources?:Original[]; decision_refs?:DecisionProof[]; at:number; attempt_id:string; baseline:FileFingerprint|null; baselines?:Record<string,FileFingerprint|null>; deliver:boolean; configuration?:{model:string;effort:string;work_access?:string;work_access_label?:string;source_label?:string}})[]; rounds:(ImageReply & {attempt_id:string; run_id?:string;has_subagents?:boolean; can_steer?:boolean; state:string; answer?:string; delivery?:Delivery|null; version?:Delivery|null; problem?:string; compactions?:Compaction[]; approvals?:WorkspaceApproval[]})[]; source_messages?:Message[]};
+export type WorkDetail = Work & {instructions:(MessagePrivacy & {continuation?:'handoff';id:string; source_collaboration?:CollaborationSource; source_message_id?:string; origin:Origin; text:string; references:CapturedQuote[]; object_references?:import('./workspace-file-sidebar').FrozenWorkspaceObject[]; context_sources?:Original[]; decision_refs?:DecisionProof[]; at:number; attempt_id:string; baseline:FileFingerprint|null; baselines?:Record<string,FileFingerprint|null>; deliver:boolean; configuration?:{model:string;effort:string;tier?:string;work_access?:string;work_access_label?:string;source_label?:string}})[]; rounds:(ImageReply & {attempt_id:string; run_id?:string;has_subagents?:boolean; can_steer?:boolean; state:string; answer?:string; delivery?:Delivery|null; version?:Delivery|null; problem?:string; compactions?:Compaction[]; approvals?:WorkspaceApproval[]})[]; source_messages?:Message[]};
 export type Version = import('./workspace-file-sidebar').WorkspaceFilePreview & {bytes:number};
 export type VersionRead = {file:string; files:string[]; before:Version|null; after:Version|null; diff?:string};
 
@@ -124,12 +124,15 @@ export function choices(catalog?:Catalog) {
 export type Choice = ReturnType<typeof choices>[number];
 // Persist only explicit access overrides. A model or effort selection must
 // continue to follow the selected connection's current permission default.
-export type TurnSelection = {id:string; revision:string; model?:string; effort?:string; access?:string; invitation?:'confirm'|'discuss'|'execute'|'off';retryOnce?:boolean};
+export type TurnSelection = {id:string; revision:string; model?:string; effort?:string; tier?:'standard'|'fast'; access?:string; invitation?:'confirm'|'discuss'|'execute'|'off';retryOnce?:boolean};
 export type AccessConfirmations = Record<string,string|undefined>;
 export type TurnSelections = Record<string,TurnSelection|undefined>;
 export const effortLevels=reasoningLevels;
 export const availablePermissions=(choice:Choice)=>choice.connection.permission_modes?.filter(mode=>mode.supported===true&&!mode.requires_computer_window&&mode.id!=='computer_only')||[];
 export const effortLabel=(value:string)=>effortNames[value]||value;
+
+export const supportsFast=(choice?:Choice,model?:string)=>!!choice&&choice.connection.route==='account'&&
+  choice.member.provider==='codex'&&!!choice.connection.turn_models?.find(row=>row.id===model&&row.id!=='official-default')?.tiers?.includes('fast');
 
 export function selectionFor(choice:Choice,side:Side,change?:Partial<TurnSelection>):TurnSelection {
   const preferred=side==='chat'?choice.connection.chat_defaults:undefined;
@@ -139,6 +142,7 @@ export function selectionFor(choice:Choice,side:Side,change?:Partial<TurnSelecti
     (model.id===choice.member.model?choice.member.effort:model.default_effort)||'default';
   return {id:choice.connection.id,revision:choice.member.connection_revision,model:model.id,
     effort:effortLevels(model.efforts).includes(effort)?effort:'default',
+    ...(change?.tier?{tier:change.tier}:{}),
     ...(typeof change?.retryOnce==='boolean'?{retryOnce:change.retryOnce}:{}),
     ...(change?.access?{access:change.access}:{}),...(change?.invitation?{invitation:change.invitation}:{})};
 }
@@ -158,12 +162,13 @@ export function effectiveTurn(options:Choice[],side:Side,selection?:TurnSelectio
   if(selection?.model&&selection.model!==value.model||selection?.effort&&selection.effort!==value.effort)return undefined;
   if(value.access!=='workspace'&&!availablePermissions(choice).some(mode=>mode.id===value.access))return undefined;
   const model=choice.models.find(item=>item.id===value.model)!;
-  const member={...choice.member,model:model.id,effort:value.effort!,tier:model.tiers?.includes('standard')||!model.tiers?.length?'standard':model.tiers[0]};
+  if(value.tier==='fast'&&!supportsFast(choice,model.id))return undefined;
+  const member={...choice.member,model:model.id,effort:value.effort!,tier:value.tier||'standard'};
   const requiresConfirmation=value.access==='full'&&defaultAccess!=='full';
   return {...choice,value,settings,member,requiresConfirmation};
 }
 
-export const selectionStamp=(value:TurnSelection)=>JSON.stringify([value.id,value.revision,value.model,value.effort,value.access]);
+export const selectionStamp=(value:TurnSelection)=>JSON.stringify([value.id,value.revision,value.model,value.effort,value.access,value.tier||'standard']);
 
 export type EffectiveTurn = NonNullable<ReturnType<typeof effectiveTurn>>;
 export const confirmedAccess=(turn:EffectiveTurn,confirmed?:AccessConfirmations)=>

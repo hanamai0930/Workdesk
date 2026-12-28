@@ -186,7 +186,7 @@ class FileInspector:
             project_id = (self.s.store.task(payload['task_id'], db)['project_id']
                           if payload.get('task_id') else payload.get('project_id'))
             if not project_id:
-                raise ValueError('请先选择获得知识库授权的项目。')
+                raise ValueError('请先选择本次引用所属的项目。')
             sources = freeze_turn_sources(self.s, db, project_id, citations)
             passages = [{'id': f'S{i}', 'title': item['title'], 'locator': item['citation']['locator'],
                          'text': item['text']} for i, item in enumerate(sources, 1)]

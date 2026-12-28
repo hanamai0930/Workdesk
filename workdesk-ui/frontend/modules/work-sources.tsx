@@ -21,17 +21,13 @@ export function WorkSources({project,choices,onChange,disabled,triggerRef}:{trig
   const [bib,setBib]=useState(''),[entries,setEntries]=useState<Bib[]>([]);
   const [collections,setCollections]=useState<{id:string;title:string}[]>([]),[ids,setIds]=useState<string[]>([]);
   useEffect(()=>{if(!open||!project)return;const ctl=new AbortController();
-    Promise.all([core.request('v1/knowledge/scope?'+new URLSearchParams({project_id:project}),{signal:ctl.signal}),
-      core.request('v1/resource-space',{signal:ctl.signal})]).then(([grant,catalog])=>{
-        if(!ctl.signal.aborted){
-          const allowed:string[]=grant.scope.collection_ids;
-          setIds(allowed);
-          setCollections(allowed.map(id=>{
-            const row=catalog.collections.find((x:{id:string})=>x.id===id);
-            return {id,title:row?.display_title||row?.title||'知识方向已不可用'};
-          }));
-        }
-      }).catch(e=>{if(!ctl.signal.aborted)setNotice(e.message);});return()=>ctl.abort();
+    setHits([]);setCollections([]);setIds([]);
+    core.request('v1/resource-space',{signal:ctl.signal}).then(catalog=>{
+      if(ctl.signal.aborted)return;
+      const rows=catalog.collections.map((row:{id:string;display_title?:string;title:string})=>({id:row.id,title:row.display_title||row.title}));
+      setCollections(rows);
+      setIds(rows.slice(0,16).map((row:{id:string})=>row.id));
+    }).catch(e=>{if(!ctl.signal.aborted)setNotice(e.message);});return()=>ctl.abort();
   },[open,project]);
   async function act(fn:()=>Promise<void>){if(working)return;setWorking(true);setNotice('');try{await fn();}catch(e){setNotice(e instanceof Error?e.message:'读取失败。');}finally{setWorking(false);}}
   async function searchLocal(){
@@ -61,10 +57,10 @@ export function WorkSources({project,choices,onChange,disabled,triggerRef}:{trig
       <header><h2>科研来源</h2><button type="button" onClick={()=>dlg.current?.close()}>完成</button></header>
       <fieldset disabled={working||disabled}>
       <label>检索内容<input value={query} maxLength={300} onChange={e=>{setQuery(e.target.value);setHits([]);setPubs([]);setRecord(undefined);}}/></label>
-      {collections.length>0&&<details><summary>项目资料集合（已选 {ids.length}）</summary>{collections.map(c=><label key={c.id}><input type="checkbox" checked={ids.includes(c.id)} onChange={e=>{setIds(e.target.checked?[...ids,c.id]:ids.filter(id=>id!==c.id));setHits([]);}}/>{c.title}</label>)}</details>}
+      {collections.length>0&&<details><summary>知识方向（已选 {ids.length}，最多 16 个）</summary>{collections.map(c=><label key={c.id}><input type="checkbox" checked={ids.includes(c.id)} disabled={ids.length>=16&&!ids.includes(c.id)} onChange={e=>{setIds(e.target.checked?[...ids,c.id]:ids.filter(id=>id!==c.id));setHits([]);}}/>{c.title}</label>)}</details>}
       <button type="button" disabled={!query.trim()||!ids.length||!project} onClick={()=>void act(searchLocal)}>检索项目资料</button>
       <button type="button" disabled={!query.trim()} onClick={()=>void act(searchPublic)}>检索公开书目</button>
-      {!project&&<p>选择工作项目后可检索项目资料。</p>}{project&&open&&!collections.length&&<p>项目资料集合可在资料空间授权。</p>}
+      {!project&&<p>选择工作项目后可检索项目资料。</p>}{project&&open&&!collections.length&&<p>当前知识库还没有知识方向。</p>}
       {hits.map(h=><article key={key(h.citation)}><strong>{h.title}</strong> · {h.citation.locator}<p>{h.excerpt}</p>
         <button type="button" disabled={choices.local.some(e=>key(e.citation)===key(h.citation))} onClick={()=>onChange({...choices,local:[...choices.local,h]})}>选入本轮</button></article>)}
       {pubs.map(p=><article key={p.record.doi}><strong>{p.record.title}</strong><p>{p.record.authors.join('、')} · {p.record.year} · {p.record.doi}</p>

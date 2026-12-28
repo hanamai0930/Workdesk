@@ -395,6 +395,10 @@ def build_launch(config: dict) -> LaunchSpec:
                 "modelConfigRules": {"providerModelRules": [], "manualProviderModelRules": []},
                 "defaultModelSelection": {"providerId": native_id, "modelId": model}}})
     if partner == "codex":
+        if options.get("serviceTier")=="fast":
+            if route!="account" or mode!="run":
+                raise ValueError("快速模式仅适用于支持该选项的官方账号型号。")
+            argv += ["-c", "features.fast_mode=true"]
         argv += ["app-server", "--listen", "stdio://"]
         protocol = "codex"
     elif partner == "deepseek":

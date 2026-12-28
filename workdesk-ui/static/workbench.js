@@ -599,7 +599,7 @@
   }
 
   function cooperationModels(catalog=partnerConnections()){
-    return catalog.partners.map(partner=>{
+    return catalog.partners.filter(p=>catalog.connections.some(c=>c.partner_id===p.id&&c.available)).map(partner=>{
       const rows=catalog.connections.filter(row=>row.partner_id===partner.id);
       const models=rows.filter(row=>row.available).flatMap(row=>{
         const entries=[...(row.turn_models||[])];

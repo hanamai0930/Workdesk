@@ -93,9 +93,10 @@ export function retainWorkspaceMentions(text:string,recipients:string[]){
 
 // Insert a nickname only when the send path will resolve it to the same
 // provider. Official names stay searchable after a rename.
-function partnerSuggestions(query:string){
+function partnerSuggestions(query:string,installed:readonly string[]){
   const {names:owners}=mentionNames();
-  const matches=partnerIds.flatMap(provider=>{
+  // Narrow suggestions only. Parsing must still recognize a missing recipient.
+  const matches=partnerIds.filter(id=>installed.includes(id)).flatMap(provider=>{
     const display=partnerDisplayName(provider),official=partnerName(provider);
     const aliases=partnerAliases(provider);
     const names=[...aliases,official,provider,...(alternateNames[provider]||[])];
@@ -117,7 +118,7 @@ function partnerSuggestions(query:string){
   return matches.filter(m=>!direct||m.score<=2).sort((a,b)=>a.score-b.score);
 }
 
-export function workspaceCompletion(text:string,caret:number,skills=true,chats=true){
+export function workspaceCompletion(text:string,caret:number,skills=true,chats=true,installed:readonly string[]=partnerIds){
   if(caret<=0||caret>text.length)return;
   const tail=text.slice(Math.max(0,caret-128),caret);
   const offset=Math.max(...Array.from('@＠/／#＃~～〜',c=>tail.lastIndexOf(c)));
@@ -143,7 +144,7 @@ export function workspaceCompletion(text:string,caret:number,skills=true,chats=t
     const prefix=!skill&&('skill'.startsWith(query)||'技能'.startsWith(query));
     return {kind:prefix?'command' as const:'skill' as const,start,caret,query:skill?skill[1]||'':query};
   }
-  const partners=partnerSuggestions(query);
+  const partners=partnerSuggestions(query,installed);
   if(!partners.length)return;
   const opening=/^[\s、，,]*$/u.test(retainWorkspaceMentions(left,[]));
   return {kind:'partner' as const,start,caret,query,partners,opening};

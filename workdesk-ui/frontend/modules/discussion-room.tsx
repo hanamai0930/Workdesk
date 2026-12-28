@@ -74,7 +74,7 @@ function MemberPicker({index,value,catalog,onChange,disabled,onRemove}:{index:nu
       const options=models(auto,catalog);
       const ids=new Set(rows.flatMap(row=>models(row,catalog).map(m=>m.id)));
       chooseModel(provider,options.find(m=>m.id===auto?.model)?.id||options[0]?.id||(ids.size===1?[...ids][0]:''));
-    }}><option value="">选择伙伴</option>{partnerIds.map(id=><option key={id} value={id} disabled={!available.some(row=>row.provider===id&&models(row,catalog).length)}>{partnerName(id)}</option>)}</select></label>
+    }}><option value="">选择伙伴</option>{partnerIds.filter(id=>available.some(row=>row.provider===id)).map(id=><option key={id} value={id} disabled={!available.some(row=>row.provider===id&&models(row,catalog).length)}>{partnerName(id)}</option>)}</select></label>
     <label>型号<select aria-label={label+'型号'} required disabled={!value.provider} value={entries.has(value.model)?value.model:''} onChange={e=>chooseModel(value.provider,e.target.value)}>
       <option value="">选择型号</option>{[...entries.values()].map(m=><option key={m.id} value={m.id}>{modelName(m.id,m.name)}</option>)}</select></label>
     {(matching.length>1||matching.length===1&&!c)&&<label>连接<select aria-label={label+'连接'} required value={c?.id||''} onChange={e=>choose(value.provider,value.model,matching.find(row=>row.id===e.target.value))}>

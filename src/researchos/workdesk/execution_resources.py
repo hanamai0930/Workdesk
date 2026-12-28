@@ -252,6 +252,8 @@ class ExecutionResources:
             frozen={key:connection.get(key) for key in (
                 'id','revision','provider','account_id','secret_version','auth_generation','release_id','route','api_provider')}
             frozen.update(model=model,effort=ref['effort'])
+            if ref['tier']=='fast':
+                frozen['tier']='fast'
             if model != connection['configured_model']:
                 frozen['saved_model']=connection['configured_model']
             identity='pdca-model:'+digest({'choice':ref,'binding':frozen})
@@ -285,9 +287,11 @@ class ExecutionResources:
     def check_partner_pdca_choice(connection,ref):
         model=ref['model']
         entry=next((row for row in connection['turn_models'] if row['id']==model),None)
-        if (connection['provider']!=ref['provider'] or ref['tier']!='standard' or
+        if (connection['provider']!=ref['provider'] or
                 not entry and (connection.get('catalog_complete') or model!=connection['configured_model'] or model=='official-default')):
             raise ValueError('所选合作型号不在这个工作端与账号的可用目录中。')
+        if ref['tier'] not in (entry or {}).get('tiers',['standard']):
+            raise ValueError('此工作端、账号或型号未提供所选速度模式。')
         if ref['effort']!='default' and ref['effort'] not in (entry or {}).get('efforts',[]):
             raise ValueError('此合作型号未提供所选思考强度。')
 
@@ -571,8 +575,15 @@ class ExecutionResources:
                     raise ValueError('当前型号未提供所选思考强度，请重新选择。')
                 if model!=c['model']:
                     c={**c,'saved_model':c.get('saved_model',c['model']),'model':model}
+                tier=p.get('tier','standard')
+                if tier not in (entry or {}).get('tiers',['standard']):
+                    raise ValueError('此工作端、账号或型号未提供所选速度模式。')
                 c={**c,'effort':effort}
-                p.update(provider=c['provider'],model=model,effort=effort,tier='standard',_connection_binding=c)
+                if tier=='fast':
+                    c['tier']=tier
+                else:
+                    c.pop('tier',None)
+                p.update(provider=c['provider'],model=model,effort=effort,tier=tier,_connection_binding=c)
                 return p,selection
             p['_connection_binding']={k:c[k] for k in ('id','provider','credential_reference')}
             # Retain the reference when a later global default points elsewhere.

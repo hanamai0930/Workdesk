@@ -34,9 +34,7 @@ func TestKnowledgeBehaviourProjectMemoryLifecycle(t *testing.T) {
 				return err
 			}
 		}
-		return putMemoryObject(s, "knowledge_scope_v1", "knowledge_scope_v1:"+memoryTestProject, map[string]any{
-			"project_id": memoryTestProject, "collection_ids": []string{"em"}, "revision": 1, "authorization_id": ID(),
-		})
+		return nil
 	}); err != nil {
 		t.Fatal(err)
 	}

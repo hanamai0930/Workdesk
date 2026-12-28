@@ -158,7 +158,7 @@ def prepare(service, db, row, current, request):
               'pause 等用户，stop 结束安排，二者只写 action。']
     if current.get('mentions') and partner == current['mentions'][0]['provider']:
         prompt.append('首次未命中不代表资料不存在。确需 work、ask、delegate、review 或 rework 时可另附 '
-                      '"lookup":{"query":"PO"} 换词回查，或指定 message_id 查可见原文、source_id 查已授权知识页。'
+                      '"lookup":{"query":"PO"} 换词回查，或指定 message_id 查可见原文、source_id 查当前库的知识页。'
                       '资料只在你自己下一步执行或接回时提供，不给受邀者。不要为了查询而发起工作或邀请。')
     if not stage:
         from .workspace_turn_choices import PROMPT
