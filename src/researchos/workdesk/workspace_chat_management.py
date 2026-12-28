@@ -76,7 +76,15 @@ def move(chats, db, chat, target):
     chat.pop('workspace_owner_id',None)
 
 
-def branch(chats, db, payload):
+def branch_entries(service, db, chat_id, channel, omit_source=None):
+    snapshot = entries(service, db, chat_id, channel, for_handoff=True).get(channel, [])
+    if omit_source:
+        # A control receipt arrives after the preview. Never copy the proposing reply.
+        return [entry for entry in snapshot if entry.source_ids[:1] != (omit_source,)]
+    return snapshot
+
+
+def branch(chats, db, payload, *, omit_source=None):
     if set(payload)-{'chat_id','revision','channel','side','project_id'} or payload.get('side') not in ('chat','work'):
         raise ValueError('请核对聊天分支来源。')
     source = chats.organizing(db,payload)
@@ -88,7 +96,7 @@ def branch(chats, db, payload):
     if target is not None and (not isinstance(target,str) or not target):
         raise ValueError('请选择分支项目。')
     pure = target is not None and target==source['project_id'] and chats.locations.kind(db,target)=='pure'
-    snapshot = entries(chats.s, db, source['id'], channel, for_handoff=True).get(channel, [])
+    snapshot = branch_entries(chats.s, db, source['id'], channel, omit_source)
     if snapshot and not any(entry.side == side for entry in snapshot):
         side = snapshot[-1].side
     href = workspace_message_href({**room['location'], 'side':side})

@@ -57,14 +57,14 @@ class Extensions:
             if run_id:
                 return {'run':self.c.get(db,'extension_run',run_id)}
             if task_id:
-                rows=db.execute("SELECT data FROM collaboration WHERE kind='extension_run' AND json_extract(data,'$.task_id')=? ORDER BY updated DESC",(task_id,))
+                rows=db.execute("SELECT data FROM collaboration WHERE kind='extension_run' AND json_extract(data,'$.task_id')=? ORDER BY updated DESC,rowid DESC",(task_id,))
                 runs = [json.loads(row[0]) for row in rows]
                 result = {'task_id':task_id,'runs':runs}
                 if history:
                     result['display_sources'] = self._display_sources(db, runs)
                 return result
             entries=self.c.all(db,'extension')
-            runs=[json.loads(r[0]) for r in db.execute("SELECT data FROM collaboration WHERE kind='extension_run' ORDER BY updated DESC LIMIT 40")]
+            runs=[json.loads(r[0]) for r in db.execute("SELECT data FROM collaboration WHERE kind='extension_run' ORDER BY updated DESC,rowid DESC LIMIT 40")]
             checked={e['id']:r['tools'] for e in entries if (r:=self.checked(db,e))}
 
             versions=[]
@@ -87,7 +87,7 @@ class Extensions:
         row=db.execute("""SELECT data FROM collaboration WHERE kind='extension_run'
             AND json_extract(data,'$.extension.id')=? AND json_extract(data,'$.extension.revision')=?
             AND json_extract(data,'$.extension.activation') IS ? AND json_extract(data,'$.state')='SUCCEEDED'
-            AND json_extract(data,'$.operation')='check' ORDER BY updated DESC LIMIT 1""",
+            AND json_extract(data,'$.operation')='check' ORDER BY updated DESC,rowid DESC LIMIT 1""",
             (entry['id'],entry['revision'],entry.get('activation'))).fetchone()
         return json.loads(row[0]) if row else None
 

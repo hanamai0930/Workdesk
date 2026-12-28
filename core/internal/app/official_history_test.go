@@ -133,6 +133,40 @@ func TestOfficialHistoryRoundTrip(t *testing.T) {
 	}
 }
 
+func TestOfficialHistoryBeforeFirstCheck(t *testing.T) {
+	a, r, _ := versionFixture(t)
+	if err := a.write(func(s *storage.Session) error {
+		row, _, err := a.readOfficialSchedule(s, 101)
+		if err != nil {
+			return err
+		}
+		row.Agents, row.LastCheckID, row.LastChecked = nil, "", 0
+		row.Message = historyVerification
+		return putBudgetRow(s, a.officialScheduleKey(), row)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if view, err := a.officialUpdatesView(); err != nil || view.Message == historyVerification {
+		t.Fatal(view, err)
+	}
+	view := switchFixture(t, a, historyCommand(t, a, r[0].ID), nil)
+	if view.LastChecked != 0 || len(view.Agents) != 1 || !view.Agents[0].ManualOnly ||
+		view.Agents[0].State != "RESTORED" || !strings.Contains(view.Message, "已切换到 1.0.0") {
+		t.Fatal(view)
+	}
+	var job officialUpdateRecord
+	start := func(j officialUpdateRecord) { job = j }
+	if _, err := a.reserveOfficialCommand(map[string]any{"action": "check", "id": ID()}, 200, start); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.finishOfficialCheck(job, []officialAgentUpdate{{PartnerID: "qwen", State: "AVAILABLE"}}, nil, nil, nil, 201, start); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := a.officialUpdatesView(); err != nil || len(v.Agents) != 1 || !v.Agents[0].ManualOnly {
+		t.Fatal(v, err)
+	}
+}
+
 func TestOfficialHistoryRejectsChangedSelection(t *testing.T) {
 	for _, cause := range []string{"stale", "foreign", "disabled", "busy", "after-reservation", "tampered", "missing", "account-changed"} {
 		t.Run(cause, func(t *testing.T) {

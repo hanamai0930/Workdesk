@@ -95,14 +95,16 @@ function resultLinks(access:NonNullable<ReturnType<typeof useHandoff>>) {
   };
 }
 
-export const WorkspaceReplyMarkdown=memo(function WorkspaceReplyMarkdown({text}:{text:string}){
+export const WorkspaceReplyMarkdown=memo(function WorkspaceReplyMarkdown({text,citations}:{text:string;citations?:ReadonlyMap<string,string>}){
   const access=useHandoff();
+  // Local links must be present in this conversation or in host-supplied references.
   return <ReactMarkdown skipHtml remarkPlugins={[remarkGfm]} rehypePlugins={access?[sourceRuns,resultLinks(access)]:[sourceRuns]}
-    components={!access?components:{...components,a:({node,href,children})=>{
+    components={{...components,a:({node,href,children})=>{
+      if(href&&citations?.has(href))return <a href={href}>{children}</a>;
       const name=node?.properties['data-result-file'];
-      const entry=typeof name==='string'?access.files.find(f=>f.file===name):undefined;
+      const entry=typeof name==='string'?access?.files.find(f=>f.file===name):undefined;
       return entry?<HandoffLink entry={entry}>{children}</HandoffLink>:<components.a href={href}>{children}</components.a>;
-    }}} urlTransform={(url,key)=>key==='href'?safeMarkdownLink(url)||'':''}>{text}</ReactMarkdown>;
+    }}} urlTransform={(url,key)=>key==='href'?(citations?.has(url)?url:safeMarkdownLink(url)||''):''}>{text}</ReactMarkdown>;
 });
 
 // When a selection crosses formatting, preserve the intervening Markdown in

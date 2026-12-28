@@ -160,7 +160,26 @@ function ReplyElapsed({since}:{since:number}) {
   return <small aria-live="off"> · 已用 {seconds>=60?Math.floor(seconds/60)+' 分 ':''}{seconds%60} 秒</small>;
 }
 
-function MessageCard({message,view,selected,focused,sourceSelection,onCompare,onQuote,onDecision,onChoose,detached,onFolder,onRefresh,disabled}:{onRefresh?:()=>void;disabled?:boolean;onFolder?:(folder:string)=>void;message:Message;view:View;selected:boolean;focused:boolean;sourceSelection?:View['selection'];onCompare?:()=>void;onQuote:(quote:CapturedQuote)=>void;onDecision?:(source:DecisionSource,prefill?:string)=>void;onChoose?:(answer:SelectedAnswer)=>void;detached?:boolean}) {
+function replyCitations(message:Message,local?:ReadonlySet<string>){
+  const links=new Map<string,string>();
+  if(message.role!=='assistant'||!message.source)return links;
+  const text=message.text;
+  for(const {href} of message.source.knowledge_references||[]){
+    if(href&&/^#resources\/item\/[a-zA-Z0-9_-]+$/.test(href)&&text.includes(href))links.set(href,'查看知识原文');
+  }
+  for(const item of message.source.context_sources||[]){
+    if(item.message_id&&text.includes(item.message_id)&&item.href===workspaceHref(item.location.chat_id,item.location.channel,item.location.side,
+      {kind:'message',id:item.message_id}))links.set(item.href,'查看引用原话');
+  }
+  if(local&&text.includes('#workspace/')){
+    for(const [href] of text.matchAll(/#workspace\/[\w-]+\/[\w-]+\/chat\/message\/[\w-]+/g)){
+      if(local.has(href))links.set(href,'查看原消息');
+    }
+  }
+  return links;
+}
+
+function MessageCard({message,view,local,selected,focused,sourceSelection,onCompare,onQuote,onDecision,onChoose,detached,onFolder,onRefresh,disabled}:{onRefresh?:()=>void;disabled?:boolean;onFolder?:(folder:string)=>void;message:Message;view:View;local?:ReadonlySet<string>;selected:boolean;focused:boolean;sourceSelection?:View['selection'];onCompare?:()=>void;onQuote:(quote:CapturedQuote)=>void;onDecision?:(source:DecisionSource,prefill?:string)=>void;onChoose?:(answer:SelectedAnswer)=>void;detached?:boolean}) {
   const content=useRef<HTMLParagraphElement>(null);
   const [selection,setSelection]=useState<CapturedQuote>();
   const [showSource,setShowSource]=useState(false);
@@ -182,6 +201,7 @@ function MessageCard({message,view,selected,focused,sourceSelection,onCompare,on
   const author=messageAuthor(message);
   const mine=message.role==='user';
   const shareable=!restrictedMessage(message);
+  const citations=useMemo(()=>shareable&&!detached?replyCitations(message,local):undefined,[message,shareable,detached,local]);
   const canManage=shareable&&mine&&!detached&&messageSide==='chat';
   const canSave=shareable&&!detached&&!!message.text_sha256&&['user','assistant'].includes(message.role);
   const canDecide=shareable&&!!onDecision&&messageSide==='chat'&&!!message.text_sha256&&['user','assistant'].includes(message.role);
@@ -206,7 +226,7 @@ function MessageCard({message,view,selected,focused,sourceSelection,onCompare,on
   }
   const body=renderMarkdown?<div className="wd-chat-message-text wd-safe-markdown" data-safe-markdown tabIndex={0}
         aria-label={author+'的原文'} onPointerUp={event=>selectRendered(event.currentTarget)} onKeyUp={event=>selectRendered(event.currentTarget)}>
-        <WorkspaceReplyMarkdown text={message.text}/>
+        <WorkspaceReplyMarkdown text={message.text} citations={citations}/>
       </div>:<p ref={content} className="wd-chat-message-text" tabIndex={0} aria-label={author+'的原文'} onPointerUp={updateSelection} onKeyUp={updateSelection}>{original}</p>;
   return <article id={detached?undefined:'workspace-message-'+message.id} className={'msg'+(mine?' mine':'')+(selected?' sel':'')} data-role={message.role} data-focused={focused||undefined}>
     {!mine&&<WorkspaceAvatar provider={message.member?.provider||''}/>}
@@ -240,6 +260,8 @@ function MessageCard({message,view,selected,focused,sourceSelection,onCompare,on
       {message.forwarded&&<small className="sub">{message.forwarded==='immediate'?'已请求立即转达，接收情况见原执行过程。':'已转达给群聊负责人。'}</small>}
       {message.member?.api_reason&&<small className="sub">{message.member.api_reason}，本轮由 {author} API 回复，按用量计费。</small>}
       {linked?<Handoff key={message.id+message.handoff!.version} message={message}>{body}</Handoff>:body}
+      {citations&&Array.from(citations,([href,label])=>!message.text.includes(']('+href+')')&&
+        <a className="receipt-link" key={href} href={href}>{label}</a>)}
       {message.control_notice&&<p role="status" className="wd-action-request">{message.control_notice}</p>}
       <WorkspaceControls controls={message.controls} chatId={view.chatId} channel={view.channel} onRefresh={onRefresh} disabled={disabled}/>
       {message.choice&&<section className="detailbox" aria-label="需要你决定">
@@ -506,6 +528,8 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
   const workMessages=(room?.messages||[]).filter(message=>message.location?.side==='work'||records.has(message.id)||handoffs.has(message.id));
   const channelTeams=(work.collaborations||[]).filter(item=>item.origin.channel===view.channel);
   const receipts=work.receipts.filter(item=>item.channel===view.channel);
+  const localMessages=useMemo(()=>new Set((room?.messages||[]).filter(m=>m.location?.side!=='work')
+    .map(m=>workspaceHref(view.chatId,view.channel,'chat',{kind:'message',id:m.id}))),[room?.messages,view.chatId,view.channel]);
   const timeline=[
     ...channelTeams.filter(team=>team.origin.side==='chat').map(team=>({
       at:team.created,id:'request:'+team.id,message:undefined,receipt:undefined,compaction:undefined,team})),
@@ -1889,7 +1913,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
                     {!receipts.some(receipt=>receipt.work_id===item.team.id)&&
                       <div className="wd-team-actions"><span className="sub">{workState(item.team.state)}</span>{' '}
                         <a className="trace" href={workspaceHref(chat.id,view.channel,'work')}>查看工作进展</a></div>}</>:
-                  item.message?<MessageCard message={item.message} view={view} onFolder={revealFolder} onRefresh={reload} disabled={blocked} focused={view.side==='chat'&&view.messageId===item.id} sourceSelection={view.selection}
+                  item.message?<MessageCard message={item.message} view={view} local={localMessages} onFolder={revealFolder} onRefresh={reload} disabled={blocked} focused={view.side==='chat'&&view.messageId===item.id} sourceSelection={view.selection}
                     selected={selected.includes(item.id)} onCompare={canCompare?()=>toggleCompare(item.id):undefined} onQuote={addQuote}
                     onDecision={blocked?undefined:openDecision} onChoose={canAnswer(item.message)?answer=>chooseAnswer(item.message!,answer):undefined}/>:item.compaction?
                     <article className="task-receipt">{timeElement(item.at)}

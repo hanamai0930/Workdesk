@@ -291,20 +291,15 @@ func (a *App) executeVersionSwitch(ctx context.Context, job officialUpdateRecord
 				snap, _ := c["release_snapshot"].(map[string]any)
 				versions = append(versions, str(snap["version"]))
 			}
-			for i := range row.Agents {
-				agent := &row.Agents[i]
-				if agent.PartnerID != x.Partner {
-					continue
-				}
-				agent.CurrentVersion = strings.Join(sortVersions(versions), "、")
-				agent.State = "RESTORED"
-				agent.Targets = nil
-				agent.ReleaseID, agent.UpgradeID = "", ""
-				agent.Baseline = agentBaseline(current)
-				agent.ManualOnly = item.Older
-				agent.Message = fmt.Sprintf("已切换到 %s，%d 个连接已生效。", r.Version, len(item.pairs))
-				row.Message = agent.Name + " " + agent.Message
-			}
+			agent := switchedAgent(row, x.Partner)
+			agent.CurrentVersion = strings.Join(sortVersions(versions), "、")
+			agent.State = "RESTORED"
+			agent.Targets = nil
+			agent.ReleaseID, agent.UpgradeID = "", ""
+			agent.Baseline = agentBaseline(current)
+			agent.ManualOnly = item.Older
+			agent.Message = fmt.Sprintf("已切换到 %s，%d 个连接已生效。", r.Version, len(item.pairs))
+			row.Message = agent.Name + " " + agent.Message
 			row.State, row.Switch = "READY", nil
 			return nil
 		})
@@ -318,4 +313,22 @@ func (a *App) executeVersionSwitch(ctx context.Context, job officialUpdateRecord
 		row.Message = "版本切换失败，已保留原连接。" + err.Error()
 		return nil
 	})
+}
+
+// A local rollback must survive the first scheduled check, even on an offline installation.
+func switchedAgent(row *officialUpdateRecord, id string) *officialAgentUpdate {
+	for i := range row.Agents {
+		if row.Agents[i].PartnerID == id {
+			return &row.Agents[i]
+		}
+	}
+	name := id
+	for _, p := range components.Catalog() {
+		if p.ID == id {
+			name = p.Name
+			break
+		}
+	}
+	row.Agents = append(row.Agents, officialAgentUpdate{PartnerID: id, Name: name})
+	return &row.Agents[len(row.Agents)-1]
 }

@@ -7,7 +7,7 @@ const labels={pending:'等你确认',waiting:'待核对',manual:'需要你操作
 export type Control = {id:string;revision:string;state:keyof typeof labels;title:string;
   summary:string;content?:string;href?:string;items?:{label:string;href?:string}[]};
 type Props = {controls?:Control[];chatId:string;channel:string;disabled?:boolean;onRefresh?:()=>void};
-const internal=(href?:string)=>href&&/^#(?:workspace|drafts|projects|planning|extensions|settings|resources|maintenance|tools|workbench|monitor|partners)(?:[/?]|$)/.test(href)?href:undefined;
+const internal=(href?:string)=>href&&/^#(?:workspace|drafts|projects|planning|extensions|settings|resources|libraries|maintenance|tools|workbench|monitor|partners)(?:[/?]|$)/.test(href)?href:undefined;
 
 export function WorkspaceControls({controls,...props}:Props){
   if(!controls?.length)return null;

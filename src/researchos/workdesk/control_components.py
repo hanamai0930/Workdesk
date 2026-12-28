@@ -143,7 +143,7 @@ def _describe(service, db, items, kind, row, usage, details):
             for operation, state, stamp in db.execute("""SELECT data->>'$.operation',data->>'$.state',updated
                 FROM collaboration WHERE kind='extension_run' AND data->>'$.extension.id'=?
                 AND data->>'$.extension.revision'=? AND data->>'$.extension.activation' IS ?
-                AND data->>'$.operation' IN ('call','check') ORDER BY updated DESC LIMIT 1""",
+                AND data->>'$.operation' IN ('call','check') ORDER BY updated DESC,rowid DESC LIMIT 1""",
                     (row['id'],row['revision'],row.get('activation'))):
                 item['last_operation'] = {'operation': operation, 'state': state, 'at': stamp}
     elif kind == 'preset':

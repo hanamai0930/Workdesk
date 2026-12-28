@@ -11,18 +11,39 @@ export type SavedKit={revision:number;package:Kit};
 export const kitEvent='workdesk:workspace-kit';
 const pretty=(v:unknown)=>JSON.stringify(v,null,2);
 
+function formulaResult(panel:KitPanel,values:Record<string,string>,invalid:Record<string,boolean>){
+ const stack:number[]=[];
+ for(const tok of panel.formula||[]){
+  let next:number;
+  if(['+','-','*','/','min','max'].includes(tok)){
+   const b=stack.pop(),a=stack.pop();
+   if(a===undefined||b===undefined)return '请检查公式';
+   if(tok==='/'&&b===0)return '除数不能为零';
+   next=tok==='+'?a+b:tok==='-'?a-b:tok==='*'?a*b:tok==='/'?a/b:tok==='min'?Math.min(a,b):Math.max(a,b);
+  }else if(panel.fields?.some(f=>f.id===tok)){
+   if(invalid[tok])return '请输入有效数字';
+   if(!values[tok])return '填写各项后计算';
+   next=Number(values[tok]);
+  }else next=Number(tok);
+  if(!Number.isFinite(next))return '计算结果超出有效范围';
+  stack.push(next);
+ }
+ return stack.length===1?stack[0]:'请检查公式';
+}
+
 export function KitTool({panel}:{panel:KitPanel}){
  const [input,setInput]=useState(''),[values,setValues]=useState<Record<string,string>>({});
+ const [invalid,setInvalid]=useState<Record<string,boolean>>({});
  if(panel.operation==='formula'){
-  const stack:number[]=[];for(const tok of panel.formula||[]){
-   if(['+','-','*','/','min','max'].includes(tok)){const b=stack.pop()!,a=stack.pop()!;stack.push(tok==='+'?a+b:tok==='-'?a-b:tok==='*'?a*b:tok==='/'?a/b:tok==='min'?Math.min(a,b):Math.max(a,b));}
-   else stack.push(Number(panel.fields?.some(f=>f.id===tok)?values[tok]||NaN:tok));
-  }
-  return <section><h3>{panel.title}</h3>{panel.fields?.map(f=><label key={f.id}>{f.label}<input type="number" value={values[f.id]||''} onChange={e=>setValues({...values,[f.id]:e.target.value})}/></label>)}<output>{Number.isFinite(stack[0])?stack[0]:'填写各项后计算'}</output></section>;
+  return <section><h3>{panel.title}</h3>{panel.fields?.map(f=><label key={f.id}>{f.label}
+   <input type="number" step="any" value={values[f.id]||''} onInput={e=>setInvalid({...invalid,[f.id]:e.currentTarget.validity.badInput})}
+    onChange={e=>setValues({...values,[f.id]:e.target.value})}/></label>)}
+   <output>{formulaResult(panel,values,invalid)}</output></section>;
  }
  const chunks=input.trim().split(/[\s,，]+/).filter(Boolean), numbers=chunks.map(Number);
+ const total=numbers.reduce((a,b)=>a+b,0);
  const result=panel.operation==='text-count' ? [...input.replace(/\s/gu,'')].length+' 字符' :
-   panel.operation==='number-total' ? (numbers.every(Number.isFinite)?String(numbers.reduce((a,b)=>a+b,0)):'请输入以空格或逗号分隔的数字') :
+   panel.operation==='number-total' ? (!numbers.every(Number.isFinite)?'请输入以空格或逗号分隔的数字':Number.isFinite(total)?String(total):'计算结果超出有效范围') :
    [...new Set(input.split(/\r?\n/))].join('\n');
  return <section><h3>{panel.title}</h3><label>输入<textarea value={input} onChange={e=>setInput(e.target.value)} /></label><pre aria-live="polite">{result}</pre></section>;
 }

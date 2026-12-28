@@ -1,6 +1,8 @@
 import {useEffect, useRef, useState} from 'react';
 import {History} from 'lucide-react';
 import {coreClient as core} from '../core/client';
+import {partnerName} from '../lib/partner-labels';
+import {useInstalledPartners} from './installed-partners';
 
 type Policy={enabled:boolean;interval_minutes:number;mode:'notify'|'idle'|'auto';revision:number};
 type Agent={partner_id:string;targets?:{version:string}[];pending?:boolean;name:string;state:string;current_version?:string;latest_version?:string;message?:string;source?:string;upgrade_id?:string;manual_only?:boolean};
@@ -9,7 +11,7 @@ type Snapshot={policy:Policy;state:string;message?:string;last_checked_at:number
 const route='v2/official-updates';
 const labels:Record<string,string>={READY:'就绪',CHECKING:'正在检查',APPLYING:'正在更新',WAITING_IDLE:'等待工作空闲',INTERRUPTED:'上次操作中断',
   CURRENT:'已是最新',AVAILABLE:'可更新',FAILED:'失败',NOT_INSTALLED:'未安装',AHEAD:'本机版本较新',INSTALLED:'已更新',RESTORED:'已切换',
-  NEEDS_ADAPTATION:'查看适配',DISABLED:'已停用',EXPIRED:'重新检查'};
+  NEEDS_ADAPTATION:'查看适配',DISABLED:'已停用',EXPIRED:'重新检查',LOCAL:'本机已安装'};
 const status=(value:string)=>labels[value]||value;
 const date=(unix:number)=>new Date(unix*1000).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'});
 const errorText=(e:unknown)=>e instanceof Error?e.message:String(e);
@@ -134,7 +136,12 @@ export function OfficialUpdates(){
     }catch(e){if(active.current)setError(errorText(e));}
     finally{editing.current=false;if(active.current){setBusy(false);wake.current();}}
   }
-  const agents=snapshot?.agents||[];
+  const installed=useInstalledPartners();
+  // Local history is available before the first online check. It is never an update offer.
+  const agents=[...(snapshot?.agents||[])];
+  for(const id of installed||[]){
+    if(!agents.some(a=>a.partner_id===id))agents.push({partner_id:id,name:partnerName(id),state:'LOCAL'});
+  }
   const focusId=location.hash.match(/^#maintenance\/updates\/([a-z0-9_-]+)(?:[/?]|$)/i)?.[1];
   const hasFocusTarget=!!focusId&&agents.some(a=>a.partner_id===focusId);
   useEffect(()=>{
@@ -152,7 +159,7 @@ export function OfficialUpdates(){
       <p className="mc-dates">{snapshot.last_checked_at?'上次检查 '+date(snapshot.last_checked_at):'尚未完成首次检查'}
         {snapshot.policy.enabled&&snapshot.next_check_at>0?' · 下次检查 '+date(snapshot.next_check_at):''}</p>
       <div className="mc-actions"><button className="mc-primary" disabled={busy||running} onClick={()=>void act({action:'check'})}>立即检查</button></div>
-      {focusId&&!hasFocusTarget&&!running&&<p role="status">上次检查没有这位伙伴的记录，请重新检查。</p>}
+      {focusId&&installed&&!hasFocusTarget&&!running&&<p role="status">上次检查没有这位伙伴的记录，请重新检查。</p>}
       {(snapshot.message||snapshot.state!=='READY')&&<p role="status">{snapshot.message||status(snapshot.state)}</p>}
       <UpdatePolicy key={snapshot.policy.revision} policy={snapshot.policy} busy={busy} save={p=>act({action:'policy',...p})}/>
       {agents.length>0&&<section><h3>官方工作端</h3><ul className="mc-results">{agents.map(a=><li key={a.partner_id} id={'mc-update-'+a.partner_id}

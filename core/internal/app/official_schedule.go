@@ -86,6 +86,9 @@ func (r officialUpdateRecord) available(automatic bool) bool {
 	}
 	return false
 }
+
+const historyVerification = "正在校验历史版本和原连接"
+
 func (a *App) officialUpdatesView() (officialUpdateView, error) {
 	s, err := a.DB.OpenSession(false)
 	if err != nil {
@@ -93,6 +96,10 @@ func (a *App) officialUpdatesView() (officialUpdateView, error) {
 	}
 	defer s.Rollback()
 	row, err := a.visibleOfficialSchedule(s, time.Now().Unix())
+	if row.State == "READY" && row.Message == historyVerification && row.Switch == nil {
+		// Older local switches could finish before the first update check.
+		row.Message = "上次校验已结束，请在历史版本中核对当前连接。"
+	}
 	row.Models = nil
 	return row.officialUpdateView, err
 }
@@ -220,7 +227,7 @@ func (a *App) reserveOfficialCommand(p map[string]any, at int64, start func(offi
 					return err
 				}
 				row.State = "APPLYING"
-				row.Message = "正在校验历史版本和原连接"
+				row.Message = historyVerification
 			} else if action == "apply" {
 				row.State = "APPLYING"
 			} else {

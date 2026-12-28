@@ -70,6 +70,9 @@ def _arguments(value):
             raise ValueError('请核对提议字段和长度。')
     args = {k:v.strip() for k,v in value.items() if k!='action' and v.strip()}
     action = value['action']
+    if action=='restore_request' and args.get('change') in ('从备份恢复到另一位置','恢复到另一位置','恢复到新位置','从备份恢复'):
+        # Only the manual restore page is available. Never interpret a path or overwrite request.
+        args.pop('change')
     if action in ('extension_status','extension_install','extension_change') and 'title' in args:
         if 'target' in args or 'query' in args:
             raise ValueError('请只给出一个组件名称。')
@@ -97,6 +100,12 @@ def _allow(action, args, text):
         raise ValueError('本轮没有要求核对用量或空间。')
     if action == 'chat_create' and args.get('target') and args['target'] not in ('当前项目',) and args['target'] not in text:
         raise ValueError('请用户明确指定目标项目。')
+    if action == 'work_stop':
+        target = args.get('target')
+        if not target or not any(target in part and re.search('停止|停掉|终止|中止|停下|只停',part)
+                                 and not re.search('不要|不得|别停|不停|先不|暂不|禁止',part)
+                                 for part in re.split(r'[，。！？；\n]',text)):
+            raise ValueError('请在本轮明确要停止的工作全名。')
 
 
 def _inspect(service,db,source,action,args,text):
@@ -398,8 +407,9 @@ def _items(value):
             parts.append('上次'+('调用' if item['last_operation']['operation']=='call' else '检查')+' '+item['last_operation']['state'])
         label = ' · '.join(parts)
         yield {'label':label,'href':item.get('href')}
+    states = {'RESERVED':'已预留','SEND_INTENT':'提交中','RUNNING':'运行中','WAITING_APPROVAL':'等你审批','WAITING_INPUT':'等你补充'}
     for item in value.get('history',[])+value.get('work',[]):
-        yield {'label':item['title']+' · '+item['state']+(f" · 已运行 {item['runs']} 次" if 'runs' in item else ''),
+        yield {'label':item['title']+' · '+states.get(item['state'],item['state'])+(f" · 已运行 {item['runs']} 次" if 'runs' in item else ''),
                'href':item.get('href')}
     if value.get('notice'):
         yield {'label':value['notice']}
@@ -407,7 +417,8 @@ def _items(value):
         yield {'label':f"调用 {value['calls']} 次 · Token {value['tokens']} · 用量未知 {value['unknown_usage_records']} 条"}
         for i,link in enumerate(value.get('task_links',[]),1):
             yield {'label':f'查看第 {i} 条相关任务记录','href':link}
-    native = value.get('native') or {}
+    # Usage receipts count native calls. Component receipts describe installed versions.
+    native = value['native'] if isinstance(value.get('native'), dict) else {}
     for release in native.get('versions',[]):
         for key,description in (('default_skills','默认技能'),('bundled_skills','随附技能')):
             if release.get(key):
@@ -444,10 +455,40 @@ def views(service,db,source_id,*,chat_id,channel):
                 display['summary'] = '授权范围内没有匹配记录。'
         if state=='stopping':
             attempt = service.store.attempt(row['prepared']['stop']['attempt_id'],db)
-            if attempt['state'] not in ACTIVE:
+            outcome = attempt.get('result') or {}
+            if attempt['state']=='STOPPED_RUNTIME' and outcome.get('known_tools_exited'):
+                remote = '远端状态仍待核对。' if outcome.get('remote_model_state') in (None,'UNKNOWN') else '远端结果请查看运行记录。'
+                display.update(state='checked',summary='已确认本机工作端和已知工具退出。'+remote)
+            elif attempt['state'] not in ACTIVE:
                 display.update(state='checked',summary='停止后的原任务状态为 '+attempt['state']+'，请核对运行记录。')
         result.append(display)
     return result
+
+
+def _refresh_chat_sibling(service, db, row):
+    # Rebase only the independent half of a rename + pin from the same reply.
+    # Both decisions still need their own approval and the ordinary version check.
+    source, prior = row['source'], row['prepared']
+    changes = set(prior.get('changes', {}))
+    if changes not in ({'title'}, {'pinned'}):
+        return
+    for other in _records(db,source['id']):
+        before = other['prepared']
+        if (other['source'] != source or other['state'] != 'pending' or other['action'] != 'chat_organize'
+                or before.get('revision') != prior['revision']
+                or set(before.get('changes', {})) != {'title','pinned'} - changes):
+            continue
+        args = other['args']
+        if changes == {'title'} and args.get('target') and before['title'] == prior['title']:
+            # Both original names were resolved to this same chat before the rename.
+            args = {**args,'target':'当前聊天'}
+        try:
+            fresh = _prepare(service,db,source,other['action'],args)
+        except ValueError:
+            continue
+        if (fresh['revision'] == prior['revision']+1
+                and fresh == {**before,'revision':fresh['revision'],'title':fresh['title']}):
+            service.collaboration.put(db,KIND,{**other,'prepared':fresh,'args':args})
 
 
 def decide(service,db,payload):
@@ -481,6 +522,8 @@ def decide(service,db,payload):
                 result = maintenance.execute(service,db,source['project_id'],action,args,prepared)
             else:
                 result = workspace.execute(service,db,source,action,args,prepared)
+                if action == 'chat_organize':
+                    _refresh_chat_sibling(service,db,row)
             stop = result.pop('stop_receipt',None)
             if stop:
                 receipt.update(stop)

@@ -92,6 +92,9 @@ def _usage(service, db, project_id, args):
 
 
 def _space(service, db, project_id, args):
+    scope = r'(?:(?:当前|本|此|这个)项目的?)?'
+    if re.fullmatch(scope + r'(?:(?:资料空间|存储空间|空间)(?:的?占用(?:情况)?)?|资料占用)', args.get('target','')):
+        args = {}
     _project(db, project_id, args)
     # The project link is the source of a stored copy. Never crawl a user-selected folder.
     rows = db.execute("""SELECT w.project_id IS NULL,r.trashed_at IS NOT NULL,count(*),sum(f.bytes)

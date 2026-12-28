@@ -4,13 +4,14 @@ Prepare runs twice (proposal and Human decision). Only the host resolves identif
 bindings, destinations and file versions. No model-supplied paths or command names.
 """
 import json
+from pathlib import Path
 from urllib.parse import quote
 
 from . import memory_privacy
 from .cooperation_followup_members import ALIASES
 from .plan_journal import PLAN, _href
 from .resource_space import fold
-from .store import ACTIVE, digest
+from .store import ACTIVE, UNKNOWN, digest
 from .task_plans import TaskPlans
 from .workspace_handoff import destination_member
 from .workspace_work import delivery_manifest, display_title
@@ -63,7 +64,21 @@ def current_project(service, db, source, *, archived=False):
         return row
 
 
-def work_rows(service, db, source, *, active=False):
+def named_group_work(work, source, text):
+    # In group Chat only, a Human can name their own running task for a status
+    # card or stop proposal. No transcript or result is returned to another model.
+    if (source['channel'] != 'group' or not source.get('message_ref') or not text
+            or work.get('automatic_title') or work.get('privacy_floor')
+            or work.get('memory_privacy') != {'forbidden':True,'pending':True}):
+        return False
+    *past, current = work['instructions']
+    if (current.get('privacy_floor') or current.get('memory_privacy') != work['memory_privacy']
+            or any(memory_privacy.rules(i) for i in past)):
+        return False
+    return any(left + work['title'] + right in text for left,right in ('「」','“”','《》','""'))
+
+
+def work_rows(service, db, source, *, active=False, user_text=''):
     for raw, in db.execute("""SELECT data FROM collaboration WHERE kind='workspace_work'
             AND data->>'$.origin.chat_id'=? AND data->>'$.origin.channel'=? AND data->>'$.project_id'=?
             ORDER BY updated DESC""", (source['chat_id'], source['channel'], source['project_id'])):
@@ -73,7 +88,7 @@ def work_rows(service, db, source, *, active=False):
         # Never use another channel's titles or reveal a protected transcript.
         if work.get('privacy_floor') or (memory_privacy.protected_work(work) and not (
                 active and work.get('privacy_review') == 'pending' and
-                source['channel'] == work['partner_id'] == source['partner'])):
+                (source['channel'] == work['partner_id'] == source['partner'] or named_group_work(work,source,user_text)))):
             continue
         attempt = service.store.attempt(work['instructions'][-1]['attempt_id'], db)
         if active and (attempt['state'] not in ACTIVE or attempt['stop_requested']):
@@ -91,8 +106,11 @@ def inspect(service, db, source, action, args, text):
             return {'name':query,'matches':len(found),'href':'#projects'}
         return {'current':p['name'] if p else None}
     if action == 'run_find':
-        return {'work':[{'title':display_title(w),'partner':w['partner_id'],'state':a['state']}
-                        for w, a in work_rows(service, db, source, active=True)][:10]}
+        rows = [{'title':display_title(w),'partner':w['partner_id'],'state':a['state'],
+                 'href':_href({**w['origin'],'side':'work'},w['id'])}
+                for w, a in work_rows(service, db, source, active=True, user_text=text)][:10]
+        return {'work':rows,'href':'#monitor','summary':('以下为查询时本频道可见的工作。' if rows else '查询时本频道没有可列出的工作。')
+                +'其他工作和待审批事项请在运行记录中核对。'}
     if action == 'plan_history':
         result = []
         for raw, in db.execute("""SELECT data FROM collaboration WHERE kind=? AND data->>'$.origin.chat_id'=?
@@ -145,6 +163,29 @@ def member_for(service, db, source, args):
     return destination_member(service, db, choice, model, effort)
 
 
+def conversation_snapshot(service, db, source):
+    from .workspace_chat_management import branch_entries
+    chat, channel = source['chat_id'], source['channel']
+    entries = branch_entries(service, db, chat, channel, source.get('work_id') or source['id'])
+    room = service.workspace_chats.room(db, chat, channel)
+    messages = [(m['id'], m.get('revision')) for m in room['messages'] if m['id'] != source['id']]
+    return entries, digest([messages, [c['id'] for c in room.get('chapters', [])], [vars(e) for e in entries]])
+
+
+def archive_impact(db, source):
+    pid = source['project_id']
+    states = sorted(ACTIVE | UNKNOWN)
+    placeholders = ','.join('?' for _ in states)
+    own_attempt = source['id'] if source.get('work_id') else ''
+    if db.execute(f"""SELECT 1 FROM attempts a JOIN tasks t ON a.task_id=t.id
+            WHERE t.project_id=? AND a.id<>? AND a.state IN ({placeholders}) LIMIT 1""",
+            (pid,own_attempt,*states)).fetchone():
+        raise ValueError('项目里有运行中或结果待核对的任务。请先查看运行记录，未归档或停止任务。')
+    counts = dict(db.execute("""SELECT kind,count(*) FROM collaboration
+        WHERE kind IN ('workspace_chat',?) AND data->>'$.project_id'=? GROUP BY kind""", (PLAN,pid)))
+    return f"涉及 {counts.get('workspace_chat',0)} 个聊天、{counts.get(PLAN,0)} 个伙伴计划。没有其他运行中或待核对的任务。"
+
+
 def prepare(service, db, source, action, args):
     if action not in FIELDS or set(args)-set(FIELDS[action].split()):
         raise ValueError('操作或字段不匹配，请核对提议。')
@@ -193,15 +234,14 @@ def prepare(service, db, source, action, args):
             raise ValueError('此聊天没有可整理的项目。')
         chat = service.workspace_chats.chat(db, source['chat_id'])
         if is_chat and args.get('change') in ('转入项目','移入项目','branch'):
-            from .workspace_transcript import entries
             destination = one([p for p in projects(service,db) if p['name']==target and not p['archived']], '目标项目')
             if destination['id']==pid:
                 raise ValueError('当前聊天已经在这个项目中。')
-            messages = entries(service,db,chat['id'],source['channel'],for_handoff=True).get(source['channel'],[])
+            messages, snapshot = conversation_snapshot(service,db,source)
             return {'title':'在「'+target+'」创建聊天分支',
                     'summary':'保留原聊天。只复制当前频道可交接的 '+str(len(messages))+' 条记录，不转移文件或启动任务。',
                     'revision':chat['organize_revision'],'project':destination['id'],'target_revision':destination['revision'],
-                    'snapshot':digest([vars(m) for m in messages])}
+                    'snapshot':snapshot}
         old = chat['title'] if is_chat else scope
         if target and target not in (old, '当前聊天' if is_chat else '当前项目'):
             raise ValueError('只可整理当前聊天或当前项目。')
@@ -211,18 +251,23 @@ def prepare(service, db, source, action, args):
                     'href':_href(source)}
         if change in ('重命名','改名','rename'):
             changes = {'title':required(args,'title','新名称')}
+            if not is_chat and any(p['id']!=pid and fold(p['name'])==fold(title) for p in projects(service,db)):
+                raise ValueError('已有同名项目，请换一个名称。')
             desc = '改名为「'+title+'」'
         elif change in ('置顶','取消置顶','pin','unpin','归档','取消归档','archive','unarchive'):
             is_pin = change in ('置顶','取消置顶','pin','unpin')
             enabled = change in ('置顶','pin','归档','archive')
             changes = {'pinned' if is_pin else 'archived':enabled}
             desc = ('' if enabled else '取消') + ('置顶' if is_pin else '归档')
+            if not is_chat and not is_pin:
+                desc += '。'+archive_impact(db,source).rstrip('。') if enabled else '登记，不会启动旧工作或计划'
         else:
             raise ValueError('请选择重命名、置顶或归档。')
         return {'title':'整理'+('聊天' if is_chat else '项目')+'「'+old+'」', 'summary':desc+'。文件位置不变。',
                 'changes':changes, 'revision':chat['organize_revision'] if is_chat else project['revision']}
     if action == 'chat_continue':
-        return {'title':'开启续篇「'+required(args,'title','续篇名称')+'」','summary':'在原频道开始新篇，保留原记录。'}
+        return {'title':'开启续篇「'+required(args,'title','续篇名称')+'」','summary':'在原频道开始新篇，保留原记录。',
+                'anchor':conversation_snapshot(service,db,source)[1]}
     if action == 'draft_save':
         required(args,'content','任务草稿正文')
         if target and target != scope:
@@ -286,7 +331,12 @@ def prepare(service, db, source, action, args):
                 'item':identity,'revision':rev,'href':'#resources/item/'+identity}
     if action == 'work_stop':
         required(args, 'target', '要停止的工作标题')
-        work, attempt = one([(w,a) for w,a in work_rows(service,db,source,active=True)
+        user_text = ''
+        if source.get('message_ref'):
+            room = service.workspace_chats.room(db,source['chat_id'],source['channel'])
+            user_text = next((m['text'] for m in room['messages']
+                              if m['id']==source['question_id'] and m.get('role')=='user'), '')
+        work, attempt = one([(w,a) for w,a in work_rows(service,db,source,active=True,user_text=user_text)
                              if display_title(w)==target], '正在运行的工作')
         return {'title':'停止「'+target+'」','summary':'只停止该次工作，不会撤回已经产生的用量。',
                 'href':_href({**work['origin'],'side':'work'}, work['id']),
@@ -317,11 +367,16 @@ def execute(service, db, source, action, args, prepared):
         if action=='chat_organize' and 'snapshot' in prepared:
             from .workspace_chat_management import branch
             new = branch(chats,db,{'chat_id':source['chat_id'],'channel':source['channel'],'side':source.get('side','chat'),
-                                  'revision':prepared['revision'],'project_id':prepared['project']})
+                                  'revision':prepared['revision'],'project_id':prepared['project']},
+                         omit_source=source.get('work_id') or source['id'])
             return {'summary':'已创建分支，原聊天保留。','href':_href({'chat_id':new['id'],'channel':source['channel'],'side':new['side']})}
         payload = {'revision':prepared['revision'], **prepared['changes']}
         if action == 'project_organize':
             service.work_records.project_record(db,dict(payload,project_id=pid))
+            if prepared['changes'].get('archived') is False:
+                project = current_project(service,db,source)
+                if not Path(project['root']).is_dir():
+                    return {'summary':'已恢复项目登记。原目录暂不可用，请先核对位置。未新建目录或启动工作。','href':'#projects'}
         else:
             chats.organize(db,dict(payload,chat_id=source['chat_id']))
         return {'summary':'已'+prepared['summary'],'href':_href(source)}
