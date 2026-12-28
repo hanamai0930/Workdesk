@@ -1,5 +1,8 @@
 """Five settings views over one read-only set of saved usage receipts."""
 from collections import defaultdict
+from dataclasses import dataclass
+from threading import Lock
+from time import monotonic
 from datetime import datetime, timedelta
 import json
 import math
@@ -10,7 +13,7 @@ from .partner_usage import _usage_runs, catalog, model_rows
 from .usage_report import (TOKEN_KEYS, add, call_context, chat_context,
                            empty, period_records, summary, work_context)
 from .usage_sources import UsageSources
-from .usage_calls import classify_gateway, trends
+from .usage_calls import call_index, classify_gateway, trends
 
 
 def _window(days, stamp):
@@ -119,6 +122,92 @@ def _tasks(db, rows, identity):
     return {'task': None} if identity else {'tasks': tasks}
 
 
+@dataclass(frozen=True)
+class _Snapshot:
+    at: float
+    runs: list
+    rows: list
+    calls: tuple | None
+    unmeasured: list
+
+
+def _read_usage(db, service, brands, start, end, view=None):
+    rows, seen, observed = [], set(), set()
+    providers = set(brands.values())
+    runs = _usage_runs(db, titles=False)
+    owners = {run['id']: run for run in runs}
+    for row in period_records(db, start.timestamp(), end.timestamp(), _runs=runs, include_unknown=True):
+        observed.add(row.get('attempt_id'))
+        identity = row['source'], row['id']
+        if identity in seen:
+            continue
+        seen.add(identity)
+        run = owners.get(row.get('run_id'), {})
+        saved = run.get('connection_snapshot') or {}
+        # Old readers have compatibility defaults for pricing. They are not
+        # evidence of the vendor, channel or credential used at that time.
+        if row.get('provider_recorded') is False or (run and (not saved.get('route') or
+                (row['route'] == 'api' and not (saved.get('api_provider') or saved.get('driver_provider') or run.get('api_provider'))))):
+            row.update(provider='unknown', api_provider='unknown' if row['route']=='api' else None,
+                       api_key_id=None, estimate=None, billing_channel=None)
+            if not run:
+                row['partner_id'] = None
+            if run and not saved.get('route'):
+                row['route'] = None
+        brand = row.get('api_provider') if row['route']=='api' else brands.get(row.get('partner_id')) if row['route']=='account' else None
+        row['vendor'] = brand if brand in providers else 'unknown'
+        rows.append(row)
+    gateway_runs = {r['run_id']: owners[r['run_id']] for r in rows
+                    if r['source'] in ('partner_gateway', 'partner_request_unknown') and r.get('run_id') in owners}
+    transports = classify_gateway(db, gateway_runs, end.timestamp())
+    for row in rows:
+        if row.get('run_id') in gateway_runs and row['id'] in transports:
+            row['transport']=transports[row['id']]
+        row['verified'] = _verified(row)
+        if row.get('transport')=='metadata':
+            row['usage_scope']='NON_MODEL_REQUEST'
+        elif row.get('transport')=='rejected':
+            row.update(usage_scope='REQUEST_RECEIPT',status='HTTP_ERROR')
+        elif row.get('transport') in ('search','fetch') or row['source']=='search' and row['status']=='COMPLETED':
+            row['usage_scope'] = 'TOOL_RECEIPT'
+        elif not row['verified'] and row['source'] in ('gateway', 'search', 'api_chat', 'partner_gateway'):
+            row['usage_scope'] = 'REQUEST_INTENT_ONLY'
+    calls = call_index(db, runs, rows, start.timestamp(), end.timestamp()) if view in (None, 'calls') else None
+    unmeasured = (list(_unmeasured(db, service, observed, start.timestamp(), end.timestamp()))
+                  if view in (None, 'tasks') else [])
+    return _Snapshot(end.timestamp(), runs, rows, calls, unmeasured)
+
+
+class UsageHistory:
+    """One reporting snapshot per running library. Never used to authorize spending."""
+    interval = 600
+
+    def __init__(self):
+        self._lock = Lock()
+        self._snapshot = None
+        self._expires = 0
+
+    def read(self, service, brands, force):
+        previous = self._snapshot
+        with self._lock:
+            if self._snapshot and monotonic() < self._expires and (not force or self._snapshot is not previous):
+                return self._snapshot, False
+            try:
+                start, end = _window('365', '')
+                with service.store.read() as db:
+                    updated = _read_usage(db, service, brands, start, end)
+            except Exception:
+                if self._snapshot is None:
+                    raise
+                return self._snapshot, True
+            self._snapshot = updated
+            self._expires = monotonic() + self.interval
+            return updated, False
+
+    def remaining(self):
+        return max(1, math.ceil(self._expires - monotonic()))
+
+
 def report(service, args):
     """A brand includes its accounts and all requests made with its API, regardless of executor."""
     def arg(key, default=''):
@@ -136,51 +225,30 @@ def report(service, args):
     brands = {row['partner_id']: row['id'] for row in providers}
     if vendor not in ('all', 'unknown', *brands.values()):
         raise ValueError('请选择已有厂商。')
-    rows, seen, observed = [], set(), set()
+    # Direct, explicit cutoffs remain available to point-in-time readers.
+    cached = arg('snapshot') == '1' and not arg('as_of')
+    stale = False
+    if cached:
+        history = service.usage_history
+        snapshot, stale = history.read(service, brands, arg('refresh') == '1')
+        start, end = _window(days, snapshot.at)
     with service.store.read() as db:
         sources = UsageSources(db, 'all', key)
-        runs = _usage_runs(db, titles=False)
-        owners = {run['id']: run for run in runs}
-        for row in period_records(db, start.timestamp(), end.timestamp(), _runs=runs, include_unknown=True):
-            observed.add(row.get('attempt_id'))
-            identity = row['source'], row['id']
-            if identity in seen:
+        if not cached:
+            snapshot = _read_usage(db, service, brands, start, end, view)
+        # Names and visibility may change. Add them to private copies, never
+        # to the shared receipts, even on a failed filter or a deleted chat.
+        runs = snapshot.runs
+        rows = []
+        since = start.timestamp()
+        for saved in snapshot.rows:
+            if saved['at'] < since or vendor not in ('all', saved['vendor']):
                 continue
-            seen.add(identity)
-            run = owners.get(row.get('run_id'), {})
-            saved = run.get('connection_snapshot') or {}
-            # Old readers have compatibility defaults for pricing. They are not
-            # evidence of the vendor, channel or credential used at that time.
-            if row.get('provider_recorded') is False or (run and (not saved.get('route') or
-                    (row['route'] == 'api' and not (saved.get('api_provider') or saved.get('driver_provider') or run.get('api_provider'))))):
-                row.update(provider='unknown', api_provider='unknown' if row['route']=='api' else None,
-                           api_key_id=None, estimate=None, billing_channel=None)
-                if not run:
-                    row['partner_id'] = None
-                if run and not saved.get('route'):
-                    row['route'] = None
-            brand = row.get('api_provider') if row['route']=='api' else brands.get(row.get('partner_id')) if row['route']=='account' else None
-            row['vendor'] = brand if brand in sources.providers else 'unknown'
-            if (vendor != 'all' and vendor != row['vendor']) or not sources.include(row):
-                continue
-            rows.append(row)
-        gateway_runs = {r['run_id']: owners[r['run_id']] for r in rows
-                        if r['source'] in ('partner_gateway', 'partner_request_unknown') and r.get('run_id') in owners}
-        transports = classify_gateway(db, gateway_runs, end.timestamp())
-        for row in rows:
-            if row.get('run_id') in gateway_runs and row['id'] in transports:
-                row['transport']=transports[row['id']]
-            row['verified'] = _verified(row)
-            if row.get('transport')=='metadata':
-                row['usage_scope']='NON_MODEL_REQUEST'
-            elif row.get('transport')=='rejected':
-                row.update(usage_scope='REQUEST_RECEIPT',status='HTTP_ERROR')
-            elif row.get('transport') in ('search','fetch') or row['source']=='search' and row['status']=='COMPLETED':
-                row['usage_scope'] = 'TOOL_RECEIPT'
-            elif not row['verified'] and row['source'] in ('gateway', 'search', 'api_chat', 'partner_gateway'):
-                row['usage_scope'] = 'REQUEST_INTENT_ONLY'
+            row = saved.copy()
+            if sources.include(row):
+                rows.append(row)
         if view == 'tasks' and vendor in ('all', 'unknown') and key == 'all':
-            rows.extend(_unmeasured(db, service, observed, start.timestamp(), end.timestamp()))
+            rows.extend(r.copy() for r in snapshot.unmeasured if r['at'] >= since)
         rows.sort(key=lambda r: (r['at'], r['source'], r['id']), reverse=True)
         totals = empty()
         daily = defaultdict(empty)
@@ -200,6 +268,8 @@ def report(service, args):
         result = dict(view=view, days=int(days), date_first=start.date().isoformat(), date_last=end.date().isoformat(),
                       as_of=end.timestamp(), totals=summary(totals), partners=partners, rate_basis=RATE_BASIS,
                       usage_sources={**sources.options(), 'vendor': vendor})
+        if cached:
+            result.update(refresh_after=60 if stale else history.remaining(), stale=stale)
         if view == 'models':
             result['models'] = [dict(vendor=v, model=m, partner_id=p, **summary(t)) for (v,m,p),t in models.items()]
         elif view == 'partners':
@@ -211,7 +281,7 @@ def report(service, args):
         elif view == 'activity':
             result['daily'] = [dict(date=day, **summary(t)) for day,t in sorted(daily.items())]
         elif view == 'calls':
-            result['trends'] = trends(db, runs, rows, sources, brands, vendor, start.timestamp(), end.timestamp(), partners)
+            result['trends'] = trends(snapshot.calls, runs, rows, sources, brands, vendor, start.timestamp(), partners)
             result['count'] = result['trends'][0]['requests']['total']
             result['totals']['calls'] = result['count']
         else:

@@ -301,55 +301,23 @@ func (walk *memoryWalk) resolve(project string, ref memorySource, depth int) (me
 			href = "#work/dialogue/" + url.PathEscape(ref.Room)
 		}
 	case "task_prompt", "task_reply":
-		rows, e := s.Execute("SELECT title,project_id,spec FROM tasks WHERE id=? AND NOT EXISTS(SELECT 1 FROM collaboration WHERE kind='display' AND id='display:task:'||tasks.id AND json_extract(data,'$.deleted'))", []any{ref.Room})
+		task, e := walk.taskSource(ref.Room)
 		if e != nil {
 			return ref, e
 		}
-		if len(rows.Rows) != 1 || (project != "" && str(rows.Rows[0][1]) != project) {
+		if project != "" && task.project != project {
 			return ref, errors.New("本机工作来源已删除或范围不符")
 		}
-		var authority map[string]any
-		if json.Unmarshal([]byte(str(rows.Rows[0][2])), &authority) != nil {
-			return ref, errRestricted
-		}
-		meta, _ := authority["cooperative"].(map[string]any)
-		// Discussion prompts contain selected history and instructions. The
-		// original room is the only safe locator for their input and reply.
-		if restrictedRecord(meta) || str(meta["room_id"]) != "" {
-			return ref, errRestricted
-		}
-		title = str(rows.Rows[0][0])
-		href = "#work/task/" + url.PathEscape(ref.Room)
-		work, workErr := memoryJSON(s, "workspace_work", "workspace-work:"+ref.Room)
-		if workErr == nil {
-			if protectedWork(work) {
-				return ref, errRestricted
-			}
-			origin, _ := work["origin"].(map[string]any)
-			if str(origin["chat_id"]) != "" && str(origin["channel"]) != "" && str(work["id"]) != "" {
-				href = "#workspace/" + url.PathEscape(str(origin["chat_id"])) + "/" + url.PathEscape(str(origin["channel"])) + "/work/task/" + url.PathEscape(str(work["id"]))
-				if ref.Kind == "task_reply" {
-					href += "/activity/" + url.PathEscape(ref.ID)
-				}
-			}
-		}
-		if work["privacy_review"] != "resolved" && (noRecord.MatchString(str(authority["goal"])) || pairOnly.MatchString(str(authority["goal"]))) {
-			return ref, errRestricted
-		}
-		if id := str(meta["item_id"]); id != "" {
-			if protectedItem(s, id) {
-				return ref, errRestricted
-			}
-			href = "#work-items/item/" + url.PathEscape(id) + "/record"
+		title, href = task.title, task.href
+		if task.activity && ref.Kind == "task_reply" {
+			href += "/activity/" + url.PathEscape(ref.ID)
 		}
 		role = "system"
 		if ref.Kind == "task_prompt" {
 			if ref.ID != ref.Room {
 				return ref, errors.New("工作输入来源身份不符")
 			}
-			var spec map[string]any
-			_ = json.Unmarshal([]byte(str(rows.Rows[0][2])), &spec)
-			text = str(spec["goal"])
+			text = task.goal
 		} else {
 			if e := walk.derived(ref.Room, ref.ID, depth+1); e != nil {
 				return ref, e

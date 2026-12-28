@@ -200,10 +200,12 @@ class WorkspaceSpace:
         complete = complete and all(row['folder_bytes'] is not None for row in projects)
         return folders + asset_bytes, complete, sorted(projects, key=lambda row: -(row['bytes'] or 0))
 
-    def status(self, db, records_bytes):
+    def status(self, db, records_bytes, *, backups=True):
         cached = self.report
         if cached is not None and monotonic() - self.reported_at < 10:
-            return cached
+            if not backups or 'backups_bytes' in cached:
+                return cached
+            return self._with_backups(cached)
         config = policy(db)
         used, complete, projects = self.usage(db)
         volumes = {}
@@ -223,9 +225,17 @@ class WorkspaceSpace:
                  'warning' if used >= config['warning_gib'] * GIB else 'available')
         self.report = {'configuration': {key: config[key] for key in DEFAULTS}, 'used_bytes': used, 'state': state,
                        'projects': projects, 'volumes': list(volumes.values()), 'records_bytes': records_bytes,
-                       'resources_bytes': resources, 'trash_bytes': trash, 'backups_bytes': dir_size(self.data / 'backups', self.data)}
+                       'resources_bytes': resources, 'trash_bytes': trash}
         self.reported_at = monotonic()
-        return self.report
+        return self._with_backups(self.report) if backups else self.report
+
+    def _with_backups(self, report):
+        # Only storage management shows backups. The sidebar must not walk
+        # thousands of backup files on every poll, or cache a partial total.
+        full = dict(report, backups_bytes=dir_size(self.data / 'backups', self.data))
+        if self.report is report:
+            self.report = full
+        return full
 
     def owned_root(self, db, project_id):
         row = db.execute("SELECT root FROM projects WHERE id=?", (project_id,)).fetchone()

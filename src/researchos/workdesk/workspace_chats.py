@@ -696,7 +696,7 @@ class WorkspaceChats:
         return result
 
     def catalog(self, identity=None, channel=None, *, scope=None, version=None, offset=0):
-        if scope not in (None, 'room', 'recent', 'directory', 'archives', 'options', 'projects', 'project-removal', 'space'):
+        if scope not in (None, 'room', 'recent', 'directory', 'archives', 'options', 'projects', 'project-removal', 'space', 'space-summary'):
             raise ValueError('请选择有效的工作区内容。')
         if scope == 'room' and not identity:
             raise ValueError('请选择工作区聊天。')
@@ -728,8 +728,9 @@ class WorkspaceChats:
                 value.update(projects=projects, channels=CHANNELS,
                              sections=sorted(x['name'] for x in self.s.collaboration.all(db,management.SECTION)),
                              chats=self.catalog_chats(db, {p['id'] for p in projects}))
-            if scope in (None, 'space'):
-                value.update(space=self.locations.space.status(db,records_bytes), records_bytes=records_bytes)
+            if scope in (None, 'space', 'space-summary'):
+                space = self.locations.space.status(db, records_bytes, backups=scope != 'space-summary')
+                value.update(space={'backups_bytes': None, **space}, records_bytes=records_bytes)
             if scope in (None, 'options'):
                 value['connections'] = self.s.resources.public_catalog(db)
                 value['partner_profiles'] = workspace_actions.profiles(db)

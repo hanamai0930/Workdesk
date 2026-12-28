@@ -86,7 +86,7 @@ export function useWorkspaceCatalog(revision:number){
     }
     async function measure(){
       try{
-        const value=await get<Space>(signal,{scope:'space'});
+        const value=await get<Space>(signal,{scope:'space-summary'});
         if(signal.aborted)return;
         setSpace(value);setSpaceError('');
       }catch(error){if(!signal.aborted)setSpaceError(errorText(error));}

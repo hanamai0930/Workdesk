@@ -22,6 +22,8 @@ from .task_execution import TaskExecutionCommands
 
 class Service(TaskDraftCommands, TaskExecutionCommands):
     def __init__(self, locations=None, engine=None):
+        from .usage_details import UsageHistory
+        self.usage_history = UsageHistory()
         self.locations=locations or Locations.resolve();self.store=Store(self.locations.data)
         from .bridge import binding
         core = binding() if self.store.managed else None

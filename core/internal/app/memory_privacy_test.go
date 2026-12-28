@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"workdesk/core/internal/storage"
@@ -230,5 +231,17 @@ func TestMemoryPartnerDiscussionMaterialFollowsSource(t *testing.T) {
 		return nil
 	}); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestMemoryDirectiveLongSource(t *testing.T) {
+	for _, p := range []directivePattern{noRecord, pairOnly, newDirectivePattern("a?b")} {
+		for _, s := range []string{"只是讨论保密协议", "分别保存", "不要把这段话写入长期记忆", "别跟其他伙伴说出去", "请勿共享", "KEEP THIS PRIVATE", "NEVER SHARE", "Only words", "DON’T RECORD", "b"} {
+			source := strings.Repeat("旧记录 Some text. ", 400) + s
+			want := p.pattern.MatchString(neutralTerms.ReplaceAllString(source, "·"))
+			if p.MatchString(source) != want {
+				t.Fatalf("long text mismatch %q", s)
+			}
+		}
 	}
 }

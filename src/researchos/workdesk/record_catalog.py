@@ -138,9 +138,14 @@ def native_task_runs(db, task_ids):
     if not task_ids:
         return {}
     runs = {}
-    table = ("core_partner_objects" if db.execute(
-        "SELECT 1 FROM sqlite_master WHERE type='table' AND name='core_partner_objects'").fetchone()
-        else "(SELECT NULL AS id,NULL AS kind,NULL AS data WHERE 0)")
+    schema = {row[0] for row in db.execute("""SELECT name FROM sqlite_master
+        WHERE name IN ('core_partner_objects','core_partner_runs_attempt')""")}
+    table = ('core_partner_objects' if 'core_partner_objects' in schema
+             else '(SELECT NULL AS id,NULL AS kind,NULL AS data WHERE 0)')
+    # Match the owner's expression exactly. The ->> spelling forced a scan
+    # of every native run for every attempt on the visible page. Unary +
+    # avoids applying the ID column's TEXT affinity to the indexed JSON value.
+    index = 'INDEXED BY core_partner_runs_attempt' if 'core_partner_runs_attempt' in schema else ''
     # Project only the association evidence, never the prompt, result text or tool transcripts.
     for task, attempt, started, state, count, exact in db.execute(f"""
             SELECT t.id,a.id,a.started,a.state,COUNT(r.id),
@@ -149,8 +154,8 @@ def native_task_runs(db, task_ids):
                      AND t.spec_hash=r.data->>'$.parent_spec_hash'
                      AND coalesce(a.result->>'$.partner_run_id',r.id)=r.id THEN r.id END)
             FROM tasks t LEFT JOIN attempts a ON a.task_id=t.id
-            LEFT JOIN {table} r ON r.kind='run' AND r.data->>'$.mode'='run'
-                AND r.data->>'$.parent_task_id'=t.id AND r.data->>'$.parent_attempt_id'=a.id
+            LEFT JOIN {table} r {index} ON r.kind='run' AND json_valid(r.data) AND r.data->>'$.mode'='run'
+                AND r.data->>'$.parent_task_id'=t.id AND json_extract(r.data,'$.parent_attempt_id')=+a.id
             WHERE t.id IN (SELECT value FROM json_each(?)) AND t.spec->>'$.execution'='partner_native'
             GROUP BY t.id,a.id ORDER BY a.started,a.id""", (json.dumps(task_ids),)):
         history = runs.setdefault(task, [])

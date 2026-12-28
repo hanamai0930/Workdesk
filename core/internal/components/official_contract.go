@@ -10,6 +10,8 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"reflect"
+	"slices"
 	"strings"
 	"time"
 )
@@ -32,6 +34,106 @@ func stripSchemaDocumentation(v any) {
 			stripSchemaDocumentation(item)
 		}
 	}
+}
+
+// The combined protocol also includes unrelated commands, e.g. feedback and
+// experimental flags. Negotiate the session, turn and MCP interfaces the
+// adapter uses. Each exported definition includes its transitive dependencies.
+var codexSessionFiles = []string{
+	"v1/InitializeParams.json", "v1/InitializeResponse.json",
+	"v2/ThreadStartParams.json", "v2/ThreadStartResponse.json",
+	"v2/ThreadResumeParams.json", "v2/ThreadResumeResponse.json",
+	"v2/TurnStartParams.json", "v2/TurnStartResponse.json",
+	"v2/TurnSteerParams.json", "v2/TurnSteerResponse.json",
+	"v2/TurnInterruptParams.json", "v2/TurnInterruptResponse.json",
+	"v2/ListMcpServerStatusParams.json", "v2/ListMcpServerStatusResponse.json",
+	"v2/ThreadStartedNotification.json", "v2/TurnStartedNotification.json",
+	"v2/TurnCompletedNotification.json", "v2/ItemStartedNotification.json",
+	"v2/ItemCompletedNotification.json", "v2/AgentMessageDeltaNotification.json",
+}
+
+// Compare existing wire fields recursively. Only optional properties and new
+// definitions may appear. Keep required lists, types and constraints exact.
+// Codex can add error codes; an unknown code still follows the error path.
+func compatibleSchema(old, next any, key string, errorInfo bool) bool {
+	switch v := old.(type) {
+	case map[string]any:
+		w, ok := next.(map[string]any)
+		if !ok || len(w) != len(v) && key != "properties" && key != "definitions" {
+			return false
+		}
+		for k, value := range v {
+			updated, exists := w[k]
+			if !exists || !compatibleSchema(value, updated, k, errorInfo || key == "definitions" && k == "CodexErrorInfo") {
+				return false
+			}
+		}
+		return true
+	case []any:
+		w, ok := next.([]any)
+		if !ok {
+			return false
+		}
+		if errorInfo && key == "enum" {
+			for _, value := range v {
+				code, ok := value.(string)
+				if !ok || !slices.Contains(w, any(code)) {
+					return false
+				}
+			}
+			return true
+		}
+		if len(w) != len(v) {
+			return false
+		}
+		for i, value := range v {
+			if !compatibleSchema(value, w[i], key, errorInfo) {
+				return false
+			}
+		}
+		return true
+	default:
+		return old == next
+	}
+}
+
+// Two names for an unformatted JSON string are interchangeable only while
+// both declarations are present and have no other constraints.
+func normalizeCodexPaths(schema any) {
+	root, _ := schema.(map[string]any)
+	defs, _ := root["definitions"].(map[string]any)
+	plain := map[string]any{"type": "string"}
+	if !reflect.DeepEqual(defs["AbsolutePathBuf"], plain) || !reflect.DeepEqual(defs["LegacyAppPathString"], plain) {
+		return
+	}
+	image, _ := defs["ImageGenerationInputImage"].(map[string]any)
+	properties, _ := image["properties"].(map[string]any)
+	path, _ := properties["path"].(map[string]any)
+	if path["$ref"] == "#/definitions/LegacyAppPathString" {
+		path["$ref"] = "#/definitions/AbsolutePathBuf"
+	}
+}
+
+func compatibleCodexSession(previous, candidate map[string]string) bool {
+	for _, name := range codexSessionFiles {
+		old, next := previous[name], candidate[name]
+		if old == "" || next == "" {
+			return false
+		}
+		if old == next {
+			continue
+		}
+		var a, b any
+		if json.Unmarshal([]byte(old), &a) != nil || json.Unmarshal([]byte(next), &b) != nil {
+			return false
+		}
+		normalizeCodexPaths(a)
+		normalizeCodexPaths(b)
+		if !compatibleSchema(a, b, "", false) {
+			return false
+		}
+	}
+	return true
 }
 
 func exportedSchemas(dir string) (map[string]string, error) {
@@ -78,6 +180,10 @@ func exportedSchemas(dir string) (map[string]string, error) {
 		rel, err := filepath.Rel(dir, name)
 		if err != nil {
 			return err
+		}
+		if slices.Contains(codexSessionFiles, filepath.ToSlash(rel)) {
+			files[filepath.ToSlash(rel)] = body
+			return nil
 		}
 		sum := sha256.Sum256(canonical)
 		files[filepath.ToSlash(rel)] = hex.EncodeToString(sum[:])
@@ -159,6 +265,8 @@ func (m *Manager) MatchingHostContracts(ctx context.Context, target Release, ids
 		}
 		if same {
 			matching[id] = fmt.Sprintf("Codex app-server generate-json-schema：原版本公开的 %d 个协议文件语义摘要完全相同。", len(previous))
+		} else if compatibleCodexSession(previous, candidate) {
+			matching[id] = fmt.Sprintf("Codex app-server 已核对 %d 项会话、回合和 MCP 协议，现用字段兼容。", len(codexSessionFiles))
 		}
 	}
 	return matching, nil

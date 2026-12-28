@@ -376,7 +376,7 @@ export function SettingsPartners({initialPartner,initialDefaults,initialMethod,s
   allOfficial.find(a=>a.login_state&&!terminal(a.login_state))||allOfficial.find(a=>a.auth_state==='AUTHENTICATED')||allOfficial[0];
  const releases=data.components.filter(r=>(r.partner_id||r.component_id)===id&&!['MISSING','REMOVED'].includes(r.state)),ready=releases.filter(usable);
  const releaseMethod=dedicated?method:mode==='api'?'api':'account';
- const connections=data.connections.filter(c=>c.partner_id===id&&!c.superseded_by),bound=connections.filter(c=>c.route===releaseMethod&&
+ const connections=data.connections.filter(c=>c.partner_id===id&&!c.superseded_by),bound=connections.filter(c=>!['DISABLED','DISCONNECTED','REMOVED'].includes(c.state)&&c.route===releaseMethod&&
   c.account_id===(releaseMethod==='api'?api?.id:currentAccount?.id)).map(c=>c.release_id);
  const componentOperations=data.operations.filter(op=>op.partner_id===id&&op.kind.startsWith('component.'));
  const pendingRuns=data.runs.filter(run=>run.partner_id===id&&!terminal(run.state));
@@ -386,6 +386,8 @@ export function SettingsPartners({initialPartner,initialDefaults,initialMethod,s
   if(unknown(run.state))return '有运行记录待核对，暂时无法卸载。';
   return run.mode==='login'?'正在登录，请完成或取消登录后再卸载。':'任务运行或退出中，请结束后再卸载。';
  }
+ const activeVersion=bound.length===1?bound[0]:'';
+ useEffect(()=>{if(activeVersion)setReleaseId('');},[id,releaseMethod,activeVersion]);
  const release=ready.find(r=>r.id===releaseId)||ready.find(r=>r.id===currentAccount?.login_release_id&&!!currentAccount?.login_state&&!terminal(currentAccount.login_state))||
   (new Set(bound.filter(value=>ready.some(r=>r.id===value))).size===1?ready.find(r=>bound.includes(r.id)):undefined)||
   ready.find(r=>r.work_endpoint&&(releaseMethod!=='api'||allowsApi(r,selectedApiProvider)))||(ready.length===1?ready[0]:undefined);
@@ -681,7 +683,7 @@ export function SettingsPartners({initialPartner,initialDefaults,initialMethod,s
      const reason=removalReason(target);
      return <div key={target.id} className="wd-partners-release">
       <div><strong>{endpointLabel(partner,target)} {target.version}</strong> <Status state={target.state}/>
-       {reason?<p className="wd-partners-note">{reason}</p>:release?.id===target.id&&<p className="wd-partners-note">本页所选版本</p>}
+       {reason?<p className="wd-partners-note">{reason}</p>:bound.includes(target.id)?<p className="wd-partners-note">当前使用</p>:release?.id===target.id&&<p className="wd-partners-note">本页所选版本</p>}
       </div>
       <div className="wd-partners-actions">
        {usable(target)&&<Button variant="outline" disabled={installBlocked||pendingRuns.length>0} onClick={()=>void useRelease(target)}>使用此版本</Button>}

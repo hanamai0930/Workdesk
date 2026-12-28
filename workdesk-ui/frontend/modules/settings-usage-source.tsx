@@ -1,4 +1,4 @@
-import { createContext, useContext, useRef, useState, type ReactNode } from 'react';
+import { createContext, useContext, useState, type ReactNode } from 'react';
 import { NativeSelect } from '../components/ui/native-select';
 
 type Selection = { vendor:string; api_key_id:string; days:string };
@@ -14,7 +14,6 @@ type SourceState = {
   choose:(value:Selection)=>void;
   options?:UsageSources;
   receive:(value?:UsageSources)=>void;
-  cutoff:{current:string};
   project:string;
   setProject:(value:string)=>void;
   query:string;
@@ -27,10 +26,9 @@ const Context=createContext<SourceState|null>(null);
 export function UsageSourceScope({children}:{children:ReactNode}){
   const [selection,choose]=useState(all);
   const [options,receive]=useState<UsageSources>();
-  const cutoff=useRef('');
   const [project,setProject]=useState('all');
   const [query,setQuery]=useState('');
-  return <Context.Provider value={{selection,choose,options,receive,cutoff,project,setProject,query,setQuery}}>{children}</Context.Provider>;
+  return <Context.Provider value={{selection,choose,options,receive,project,setProject,query,setQuery}}>{children}</Context.Provider>;
 }
 export function useUsageSource(){
   const state=useContext(Context);

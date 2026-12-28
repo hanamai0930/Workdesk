@@ -187,3 +187,50 @@ func TestOfficialHistoryRejectsChangedSelection(t *testing.T) {
 		})
 	}
 }
+
+// Older connection.save calls could overwrite the only pointer to the old
+// release. Selecting an audited version must work even without a prior ID.
+func TestOfficialHistoryManualSelection(t *testing.T) {
+	a, r, _ := versionFixture(t)
+	installPartnerNativeFeaturesFixture(t, a)
+	target := localPartnerReleaseVersion(t, a, "qwen", "1.1.1")
+	if entries, err := a.officialVersionHistory("qwen"); err != nil {
+		t.Fatal(err)
+	} else {
+		for _, v := range entries {
+			if v.Release == target.ID && v.Snapshot != "" {
+				t.Fatal("unverified version selectable")
+			}
+		}
+	}
+	putPartnerFixture(t, a, "native-adapter", map[string]any{"id": target.ID, "partner_id": "qwen", "version": target.Version})
+	cmd := historyCommand(t, a, target.ID)
+	for _, id := range []string{target.ID, r[2].ID, target.ID} {
+		view := switchFixture(t, a, cmd, nil)
+		if view.Agents[0].State != "RESTORED" {
+			t.Fatal(view)
+		}
+		if err := a.write(func(s *storage.Session) error {
+			active, err := agentConnections(s, "qwen")
+			if err != nil {
+				return err
+			}
+			if len(active) != 2 {
+				t.Fatal(len(active))
+			}
+			for _, c := range active {
+				if c["release_id"] != id || c["release_snapshot"].(map[string]any)["id"] != id {
+					t.Fatal(c)
+				}
+			}
+			return nil
+		}); err != nil {
+			t.Fatal(err)
+		}
+		next := r[2].ID
+		if id == next {
+			next = target.ID
+		}
+		cmd = historyCommand(t, a, next)
+	}
+}

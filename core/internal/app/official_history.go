@@ -54,7 +54,28 @@ func historicalTarget(prior map[string]any, byID map[string]map[string]any) (map
 	return nil, 0
 }
 
-func versionEntry(s *storage.Session, r components.Release, active, history []map[string]any) (officialHistoryEntry, error) {
+// Older manual version selections replaced the connection in place. In that
+// case there is no previous ID to restore. Move only the current connection's
+// own settings to a verified, compatible local release, never another account's.
+func (a *App) canRebindVersion(s *storage.Session, r components.Release, c map[string]any) (bool, error) {
+	if c["release_id"] == r.ID || !workEndpointAllowsUpgrade(r, c) || (c["route"] != "api" && c["route"] != "account") {
+		return false, nil
+	}
+	account, err := partnerObject(s, "account", str(c["account_id"]))
+	if err != nil || account["partner_id"] != r.ComponentID || account["state"] == "DISCONNECTED" || account["state"] == "DISABLED" || account["state"] == "REMOVED" {
+		return false, nil
+	}
+	if c["route"] == "api" && (connectionAPIProvider(c) == "" || connectionAPIProvider(c) != accountAPIProvider(account)) {
+		return false, nil
+	}
+	if checkWorkEndpointRoute(partnerReleaseView(r), account, str(c["route"])) != nil || releaseEnabled(s, str(c["release_id"])) != nil {
+		return false, nil
+	}
+	gap, _, err := a.nativeUpdateGap(s, c, r, nil, "")
+	return gap == "" && err == nil, err
+}
+
+func (a *App) versionEntry(s *storage.Session, r components.Release, active, history []map[string]any) (officialHistoryEntry, error) {
 	v := officialHistoryEntry{Release: r.ID, Version: r.Version, Prepared: r.PreparedAt}
 	byID := map[string]map[string]any{}
 	for _, c := range active {
@@ -110,7 +131,14 @@ func versionEntry(s *storage.Session, r components.Release, active, history []ma
 	for _, c := range active {
 		pair, ok := best[str(c["id"])]
 		if !ok {
-			continue
+			allowed, err := a.canRebindVersion(s, r, c)
+			if err != nil {
+				return v, err
+			}
+			if !allowed {
+				continue
+			}
+			pair.from = c
 		}
 		snap, _ := c["release_snapshot"].(map[string]any)
 		if cmp, ok := components.CompareVersions(str(snap["version"]), r.Version); ok && cmp > 0 {
@@ -122,12 +150,16 @@ func versionEntry(s *storage.Session, r components.Release, active, history []ma
 			v.APIs++
 		}
 		v.pairs = append(v.pairs, pair)
-		fmt.Fprintf(h, "%s\x00%s\x00%v\x00%s\n", c["id"], pair.to["id"], pair.to["revision"], pair.to["superseded_by"])
+		if pair.to == nil {
+			fmt.Fprintf(h, "%s\x00rebind\n", c["id"])
+		} else {
+			fmt.Fprintf(h, "%s\x00%s\x00%v\x00%s\n", c["id"], pair.to["id"], pair.to["revision"], pair.to["superseded_by"])
+		}
 	}
 	if len(v.pairs) > 0 {
 		v.Snapshot = fmt.Sprintf("%x", h.Sum(nil))
 	} else if v.Current == 0 {
-		v.Reason = "没有可恢复的原连接"
+		v.Reason = "没有可切换到此版本的兼容连接"
 	}
 	return v, nil
 }
@@ -175,7 +207,7 @@ func (a *App) officialVersionHistory(partner string) ([]officialHistoryEntry, er
 		if r.ComponentID != partner || r.State == "REMOVED" {
 			continue
 		}
-		item, err := versionEntry(s, r, active, history)
+		item, err := a.versionEntry(s, r, active, history)
 		if err != nil {
 			return nil, err
 		}
@@ -204,7 +236,7 @@ func (a *App) versionSwitchPlan(s *storage.Session, x officialVersionSwitch) (of
 	if err != nil {
 		return item, r, err
 	}
-	item, err = versionEntry(s, r, active, history)
+	item, err = a.versionEntry(s, r, active, history)
 	if err != nil {
 		return item, r, err
 	}
@@ -235,6 +267,12 @@ func (a *App) executeVersionSwitch(ctx context.Context, job officialUpdateRecord
 				return errors.New("校验后工作端文件已变化")
 			}
 			for _, pair := range item.pairs {
+				if pair.to == nil {
+					if err = replaceAgentConnection(s, pair.from, r); err != nil {
+						return err
+					}
+					continue
+				}
 				// Only the active pointer moves. Original IDs, revisions, defaults,
 				// release snapshots and all task bindings stay on their own records.
 				if _, err = s.Execute(`UPDATE core_partner_objects SET data=json_remove(data,'$.superseded_by') WHERE kind='connection' AND id=?`, []any{pair.to["id"]}); err != nil {
@@ -264,7 +302,7 @@ func (a *App) executeVersionSwitch(ctx context.Context, job officialUpdateRecord
 				agent.ReleaseID, agent.UpgradeID = "", ""
 				agent.Baseline = agentBaseline(current)
 				agent.ManualOnly = item.Older
-				agent.Message = fmt.Sprintf("已切换到 %s，恢复 %d 个原连接。", r.Version, len(item.pairs))
+				agent.Message = fmt.Sprintf("已切换到 %s，%d 个连接已生效。", r.Version, len(item.pairs))
 				row.Message = agent.Name + " " + agent.Message
 			}
 			row.State, row.Switch = "READY", nil

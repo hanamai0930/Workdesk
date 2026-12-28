@@ -59,7 +59,7 @@ function VersionHistory({agent,disabled,change}:{agent:Agent;disabled:boolean;ch
       {agent.manual_only&&<p>当前版本仅手动更新。更新到最新可用版后恢复跟随更新设置。</p>}
       {selected&&<div className="mc-version-confirm">
         <strong>将 {agent.name} {selected.older?'回退':'切换'}到 {selected.version}？</strong>
-        <p>恢复该版本的{[selected.accounts?'官方账号连接 '+selected.accounts+' 个':'',selected.apis?'API 连接 '+selected.apis+' 个':''].filter(Boolean).join('、')}及原有型号设置。已有任务仍保留原版本。</p>
+        <p>将{[selected.accounts?'官方账号连接 '+selected.accounts+' 个':'',selected.apis?'API 连接 '+selected.apis+' 个':''].filter(Boolean).join('、')}切换到所选版本。已有任务仍保留原版本。</p>
         {selected.older&&<p>自动更新将跳过这位伙伴，直至你手动更新或切回新版。</p>}
         <div className="mc-actions"><button type="button" ref={confirm} onClick={cancel}>取消</button>
           <button className="mc-primary" type="button" disabled={disabled} onClick={()=>change(selected)}>确认{selected.older?'回退':'切换'}</button></div>

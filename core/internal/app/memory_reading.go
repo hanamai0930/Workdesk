@@ -4,8 +4,10 @@ import (
 	"errors"
 	"net/url"
 	"regexp"
+	"regexp/syntax"
 	"sort"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"workdesk/core/internal/storage"
@@ -56,17 +58,82 @@ func authorizedPair(s *storage.Session, q url.Values) bool {
 // gap into an apparent continuous quotation. Invalid ranges fail closed.
 // Keep the same conservative fallback for legacy rows as the message writer.
 // A document name like “保密协议” alone does not restrict its discussion.
-type directivePattern struct{ pattern *regexp.Regexp }
+type directivePattern struct {
+	pattern, anchored *regexp.Regexp
+	starts            map[rune]bool
+}
+
+// The directive expressions have several alternatives. On a long transcript
+// skip offsets which cannot start any branch, then check the full rule there.
+// Unknown or nullable prefixes always fall back to the ordinary search.
+func newDirectivePattern(expr string) directivePattern {
+	p := directivePattern{pattern: regexp.MustCompile(expr)}
+	tree, err := syntax.Parse(expr, syntax.Perl)
+	if err != nil {
+		return p
+	}
+	starts := map[rune]bool{}
+	var collect func(*syntax.Regexp) bool
+	collect = func(r *syntax.Regexp) bool {
+		switch r.Op {
+		case syntax.OpAlternate:
+			for _, alt := range r.Sub {
+				if !collect(alt) {
+					return false
+				}
+			}
+		case syntax.OpConcat, syntax.OpCapture:
+			return collect(r.Sub[0])
+		case syntax.OpLiteral:
+			first := r.Rune[0]
+			starts[first] = true
+			if r.Flags&syntax.FoldCase != 0 {
+				for c := unicode.SimpleFold(first); c != first; c = unicode.SimpleFold(c) {
+					starts[c] = true
+				}
+			}
+		case syntax.OpCharClass:
+			for i := 0; i < len(r.Rune); i += 2 {
+				if r.Rune[i+1]-r.Rune[i] > 64 {
+					return false
+				}
+				for c := r.Rune[i]; c <= r.Rune[i+1]; c++ {
+					starts[c] = true
+				}
+			}
+		default:
+			return false
+		}
+		return true
+	}
+	if collect(tree) {
+		p.starts = starts
+		p.anchored = regexp.MustCompile("^(?:" + expr + ")")
+	}
+	return p
+}
+
+func (p directivePattern) matches(text string) bool {
+	if len(text) < 2048 || p.anchored == nil {
+		return p.pattern.MatchString(text)
+	}
+	for offset, c := range text {
+		if p.starts[c] && p.anchored.MatchString(text[offset:]) {
+			return true
+		}
+	}
+	return false
+}
 
 var neutralTerms = regexp.MustCompile(`保密(?:协议|条款|合同|制度|法律|法案|义务|条例|政策|声明|守则|规定)|分别记|分别保存|识别记|区别记|特别记`)
-var noRecord = directivePattern{regexp.MustCompile(`(?i)禁记|(?:不要|不准|禁止|别|不许|不得|不能|不必|不需要|无需|不用|请勿|切勿)(?:再|给我)?(?:把|将)?(?:这|那|上|本|此)?(?:一)?(?:段|条|句|件事|次|部分|个)?(?:话|内容|消息|对话|事情|信息)?(?:记|保存|存下|留存|(?:写|存|录|放|加|纳|收)(?:入|到|进)|形成|作为|用于)(?:到|进|为|入)?(?:长期|你的|个人|共享)?(?:记忆)?|(?:不|别|勿|不要)(?:进|入|留|做|作)(?:长期)?记忆|(?:不|没必要)记住|不记录|不留痕|(?:do not|don['’]t|never) (?:remember|memorize|save|store|record)`)}
-var pairOnly = directivePattern{regexp.MustCompile(`(?i)只(?:希望|想|让|给|能让|能|允许)?你(?:一个人)?(?:可读|记|知道|能看|看)|(?:只有|只让|只限|只给|只在|仅限|仅)(?:你(?:和|与|跟|、)?我|我(?:和|与|跟|、)?你|我们(?:两人|俩|两个|两个人)?|两人|双方)(?:之间|可读|知道|可见|能看|可看|看|知晓|共享|保留|记住)?|仅(?:限)?你(?:可读|知道|记|看|可见)|你知我知|不(?:对外|向外|向其他人|向其他伙伴)?(?:共享|公开|分享|外传|外泄)|(?:不要|不准|禁止|别|不许|不得|不能|请勿|切勿)(?:再|去)?(?:把|将)?(?:这|那|上|本|此)?(?:一)?(?:段|条|句|件事|次|部分|个)?(?:话|内容|消息|对话|事情|信息|记录)?(?:对外|向外|跟别人|跟其他伙伴|向别人|向其他伙伴|给别人|让别人|让其他伙伴)?(?:分享|共享|透露|外传|外泄|转发|转告|公开|告诉|传给|发给|知道|看到|说出去)|保密|私密|keep (?:it|this) (?:private|between us)|(?:do not|don['’]t|never) (?:share|disclose|tell)|between (?:you and me|us)`)}
+var noRecord = newDirectivePattern(`(?i)禁记|(?:不要|不准|禁止|别|不许|不得|不能|不必|不需要|无需|不用|请勿|切勿)(?:再|给我)?(?:把|将)?(?:这|那|上|本|此)?(?:一)?(?:段|条|句|件事|次|部分|个)?(?:话|内容|消息|对话|事情|信息)?(?:记|保存|存下|留存|(?:写|存|录|放|加|纳|收)(?:入|到|进)|形成|作为|用于)(?:到|进|为|入)?(?:长期|你的|个人|共享)?(?:记忆)?|(?:不|别|勿|不要)(?:进|入|留|做|作)(?:长期)?记忆|(?:不|没必要)记住|不记录|不留痕|(?:do not|don['’]t|never) (?:remember|memorize|save|store|record)`)
+var pairOnly = newDirectivePattern(`(?i)只(?:希望|想|让|给|能让|能|允许)?你(?:一个人)?(?:可读|记|知道|能看|看)|(?:只有|只让|只限|只给|只在|仅限|仅)(?:你(?:和|与|跟|、)?我|我(?:和|与|跟|、)?你|我们(?:两人|俩|两个|两个人)?|两人|双方)(?:之间|可读|知道|可见|能看|可看|看|知晓|共享|保留|记住)?|仅(?:限)?你(?:可读|知道|记|看|可见)|你知我知|不(?:对外|向外|向其他人|向其他伙伴)?(?:共享|公开|分享|外传|外泄)|(?:不要|不准|禁止|别|不许|不得|不能|请勿|切勿)(?:再|去)?(?:把|将)?(?:这|那|上|本|此)?(?:一)?(?:段|条|句|件事|次|部分|个)?(?:话|内容|消息|对话|事情|信息|记录)?(?:对外|向外|跟别人|跟其他伙伴|向别人|向其他伙伴|给别人|让别人|让其他伙伴)?(?:分享|共享|透露|外传|外泄|转发|转告|公开|告诉|传给|发给|知道|看到|说出去)|保密|私密|keep (?:it|this) (?:private|between us)|(?:do not|don['’]t|never) (?:share|disclose|tell)|between (?:you and me|us)`)
 
 func (p directivePattern) MatchString(text string) bool {
-	if !p.pattern.MatchString(text) {
+	if !p.matches(text) {
 		return false
 	}
-	return !neutralTerms.MatchString(text) || p.pattern.MatchString(neutralTerms.ReplaceAllString(text, "·"))
+	return !neutralTerms.MatchString(text) || p.matches(neutralTerms.ReplaceAllString(text, "·"))
 }
 
 var errRestricted = errors.New("该来源不允许用于当前记忆范围")

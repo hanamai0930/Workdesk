@@ -291,6 +291,58 @@ func partnerReadIndexes(tx *Session) error {
 			WHERE json_valid(data) AND json_extract(data,'$.type') IN ('approval','input')`,
 		`CREATE INDEX IF NOT EXISTS core_partner_events_steer ON core_partner_events(run_id,seq)
 			WHERE json_valid(data) AND data->>'$.kind' IN ('workspace_steer_requested','workspace_steer_receipt')`,
+		// Index only protocol IDs, lifecycle, model/tool names and usage receipts.
+		// Match usage_calls._events. No text, arguments or tool results.
+		`CREATE INDEX IF NOT EXISTS core_partner_events_call_facts ON core_partner_events(run_id,seq,at,
+			coalesce(json_extract(data,'$.partner_id'),NULL),
+			coalesce(json_extract(data,'$.run_id'),NULL),
+			coalesce(json_extract(data,'$.session_id'),NULL),
+			coalesce(json_extract(data,'$.kind'),NULL),
+			coalesce(json_extract(data,'$.native.method'),NULL),
+			coalesce(json_extract(data,'$.native.type'),NULL),
+			coalesce(json_extract(data,'$.native.params.threadId'),json_extract(data,'$.native.params.sessionId'),
+			         json_extract(data,'$.native.session_id')),
+			coalesce(json_extract(data,'$.turn_id'),json_extract(data,'$.native.params.turnId'),
+			         json_extract(data,'$.native.params.turn.id')),
+			coalesce(json_extract(data,'$.native.params.event.type'),json_extract(data,'$.native.params.update.sessionUpdate'),
+			         json_extract(data,'$.native.params.type')),
+			coalesce(json_extract(data,'$.native.params.item.id'),json_extract(data,'$.native.params.itemId'),
+			         json_extract(data,'$.native.params.event.data.call.callId'),json_extract(data,'$.native.params.event.data.call.toolCallId'),
+			         json_extract(data,'$.native.params.event.data.call.id'),json_extract(data,'$.native.params.event.data.message.toolCallId'),
+			         json_extract(data,'$.native.params.event.data.message.callId'),json_extract(data,'$.native.params.event.data.toolCallId'),
+			         json_extract(data,'$.native.params.event.data.callId'),json_extract(data,'$.native.params.event.data.id'),
+			         json_extract(data,'$.native.params.update.toolCallId'),json_extract(data,'$.native.params.payload.toolCallId')),
+			coalesce(json_extract(data,'$.native.params.item.type'),NULL),
+			coalesce(json_extract(data,'$.native.params.item.tool'),json_extract(data,'$.native.params.event.data.call.name'),
+			         json_extract(data,'$.native.params.event.data.call.toolName'),json_extract(data,'$.native.params.event.data.name'),
+			         json_extract(data,'$.native.params.event.data.toolName'),json_extract(data,'$.native.params.update._meta.toolName'),
+			         json_extract(data,'$.native.params.update.kind'),json_extract(data,'$.native.params.payload.toolName')),
+			coalesce(json_extract(data,'$.native.params.item.status'),json_extract(data,'$.native.params.update.status'),
+			         json_extract(data,'$.native.params.payload.kind'),json_extract(data,'$.native.params.turn.status'),
+			         json_extract(data,'$.native.params.event.data.reason.kind'),json_extract(data,'$.native.subtype')),
+			coalesce(json_extract(data,'$.native.params.event.data.message.id'),json_extract(data,'$.native.message.id'),
+			         json_extract(data,'$.native.params.update._meta.message_id'),json_extract(data,'$.native.params.update.messageId')),
+			coalesce(json_extract(data,'$.native.params.event.data.message.source.model'),json_extract(data,'$.native.message.model'),
+			         json_extract(data,'$.native.params.update._meta.model')),
+			coalesce(json_extract(data,'$.native.params.event.data.usage'),json_extract(data,'$.native.message.usage'),
+			         json_extract(data,'$.native.params.update._meta.usage')))
+			WHERE json_valid(data) AND (
+				json_extract(data,'$.kind')='native_turn_bound'
+				OR (json_extract(data,'$.kind')='model_usage' AND json_extract(data,'$.request_id') IS NOT NULL
+				  AND coalesce(json_extract(data,'$.protocol'),'') NOT IN ('search','models','fetch')
+				  AND NOT (coalesce(json_extract(data,'$.protocol'),'')='generate_content'
+				        AND json_extract(data,'$.operation') IS NULL AND json_extract(data,'$.response_id') IS NULL
+				        AND json_extract(data,'$.actual_model') IS NULL AND json_extract(data,'$.usage') IS NULL)
+				  AND coalesce(json_extract(data,'$.operation'),'')!='countTokens' AND coalesce(json_extract(data,'$.credit_free'),0)=0)
+				OR (json_extract(data,'$.kind')='native_event' AND (
+				  json_extract(data,'$.native.method') IN ('item/started','item/completed','turn/completed')
+				  OR json_extract(data,'$.native.params.event.type') IN ('tool/call','tool/result','assistant/message','turn/end')
+				  OR json_extract(data,'$.native.params.update.sessionUpdate') IN ('tool_call','tool_call_update')
+				  OR (json_extract(data,'$.native.params.update.sessionUpdate')='agent_message_chunk'
+				      AND coalesce(json_extract(data,'$.native.params.update._meta.usage'),
+				          json_extract(data,'$.native.params.event.data.usage'),json_extract(data,'$.native.message.usage')) IS NOT NULL)
+				  OR json_extract(data,'$.native.params.type') IN ('tool.updated','turn.completed')
+				  OR json_extract(data,'$.native.type') IN ('assistant','user','result'))))`,
 		// Cover the fields reconciled in partner_usage._usage_events, without
 		// indexing prompts, messages, tool output or the full native event.
 		`CREATE INDEX IF NOT EXISTS core_partner_events_meters ON core_partner_events(run_id,seq,at,

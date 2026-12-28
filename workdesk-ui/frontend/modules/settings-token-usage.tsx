@@ -16,7 +16,7 @@ export type Call = Tokens & UsageIdentity & ReceiptSource & { id: string; at: nu
   task_id?:string;business_task_id?:string;chat_title?:string;project?:string;stage?:string;granularity?:string;
   estimate: { amount: string|null; period: 'peak' | 'off_peak'; time_basis: string; currency: string } | null };
 type Report = {partners:Partner[];view:ViewName;rate_basis?:{version:string;reference_date:string;source:string};
-  as_of:number; days:number; page:number; page_size:number; count:number; date_first:string; date_last:string;
+  as_of:number; refresh_after?:number; stale?:boolean; days:number; page:number; page_size:number; count:number; date_first:string; date_last:string;
   totals:Counts; daily:Bucket[]; usage_sources:UsageSources; tasks?:Work[];task?:Work|null;
   vendors:{id:string;name:string;account?:Counts;api?:Counts;unknown?:Counts}[];
   models:(Counts & {vendor:string;model:string;partner_id?:string})[];trends:Trend[] };
@@ -411,7 +411,8 @@ function TaskUsage({report,identity,initialProject}:{report:Report;identity:stri
 type ViewName='models'|'partners'|'activity'|'calls'|'tasks';
 const headings={models:'按模型',partners:'按伙伴',activity:'按日期',calls:'按调用次数',tasks:'按项目任务'};
 export function SettingsTokenUsage({mode,identity,initialProject}:{mode:ViewName;identity:string;initialProject:string}) {
-  const {selection,choose,receive,cutoff}=useUsageSource();
+  const {selection,choose,receive}=useUsageSource();
+  const forceRefresh=useRef(false);
   const [report,setReport]=useState<Report|null>(null);
   const [loading,setLoading]=useState(false);
   const [error,setError]=useState(false);
@@ -420,27 +421,37 @@ export function SettingsTokenUsage({mode,identity,initialProject}:{mode:ViewName
     const control=new AbortController();
     setError(false);
     setLoading(true);
-    const params=new URLSearchParams({view:mode,...selection});
+    let timer:number|undefined;
+    const automatic=()=>{
+      if(document.hidden)document.addEventListener('visibilitychange',automatic,{once:true});
+      else setRetry(value=>value+1);
+    };
+    const params=new URLSearchParams({view:mode,snapshot:'1',...selection});
     if(identity)params.set('id',identity);
-    if(cutoff.current)params.set('as_of',cutoff.current);
+    if(forceRefresh.current)params.set('refresh','1');
+    forceRefresh.current=false;
     fetch('api/v1/settings-token-usage?'+params,{signal:control.signal,cache:'no-store'})
       .then(response=>{if(!response.ok)throw Error();return response.json() as Promise<Report>;})
       .then(value=>{
         if(control.signal.aborted)return;
         if(value.view!==mode||!value.as_of||!usageMatches(value.usage_sources,selection))throw Error();
-        cutoff.current=String(value.as_of);
+        setError(!!value.stale);
+        if(value.refresh_after)timer=window.setTimeout(automatic,value.refresh_after*1000);
         setReport(value);
         receive(value.usage_sources);
       })
-      .catch(()=>{if(!control.signal.aborted)setError(true);})
+      .catch(()=>{if(!control.signal.aborted){setError(true);timer=window.setTimeout(automatic,60000);}})
       .finally(()=>{if(!control.signal.aborted)setLoading(false);});
-    return ()=>control.abort();
-  },[mode,identity,retry,selection,receive,cutoff]);
+    return ()=>{
+      control.abort();window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange',automatic);
+    };
+  },[mode,identity,retry,selection,receive]);
   const current=report?.days===Number(selection.days)&&usageMatches(report.usage_sources,selection)?report:null;
   return <div className="wd-token-report" aria-busy={loading}>
     <div className="wd-token-heading">
       <div><h2>{identity?'项目任务用量':headings[mode]}</h2>
-        {current&&<div className="wd-token-clock">北京时间 {current.date_first} 至 {current.date_last} {cutoffTime.format(current.as_of*1000)}</div>}
+        {current&&<div className="wd-token-clock">北京时间 {current.date_first} 至 {current.date_last} · {cutoffTime.format(current.as_of*1000)} 更新 · 每 10 分钟刷新</div>}
       </div>
       <div className="wd-token-filters wd-token-range">
         <UsageSourceFilters/>
@@ -449,7 +460,7 @@ export function SettingsTokenUsage({mode,identity,initialProject}:{mode:ViewName
           {[1,7,30,90,365].map(value=><option key={value} value={value}>{value===1?'今天':'近 '+value+' 天'}</option>)}
         </NativeSelect>
         <Button size="sm" variant="outline" className="wd-settings-button" disabled={loading}
-          onClick={()=>{cutoff.current='';setRetry(value=>value+1);}} aria-label="刷新用量"><RefreshCw size={14}/>刷新</Button>
+          onClick={()=>{forceRefresh.current=true;setRetry(value=>value+1);}} aria-label="刷新用量"><RefreshCw size={14}/>刷新</Button>
       </div>
     </div>
     {error&&current&&<p className="wd-token-detail" role="alert">刷新失败，仍显示上次读取的记录。</p>}

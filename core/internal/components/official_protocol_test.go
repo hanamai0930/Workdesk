@@ -74,3 +74,28 @@ func TestOfficialAgentExportedContract(t *testing.T) {
 		t.Fatal("wire change passed")
 	}
 }
+
+func TestCodexSessionCompatibility(t *testing.T) {
+	old, next := map[string]string{}, map[string]string{}
+	for _, key := range codexSessionFiles {
+		old[key] = "{}"
+		next[key] = "{}"
+	}
+	key := "v2/ThreadResumeParams.json"
+	old["v2/FeedbackUploadParams.json"] = "before"
+	next["v2/FeedbackUploadParams.json"] = "after"
+	old[key] = `{"properties":{"threadId":{"type":"string"}},"required":["threadId"]}`
+	next[key] = `{"properties":{"threadId":{"type":"string"},"extra":{"type":"boolean"}},"required":["threadId"]}`
+	if !compatibleCodexSession(old, next) {
+		t.Fatal("optional field blocked activation")
+	}
+	for _, bad := range []string{"", `{"properties":{"threadId":{"type":"integer"}},"required":["threadId"]}`,
+		`{"properties":{"threadId":{"type":"string"},"extra":{"type":"boolean"}},"required":["threadId","extra"]}`,
+		`{"properties":{},"required":["threadId"]}`,
+		`{"properties":{"threadId":{"type":"string","enum":["x"]}},"required":["threadId"]}`} {
+		next[key] = bad
+		if compatibleCodexSession(old, next) {
+			t.Errorf("unsafe change accepted: %s", bad)
+		}
+	}
+}
