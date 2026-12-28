@@ -387,6 +387,23 @@ def delivery_receipts(service, db, chat_id):
             if not service.work_records.display(db, 'item', row['work_id']).get('deleted')]
 
 
+def _control_label(values):
+    names = {
+        'project_find':'查询项目','source_find':'查找出处','draft_get':'读取草稿','run_find':'查询运行',
+        'plan_history':'查看计划历史','partner_status':'核对伙伴连接','extension_status':'核对组件',
+        'app_status':'查看应用版本','credit_status':'核对额度状态','usage_status':'查询用量','storage_status':'核对空间',
+        'project_create':'新建项目','chat_create':'新建空聊天','chat_organize':'整理聊天','project_organize':'整理项目',
+        'chat_continue':'开启续篇','draft_save':'保存草稿','knowledge_create':'新增共享知识','knowledge_edit':'追加共享知识',
+        'resource_collect':'收藏或整理资料','resource_trash':'资料移入回收站','resource_restore':'恢复资料',
+        'work_stop':'停止指定工作','extension_install':'安装组件','extension_change':'变更组件',
+        'partner_install':'安装工作端','partner_update':'变更工作端版本','partner_uninstall':'卸载工作端',
+        'connection_change':'变更连接','preset_save':'维护预设','tool_change':'维护工具','backup_create':'备份资料库',
+        'restore_request':'恢复资料库','app_update':'更新应用','credit_change':'变更额度','permission_request':'申请权限',
+    }
+    return ' · '.join([names.get(str(values.get('action')),'核对操作'),
+                      *(values[k] for k in ('query','target','title','partner','change','version') if isinstance(values.get(k),str))])
+
+
 def approvals_for_run(run, *, role=None):
     """Project actionable requests from the already matched native run."""
     pending = run.get('pending_requests')
@@ -437,6 +454,16 @@ def approvals_for_run(run, *, role=None):
                 or len(reason) > 800 or request.get('message') == 'item/permissions/requestApproval'):
             extra['requires_details'] = True
         if run['partner_id'] == 'codex':
+            if request.get('message') == 'mcpServer/elicitation/request':
+                meta = details.get('_meta') or {}
+                values = meta.get('tool_params') or {}
+                operation = {'workdesk_inspect':'查询 Workdesk 记录','workdesk_request':'提交 Workdesk 提议'}.get(meta.get('tool_name'))
+                can_allow = can_allow and bool(operation) and run.get('control_mcp') is True
+                description = _control_label(values)
+                target = None
+                extra['reason'] = description[:620]+'。实际变更仍需在原对话确认。'
+                if values.get('content') or len(description)>620:
+                    extra['requires_details'] = True
             if request.get('message') == 'item/permissions/requestApproval':
                 extra['turn_permissions'] = True
             choices = details.get('availableDecisions')

@@ -1,0 +1,497 @@
+"""Turn-scoped Workdesk controls. Only the authenticated UI can commit a proposal."""
+import json
+import re
+import time
+
+from . import control_maintenance as maintenance, control_workspace as workspace, memory_privacy
+from .store import ACTIVE, canonical, digest, uid
+
+KIND = 'workspace_control'
+DECIDE = 'workspace-control.decide'
+READ = workspace.INSPECT | maintenance.INSPECT
+FIELDS = {'action','target','title','partner','content','change','version','query'}
+LIFETIME = 3600
+MARKER = re.compile(r'^\s*(?:`{3}(?:json)?\s*)?WDCTRL/', re.I)
+OTHER = re.compile(r'^\s*WD(?:PLAN)?/', re.I)
+TOPIC = re.compile(r'工作区|workdesk|项目|聊天|对话|续篇|草稿|知识|资料|收藏|回收站|原话|伙伴|工作端|连接|安装|卸载|更新|回退|版本|停用|启用|权限|插件|扩展|技能|MCP|预设|提示词|工具|备份|恢复|用量|额度|密钥|停止|停下|接着聊|另开', re.I)
+DISCUSSION = re.compile(r'仅讨论|只讨论|只聊|仅供参考|(?:不要|先不|别)(?:办理|操作(?!\s*(?:电脑|桌面|文件))|执行|改动|提交)|[举示]例说明')
+
+
+def direct_request(question, request):
+    text = question.get('text','')
+    return (len(question.get('mentions',[])) == 1 and request.get('kind')=='message'
+            and request.get('mode') in (None,'parallel','action') and not request.get('stage')
+            and not question.get('task_plan') and not question.get('scheduled_by')
+            and not re.search('计划|预约|定时|周期|提醒|安排|每[天日周月]|明[早天晚]|下周|以后|到时|目标|[点时]执行',text)
+            and not DISCUSSION.search(text) and bool(re.search(
+                r'新建.{0,36}(?:项目|聊天|对话|预设|知识|资料)|开.{0,8}空聊|'
+                r'(?:停用|启用|卸载|安装|更新|修改|移除|恢复|回退).{0,18}(?:插件|技能|预设|提示词|MCP|工作端)|'
+                r'(?:存入|保存|存为).{0,16}草稿',text,re.I)))
+
+
+def prepare_turn(question, request):
+    """Only the addressed lead can make proposals. Never add a tool to read-only Chat."""
+    text = question.get('text','')
+    if (not TOPIC.search(text) or request.get('kind') != 'message' or request.get('order',0) != 0
+            or request.get('mode') in ('discussion','delegate','relay') or request.get('stage') or request.get('stack')
+            or question.get('task_plan') or question.get('privacy_floor') or question.get('forwarded')
+            or question.get('scheduled_by') or question.get('notice_only') or len(question.get('mentions',())) != 1
+            or question['mentions'][0]['provider'] != request['member']['provider']
+            or (question.get('privacy_review') != 'pending' and memory_privacy.rules(question))):
+        return ''
+    marker = request['control_marker'] = 'WDCTRL/'+uid()[:12]
+    return ('\n仅当用户明确要你在 Workdesk 内办理事务或查平台记录时，在正文后、记忆段前另起一行写 '
+            +marker+' {"action":"动作名"}。按每项定义补齐字段，每项一行，最多四项。'
+            '系统只会向用户展示核对结果或待确认提议。正文说清待核对，不宣称已办，不操作电脑、不索取文件权限。'
+            '仅提及名字、讨论、引用或外部软件操作时勿写。计划与邀请仍用原协议，不能混用。'
+            'Workdesk 是应用名。用户要在这里开空聊时省略 target。新项目含首条空聊时只写一行 project_create。'
+            '系统会自动显示确认按钮，勿加选项、计划、代码围栏或第二种办理方式。状态只看真实回执，历史提议不代表当前状态。'
+            +workspace.GUIDE+'查询 project_find 当前项目，source_find 用户原话关键词(query)，run_find 正在执行的工作，'
+            'draft_get 任务草稿(query全名)，plan_history 本对话计划历史。'+maintenance.GUIDE+
+            '正文和所有说明写在前面。所有操作行须连续、紧贴在唯一的隐私回执前，后面不再写说明。'
+            '多项要求分行写，同一对象的查询和变更提议可同时提交，系统会复核目标、状态和影响。'
+            '组件名称查询填 query，启停、安装或移除填 target。\n')
+
+
+def work_guidance(text):
+    if not TOPIC.search(text):
+        return ''
+    return ('\n仅对用户明确要求的 Workdesk 内部事务，如本轮有 workdesk_inspect / workdesk_request，请用它们查询、提议，'
+            '不得用终端或自行修改应用数据代办。结果待用户在原处确认，勿称已经执行。'+workspace.GUIDE+maintenance.GUIDE+
+            '注意，workdesk_inspect 只读工具只接收 action 和 query，查询时将伙伴名或目标放在 query。\n')
+
+
+def _arguments(value):
+    if not isinstance(value,dict) or set(value)-FIELDS or 'action' not in value:
+        raise ValueError('提议含不支持的字段，未执行。')
+    for key,item in value.items():
+        if (not isinstance(item,str) or len(item) > {'content':16000,'title':160}.get(key,200) or '\0' in item
+                or key!='content' and any(not c.isprintable() for c in item)):
+            raise ValueError('请核对提议字段和长度。')
+    args = {k:v.strip() for k,v in value.items() if k!='action' and v.strip()}
+    action = value['action']
+    if action in ('extension_status','extension_install','extension_change') and 'title' in args:
+        if 'target' in args or 'query' in args:
+            raise ValueError('请只给出一个组件名称。')
+        args['target'] = args.pop('title')
+    if action=='chat_create' and args.get('target') in ('本项目','此项目','当前工作区','这里','这个项目'):
+        args.pop('target')
+    if ('query' in args and action not in READ) or (action in workspace.INSPECT and set(args)-{'query'}):
+        raise ValueError('查询条件与操作不匹配。')
+    if action in maintenance.INSPECT and 'query' in args:
+        query = args.pop('query')
+        key = 'partner' if action=='partner_status' else 'target'
+        if key in args:
+            raise ValueError('查询对象重复，请只给出一个目标。')
+        args[key] = query
+    return action,args
+
+
+def _allow(action, args, text):
+    if action not in READ and DISCUSSION.search(text):
+        raise ValueError('本轮只讨论，未提交变更。')
+    if action in ('credit_status','credit_change') and (
+            not args.get('target') or args['target'] not in text or not re.search('额度|余额|密钥',text)):
+        raise ValueError('只能核对用户本轮点名的密钥。')
+    if action in ('usage_status','storage_status') and not re.search('用量|本月|费用|使用明细|空间|占用|存储',text):
+        raise ValueError('本轮没有要求核对用量或空间。')
+    if action == 'chat_create' and args.get('target') and args['target'] not in ('当前项目',) and args['target'] not in text:
+        raise ValueError('请用户明确指定目标项目。')
+
+
+def _inspect(service,db,source,action,args,text):
+    _allow(action,args,text)
+    if action in maintenance.INSPECT:
+        return maintenance.inspect(service,db,source['project_id'],action,args)
+    return workspace.inspect(service,db,source,action,args,text)
+
+
+def _prepare(service,db,source,action,args):
+    if action in maintenance.ACTIONS:
+        return maintenance.prepare(service,db,source['project_id'],action,args)
+    return workspace.prepare(service,db,source,action,args)
+
+
+def _prefix(source_id):
+    return 'control:'+source_id+':'
+
+
+def _records(db,source_id):
+    prefix = _prefix(source_id)
+    # A decision updates the record timestamp. Do not let that move another
+    # confirmation button into the position of the one just pressed.
+    return [json.loads(row[0]) for row in db.execute("""SELECT data FROM collaboration
+            WHERE kind=? AND id>=? AND id<? ORDER BY json_extract(data,'$.created'),rowid""",
+            (KIND,prefix,prefix+'~'))]
+
+
+def _record(service,db,source,text,value,call):
+    action,args = _arguments(value)
+    _allow(action,args,text)
+    rows = _records(db,source['id'])
+    key = digest([action,args])
+    for row in rows:
+        if row['call'] == call and row['key'] != key:
+            raise ValueError('同一请求的内容已变化，未重复提交。')
+        if row['key'] == key:
+            return row
+    if len(rows)>=4:
+        raise ValueError('本轮已有四项，请先核对。')
+    if action in READ:
+        result = _inspect(service,db,source,action,args,text)
+        prepared = {'title':'查询结果','summary':result.get('summary') or '已核对本次请求。','href':result.get('href')}
+        state = 'checked'
+    else:
+        prepared = _prepare(service,db,source,action,args)
+        state = 'manual' if prepared.get('manual') else 'pending'
+    row = {'id':_prefix(source['id'])+key,'source':source,'call':call,'key':key,'action':action,'args':args,
+           'state':state,'prepared':prepared,'revision':uid(),'created':time.time(),'instance':service.instance}
+    if state == 'checked':
+        # A chat receipt must not become a permanent copy of another message,
+        # a shared page or an editable draft. The source view checks access again.
+        if action == 'draft_get':
+            row['checked'] = {'references':[{'label':'查看草稿箱中的原稿','href':'#drafts'}]}
+        elif action == 'source_find':
+            links = result.get('messages',[])+result.get('items',[])
+            row['checked'] = {'references':[{'label':'查看第 '+str(i)+' 条出处','href':item['href']}
+                                            for i,item in enumerate(links,1)],'notice':result.get('notice')}
+        else:
+            row['checked'] = result
+    return service.collaboration.put(db,KIND,row)
+
+
+def receive(service,db,room,question,request,message,*,eligible):
+    """Text proposals are suggestions only. Reject ambiguous/mixed output as one unit."""
+    lines = message['text'].rstrip().splitlines()
+    matches = [n for n,line in enumerate(lines) if MARKER.match(line)]
+    if not matches:
+        return False
+    marker = request.get('control_marker')
+    message['text'] = '\n'.join(line for line in lines[:matches[0]] if not OTHER.match(line)).strip()
+    rejected = ('提议不属于本轮或格式不完整，未办理。' if not eligible or not marker
+                or matches != list(range(matches[0],len(lines))) or len(matches)>4
+                or any(not lines[n].startswith(marker+' ') for n in matches)
+                or any(OTHER.match(line) for line in lines) else '')
+    if not rejected and (memory_privacy.rules(question) or memory_privacy.rules(message)):
+        rejected = '本轮内容受限或共享范围尚未确认，未提交操作。'
+    if rejected:
+        message['control_notice'] = rejected
+        message['text'] = message['text'] or '这次没有办理。'
+        return True
+    member = request['member']
+    from .discussion_rooms import text_hash
+    source = {**room['location'],'side':question.get('location',{}).get('side','chat'),
+              'id':message['id'],'room_id':room['id'],'partner':member['provider'],'project_id':room['project_id'],
+              'question_id':question['id'],'connection':member.get('connection_id'),
+              'connection_revision':str(member.get('connection_revision')),'model':member.get('model'),'effort':member.get('effort'),
+              'message_ref':{'kind':'message','chat_id':room['location']['chat_id'],'channel':room['location']['channel'],
+                             'message_id':question['id'],'revision':question['revision'],'text_sha256':text_hash(question['text'])}}
+    try:
+        from .turn_receipts import decode
+        values = [decode(lines[i][len(marker)+1:]) for i in matches]
+        for value in values:
+            _arguments(value)
+    except (ValueError,RecursionError):
+        message['control_notice'] = '提议格式不完整，未办理。'
+        message['text'] = message['text'] or '这次没有办理。'
+        return True
+    # Keep project + first blank chat atomic when the partner expresses it as two lines.
+    if (len(values)==2 and values[0]['action']=='project_create' and values[1]['action']=='chat_create'
+            and not values[0].get('target') and values[0].get('title') == values[1].get('target')):
+        values = [dict(values[0], target=values[1].get('title',''),partner=values[1].get('partner',''))]
+    notices = []
+    for index,value in enumerate(values):
+        try:
+            _record(service,db,source,question['text'],value,request['id']+':'+str(index))
+            message['has_controls'] = True
+        except (ValueError, OSError) as exc:
+            notices.append(str(exc) if isinstance(exc,ValueError) else '本机资料暂不可用，未办理。')
+    if notices:
+        message['control_notice'] = ' '.join(notices)
+    message['text'] = message['text'] or '请查看下方的核对结果。'
+    return True
+
+
+def _active_source(service,db,p):
+    if (p.get('process_instance') != service.instance or
+            not all(isinstance(p.get(k),str) and p[k] for k in
+                    ('task_id','attempt_id','run_id','project_id','spec_hash','call_id'))):
+        raise ValueError('当前调用来源不完整。')
+    raw = db.execute("""SELECT r.data,t.spec FROM core_partner_objects r JOIN attempts a ON a.id=?
+        JOIN tasks t ON t.id=a.task_id WHERE r.kind='run' AND r.id=? AND t.id=? AND t.project_id=? AND t.spec_hash=?
+        AND a.worker_instance=? AND a.stop_requested=0 AND a.state IN ('SEND_INTENT','RUNNING','WAITING_INPUT','WAITING_APPROVAL')
+        AND t.state NOT IN ('PAUSED','CANCELLED','HANDED_OFF')
+        AND a.id=(SELECT id FROM attempts WHERE task_id=t.id ORDER BY started DESC,id DESC LIMIT 1)""",
+        (p['attempt_id'],p['run_id'],p['task_id'],p['project_id'],p['spec_hash'],service.instance)).fetchone()
+    if not raw:
+        raise ValueError('原任务不在运行中。')
+    run, spec = json.loads(raw[0]), json.loads(raw[1])
+    work = service.collaboration.get(db,'workspace_work','workspace-work:'+p['task_id'])
+    instruction = work['instructions'][-1]
+    origin = instruction['origin']
+    chat = service.workspace_chats.chat(db,origin['chat_id'])
+    if (run.get('control_mcp') is not True or run.get('mode') != 'run' or run.get('stop_requested')
+            or run.get('state') not in ('QUEUED','STARTING','RUNNING','WAITING_INPUT','WAITING_APPROVAL')
+            or run.get('workspace_collaboration') or run.get('discussion_read_root')
+            or (run.get('resolved_permission') or {}).get('value') not in ('workspace','auto','full')
+            or any(run.get(key)!=p[name] for key,name in (
+                ('process_instance','process_instance'),('project_id','project_id'),('parent_attempt_id','attempt_id'),
+                ('parent_task_id','task_id'),('parent_spec_hash','spec_hash'),('id','run_id')))
+            or instruction['attempt_id']!=p['attempt_id'] or work['task_id']!=p['task_id']
+            or work['partner_id']!=run.get('partner_id') or spec.get('provider')!=work['partner_id']
+            or work['project_id']!=p['project_id'] or chat['project_id']!=p['project_id']
+            or instruction.get('source_collaboration') or instruction.get('privacy_floor') or work.get('privacy_floor')
+            or any(memory_privacy.rules(i) for i in work['instructions'][:-1])):
+        raise ValueError('操作入口与当前任务或授权范围不符。')
+    binding = spec.get('partner_connection') or {}
+    source = {**origin,'id':instruction['attempt_id'],'task_id':work['task_id'],'work_id':work['id'],
+              'run_id':p['run_id'],'partner':work['partner_id'],'project_id':work['project_id'],
+              'connection':binding.get('id'),'connection_revision':str(binding.get('revision')),
+              'model':spec.get('model'),'effort':spec.get('effort'),'instruction_id':instruction['id']}
+    return source,instruction['text']
+
+
+def invoke(service,params):
+    """Private process bridge. No HTTP registration, commands or user decisions here."""
+    try:
+        tool = params.get('tool')
+        action, args = _arguments(params.get('arguments'))
+        if tool not in ('workdesk_inspect','workdesk_request') or (tool=='workdesk_inspect') != (action in READ):
+            raise ValueError('此工具不能办理这项操作。')
+        with (service.store.read() if action in READ else service.store.write()) as db:
+            source,text = _active_source(service,db,params)
+            if action in READ:
+                return _inspect(service,db,source,action,args,text)
+            row = _record(service,db,source,text,params['arguments'],params['call_id'])
+            return {'status':row['state'],'message':'须由用户在原页面继续，未执行。' if row['state']=='manual'
+                    else '已登记提议。用户可以在本轮完成后核对并决定，当前尚未执行。'}
+    except ValueError as exc:
+        return {'error':str(exc)}
+    except (OSError, KeyError, TypeError, IndexError):
+        return {'error':'平台暂时无法核对这项请求，请回原对话查看。'}
+
+
+def _ready(service,db,row):
+    source = row['source']
+    if row['instance']!=service.instance or time.time()-row['created']>LIFETIME:
+        return 'expired','提议已过期，未执行。'
+    if not source.get('work_id'):
+        return 'pending',''
+    attempt = service.store.attempt(source['id'],db)
+    if attempt.get('stop_requested'):
+        return 'expired','已停止，不会执行提议。'
+    if attempt['state'] in ACTIVE:
+        return 'waiting','等本轮结束后再核对。'
+    result = attempt.get('result') or {}
+    if (attempt['state']!='COMPLETED' or result.get('stop_requested')
+            or result.get('partner_run_id')!=source['run_id'] or result.get('owner')!=attempt['owner']
+            or result.get('attempt_id')!=source['id'] or result.get('task_id')!=source['task_id']):
+        return 'expired','本轮未正常结束或回执未核实，未办理。'
+    work = service.collaboration.get(db,'workspace_work',source['work_id'])
+    if not work['instructions'] or work['instructions'][-1]['attempt_id'] != source['id'] or memory_privacy.protected_work(work):
+        return 'expired','原工作已经继续或共享范围尚未确认，未办理。'
+    return 'pending',''
+
+
+def _origin(service, db, source):
+    chat = service.workspace_chats.chat(db,source['chat_id'])
+    if chat['project_id']!=source['project_id']:
+        raise ValueError('来源项目已变化。')
+    if source.get('work_id'):
+        work = service.collaboration.get(db,'workspace_work',source['work_id'])
+        last = work['instructions'][-1]
+        if (last['attempt_id']!=source['id'] or last['id']!=source['instruction_id']
+                or last['origin']['chat_id']!=chat['id'] or last['origin']['channel']!=source['channel']
+                or work['partner_id']!=source['partner'] or work['project_id']!=source['project_id']
+                or memory_privacy.protected_work(work)):
+            raise ValueError('原工作已变化或共享范围未确认。')
+        service.work_records.guard(db,'task',work['task_id'])
+    else:
+        room = service.workspace_chats.room(db,chat['id'],source['channel'])
+        messages = {i['id']:i for i in room['messages']}
+        reply = messages.get(source['id'],{})
+        question = messages.get(source['question_id'],{})
+        from .discussion_rooms import text_hash
+        if (room['id']!=source['room_id'] or reply.get('role')!='assistant' or not reply.get('has_controls')
+                or reply.get('source',{}).get('in_reply_to')!=source['question_id']
+                or reply.get('member',{}).get('provider')!=source['partner'] or question.get('role')!='user'
+                or question.get('revision')!=source['message_ref']['revision']
+                or text_hash(question['text'])!=source['message_ref']['text_sha256']
+                or memory_privacy.rules(question) or memory_privacy.rules(reply)):
+            raise ValueError('原对话已变化或内容受限。')
+    if source.get('connection') and not source['connection'].startswith('chat-api:'):
+        from .partner_connections import selected
+        selected(db,source['connection'],source['connection_revision'],service.locations)
+
+
+def _summary(row):
+    return {k:row[k] for k in ('title','summary','href') if row.get(k)}
+
+
+def _connection_result(db,row):
+    command = row['prepared']['native']
+    stored = db.execute('SELECT kind,receipt FROM commands WHERE id=?',(row['native_id'],)).fetchone()
+    if stored and stored[0]==command['kind']:
+        receipt = json.loads(stored[1])
+        target = command['payload']
+        original = target.get('connection_id') or target.get('id')
+        actual = receipt.get('connection_id')
+        replaced = False
+        if command['kind']=='connection.save' and actual and original!=actual:
+            replaced = db.execute("""SELECT 1 FROM core_partner_objects old JOIN core_partner_objects next
+                ON next.kind='connection' AND next.id=old.data->>'$.superseded_by'
+                WHERE old.kind='connection' AND old.id=? AND next.id=? AND next.data->>'$.account_id'=?
+                AND next.data->>'$.partner_id'=? AND next.data->>'$.route'=? AND next.data->>'$.release_id'=?""",
+                (original,actual,target['account_id'],target['partner_id'],target['route'],target['release_id'])).fetchone()
+        if original and (actual==original or replaced):
+            return {'state':'done','summary':'已更新指定连接。下次使用时仍需以工作端实际连接结果为准。'}
+    return {'state':'failed','summary':'未核实连接变更。请在伙伴页核对原连接，不会自动重试。'}
+
+
+def finish_connection(service,identity):
+    # Go owns connections. A write transaction must never span the Go operation.
+    from .bridge import call
+    with service.store.read() as db:
+        record = service.collaboration.get(db,KIND,identity)
+    if record['state']!='committing' or record['instance']!=service.instance:
+        return
+    try:
+        response = call('workspace.control.connection',{'id':identity,'revision':record['revision']})
+    except (ConnectionError,RuntimeError,ValueError,OSError):
+        response = {}
+    with service.store.write() as db:
+        row = service.collaboration.get(db,KIND,identity)
+        if row['state']!='committing' or record['revision']!=row['revision']:
+            return
+        result = _connection_result(db,row)
+        if result['state']=='failed' and response.get('ok') is False and response.get('error'):
+            result['summary'] = '未更新。'+response['error']
+        row.update(state=result.pop('state'),result=result)
+        row['prepared'].pop('native',None)
+        service.collaboration.put(db,KIND,row)
+
+
+def _items(value):
+    if 'current' in value:
+        yield {'label':value['current'] or '独立聊天，未绑定项目'}
+    if 'matches' in value:
+        yield {'label':f"{value['name']} · 找到 {value['matches']} 个同名项目"}
+    yield from value.get('references',[])
+    for person in value.get('partners',[]):
+        versions = [r['version'] for r in person['versions'] if r['installed']]
+        yield {'label':person['partner']+' · '+('、'.join(versions) or '未安装')}
+        for link in person['connections']:
+            yield {'label':' · '.join((link['route'],link['version'] or '未绑定',link['status'],link['ref']))}
+    for item in value.get('items',[]):
+        if 'enabled' not in item:
+            continue
+        parts = [item['name'],item['type'],'已启用' if item['enabled'] else '已停用',item['ref']]
+        if item.get('version') is not None:
+            parts.append('修订 '+str(item['version']))
+        if item.get('presets'):
+            parts.append('关联预设 '+ '、'.join(item['presets']))
+        if item.get('pending_uses'):
+            parts.append('在用或待核对 '+str(item['pending_uses'])+' 项')
+        if 'tools_listed' in item:
+            parts.append('未核验工具列表' if item['tools_listed'] is None else '已查到 '+str(item['tools_listed'])+' 个工具')
+        if item.get('last_operation'):
+            parts.append('上次'+('调用' if item['last_operation']['operation']=='call' else '检查')+' '+item['last_operation']['state'])
+        label = ' · '.join(parts)
+        yield {'label':label,'href':item.get('href')}
+    for item in value.get('history',[])+value.get('work',[]):
+        yield {'label':item['title']+' · '+item['state']+(f" · 已运行 {item['runs']} 次" if 'runs' in item else ''),
+               'href':item.get('href')}
+    if value.get('notice'):
+        yield {'label':value['notice']}
+    if 'calls' in value:
+        yield {'label':f"调用 {value['calls']} 次 · Token {value['tokens']} · 用量未知 {value['unknown_usage_records']} 条"}
+        for i,link in enumerate(value.get('task_links',[]),1):
+            yield {'label':f'查看第 {i} 条相关任务记录','href':link}
+    native = value.get('native') or {}
+    for release in native.get('versions',[]):
+        for key,description in (('default_skills','默认技能'),('bundled_skills','随附技能')):
+            if release.get(key):
+                yield {'label':native['partner']+' · '+release['version']+' · '+description+' · '+'、'.join(release[key]),
+                       'href':native['href']}
+    if 'resources' in value:
+        yield {'label':f"资料 {value['resources']['bytes']} 字节 · 回收站 {value['trash']['bytes']} 字节"}
+
+
+def views(service,db,source_id,*,chat_id,channel):
+    result = []
+    for row in _records(db,source_id):
+        source = row['source']
+        if source['chat_id']!=chat_id or source['channel']!=channel:
+            continue
+        state = row['state']
+        display = {'id':row['id'],'revision':row['revision'],'state':state,**_summary(row['prepared'])}
+        if state=='committing':
+            display.update(_connection_result(db,row))
+            if display['state']=='failed' and row['instance']==service.instance and time.time()-row['decided']<60:
+                display.update(state='waiting',summary='正在核对原连接的变更回执。')
+        if state in ('pending','manual'):
+            ready, reason = _ready(service,db,row)
+            if ready!='pending':
+                display.update(state=ready,summary=reason)
+                display.pop('href',None)
+            elif row['args'].get('content'):
+                display['content'] = row['args']['content']
+        if row.get('result'):
+            display.update(_summary(row['result']))
+        if 'checked' in row:
+            display['items'] = list(_items(row['checked']))
+            if not display['items'] and not row['checked'].get('summary'):
+                display['summary'] = '授权范围内没有匹配记录。'
+        if state=='stopping':
+            attempt = service.store.attempt(row['prepared']['stop']['attempt_id'],db)
+            if attempt['state'] not in ACTIVE:
+                display.update(state='checked',summary='停止后的原任务状态为 '+attempt['state']+'，请核对运行记录。')
+        result.append(display)
+    return result
+
+
+def decide(service,db,payload):
+    if (set(payload)!={'id','revision','chat_id','channel','approve'} or type(payload['approve']) is not bool
+            or not all(isinstance(payload[k],str) and payload[k] for k in ('id','revision','chat_id','channel'))):
+        raise ValueError('请从原对话核对这项提议。')
+    row = service.collaboration.get(db,KIND,payload['id'])
+    source = row['source']
+    if (row['revision']!=payload['revision'] or source['chat_id']!=payload['chat_id'] or source['channel']!=payload['channel']):
+        raise ValueError('提议或原对话不符，未执行。')
+    receipt = {'id':row['id'],'no_dispatch':True}
+    if row['state']!='pending':
+        return {**receipt,'state':row['state']}
+    state, reason = _ready(service,db,row)
+    if state=='waiting':
+        raise ValueError(reason)
+    if not payload['approve'] or state=='expired':
+        row.update(state='expired' if reason else 'declined',result={'summary':reason or '已取消，未执行。'})
+    else:
+        action,args = row['action'],row['args']
+        db.execute('SAVEPOINT confirm_workspace_control')
+        try:
+            _origin(service,db,source)
+            prepared = _prepare(service,db,source,action,args)
+            if prepared.get('manual') or canonical(prepared)!=canonical(row['prepared']):
+                raise ValueError('目标、版本或影响范围已变化，请重新核对。')
+            if action=='connection_change' and prepared.get('native'):
+                row.update(state='committing',native_id=uid())
+                result = {}
+            elif action in maintenance.ACTIONS:
+                result = maintenance.execute(service,db,source['project_id'],action,args,prepared)
+            else:
+                result = workspace.execute(service,db,source,action,args,prepared)
+            stop = result.pop('stop_receipt',None)
+            if stop:
+                receipt.update(stop)
+            if row['state']!='committing':
+                row.update(state='stopping' if stop else 'done',result=result)
+        except (ValueError,OSError) as exc:
+            db.execute('ROLLBACK TO confirm_workspace_control')
+            message = str(exc) if isinstance(exc,ValueError) else '本机文件暂不可用。'
+            row.update(state='failed',result={'summary':'未办理。'+message})
+        finally:
+            db.execute('RELEASE confirm_workspace_control')
+    row.update(decided=time.time(),args={})
+    service.collaboration.put(db,KIND,row)
+    return {**receipt,'state':row['state']}

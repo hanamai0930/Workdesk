@@ -1,4 +1,16 @@
 @scope ([data-ui-module="workspace-chat"]) {
+  .wd-controls { display:grid; gap:8px; min-width:0; width:100%; margin-block:10px; }
+  .wd-control-receipt { display:grid; gap:7px; min-width:0; max-width:100%; padding:12px 14px; font-size:13px; line-height:1.55;
+    border:1px solid var(--line); border-radius:10px; background:var(--panel); color:var(--text); overflow-wrap:anywhere; }
+  .wd-control-heading, .wd-control-buttons { display:flex; align-items:center; flex-wrap:wrap; gap:8px; }
+  .wd-control-heading { justify-content:space-between; }
+  .wd-control-heading span { display:inline-flex; align-items:center; gap:4px; font-size:12px; }
+  .wd-control-receipt[data-state="pending"] .wd-control-heading span { color:var(--accent); }
+  .wd-control-receipt ul { padding-inline-start:18px; margin:0; max-height:16rem; overflow:auto; }
+  .wd-control-receipt :is(summary,button) { cursor:pointer; }
+  .wd-control-content { margin-top:6px; padding:8px; border-inline-start:2px solid var(--line); white-space:pre-wrap; max-height:16rem; overflow:auto; }
+  .wd-control-receipt a.receipt-link { display:inline-flex; align-items:center; gap:3px; max-width:100%; white-space:normal; overflow-wrap:anywhere; }
+  .wd-control-receipt a.receipt-link svg { flex:none; width:14px; height:14px; }
   .wd-inline-goal[open], .wd-goal-status { position:static; width:100%; min-width:0; margin:6px 0; padding:10px; border:1px solid var(--line); border-radius:8px; color:var(--text); background:var(--panel); }
   .wd-inline-goal :is(form,details[open]) { display:grid; gap:8px; }
   .wd-inline-goal :is(h2,p) { margin:0 0 6px; font-size:13px; overflow-wrap:anywhere; }

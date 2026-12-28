@@ -342,6 +342,9 @@ class WorkspaceWork:
             from .partner_task import native_continuation
             plan_request['can_schedule_work']=native_continuation(binding,automatic=True,access=access)
         if not floor and not (work and memory_privacy.protected_work(work)):
+            if not collaboration_source and access in ('workspace','auto','full') and self.s.command_kind!='planning.wake':
+                from .workspace_control import work_guidance
+                effective['goal'] += work_guidance(text)
             from .plan_protocol import prepare as prepare_plan
             effective['goal'] += prepare_plan(db,{'project_id':project_id},
                 {'id':self.s.command_identity,'location':{**origin,'side':display_side}},plan_request,work=work or {})
@@ -769,6 +772,10 @@ class WorkspaceWork:
                             from .workspace_delivery_receipt import current_names
                             row['unarchived_files'] = current_names(self.s, db, work, attempt, answer)
                     row.update(answer=answer[:3200], truncated=len(answer) > 3200, answered_at=(attempt.get('result') or {}).get('ended_at'))
+                from .workspace_control import views
+                controls = views(self.s,db,attempt['id'],chat_id=chat_id,channel=instruction['origin']['channel'])
+                if controls:
+                    row['controls'] = controls
                 tasks.append({**row, 'requirement': work['instructions'][0]['text']})
                 for index, attempt_id in enumerate(delivery_attempts(work)):
                     delivery = work['versions'][attempt_id]
@@ -876,9 +883,12 @@ class WorkspaceWork:
         delivery = version if attempt['id'] in delivery_attempts(work) else None
         run, approvals = self.observed_run(db, work, attempt)
         from .workspace_replies import supports_current_supplement
+        from .workspace_control import views
+        from .turn_receipts import visible_text
         return {'attempt_id': attempt['id'], 'state': 'WAITING_APPROVAL' if approvals else self.round_state(work, instruction, attempt),
+                'controls':views(self.s,db,attempt['id'],chat_id=instruction['origin']['chat_id'],channel=instruction['origin']['channel']),
                 'output_images': self.s.results.images.work(db, work, attempt['id']) if attempt['state'] == 'COMPLETED' else [],
-                'answer': delivered_answer(db, attempt), 'run_id': run['id'] if run else result.get('partner_run_id'),
+                'answer': instruction.get('plan_answer') or visible_text(delivered_answer(db, attempt)), 'run_id': run['id'] if run else result.get('partner_run_id'),
                 **({'has_subagents': True} if (run or result).get('has_subagents') else {}),
                 'progress': self.progress(run, attempt, instruction['at']) if not approvals else None,
                 'version': version, 'can_steer': bool(supplements.available(attempt) and run and supports_current_supplement(run)),

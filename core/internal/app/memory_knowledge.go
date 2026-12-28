@@ -275,55 +275,178 @@ func (walk *memoryWalk) authorizedKnowledge(project, topic string) []map[string]
 	return walk.lookupKnowledge(project, topic, nil)
 }
 
+// Only an explicit page or direction narrows general library recall. Resolve
+// names against the active library before ranking pages or reading a source
+// supplied by a partner. A query rewrite never replaces the user's scope.
+var knowledgeTitle = regexp.MustCompile(`(?:知识条目|知识页面?|知识|条目)[\s：:]*[「“《"]([^」”》"\n]{1,160})[」”》"]`)
+var namedDirection = regexp.MustCompile(`(?:知识方向|方向|收藏夹|知识库)\s*(?:仅限于?|限定为|为|只限于?)?[\s：:]*[「“《"]([^」”》"\n]{1,120})[」”》"]`)
+var quotedDirection = regexp.MustCompile(`[「“《"]([^」”》"\n]{1,120})[」”》"](?:的)?(?:知识方向|知识库|方向|知识[里中下内])`)
+var plainDirection = regexp.MustCompile(`(?:只在|仅在|在|从|仅限于?|只查|请查|查询|查找)(?:本(?:测试)?项目[下中]?的?)?([\p{Han}a-zA-Z0-9_-]{2,48}?)(?:的)?(?:知识方向|知识库|方向|知识)(?:[里中下内的查，,。\s]|$)`)
+var leadingDirection = regexp.MustCompile(`^([\p{Han}a-zA-Z0-9_-]{2,24}?)(?:的)?(?:知识方向|方向|知识)(?:[里中下内]|的知识)`)
+var knowledgeLatin = regexp.MustCompile(`[a-zA-Z0-9]+`)
+
+type knowledgeFocus struct {
+	title, direction, term, notice string
+}
+
+func (f knowledgeFocus) scoped() bool {
+	return f.title != "" || f.direction != "" || f.notice != ""
+}
+
+func shortKnowledgeTerm(topic string) string {
+	name := ""
+	for _, term := range knowledgeLatin.FindAllString(strings.ToLower(topic), -1) {
+		if len(term) < 2 || len(term) > 3 || knowledgeTerms(term)[term] == 0 {
+			continue
+		}
+		if name != "" && name != term {
+			return ""
+		}
+		name = term
+	}
+	return name
+}
+
+func focusKnowledge(s *storage.Session, topic string) knowledgeFocus {
+	f := knowledgeFocus{}
+	if !memoryContains(topic, "知识", "方向", "收藏夹", "条目") {
+		return f
+	}
+	if match := knowledgeTitle.FindStringSubmatch(topic); match != nil {
+		f.title = strings.TrimSpace(match[1])
+	}
+	name := ""
+	quoted := false
+	for _, pattern := range []*regexp.Regexp{namedDirection, quotedDirection, plainDirection, leadingDirection} {
+		if match := pattern.FindStringSubmatch(topic); match != nil {
+			name = strings.TrimSpace(match[1])
+			quoted = pattern == namedDirection || pattern == quotedDirection
+			break
+		}
+	}
+	// Keep unqualified searches in the current library. Do not interpret
+	// "当前知识库" as a direction named "当前".
+	if !quoted {
+		switch name {
+		case "", "当前", "本地", "全部", "所有", "整个", "当前项目", "本项目", "项目", "资料库", "专业", "测试":
+			return f
+		}
+	} else if name == "" {
+		f.notice = "请先指定知识方向。"
+		return f
+	}
+	rows, err := s.Execute(`SELECT id, lower(trim(title))=lower(?) exact FROM resource_space_collections
+		WHERE lower(substr(trim(title),1,length(?)))=lower(?) ORDER BY exact DESC,id LIMIT 2`, []any{name, name, name})
+	if err != nil || len(rows.Rows) == 0 {
+		f.notice = "未找到指定知识方向，请核对名称。不要改查其他方向。"
+	} else if len(rows.Rows) > 1 && number(rows.Rows[0][1]) == number(rows.Rows[1][1]) {
+		f.notice = "有多个同名或近似的知识方向，请先让用户指定一个。"
+	} else {
+		f.direction = str(rows.Rows[0][0])
+	}
+	return f
+}
+
 // An explicit lookup can replace the query or focus one page. It uses the
 // same provenance, revision and withdrawal checks as initial recall.
 func (walk *memoryWalk) lookupKnowledge(project, topic string, lookup map[string]any) []map[string]any {
+	pages, _ := walk.selectKnowledge(project, topic, lookup)
+	return pages
+}
+
+func (walk *memoryWalk) selectKnowledge(project, topic string, lookup map[string]any) ([]map[string]any, knowledgeFocus) {
 	s := walk.session
 	result := []map[string]any{}
 	topic = strings.TrimSpace(topic)
+	focus := focusKnowledge(s, topic)
+	if focus.notice != "" {
+		return result, focus
+	}
+	if focus.scoped() || memoryContains(topic, "知识", "结论", "原文") {
+		focus.term = shortKnowledgeTerm(topic)
+	}
+	pages, args := knowledgePagesSQL, []any{project}
+	if focus.direction != "" {
+		pages += " AND r.collection_id=?"
+		args = append(args, focus.direction)
+	}
+	if focus.title != "" {
+		pages += " AND lower(trim(r.title))=lower(?)"
+		args = append(args, focus.title)
+	}
+	source := str(lookup["source_id"])
+	if source != "" && focus.scoped() {
+		// A partner choosing a source id is not a user clarification.
+		allowed, checked := walk.selectKnowledge(project, topic, nil)
+		if len(allowed) != 1 || allowed[0]["source_id"] != source {
+			if checked.notice == "" {
+				checked.notice = "指定范围内没有找到这条知识，请核对来源。"
+			}
+			return result, checked
+		}
+	}
 	limit := 300
 	if lookup != nil {
 		topic = strings.TrimSpace(str(lookup["query"]))
 		if len([]rune(topic)) > 160 {
-			return result
-		}
-		if source := str(lookup["source_id"]); source != "" {
-			rows, err := s.Execute(knowledgePagesSQL+" AND r.id=?", []any{project, source})
-			if err != nil || len(rows.Rows) != 1 || !walk.knowledgeShareable(source) {
-				return result
-			}
-			page := knowledgePointer(project, rows.Rows[0])
-			page["title"] = str(rows.Rows[0][3])
-			page["body"] = memoryExcerpt(str(rows.Rows[0][4]), topic, 8192)
-			return append(result, page)
+			return result, focus
 		}
 		limit = 1500
 	} else if knowledgeStatus.MatchString(topic) && !knowledgeRequest.MatchString(topic) {
-		return result
+		return result, focus
+	}
+	if focus.term == "" && (lookup != nil || focus.scoped()) {
+		focus.term = shortKnowledgeTerm(topic)
+	}
+	if focus.term != "" {
+		// A weak match on “测试” or “原文” cannot substitute for PO. The
+		// same boundary is used by memoryExcerpt to choose the source text.
+		pages += " AND (' '||lower(r.title)||' '||lower(r.body)||' ') GLOB ('*[^a-z0-9]'||?||'[^a-z0-9]*')"
+		args = append(args, focus.term)
+	}
+	if source != "" {
+		rows, err := s.Execute(pages+" AND r.id=?", append(args, source))
+		if err != nil || len(rows.Rows) != 1 || !walk.knowledgeShareable(source) {
+			return result, focus
+		}
+		page := knowledgePointer(project, rows.Rows[0])
+		page["title"] = str(rows.Rows[0][3])
+		page["body"] = memoryExcerpt(str(rows.Rows[0][4]), topic, 8192)
+		return append(result, page), focus
 	}
 	terms := knowledgeTerms(topic)
+	if focus.term != "" {
+		terms[focus.term] = 4
+	}
+	if focus.title != "" {
+		terms = map[string]int{strings.ToLower(focus.title): 4}
+	}
 	if len(terms) == 0 {
-		return result
+		return result, focus
 	}
 	jsonTerms, _ := json.Marshal(terms)
-	query := `WITH pages AS (` + knowledgePagesSQL + `)
+	query := `WITH pages AS (` + pages + `)
     SELECT p.*, SUM(t.value) score, MAX(t.key) FILTER (WHERE instr(lower(p.body),t.key)>0) anchor
     FROM pages p JOIN json_each(?) t
     WHERE CASE WHEN t.key GLOB '[a-z0-9][a-z0-9]' OR t.key GLOB '[a-z0-9][a-z0-9][a-z0-9]'
           THEN (' '||lower(p.title)||' '||lower(p.body)||' ') GLOB ('*[^a-z0-9]'||t.key||'[^a-z0-9]*')
           ELSE instr(lower(p.title),t.key)>0 OR instr(lower(p.body),t.key)>0 END
     GROUP BY p.id HAVING SUM(t.value)>=2 ORDER BY score DESC,p.id LIMIT 5`
-	rows, e := s.Execute(query, []any{project, string(jsonTerms)})
+	rows, e := s.Execute(query, append(args, string(jsonTerms)))
 	if e != nil {
-		return result
+		return result, focus
 	}
-	if len(rows.Rows) == 0 {
+	if len(rows.Rows) == 0 && !focus.scoped() && focus.term == "" {
 		rows.Rows = knowledgeParaphrase(s, project, topic)
 	}
 	seen := map[string]bool{}
 	for _, row := range rows.Rows {
-		body := memoryExcerpt(str(row[4]), str(row[8]), limit)
-		if seen[body] || !walk.knowledgeShareable(str(row[0])) {
+		anchor := str(row[8])
+		if focus.term != "" {
+			anchor = focus.term
+		}
+		body := memoryExcerpt(str(row[4]), anchor, limit)
+		if seen[body] && !focus.scoped() || !walk.knowledgeShareable(str(row[0])) {
 			continue
 		}
 		seen[body] = true
@@ -335,7 +458,14 @@ func (walk *memoryWalk) lookupKnowledge(project, topic string, lookup map[string
 			break
 		}
 	}
-	return result
+	if focus.scoped() && len(result) > 1 {
+		focus.notice = "指定范围内有多条匹配，请先让用户说明完整标题或补充关键词。"
+		return []map[string]any{}, focus
+	}
+	if focus.scoped() && len(result) == 0 {
+		focus.notice = "指定范围内没有找到匹配的知识条目。请核对标题或关键词，不要扩大范围。"
+	}
+	return result, focus
 }
 
 func (walk *memoryWalk) knowledgeAvailable(project string, ref map[string]any) bool {

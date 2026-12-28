@@ -17,14 +17,15 @@ from .usage_calls import call_index, classify_gateway, trends
 
 
 def _window(days, stamp):
-    if days not in ('1', '7', '30', '90', '365'):
+    if days not in ('1', '7', '30', '90', '365', 'month'):
         raise ValueError('请选择支持的统计周期。')
     now = pricing_now()
     end = float(stamp) if stamp else now
     if not math.isfinite(end) or not 0 < end <= now + 60:
         raise ValueError('统计截止时间无效，请刷新。')
     last = datetime.fromtimestamp(end, LOCAL)
-    start = last.replace(hour=0, minute=0, second=0, microsecond=0) - timedelta(days=int(days)-1)
+    midnight = last.replace(hour=0, minute=0, second=0, microsecond=0)
+    start = midnight.replace(day=1) if days == 'month' else midnight - timedelta(days=int(days)-1)
     return start, last
 
 
@@ -187,10 +188,15 @@ class UsageHistory:
         self._snapshot = None
         self._expires = 0
 
-    def read(self, service, brands, force):
+    def current(self, since):
+        snapshot = self._snapshot
+        if snapshot and snapshot.at >= since and monotonic() < self._expires:
+            return snapshot
+
+    def read(self, service, brands, force, since=0):
         previous = self._snapshot
         with self._lock:
-            if self._snapshot and monotonic() < self._expires and (not force or self._snapshot is not previous):
+            if self.current(since) and (not force or self._snapshot is not previous):
                 return self._snapshot, False
             try:
                 start, end = _window('365', '')
@@ -206,6 +212,22 @@ class UsageHistory:
 
     def remaining(self):
         return max(1, math.ceil(self._expires - monotonic()))
+
+
+def project_month(db, service, project_id):
+    """Reuse the settings cutoff without taking its read lock from inside a write transaction."""
+    start, end = _window('month', '')
+    history = getattr(service, 'usage_history', None)
+    snapshot = history.current(start.timestamp()) if history else None
+    if snapshot:
+        end = datetime.fromtimestamp(snapshot.at, LOCAL)
+    else:
+        brands = {p['partner_id']: p['id'] for p in catalog()[1]}
+        snapshot = _read_usage(db, service, brands, start, end, 'tasks')
+    since = start.timestamp()
+    rows = [r.copy() for source in (snapshot.rows, snapshot.unmeasured) for r in source if r['at'] >= since]
+    _owners(db, service, rows, snapshot.runs)
+    return start, end, [r for r in rows if r.get('project_id') == project_id]
 
 
 def report(service, args):
@@ -230,7 +252,7 @@ def report(service, args):
     stale = False
     if cached:
         history = service.usage_history
-        snapshot, stale = history.read(service, brands, arg('refresh') == '1')
+        snapshot, stale = history.read(service, brands, arg('refresh') == '1', start.timestamp() if days == 'month' else 0)
         start, end = _window(days, snapshot.at)
     with service.store.read() as db:
         sources = UsageSources(db, 'all', key)
@@ -265,9 +287,11 @@ def report(service, args):
                 add(models[row['vendor'],row['model'],row.get('partner_id') if uncertain else None], row)
             elif view == 'partners':
                 add(channels[row['vendor'], row['route'] or 'unknown'], row)
-        result = dict(view=view, days=int(days), date_first=start.date().isoformat(), date_last=end.date().isoformat(),
+        result = dict(view=view, days=(end.date() - start.date()).days+1, date_first=start.date().isoformat(), date_last=end.date().isoformat(),
                       as_of=end.timestamp(), totals=summary(totals), partners=partners, rate_basis=RATE_BASIS,
                       usage_sources={**sources.options(), 'vendor': vendor})
+        if days == 'month':
+            result['period'] = 'month'
         if cached:
             result.update(refresh_after=60 if stale else history.remaining(), stale=stale)
         if view == 'models':

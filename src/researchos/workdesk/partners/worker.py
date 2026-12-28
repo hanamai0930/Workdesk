@@ -1014,6 +1014,26 @@ class PartnerWorker:
                 self.deepseek_reply.supplements.discard(message_id)
             self.emit(type='event',kind='workspace_steer_receipt',command_id=command_id,state=state)
 
+    def _control_request(self, method, params):
+        return (self.spec.protocol == 'codex' and method == 'mcpServer/elicitation/request'
+                and self.config.get('workdesk_control_server')
+                and params.get('serverName') == self.config['workdesk_control_server']
+                and isinstance(params.get('_meta'),dict)
+                and params['_meta'].get('tool_name') in ('workdesk_inspect','workdesk_request'))
+
+    def _control_approval(self, params):
+        """Only the owner's two tools can use the empty, single-call Codex form."""
+        meta = params.get('_meta')
+        server = self.config.get('workdesk_control_server')
+        return (server in ('workdesk_control','workdesk_documents','workdesk_computer')
+                and params.get('serverName') == server and params.get('mode') == 'form'
+                and params.get('requestedSchema') == {'type':'object','properties':{}}
+                and isinstance(meta,dict) and meta.get('codex_approval_kind') == 'mcp_tool_call'
+                and meta.get('tool_name') in ('workdesk_inspect','workdesk_request')
+                and isinstance(meta.get('tool_params'),dict)
+                and self.thread_id and params.get('threadId') == self.thread_id
+                and self.turn_id and params.get('turnId') == self.turn_id)
+
     def _native_message(self, message):
         if message.get("_transport_closed"):
             if not self.done.is_set():
@@ -1071,6 +1091,14 @@ class PartnerWorker:
             self.emit(type="login", login_url=params["_meta"]["authUri"], instructions="在官方页面登录并完成授权")
         if "id" in message and method:
             if self._host_callback(message, method, params):
+                return
+            if self._control_request(method,params):
+                if (not self._control_approval(params) or str(message['id']) in self.requests
+                        or self.stop_requested.is_set() or self.done.is_set()):
+                    self.rpc.send({'id':message['id'],'result':{'action':'cancel','content':None}})
+                    return
+                self.requests[str(message['id'])] = message
+                self.emit(type='approval',request_id=str(message['id']),message=method,native=params)
                 return
             self.requests[str(message["id"])] = message
             kind = "approval" if any(v in method.lower() for v in ("approval", "permission")) else "input"
@@ -1308,6 +1336,14 @@ class PartnerWorker:
                     raise NativeRejected("Each official question needs a named answer")
                 result = {"answers": answers} if answers else {"cancelled": True}
                 self.rpc.send({"id": message["id"], "result": result})
+            elif self._control_request(message.get('method'),params):
+                if (action != 'approval' or not self._control_approval(params)
+                        or self.stop_requested.is_set() or self.done.is_set()):
+                    self.rpc.send({'id':message['id'],'result':{'action':'cancel','content':None}})
+                    return
+                # Never request persistence, even if the official server offers it.
+                result = {'action':'accept','content':{}} if accepted else {'action':'decline','content':None}
+                self.rpc.send({'id':message['id'],'result':result})
             elif self.spec.protocol == "codex" and message.get("method") == "item/permissions/requestApproval":
                 grant = accepted and self.config.get("parallel_expert") is not True
                 permissions = params.get("permissions", {}) if grant else {}

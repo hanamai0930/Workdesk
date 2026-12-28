@@ -134,6 +134,7 @@ def delete(chats, db, payload):
     rooms = rooms_for(db,chat)
     require_idle(chats,db,chat,rooms)
     db.execute("DELETE FROM collaboration WHERE kind=? AND data->>'$.location.chat_id'=?", (ROOM,chat['id']))
+    db.execute("DELETE FROM collaboration WHERE kind='workspace_control' AND data->>'$.source.chat_id'=?", (chat['id'],))
     db.execute("""DELETE FROM collaboration WHERE kind='workspace_decision' AND data->>'$.scope'='chat'
                   AND data->>'$.scope_id'=?""", (chat['id'],))
     # Revoking a chat removes the authorization, even if the service keeps running.

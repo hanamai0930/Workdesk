@@ -224,7 +224,7 @@ class TaskExecutionCommands:
             review = ''
             if recovered['state'] == 'COMPLETED' and task['spec'].get('execution') == 'partner_native':
                 from .privacy_trigger import separate_receipt
-                review = separate_receipt(recovered)
+                review = separate_receipt(recovered, task['spec'])
             if task['spec'].get('execution')=='partner_native' and recovered.get('session_id'):
                 db.execute('UPDATE attempts SET session_id=? WHERE id=?',(recovered['session_id'],attempt['id']))
             db.execute('UPDATE attempts SET result=?,state=? WHERE id=?',(canonical(recovered),recovered['state'],attempt['id']))

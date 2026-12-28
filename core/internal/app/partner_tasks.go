@@ -476,6 +476,12 @@ func (a *App) partnerTask(method string, p map[string]any) (any, error) {
 					link["computer_window"] = target
 				}
 			}
+			// The two application tools have their own admission. A control-only
+			// release grants neither general MCP, documents nor window access.
+			if a.workspaceControlWork(parent, spec, value) && (link["computer_mcp"] == true ||
+				link["document_mcp"] == true || a.supportsControlOnly(binding, value)) {
+				link["control_mcp"] = true
+			}
 		}
 		if value == "computer_only" && (binding["provider"] != "codex" || link["computer_mcp"] != true) {
 			return nil, errors.New("仅操作选定窗口需要支持 HTTP MCP 的 Codex 独立 Work")

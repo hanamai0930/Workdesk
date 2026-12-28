@@ -955,11 +955,20 @@ func (a *App) memoryCallback(method string, p map[string]any) (any, error) {
 		project := q.Get("project_id")
 		walk := newMemoryWalk(s)
 		lookup, _ := p["knowledge_lookup"].(map[string]any)
-		result["knowledge"] = walk.lookupKnowledge(project, q.Get("topic"), lookup)
+		pages, focus := walk.selectKnowledge(project, q.Get("topic"), lookup)
+		result["knowledge"] = pages
+		if focus.notice != "" {
+			result["knowledge_notice"] = focus.notice
+		}
 		valid := []string{}
 		for i, ref := range anyRows(p["check_knowledge"]) {
 			if i >= 32 {
 				break
+			}
+			// An old answer can combine several sources. Only allow its
+			// callers to replay it if every dependency still fits this scope.
+			if focus.scoped() && (len(pages) != 1 || ref["source_id"] != pages[0]["source_id"]) {
+				continue
 			}
 			if walk.knowledgeAvailable(project, ref) {
 				valid = append(valid, str(ref["id"]))

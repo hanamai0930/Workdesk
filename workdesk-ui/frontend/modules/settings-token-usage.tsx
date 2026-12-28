@@ -17,7 +17,7 @@ export type Call = Tokens & UsageIdentity & ReceiptSource & { id: string; at: nu
   task_id?:string;business_task_id?:string;chat_title?:string;project?:string;stage?:string;granularity?:string;
   estimate: { amount: string|null; period: 'peak' | 'off_peak'; time_basis: string; currency: string } | null };
 type Report = {partners:Partner[];view:ViewName;rate_basis?:{version:string;reference_date:string;source:string};
-  as_of:number; refresh_after?:number; stale?:boolean; days:number; page:number; page_size:number; count:number; date_first:string; date_last:string;
+  as_of:number; refresh_after?:number; stale?:boolean; days:number; period?:'month'; page:number; page_size:number; count:number; date_first:string; date_last:string;
   totals:Counts; daily:Bucket[]; usage_sources:UsageSources; tasks?:Work[];task?:Work|null;
   vendors:{id:string;name:string;account?:Counts;api?:Counts;unknown?:Counts}[];
   models:(Counts & {vendor:string;model:string;partner_id?:string})[];trends:Trend[] };
@@ -71,10 +71,10 @@ function Heatmap({report}:{report:Report}) {
   const byDate=new Map(report.daily.map(row=>[row.date,row]));
   const [preview,setPreview]=useState('');
   const scroll=useRef<HTMLDivElement>(null);
-  const current=preview||report.daily.at(-1)?.date||report.date_last;
+  const current=preview>=report.date_first&&preview<=report.date_last?preview:report.daily.at(-1)?.date||report.date_last;
   const start=Date.parse(report.date_first);
   const annual=report.days===365;
-  const rows=annual?7:report.days===90?5:report.days===30?2:1;
+  const rows=annual?7:report.days===90?5:report.period==='month'?Math.ceil(report.days/9):report.days===30?2:1;
   const offset=annual?(new Date(start).getUTCDay()+6)%7:0;
   const columns=Math.ceil((report.days+offset)/rows);
   const dates=Array.from({length:report.days},(_,i)=>iso(start+i*dayMs));
@@ -411,14 +411,25 @@ function TaskUsage({report,identity,initialProject}:{report:Report;identity:stri
 
 type ViewName='models'|'partners'|'activity'|'calls'|'tasks';
 const headings={models:'按模型',partners:'按伙伴',activity:'按日期',calls:'按调用次数',tasks:'按项目任务'};
+function periodMatches(report:Report,days:string){
+  return days==='month'?report.period==='month':report.period!=='month'&&report.days===Number(days);
+}
 export function SettingsTokenUsage({mode,identity,initialProject}:{mode:ViewName;identity:string;initialProject:string}) {
   const {selection,choose,receive}=useUsageSource();
+  const monthLink=mode==='tasks'&&!!(identity||initialProject)&&location.hash.split('/')[4]==='month';
+  const [appliedLink,setAppliedLink]=useState(false);
   const forceRefresh=useRef(false);
   const [report,setReport]=useState<Report|null>(null);
   const [loading,setLoading]=useState(false);
   const [error,setError]=useState(false);
   const [retry,setRetry]=useState(0);
   useEffect(()=>{
+    // Match the requested project's complete month once, then respect manual filter changes.
+    if(monthLink!==appliedLink){
+      setAppliedLink(monthLink);
+      if(monthLink)choose({vendor:'all',api_key_id:'all',days:'month'});
+      return;
+    }
     const control=new AbortController();
     setError(false);
     setLoading(true);
@@ -434,7 +445,7 @@ export function SettingsTokenUsage({mode,identity,initialProject}:{mode:ViewName
     coreClient.request<Report>('v1/settings-token-usage?'+params,{signal:control.signal})
       .then(value=>{
         if(control.signal.aborted)return;
-        if(value.view!==mode||value.days!==Number(selection.days)||!value.as_of||!usageMatches(value.usage_sources,selection))throw Error();
+        if(value.view!==mode||!periodMatches(value,selection.days)||!value.as_of||!usageMatches(value.usage_sources,selection))throw Error();
         setError(!!value.stale);
         if(value.refresh_after)timer=window.setTimeout(automatic,value.refresh_after*1000);
         setReport(value);
@@ -446,8 +457,8 @@ export function SettingsTokenUsage({mode,identity,initialProject}:{mode:ViewName
       control.abort();window.clearTimeout(timer);
       document.removeEventListener('visibilitychange',automatic);
     };
-  },[mode,identity,retry,selection,receive]);
-  const current=report?.days===Number(selection.days)&&usageMatches(report.usage_sources,selection)?report:null;
+  },[mode,identity,retry,selection,receive,monthLink,appliedLink,choose]);
+  const current=report&&periodMatches(report,selection.days)&&usageMatches(report.usage_sources,selection)?report:null;
   return <div className="wd-token-report" aria-busy={loading}>
     <div className="wd-token-heading">
       <div><h2>{identity?'项目任务用量':headings[mode]}</h2>
@@ -458,6 +469,7 @@ export function SettingsTokenUsage({mode,identity,initialProject}:{mode:ViewName
         <NativeSelect aria-label="用量周期" size="sm" value={selection.days}
           onChange={e=>{choose({...selection,days:e.target.value});}}>
           {[1,7,30,90,365].map(value=><option key={value} value={value}>{value===1?'今天':'近 '+value+' 天'}</option>)}
+          <option value="month">本月</option>
         </NativeSelect>
         <Button size="sm" variant="outline" className="wd-settings-button" disabled={loading}
           onClick={()=>{forceRefresh.current=true;setRetry(value=>value+1);}} aria-label="刷新用量"><RefreshCw size={14}/>{loading?'刷新中…':'刷新'}</Button>

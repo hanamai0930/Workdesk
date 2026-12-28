@@ -373,9 +373,11 @@ def run(service, identity, stop, resume_mode, note):
             _, instruction = service.workspace_work.linked(db, task, attempt)
         if instruction and instruction.get('privacy_review') == 'pending':
             from .memory_privacy import review_notice, turn_notice
+            from .memory_runtime import single_review_guidance
             work_review_pending = True
-            task['_memory_writing'] = (task.get('_memory_writing', '') +
-                                       turn_notice(instruction.get('privacy_floor')) + review_notice())
+            task['_memory_writing'] = (single_review_guidance(task.get('_memory_writing', '')) +
+                                       turn_notice(instruction.get('privacy_floor')) +
+                                       review_notice(identity if task['spec']['provider']=='kimi' else None))
     tools=RuntimeControl(service,task,attempt,stop)
     prior=[a for a in service.store.attempts(task['id']) if a['id']!=identity]
     resume=prior[-1] if prior and resume_mode=='native' else task['spec'].get('native_fork') if resume_mode=='native_fork' else None
@@ -410,7 +412,7 @@ def run(service, identity, stop, resume_mode, note):
     review = ''
     if result['state']=='COMPLETED' and (task.get('_memory_writing') or cooperation.get('room_id')):
         from .privacy_trigger import separate_receipt
-        review = separate_receipt(result)
+        review = separate_receipt(result, task['spec'])
     if task['spec'].get('work_mode') == 'independent':
         from .workspace_receipt_outcome import separate_delivery
         separate_delivery(result)

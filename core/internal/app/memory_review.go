@@ -37,9 +37,15 @@ type memoryReview struct {
 }
 type reviewOrigin struct {
 	Partner, Project, Room, Message, Work, Item, Channel string
-	Guest, Idle, Restricted, Reviewed                    bool
+	Guest, Idle, Restricted, Reviewed, PendingControl    bool
 	Evidence                                             memorySource
 	RoomData                                             map[string]any
+}
+
+// A native completion attests the reply, not the outcome of the operations
+// proposed in it. Room and plan settlement can still reject the entire action.
+func hasControlText(text string) bool {
+	return memoryContains(text, "WDPLAN/", "WDCTRL/", "WDREVIEW/", "WD/", "WD-DELIVERY/", "<workdesk-memory>", "</workdesk-memory>")
 }
 
 func readReview(raw string) (memoryReview, error) {
@@ -59,6 +65,7 @@ func reviewFromTurn(s *storage.Session, p map[string]any) (reviewOrigin, error) 
 			return o, invalid
 		}
 		o.Partner = partnerName(str(turn["provider"]))
+		o.PendingControl = hasControlText(str(turn["text"]))
 		o.Room = str(turn["chat_id"])
 		if turn["workspace_reply"] == true {
 			o.Message = str(turn["memory_message_id"])
@@ -100,6 +107,7 @@ func reviewFromTurn(s *storage.Session, p map[string]any) (reviewOrigin, error) 
 			return o, invalid
 		}
 		o.Project = str(data[1])
+		o.PendingControl = hasControlText(str(result["answer"]))
 		o.Partner = str(spec["provider"])
 		meta, _ := spec["cooperative"].(map[string]any)
 		o.Room = str(meta["room_id"])
@@ -282,6 +290,22 @@ func (o reviewOrigin) maintain(s *storage.Session, d memoryDraft, ref memorySour
 	}
 	user := ref.Role == "user"
 	explicit := user && (explicitlyKept(ref.Quote) || explicitTopic(ref.Quote))
+	claim := strings.Join([]string{d.Subject, d.Title, d.Body, d.Detail, d.Condition}, "\n")
+	if hasControlText(claim) {
+		return skip()
+	}
+	// Preserve explicit user notes and ordinary preferences. A completion
+	// proposed by the writer cannot certify the platform's own state, even
+	// when the draft cites a real user request as its source.
+	quoted := explicit && strings.Contains(ref.Quote, d.Title) && strings.Contains(ref.Quote, d.Body) &&
+		strings.Contains(ref.Quote, d.Subject) && d.Detail == "" && d.Condition == ""
+	unsettled := o.PendingControl && (d.Category == "project" || d.Category == "recent" ||
+		d.Status == "done" || d.Status == "verified")
+	claimed := memoryContains(claim, "计划", "预约", "邀请", "派发", "派工", "委托", "审批", "安装", "交付") &&
+		(d.Status == "done" || memoryContains(claim, "已完成", "已执行", "已邀请", "已登记", "已采纳", "已取消", "已批准", "已安装", "已交付", "标记为完成"))
+	if !quoted && (unsettled || claimed) {
+		return skip()
+	}
 	if !policy.Automatic && !explicit {
 		return skip()
 	}

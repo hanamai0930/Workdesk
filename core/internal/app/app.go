@@ -343,6 +343,8 @@ func (a *App) callback(method string, raw json.RawMessage) (any, error) {
 		return a.partnerTask(method, p)
 	case "partner.quota.prepare":
 		return a.preparePartnerQuota(p)
+	case "workspace.control.connection":
+		return a.commitWorkspaceConnection(p), nil
 	case "db.begin":
 		s, e := a.DB.OpenSession(p["write"] == true)
 		if e != nil {

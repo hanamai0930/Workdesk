@@ -268,13 +268,19 @@ class WorkspaceReplies:
                 message['receipt_recovered'] = True
             if entry.get('retry_of'):
                 message['arrangement_retry'] = 'automatic' if entry.get('automatic_retry') else 'manual'
-            if current and not choice and not result.get('stop_requested'):
+            from .workspace_control import receive as receive_control
+            eligible = current and not choice and not result.get('stop_requested')
+            controlled = receive_control(self.s,db,row,question,request,message,eligible=eligible)
+            if eligible and not controlled:
                 from .plan_protocol import receive
                 receive(self.s,db,request,message)
+            elif not eligible and request['mode']!='action':
+                from .turn_receipts import visible_text
+                message['text'] = visible_text(message['text'])
             row['messages'].append(message)
             row['messages'].sort(key=lambda item:item['at'])
             entry.update(status='completed',reply_id=message['id'],ended_at=message['at'])
-            if request['mode'] == 'action':
+            if request['mode'] == 'action' and not controlled:
                 actions.finish(self, db, row, question, request, task, attempt, message, entry)
         else:
             from .partner_task import account_preflight_failure, tracking_closed

@@ -177,6 +177,9 @@ class Legacy:
         if method == 'legacy.initialize':
             return self.initialize(params)
         self.require()
+        if method == 'workspace.control':
+            from ..workspace_control import invoke
+            return invoke(self.service, params)
         if method == 'legacy.exit-activity':
             from ..exit_activity import inspect
             return inspect(self.service)

@@ -38,6 +38,8 @@ export type HandoffReceipt = {id:string;href:string;title:string;side:Side;at:nu
 export const isOpenChatRequest = (text:string)=>/^(?:(?:下面|接下来|现在|请|先|帮我|给我)\s*){0,5}(?:另开|转个|切到|开个|开一条|新开|新建|开|转)\s*(?:一个|一条|个)?\s*(?:新聊天|新聊|另一条聊天|一条聊|条聊|聊天)(?![记史])/.test(text.trim());
 export type PartnerProfile={user?:string;self?:string;revision:number};
 export type MessagePrivacy = {
+  controls?:import('./workspace-controls').Control[];
+  control_notice?:string;
   privacy_review?:'pending'|'resolved';privacy_floor?:{partner_id?:string;forbidden?:boolean};
   memory_privacy?:{partner_id?:string;forbidden?:boolean;pending?:boolean;spans?:{start:number;end:number;mode:'forbidden'|'private'}[]};
 };
@@ -66,7 +68,7 @@ type WorkspaceApproval = import('./workspace-collaboration').WorkspaceApproval;
 export type Supplement = {id:string; text:string; attempt_id:string; origin:Origin};
 export type CollaborationSource = {item_id:string; revision:string; title:string; href:string; attempt_ids:string[]; output?:string|null; candidate?:string|null};
 export type WorkProgress = {label:string;at:number;steps?:{label:string;at:number}[];run_id?:string;attempt_id?:string};
-type ImageReply = {output_images?:import('../components/output-images').OutputImage[]};
+type ImageReply = {output_images?:import('../components/output-images').OutputImage[];controls?:import('./workspace-controls').Control[]};
 export type Work = ImageReply & MessagePrivacy & {unarchived_files?:string[]; outcome?:string[];progress?:WorkProgress|null;answer?:string; truncated?:boolean; answered_at?:number; source_collaboration?:CollaborationSource; supplements?:Supplement[]; queue_problem?:string; steer_state?:string; id:string; task_id:string; origin:Origin; display_side?:Side; title:string; requirement?:string; file:string; files?:string[]; partner_id:string; state:string; created:number; last_instruction_at?:number; delivery?:Delivery|null; approvals?:WorkspaceApproval[];run_id?:string;has_subagents?:boolean;active_attempt_id?:string;can_steer?:boolean};
 export type WorkReceipt = ImageReply & {provider?:string;id:string; work_id:string; channel:string; at:number; text:string; href?:string; attempt_id?:string; version?:number};
 export type TeamTurn = {partner_run_id?:string;outcome?:string[];progress?:WorkProgress;id:string; attempt_id:string; provider:string; step:string; at:number; state:string; answer:string; truncated:boolean; file?:string; sha256?:string};

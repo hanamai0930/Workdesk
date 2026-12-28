@@ -5,6 +5,12 @@ import (
 	"workdesk/core/internal/storage"
 )
 
+func TestExitCanCancelQueuedHandoffsAfterSourceChange(t *testing.T) {
+	if !ownerControl("discussion.stop") || ownerControl("workspace-chat.message") || ownerControl("workspace-control.decide") {
+		t.Fatal("only cancellation may pass the source fence")
+	}
+}
+
 func TestExitActivityPrioritizesDispatchAndPreservesBoundJobs(t *testing.T) {
 	a := partnerFixture(t)
 	if err := a.write(func(s *storage.Session) error {

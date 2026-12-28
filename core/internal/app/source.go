@@ -49,6 +49,10 @@ func (a *App) verifySources() error {
 }
 func ownerControl(kind string) bool {
 	switch kind {
+	case "discussion.stop":
+		// The idle-exit fence cancels queued handoffs before retiring the
+		// existing owner. It cannot start a new turn or change its target.
+		return true
 	case "service.reload", "task.stop", "task.pause", "task.cancel", "task.reconcile", "approval.resolve", "native.resolve", "chat.api-stop", "tool.cancel", "partner.stop", "partner.input", "partner.approve":
 		return true
 	}

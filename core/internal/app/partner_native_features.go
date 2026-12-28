@@ -30,6 +30,7 @@ type partnerNativeRelease struct {
 	Version string            `json:"version"`
 	Resume  partnerNativeRule `json:"resume"`
 	MCP     partnerNativeRule `json:"mcp"`
+	Control partnerNativeRule `json:"control_mcp"`
 }
 
 func (r partnerNativeRule) supports(binding map[string]any, access string) bool {

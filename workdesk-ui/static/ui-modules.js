@@ -56,6 +56,7 @@
   definitions.workbench.sources.push('../frontend/modules/task-plans.tsx', '../frontend/core/task-plans.ts');
   definitions.workbench.styles.push('../frontend/modules/task-plans.css');
   const chatModule = definitions['workspace-chat'];
+  chatModule.sources.push('../frontend/modules/workspace-controls.tsx');
   chatModule.sources.push('../frontend/modules/workspace-plan.tsx','../frontend/modules/plan-notices.tsx');
   chatModule.styles.push('../frontend/modules/workspace-plan.css');
   chatModule.sources.push('../frontend/modules/workspace-catalog.ts');

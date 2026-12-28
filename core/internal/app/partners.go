@@ -207,6 +207,11 @@ func (a *App) putPartnerRun(s *storage.Session, run map[string]any) error {
 		return err
 	}
 	mode := str(run["mode"])
+	// An exited worker cannot answer an old prompt. Retain the request for
+	// reconciliation without inferring remote cancellation or approval.
+	if mode == "run" && run["state"] == "STOPPED_RUNTIME" && run["local_exit_confirmed"] == true {
+		retirePartnerRequests(run)
+	}
 	if (mode == "login" || mode == "inspect") && str(run["account_id"]) != "" {
 		account, err := partnerObject(s, "account", str(run["account_id"]))
 		if err != nil {
@@ -235,6 +240,14 @@ func (a *App) putPartnerRun(s *storage.Session, run map[string]any) error {
 		}
 	}
 	return putPartner(s, "run", run)
+}
+
+func retirePartnerRequests(run map[string]any) {
+	if pending, _ := run["pending_requests"].([]any); len(pending) > 0 {
+		unresolved, _ := run["unresolved_requests"].([]any)
+		run["unresolved_requests"] = append(unresolved, pending...)
+		run["pending_requests"] = []any{}
+	}
 }
 
 func (a *App) observePartnerAuth(s *storage.Session, run, event map[string]any) error {
@@ -729,10 +742,15 @@ func validPartner(id string) bool {
 	}
 	return false
 }
-func (a *App) partnerCommand(command map[string]any) (any, error) {
-	return a.partnerCommandWithParent(command, nil)
+
+// Internal callers may require an additional check in the command's own
+// transaction. A replay still has to match the stored kind and payload hash.
+type partnerCommandGuard func(s *storage.Session, replay bool) error
+
+func (a *App) partnerCommand(command map[string]any, guards ...partnerCommandGuard) (any, error) {
+	return a.partnerCommandWithParent(command, nil, guards...)
 }
-func (a *App) partnerCommandWithParent(command map[string]any, parent map[string]any) (any, error) {
+func (a *App) partnerCommandWithParent(command map[string]any, parent map[string]any, guards ...partnerCommandGuard) (any, error) {
 	schema, _ := a.DB.Schema()
 	if schema != "3" {
 		return nil, errors.New("伙伴操作须先完成显式备份迁移")
@@ -759,6 +777,11 @@ func (a *App) partnerCommandWithParent(command map[string]any, parent map[string
 		prior, e := s.Execute(`SELECT kind,payload_hash,receipt FROM commands WHERE id=?`, []any{id})
 		if e != nil {
 			return e
+		}
+		for _, guard := range guards {
+			if err := guard(s, len(prior.Rows) != 0); err != nil {
+				return err
+			}
 		}
 		if len(prior.Rows) > 0 {
 			r := prior.Rows[0]
@@ -1223,7 +1246,7 @@ func (a *App) partnerCommandWithParent(command map[string]any, parent map[string
 				if err != nil {
 					return err
 				}
-				if permission["value"] == "computer_only" && (source != "COMMAND" || parent["computer_mcp"] != true || parent["parent_spec_hash"] == nil || parent["document_mcp"] == true || parent["scene_mcp"] != nil) {
+				if permission["value"] == "computer_only" && (source != "COMMAND" || parent["computer_mcp"] != true || parent["parent_spec_hash"] == nil || parent["document_mcp"] == true || parent["control_mcp"] == true || parent["scene_mcp"] != nil) {
 					return errors.New("仅操作选定窗口只能由已冻结窗口的独立电脑任务明确选择")
 				}
 				run["resolved_permission"], run["permission_source"] = permission, source
@@ -1247,6 +1270,10 @@ func (a *App) partnerCommandWithParent(command map[string]any, parent map[string
 					}
 					if parent["document_mcp"] == true {
 						run["document_mcp"] = true
+					}
+					if parent["control_mcp"] == true && controlAccess(str(permission["value"])) &&
+						project != "" && parent["workspace_collaboration"] == nil && parent["discussion_read_root"] == nil {
+						run["control_mcp"] = true
 					}
 					if sceneMCP := parent["scene_mcp"]; sceneMCP != nil {
 						run["scene_mcp"] = sceneMCP
@@ -1556,8 +1583,7 @@ func (a *App) partnerCommandWithParent(command map[string]any, parent map[string
 				m["remote_cancel"] = "UNKNOWN"
 				m["explicit_local_tracking_closed"] = true
 				m["result_acceptance"] = "NOT_INFERRED"
-				m["unresolved_requests"] = m["pending_requests"]
-				m["pending_requests"] = []any{}
+				retirePartnerRequests(m)
 			}
 			if e = a.putPartnerRun(s, m); e != nil {
 				return e
@@ -1909,7 +1935,7 @@ func (a *App) runPartner(run map[string]any) {
 	if contract, ok := run["workspace_collaboration"].(map[string]any); ok && contract["parallel_expert"] == true {
 		config["parallel_expert"] = true
 	}
-	if run["document_mcp"] == true || run["computer_mcp"] == true || run["computer_window"] != nil || run["workspace_collaboration"] != nil {
+	if run["document_mcp"] == true || run["computer_mcp"] == true || run["computer_window"] != nil || run["workspace_collaboration"] != nil || run["control_mcp"] == true {
 		closeServer, e := a.documentMCP(ctx, run, config, proc)
 		if e != nil {
 			a.failPartnerBeforeStart(rid, e)

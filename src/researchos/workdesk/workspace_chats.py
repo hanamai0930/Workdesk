@@ -743,6 +743,9 @@ class WorkspaceChats:
             self.s.results.images.room(db, room, room['messages'])
             for message in room['messages']:
                 message['text_sha256'] = text_hash(message['text'])
+                if message.get('has_controls'):
+                    from .workspace_control import views
+                    message['controls'] = views(self.s, db, message['id'], chat_id=chat['id'], channel=room['location']['channel'])
             self.s.discussion_rooms.enrich_pending(db, room)
             self.replies.enrich(db,room)
             workspace_actions.enrich_history(db, room)

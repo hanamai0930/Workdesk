@@ -14,8 +14,19 @@ import (
 )
 
 // The listening capability exists only while this specific native worker owns
-// the run. It has no route to control commands or the viewer credential.
+// the run. Only explicitly selected tools are exposed to the native client.
 func (a *App) documentMCP(ctx context.Context, run map[string]any, config map[string]any, proc *partnerProcess) (func(), error) {
+	return a.taskMCP(ctx, run, config, proc, a.controlForRun(run))
+}
+
+func (a *App) taskMCP(ctx context.Context, run map[string]any, config map[string]any, proc *partnerProcess, control *runControl) (func(), error) {
+	target, preselected := run["computer_window"].(map[string]any)
+	collaboration, hasCollaboration := run["workspace_collaboration"].(map[string]any)
+	computer := preselected || run["computer_mcp"] == true
+	documents := run["document_mcp"] == true
+	if !documents && !computer && !hasCollaboration && control == nil {
+		return nil, errors.New("本轮没有已授权的内置工具")
+	}
 	listener, e := net.Listen("tcp4", "127.0.0.1:0")
 	if e != nil {
 		return nil, e
@@ -28,11 +39,10 @@ func (a *App) documentMCP(ctx context.Context, run map[string]any, config map[st
 	secret := Token(32)
 	path := "/mcp/" + secret
 	proc.secrets = append(proc.secrets, secret)
-	target, preselected := run["computer_window"].(map[string]any)
-	collaboration, hasCollaboration := run["workspace_collaboration"].(map[string]any)
-	computer := preselected || run["computer_mcp"] == true
-	documents := run["document_mcp"] == true || !computer && !hasCollaboration
-	name := "workdesk_documents"
+	name := "workdesk_control"
+	if documents {
+		name = "workdesk_documents"
+	}
 	if computer {
 		binding["computer_window"] = target
 		if !documents {
@@ -52,8 +62,12 @@ func (a *App) documentMCP(ctx context.Context, run map[string]any, config map[st
 			return nil, fmt.Errorf("任务 MCP 名称 %s 已占用", name)
 		}
 	}
+	if control != nil {
+		config["workdesk_control_server"] = name
+	}
 	config["scene_mcp"] = append(append([]any{}, servers...), map[string]any{"name": name, "config": map[string]any{"transport": "http", "url": "http://" + addr + path}})
 	server := &http.Server{ReadHeaderTimeout: 5 * time.Second, ReadTimeout: 15 * time.Second, IdleTimeout: 20 * time.Second, MaxHeaderBytes: 8192}
+	server.BaseContext = func(net.Listener) context.Context { return ctx }
 	server.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Host != addr || !equal(r.URL.Path, path) || r.Header.Get("Origin") != "" {
 			http.NotFound(w, r)
@@ -73,7 +87,7 @@ func (a *App) documentMCP(ctx context.Context, run map[string]any, config map[st
 			}
 		}
 		data, e := io.ReadAll(http.MaxBytesReader(w, r.Body, 600<<10))
-		if e != nil || Decode(data, &msg) != nil {
+		if e != nil || !json.Valid(data) || Decode(data, &msg) != nil {
 			w.WriteHeader(400)
 			return
 		}
@@ -94,7 +108,10 @@ func (a *App) documentMCP(ctx context.Context, run map[string]any, config map[st
 		case "ping":
 			result = map[string]any{}
 		case "tools/list":
-			var tools []any
+			tools := []any{}
+			if control != nil {
+				tools = append(tools, control.list(r.Context())...)
+			}
 			if hasCollaboration {
 				tools = append(tools, map[string]any{"name": "workdesk_collaboration_role", "description": "Read the confirmed role, data scope, declared write paths and predecessor handoffs for this exact Workdesk turn.",
 					"inputSchema": map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false}})
@@ -107,6 +124,10 @@ func (a *App) documentMCP(ctx context.Context, run map[string]any, config map[st
 			}
 			result = map[string]any{"tools": tools}
 		case "tools/call":
+			if control != nil && (msg.Params.Name == "workdesk_inspect" || msg.Params.Name == "workdesk_request") {
+				result = control.invoke(r.Context(), msg.Params.Name, msg.Params.Arguments)
+				break
+			}
 			if msg.Params.Name == "workdesk_collaboration_role" && hasCollaboration && len(msg.Params.Arguments) == 0 {
 				raw, _ := json.Marshal(collaboration)
 				result = map[string]any{"content": []any{map[string]string{"type": "text", "text": string(raw)}}}

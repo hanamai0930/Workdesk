@@ -6,6 +6,7 @@ import {Button} from '../components/ui/button';
 import {SafeMarkdown} from '../components/safe-markdown';
 import {OutputImages} from '../components/output-images';
 import {coreClient} from '../core/client';
+import {WorkspaceControls} from './workspace-controls';
 import {modelName,partnerDisplayName as partnerName} from '../lib/partner-labels';
 import {WorkspaceRunSupplement,SupplementQueue} from './workspace-run-supplement';
 import {WorkspaceApprovals} from './workspace-collaboration';
@@ -303,6 +304,7 @@ export function WorkCard({work,chatId,disabled,onRefresh,inspected}: {inspected?
         {work.progress&&<ProgressLine progress={work.progress} recordHref={workspaceHref(work.origin.chat_id,work.origin.channel,'work',{kind:'task',id:work.id})+'/activity/'+encodeURIComponent(work.progress.attempt_id||'')}/>}
         {work.outcome?.length?work.outcome.map((line,i)=><p key={i}>{line}</p>):work.answer&&<details><summary>查看伙伴回复</summary><SafeMarkdown text={work.answer}/></details>}
         <OutputImages images={work.output_images}/>
+        <WorkspaceControls controls={work.controls} chatId={chatId} channel={work.origin.channel} disabled={disabled} onRefresh={onRefresh}/>
         <div className="row">
           {files.length>0&&!delivered.length&&<a className="trace filechip" href={workspaceHref(chatId,work.origin.channel,'work',{kind:'task',id:work.id,file:true})}><FileText aria-hidden="true"/>
             {files.length>1?`${files.length} 个交付文件`:files[0]}</a>}
@@ -485,6 +487,7 @@ export function WorkInspector({id,view,onDelivered,onClose,onFollowup,onRefresh,
             <span>{partnerName(item.provider)} 完成第 {item.number} 次压缩</span>
           </div>)}{round.answer&&<SafeMarkdown text={round.answer}/>}
           <OutputImages images={round.output_images}/>
+          <WorkspaceControls controls={round.controls} chatId={view.chatId} channel={work.instructions[index].origin.channel} disabled={disabled} onRefresh={onRefresh}/>
           {onDecisionSource&&!restrictedMessage(work)&&round.answer?.trim()&&['COMPLETED','DELIVERY_PENDING','ROUND_COMPLETE','NO_FILE_CHANGE','DELIVERED'].includes(round.state.toUpperCase())&&
             <button type="button" className="chip" onClick={()=>onDecisionSource(work,work.origin,round.attempt_id,round.answer!,'activity')}>设为约定</button>}
           {round.problem&&<p role="status">{round.problem}</p>}

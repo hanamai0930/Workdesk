@@ -332,6 +332,8 @@ class Service(TaskDraftCommands, TaskExecutionCommands):
         from .workspace_actions import RETRY as workspace_chat_retry
         workspace_chat_dispatches={'planning.wake',workspace_chat_message,workspace_chat_settle,workspace_chat_stop,workspace_chat_open,workspace_chat_decide,workspace_chat_forward,workspace_chat_wake,workspace_chat_retry}
         handlers.update(self.workspace_chats.handlers())
+        from . import workspace_control
+        handlers[workspace_control.DECIDE] = lambda db, p: workspace_control.decide(self, db, p)
         handlers.update(self.host_experts.handlers())
         handlers.update(self.leader_revisions.handlers())
         handlers.update(self.work_proposals.handlers())
@@ -465,6 +467,8 @@ class Service(TaskDraftCommands, TaskExecutionCommands):
                     raise ValueError('另一写入命令尚未结束；本次未提交，请稍后使用同一命令身份核对。') from exc
                 raise
             self.local_storage.reconcile()
+            if fresh and kind == workspace_control.DECIDE and receipt.get('state') == 'committing':
+                workspace_control.finish_connection(self, receipt['id'])
             if kind in {'workspace-location.migrate', 'workspace-location.release'}:
                 self.workspace_chats.locations.reconcile(receipt['project_id'])
             if kind == 'workspace-location.relocate-unused':

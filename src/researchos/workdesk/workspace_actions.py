@@ -1,10 +1,12 @@
 """Native room turns. Only a fresh explicit action in the verified final answer can schedule a peer."""
 import json
+import re
 import time
 
 from . import workspace_delegation as versions
 from . import memory_privacy, workspace_project
 from .store import canonical, digest, uid
+from .turn_receipts import control_lines, decode, notice, visible_text
 from .workspace_collaboration import setting
 
 DECIDE = 'workspace-chat.decide-action'
@@ -153,7 +155,7 @@ def prepare(service, db, row, current, request):
               ' {"action":"动作","to":"伙伴ID","brief":"具体问题、约束和交付要求"}。'
               '只写一个动作，前面自然说明。普通提名、建议、举例、无关闲聊不触发。'
               '仅按用户授权选择参与者、执行范围和裁决方式，不能自行扩大。勿另开工作端。'
-              'Workdesk 在本轮结束后才派发，未收到结果前勿声称已经执行。只把 brief 和必要的当前版本交给受邀者，勿转发无关私聊。',
+              'Workdesk 在本轮结束后才派发。正文说明拟邀请谁，勿声称已邀请或已执行。只把 brief 和必要的当前版本交给受邀者，勿转发无关私聊。',
               'ask 邀请讨论（可用 to 数组并行征求多位意见，等全部返回后你再继续）。'
               'pause 等用户，stop 结束安排，二者只写 action。']
     if current.get('mentions') and partner == current['mentions'][0]['provider']:
@@ -239,10 +241,11 @@ def split(text, request):
         return text, None
     if len(matched) > 1:
         raise ValueError('伙伴一次返回了多个协作动作，均未派发。可请伙伴只安排一步。')
-    if matched != [len(lines) - 1] or sum(line.strip().startswith(chr(96)*3) for line in lines[:-1]) % 2:
+    if (matched != [len(lines) - 1] or len(control_lines(text)) != 1 or
+            sum(line.strip().startswith((chr(96)*3, '~~~')) for line in lines[:-1]) % 2):
         raise ValueError('协作动作未独占末行或位于示例中，未派发。')
     try:
-        action = json.loads(lines[-1].strip()[len(marker):])
+        action = decode(lines[-1].strip()[len(marker):])
     except (ValueError, RecursionError):
         raise ValueError('协作动作格式不完整，未派发。') from None
     if not isinstance(action, dict) or not isinstance(action.get('action'), str) or action['action'] not in LABELS:
@@ -475,12 +478,23 @@ def finish(replies, db, row, current, request, task, attempt, message, entry):
     stack = request.get('stack', [])
     meta = {'stage': stage or 'assign', 'status': 'blocked'}
     can_correct = False
+    submitted = bool(control_lines(message['text']))
     try:
+        if message.get('plan_receipt', {}).get('state') == 'rejected':
+            # A conflict cannot fall through to the implicit return/done path.
+            entry.update(status='paused', problem=message['plan_receipt']['reason'])
+            return
+        if submitted and (attempt.get('result') or {}).get('stop_requested'):
+            raise ValueError('本轮已停止，没有继续派发。')
+        if submitted and message.get('choice'):
+            raise ValueError('这份回复还需要你选择，本轮未派发。')
         validate(replies.s, db, flow)
         from .workspace_boundary import direct_execution
         can_correct = (not stage and not direct_execution(current, request) and not message.get('choice')
                        and request.get('instance')==replies.s.instance)
         answer, action = split(message['text'], request)
+        if action is None and submitted:
+            raise ValueError('协作回执与本轮不符，未派发。')
         if request.get('copy'):
             info = task['spec']['cooperative']['room_delegation']
             files, manifest = versions.capture(replies.s, db, row, task, attempt, info, message['id'], (action or {}).get('outputs'))
@@ -495,6 +509,18 @@ def finish(replies, db, row, current, request, task, attempt, message, entry):
             if stack:
                 raise ValueError('已保存回复，未收到明确交接，后续未执行。')
             if not flow.get('work') or message.get('choice'):
+                # This is a display correction only. Prose cannot choose a
+                # recipient, reserve a run, retry an arrangement or grant access.
+                if (not stage and not message.get('choice') and not flow.get('events')
+                        and len(flow['people']) > 1 and re.search(
+                            r'^(?:我|本轮|这次)?(?:已(?:经)?|刚刚)(?:请|邀请|委托|派给|交给|转交|派发)',
+                            answer.lstrip())):
+                    from .cooperation_followup_members import ALIASES
+                    statement = answer.lstrip().splitlines()[0][:100].casefold()
+                    if '伙伴' in statement or any(
+                            name in statement for partner in flow['people'] if partner != flow['lead']
+                            for name in ALIASES.get(partner, (partner,))):
+                        notice(message, '本轮没有向其他伙伴发出邀请或委托。')
                 return
             action = {'action': 'done'}
         kind = action['action']
@@ -505,6 +531,8 @@ def finish(replies, db, row, current, request, task, attempt, message, entry):
             if kind == 'forward' and request.get('notice_only') and not memory_privacy.identify(action.get('brief')):
                 message['public_forward'] = True
             elif kind in REQUESTS | {'profile', 'forward'}:
+                if current.get('privacy_review') == 'pending':
+                    raise ValueError('本轮隐私范围尚未确认，没有邀请其他伙伴、转达消息或更新简介。')
                 raise ValueError('本轮含受限资料，不能转达、更新共享简介或邀请其他伙伴。')
             elif kind == 'work':
                 memory_privacy.inherit(flow, message['memory_privacy'])
@@ -515,7 +543,8 @@ def finish(replies, db, row, current, request, task, attempt, message, entry):
             fields.add('to')
         if kind in REQUESTS | {'work','forward','profile'}:
             fields.add('brief')
-            if not isinstance(action.get('brief'), str) or not 1 <= len(action['brief'].strip()) <= 6000:
+            if (not isinstance(action.get('brief'), str) or not 1 <= len(action['brief'].strip()) <= 6000
+                    or control_lines(action['brief']) or '<workdesk-memory>' in action['brief']):
                 raise ValueError('缺少明确交接内容或内容过长，未派发。')
         if kind in (REQUESTS - {'ask'}) | {'work'}:
             fields.update(('base','files','sources'))
@@ -625,6 +654,9 @@ def finish(replies, db, row, current, request, task, attempt, message, entry):
         dispatch(replies.s, row, current, action, targets, frame)
     except (ValueError, OSError) as error:
         entry.update(status='stopped' if flow.get('cancelled') else 'paused', problem=str(error))
+        message['text'] = visible_text(message['text'])
+        if submitted and not flow.get('cancelled'):
+            notice(message, str(error))
         if can_correct:
             offer_recovery(row,request,entry,'correct')
         message['handoff'] = meta

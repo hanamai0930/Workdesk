@@ -35,6 +35,10 @@ def intent(text):
     title = option(config, r'(?:新聊天)?(?:名称|标题|名字)|叫做|叫')
     model = option(config, r'模型型号|模型|型号|使用(?:模型)?|用')
     effort = option(config, r'思考强度|推理强度|思考')
+    if re.fullmatch(r'(?:(?:和|与|及)?(?:思考|推理)?强度)?(?:不变|相同|照旧|沿用当前)',model):
+        model = ''
+    if effort in ('不变','相同','照旧','沿用当前'):
+        effort = ''
     # A request posing a question should not mutate the workspace.
     if re.search(r'(?:不用|不要|别|先不)(?:帮我)?(?:另开|新建|创建)', config) or (
             next_turn is None and re.search(r'[？?]|(?:怎么|会不会|是不是|可以吗)\s*$', config)):
@@ -120,10 +124,12 @@ def execute(service, db, payload):
         raise ValueError('新聊天交接不能包含受限内容。请在对应的伙伴私聊中接续。')
     title, model, effort, goal = intent(text)
     if speed.intersection(payload):
-        if payload.get('tier') != 'fast' or not payload.get('connection_id') or payload.get('work_id'):
-            raise ValueError('请为新聊天选择支持快速模式的工作端。')
-        model = model or bounded_text(payload.get('selected_model'), '模型型号', 200)
-        effort = effort or bounded_text(payload.get('selected_effort'), '思考强度', 200)
+        if payload.get('tier') not in ('fast','standard') or not payload.get('connection_id') or payload.get('work_id'):
+            raise ValueError('请为新聊天核对型号、思考强度与速度模式。')
+        selected = bounded_text(payload.get('selected_model'), '模型型号', 200)
+        previous = bounded_text(payload.get('selected_effort'), '思考强度', 200)
+        if not model or normalized(model)==normalized(selected) or payload['tier']=='fast':
+            model,effort = model or selected,effort or previous
     chats = service.workspace_chats
     original = chats.chat(db, payload['chat_id'])
     room = chats.room(db, original['id'], payload['channel'])
@@ -183,6 +189,7 @@ def execute(service, db, payload):
         destination['derived_title_from'] = original.get('title_source_command') or original.get('derived_title_from')
     if member:
         destination['initial_turn'] = {**member, 'side': dispatch_side}
+        destination.update(last_channel=channel,last_side=dispatch_side)
     chats.s.collaboration.put(db, 'workspace_chat', destination)
     href = '#workspace/' + '/'.join(quote(part, safe='') for part in (destination['id'], channel, dispatch_side))
     detail = {'id': destination['id'], 'href': href, 'status': 'linked' if linked else 'created',

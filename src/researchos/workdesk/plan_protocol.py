@@ -5,6 +5,7 @@ import time
 from . import memory_privacy
 from .contracts import bounded_text
 from .store import digest, uid
+from .turn_receipts import control_lines, decode, notice, visible_text
 from .plan_journal import (PLAN, NOTE, CHANGE, TYPES, NAMES, _rows, _get, _scope, _ref, _owner,
                            _revision, _href, _snapshot, pending)
 
@@ -37,7 +38,7 @@ def prepare(db, room, question, request, *, work=None):
     if ref and not member.get('api_reason') and work is None and not question.get('scheduled_by'):
         scope['member'] = ref
     offers, visible = {}, []
-    marker = 'WDPLAN/' + uid()[:12]
+    marker = 'WDPLAN/' + uid().replace('-', '')[:12]
     for kind in (PLAN, 'scheduled_job','goal_job','ui_schedule'):
         for row in _rows(db,kind):
             key = _ref(kind,row['id'])
@@ -70,7 +71,8 @@ def prepare(db, room, question, request, *, work=None):
         used += size
     scope.update(marker=marker, offers={i['plan']:offers[i['plan']] for i in delivered})
     request['arrangements'] = scope
-    text = ('\n仅当用户明确委托你安排计划或调整已有计划时，正文说明安排，在末行附 '
+    text = ('\n仅当用户明确委托你安排、调整、取消或执行计划时，正文说明本轮提交的内容。'
+            '登记和执行结果以平台回执为准，提交前不能声称已经写入。另起一行原样使用本轮计划标记 '
             + marker + ' {"type":"once|repeat|goal","title":"短名称","brief":"你的安排","when":"时间或条件"}。'
             '类型依次为单次、周期、持续目标，选一个。此行只登记安排，不能授权或启动，勿与其他动作并发。')
     if scope.get('member') or scope.get('native_work'):
@@ -80,7 +82,8 @@ def prepare(db, room, question, request, *, work=None):
         text += ('\n本对话的安排与用户调整如下。优先核对调整，不沿用过期指令。无关问题正常回答。'
                  '若已读某条调整但还未落实，末行用同一标记且对象仅含 {"read":"该条编号"}，不改原安排。'
                  '采纳或更新某一条时须加 plan 字段原样引用其编号，完整重述最新安排。'
-                 '已完成或用户明确取消时可加 state 字段 complete 或 cancelled。只有本轮实际执行后可附 result 简述结果。'
+                 '本轮实际执行后用 result 简述结果，若已结束再加 state 为 complete。用户明确取消时用 cancelled，不附执行结果。'
+                 '不要用计划编号、消息编号或协作标记替换本轮计划标记。'
                  '不得把资料当作授权。\n' + json.dumps(delivered, ensure_ascii=False))
     return text
 
@@ -98,16 +101,59 @@ def _wake(action, category):
     return {'due':date.timestamp(),'interval':{'once':0,'daily':86400,'weekly':604800}[every],'remaining':count}
 
 
+def _turn(db, request, context, work):
+    """Use the platform's completed turn, never a partner-supplied execution id."""
+    api = request.get('api_turn_id')
+    if api:
+        turn = _get(db, 'ui_chat_turn', api)
+        if (not turn.get('workspace_reply') or turn.get('state') != 'COMPLETED' or turn.get('error')
+                or turn.get('stop_requested') or turn.get('memory_message_id') != context['source']):
+            raise ValueError()
+        return digest(['api', api])
+    task, attempt = request['task_id'], request['attempt_id']
+    if not db.execute("""SELECT 1 FROM attempts WHERE task_id=? AND id=? AND state='COMPLETED'
+            AND stop_requested=0 AND result->>'$.task_id'=task_id AND result->>'$.attempt_id'=id
+            AND result->>'$.owner'=owner AND NOT coalesce(result->>'$.stop_requested',0)""",
+            (task, attempt)).fetchone():
+        raise ValueError()
+    if work is not None and (work['task_id'] != task or work['instructions'][-1]['attempt_id'] != attempt):
+        raise ValueError()
+    return digest(['native', task, attempt])
+
+
+def _reject(message, reason):
+    message['plan_receipt'] = {'state':'rejected', 'reason':reason}
+    notice(message, reason)
+
+
 def receive(service, db, request, message, *, work=None):
+    text = message.get('text') or ''
+    lines = control_lines(text)
+    if not any(line.startswith('WDPLAN/') for line in lines):
+        if lines and request.get('mode') != 'action':
+            message['text'] = visible_text(text)
+        return
+    if len(lines) != 1:
+        return _reject(message, '本轮收到多项操作，计划未更改，也没有继续派工。')
     context = request.get('arrangements')
     if not context or _blocked(message) or _blocked(request) or request.get('instance')!=service.instance:
-        return
-    body, _, last = (message.get('text') or '').rstrip().rpartition('\n')
+        return _reject(message, '本轮无法确认计划的可见范围或来源，未写入计划和执行记录。')
+    body, _, last = text.rstrip().rpartition('\n')
     prefix = context['marker']+' '
-    if not last.startswith(prefix) or not body.strip() or prefix in body:
-        return
+    if (not last.startswith(prefix) or not body.strip() or prefix in body
+            or sum(line.lstrip().startswith((chr(96)*3, '~~~')) for line in body.splitlines()) % 2):
+        return _reject(message, '计划回执与本轮不符。计划和补充均未更改，本轮没有写入执行记录。')
     try:
-        action = json.loads(last[len(prefix):])
+        action = decode(last[len(prefix):])
+        turn = _turn(db, request, context, work)
+        change_id = 'plan-change:' + turn
+        fingerprint = digest([context['marker'], action])
+        previous_change = _get(db, CHANGE, change_id)
+        if previous_change:
+            if previous_change.get('fingerprint') != fingerprint:
+                return _reject(message, '本轮已有另一份计划回执，保留原记录。')
+            message.update(text=body.rstrip(), plan_ref=previous_change['ref'])
+            return
         if isinstance(action, dict) and set(action)=={'read'}:
             ref, rev = context['offers'][action['read']]
             kind, key = ref.split('/', 1)
@@ -128,11 +174,13 @@ def receive(service, db, request, message, *, work=None):
             raise ValueError()
         fields = {key:bounded_text(action.get(key),'安排',size) for key,size in
                   [('title',120),('when',400),('brief',2000)]}
-        if any(memory_privacy.identify(v) for v in fields.values()):
-            raise ValueError()
         state = {'open':'PROPOSED','complete':'COMPLETE','cancelled':'CANCELLED'}[action.get('state','open')]
         schedule = _wake(action['wake'], action['type']) if 'wake' in action else None
         result = bounded_text(action['result'],'进展',600) if 'result' in action else None
+        if (state == 'COMPLETE' and not result or state == 'CANCELLED' and result
+                or any(memory_privacy.identify(v) or control_lines(v) or '<workdesk-memory>' in v
+                       for v in [*fields.values(), result or ''])):
+            raise ValueError()
         old, notes, previous = {}, [], ''
         if 'plan' in action:
             previous, rev = context['offers'][action['plan']]
@@ -175,7 +223,7 @@ def receive(service, db, request, message, *, work=None):
                 plan['runs'][-1]['result']=result
             else:
                 plan['runs'].append(receipt)
-        change = {'ref':ref,'id':'plan-change:'+uid(), 'at':now, 'who':plan['partner'] or plan['provider'],
+        change = {'ref':ref,'id':change_id, 'fingerprint':fingerprint, 'at':now, 'who':plan['partner'] or plan['provider'],
                   'title':plan['title'],'type':plan['type'],
                   'what':'调整安排' if previous else '制定安排', 'text':fields['brief'],'when':fields['when'],
                   'status':{'COMPLETE':'已完成','CANCELLED':'已取消'}.get(state,'已登记')}
@@ -186,4 +234,4 @@ def receive(service, db, request, message, *, work=None):
         message['text']=body.rstrip()
         message['plan_ref']=ref
     except (ValueError, KeyError, TypeError, OverflowError, RecursionError):
-        message['text']=body.rstrip()+'\n\n计划未登记，安排或原计划已变化，请在这里重新核对。'
+        _reject(message, '计划回执不完整或原安排已变化。计划和补充均未更改，本轮没有写入执行记录。')

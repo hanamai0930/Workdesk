@@ -477,7 +477,9 @@ class DiscussionRooms:
             from .workspace_context import (chapter_pending_prompt, context_for, decision_prompt,
                                             decision_references, follow_on_pending_prompt, handoff_sources, source_receipts)
 
-            if request.get('mode') not in ('discussion', 'action') and not request['member'].get('api_reason'):
+            from .workspace_control import direct_request
+            if (request.get('mode') not in ('discussion', 'action') and not request['member'].get('api_reason')
+                    and not direct_request(current,request)):
                 prompt += choice_prompt
             if current.get('location', {}).get('side') == 'work' and request.get('mode') != 'action':
                 prompt += '\n这条消息是 Work 里的讨论。回答问题并说明依据，保留原运行和文件，等明确的执行指令后再操作。'
@@ -533,7 +535,11 @@ class DiscussionRooms:
                     prompt+='\n本轮分别回复，伙伴间未建立自动交接。保留他人的成果和已有文件，不能因文件不属于自己就清理或覆盖。'
             pending = current.get('privacy_review') == 'pending'
             notice = memory_privacy.turn_notice(current.get('privacy_floor' if pending else 'memory_privacy'))
-            return prompt+writing_request(memory, current['text'])+notice
+            writing = writing_request(memory, current['text'])
+            if pending and current.get('privacy_partner')==request['member']['provider']:
+                from .memory_runtime import single_review_guidance
+                writing = single_review_guidance(writing)
+            return prompt+writing+notice
         connections=[]
         projects=[]
         if db is not None:
@@ -579,9 +585,13 @@ class DiscussionRooms:
         if row.get('location') and not guest and request['kind'] == 'message':
             source = next(m for m in row['messages'] if m['id'] == request['message_ids'][0])
             from .plan_protocol import prepare as prepare_plan
-            goal += prepare_plan(db,row,source,request)
+            from .workspace_control import prepare_turn, direct_request
+            control = prepare_turn(source, request)
+            if not control or not direct_request(source,request):
+                goal += prepare_plan(db,row,source,request)
+            goal += control
             if source.get('privacy_review') == 'pending' and member['provider'] == source.get('privacy_partner'):
-                goal += memory_privacy.review_notice()
+                goal += memory_privacy.review_notice(source['id'] if member['provider']=='kimi' else None)
         payload={**{k:member[k] for k in ('provider','model','effort','tier')},'project_id':project,
                  'resource_selection':member['reference'],'goal':goal,'access':access}
         if request['kind']=='organize' or request.get('stage') == 'ask':

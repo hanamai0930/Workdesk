@@ -2,6 +2,7 @@ import { CreditIssueLinks } from '../core/api-credit-issue';
 import {takePlan,type PlanRow} from '../core/task-plans';
 import {discussionLead,PlanChooser,requestedPlan,SelectedPlan,type PlanSelection} from './workspace-plan';
 import {Handoff} from './workspace-handoff';
+import {WorkspaceControls} from './workspace-controls';
 import {TeamActions,TeamReply,TeamRequest} from './workspace-partner-stream';
 import {useReceiptStyle} from './workspace-receipt-preference';
 import {DeliveryReceipt} from './workspace-delivery-receipt';
@@ -159,7 +160,7 @@ function ReplyElapsed({since}:{since:number}) {
   return <small aria-live="off"> · 已用 {seconds>=60?Math.floor(seconds/60)+' 分 ':''}{seconds%60} 秒</small>;
 }
 
-function MessageCard({message,view,selected,focused,sourceSelection,onCompare,onQuote,onDecision,onChoose,detached,onFolder}:{onFolder?:(folder:string)=>void;message:Message;view:View;selected:boolean;focused:boolean;sourceSelection?:View['selection'];onCompare?:()=>void;onQuote:(quote:CapturedQuote)=>void;onDecision?:(source:DecisionSource,prefill?:string)=>void;onChoose?:(answer:SelectedAnswer)=>void;detached?:boolean}) {
+function MessageCard({message,view,selected,focused,sourceSelection,onCompare,onQuote,onDecision,onChoose,detached,onFolder,onRefresh,disabled}:{onRefresh?:()=>void;disabled?:boolean;onFolder?:(folder:string)=>void;message:Message;view:View;selected:boolean;focused:boolean;sourceSelection?:View['selection'];onCompare?:()=>void;onQuote:(quote:CapturedQuote)=>void;onDecision?:(source:DecisionSource,prefill?:string)=>void;onChoose?:(answer:SelectedAnswer)=>void;detached?:boolean}) {
   const content=useRef<HTMLParagraphElement>(null);
   const [selection,setSelection]=useState<CapturedQuote>();
   const [showSource,setShowSource]=useState(false);
@@ -239,6 +240,8 @@ function MessageCard({message,view,selected,focused,sourceSelection,onCompare,on
       {message.forwarded&&<small className="sub">{message.forwarded==='immediate'?'已请求立即转达，接收情况见原执行过程。':'已转达给群聊负责人。'}</small>}
       {message.member?.api_reason&&<small className="sub">{message.member.api_reason}，本轮由 {author} API 回复，按用量计费。</small>}
       {linked?<Handoff key={message.id+message.handoff!.version} message={message}>{body}</Handoff>:body}
+      {message.control_notice&&<p role="status" className="wd-action-request">{message.control_notice}</p>}
+      <WorkspaceControls controls={message.controls} chatId={view.chatId} channel={view.channel} onRefresh={onRefresh} disabled={disabled}/>
       {message.choice&&<section className="detailbox" aria-label="需要你决定">
         {message.choice.question!==message.text&&<p><strong>{message.choice.question}</strong></p>}
         {message.choice.answer_id?<a href={workspaceHref(view.chatId,view.channel,messageSide,{kind:'message',id:message.choice.answer_id})}>查看已作出的选择</a>:
@@ -1198,7 +1201,8 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
           ...identity,revision:room.revision,side:isWork?'work':side,text,quotes:references,...additions,
           ...(targets?.length?{targets}:{}),...(originalWork?{work_id:originalWork}:{}),
           ...(selection?{connection_id:selection.id,connection_revision:selection.revision}:{}),
-          ...(!originalWork&&selection?.tier==='fast'?{tier:'fast',selected_model:selection.model,selected_effort:selection.effort}:{}),
+          ...(!originalWork&&selection?.model&&selection.effort&&!selection.id.startsWith('chat-api:')?
+            {tier:selection.tier==='fast'?'fast':'standard',selected_model:selection.model,selected_effort:selection.effort}:{}),
           ...(override&&target?{partner_access:partnerAccess([target],entry.fullConfirmation)}:{}),
         },undefined,key);
         if(!alive.current)return;
@@ -1850,7 +1854,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
               id={'workspace-work-message-'+message.id}>
               {records.has(message.id)&&<div className="wd-work-origin"><ClipboardList/>分工协作
                 <a className="receipt-link" href={workspaceHref(chat.id,view.channel,'chat',{kind:'message',id:message.id})}>回到 Chat<ArrowUpRight/></a></div>}
-              <MessageCard message={message} view={view} detached={message.location?.side!=='work'} onFolder={revealFolder}
+              <MessageCard message={message} view={view} detached={message.location?.side!=='work'} onFolder={revealFolder} onRefresh={reload} disabled={blocked}
                 selected={false} focused={view.side==='work'&&view.messageId===message.id} sourceSelection={view.selection} onQuote={quote=>addQuote(quote,'work')}
                 onChoose={canAnswer(message)?answer=>chooseAnswer(message,answer):undefined}/>{pastReplies(message.id)}</div>:item&&('href' in item?<Fragment key={turn?.id||item.id}>
               {turn?<TeamReply team={item} turn={turn}/>:<TeamRequest team={item}/>}
@@ -1885,7 +1889,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
                     {!receipts.some(receipt=>receipt.work_id===item.team.id)&&
                       <div className="wd-team-actions"><span className="sub">{workState(item.team.state)}</span>{' '}
                         <a className="trace" href={workspaceHref(chat.id,view.channel,'work')}>查看工作进展</a></div>}</>:
-                  item.message?<MessageCard message={item.message} view={view} onFolder={revealFolder} focused={view.side==='chat'&&view.messageId===item.id} sourceSelection={view.selection}
+                  item.message?<MessageCard message={item.message} view={view} onFolder={revealFolder} onRefresh={reload} disabled={blocked} focused={view.side==='chat'&&view.messageId===item.id} sourceSelection={view.selection}
                     selected={selected.includes(item.id)} onCompare={canCompare?()=>toggleCompare(item.id):undefined} onQuote={addQuote}
                     onDecision={blocked?undefined:openDecision} onChoose={canAnswer(item.message)?answer=>chooseAnswer(item.message!,answer):undefined}/>:item.compaction?
                     <article className="task-receipt">{timeElement(item.at)}
@@ -1901,6 +1905,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
                     <a className="receipt-link" href={workspaceHref(chat.id,view.channel,linked.display_side||'work',{kind:'task',id:linked.id})}>查看任务<ArrowUpRight/></a>
                     <button className="chip" type="button" disabled={blocked} onClick={()=>{selectFollowup(linked,'chat');inputs.current.chat?.focus();}}>在这里继续</button>
                     {!visibleSides.includes('work')&&view.taskId!==linked.id&&<WorkActivity runId={linked.run_id} state={linked.state}/>}
+                    {!visibleSides.includes('work')&&<WorkspaceControls controls={linked.controls} chatId={chat.id} channel={view.channel} disabled={blocked} onRefresh={reload}/>}
                     <SupplementQueue work={linked} disabled={blocked} onRefresh={reload}/>
                     <WorkspaceApprovals approvals={linked.approvals} disabled={blocked} onRefresh={reload}/>
                     {linked.run_id&&linked.active_attempt_id&&<WorkspaceRunSupplement runId={linked.run_id} attemptId={linked.active_attempt_id}

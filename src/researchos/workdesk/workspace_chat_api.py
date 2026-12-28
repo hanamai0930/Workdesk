@@ -175,7 +175,11 @@ def reserve(service, db, room, request):
     prompt = service.discussion_rooms.prompt(db, room, request)
     question = next(m for m in room['messages'] if m['id'] == request['message_ids'][0])
     from .plan_protocol import prepare as prepare_plan
-    prompt += prepare_plan(db, room, question, request)
+    from .workspace_control import prepare_turn, direct_request
+    control = prepare_turn(question, request)
+    if not control or not direct_request(question,request):
+        prompt += prepare_plan(db, room, question, request)
+    prompt += control
     if question.get('privacy_review') == 'pending' and partner == question.get('privacy_partner'):
         from .memory_privacy import review_notice
         prompt += review_notice()
@@ -225,9 +229,15 @@ def settle(replies, db, room, request):
                    'command_id':replies.s.command_identity, 'source':source}
         from .memory_privacy import inherit_reply
         inherit_reply(message, request, question)
-        if completed:
+        from .workspace_control import receive as receive_control
+        eligible = completed and turn.get('instance') == replies.s.instance
+        controlled = receive_control(replies.s, db, room, question, request, message, eligible=eligible)
+        if eligible and not controlled:
             from .plan_protocol import receive
             receive(replies.s,db,request,message)
+        elif not eligible:
+            from .turn_receipts import visible_text
+            message['text'] = visible_text(message['text'])
         room['messages'].append(message)
         room['messages'].sort(key=lambda m:m['at'])
         entry['reply_id'] = message['id']

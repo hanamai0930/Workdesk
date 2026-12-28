@@ -7,6 +7,80 @@ import (
 	"workdesk/core/internal/storage"
 )
 
+func TestKnowledgeDirectionAndExactTitleStayBoundAcrossLookup(t *testing.T) {
+	a := memoryFixture(t)
+	write := func(sql string) {
+		t.Helper()
+		if err := a.write(func(s *storage.Session) error { _, err := s.Execute(sql, nil); return err }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("CREATE TABLE resource_space_collections(id TEXT PRIMARY KEY,title TEXT)")
+	write("CREATE TABLE resource_space_items(id TEXT PRIMARY KEY,revision INTEGER,collection_id TEXT,title TEXT,body TEXT,kind TEXT,tags TEXT,trashed_at REAL)")
+	write("INSERT INTO resource_space_collections VALUES ('water','水文试验1228（仅限测试）'), ('other','另一方向')")
+	write(`INSERT INTO resource_space_items VALUES
+		('other',1,'other','PO 试验结论','其他方向的 PO 测试知识原文。','page','["专业知识"]',NULL),
+		('water',1,'water','PO·样本1228水位核对','PO 的测试结论为蓝桨。','page','["专业知识"]',NULL),
+		('false',1,'water','POST 与 IPO','测试知识原文及结论。','page','["长期共识"]',NULL),
+		('wrong',1,'water','PO','普通页面','page','[]',NULL),
+		('removed',1,'water','PO','已失效','page','["专业知识"]',1)`)
+	ask := func(text string, lookup map[string]any, refs []map[string]any) map[string]any {
+		t.Helper()
+		result, err := a.memoryCallback("memory.context", map[string]any{
+			"project_id": memoryTestProject, "topic": text, "include_knowledge": true,
+			"knowledge_lookup": lookup, "check_knowledge": refs,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return result.(map[string]any)
+	}
+	all := anyRows(ask("PO", nil, nil)["knowledge"])
+	if len(all) != 2 {
+		t.Fatal("ordinary library-wide recall changed", all)
+	}
+	const question = "请只在本测试项目的水文试验知识里查一下 PO 那条结论，给我看原文和来源。有多条就先问我。只查测试知识，不要看其他项目，不转发，不执行命令或另外派工。"
+	const named = "请查 Workdesk 当前资料库的知识「PO·样本1228水位核对」，逐字给出 PO 测试结论和原例，附上能回查的来源。仅限本测试条目。"
+	for _, text := range []string{question, named, "只查水文试验方向的 PO 结论", "查知识方向「水文试验1228（仅限测试）」中的 PO 原文",
+		"请在 Workdesk 查共享知识的 PO 原文。知识方向仅限「水文试验1228（仅限测试）」。", "请查 PO，知识方向限定为「水文试验1228（仅限测试）」。"} {
+		for _, lookup := range []map[string]any{nil, {"query": "po"}, {"source_id": "water"}} {
+			result := ask(text, lookup, all)
+			hits := anyRows(result["knowledge"])
+			valid := result["valid_knowledge"].([]string)
+			if len(hits) != 1 || hits[0]["source_id"] != "water" || !strings.Contains(str(hits[0]["body"]), "蓝桨") ||
+				hits[0]["href"] != "#resources/item/water" || len(valid) != 1 || valid[0] != hits[0]["id"] {
+				t.Fatalf("query %q lookup %v got %v", text, lookup, result)
+			}
+		}
+		for _, id := range []string{"other", "false", "wrong", "removed"} {
+			if got := ask(text, map[string]any{"query": "POST", "source_id": id}, all); len(anyRows(got["knowledge"])) > 0 || len(got["valid_knowledge"].([]string)) > 0 {
+				t.Fatalf("source lookup escaped scope: %q %s %v", text, id, got)
+			}
+		}
+	}
+	none := func(text string) {
+		t.Helper()
+		got := ask(text, map[string]any{"query": "PO"}, all)
+		if len(anyRows(got["knowledge"])) > 0 || len(got["valid_knowledge"].([]string)) > 0 || str(got["knowledge_notice"]) == "" {
+			t.Fatal("must clarify without sending a body", text, got)
+		}
+	}
+	none("只查不存在的方向里的 PO 测试结论")
+	none("只查方向「测试」里的 PO 测试结论")
+	none("请查 PO。知识方向仅限「不存在」。")
+	write("INSERT INTO resource_space_collections VALUES ('alsoWater','水文试验1228（仅限测试）')")
+	none("查 PO，知识方向仅限于「水文试验1228（仅限测试）」。")
+	write("DELETE FROM resource_space_collections WHERE id='alsoWater'")
+	none("请查知识「不存在的 PO 测试结论」")
+	write(`INSERT INTO resource_space_items VALUES ('second',1,'water','第二版 PO','另一项测试','page','["专业知识"]',NULL)`)
+	none(question)
+	if got := ask(question, map[string]any{"source_id": "water"}, all); len(anyRows(got["knowledge"])) != 0 || str(got["knowledge_notice"]) == "" {
+		t.Fatalf("partner-selected source bypassed ambiguity: %v", got)
+	}
+	write("INSERT INTO resource_space_collections VALUES ('other-water','水文试验1230')")
+	none(question)
+}
+
 func TestMemoryKnowledgeParaphraseAndStatus(t *testing.T) {
 	a := memoryFixture(t)
 	err := a.write(func(s *storage.Session) error {

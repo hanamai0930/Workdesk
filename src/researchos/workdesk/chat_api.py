@@ -33,7 +33,7 @@ ENDPOINT='https://api.deepseek.com/chat/completions'
 
 
 def messages_with_memory(messages, selected):
-    if not (selected.get('memories') or selected.get('knowledge') or selected.get('previous_replies')):
+    if not (selected.get('memories') or selected.get('knowledge') or selected.get('knowledge_notice') or selected.get('previous_replies')):
         return messages
     system = {**messages[0], 'content': memory_runtime.prompt(messages[0]['content'], selected)}
     return [system, *messages[1:]]
