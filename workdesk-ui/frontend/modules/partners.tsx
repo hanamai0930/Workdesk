@@ -50,14 +50,29 @@ function choosePartnerBundle():Promise<{path:string|null}>{
  if(!bridge)return coreClient.request('pick-partner-bundle',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
  return new Promise((resolve,reject)=>{
   const requestId=crypto.randomUUID(),channel='workdesk.partner.bundle';
-  const cleanup=()=>{clearTimeout(timer);bridge.removeEventListener('message',receive);};
-  const receive=(event:Event)=>{const result=(event as MessageEvent).data;
-   if(result?.channel!==channel||result.requestId!==requestId)return;
-   cleanup();
-   if(result.error)reject(new Error(result.error));else resolve({path:result.path});
+  // A missing desktop reply must not hold both installation buttons for the whole selection time.
+  let timer=setTimeout(()=>fail('未能打开文件选择窗口，请重启 Workdesk 后重试。'),8000);
+  const cleanup=()=>{
+   clearTimeout(timer);
+   bridge.removeEventListener('message',receive);
+   window.removeEventListener('hashchange',cancel);
   };
-  const timer=setTimeout(()=>{cleanup();reject(new Error('补充包选择超时，请关闭原窗口后重试。'));},300000);
+  function cancel(){cleanup();resolve({path:null});}
+  function fail(message:string){cleanup();reject(new Error(message));}
+  function receive(event:Event){
+   const result=(event as MessageEvent).data;
+   if(result?.requestId!==requestId)return;
+   if(result.channel===channel+'.opening'){
+    clearTimeout(timer);
+    timer=setTimeout(()=>fail('补充包选择超时，请关闭选择窗口后重试。'),300000);
+    return;
+   }
+   if(result.channel!==channel)return;
+   if(result.error){fail(result.error);return;}
+   cleanup();resolve({path:result.path});
+  }
   bridge.addEventListener('message',receive);
+  window.addEventListener('hashchange',cancel);
   try{bridge.postMessage({channel,requestId});}catch(error){cleanup();reject(error);}
  });
 }
@@ -445,10 +460,11 @@ export function SettingsPartners({initialPartner,initialDefaults,initialMethod,s
   if(installBlocked||pickInFlight.current)return;
   let bundlePath:string|undefined;
   if(local){
+   const originPage=window.location.href;
    pickInFlight.current=true;setPickingBundle(true);setNotice('');setError('');
    try{
     const selected=await choosePartnerBundle();
-    if(!mounted.current||!selected.path)return;
+    if(!mounted.current||window.location.href!==originPage||!selected.path)return;
     bundlePath=selected.path;
    }catch(e){if(mounted.current)setError(e instanceof Error?e.message:'未能选择伙伴补充包。');return;}
    finally{pickInFlight.current=false;if(mounted.current)setPickingBundle(false);}

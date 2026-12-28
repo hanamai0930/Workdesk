@@ -357,15 +357,8 @@ var decision=MessageBox.Show(this,"退出前需要处理以下活动\n\n"+exitRe
                         return;
                     }
                     if (!m.ContainsKey("channel")) return;
-                    if (Equals(m["channel"],"workdesk.partner.bundle")) {
-                        object request;
-                        if(source.AbsolutePath==shellUrl.AbsolutePath &&
-                           Regex.IsMatch(source.Fragment,@"\A#settings/(?:accounts(?:/[^/?#]+)?|partners/[^/?#]+(?:/account|/api)?)\z",RegexOptions.CultureInvariant) &&
-                           m.Count==2 && m.TryGetValue("requestId",out request) && request is string &&
-                           Regex.IsMatch((string)request,@"\A[A-Za-z0-9_-]{1,80}\z") && !pickingPartnerBundle) {
-                            pickingPartnerBundle=true;
-                            BeginInvoke((Action)(()=>ChoosePartnerBundle((string)request)));
-                        }
+                    if (Equals(m["channel"],BundleChannel)) {
+                        await RequestPartnerBundle(source,m);
                         return;
                     }
                     if ((string)m["channel"]=="workdesk.work.login") {
@@ -432,9 +425,38 @@ var decision=MessageBox.Show(this,"退出前需要处理以下活动\n\n"+exitRe
             Close();
         }
     }
-    void ChoosePartnerBundle(string requestId) {
+    const string BundleChannel="workdesk.partner.bundle";
+    void ReplyPartnerBundle(string requestId,string path,string error) {
+        if(!IsDisposed && shell.CoreWebView2!=null)
+            shell.CoreWebView2.PostWebMessageAsJson(json.Serialize(new {channel=BundleChannel,requestId,path,error}));
+    }
+    async Task RequestPartnerBundle(Uri source,Dictionary<string,object> message) {
+        object rawId;
+        if(source.AbsolutePath!=shellUrl.AbsolutePath || message.Count!=2 ||
+           !message.TryGetValue("requestId",out rawId) || !(rawId is string) ||
+           !Regex.IsMatch((string)rawId,@"\A[A-Za-z0-9_-]{1,80}\z"))return;
+        string requestId=(string)rawId;
+        if(!Regex.IsMatch(source.Fragment,@"\A#settings/(?:accounts(?:/[^/?#]+)?|partners/[^/?#]+(?:/account|/api|/versions)?)\z",RegexOptions.CultureInvariant)) {
+            ReplyPartnerBundle(requestId,null,"请在伙伴的「安装与本地版本」页重新选择补充包。");
+            return;
+        }
+        if(pickingPartnerBundle) {
+            ReplyPartnerBundle(requestId,null,"已有补充包选择窗口，请先完成选择或取消。");
+            return;
+        }
+        pickingPartnerBundle=true;
         string path=null,error=null;
         try {
+            // Leave WebMessageReceived before showing modal UI. WebView2's Source can
+            // still contain the previous fragment during a same-document navigation.
+            await Task.Yield();
+            if(IsDisposed || shell.CoreWebView2==null)return;
+            string page=json.Deserialize<string>(await shell.CoreWebView2.ExecuteScriptAsync("location.href"));
+            if(page!=source.OriginalString) {
+                ReplyPartnerBundle(requestId,null,"页面已切换，请重新选择补充包。");
+                return;
+            }
+            shell.CoreWebView2.PostWebMessageAsJson(json.Serialize(new {channel=BundleChannel+".opening",requestId}));
             using(var dialog=new OpenFileDialog()) {
                 dialog.Title="导入本地补充包";
                 dialog.Filter="Workdesk 伙伴补充包 (*.wdpa; *.wdpartner)|*.wdpa;*.wdpartner";
@@ -447,8 +469,8 @@ var decision=MessageBox.Show(this,"退出前需要处理以下活动\n\n"+exitRe
         } finally {
             pickingPartnerBundle=false;
         }
-        if(!IsDisposed && shell.CoreWebView2!=null)
-            shell.CoreWebView2.PostWebMessageAsJson(json.Serialize(new {channel="workdesk.partner.bundle",requestId,path,error}));
+        if(!IsDisposed && shell.CoreWebView2!=null && shell.CoreWebView2.Source==source.OriginalString)
+            ReplyPartnerBundle(requestId,path,error);
     }
     void UpdateBounds(Dictionary<string,object> m) {
         var b=(Dictionary<string,object>)m["bounds"];
