@@ -12,7 +12,9 @@ const displayError = (e: unknown) => e instanceof Error ? e.message : '用量读
 const emptyPrice:Price = {model:'',hit:'',miss:'',output:''};
 const priceLabels = {hit:'缓存命中',miss:'缓存未命中',output:'输出'};
 
-function CreditEditor({source,onSave,onCancel}:{source:Credit;onSave:()=>void;onCancel:()=>void}) {
+const pendingCredits=()=>coreClient.uncertainCommands().filter(c=>c.kind==='resource.api-credit-save');
+
+function CreditEditor({source,onSave,onCancel,blocked,onPending}:{source:Credit;onSave:()=>void;onCancel:()=>void;blocked:boolean;onPending:()=>void}) {
   const [mode,setMode]=useState(source.mode);
   const [remaining,setRemaining]=useState(source.mode==='off'?'':source.remaining);
   const [prices,setPrices]=useState<Price[]>(source.prices.length?source.prices:[emptyPrice]);
@@ -24,20 +26,21 @@ function CreditEditor({source,onSave,onCancel}:{source:Credit;onSave:()=>void;on
     setPrices(current=>current.map((row,i)=>i===index?{...row,[key]:value}:row));
   }
   async function save() {
-    if(saving||source.busy||confirmRequired&&!confirmed)return;
+    if(blocked||saving||source.busy||confirmRequired&&!confirmed)return;
     setSaving(true);setFailure('');
     try {
       await coreClient.command('resource.api-credit-save',{id:source.id,revision:source.revision,mode,confirm:true,
-        remaining:mode==='off'?'0':remaining.trim(),prices:mode==='amount'?prices:source.prices});
+        remaining:mode==='off'?'0':remaining.trim(),prices:mode==='amount'?prices:source.prices},crypto.randomUUID(),source.id);
       onSave();
-    }catch(e){setFailure(displayError(e));}
+    }catch(e){onPending();setFailure(displayError(e));}
     finally{setSaving(false);}
   }
   return <form className="wd-credit-form" onSubmit={e=>{e.preventDefault();void save();}}>
     <p className="wd-credit-impact">调整 <strong>{source.name}</strong> 的本机额度{source.partners?.length?'，适用于 '+source.partners.join('、'):''}。</p>
     {source.uncertain&&<p role="alert">上次用量未能确认，已暂停该来源。请核对厂商账单，填入实际可用余额。</p>}
     {!source.busy&&!source.uncertain&&source.mode!=='off'&&source.remaining==='0'&&<p role="alert">预存额度已用尽，已暂停该来源的后续请求。</p>}
-    <fieldset disabled={saving||source.busy}>
+    {source.busy&&<p role="status">该密钥正在使用。结算后刷新余额即可调整额度。</p>}
+    <fieldset disabled={blocked||saving||source.busy}>
       <div className="wd-project-budget-fields">
         <label>限制方式<NativeSelect aria-label="限制方式" value={mode} onChange={e=>{
           const next=e.target.value as Credit['mode'];setMode(next);setRemaining(next===source.mode?source.remaining:'');setConfirmed(false);
@@ -82,17 +85,34 @@ export function ApiCredits({initialProvider,initialKey}:{initialProvider?:string
   const [version,refresh]=useState(0);
   const [failure,setFailure]=useState('');
   const [saved,setSaved]=useState('');
+  const [loading,setLoading]=useState(true),[checking,setChecking]=useState(false);
+  const [pending,setPending]=useState(pendingCredits);
+  async function checkReceipt(id:string){
+    if(checking)return;
+    setChecking(true);
+    try{
+      const record=await coreClient.receipt(id);
+      if(record.state==='RECORDED'&&record.kind==='resource.api-credit-save'){
+        setPending(pendingCredits());setSaved('已找到额度操作记录，请核对最新余额。');refresh(v=>v+1);
+      }else setSaved('尚未收到额度操作结果，请稍后再核对。');
+    }catch{setSaved('暂时无法核对，请稍后重试。');}
+    finally{setChecking(false);}
+  }
   useEffect(()=>{
     const abort=new AbortController();
     async function load(){
-      setFailure('');setSources(undefined);
+      setFailure('');setLoading(true);
       await coreClient.loadIdentity(abort.signal);
+      if(abort.signal.aborted)return;
+      setPending(pendingCredits());
       const result=await coreClient.request<{api_credits:Credit[]}>('v1/settings-usage?days=7&scope=quotas',{signal:abort.signal});
       if(abort.signal.aborted)return;
+      if(!Array.isArray(result.api_credits))throw new Error('未能读取完整额度。');
       setSources(result.api_credits);
       setVendor(current=>current||result.api_credits[0]?.provider||'deepseek');
     }
-    void load().catch(e=>{if(!abort.signal.aborted)setFailure(displayError(e));});
+    void load().catch(e=>{if(!abort.signal.aborted)setFailure(displayError(e));})
+      .finally(()=>{if(!abort.signal.aborted)setLoading(false);});
     return ()=>abort.abort();
   },[version]);
   useEffect(()=>{
@@ -103,7 +123,7 @@ export function ApiCredits({initialProvider,initialKey}:{initialProvider?:string
   const manager='#settings/partners/keys/'+encodeURIComponent(vendor)+'/budget'+(selected?'/'+encodeURIComponent(selected):'');
   return <section aria-label="API 额度" className="wd-token-report">
     <div className="wd-token-heading"><h2>API 额度</h2>
-      <Button type="button" size="sm" variant="outline" onClick={()=>{setSaved('');refresh(v=>v+1);}}>刷新余额</Button>
+      <Button type="button" size="sm" variant="outline" disabled={loading||checking} onClick={()=>{setSaved('');refresh(v=>v+1);}}>{loading?'正在刷新…':'刷新余额'}</Button>
     </div>
     <div className="wd-settings-card wd-project-budget">
       <div className="wd-credit-toolbar">
@@ -114,8 +134,10 @@ export function ApiCredits({initialProvider,initialKey}:{initialProvider?:string
         {sources&&rows.length>0&&<a className="wd-settings-text-link" href={manager}>管理 API 密钥</a>}
       </div>
       {saved&&<p role="status">{saved}</p>}
+      {pending.map(item=><p key={item.id} role="alert">有额度操作待核对。 <Button size="sm" type="button" variant="outline" disabled={checking||loading} onClick={()=>void checkReceipt(item.id)}>核对额度操作</Button></p>)}
       {missing&&<p role="alert">这把密钥已不可用，请重新选择。</p>}
-      {failure?<p role="alert">{failure}</p>:!sources?<p role="status">正在读取额度…</p>:rows.length===0?
+      {failure&&<p role="alert">{failure}{sources&&' 以下为上次读取的余额，请刷新后再调整。'}</p>}
+      {!sources?loading&&<p role="status">正在读取额度…</p>:rows.length===0?
         <div className="wd-credit-empty"><p>还没有保存 {apiVendors[vendor]} 密钥。</p>
           <a className="wd-settings-text-link" href={manager}><Plus size={15}/>添加密钥</a>
         </div>:
@@ -137,13 +159,16 @@ export function ApiCredits({initialProvider,initialKey}:{initialProvider?:string
                   {expanded?'收起':'设置额度'}<Toggle size={14}/>
                 </Button>
               </div>
-              {expanded&&<CreditEditor key={source.id+':'+source.revision} source={source} onCancel={()=>setSelected('')} onSave={()=>{
+              {expanded&&<CreditEditor key={source.id+':'+source.revision} source={source}
+                blocked={loading||!!failure||pending.some(item=>!item.owner||item.owner===source.id)}
+                onPending={()=>setPending(pendingCredits())} onCancel={()=>setSelected('')} onSave={()=>{
                 setSaved('已保存 '+source.label+' 的额度。');setSelected('');refresh(v=>v+1);
               }}/>}
             </div>;
           })}
         </div>}
-      <p className="wd-settings-note">同一把密钥在各项目的 Chat 和 Work 中共用额度。官方账号不受限制。已发出的请求可能超出余额，实际费用以厂商账单为准。</p>
+      <p className="wd-settings-note">同一把密钥在各项目的 Chat 和 Work 中共用额度。官方账号不受限制。</p>
+      <p className="wd-settings-note">请求前预留额度，按用量回执结算。可控制输出的请求会按预计输入和余额限制输出。实际输入偏多或官方工作端自行发起请求时，费用可能超过余额，以厂商账单为准。</p>
     </div>
   </section>;
 }

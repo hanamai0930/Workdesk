@@ -217,24 +217,29 @@ function Directory({value,onChange,disabled,projects=[],label='正式目录'}:{
 }) {
   const [picking,setPicking]=useState(false);
   const [error,setError]=useState('');
+  const picker=useRef<AbortController|null>(null);
+  const edit=useRef(0);
+  useEffect(()=>()=>{picker.current?.abort();},[]);
+  function update(path:string){edit.current++;setError('');onChange(path);}
   const choices=projects.filter(project=>!project.kind||project.kind==='formal');
   async function choose() {
+    if(picker.current||disabled)return;
+    const controller=new AbortController(),revision=edit.current;
+    picker.current=controller;
     setPicking(true);setError('');
     try {
-      const result=await fetch('api/pick-directory',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
-      const response=await result.json();
-      if(!result.ok)throw Error(response.error||'目录选择未完成。');
-      if(response.path)onChange(response.path);
-    }catch(error){setError(error instanceof Error?error.message:String(error));}
-    finally{setPicking(false);}
+      const response=await coreClient.request<{path:string|null}>('pick-directory',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}',signal:controller.signal});
+      if(response.path&&!controller.signal.aborted&&revision===edit.current)onChange(response.path);
+    }catch(error){if(!controller.signal.aborted&&revision===edit.current)setError(error instanceof Error?error.message:String(error));}
+    finally{picker.current=null;if(!controller.signal.aborted)setPicking(false);}
   }
   return <>
-    <label>{label}<input required value={value} onChange={event=>onChange(event.target.value)} disabled={disabled} placeholder="输入目录路径或选择目录"/></label>
+    <label>{label}<input required value={value} onChange={event=>update(event.target.value)} disabled={disabled} placeholder="输入目录路径或选择目录"/></label>
     <div className="workspace-location-actions">
-      <Button variant="outline" type="button" disabled={picking||disabled} onClick={()=>void choose()}><FolderOpen/>选择目录</Button>
+      <Button variant="outline" type="button" disabled={picking||disabled} onClick={()=>void choose()}><FolderOpen/>{picking?'正在选择目录…':'选择目录'}</Button>
       {!!choices.length&&<label>已有正式工作区<select value={choices.find(project=>project.root===value)?.id||''} disabled={disabled} onChange={event=>{
         const project=choices.find(item=>item.id===event.target.value);
-        if(project)onChange(project.root);
+        if(project)update(project.root);
       }}>
         <option value="">选择工作区</option>
         {choices.map(project=><option key={project.id} value={project.id}>{project.name}</option>)}

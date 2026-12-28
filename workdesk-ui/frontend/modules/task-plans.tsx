@@ -108,7 +108,7 @@ export function TaskPlans({subnav,old,restore,copy,remove}:Props){
   return <section className="wk-content wd-task-plans">
     <Template html={subnav}/>
     <header><h2 tabIndex={-1} ref={list}>草稿箱</h2>
-      {!editor&&!target&&<Button disabled={busy} onClick={()=>start()}><Plus/>新建任务草稿</Button>}
+      {!editor&&!target&&<Button disabled={!scope||busy} onClick={()=>start()}><Plus/>新建任务草稿</Button>}
     </header>
     {error&&<p role="alert">{error}</p>}
     {notice&&<p role="status">{notice}</p>}
@@ -142,7 +142,7 @@ export function TaskPlans({subnav,old,restore,copy,remove}:Props){
       </div>
     </section>:<>
       {!!catalog.drafts.length&&<input type="search" placeholder="搜索标题或项目" aria-label="搜索任务草稿" value={term} onChange={e=>setTerm(e.target.value)}/>}
-      {loading?<p role="status">正在读取草稿…</p>:!filtered.length&&<p>{term?'没有匹配的草稿。':'还没有任务草稿。点击「新建任务草稿」写下需求。'}</p>}
+      {loading?<p role="status">正在读取草稿…</p>:!error&&!filtered.length&&<p>{term?'没有匹配的草稿。':'还没有任务草稿。点击「新建任务草稿」写下需求。'}</p>}
       {error&&<Button variant="outline" disabled={busy} onClick={()=>void run(refresh)}>重新读取草稿</Button>}
       {filtered.map(row=><article key={row.id} className="wd-plan-row">
         <button type="button" className="wd-plan-title" title={row.title} onClick={()=>open(row)}>{row.title}</button>
@@ -163,7 +163,7 @@ export function TaskPlans({subnav,old,restore,copy,remove}:Props){
         {old.map(row=><details key={row.id}><summary>{row.title} · {row.mode} · {new Date(row.updated*1000).toLocaleString('zh-CN')}</summary>
           <pre>{row.body}</pre><div className="wd-plan-actions">
             <Button size="sm" variant="outline" onClick={()=>restore(row.id)}>恢复草稿</Button>
-            <Button size="sm" variant="outline" onClick={()=>start({title:row.title,body:row.body,project_id:row.project_id})}>另存为任务草稿</Button>
+            <Button size="sm" variant="outline" disabled={!scope||busy} onClick={()=>start({title:row.title,body:row.body,project_id:row.project_id})}>另存为任务草稿</Button>
             <Button size="sm" variant="ghost" onClick={()=>void run(()=>copy(row.body))}>复制</Button>
             <Button size="sm" variant="ghost" onClick={()=>{if(confirm('删除旧版输入《'+row.title+'》？'))void run(()=>remove(row.id));}}>删除旧输入</Button>
           </div></details>)}

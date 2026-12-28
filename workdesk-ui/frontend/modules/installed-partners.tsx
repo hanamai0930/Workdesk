@@ -18,9 +18,10 @@ export function useInstalledPartners(): readonly string[] | null {
  const [ids,setIds]=useState<readonly string[]|null>(null);
  useEffect(()=>{
   const controller=new AbortController(),{signal}=controller;
-  let reading=false;
+  let reading=false,queued=false;
   async function refresh(){
-   if(reading||document.hidden)return;
+   if(document.hidden||signal.aborted)return;
+   if(reading){queued=true;return;}
    reading=true;
    try{
     const view=await coreClient.request<InstallationView>('v2/partners?view=installed',{signal});
@@ -28,7 +29,10 @@ export function useInstalledPartners(): readonly string[] | null {
     const next=installedPartnerIds(view);
     setIds(old=>old?.length===next.length&&old.every((id,i)=>id===next[i])?old:next);
    }catch{/* Keep the last confirmed list while the service is unavailable. */}
-   finally{reading=false;}
+   finally{
+    reading=false;
+    if(queued){queued=false;void refresh();}
+   }
   }
   void refresh();
   const timer=window.setInterval(refresh,10000);

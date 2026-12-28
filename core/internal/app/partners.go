@@ -123,6 +123,25 @@ func (a *App) savePartner(kind string, m map[string]any) error {
 	})
 }
 
+// Enabling or disabling the same binding advances its revision. Keep both
+// preference records in step, but never revive an already stale preference.
+func putConnectionStatus(s *storage.Session, c map[string]any) error {
+	prior := number(c["revision"])
+	if err := putPartner(s, "connection", c); err != nil {
+		return err
+	}
+	tables, err := s.Execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='collaboration'", nil)
+	if err != nil || len(tables.Rows) == 0 {
+		return err
+	}
+	id := str(c["id"])
+	_, err = s.Execute(`UPDATE collaboration SET data=json_set(data,'$.revision',?),updated=?
+		WHERE kind='partner_model_defaults' AND id IN (?,?) AND json_extract(data,'$.connection_id')=?
+		AND CAST(json_extract(data,'$.revision') AS TEXT)=?`,
+		[]any{fmt.Sprint(c["revision"]), now(), "model-defaults:" + id, "model-defaults:chat:" + id, id, fmt.Sprint(prior)})
+	return err
+}
+
 func partnerAuthOptions(partner string, value any) (map[string]any, error) {
 	allowed := map[string]map[string][]string{
 		"codex":  {"auth_method": {"chatgpt", "chatgptDeviceCode"}},
@@ -552,9 +571,33 @@ func (a *App) partnerSnapshot(path, view string) (any, error) {
 		if err != nil {
 			return nil, err
 		}
-		connections, err := a.partnerObjectsWhere("connection", "AND json_extract(data,'$.superseded_by') IS NULL")
+		connections, err := a.partnerObjectsWhere("connection", `AND json_extract(data,'$.superseded_by') IS NULL
+			AND json_extract(data,'$.state') NOT IN ('DISABLED','DISCONNECTED','REMOVED')
+			AND json_extract(data,'$.release_id') NOT IN (
+				SELECT id FROM core_partner_objects WHERE kind='release-policy' AND json_extract(data,'$.state') IN ('DISABLED','REMOVED'))`)
 		if err != nil {
 			return nil, err
+		}
+		// A stored login survives uninstall. Only an enabled binding with its
+		// exact local release can advertise Work readiness to the launcher.
+		if len(connections) != 0 {
+			local, err := a.componentManager().List()
+			if err != nil {
+				return nil, err
+			}
+			available := make(map[string]string)
+			for _, release := range local {
+				if release.State == "AVAILABLE" {
+					available[release.ID] = release.ComponentID
+				}
+			}
+			active := connections[:0]
+			for _, c := range connections {
+				if id, ok := available[str(c["release_id"])]; ok && id == c["partner_id"] {
+					active = append(active, c)
+				}
+			}
+			connections = active
 		}
 		decoratePartnerConnections(connections, accounts)
 		return map[string]any{"accounts": accounts, "connections": connections, "partners": components.Catalog(), "api_providers": apiProviders}, nil
@@ -866,18 +909,26 @@ func (a *App) partnerCommandWithParent(command map[string]any, parent map[string
 				return errors.New("账号引用已断开")
 			}
 			m := map[string]any{}
+			var replaced map[string]any
+			restoreDefaults := false
 			cid := str(p["id"])
 			if cid != "" {
 				m, e = partnerObject(s, "connection", cid)
 				if e != nil {
 					return e
 				}
-				if number(p["revision"]) != number(m["revision"]) {
+				if number(p["revision"]) != number(m["revision"]) || m["superseded_by"] != nil ||
+					m["partner_id"] != partner || m["route"] != route || m["account_id"] != account["id"] {
 					return errors.New("连接已在另一处修改，请刷新")
 				}
 				prior, _ := m["release_snapshot"].(map[string]any)
 				if workEndpointForRelease(prior) != workEndpointForRelease(release) {
 					return errors.New("此代工作端需要新连接，原连接仍可查看和使用")
+				}
+				if m["release_id"] != release["id"] {
+					replaced, m, cid = m, map[string]any{}, ID()
+				} else if m["state"] == "DISABLED" && str(m["model"]) == str(p["model"]) {
+					restoreDefaults = true
 				}
 			} else {
 				cid = ID()
@@ -900,7 +951,14 @@ func (a *App) partnerCommandWithParent(command map[string]any, parent map[string
 			}
 			m["state"] = "SAVED_UNVERIFIED"
 			m["release_snapshot"] = release
-			if e = putPartner(s, "connection", m); e != nil {
+			if replaced != nil {
+				e = saveReplacementConnection(s, replaced, m)
+			} else if restoreDefaults {
+				e = putConnectionStatus(s, m)
+			} else {
+				e = putPartner(s, "connection", m)
+			}
+			if e != nil {
 				return e
 			}
 			receipt = map[string]any{"connection_id": cid, "revision": m["revision"], "state": m["state"]}
@@ -943,8 +1001,11 @@ func (a *App) partnerCommandWithParent(command map[string]any, parent map[string
 			if e != nil {
 				return e
 			}
+			if revision, supplied := p["revision"]; m["superseded_by"] != nil || supplied && number(revision) != number(m["revision"]) {
+				return errors.New("连接已在另一处修改，请刷新")
+			}
 			m["state"] = "DISABLED"
-			if e = putPartner(s, "connection", m); e != nil {
+			if e = putConnectionStatus(s, m); e != nil {
 				return e
 			}
 			receipt = map[string]any{"connection_id": m["id"], "state": "DISABLED"}
@@ -968,9 +1029,9 @@ func (a *App) partnerCommandWithParent(command map[string]any, parent map[string
 				for _, row := range rows.Rows {
 					var c map[string]any
 					_ = json.Unmarshal([]byte(str(row[0])), &c)
-					if str(c["release_id"]) == releaseID {
+					if str(c["release_id"]) == releaseID && c["state"] != "DISABLED" {
 						c["state"] = "DISABLED"
-						if e = putPartner(s, "connection", c); e != nil {
+						if e = putConnectionStatus(s, c); e != nil {
 							return e
 						}
 					}
@@ -1673,7 +1734,7 @@ func finishReleaseRemoval(s *storage.Session, op map[string]any) error {
 			continue
 		}
 		c["state"] = "DISABLED"
-		if err = putPartner(s, "connection", c); err != nil {
+		if err = putConnectionStatus(s, c); err != nil {
 			return err
 		}
 	}

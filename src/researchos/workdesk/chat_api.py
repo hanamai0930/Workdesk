@@ -196,7 +196,7 @@ class ChatAPI:
         if search and (guard or memory_privacy.identify(query)):
             raise ValueError('本轮含受限内容，请关闭联网搜索后发送。')
         identity=uid();config={'model':model,'thinking':thinking}
-        api_credit.reserve(db,provider,key_binding,identity,'chat',unmetered=search)
+        api_credit.reserve(db,provider,key_binding,identity,'chat',unmetered=search,model=model,input_tokens=tokens)
         created = time.time()
         turn={'id':identity,'chat_id':row['id'],'provider':provider,'state':'RESERVED','created':created,'text':'','reasoning':'',
               'config':config,'messages':messages,'stop_requested':False,'usage':None,'error':None,
@@ -339,10 +339,19 @@ class ChatAPI:
             if messages is not turn['messages'] and (count(messages) >= CONTEXT_WINDOWS[provider]-128 or len(canonical(messages).encode()) > 47*1024*1024):
                 selected = {'memories': []}
                 messages = turn['messages']
-            remaining=CONTEXT_WINDOWS[provider]-count(messages)
+            input_tokens=count(messages)
+            remaining=CONTEXT_WINDOWS[provider]-input_tokens
             if remaining<128:raise ValueError('加入搜索资料后上下文已满，请新建聊天；未发送模型请求。')
             body={'model':turn['config']['model'],'messages':messages,
                   'max_tokens':min(65536 if turn['config']['thinking'] else 8192,remaining)}
+            # The final memory/knowledge selection may differ from the preview.
+            # Recheck the exact credential and input before recording a send.
+            with self.s.store.read() as db:
+                credit=api_credit.current(db,provider,binding)
+            if credit:
+                if credit.get('hold')!=identity:
+                    raise ValueError('本次 API 额度预留已变化，未发出请求。')
+                api_credit.limit_request(credit,body,body['model'],input_tokens=input_tokens)
             if provider in ('deepseek','qwen'):
                 body.update(stream=True,stream_options={'include_usage':True})
                 if provider=='deepseek':
@@ -364,12 +373,7 @@ class ChatAPI:
             sent=True
             for chunk in transport(secret,body,worker['stop'],opened):
                 if chunk.get('usage') is not None:
-                    source=chunk['usage'];usage={k:source[k] for k in ('prompt_tokens','completion_tokens','total_tokens','prompt_cache_hit_tokens','prompt_cache_miss_tokens') if type(source.get(k)) is int and source[k]>=0}
-                    details=source.get('prompt_tokens_details')
-                    if isinstance(details,dict):
-                        cached=details.get('cached_tokens')
-                        if type(cached) is int and cached>=0:
-                            usage['prompt_tokens_details']={'cached_tokens':cached}
+                    usage=api_credit.chat_receipt(chunk,finish)
                 if worker['stop'].is_set():break
                 if time.monotonic()-started>1800:raise TimeoutError('API请求超过30分钟，未自动重发。')
                 if chunk.get('done'):done=True;break

@@ -197,7 +197,7 @@ def reserve(service, db, room, request):
         turn['knowledge_selection'] = request['knowledge_selection']
     from .api_credit import binding_id, reserve as reserve_credit
     turn['api_key_id'] = binding_id(issuer, binding)
-    reserve_credit(db, issuer, binding, turn['id'], 'chat')
+    reserve_credit(db, issuer, binding, turn['id'], 'chat', model=model, input_tokens=tokens)
     service.collaboration.put(db, 'ui_chat_turn', turn)
     return {**request, 'api_turn_id': turn['id'], 'status':'running'}
 

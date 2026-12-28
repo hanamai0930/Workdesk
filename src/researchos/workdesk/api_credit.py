@@ -1,8 +1,9 @@
 """Opt-in API credit shared by all projects, chats and workers using one billing source.
 
-Every balance edit names the *new* remaining balance. An unbounded provider
-turn reserves one whole source, never an estimated maximum. We do not debit
-official logins, infer missing receipts, or promise a vendor-side spending cap.
+Every balance edit names the *new* remaining balance. An in-flight turn holds
+the key exclusively. Estimate input to constrain each outgoing request, then
+charge only confirmed usage and release the unspent balance. Official logins
+and unlimited keys do not pass through the limiter.
 """
 from decimal import Decimal, localcontext
 import hashlib
@@ -11,13 +12,14 @@ import uuid
 import re
 import time
 
-from .partner_usage import catalog, has_partner_tables, normalized
+from .partner_usage import catalog, count, has_partner_tables, normalized
 from .store import canonical, digest
 
 EXHAUSTED = '该 API 来源的预存额度已用尽，已暂停后续请求。请到设置的「API 额度」调整余额。'
 UNKNOWN = '该 API 来源的用量或费用未能确认，已暂停后续请求。请核对厂商账单后到「API 额度」校准余额。'
 BUSY = '该 API 来源的余额正由另一项工作预留，请等本次用量结算后再试。'
 UNMETERED = '此工作端不能逐次核对 API 用量。当前来源已启用额度限制，请选择支持用量回执的工作连接。'
+INSUFFICIENT = '该 API 来源的剩余额度不足以支付本次预计用量，未发出请求。请缩短输入或调整 API 额度。'
 _UNIT = Decimal(1_000_000)
 _PRICES = ('hit', 'miss', 'output')
 
@@ -53,26 +55,138 @@ def _prices(rows, mode):
     return [{'model':model, **rates[model]} for model in sorted(rates, key=bool)]
 
 
+def _rates(policy, model):
+    rates = {rate['model']: rate for rate in policy['prices']}
+    price = rates.get(model, rates[''])
+    return tuple(Decimal(price[key]) for key in _PRICES)
+
+
+def output_limit(policy, model, input_tokens, candidates=1):
+    """Maximum per candidate, using the more expensive input rate before cache is known."""
+    if type(candidates) is not int or candidates <= 0:
+        raise ValueError('无法确认请求的回复数量，未发出请求。')
+    with localcontext() as ctx:
+        ctx.prec = 60
+        balance = Decimal(policy['remaining'])
+        if policy['mode'] == 'tokens':
+            limit = (balance - input_tokens) // candidates
+        else:
+            hit, miss, output = _rates(policy, model)
+            available = balance * _UNIT - input_tokens * max(hit, miss)
+            if not output and available >= 0:
+                return None  # Input-only pricing leaves the original output settings intact.
+            limit = available // (output * candidates) if output else 0
+        if limit < 1:
+            raise ValueError((policy['label'] + ' · ' if policy.get('label') else '') + INSUFFICIENT)
+        return int(limit)
+
+
+def limit_request(policy, body, model, protocol='chat_completions', *, input_tokens=None):
+    """Constrain the outbound copy only, retaining native tools, reasoning and tighter limits."""
+    if not isinstance(body, dict):
+        raise ValueError(UNMETERED)
+    if input_tokens is None:
+        # Native formats can include tool schemas, tool results, instructions
+        # and attachments outside messages. Use a conservative local byte
+        # estimate. Provider-side state and media tokens remain estimates.
+        material = ('messages','input','instructions','system','contents','systemInstruction','system_instruction',
+                    'tools','tool_choice','toolConfig','tool_config','response_format','text','prompt')
+        input_tokens = 3 + sum(len(canonical(body[k]).encode()) for k in material if body.get(k))
+    target = body
+    candidates = body.get('n', 1)
+    if protocol == 'generate_content':
+        key = 'generation_config' if 'generation_config' in body else 'generationConfig'
+        target = body.get(key) or {}
+        if not isinstance(target, dict):
+            raise ValueError(UNMETERED)
+        candidates = target.get('candidateCount', target.get('candidate_count', 1))
+        fields = ('maxOutputTokens','max_output_tokens')
+    elif protocol == 'responses':
+        fields = ('max_output_tokens',)
+    elif protocol == 'messages':
+        fields = ('max_tokens',)
+    elif protocol == 'chat_completions':
+        fields = ('max_tokens','max_completion_tokens')
+        if policy['provider'] in ('openai','xai','kimi'):
+            fields = fields[::-1]
+        if body.get('stream') and policy['provider'] != 'glm':
+            options = body.get('stream_options') or {}
+            if not isinstance(options, dict):
+                raise ValueError(UNMETERED)
+            body['stream_options'] = {**options, 'include_usage':True}
+    else:
+        raise ValueError(UNMETERED)
+    limit = output_limit(policy, model, input_tokens, candidates)
+    if limit is None:
+        return
+    supplied = [name for name in fields if target.get(name) is not None]
+    if any(type(target[k]) is not int or target[k] <= 0 for k in supplied):
+        raise ValueError('工作端的输出上限无效，未发出请求。')
+    if supplied:
+        limit = min(limit, *(target[k] for k in supplied))
+    else:
+        # Do not send a huge balance as a model parameter when the entire
+        # documented window fits. Keep the SDK's default in that case.
+        from .model_catalog import reference
+        from .partners.providers import provider_for
+        provider = policy['provider']
+        maximum = reference(provider, model)['max_output_tokens'] or provider_for(provider)['models'][0]['context_tokens']
+        if limit >= maximum:
+            return
+    thinking = body.get('thinking')
+    if (protocol == 'messages' and isinstance(thinking, dict)
+            and type(thinking.get('budget_tokens')) is int and thinking['budget_tokens'] >= limit):
+        raise ValueError(INSUFFICIENT)
+    for name in supplied or fields[:1]:
+        target[name] = limit
+    if protocol == 'generate_content':
+        body[key] = target
+
+
+_CHAT_COUNTS = ('prompt_tokens','completion_tokens','total_tokens','prompt_cache_hit_tokens','prompt_cache_miss_tokens')
+
+
+def chat_receipt(chunk, finished):
+    """Only a final usage snapshot is billable. Discard intermediate stream counters."""
+    usage = chunk.get('usage')
+    if not isinstance(usage, dict) or not (finished or any(
+            choice.get('finish_reason') is not None for choice in chunk.get('choices', []))):
+        return None
+    result = {k:usage[k] for k in _CHAT_COUNTS if k in usage}
+    if any(count(v) is None for v in result.values()):
+        return None
+    details = usage.get('prompt_tokens_details')
+    if isinstance(details, dict) and 'cached_tokens' in details:
+        cached = count(details['cached_tokens'])
+        if cached is None:
+            return None
+        result['prompt_tokens_details'] = {'cached_tokens':cached}
+    return result or None
+
+
 def remaining_after(policy, usage, model, protocol='chat_completions'):
     """One complete upstream receipt; None means the amount cannot be proved."""
+    if not isinstance(usage, dict):
+        return None
+    fields = (*_CHAT_COUNTS, 'input_tokens','output_tokens','promptTokenCount','candidatesTokenCount',
+              'totalTokenCount','thoughtsTokenCount','cachedContentTokenCount','cache_read_input_tokens',
+              'cache_creation_input_tokens')
+    if any(count(usage[k]) is None for k in fields if k in usage):
+        return None
     numbers = normalized(usage, policy['provider'], protocol)
-    if (isinstance(usage, dict) and set(usage) == {'total_tokens'} and type(usage['total_tokens']) is int
-            and 0 <= usage['total_tokens'] <= 2**53 - 1):
+    if set(usage) == {'total_tokens'}:
         numbers['tokens'] = usage['total_tokens']
-    if not numbers['usage_consistent']:
+    if (not numbers['usage_consistent'] or numbers['tokens'] is None
+            or any((numbers[k] or 0) > numbers['tokens'] for k in ('input','output','cache_hit','cache_miss'))):
         return None
     with localcontext() as ctx:
         ctx.prec = 60
         balance = Decimal(policy['remaining'])
         if policy['mode'] == 'tokens':
-            if numbers['tokens'] is None:
-                return None
             spent = Decimal(numbers['tokens'])
         else:
-            rates = {rate['model']: rate for rate in policy['prices']}
-            price = rates.get(model, rates[''])
-            hit, miss, output = (Decimal(price[key]) for key in _PRICES)
-            if numbers['input'] is None or numbers['output'] is None or numbers['tokens'] is None:
+            hit, miss, output = _rates(policy, model)
+            if numbers['input'] is None or numbers['output'] is None:
                 return None
             if numbers['cache_hit'] is None or numbers['cache_miss'] is None:
                 if hit != miss and numbers['input']:
@@ -240,6 +354,10 @@ def _active(db, source):
         AND data->>'$.state' NOT IN ('COMPLETED','FAILED','FAILED_NO_SEND','CANCELLED','STOPPED_RUNTIME')
         AND coalesce(data->>'$.local_exit_confirmed',0)!=1 LIMIT 1""",(source['binding'],owners)).fetchone():
         return True
+    if db.execute("""SELECT 1 FROM collaboration WHERE kind='memory_idle_usage'
+            AND data->>'$.api_key_id'=? AND data->>'$.state'='SEND_UNKNOWN'
+            AND data->>'$.outcome' IS NULL LIMIT 1""", (source['key_id'],)).fetchone():
+        return True
     return db.execute("""SELECT 1 FROM collaboration WHERE kind='ui_chat_turn'
         AND data->>'$.state' IN ('RESERVED','SEND_INTENT','RUNNING','STOP_REQUESTED')
         AND coalesce(data->>'$.provider','deepseek')=?
@@ -309,7 +427,7 @@ def current(db, provider, binding):
     return policy
 
 
-def reserve(db, provider, binding, request, channel, *, unmetered=False):
+def reserve(db, provider, binding, request, channel, *, unmetered=False, model=None, input_tokens=None, body=None):
     policy = current(db, provider, binding)
     if not policy:
         return
@@ -322,6 +440,10 @@ def reserve(db, provider, binding, request, channel, *, unmetered=False):
         raise ValueError(prefix + BUSY)
     if unmetered:
         raise ValueError(prefix + UNMETERED)
+    if body is not None:
+        limit_request(policy, body, body['model'], input_tokens=input_tokens)
+    elif input_tokens is not None:
+        output_limit(policy, model, input_tokens)
     policy.update(hold=request, channel=channel)
     _write(db, policy)
 
@@ -333,7 +455,8 @@ def settle(db, request, usage, model, *, sent=True):
     if not policy:
         return
     remaining = remaining_after(policy, usage, model) if sent else policy['remaining']
-    if policy.get('uncertain_request') == request and remaining is None:
+    late = policy.get('uncertain_request') == request
+    if late and (not sent or remaining is None):
         return
     policy.pop('hold', None)
     policy.pop('channel', None)
@@ -345,8 +468,15 @@ def settle(db, request, usage, model, *, sent=True):
         policy['remaining'] = remaining
     _write(db, policy)
     message = UNKNOWN if remaining is None else EXHAUSTED if remaining == '0' else None
-    if message:
-        identity = 'notice:api-credit:' + request
+    identity = 'notice:api-credit:' + request
+    if late:
+        # Keep the original timestamp and read state, but do not leave an
+        # active "paused" warning after this exact receipt was reconciled.
+        title = policy['label'] + ' · ' + (message or '已收到完整用量回执，余额已更新。')
+        db.execute("""UPDATE collaboration SET data=json_set(data,'$.title',?),updated=?
+            WHERE kind='inbox_notice_v1' AND id=? AND data->>'$.source_kind'='api_credit'""",
+                   (title,time.time(),identity))
+    elif message:
         now = time.time()
         href = '#settings/usage/budget'
         if policy.get('key_id'):
@@ -361,6 +491,8 @@ def settle(db, request, usage, model, *, sent=True):
 def recover(db):
     # Invoked once on service startup after chat recovery, with no live direct transports.
     # Native holders belong to the Go process owner and are released only there.
+    db.execute("""UPDATE collaboration SET data=json_set(data,'$.outcome','failed')
+        WHERE kind='memory_idle_usage' AND data->>'$.state'='SEND_UNKNOWN' AND data->>'$.outcome' IS NULL""")
     for policy in _stored(db):
         if policy.get('hold') and policy.get('channel') != 'native':
             settle(db, policy['hold'], None, None)

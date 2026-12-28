@@ -168,25 +168,43 @@ class Projects:
         return {'revision': project['revision'], 'reason': self.removal_reason(db, project, self.usage(db)),
                 'no_dispatch': True}
 
-    def catalog(self):
+    def _identity_files(self, db, project, names):
+        if project['exists']:
+            try:
+                listing = self.s.ui_features.files(project['id'], db=db)
+                names.update(f['file'] for f in listing['files'] if not f['directory'])
+                project['file_listing_status'] = 'AVAILABLE'
+            except (ValueError, OSError) as exc:
+                project['file_listing_status'] = 'UNAVAILABLE'
+                project['file_listing_error'] = str(exc)
+        project['identity_files'] = sorted(names)
+
+    def catalog(self, *, view=None, identity=None):
         with self.s.store.read() as db:
             projects = self.s.work_records.projects(db)
+            # Picking a project or browsing its tasks does not require a file
+            # listing. Only relocation needs evidence from the selected folder.
+            if view == 'choices':
+                return {'projects': projects, 'no_dispatch': True}
+            if view == 'relocation':
+                project = next((p for p in projects if p['id'] == identity), None)
+                if not project:
+                    raise ValueError('项目已变化，请刷新。')
+                project['exists'] = Path(project['root']).is_dir()
+                self._identity_files(db, project, self.identity_names(db)[identity])
+                return {'project': project, 'no_dispatch': True}
             usage = self.usage(db)
-            names = self.identity_names(db)
+            names = self.identity_names(db) if view != 'directory' else None
             for p in projects:
                 identity = p['id']
                 p['exists'] = Path(p['root']).is_dir()
-                if p['exists']:
-                    try:
-                        listing = self.s.ui_features.files(identity, db=db)
-                        names[identity].update(f['file'] for f in listing['files'] if not f['directory'])
-                        p['file_listing_status'] = 'AVAILABLE'
-                    except (ValueError,OSError) as exc:
-                        p['file_listing_status'] = 'UNAVAILABLE'
-                        p['file_listing_error'] = str(exc)
-                p.update(identity_files=sorted(names[identity]), removal_reason=self.removal_reason(db, p, usage),
+                if names is not None:
+                    self._identity_files(db, p, names[identity])
+                p.update(removal_reason=self.removal_reason(db, p, usage),
                          **{key:usage[identity][key] for key in
                             ('goals','records','drafts','work_items','project_conversations')})
+            if view == 'directory':
+                return {'projects': projects, 'no_dispatch': True}
             return {'projects':projects,'relocations':self.c.all(db,'project_location'),'no_dispatch':True,'project_files_moved':False}
 
     def prepare(self,db,p):

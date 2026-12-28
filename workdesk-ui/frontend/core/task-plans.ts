@@ -7,8 +7,12 @@ export type PlanCatalog={
   projects:{id:string;name:string;archived?:boolean}[];
   chats?:{id:string;title:string;project_id:string|null}[];
 };
-export const planCatalog=(destinations=false,signal?:AbortSignal)=>
-  coreClient.request<PlanCatalog>('v1/task-plans'+(destinations?'?destinations=1':''),{signal});
+export async function planCatalog(destinations=false,signal?:AbortSignal){
+  // A direct #drafts launch can precede the workspace's first identity read.
+  // Bind both unsaved input and its transfer to the current library.
+  if(destinations&&!coreClient.identity())await coreClient.loadIdentity(signal);
+  return coreClient.request<PlanCatalog>('v1/task-plans'+(destinations?'?destinations=1':''),{signal});
+}
 export const readTaskPlan=async(id:string,signal?:AbortSignal)=>
   (await coreClient.request<{draft:TaskPlan}>('v1/task-plans?id='+encodeURIComponent(id),{signal})).draft;
 export const planStamp=(row:PlanRow)=>new Date(row.updated*1000).toLocaleString('zh-CN',{hour12:false});

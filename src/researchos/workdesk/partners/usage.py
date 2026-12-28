@@ -7,6 +7,7 @@ import json
 class UsageReceipt:
     def __init__(self):
         self.usage = None
+        self.message_input = None
         self.response_id = self.actual_model = None
         self.final = False
         self.invalid = False
@@ -15,6 +16,7 @@ class UsageReceipt:
 
     def observe(self, data):
         if not isinstance(data, dict):
+            self.invalid = True
             return
         kind = data.get("type", "")
         value = data.get("response", data.get("message", data))
@@ -25,15 +27,20 @@ class UsageReceipt:
         if value.get("model", value.get("modelVersion")):
             self.actual_model = value.get("model", value.get("modelVersion"))
         usage = value.get("usage", value.get("usageMetadata"))
-        if isinstance(usage, dict) and usage:
-            # Anthropic start/delta contains disjoint/cumulative fields. Replace
-            # each received field, never sum repeated streaming snapshots.
-            self.usage = {**(self.usage or {}), **usage}
-        if kind in {"response.completed", "response.incomplete", "response.failed", "message_stop"}:
-            self.final = True
-        if any(c.get("finish_reason") is not None for c in data.get("choices", [])):
-            self.final = True
-        if any(c.get("finishReason") for c in data.get("candidates", [])):
+        finished = (kind in {"response.completed", "response.incomplete", "response.failed"}
+                    or any(c.get("finish_reason") is not None for c in data.get("choices", []))
+                    or any(c.get("finishReason") for c in data.get("candidates", [])))
+        if kind == "message_start":
+            # Messages reports input at start and cumulative output at delta.
+            # Never treat the initial output count as the final receipt.
+            self.message_input = usage if isinstance(usage, dict) else {}
+        elif kind == "message_delta" and isinstance(usage, dict) and "output_tokens" in usage:
+            self.usage = {**(self.message_input or {}), **usage}
+        elif finished or (self.final and usage is not None):
+            # Chat and Responses snapshots supersede the previous snapshot.
+            # A truncated final frame cannot borrow fields from earlier deltas.
+            self.usage = usage if isinstance(usage, dict) and usage else None
+        if finished or kind == "message_stop":
             self.final = True
 
     def _frame(self):
@@ -46,7 +53,7 @@ class UsageReceipt:
             return
         try:
             self.observe(json.loads(raw))
-        except (ValueError, TypeError):
+        except (ValueError, TypeError, AttributeError):
             self.invalid = True
 
     def feed_sse(self, block):
@@ -72,13 +79,14 @@ class UsageReceipt:
 
     def finish_json(self, raw):
         try:
-            self.observe(json.loads(raw))
+            # A complete JSON response does not require an SSE finish marker.
             self.final = True
-        except (ValueError, TypeError):
+            self.observe(json.loads(raw))
+        except (ValueError, TypeError, AttributeError):
             self.invalid = True
 
     def fields(self):
-        complete = self.final and not self.invalid
+        complete = self.final and not self.invalid and self.usage is not None
         return {"usage": self.usage if complete else None, "usage_complete": complete,
                 "response_id": self.response_id, "actual_model": self.actual_model,
                 "usage_source": "UPSTREAM_RECEIPT"}

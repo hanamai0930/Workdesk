@@ -66,7 +66,7 @@ export function useWorkspaceCatalog(revision:number){
           version.current=first.version||'';
           setDirectory(result);
         }
-      }catch(error){if(!signal.aborted){setWorking([]);setDirectoryError(errorText(error));}}
+      }catch(error){if(!signal.aborted)setDirectoryError(errorText(error));}
       if(!signal.aborted)timer=window.setTimeout(load,2500);
     }
     void load();

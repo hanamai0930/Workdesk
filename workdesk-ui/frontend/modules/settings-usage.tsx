@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { RefreshCw } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { NativeSelect } from '../components/ui/native-select';
+import { coreClient } from '../core/client';
 import { formatMoney } from '../lib/format';
 import type { APIProvider, Partner } from './partners';
 import './settings-usage.css';
@@ -74,9 +75,7 @@ function QwenQuotaDetails({ sources, snapshots, refresh }: {
       window.clearTimeout(timer);
       loading = true;
       try {
-        const reply = await fetch('api/v1/settings-qwen-quota-status', { signal: controller.signal, cache: 'no-store' });
-        if (!reply.ok) throw new Error();
-        const result: Connections = await reply.json();
+        const result = await coreClient.request<Connections>('v1/settings-qwen-quota-status', { signal: controller.signal });
         if (controller.signal.aborted) return;
         setStates(result);
         setStatusError(false);
@@ -103,10 +102,8 @@ function QwenQuotaDetails({ sources, snapshots, refresh }: {
     setMessages(previous => ({ ...previous, [source]: '' }));
     setBusy(previous => ({ ...previous, [source]: action }));
     try {
-      const response = await fetch('api/v1/settings-qwen-quota' + (action === 'query' ? '' : '-' + action), { method: 'POST',
+      await coreClient.request('v1/settings-qwen-quota' + (action === 'query' ? '' : '-' + action), { method: 'POST',
         headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ source }) });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || '暂时无法连接官方额度。');
       if (action !== 'cancel') setStates(previous => ({ ...previous, [source]: action === 'login' ? 'PENDING' : 'CONNECTED' }));
       refresh();
     } catch (error) {
@@ -188,10 +185,8 @@ function QuotaRow({ quota, refresh, apiName, credit }: { quota: Quota; credit?:C
     setChecking(true);
     setFailed(false);
     try {
-      const response = await fetch('api/v1/resource-quota-check', { method: 'POST',
+      const result = await coreClient.request('v1/resource-quota-check', { method: 'POST',
         headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(quota.refresh) });
-      if (!response.ok) throw new Error();
-      const result = await response.json();
       setFailed(result.observation?.status !== 'OBSERVED');
       refresh();
     } catch {
@@ -258,11 +253,7 @@ export function SettingsUsage() {
   useEffect(() => {
     const controller = new AbortController();
     setError(false);
-    fetch('api/v1/settings-usage?days=7&scope=quotas', { signal: controller.signal,cache:'no-store' })
-      .then(async response => {
-        if (!response.ok) throw new Error('读取用量记录失败');
-        return response.json() as Promise<Usage>;
-      })
+    coreClient.request<Usage>('v1/settings-usage?days=7&scope=quotas', { signal: controller.signal })
       .then(result => { if (!controller.signal.aborted) setData(result); })
       .catch(() => { if (!controller.signal.aborted) setError(true); });
     return () => controller.abort();
@@ -332,7 +323,7 @@ export function SettingsUsage() {
       {showConsole&&!consoleInCurrentCard&&consoleDetails&&<section className="wd-settings-card" aria-label="Qwen 额度">{consoleDetails}</section>}
       {historical.length>0&&<details className="wd-settings-card wd-quota-history"><summary>历史连接额度</summary>{quotaRows(historical)}{!showConsole&&consoleDetails}</details>}
       {error ? <div className="wd-settings-row" role="status">
-        <span>暂时无法读取账户额度。</span><Button className="wd-settings-button" variant="outline" type="button" onClick={() => setRetry(retry + 1)}>重试</Button>
+        <span>{data?'刷新失败，仍显示上次读取的账户额度。':'暂时无法读取账户额度。'}</span><Button className="wd-settings-button" variant="outline" type="button" onClick={() => setRetry(retry + 1)}>重试</Button>
       </div> : !data && <p className="wd-settings-empty" role="status">正在读取账户额度…</p>}
     </section>
   </div>;

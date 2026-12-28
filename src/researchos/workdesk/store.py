@@ -371,7 +371,7 @@ class Store:
                     raise ValueError('本轮实施累计限额已到，未发送。')
             identity=uid()
             from .api_credit import reserve as reserve_credit
-            reserve_credit(db,task['spec']['provider'],{},identity,'gateway')
+            reserve_credit(db,task['spec']['provider'],{},identity,'gateway',body=body)
             from .network_time import pricing_now
             created=pricing_now() if task['spec']['provider']=='deepseek' else time.time()
             db.execute('INSERT INTO requests VALUES(?,?,?,?,?,?,?,?,?)',

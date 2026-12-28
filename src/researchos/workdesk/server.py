@@ -192,7 +192,8 @@ class Handler(BaseHTTPRequestHandler):
                     thumbnail=args.get('thumbnail')==['1'])
             elif parsed.path=='/api/v1/fixed-artifact-preview':
                 value=self.server.service.work_artifacts.preview(*(args.get(k,[''])[0] for k in ('item','run','version','file')))
-            elif parsed.path=='/api/v1/projects':value=self.server.service.projects_manager.catalog()
+            elif parsed.path=='/api/v1/projects':
+                value=self.server.service.projects_manager.catalog(view=args.get('view',[None])[0],identity=args.get('id',[None])[0])
             elif parsed.path=='/api/v1/work-items' and args.get('view')==['controls'] and args.get('id'):value=self.server.service.work_items.control_catalog(args['id'][0])
             elif parsed.path=='/api/v1/work-items':value=self.server.service.work_items.catalog(args.get('project',[None])[0],args.get('id',[None])[0])
             elif parsed.path=='/api/v1/cooperation-conversation':

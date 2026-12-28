@@ -42,8 +42,8 @@
       const plan=byRef.get(row.ref), own=view==='plans', change=view==='changes';
       const href=(own?item(plan):link(view)+'/'+encode(row.id))+scope;
       const status=own&&plan.pending.length ? '有调整 · '+plan.status : row.status;
-      return `<a class="plan-entry" href="${h(href)}"><span class="plan-type">${h(change?row.what:plan.category)}</span>
-        <span class="plan-title"><strong>${h(view==='history'?row.what:plan.title)}</strong>
+      return `<a class="plan-entry" href="${h(href)}"><span class="plan-type">${h(change?row.what:row.category||plan.category)}</span>
+        <span class="plan-title"><strong>${h(view==='history'?row.what:row.title||plan.title)}</strong>
           <small>${h([plan.project,own?plan.partner:row.who].filter(Boolean).join(' · '))}</small></span>
         <span class="plan-time">${h(own?plan.when:when(row.at))}</span>
         <span class="plan-progress${own&&plan.pending.length?' changed':''}">${h(status)}</span><i aria-hidden="true">›</i></a>`;
@@ -52,14 +52,14 @@
   function detail(plan, row, view, back, notice) {
     const own=view==='plans', change=view==='changes', href=row.href||plan.href;
     const target=href.startsWith('#workspace/')||href.startsWith('#chat/')?'回到原对话':'打开原工作';
-    const heading=view==='history'?row.what:plan.title;
+    const heading=view==='history'?row.what:row.title||plan.title;
     const body = own ?
       detailLine('伙伴的安排',plan.brief)+detailLine('时间或条件',plan.when)+detailLine('最近进展',plan.status)+(plan.trigger?detailLine('定时唤起',plan.trigger):'') :
       detailLine(change?'变更时间':'执行时间',when(row.at))+detailLine(change?'变更人':'负责伙伴',row.who)+
       detailLine(change?'变更内容':'当时的安排',row.text)+(row.when?detailLine('时间或条件',row.when):'')+
       detailLine(change?'处理情况':'执行结果',row.status)+(row.result?detailLine('伙伴反馈',row.result):'');
     return `<a class="plan-back" href="${h(back)}">‹ 返回${h(titles[view])}</a>
-      <header><div><h1>${h(heading)}</h1><p>${h([plan.category,plan.project,plan.partner].filter(Boolean).join(' · '))}</p></div>
+      <header><div><h1>${h(heading)}</h1><p>${h([row.category||plan.category,plan.project,plan.partner].filter(Boolean).join(' · '))}</p></div>
       ${href?`<a href="${h(href)}">${target} ↗</a>`:''}</header>
       <dl>${body}</dl>
       ${!own?`<a href="${h(item(plan))}">查看当前计划</a>`:''}
@@ -70,7 +70,7 @@
         <textarea id="plan-note" name="note" rows="4" maxlength="2000" required placeholder="例如，改到周三上午十点，汇总时加上上周的数据。"></textarea>
         <footer><p>保存后由伙伴下次处理。调整待处理时，原定时安排不会继续触发。</p>
         <button type="submit">保存调整</button></footer></form>`:''}
-      <p class="plan-message" role="status">${h(notice)}</p>`;
+      <div class="plan-message" role="status">${h(notice)}</div>`;
   }
   async function load(notice='') {
     const seq=++sequence, route=location.hash;
@@ -106,6 +106,7 @@
           <div id="plan-list">${list(view,rows,byRef,scope)}</div>`;
       }
       $('#main').innerHTML=`<section class="wd-plans">${content}</section>`;
+      $('#main .wd-plans').dataset.route=route;
       if(isList)$('#main .wd-plans').dataset.list=route;
       const cards=$('.plan-types');
       cards?.addEventListener('click',event=>{
@@ -122,11 +123,23 @@
       });
       $('#main').scrollTop=isList?positions.get(route)||0:0;
     } catch(error) {
-      if(seq===sequence&&location.hash===route)$('#main').innerHTML=`<section class="wd-plans"><p role="alert">${h(error.message)}</p><button data-plan-retry>重新读取</button></section>`;
+      if(seq!==sequence||location.hash!==route)return;
+      const current=$('#main .wd-plans');
+      const retry=`<p role="alert">${h(error.message)}</p><button type="button" data-plan-retry>重新读取</button>`;
+      if(current?.dataset.route===route&&current.querySelector('.plan-saved')){
+        // The command has a receipt. Retry only the read and keep the exact
+        // submitted text visible until the journal can be read again.
+        current.querySelector('.plan-message').innerHTML=`<p>调整已保存。上方仍是上次读取的安排。</p>${retry}`;
+      }else $('#main').innerHTML=`<section class="wd-plans">${retry}</section>`;
     }
   }
   document.addEventListener('click',event=>{
-    if(location.hash.startsWith('#planning')&&event.target.closest('[data-plan-retry]'))void load();
+    const button=event.target.closest('[data-plan-retry]');
+    if(location.hash.startsWith('#planning')&&button&&!button.disabled){
+      button.disabled=true;
+      button.textContent='正在读取…';
+      void load();
+    }
   });
   document.addEventListener('submit',async event=>{
     if(event.target.id!=='plan-adjust')return;
@@ -135,10 +148,14 @@
     if(!binding||binding.route!==location.hash||button.disabled)return;
     const note=field.value.trim(), status=$('.plan-message');
     if(!note){status.textContent='请先填写调整内容。';field.focus();return;}
-    field.readOnly=true;button.disabled=true;
+    field.readOnly=true;button.disabled=true;status.textContent='正在保存调整…';
     try {
       await S.command('planning.annotate',{ref:binding.plan.ref,revision:binding.plan.revision,note});
-      if(editing===binding&&binding.route===location.hash)await load('调整已保存，等待伙伴处理。');
+      if(editing===binding&&binding.route===location.hash){
+        event.target.outerHTML=`<section class="plan-pending plan-saved"><h2>已保存的调整</h2><p>${h(note)}</p></section>`;
+        status.textContent='调整已保存，正在读取最新安排…';
+        await load('调整已保存，等待伙伴处理。');
+      }
     } catch(error) {
       if(editing===binding){field.readOnly=false;button.disabled=false;status.textContent=error.message;}
     }

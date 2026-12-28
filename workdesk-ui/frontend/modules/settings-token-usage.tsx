@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react';
 import { ArrowUpRight, RefreshCw } from 'lucide-react';
 import { Button } from '../components/ui/button';
 import { NativeSelect } from '../components/ui/native-select';
+import { coreClient } from '../core/client';
 import { formatMoney } from '../lib/format';
 import type { Partner } from './partners';
 import { UsageName, shortUsageText, granularity, SettingsWorkUsage, type Work } from './settings-work-usage';
@@ -430,11 +431,10 @@ export function SettingsTokenUsage({mode,identity,initialProject}:{mode:ViewName
     if(identity)params.set('id',identity);
     if(forceRefresh.current)params.set('refresh','1');
     forceRefresh.current=false;
-    fetch('api/v1/settings-token-usage?'+params,{signal:control.signal,cache:'no-store'})
-      .then(response=>{if(!response.ok)throw Error();return response.json() as Promise<Report>;})
+    coreClient.request<Report>('v1/settings-token-usage?'+params,{signal:control.signal})
       .then(value=>{
         if(control.signal.aborted)return;
-        if(value.view!==mode||!value.as_of||!usageMatches(value.usage_sources,selection))throw Error();
+        if(value.view!==mode||value.days!==Number(selection.days)||!value.as_of||!usageMatches(value.usage_sources,selection))throw Error();
         setError(!!value.stale);
         if(value.refresh_after)timer=window.setTimeout(automatic,value.refresh_after*1000);
         setReport(value);
@@ -460,7 +460,7 @@ export function SettingsTokenUsage({mode,identity,initialProject}:{mode:ViewName
           {[1,7,30,90,365].map(value=><option key={value} value={value}>{value===1?'今天':'近 '+value+' 天'}</option>)}
         </NativeSelect>
         <Button size="sm" variant="outline" className="wd-settings-button" disabled={loading}
-          onClick={()=>{forceRefresh.current=true;setRetry(value=>value+1);}} aria-label="刷新用量"><RefreshCw size={14}/>刷新</Button>
+          onClick={()=>{forceRefresh.current=true;setRetry(value=>value+1);}} aria-label="刷新用量"><RefreshCw size={14}/>{loading?'刷新中…':'刷新'}</Button>
       </div>
     </div>
     {error&&current&&<p className="wd-token-detail" role="alert">刷新失败，仍显示上次读取的记录。</p>}

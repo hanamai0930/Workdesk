@@ -5,7 +5,7 @@ import time
 from . import memory_privacy
 from .contracts import bounded_text
 from .store import digest, uid
-from .plan_journal import (PLAN, NOTE, CHANGE, TYPES, _rows, _get, _scope, _ref, _owner,
+from .plan_journal import (PLAN, NOTE, CHANGE, TYPES, NAMES, _rows, _get, _scope, _ref, _owner,
                            _revision, _href, _snapshot, pending)
 
 
@@ -29,7 +29,7 @@ def prepare(db, room, question, request, *, work=None):
     ref = member.get('reference', {})
     scope = {'origin':origin,'project_id':room.get('project_id'), 'provider':member['provider'],
              'connection':member['connection_id'], 'account_version':member.get('connection_revision'),
-             'partner':member.get('name') or '', 'source':question['id']}
+             'partner':NAMES.get(member['provider']) or member.get('name') or '', 'source':question['id']}
     if request.get('can_schedule_work'):
         scope['native_work'] = True
     if work and 'id' in work:
@@ -165,7 +165,9 @@ def receive(service, db, request, message, *, work=None):
             if work:
                 plan['work_attempt'] = request['attempt_id']
         if result:
-            receipt = {'at':now,'state':'COMPLETED','snapshot':_snapshot(old or plan),'result':result,
+            # A manual turn can adopt the user's edits and finish the work in
+            # one reply. Timed runs keep the terms frozen at dispatch.
+            receipt = {'at':now,'state':'COMPLETED','snapshot':_snapshot(plan, history=True),'result':result,
                        'href':_href(plan['origin'],plan.get('work_id'),message.get('id'))}
             if request.get('attempt_id') and request.get('task_id'):
                 receipt.update(attempt_id=request['attempt_id'],task_id=request['task_id'])
@@ -174,6 +176,7 @@ def receive(service, db, request, message, *, work=None):
             else:
                 plan['runs'].append(receipt)
         change = {'ref':ref,'id':'plan-change:'+uid(), 'at':now, 'who':plan['partner'] or plan['provider'],
+                  'title':plan['title'],'type':plan['type'],
                   'what':'调整安排' if previous else '制定安排', 'text':fields['brief'],'when':fields['when'],
                   'status':{'COMPLETE':'已完成','CANCELLED':'已取消'}.get(state,'已登记')}
         service.collaboration.put(db, PLAN, plan)

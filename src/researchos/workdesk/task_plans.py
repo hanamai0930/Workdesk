@@ -100,4 +100,4 @@ class TaskPlans:
                 f"\n以下内容仅供讨论，请先和我核对，等我确认后再开始工作。\n\n{row['body']}")
         if len(body) > 16000:
             raise ValueError('草稿与本条消息合计超过 16000 字，请精简后再发送。')
-        return body
+        return body, row['title']

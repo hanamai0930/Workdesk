@@ -44,23 +44,27 @@ const pendingKeys=()=>coreClient.uncertainCommands().filter(item=>item.kind==='a
 function useDirectory({disabled,onRefresh,onBusy,refreshRevision}:Controls,recovered:(receipt:Receipt&{provider:string;action:string})=>void) {
   const [catalog,setCatalog]=useState<Catalog|null>(null),[credits,setCredits]=useState<Credit[]>([]);
   const [busy,setBusy]=useState(false),[failed,setFailed]=useState(false),[pending,setPending]=useState(pendingKeys);
+  const [reading,setReading]=useState(false),[creditFailed,setCreditFailed]=useState(false);
   const [notice,setNotice]=useState(''),[error,setError]=useState('');
   const reads=useRef(coreClient.createReadScope()),active=useRef(false),lock=useRef(false);
   const reload=useCallback(async()=>{
     const read=reads.current.begin();
-    setFailed(false);
+    setReading(true);
     try {
       if(!coreClient.identity())await coreClient.loadIdentity(read.signal);
       const next=await coreClient.request<Catalog>('v1/api-keys',{signal:read.signal});
       if(!read.isCurrent())return;
       if(!Array.isArray(next.keys)||!next.providers?.length)throw new Error('invalid catalog');
-      setCatalog(next);setCredits([]);setPending(pendingKeys());
+      setCatalog(next);setPending(pendingKeys());setFailed(false);
       // The catalog registers existing local keys before the first quota read.
       void coreClient.request<{api_credits:Credit[]}>('v1/settings-usage?days=7&scope=quotas',{signal:read.signal})
-        .then(result=>{if(read.isCurrent())setCredits(result.api_credits||[]);}).catch(()=>{});
+        .then(result=>{
+          if(!Array.isArray(result.api_credits))throw new Error('invalid credit list');
+          if(read.isCurrent()){setCredits(result.api_credits);setCreditFailed(false);}
+        }).catch(()=>{if(read.isCurrent())setCreditFailed(true);});
     } catch {
-      if(read.isCurrent()){setFailed(true);setCatalog(null);}
-    }
+      if(read.isCurrent())setFailed(true);
+    }finally{if(read.isCurrent())setReading(false);}
   },[]);
   useEffect(()=>{
     active.current=true;void reload();
@@ -68,7 +72,7 @@ function useDirectory({disabled,onRefresh,onBusy,refreshRevision}:Controls,recov
   },[reload,refreshRevision]);
   useEffect(()=>()=>{if(lock.current)onBusy?.(false);},[onBusy]);
   function clear(){setError('');setNotice('');}
-  const blocked=disabled||busy||!catalog||pending.length>0;
+  const blocked=disabled||busy||reading||failed||!catalog||pending.length>0;
   async function run(action:()=>Promise<string>,checking=false) {
     if(lock.current||(!checking&&blocked))return;
     lock.current=true;setBusy(true);onBusy?.(true);clear();
@@ -88,7 +92,7 @@ function useDirectory({disabled,onRefresh,onBusy,refreshRevision}:Controls,recov
     }
   }
   const feedback=<>
-    {failed?<div role="alert">密钥列表读取失败。<Button variant="outline" type="button" onClick={()=>void reload()}>重新读取</Button></div>:
+    {failed||creditFailed?<div role="alert">{failed?'密钥列表读取失败。':'额度读取失败。'}{catalog&&'部分信息可能仍是上次的结果。'}<Button variant="outline" type="button" disabled={reading||busy} onClick={()=>void reload()}>重新读取</Button></div>:
       !catalog&&<p role="status">正在读取密钥…</p>}
     {notice&&<p role="status">{notice}</p>}
     {error&&<p role="alert">{error}</p>}

@@ -28,6 +28,9 @@ export function SettingsInbox({showFailures=true}: {showFailures?:boolean}){
     return()=>window.removeEventListener('workdesk:installed-partners',refresh);
   },[]);
   const [projects,setProjects]=useState<{id:string;name:string}[]>([]);
+  const [projectError,setProjectError]=useState(''),[noticeError,setNoticeError]=useState('');
+  const [projectRetry,retryProjects]=useState(0);
+  const [loading,setLoading]=useState(true);
   const [project,setProject]=useState(''),[status,setStatus]=useState('OPEN'),[limit,setLimit]=useState(25);
   const [result,setResult]=useState<{status:string;project:string;items:Notice[];more:boolean}>();
   const current=result?.status===status&&result.project===project?result:undefined;
@@ -39,11 +42,12 @@ export function SettingsInbox({showFailures=true}: {showFailures?:boolean}){
     async function loadProjects(){
       const all:{id:string;name:string}[]=[];let cursor='0',morePages=true;
       while(!signal.aborted&&morePages){const page=await coreClient.request<{projects:typeof all;cursor:string;has_more:boolean}>('v2/projects?limit=200&cursor='+cursor,{signal});
+        if(page.has_more&&(!page.cursor||page.cursor===cursor))throw Error('项目清单未读取完整，请刷新。');
         all.push(...page.projects);cursor=page.cursor;morePages=page.has_more;}
-      if(!signal.aborted)setProjects(all);
+      if(!signal.aborted){setProjects(all);setProjectError('');}
     }
-    loadProjects().catch(e=>{if(!signal.aborted)setError(String(e.message||e));});return()=>controller.abort();
-  },[]);
+    loadProjects().catch(e=>{if(!signal.aborted)setProjectError(String(e.message||e));});return()=>controller.abort();
+  },[projectRetry]);
   useEffect(()=>{
     const controller=new AbortController(),{signal}=controller;
     let timer:number|undefined;
@@ -60,14 +64,17 @@ export function SettingsInbox({showFailures=true}: {showFailures?:boolean}){
           }
         }
         const data=await coreClient.request<{notifications:Notice[];cursor:string;has_more:boolean}>('v2/notifications?'+q,{signal});
+        if(data.has_more&&(!data.cursor||data.cursor===cursor))throw Error('通知未读取完整，请刷新。');
         rows.push(...data.notifications);cursor=data.cursor;hasMore=data.has_more;
       }
-      if(!signal.aborted)setResult({status,project,items:rows,more:hasMore});
+      if(!signal.aborted){setResult({status,project,items:rows,more:hasMore});setNoticeError('');}
     };
     const refresh=async()=>{
-      try{await read();}catch(e){if(!signal.aborted)setError(e instanceof Error?e.message:String(e));}
+      try{await read();}catch(e){if(!signal.aborted)setNoticeError(e instanceof Error?e.message:String(e));}
+      finally{if(!signal.aborted)setLoading(false);}
       if(!signal.aborted)timer=window.setTimeout(refresh,15000);
     };
+    setLoading(true);setNoticeError('');
     void refresh();
     return ()=>{controller.abort();window.clearTimeout(timer);};
   },[revision,status,project,limit,showFailures]);
@@ -83,8 +90,11 @@ export function SettingsInbox({showFailures=true}: {showFailures?:boolean}){
       <option value="">全部项目</option>{projects.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</NativeSelect>
       <NativeSelect aria-label="处理状态" value={status} onChange={e=>{setStatus(e.target.value);setLimit(25);}}>
         <option value="OPEN">待处理</option><option value="COMPLETED">已完成</option><option value="HANDLED">已处理</option></NativeSelect>
-      <Button variant="outline" onClick={()=>{setError('');setRevision(n=>n+1);}}>刷新收件箱</Button></div>
+      <Button variant="outline" aria-label="刷新收件箱" disabled={loading}
+        onClick={()=>{setError('');retryProjects(n=>n+1);setRevision(n=>n+1);}}>{loading?'刷新中…':'刷新收件箱'}</Button></div>
     {error&&<p role="alert">{error}</p>}
+    {projectError&&<p role="alert">项目清单读取失败。{projectError}</p>}
+    {noticeError&&<p role="alert">{current?'刷新失败，仍显示上次读取的通知。':'通知读取失败。'}{noticeError}</p>}
     <details className="wd-settings-card wd-inbox-create"><summary>新增待办或提醒</summary>
       <form onSubmit={e=>{e.preventDefault();void submit('notice.create',{category,title,project_id:project,task_id:task.trim(),
           ...(category==='reminder'?{due_at:Math.floor(new Date(due).getTime()/1000)}:{})});}}>
@@ -93,7 +103,7 @@ export function SettingsInbox({showFailures=true}: {showFailures?:boolean}){
         <label>关联任务标识（可选）<Input value={task} onChange={e=>setTask(e.target.value)}/></label>
         {category==='reminder'&&<label>提醒时间<Input required type="datetime-local" value={due} onChange={e=>setDue(e.target.value)}/></label>}
         <Button type="submit" disabled={busy||!project}>保存到所选项目</Button></form></details>
-    {!current&&!error&&<p className="wd-settings-empty" role="status">正在读取通知…</p>}
+    {!current&&loading&&<p className="wd-settings-empty" role="status">正在读取通知…</p>}
     {current&&!items.length&&<p className="wd-settings-empty">当前没有此范围的通知。</p>}
     {!!items.length&&<div className="wd-inbox-list">{items.map(n=>{
       const time=n.due_at||n.at;
@@ -122,7 +132,7 @@ export function SettingsInbox({showFailures=true}: {showFailures?:boolean}){
         </div>
       </article>;
     })}</div>}
-    {current?.more&&<Button variant="outline" onClick={()=>setLimit(n=>n+25)}>加载更多通知</Button>}
+    {current?.more&&<Button variant="outline" disabled={loading} onClick={()=>setLimit(n=>n+25)}>加载更多通知</Button>}
   </section>
 
   </>;

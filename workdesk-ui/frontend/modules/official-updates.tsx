@@ -34,6 +34,7 @@ function UpdatePolicy({policy,save,busy}:{policy:Policy;save:(p:Policy)=>Promise
 
 function VersionHistory({agent,disabled,change}:{agent:Agent;disabled:boolean;change:(v:LocalVersion)=>void}){
   const [entries,setEntries]=useState<LocalVersion[]>(),[selected,setSelected]=useState<LocalVersion>(),[error,setError]=useState('');
+  const [retry,setRetry]=useState(0);
   const confirm=useRef<HTMLButtonElement>(null),previous=useRef<HTMLButtonElement|null>(null);
   useEffect(()=>{
     const abort=new AbortController();
@@ -41,12 +42,12 @@ function VersionHistory({agent,disabled,change}:{agent:Agent;disabled:boolean;ch
       .then(values=>{if(!abort.signal.aborted)setEntries(values);})
       .catch(e=>{if(!abort.signal.aborted)setError(errorText(e));});
     return ()=>abort.abort();
-  },[agent.partner_id]);
+  },[agent.partner_id,retry]);
   useEffect(()=>{if(selected)confirm.current?.focus();},[selected]);
   function cancel(){setSelected(undefined);requestAnimationFrame(()=>previous.current?.focus());}
   return <section className="mc-versions" id={'versions-'+agent.partner_id} aria-label={agent.name+' 历史版本'}
     onKeyDown={e=>{if(selected&&e.key==='Escape'){e.preventDefault();cancel();}}}>
-    {error?<p role="alert">{error}</p>:!entries?<p role="status">正在读取本机版本…</p>:<>
+    {error?<p role="alert">{error} <button type="button" onClick={()=>{setError('');setRetry(n=>n+1);}}>重新读取历史版本</button></p>:!entries?<p role="status">正在读取本机版本…</p>:<>
       {entries.map(v=><div className="mc-version" key={v.release_id}>
         <strong title={v.release_id}>{v.version}{entries.some(x=>x!==v&&x.version===v.version)?' · '+v.release_id.slice(-8):''}</strong>
         <span>{v.prepared_at&&new Date(v.prepared_at).toLocaleDateString('zh-CN')}</span>
@@ -98,6 +99,7 @@ function TargetChoice({agent,disabled,apply}:{agent:Agent;disabled:boolean;apply
 export function OfficialUpdates(){
   const [expanded,setExpanded]=useState(''),[reason,setReason]=useState('');
   const [snapshot,setSnapshot]=useState<Snapshot>(),[release,setRelease]=useState(false),[error,setError]=useState(''),[busy,setBusy]=useState(false);
+  const [readError,setReadError]=useState('');
   useEffect(()=>{
     if(snapshot)window.dispatchEvent(new CustomEvent('workdesk:official-updates',{detail:{last_check_id:snapshot.last_check_id,agents:snapshot.agents}}));
   },[snapshot]);
@@ -111,9 +113,9 @@ export function OfficialUpdates(){
         const ticket=++version.current;
         try{const view=await core.request<Snapshot>(route,{signal:abort.signal});
           if(!abort.signal.aborted&&version.current===ticket){
-            setSnapshot(view);if(['CHECKING','APPLYING','WAITING_IDLE'].includes(view.state))delay=2200;
+            setSnapshot(view);setReadError('');if(['CHECKING','APPLYING','WAITING_IDLE'].includes(view.state))delay=2200;
           }
-        }catch(e){if(!abort.signal.aborted&&version.current===ticket)setError(errorText(e));}
+        }catch(e){if(!abort.signal.aborted&&version.current===ticket)setReadError(errorText(e));}
       }
       if(!abort.signal.aborted){clearTimeout(timer);timer=setTimeout(refresh,delay);}
     }
@@ -128,7 +130,7 @@ export function OfficialUpdates(){
     const key=JSON.stringify(action),id=retry.current?.key===key?retry.current.id:crypto.randomUUID();
     retry.current={key,id};
     try{const view=await core.request<Snapshot>(route,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({...action,id})});
-      retry.current=null;if(active.current){setSnapshot(view);if(action.action==='switch')setExpanded('');}
+      retry.current=null;if(active.current){setSnapshot(view);setReadError('');if(action.action==='switch')setExpanded('');}
     }catch(e){if(active.current)setError(errorText(e));}
     finally{editing.current=false;if(active.current){setBusy(false);wake.current();}}
   }
@@ -144,7 +146,9 @@ export function OfficialUpdates(){
   const running=!!snapshot&&['CHECKING','APPLYING'].includes(snapshot.state);
   return <section className="mc-card"><div className="mc-title"><h2>官方更新</h2>{release&&<a href="#settings/diagnostics">Workdesk 发行版更新</a>}</div>
     {error&&<p className="mc-error" role="alert">{error}</p>}
-    {!snapshot?<p role="status">正在读取更新记录…</p>:<>
+    {readError&&<p className="mc-error" role="alert">{readError}{snapshot&&' 显示上次读取的记录。'} <button type="button" disabled={busy} onClick={()=>wake.current()}>重新读取更新记录</button></p>}
+    {busy&&<p role="status">正在提交操作，请稍候…</p>}
+    {!snapshot?!readError&&<p role="status">正在读取更新记录…</p>:<>
       <p className="mc-dates">{snapshot.last_checked_at?'上次检查 '+date(snapshot.last_checked_at):'尚未完成首次检查'}
         {snapshot.policy.enabled&&snapshot.next_check_at>0?' · 下次检查 '+date(snapshot.next_check_at):''}</p>
       <div className="mc-actions"><button className="mc-primary" disabled={busy||running} onClick={()=>void act({action:'check'})}>立即检查</button></div>
@@ -156,7 +160,7 @@ export function OfficialUpdates(){
         <div className="mc-agent-row">
           <strong>{a.name||a.partner_id}</strong><span>{a.current_version?'当前 '+a.current_version:''}</span>
           {a.state==='AVAILABLE'&&snapshot.last_check_id&&a.targets?.length&&!running?
-            <TargetChoice key={snapshot.last_check_id+'/'+a.current_version} agent={a} disabled={busy}
+            <TargetChoice key={snapshot.last_check_id+'/'+a.current_version} agent={a} disabled={busy||!!readError}
               apply={target_version=>void act({action:'apply',check_id:snapshot.last_check_id,partner_id:a.partner_id,target_version})}/>:
             running?<small>{status(snapshot.state)}</small>:
         ['NEEDS_ADAPTATION','FAILED','DISABLED'].includes(a.state)?
@@ -183,7 +187,7 @@ export function OfficialUpdates(){
             </div>
           </section>}
         {expanded===a.partner_id&&<VersionHistory key={[a.partner_id,snapshot.state,a.current_version,snapshot.last_checked_at].join('/')}
-          agent={a} disabled={busy||running||snapshot.state==='WAITING_IDLE'}
+          agent={a} disabled={busy||!!readError||running||snapshot.state==='WAITING_IDLE'}
           change={v=>void act({action:'switch',partner_id:a.partner_id,release_id:v.release_id,snapshot:v.snapshot})}/>}
       </li>)}</ul></section>}
     </>}

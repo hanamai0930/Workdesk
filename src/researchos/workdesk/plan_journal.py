@@ -73,8 +73,12 @@ def _brief(row):
     return row.get('brief') or row.get('goal') or row.get('content') or row.get('title') or '原计划未记录说明'
 
 
-def _snapshot(row):
-    return {'brief': _brief(row), 'when': _condition(row), 'title': row.get('title', '')}
+def _snapshot(row, *, history=False):
+    value = {'brief': _brief(row), 'when': _condition(row), 'title': row.get('title', '')}
+    # Retain the type at execution without changing existing revision digests.
+    if history and row.get('type') in TYPES:
+        value['type'] = row['type']
+    return value
 
 
 def pending(db, ref):
@@ -128,7 +132,8 @@ def _owner(db, kind, row):
         title = '伙伴安排'
     partner = NAMES.get(provider,provider) or ('合作伙伴' if item else '项目工具' if kind=='tool_schedule' else '原工作')
     return dict(origin=origin, title=title[:100], project_id=project, project=name[0] if name else '',
-                partner=row.get('partner') or partner, href=href, task_id=task, item_id=item)
+                partner=(NAMES.get(provider) if kind==PLAN else None) or row.get('partner') or partner,
+                href=href, task_id=task, item_id=item)
 
 
 def _note_status(note):
@@ -177,7 +182,7 @@ class PlanJournal:
         if not note:
             raise ValueError('请先填写补充或调整。')
         change = {'id':'plan-note:'+uid(), 'ref':p['ref'], 'created':time.time(), 'text':note,
-                  'source':p['revision'], 'before':_snapshot(row)}
+                  'source':p['revision'], 'before':_snapshot(row, history=True)}
         self.c.put(db, NOTE, change)
         return {'id':change['id'],'no_dispatch':True}
 
@@ -230,9 +235,13 @@ class PlanJournal:
                 for note in notes.get(ref, []):
                     changes.append({'ref':ref, 'id':note['id'], 'at':note['created'], 'who':'我', 'what':'补充或调整',
                                     'text':note['text'], 'status':_note_status(note),
+                                    'title':note['before'].get('title') or entry['title'],
+                                    'category':TYPES.get(note['before'].get('type'),entry['category']),
                                     'when':note['before']['when']})
                 if kind==PLAN:
-                    changes.extend(versions.get(ref,[]))
+                    for version in versions.get(ref,[]):
+                        changes.append({**version, 'category':TYPES.get(version.get('type'),entry['category']),
+                                        'who':'我' if version['who']=='我' else entry['partner']})
                 else:
                     changes.append({'ref':ref,'id':'created:'+ref,'at':entry['created'],'who':'原记录',
                                     'what':'原有安排','text':entry['brief'],'when':entry['when'],'status':'已登记'})
@@ -240,6 +249,8 @@ class PlanJournal:
                     at = _at(run.get('at') or run.get('finished'))
                     state = run.get('state')
                     link = run.get('href') or meta['href']
+                    if kind==PLAN and not meta['href']:
+                        link = ''
                     if run.get('attempt_id'):
                         info = db.execute('SELECT state,started FROM attempts WHERE id=? AND task_id=?',
                                           (run['attempt_id'],run.get('task_id'))).fetchone()
@@ -250,6 +261,7 @@ class PlanJournal:
                     snapshot = run.get('snapshot') or {}
                     history.append({'ref':ref,'id':str(run.get('round_id') or run.get('attempt_id') or ref+':'+str(i)),
                                     'at':at,'who':entry['partner'],'what':snapshot.get('title') or entry['title'],
+                                    'category':TYPES.get(snapshot.get('type'),entry['category']),
                                     'result':run.get('result') or '', 'text':snapshot.get('brief') or '旧记录未保留当时的安排。',
                                     'when':snapshot.get('when') or '', 'href':link,'status':STATES.get(state,'结果未知')})
         plans.sort(key=lambda p: (bool(p['pending']),p['created'] or 0),reverse=True)

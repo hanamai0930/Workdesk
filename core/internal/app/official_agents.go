@@ -287,6 +287,11 @@ func replaceAgentConnection(s *storage.Session, old map[string]any, release comp
 		}
 	}
 	next["id"], next["state"], next["release_id"], next["release_snapshot"] = ID(), "SAVED_UNVERIFIED", release.ID, partnerReleaseView(release)
+	return saveReplacementConnection(s, old, next)
+}
+
+// Manual version switches and official updates preserve the same task history.
+func saveReplacementConnection(s *storage.Session, old, next map[string]any) error {
 	next["previous_connection_id"] = old["id"]
 	if err := putPartner(s, "connection", next); err != nil {
 		return err

@@ -357,7 +357,7 @@ class WorkspaceChats:
         if 'task_plan' in payload:
             if 'cooperation' in payload or 'delivery_source' in payload or forwarded is not None:
                 raise ValueError('任务草稿仅供当前对话讨论，请单独发送。')
-            text = self.s.ui_features.task_plans.append_for_discussion(
+            text, plan_title = self.s.ui_features.task_plans.append_for_discussion(
                 db, payload['task_plan'], self.chat(db, payload['chat_id']), user_text)
         bindings = {}
         mentions = workspace_chat_api.resolve_members(self.s, db, raw, 'work' if 'cooperation' in payload else side, bindings=bindings) if raw else []
@@ -385,6 +385,7 @@ class WorkspaceChats:
             msg['scheduled_by'] = scheduled_by
         if 'task_plan' in payload:
             msg['task_plan'] = True
+            msg['task_plan_title'] = plan_title
         scope = payload.get('memory_scope', 'auto')
         if providers:
             if scope == 'pair' and len(providers) != 1:

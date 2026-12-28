@@ -158,9 +158,11 @@ class Gateway:
             raw=canonical(body).encode()
             request=Request(ENDPOINTS[self.task['spec']['provider']],data=raw,
                             headers={'Content-Type':'application/json','Authorization':'Bearer '+self.secret.reveal_for_provider()})
+            sent=False
             try:
                 remaining=self.attempt['deadline']-time.time()-5
                 if remaining<=0:raise ValueError('Task deadline before send')
+                sent=True
                 response=urlopen(request,timeout=min(25,remaining));self.responses.append(response)
                 mime=response.headers.get('Content-Type','application/json')
                 handler.send_response(200);handler.send_header('Content-Type',mime);handler.end_headers()
@@ -176,7 +178,6 @@ class Gateway:
                                 try:
                                     item=json.loads(text)
                                     if isinstance(item.get('model'),str):served_models.add(item['model'][:200])
-                                    if item.get('usage'):usage=item['usage']
                                     for choice in item.get('choices',[]):
                                         if choice.get('finish_reason') is not None:
                                             finished=True;termination.append(choice['finish_reason'])
@@ -184,6 +185,8 @@ class Gateway:
                                         if (choice.get('delta') or {}).get('reasoning_content'):reasoning_observed=True
                                         if isinstance(piece,str) and content_size+len(piece)<=32768:
                                             content.append(piece);content_size+=len(piece)
+                                    if finished and item.get('usage') is not None:
+                                        usage=item['usage']
                                 except ValueError:pass
                         if client_open:
                             try:handler.wfile.write(line);handler.wfile.flush()
@@ -209,7 +212,7 @@ class Gateway:
             except Exception as exc:
                 from .api_credit import settle
                 with self.store.write() as db:
-                    settle(db,identity,None,body.get('model'))
+                    settle(db,identity,None,body.get('model'),sent=sent)
                 self.store.event(self.task['id'],self.attempt['id'],'model_request_unknown',{'id':identity,'class':type(exc).__name__})
                 # UNKNOWN reservation remains, so SDK retries are refused locally.
                 raise

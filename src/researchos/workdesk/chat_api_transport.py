@@ -45,6 +45,11 @@ def stream(provider, secret, body, stop, opened):
     try:
         for chunk in _stream(endpoint, secret, payload, stop, opened):
             if stop.is_set():
+                # A final usage frame may have been read just before stop.
+                # Pass only accounting fields to the caller, never late text.
+                if isinstance(chunk, dict) and isinstance(chunk.get('usage'), dict):
+                    yield {'usage':chunk['usage'], 'choices':[
+                        {'finish_reason':c.get('finish_reason')} for c in chunk.get('choices', [])]}
                 return
             if not isinstance(chunk, dict):
                 raise ValueError

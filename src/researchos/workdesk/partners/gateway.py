@@ -342,12 +342,17 @@ class RunGateway:
         if self.credit is not None and wire != 'models' and operation != 'countTokens':
             # This lock is per worker and held until the single, final receipt.
             # The database reservation independently excludes other workers.
-            from ..api_credit import EXHAUSTED, UNKNOWN, UNMETERED
+            from ..api_credit import EXHAUSTED, UNKNOWN, UNMETERED, limit_request
             with self.credit_lock:
                 if self.closed.is_set():
                     return
                 error = (UNKNOWN if self.credit.get('uncertain') else EXHAUSTED if self.credit['remaining'] == '0'
                          else UNMETERED if wire in ('search','fetch') else '')
+                if not error:
+                    try:
+                        limit_request(self.credit, body, self.model, wire)
+                    except ValueError as exc:
+                        error = str(exc)
                 if error:
                     self.emit(type='event', kind='api_credit_blocked', message=error, **common)
                     return handler.send_json(402, {'error': {'message':error}})

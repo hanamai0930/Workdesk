@@ -78,29 +78,28 @@ func mergeConnectionSetup(legacy, snapshot map[string]any) map[string]any {
 		}
 	}
 	accounts := map[string]map[string]any{}
-	seenOfficial := map[string]bool{}
-	for _, account := range connectionObjects(snapshot["accounts"]) {
-		if account["kind"] == "official_login" {
-			id := str(account["partner_id"])
-			if !seenOfficial[id] {
-				work[id] = false
-				seenOfficial[id] = true
-			}
-		}
-	}
 	for _, account := range connectionObjects(snapshot["accounts"]) {
 		accounts[str(account["id"])] = account
-		if account["kind"] == "official_login" && account["state"] != "DISCONNECTED" && (account["auth_state"] == "AUTHENTICATED" || account["state"] == "AUTHENTICATED") {
-			work[str(account["partner_id"])] = true
+		if account["kind"] == "official_login" {
+			work[str(account["partner_id"])] = false
 		}
 	}
 	apiByPartner := map[string]map[string]bool{}
 	for _, connection := range connectionObjects(snapshot["connections"]) {
-		if connection["route"] != "api" || connection["state"] == "DISABLED" {
+		if connection["superseded_by"] != nil || connection["state"] == "DISABLED" || connection["state"] == "DISCONNECTED" || connection["state"] == "REMOVED" {
 			continue
 		}
 		account := accounts[str(connection["account_id"])]
-		if account == nil || account["partner_id"] != connection["partner_id"] || account["state"] == "DISCONNECTED" || account["key_ready"] != true {
+		if account == nil || account["partner_id"] != connection["partner_id"] || account["state"] == "DISCONNECTED" || account["state"] == "DISABLED" || account["state"] == "REMOVED" {
+			continue
+		}
+		if connection["route"] == "account" && account["kind"] == "official_login" {
+			if account["auth_state"] == "AUTHENTICATED" || (account["auth_state"] == nil && account["state"] == "AUTHENTICATED") {
+				work[str(account["partner_id"])] = true
+			}
+			continue
+		}
+		if connection["route"] != "api" || account["key_ready"] != true {
 			continue
 		}
 		provider := str(connection["api_provider"])

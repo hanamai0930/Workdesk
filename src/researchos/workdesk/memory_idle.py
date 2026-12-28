@@ -241,9 +241,10 @@ class _Review(threading.Thread):
             if db.execute('SELECT 1 FROM collaboration WHERE id=?', (receipt['id'],)).fetchone():
                 return ''
             receipt['model_requested_at'] = pricing_now() if issuer == 'deepseek' else time.time()
-            from .api_credit import binding_id, reserve
+            from .api_credit import binding_id, chat_receipt, reserve
+            from .chat_context import count
             receipt['api_key_id'] = binding_id(issuer, binding)
-            reserve(db, issuer, binding, receipt['id'], 'idle')
+            reserve(db, issuer, binding, receipt['id'], 'idle', body=body, input_tokens=count(body['messages']))
             self.s.collaboration.put(db, 'memory_idle_usage', receipt)
         self.receipt = receipt
         text, finish = '', None
@@ -252,13 +253,8 @@ class _Review(threading.Thread):
                 receipt.pop('model_requested_at')
                 return ''
             for chunk in transport(key, body, self.stop, self.opened):
-                if isinstance(chunk.get('usage'), dict):
-                    usage = chunk['usage']
-                    receipt['usage'] = {k: usage[k] for k in ('prompt_tokens','completion_tokens','total_tokens',
-                        'prompt_cache_hit_tokens','prompt_cache_miss_tokens') if type(usage.get(k)) is int and usage[k] >= 0}
-                    cached = (usage.get('prompt_tokens_details') or {}).get('cached_tokens')
-                    if type(cached) is int and cached >= 0:
-                        receipt['usage']['prompt_tokens_details'] = {'cached_tokens':cached}
+                if chunk.get('usage') is not None:
+                    receipt['usage'] = chat_receipt(chunk, finish)
                 if self.stop.is_set():
                     break
                 if chunk.get('error'):

@@ -2904,7 +2904,7 @@
       <a href="#projects/tasks">打开任务总览</a></section>`};
     const selected=route.detailItem?rows.find(item=>item.id===route.detailItem):rows[0];
     if(!selected)throw Error('这条任务与当前独立 Work 没有关联。');
-    const [response,projects]=await Promise.all([S.request('work-items?'+new URLSearchParams({id:selected.id})),S.request('projects')]);
+    const [response,projects]=await Promise.all([S.request('work-items?'+new URLSearchParams({id:selected.id})),S.request('projects?view=choices')]);
     const item=response.work_items.find(row=>row.id===selected.id);
     if(!item)throw Error('找不到已关联的任务。');
     return {item,markup:`<section class="wd-detail-panel wd-independent-settings" data-independent-item-id="${h(item.id)}">
@@ -3038,7 +3038,7 @@
     if(lightweight)params.set('view','controls');
     const [data,projects,records,resources,scenes]=await Promise.all([
       projectTasks||S.request(c.id?'work-items?'+params:c.project?'work-items/history?'+params:'work-items/history'),
-      S.request('projects'),
+      S.request('projects?view=choices'),
       c.project?S.request('record-catalog?'+new URLSearchParams({scope:'project',project:c.project,limit:'100'})):null,
       c.id?S.request('execution-resources?'+new URLSearchParams({item:c.id})):null,
       c.id&&!lightweight?S.request('scenes'):null

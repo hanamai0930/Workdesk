@@ -112,10 +112,13 @@ func TestAPICreditProjectlessReservationLateReceiptAndRepeatedSettlement(t *test
 	}
 	creditEvent(t, a, r, "model_usage", "17")
 	creditEvent(t, a, r, "model_usage", "0")
+	if p := readCredit(t, a); p["remaining"] != "17" || p["hold"] != r["id"] || number(p["revision"]) != 3 {
+		t.Fatalf("live ledger must reflect the first receipt, while retaining this run's hold: %v", p)
+	}
 	finishCreditRun(t, a, r, "STOPPED_RUNTIME")
 	finishCreditRun(t, a, r, "STOPPED_RUNTIME")
 	p := readCredit(t, a)
-	if p["remaining"] != "17" || p["hold"] != nil || number(p["revision"]) != 3 {
+	if p["remaining"] != "17" || p["hold"] != nil || number(p["revision"]) != 4 {
 		t.Fatalf("invalid settlement: %v", p)
 	}
 	second := creditRun("another", "b", "api")
@@ -137,8 +140,36 @@ func TestAPICreditProjectlessReservationLateReceiptAndRepeatedSettlement(t *test
 	}
 }
 
+func TestAPICreditRejectedInputRetainsBalanceAndPointsToNamedKey(t *testing.T) {
+	a := creditFixture(t)
+	run := creditRun("project", "a", "api")
+	policy := readCredit(t, a)
+	policy["binding"], policy["label"] = run["secret_version"], "DeepSeek · 研究"
+	if err := a.write(func(s *storage.Session) error {
+		return putMemoryObject(s, "api_credit", "source", policy)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := submitCreditRun(a, run); err != nil {
+		t.Fatal(err)
+	}
+	if err := a.partnerEvent(str(run["id"]), map[string]any{"type": "event", "kind": "api_credit_blocked",
+		"message": "该 API 来源的剩余额度不足，未发出本次请求。"}); err != nil {
+		t.Fatal(err)
+	}
+	finishCreditRun(t, a, run, "STOPPED_RUNTIME")
+	if p := readCredit(t, a); p["remaining"] != "50" || p["hold"] != nil || p["uncertain"] != nil {
+		t.Fatalf("invalid no-send outcome: %v", p)
+	}
+	saved := readPartnerObject(t, a, "run", str(run["id"]))
+	if !strings.Contains(str(saved["api_credit_notice"]), "DeepSeek · 研究 · 该 API 来源的剩余额度不足") ||
+		saved["api_credit_href"] != "#settings/usage/budget/deepseek/"+apiKeyID("deepseek", str(run["secret_version"])) {
+		t.Fatal(saved)
+	}
+}
+
 func TestAPICreditNoSendUnknownAndInvalidBalance(t *testing.T) {
-	for _, value := range []string{"", "99", "-1", "0.00000000000001"} {
+	for _, value := range []string{"", "99", "-1", "0.5", "0.00000000000001"} {
 		t.Run("balance="+value, func(t *testing.T) {
 			a := creditFixture(t)
 			r := creditRun("p1", "a", "api")

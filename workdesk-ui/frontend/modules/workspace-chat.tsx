@@ -467,6 +467,14 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
   const pure=chat?.project_id===null||project?.kind==='pure';
   const chatOnly=pure||starting;
   const work=workData?.chatId===view.chatId?workData.value:noWork;
+  // The directory can resolve before the room and its work records. Read the
+  // plan once they arrive, then follow state changes even when row counts stay put.
+  const planReady=!!(room||roomError)&&(chatOnly||workData?.chatId===view.chatId||!!workError);
+  const planVersion=useMemo(()=>JSON.stringify([room?.revision,
+    work.tasks.filter(item=>item.origin.channel===view.channel).map(item=>[item.id,item.state,item.active_attempt_id,item.answered_at]),
+    work.collaborations?.filter(item=>item.origin.channel===view.channel).map(team=>[team.id,team.state,team.turns?.map(turn=>[turn.id,turn.state])]),
+    work.receipts.filter(item=>item.channel===view.channel).map(item=>item.id),
+  ]),[room?.revision,view.channel,work]);
   const decisionWorks=[...work.tasks,...(work.followups||[])];
   const decisionQuery=new URLSearchParams({chat_id:view.chatId,...(decisionWork?{work_id:decisionWork}:{})}).toString();
   const decisions=decisionData?.query===decisionQuery?decisionData.value.decisions:undefined;
@@ -1459,8 +1467,12 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
         transferableRequest():undefined;
       const original=source&&!source.work_id?source:undefined;
       const originalMember=original?.mentions?.length===1?original.mentions[0]:undefined;
+      // The frozen draft and partner reply are already quoted. Reusing the
+      // discussion prompt as a work instruction would reopen the draft picker.
+      const draftTitle=original?.task_plan?Array.from(original.task_plan_title||'草稿讨论').slice(0,80).join(''):undefined;
       const prepared:Draft={...chatDraft,handoff:true,
-        title:chatDraft.title||(original&&refersToLastTurn(chatDraft.text)?Array.from(original.text.trim().replace(/\s+/g,' ')).slice(0,80).join(''):undefined),followup:'',text:chatDraft.text.trim()?chatDraft.text:original?.text||'',
+        title:chatDraft.title||draftTitle||(original&&refersToLastTurn(chatDraft.text)?Array.from(original.text.trim().replace(/\s+/g,' ')).slice(0,80).join(''):undefined),
+        followup:'',text:chatDraft.text.trim()?chatDraft.text:draftTitle?'请按刚才讨论的草稿要求开始工作。':original?.text||'',
         ...(originalMember&&!chatDraft.recipients.length?{recipients:[originalMember.provider],configurations:originalMember.api_reason?chatDraft.configurations:{
           [originalMember.provider]:{id:originalMember.connection_id,revision:originalMember.connection_revision,
             model:originalMember.model,effort:originalMember.effort},...chatDraft.configurations}}:{}),
@@ -1910,8 +1922,8 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
               </section>)}
               {replyCards(replies)}
             </>}
-          {chat?.id&&<PlanNotices key={destination} chat={chat.id} channel={view.channel} side={side}
-            version={String(room?.revision)+'/'+String(visibleTimeline.length)} disabled={blocked}/>}
+          {chat?.id&&planReady&&<PlanNotices key={destination} chat={chat.id} channel={view.channel} side={side}
+            version={planVersion} disabled={blocked}/>}
         </div>
       </div>
       {requests.length>0&&<div className="wd-reply-attention" role="group" aria-label="需要你处理的回复">

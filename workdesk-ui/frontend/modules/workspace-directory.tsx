@@ -9,7 +9,9 @@ export function ProjectDirectory({project,refresh,onClose}:{project:Project;refr
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
   const owner='workspace-directory:'+project.id;
-  const [unknown,setUnknown]=useState(()=>coreClient.uncertainCommands(owner)[0]?.id);
+  const pending=()=>coreClient.uncertainCommands(owner).find(c=>c.kind==='workspace-location.directory')?.id;
+  const [unknown,setUnknown]=useState(pending);
+  const [picking,setPicking]=useState(false);
   const directories=project.directories||[{id:'primary',path:project.root,primary:true}];
   const formal=!project.kind||project.kind==='formal';
   useLayoutEffect(()=>{dialog.current?.showModal();},[]);
@@ -18,7 +20,7 @@ export function ProjectDirectory({project,refresh,onClose}:{project:Project;refr
     lock.current=true;setBusy(true);setError('');
     try{await action();}
     catch(e){setError(e instanceof Error?e.message:String(e));}
-    finally{setUnknown(coreClient.uncertainCommands(owner)[0]?.id);setBusy(false);lock.current=false;}
+    finally{setUnknown(pending());setBusy(false);lock.current=false;}
   }
   async function changeDirectory(edit:{action:'add';path:string}|{action:'remove';directory_id:string}){
     try{
@@ -27,10 +29,12 @@ export function ProjectDirectory({project,refresh,onClose}:{project:Project;refr
   }
   function add(){
     void perform(async()=>{
-      const response=await fetch('api/pick-directory',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
-      const result=await response.json();
-      if(!response.ok)throw Error(result.error||'未能选择文件夹。');
-      if(result.path&&dialog.current?.open)await changeDirectory({action:'add',path:result.path});
+      const original=location.href;
+      setPicking(true);
+      try{
+        const result=await coreClient.request<{path:string|null}>('pick-directory',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+        if(result.path&&dialog.current?.open&&location.href===original)await changeDirectory({action:'add',path:result.path});
+      }finally{setPicking(false);}
     });
   }
   function open(entry:ProjectDirectoryEntry){
@@ -65,7 +69,7 @@ export function ProjectDirectory({project,refresh,onClose}:{project:Project;refr
             onClick={()=>void perform(()=>changeDirectory({action:'remove',directory_id:entry.id}))}><X/></button>}
         </li>;
       })}</ul>
-      {formal&&<button className="chip wd-add-directory" type="button" disabled={busy||!!unknown} onClick={add}><FolderPlus size={16}/>添加文件夹</button>}
+      {formal&&<button className="chip wd-add-directory" type="button" disabled={busy||!!unknown} onClick={add}><FolderPlus size={16}/>{picking?'正在选择文件夹…':'添加文件夹'}</button>}
       {error&&<p role="alert">{error}</p>}{unknown&&<button className="chip" type="button" disabled={busy} onClick={()=>void perform(async()=>{
         const result=await coreClient.receipt(unknown);
         if(result.state!=='RECORDED')throw Error('目录操作仍待核对。');refresh();

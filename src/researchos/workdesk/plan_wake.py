@@ -7,6 +7,7 @@ from .plan_journal import PLAN, CHANGE, _get, _rows, _ref, _scope, _snapshot, _r
 
 def _change(c, db, plan, label):
     c.put(db, CHANGE, {'id':'plan-change:'+uid(),'ref':_ref(PLAN,plan['id']), 'who':'我',
+                       'title':plan['title'],'type':plan['type'],
                        'what':label,'at':time.time(),'status':plan['trigger'],
                        'text':plan['brief'],'when':plan['when']})
 
@@ -112,7 +113,7 @@ def fire(journal,db,p):
     if not task:
         raise ValueError('无法确认本轮身份。')
     revision=uid()
-    row['runs'].append({'original_revision':_revision(PLAN,row,[]),'issued_revision':revision,'at':at,'task_id':task[0],'attempt_id':attempt,'snapshot':_snapshot(row),
+    row['runs'].append({'original_revision':_revision(PLAN,row,[]),'issued_revision':revision,'at':at,'task_id':task[0],'attempt_id':attempt,'snapshot':_snapshot(row, history=True),
                         'wake':True,'href':_href(row['origin'],row.get('work_id'),receipt.get('message_id'))})
     timer['remaining']-=1
     if timer['remaining']:

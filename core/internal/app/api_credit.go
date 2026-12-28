@@ -74,12 +74,13 @@ func reservePartnerCredit(s *storage.Session, run map[string]any) error {
 // balance. A duplicate, late or incomplete receipt cannot create credit.
 func observePartnerCredit(run, event map[string]any) {
 	credit, _ := run["api_credit"].(map[string]any)
-	if credit == nil || event["type"] != "event" {
+	if credit == nil || credit["settled"] == true || event["type"] != "event" {
 		return
 	}
 	id := str(event["request_id"])
 	switch event["kind"] {
 	case "api_credit_blocked":
+		credit["blocked"] = event["message"]
 		run["stop_requested"] = true
 		run["state"] = "STOP_REQUESTED"
 		run["error"] = event["message"]
@@ -111,11 +112,13 @@ func observePartnerCredit(run, event map[string]any) {
 		}
 		old, _ := new(big.Rat).SetString(str(credit["remaining"]))
 		next, _ := new(big.Rat).SetString(remaining)
-		if old == nil || next == nil || next.Cmp(old) > 0 {
+		if old == nil || next == nil || next.Cmp(old) > 0 || (credit["mode"] == "tokens" && !next.IsInt()) {
 			credit["uncertain"] = true
 			return
 		}
-		credit["remaining"] = remaining
+		if next.Cmp(old) < 0 {
+			credit["remaining"], credit["balance_changed"] = remaining, true
+		}
 	}
 }
 
@@ -125,7 +128,8 @@ func settlePartnerCredit(s *storage.Session, run map[string]any) error {
 		return nil
 	}
 	state := str(run["state"])
-	if !terminalPartner(state) && !(state == "ORPHANED_UNKNOWN" && run["local_exit_confirmed"] == true) {
+	final := terminalPartner(state) || (state == "ORPHANED_UNKNOWN" && run["local_exit_confirmed"] == true)
+	if !final && credit["balance_changed"] != true {
 		return nil
 	}
 	id := str(credit["id"])
@@ -140,16 +144,24 @@ func settlePartnerCredit(s *storage.Session, run map[string]any) error {
 	if policy["hold"] != run["id"] || policy["channel"] != "native" {
 		return nil
 	}
-	delete(policy, "hold")
-	delete(policy, "channel")
+	delete(credit, "balance_changed")
 	policy["revision"] = number(policy["revision"]) + 1
 	policy["remaining"] = credit["remaining"]
+	if !final {
+		// Publish confirmed spending in the same transaction as the receipt.
+		// Keep the exclusive hold across tools and follow-up requests.
+		return putMemoryObject(s, "api_credit", id, policy)
+	}
+	delete(policy, "hold")
+	delete(policy, "channel")
 	notice := ""
 	if credit["uncertain"] == true || str(credit["pending"]) != "" || state == "ORPHANED_UNKNOWN" {
 		policy["uncertain"] = true
 		notice = apiCreditUnknown
 	} else if credit["remaining"] == "0" {
 		notice = apiCreditEmpty
+	} else if blocked := str(credit["blocked"]); blocked != "" {
+		notice = blocked
 	}
 	if notice != "" {
 		href := "#settings/usage/budget"
