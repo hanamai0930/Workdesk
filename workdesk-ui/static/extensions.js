@@ -35,19 +35,32 @@
     if(!v.catalogs.has(category))v.catalogs.set(category,{query:'',page:1});
     return v.catalogs.get(category);
   }
+  function userSkills(query){
+    const catalog=v.data.user_skills,term=query.trim().toLocaleLowerCase();
+    const names=(catalog?.names||[]).filter(name=>name.toLocaleLowerCase().includes(term));
+    const local=new Set(caps().flatMap(row=>row.skills.map(skill=>skill.name.toLocaleLowerCase())));
+    return `<section class="ex-user-skills" aria-label="本机用户技能">
+      <div class="ex-card-title"><h3>本机用户技能 · 只读（${names.length}）</h3>${btn('刷新','refresh')}</div>
+      ${names.length?`<ul>${names.map(name=>`<li><strong>${h(name)}</strong><small>${local.has(name.toLocaleLowerCase())?'本库另有同名技能':'本库无同名技能'}</small></li>`).join('')}</ul>`:''}
+      ${note('仅查看 ~/.agents/skills 下含 SKILL.md 的文件夹。'+(names.length?'来源仓库、版本和本轮可用性尚未核实。':
+        catalog?.complete?(term?'没有匹配的用户技能。':'未发现用户技能。'):''))}
+      ${catalog?.complete?'':`<p class="ex-warning">未能完整核对用户目录。仅检查前 128 项，跳过链接和无法访问的文件。</p>`}
+    </section>`;
+  }
   function catalogResults(category){
     const view=viewState(category),entries=matching(category,view.query);
     const pages=Math.max(1,Math.ceil(entries.length/pageSize));
     view.page=Math.max(1,Math.min(pages,view.page));
     const rows=entries.slice((view.page-1)*pageSize,view.page*pageSize);
     const glyph=category==='mcp'?'link':category==='skills'?'document':'plug';
-    return `<p class="ex-catalog-count" role="status">${view.query.trim()?'找到':'共'} ${entries.length} 项</p>${rows.length?`<ul class="ex-catalog-grid">${rows.map(({row,description})=>
+    return (category==='skills'?userSkills(view.query)+'<h3>本库已导入</h3>':'')+
+      `<p class="ex-catalog-count" role="status">${view.query.trim()?'找到':'共'} ${entries.length} 项</p>${rows.length?`<ul class="ex-catalog-grid">${rows.map(({row,description})=>
       `<li class="ex-catalog-card" data-ext-record="${h(row.id)}">
         <a href="#extensions/${category}/view/${encodeURIComponent(row.id)}" aria-label="${h(row.name)}"><span class="ex-catalog-icon">${icon(glyph)}</span>
         <span><strong>${h(row.name)}</strong><small title="${h(description)}">${h(description)}</small></span></a>
         <button class="ex-catalog-switch" type="button" role="switch" aria-checked="${row.enabled}" aria-label="启用 ${h(row.name)}"
           data-ext="${category==='mcp'?'toggle-mcp':'toggle-bundle'}" data-id="${h(row.id)}"></button></li>`).join('')}</ul>`:
-       empty(view.query.trim()?'没有匹配的条目。':'暂无'+tabs[category]+'。')}`
+       empty(view.query.trim()?'没有匹配的条目。':category==='skills'?'本库尚未导入独立技能。':'暂无'+tabs[category]+'。')}`
       +(pages>1?`<nav class="ex-catalog-pages" aria-label="扩展列表分页"><span>第 ${view.page} / ${pages} 页</span>
         ${btn('上一页','catalog-page',view.page-1,view.page===1?'disabled':'')}${btn('下一页','catalog-page',view.page+1,view.page===pages?'disabled':'')}</nav>`:'');
   }
@@ -341,7 +354,7 @@
       $('#main').scrollTop=0;
       // These tabs and their detail views share a single versioned catalogue.
       // Editors, records, explicit refresh and commands always read afresh.
-      if(v.data&&!v.busy&&performance.now()<catalogUntil&&tab()!=='records'&&!['edit','add'].includes(route.split('/')[2])){
+      if(v.data&&!v.busy&&performance.now()<catalogUntil&&tab()!=='records'&&(tab()!=='skills'||v.data.user_skills)&&!['edit','add'].includes(route.split('/')[2])){
         draw();return;
       }
       $('#main').innerHTML='<div class="loading" role="status">正在读取扩展…</div>';
@@ -349,7 +362,8 @@
     currentRead=new AbortController();
     const options={signal:currentRead.signal},filter=tab()==='records'&&mcpHistory()&&v.taskFilter;
     try{
-      const [data,filtered]=await Promise.all([call(tab()==='records'?'extensions?view=history':'extensions',options),
+      const catalog=tab()==='records'?'extensions?view=history':tab()==='skills'?'extensions?view=skills':'extensions';
+      const [data,filtered]=await Promise.all([call(catalog,options),
         filter?call('extensions?view=history&task_id='+encodeURIComponent(filter),options):null]);
       if(seq!==v.seq||route!==location.hash||!route.startsWith('#extensions'))return;
       if(poll&&(v.edit||v.busy))return;
@@ -389,7 +403,11 @@
           tab()==='mcp'&&pending&&(detail===undefined||detail&&checking(detail))){
         v.timer=setTimeout(()=>{if(route===location.hash&&seq===v.seq&&!v.edit&&!v.busy)void render(true);},1000);
       }
-    }catch(e){if(seq===v.seq&&location.hash===route)$('#main').innerHTML=errorPage(e.message);}
+    }catch(e){
+      if(seq!==v.seq||location.hash!==route)return;
+      if(!changed&&tab()==='skills'&&$('.ex-user-skills'))showError('刷新失败，已保留上次结果。'+e.message);
+      else $('#main').innerHTML=errorPage(e.message);
+    }
   }
   async function command(kind,payload,confirm){
     if(v.busy)return;v.busy=true;showError('');
@@ -463,7 +481,8 @@
       return;
     }
     if(action==='clear-filter'){v.taskFilter='';return render();}
-    if(action==='refresh')return render();if(action==='cancel'){v.edit=null;v.path='';v.error='';return draw();}
+    if(action==='refresh'){showError('');return render();}
+    if(action==='cancel'){v.edit=null;v.path='';v.error='';return draw();}
     if(action.startsWith('new-')){v.edit={type:action.slice(4),row:null};v.path='';v.error='';return draw();}
     if(action==='pick-program'||action==='pick-mcp-folder'){
       const form=el.closest('form'),program=action==='pick-program';

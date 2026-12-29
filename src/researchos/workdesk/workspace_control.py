@@ -3,7 +3,7 @@ import json
 import re
 import time
 
-from . import control_maintenance as maintenance, control_workspace as workspace, memory_privacy
+from . import control_intent as intent, control_maintenance as maintenance, control_workspace as workspace, memory_privacy
 from .store import ACTIVE, canonical, digest, uid
 
 KIND = 'workspace_control'
@@ -13,7 +13,7 @@ FIELDS = {'action','target','title','partner','content','change','version','quer
 LIFETIME = 3600
 MARKER = re.compile(r'^\s*(?:`{3}(?:json)?\s*)?WDCTRL/', re.I)
 OTHER = re.compile(r'^\s*WD(?:PLAN)?/', re.I)
-TOPIC = re.compile(r'工作区|workdesk|项目|聊天|对话|续篇|草稿|知识|资料|收藏|回收站|原话|伙伴|工作端|连接|安装|卸载|更新|回退|版本|停用|启用|权限|插件|扩展|技能|MCP|预设|提示词|工具|备份|恢复|用量|额度|密钥|停止|停下|接着聊|另开', re.I)
+TOPIC = re.compile(r'工作区|workdesk|项目|聊天|对话|群聊|私聊|新聊|个群|空聊|续篇|草稿|知识|资料|收藏|回收站|原话|伙伴|工作端|连接|安装|卸载|更新|回退|版本|停用|启用|权限|插件|扩展|技能|skills?|plugins?|MCP|预设|提示词|工具|备份|恢复|用量|额度|密钥|停止|停下|接着聊|另开', re.I)
 DISCUSSION = re.compile(r'仅讨论|只讨论|只聊|仅供参考|(?:不要|先不|别)(?:办理|操作(?!\s*(?:电脑|桌面|文件))|执行|改动|提交)|[举示]例说明')
 
 
@@ -23,10 +23,10 @@ def direct_request(question, request):
             and request.get('mode') in (None,'parallel','action') and not request.get('stage')
             and not question.get('task_plan') and not question.get('scheduled_by')
             and not re.search('计划|预约|定时|周期|提醒|安排|每[天日周月]|明[早天晚]|下周|以后|到时|目标|[点时]执行',text)
-            and not DISCUSSION.search(text) and bool(re.search(
+            and not DISCUSSION.search(text) and (intent.install_request(text) or intent.CHAT.search(intent.own(text)) is not None or bool(re.search(
                 r'新建.{0,36}(?:项目|聊天|对话|预设|知识|资料)|开.{0,8}空聊|'
-                r'(?:停用|启用|卸载|安装|更新|修改|移除|恢复|回退).{0,18}(?:插件|技能|预设|提示词|MCP|工作端)|'
-                r'(?:存入|保存|存为).{0,16}草稿',text,re.I)))
+                r'(?:停用|启用|卸载|装|更新|修改|移除|恢复|回退|install).{0,18}(?:插件|plugins?|技能|skills?|预设|提示词|MCP|工作端)|'
+                r'(?:存入|保存|存为).{0,16}草稿',text,re.I))))
 
 
 def prepare_turn(question, request):
@@ -44,13 +44,22 @@ def prepare_turn(question, request):
             +marker+' {"action":"动作名"}。按每项定义补齐字段，每项一行，最多四项。'
             '系统只会向用户展示核对结果或待确认提议。正文说清待核对，不宣称已办，不操作电脑、不索取文件权限。'
             '仅提及名字、讨论、引用或外部软件操作时勿写。计划与邀请仍用原协议，不能混用。'
-            'Workdesk 是应用名。用户要在这里开空聊时省略 target。新项目含首条空聊时只写一行 project_create。'
+            'Workdesk 是应用名。在这里开聊天时省略 target。新项目含聊天时只写一行 project_create。'
             '系统会自动显示确认按钮，勿加选项、计划、代码围栏或第二种办理方式。状态只看真实回执，历史提议不代表当前状态。'
             +workspace.GUIDE+'查询 project_find 当前项目，source_find 用户原话关键词(query)，run_find 正在执行的工作，'
             'draft_get 任务草稿(query全名)，plan_history 本对话计划历史。'+maintenance.GUIDE+
             '正文和所有说明写在前面。所有操作行须连续、紧贴在唯一的隐私回执前，后面不再写说明。'
             '多项要求分行写，同一对象的查询和变更提议可同时提交，系统会复核目标、状态和影响。'
-            '组件名称查询填 query，启停、安装或移除填 target。\n')
+            '组件名称查询填 query，启停、安装或移除填 target。'+_focus(text)+'\n')
+
+
+def _focus(text):
+    if intent.wants_message(text):
+        return '本次开新聊天并交代任务时，务必把发给对方的任务正文写入 content。只有用户确认后才会发送，勿让用户去空聊天再发一遍。'
+    if intent.SKILL.search(text):
+        return ('用户说装 skill 就是要求在 Workdesk 导入技能，写 extension_install，change=技能，target 用仓库名或明确的技能名。'
+                '查来源用 extension_status。官方工作端能看到或列出同名技能，不足以证明本库已装、来自指定仓库、版本相同或本轮可用，必须查本库回执。')
+    return ''
 
 
 def work_guidance(text):
@@ -58,7 +67,7 @@ def work_guidance(text):
         return ''
     return ('\n仅对用户明确要求的 Workdesk 内部事务，如本轮有 workdesk_inspect / workdesk_request，请用它们查询、提议，'
             '不得用终端或自行修改应用数据代办。结果待用户在原处确认，勿称已经执行。'+workspace.GUIDE+maintenance.GUIDE+
-            '注意，workdesk_inspect 只读工具只接收 action 和 query，查询时将伙伴名或目标放在 query。\n')
+            '注意，workdesk_inspect 只读工具只接收 action 和 query，查询时将伙伴名或目标放在 query。'+_focus(text)+'\n')
 
 
 def _arguments(value):
@@ -109,6 +118,7 @@ def _allow(action, args, text):
 
 
 def _inspect(service,db,source,action,args,text):
+    args = intent.normalize_component(action,args,text)
     _allow(action,args,text)
     if action in maintenance.INSPECT:
         return maintenance.inspect(service,db,source['project_id'],action,args)
@@ -137,6 +147,9 @@ def _records(db,source_id):
 def _record(service,db,source,text,value,call):
     action,args = _arguments(value)
     _allow(action,args,text)
+    if action in ('chat_create','project_create'):
+        intent.validate_chat(args,text,source['partner'])
+    args = intent.normalize_component(action,args,text)
     rows = _records(db,source['id'])
     key = digest([action,args])
     for row in rows:
@@ -152,6 +165,9 @@ def _record(service,db,source,text,value,call):
         state = 'checked'
     else:
         prepared = _prepare(service,db,source,action,args)
+        repo = intent.repository(text) if action=='extension_install' and intent.SKILL.search(text) else None
+        if repo and prepared.get('manual'):
+            prepared['summary'] = '指定仓库为 github.com/'+repo+'，尚未下载或核验。'+prepared['summary']
         state = 'manual' if prepared.get('manual') else 'pending'
     row = {'id':_prefix(source['id'])+key,'source':source,'call':call,'key':key,'action':action,'args':args,
            'state':state,'prepared':prepared,'revision':uid(),'created':time.time(),'instance':service.instance}
@@ -173,12 +189,21 @@ def receive(service,db,room,question,request,message,*,eligible):
     """Text proposals are suggestions only. Reject ambiguous/mixed output as one unit."""
     lines = message['text'].rstrip().splitlines()
     matches = [n for n,line in enumerate(lines) if MARKER.match(line)]
-    if not matches:
+    text = question['text']
+    # A human-supplied repo can only open the local review page. A missing
+    # model line must never trigger a download, a change or a dispatch.
+    repo = (intent.repository(text) if eligible and request.get('control_marker') and
+            direct_request(question,request) and intent.install_request(text) and
+            not any(OTHER.match(line) for line in lines) else None)
+    if not matches and not repo:
+        if eligible and request.get('control_marker') and direct_request(question,request) and intent.wants_message(text):
+            message['control_notice'] = '未收到可核对的新聊天和首条消息提议，本次没有代发。'
         return False
     marker = request.get('control_marker')
-    message['text'] = '\n'.join(line for line in lines[:matches[0]] if not OTHER.match(line)).strip()
+    start = matches[0] if matches else len(lines)
+    message['text'] = '\n'.join(line for line in lines[:start] if not OTHER.match(line)).strip()
     rejected = ('提议不属于本轮或格式不完整，未办理。' if not eligible or not marker
-                or matches != list(range(matches[0],len(lines))) or len(matches)>4
+                or matches != list(range(start,len(lines))) or len(matches)>4
                 or any(not lines[n].startswith(marker+' ') for n in matches)
                 or any(OTHER.match(line) for line in lines) else '')
     if not rejected and (memory_privacy.rules(question) or memory_privacy.rules(message)):
@@ -204,10 +229,16 @@ def receive(service,db,room,question,request,message,*,eligible):
         message['control_notice'] = '提议格式不完整，未办理。'
         message['text'] = message['text'] or '这次没有办理。'
         return True
-    # Keep project + first blank chat atomic when the partner expresses it as two lines.
+    if repo and not any(v['action']=='extension_install' for v in values) and len(values)<4:
+        values.append({'action':'extension_install','target':repo.partition('/')[2],'change':'技能'})
+        if not matches:
+            message['text'] = '已按所给仓库名核对本库和本机用户目录。尚未导入，详情见下方。'
+    # Keep project, chat and first message in one decision.
     if (len(values)==2 and values[0]['action']=='project_create' and values[1]['action']=='chat_create'
-            and not values[0].get('target') and values[0].get('title') == values[1].get('target')):
-        values = [dict(values[0], target=values[1].get('title',''),partner=values[1].get('partner',''))]
+            and not values[0].get('target') and values[0].get('title') == values[1].get('target')
+            and values[0].get('change') not in ('登记','正式','formal')):
+        values = [{**values[0], 'target':values[1].get('title',''),
+                   **{k:values[1][k] for k in ('partner','content','change') if k in values[1]}}]
     notices = []
     for index,value in enumerate(values):
         try:
@@ -334,7 +365,7 @@ def _origin(service, db, source):
 
 
 def _summary(row):
-    return {k:row[k] for k in ('title','summary','href') if row.get(k)}
+    return {k:row[k] for k in ('title','summary','href','first_message') if row.get(k)}
 
 
 def _connection_result(db,row):
@@ -440,15 +471,20 @@ def views(service,db,source_id,*,chat_id,channel):
             display.update(_connection_result(db,row))
             if display['state']=='failed' and row['instance']==service.instance and time.time()-row['decided']<60:
                 display.update(state='waiting',summary='正在核对原连接的变更回执。')
-        if state in ('pending','manual'):
-            ready, reason = _ready(service,db,row)
-            if ready!='pending':
-                display.update(state=ready,summary=reason)
-                display.pop('href',None)
-            elif row['args'].get('content'):
-                display['content'] = row['args']['content']
         if row.get('result'):
             display.update(_summary(row['result']))
+            if row['result'].get('message_id') and row['prepared'].get('first_message'):
+                display.update(workspace.first_status(service,db,row))
+        if state in ('pending','manual','unsent'):
+            if state=='unsent':
+                display['summary'] += '首条消息未发送。'+row['result']['unsent']+' 只补发到已建聊天。'+row['prepared']['summary']
+            ready, reason = _ready(service,db,row)
+            if ready!='pending':
+                display.update(state=ready,summary=('聊天已建，首条未发送。' if state=='unsent' else '')+reason)
+                if state!='unsent':
+                    display.pop('href',None)
+            elif row['args'].get('content'):
+                display['content'] = row['args']['content']
         if 'checked' in row:
             display['items'] = list(_items(row['checked']))
             if not display['items'] and not row['checked'].get('summary'):
@@ -500,22 +536,27 @@ def decide(service,db,payload):
     if (row['revision']!=payload['revision'] or source['chat_id']!=payload['chat_id'] or source['channel']!=payload['channel']):
         raise ValueError('提议或原对话不符，未执行。')
     receipt = {'id':row['id'],'no_dispatch':True}
-    if row['state']!='pending':
+    retry = row['state']=='unsent'
+    if not retry and row['state']!='pending':
         return {**receipt,'state':row['state']}
     state, reason = _ready(service,db,row)
     if state=='waiting':
         raise ValueError(reason)
     if not payload['approve'] or state=='expired':
-        row.update(state='expired' if reason else 'declined',result={'summary':reason or '已取消，未执行。'})
+        prior = row['result'] if retry else {}
+        row.update(state='expired' if reason else 'declined',result={**prior,
+                   'summary':prior.get('summary','')+(reason or ('已取消补发。' if retry else '已取消，未执行。'))})
     else:
         action,args = row['action'],row['args']
         db.execute('SAVEPOINT confirm_workspace_control')
         try:
             _origin(service,db,source)
-            prepared = _prepare(service,db,source,action,args)
+            prepared = row['prepared'] if retry else _prepare(service,db,source,action,args)
             if prepared.get('manual') or canonical(prepared)!=canonical(row['prepared']):
                 raise ValueError('目标、版本或影响范围已变化，请重新核对。')
-            if action=='connection_change' and prepared.get('native'):
+            if retry:
+                result = workspace.send_first(service,db,source,args,prepared,row['result'],retry=True)
+            elif action=='connection_change' and prepared.get('native'):
                 row.update(state='committing',native_id=uid())
                 result = {}
             elif action in maintenance.ACTIONS:
@@ -527,14 +568,23 @@ def decide(service,db,payload):
             stop = result.pop('stop_receipt',None)
             if stop:
                 receipt.update(stop)
-            if row['state']!='committing':
+            dispatch = result.pop('dispatch',None)
+            if dispatch:
+                result.pop('unsent',None)
+                receipt = {**dispatch,'id':row['id']}
+            if result.get('unsent'):
+                row.update(state='unsent',revision=uid(),result=result)
+            elif row['state']!='committing':
                 row.update(state='stopping' if stop else 'done',result=result)
         except (ValueError,OSError) as exc:
             db.execute('ROLLBACK TO confirm_workspace_control')
             message = str(exc) if isinstance(exc,ValueError) else '本机文件暂不可用。'
-            row.update(state='failed',result={'summary':'未办理。'+message})
+            prior = row['result'] if retry else {}
+            row.update(state='failed',result={**prior,'summary':prior.get('summary','')+('未补发。' if retry else '未办理。')+message})
         finally:
             db.execute('RELEASE confirm_workspace_control')
-    row.update(decided=time.time(),args={})
+    row.update(decided=time.time())
+    if row['state']!='unsent':
+        row['args'] = {}
     service.collaboration.put(db,KIND,row)
     return {**receipt,'state':row['state']}

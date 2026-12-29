@@ -333,6 +333,7 @@ class Service(TaskDraftCommands, TaskExecutionCommands):
         workspace_chat_dispatches={'planning.wake',workspace_chat_message,workspace_chat_settle,workspace_chat_stop,workspace_chat_open,workspace_chat_decide,workspace_chat_forward,workspace_chat_wake,workspace_chat_retry}
         handlers.update(self.workspace_chats.handlers())
         from . import workspace_control
+        workspace_chat_dispatches.add(workspace_control.DECIDE)
         handlers[workspace_control.DECIDE] = lambda db, p: workspace_control.decide(self, db, p)
         handlers.update(self.host_experts.handlers())
         handlers.update(self.leader_revisions.handlers())
@@ -404,7 +405,7 @@ class Service(TaskDraftCommands, TaskExecutionCommands):
                     effective,resource_ref=self.resources.before(db,routed,effective)
                     from .partner_connections import dispatch_snapshot
                     with (dispatch_snapshot(db,self.locations) if routed in {
-                            workspace_chat_message,workspace_chat_settle,workspace_chat_stop,workspace_chat_decide,workspace_chat_forward,workspace_chat_wake,workspace_chat_retry
+                            workspace_chat_message,workspace_chat_settle,workspace_chat_stop,workspace_chat_decide,workspace_chat_forward,workspace_chat_wake,workspace_chat_retry,workspace_control.DECIDE
                     } else nullcontext()):
                         receipt=handlers[routed](db,effective)
                     if '_coord_dispatch' in payload:

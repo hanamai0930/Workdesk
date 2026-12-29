@@ -14,6 +14,7 @@ import threading
 import time
 
 from . import extension_access as access
+from . import user_skills
 from .partners.native_features import catalog as native_catalog
 from .paths import clean_env
 from .store import digest, uid
@@ -52,7 +53,7 @@ class Extensions:
                 names[identity] = {'project_name': project, 'chat_title': chat}
         return names
 
-    def catalog(self, run_id=None, task_id=None, *, history=False):
+    def catalog(self, run_id=None, task_id=None, *, history=False, include_user_skills=False):
         with self.s.store.read() as db:
             if run_id:
                 return {'run':self.c.get(db,'extension_run',run_id)}
@@ -75,7 +76,8 @@ class Extensions:
             sources = self._display_sources(db, runs + scenes['loads']) if history else {}
             from .workspace_collaboration import extension_entry
             builtin=extension_entry(self.s, db)
-        return {**({'display_sources':sources} if history else {}),'extensions':entries,'builtin_extensions':[builtin],'checked_tools':checked,'versions':versions,'contexts':contexts,'runs':runs,'capabilities':capabilities,'scenes':scenes,'no_dispatch':True,
+        return {**({'user_skills':user_skills.scan()} if include_user_skills else {}),
+                **({'display_sources':sources} if history else {}),'extensions':entries,'builtin_extensions':[builtin],'checked_tools':checked,'versions':versions,'contexts':contexts,'runs':runs,'capabilities':capabilities,'scenes':scenes,'no_dispatch':True,
                 'execution_path':'EXPLICIT_LOCAL_MCP_OPERATION',
                 'task_auto_mount':'EXPLICIT_SCENE_SELECTION','credentials':'NOT_READ_OR_FORWARDED',
                 'partner_releases':[{'release_id':key,**value} for key,value in native_catalog().items()],

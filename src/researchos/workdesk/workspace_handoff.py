@@ -66,7 +66,7 @@ def next_title(db, project_id, original, requested):
     return f'{base[:150]}_{number}'
 
 
-def destination_member(service, db, payload, model, effort):
+def destination_member(service, db, payload, model, effort, *, connection_info=None):
     rows = connection_choices(service, db, 'workspace')
     picked = payload.get('connection_id')
     if picked:
@@ -98,6 +98,8 @@ def destination_member(service, db, payload, model, effort):
     if len(candidates) != 1:
         raise ValueError('有多个连接符合要求，请在「模型与思考」选择要使用的连接。')
     row, item = candidates[0]
+    if connection_info is not None:
+        connection_info.update(route=row.get('route'), name=row.get('choice_label') or row.get('name'))
     effort = effort or (row.get('effort') if item['id'] == row.get('model') else None) or item.get('default_effort') or 'default'
     if effort != 'default' and effort not in (item.get('efforts') or ()):
         raise ValueError(f'型号「{item["id"]}」未提供所要求的思考强度「{effort}」。')

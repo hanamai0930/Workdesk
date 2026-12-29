@@ -193,7 +193,13 @@ def link_reference(link):
     raise ValueError('该链接没有指向可引用的本机任务或聊天。')
 
 
+_NEW_TITLE = re.compile(
+    r'(?:新开|另开|新建|创建|开设|建|(?<!打)开)\s*[一个条新的空白独立群私]*\s*(?:聊天|对话|讨论室)'
+    r'\s*[「“《"\x27][^」”》"\x27]{1,160}[」”》"\x27]')
+
+
 def from_text(service,db,text,candidates):
+    text = _NEW_TITLE.sub(' ', text)
     found=[]
     for match in re.finditer(r'(?:https?://[^\s<>"\x27]+)?#(?:work-items/(?:conversation|item)|(?:work|control)/task|chat|work/dialogue|discussion)/[^\s<>"\x27]+',text):
         parsed=urlsplit(match[0])
@@ -364,6 +370,7 @@ def followup_references(room,text):
 
 
 def resolve(service,db,room,message,text,requested=None):
+    text = _NEW_TITLE.sub(' ', text)
     if requested is None:
         requested=[]
     if not isinstance(requested,list) or len(requested)>8:

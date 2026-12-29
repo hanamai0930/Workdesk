@@ -428,7 +428,12 @@ class DiscussionRooms:
         # the first private turn in this same transaction before that check.
         if reader and not row.get('revision') and getattr(db, 'session', None):
             self.s.collaboration.put(db, KIND, row)
-        memory,messages=room_reservation(db,row,request,current,messages,self.memory_contexts.get(request['member']['provider']))
+        # The user approved just the displayed first message, even when its words
+        # overlap the source chat. Ordinary later turns retain normal retrieval.
+        if current.get('confirmed_first'):
+            memory = None
+        else:
+            memory,messages=room_reservation(db,row,request,current,messages,self.memory_contexts.get(request['member']['provider']))
         for msg in messages:
             memory_privacy.inherit(request, private.get(msg['id']))
         if memory:
@@ -485,7 +490,7 @@ class DiscussionRooms:
                 prompt += '\n这条消息是 Work 里的讨论。回答问题并说明依据，保留原运行和文件，等明确的执行指令后再操作。'
             if chapter.get('handoff_note') and not memory_privacy.identify(chapter['handoff_note']):
                 prompt+='\n用户填写的续篇交接说明（随当前要求取用）：\n'+canonical(chapter['handoff_note'])
-            if db is not None:
+            if db is not None and not current.get('confirmed_first'):
                 handoff = chat.get('handoff') or {}
                 if handoff.get('note') and not handoff.get('carry_scope') and not memory_privacy.identify(handoff['note']):
                     prompt+='\n用户填写的后续聊天交接说明（资料，随当前要求取用）：\n'+canonical(handoff['note'])

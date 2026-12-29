@@ -66,7 +66,7 @@ var controlTools = []controlTool{
 	},
 	{
 		name:        "workdesk_request",
-		description: "用户明确要求办理 Workdesk 事务时，先核对对象再提交提议。新建项目并开空聊天优先一次用 project_create，title 填项目名，target 填同时创建的空聊天名称，partner 填预选伙伴。单独开空聊天用 chat_create，title 填聊天名称，默认在当前项目，也可用 target 指定本次新建项目名。预选伙伴不发送消息或启动任务。其他操作用 target 指定目标，content 填正文，change 填变更，version 填版本。写入须用户在原对话确认。平台未核实完成前勿称已办。勿自行改用系统命令、窗口或额外权限代办。",
+		description: "用户明确要求办理 Workdesk 事务时，先核对对象再提交提议。新建项目并开聊天一次用 project_create，title 填项目名，target 填聊天名。单独开聊天用 chat_create，title 填聊天名，默认在当前项目。两者用 partner 指定伙伴，用户要求新聊做事时用 content 填首条消息正文，群聊另写 change=群聊，只点一人。仅开空聊或只选伙伴时省略 content。其他操作用 target 指定目标，content 填正文，change 填变更，version 填版本。用户目录同名技能不能证明本库安装或可用。须用户在原对话确认，未核实勿称已办。勿用系统命令、窗口或额外权限代办。",
 		actions: []string{"project_create", "project_organize", "chat_create", "chat_organize", "chat_continue", "draft_save",
 			"knowledge_create", "knowledge_edit", "resource_collect", "resource_trash", "resource_restore", "work_stop",
 			"extension_install", "extension_change", "partner_install", "partner_update", "partner_uninstall", "connection_change",

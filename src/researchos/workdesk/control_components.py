@@ -5,7 +5,7 @@ from pathlib import Path
 import unicodedata
 from urllib.parse import quote
 
-from . import capabilities, extension_access, workspace, workspace_collaboration
+from . import capabilities, extension_access, user_skills, workspace, workspace_collaboration
 from .control_partners import identify
 from .scenes import DEFAULTS
 from .store import ACTIVE, UNKNOWN, digest
@@ -160,6 +160,25 @@ def _describe(service, db, items, kind, row, usage, details):
     return item
 
 
+def skill_sources(items, name):
+    """Report only exact name collisions. User files are never catalog entries or actionable ids."""
+    key = _key(name)
+    managed = sum(k == 'skill' and _key(r['name']) == key for k, r in items)
+    bundled = sum(k == 'plugin' and any(_key(s['name']) == key for s in r['skills']) for k, r in items)
+    external = user_skills.scan(name)
+    summary = f'本库登记了 {managed} 项同名独立技能。' if managed else '本库未登记同名独立技能。'
+    if bundled:
+        summary += f'本库有 {bundled} 个插件附带同名技能。'
+    if external['names']:
+        summary += '本机用户目录发现同名 SKILL.md，归用户管理。来源仓库、版本和本轮可用性均未核实。'
+    elif not external['complete']:
+        summary += '本机用户目录未能完整核对。'
+    else:
+        summary += '本机用户目录未发现同名 SKILL.md。'
+    return {'managed': managed, 'bundled': bundled, 'user_directory': bool(external['names']),
+            'checked': external['complete'], 'summary': summary}
+
+
 def status(service, db, args):
     items, target = _catalog(service, db), args.get('target')
     usage = _usage(db)
@@ -168,9 +187,17 @@ def status(service, db, args):
              and (args.get('partner') or not args.get('version') or r['revision'] == args['version'])]
     found.sort(key=lambda pair: _key(target or '') not in (_key(pair[1]['name']), _key(_ref(pair[1]))))
     rows = [_describe(service, db, items, k, r, usage, bool(target) and len(found) <= 5) for k, r in found[:30]]
-    return {'summary': f'本库共享目录匹配 {len(found)} 项。已启用或曾列出工具均不代表本轮已加载或调用。本次没有启动程序或联网。'
-                       + ('仅列前 30 项，请按名称缩小范围。' if len(found) > len(rows) else ''),
-            'items': rows, 'count': len(found), 'href': rows[0]['href'] if len(rows) == 1 else '#settings/extensions'}
+    result = {'summary': f'本库共享目录匹配 {len(found)} 项。已启用或曾列出工具均不代表本轮已加载或调用。本次没有启动程序或联网。'
+                         + ('仅列前 30 项，请按名称缩小范围。' if len(found) > len(rows) else ''),
+              'items': rows, 'count': len(found), 'href': rows[0]['href'] if len(rows) == 1 else '#settings/extensions'}
+    if target:
+        sources = skill_sources(items, target)
+        if sources['managed'] or sources['bundled'] or sources['user_directory'] or not sources['checked']:
+            result['user_skill'] = sources
+            result['summary'] = sources['summary'] + result['summary']
+            if sources['user_directory']:
+                result['href'] = _href('skill')
+    return result
 
 
 def _dependencies(items, row):
@@ -241,6 +268,13 @@ def _handoff(items, action, args):
     if not kind or not name:
         raise ValueError('请说明组件名称，以及它是技能、插件还是 MCP 服务。')
     existing = [r for k, r in items if k == kind and _key(r['name']) == _key(name)]
+    if kind == 'skill':
+        sources = skill_sources(items, name)
+        if existing or sources['bundled']:
+            return _manual(f'核对同名技能「{name}」', sources['summary'] + '请核对导入来源与修订。此次未安装或启用。',
+                           _href(kind) if sources['user_directory'] or len(existing) != 1 else _href(kind, existing[0]))
+        return _manual(f'导入技能「{name}」', sources['summary'] + '此次未安装。请核对来源并选择含 SKILL.md 的文件夹。'
+                       '导入后本库共用，默认停用。', _href(kind) + '/add')
     if existing:
         return _manual('已有同名' + _LABEL[kind], '请先核对来源及历史版本，可优先使用已有项。未重复导入。',
                        _href(kind, existing[0] if len(existing) == 1 else None))
@@ -259,6 +293,10 @@ def _restore(db, kind, row, version):
 
 
 def _change(service, db, items, args, only=None):
+    target = args.get('target')
+    if not only and target and not any(_key(target) == _key(_ref(r)) for _, r in items):
+        if user_skills.scan(target)['names']:
+            raise ValueError('本机用户目录有同名技能，Workdesk 只读展示。操作本库组件请先核对来源并指定组件编号。')
     kind, row = _find(items, args.get('target'), only)
     change = args.get('change', '')
     verb = _VERBS.get(_key(change), change)

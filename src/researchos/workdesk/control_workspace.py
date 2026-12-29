@@ -18,8 +18,10 @@ from .workspace_work import delivery_manifest, display_title
 from .workspace_transcript import PARTNERS
 
 GUIDE = (
-    'project_create 新建托管项目(title)，如同时开空聊天用 target 写聊天标题和 partner 写伙伴。登记已有项目用change=登记。'
-    'chat_create 建空聊天(title,partner)，仅当前项目或用 target 指定项目全名。不会发送消息。'
+    'project_create 新建托管项目(title)，同时开聊天则 target 写聊天标题。登记已有项目用change=登记。'
+    'chat_create 新建聊天(title)，默认在当前项目或独立聊天，target 仅填用户指定的已有项目全名。'
+    '以上开聊都用 partner 写接收伙伴名，群聊另写 change=群聊，只点名一人。'
+    '要求开新聊并交代了任务（如内容是、让某人做）时必须用 content 写直接发给该伙伴的完整首句，按原话保留要求，勿在这里代做或让用户重发。仅开空聊、只选伙伴或不要发时省略 content。'
     'project_organize / chat_organize 整理当前项目或聊天(change=置顶/取消置顶/归档/取消归档/重命名，改名写title)。'
     'chat_organize(change=转入项目,target项目名称)在指定项目创建当前聊天分支。chat_continue 开续篇(title,可选content交接说明)。draft_save 存草稿(title,content)。'
     'knowledge_create 收录共享知识(title,content,target方向)，knowledge_edit 追加(target原题,content,可选title方向)。'
@@ -28,7 +30,7 @@ GUIDE = (
 )
 INSPECT = {'project_find', 'source_find', 'draft_get', 'run_find', 'plan_history'}
 FIELDS = {
-    'project_create':'title target partner change', 'chat_create':'title target partner',
+    'project_create':'title target partner change content', 'chat_create':'title target partner change content',
     'project_organize':'change title target', 'chat_organize':'change title target',
     'chat_continue':'title content', 'draft_save':'title content target',
     'knowledge_create':'title content target', 'knowledge_edit':'title content target',
@@ -148,19 +150,21 @@ def inspect(service, db, source, action, args, text):
                         if m.get('message_id')!=source.get('question_id') and m['text']!=text][:5]}
 
 
-def member_for(service, db, source, args):
-    name = args.get('partner', source['partner']).lower()
+def member_for(service, db, source, args, connection=None):
+    name = args.get('partner', source['partner']).lstrip('@＠').lower()
     provider = next((key for key, names in ALIASES.items() if name in names), name)
     if provider in ('chatgpt', 'openai'):
         provider = 'codex'
     if provider in ('group', '群聊'):
         return None
+    if provider == source['partner'] and args.get('content') and (source.get('connection') or '').startswith('chat-api:'):
+        raise ValueError('本轮使用聊天 API 补位，请在新聊天中核对连接后发送。')
     choice = {'channel':provider}
     model = effort = ''
     if provider == source['partner'] and source.get('connection') and not source['connection'].startswith('chat-api:'):
         choice.update(connection_id=source['connection'], connection_revision=source['connection_revision'])
         model, effort = source.get('model') or '', source.get('effort') or ''
-    return destination_member(service, db, choice, model, effort)
+    return destination_member(service, db, choice, model, effort, connection_info=connection)
 
 
 def conversation_snapshot(service, db, source):
@@ -198,14 +202,16 @@ def prepare(service, db, source, action, args):
         new = action == 'project_create'
         if new and args.get('change') in ('登记','正式','formal'):
             return {'manual':True,'title':'登记本地项目','summary':'在项目页选择已有文件夹，核对目录后登记。','href':'#projects'}
-        if new and args.get('change') not in (None,'临时','托管','temporary'):
+        if new and args.get('change') not in (None,'临时','托管','temporary','群聊','私聊'):
             raise ValueError('请明确选择新建临时项目或登记本地目录。')
+        if not new and args.get('change') not in (None,'群聊','私聊'):
+            raise ValueError('请明确选择群聊或私聊。')
         required(args, 'title', '项目名称' if new else '聊天标题')
         if new and len(title) > 100:
             raise ValueError('项目名称最多 100 字。')
         if new and any(fold(p['name']) == fold(title) for p in projects(service, db)):
             raise ValueError('已有同名项目，请选定已有项目或换一个名称。')
-        if new and args.get('partner') and not target:
+        if new and (args.get('partner') or args.get('content') or args.get('change')=='群聊') and not target:
             raise ValueError('请一并指定新聊天的标题。')
         if new:
             scope = title
@@ -221,12 +227,24 @@ def prepare(service, db, source, action, args):
             if not new and db.execute("""SELECT 1 FROM collaboration WHERE kind='workspace_chat'
                     AND data->>'$.project_id' IS ? AND data->>'$.title'=?""", (pid,label)).fetchone():
                 raise ValueError('此处已有同名聊天，请核对或更名。')
-            member = member_for(service,db,source,args)
+            connection = {}
+            member = member_for(service,db,source,args,connection)
             who = (' · '.join((PARTNERS.get(member['provider'],member['provider']),member['model'],
                     {'low':'低','medium':'中','high':'高','xhigh':'极高','max':'最高','default':'默认'}.get(
                         member['effort'],member['effort'])))) if member else '群聊'
-            info.update(member=member, chat_title=label)
-            info['summary'] += ('新建「'+label+'」，' if new else '') + '预选 '+who+'，不发送消息，不带入历史。'
+            group = args.get('change') == '群聊' or not member
+            info.update(member=member, chat_title=label, channel='group' if group else member['provider'])
+            info['summary'] += '新建「'+label+'」，' if new else ''
+            if args.get('content'):
+                if not member:
+                    raise ValueError('请指定一位接收首条消息的伙伴。')
+                route = 'API，可能产生费用' if connection['route']=='api' else '账号'
+                label = connection['name'] or route
+                info.update(first_message=True, connection=connection)
+                info['summary'] += (('全员群聊可见，只请 ' if group else '私聊，请 ') + who +
+                                    ' 回复。连接为「'+label+'」('+route+')。仅发送下方正文，不附带历史或附件。')
+            else:
+                info['summary'] += ('群聊，' if group and member else '') + '预选 '+who+'，不发送消息，不带入历史。'
         return info
     if action in ('chat_organize','project_organize'):
         is_chat = action == 'chat_organize'
@@ -344,6 +362,61 @@ def prepare(service, db, source, action, args):
     raise ValueError('当前入口不支持此操作。')
 
 
+def send_first(service, db, source, args, prepared, result, *, retry=False):
+    """Keep the destination on local rejection. Never replay an admitted turn."""
+    from .workspace import task_snapshot_transaction
+    chats = service.workspace_chats
+    chat_id, channel = result['created_chat'], prepared['channel']
+    member = prepared['member']
+    if retry:
+        chat = chats.chat(db, chat_id)
+        info = {}
+        if (chat['project_id'] != result['created_project'] or chat.get('archived')
+                or chat['title'] != prepared['chat_title'] or chat.get('last_channel') != channel
+                or chat.get('initial_turn') != {**member,'side':'chat'}
+                or chats.room(db,chat_id,channel)['revision'] != 0
+                or member_for(service,db,source,args,info) != member or info != prepared['connection']):
+            raise ValueError('目标聊天或连接已变化，请打开新聊天核对。')
+        if chat['project_id']:
+            current_project(service,db,chat)
+    db.execute('SAVEPOINT first_message')
+    try:
+        with task_snapshot_transaction(service.locations.data/'tasks'):
+            dispatch = chats.message(db, {'chat_id':chat_id,'channel':channel,'revision':0,
+                                          'text':args['content'],'mentions':[member]}, confirmed_first=True)
+            if not dispatch.get('launch_attempt'):
+                room = chats.room(db,chat_id,channel)
+                problem = next((r['problem'] for r in room.get('replies',[]) if r.get('problem')), '')
+                raise ValueError(problem or '未能登记首条消息。')
+    except (ValueError,OSError) as exc:
+        db.execute('ROLLBACK TO first_message')
+        return {**result, 'unsent':str(exc) if isinstance(exc,ValueError) else '本机暂时无法保存消息。'}
+    finally:
+        db.execute('RELEASE first_message')
+    return {**result,'dispatch':dispatch,'message_id':dispatch['message_id'],
+            'href':_href({'chat_id':chat_id,'channel':channel},message=dispatch['message_id'])}
+
+
+def first_status(service, db, row):
+    """Only read delivery state, never project another room's reply into the source."""
+    result, prepared = row['result'], row['prepared']
+    summary = result['summary']
+    try:
+        room = service.workspace_chats.room(db,result['created_chat'],prepared['channel'])
+    except ValueError:
+        return {'state':'unverified','summary':summary+'目标聊天已不可用，无法核对回复。','href':None}
+    entry = next((r for r in room.get('replies',[]) if r['message_id']==result['message_id']
+                  and r['member']['provider']==prepared['member']['provider']), {})
+    who = PARTNERS.get(prepared['member']['provider'], prepared['member']['provider'])
+    if entry.get('status')=='completed' and entry.get('reply_id') and any(
+            m['id']==entry['reply_id'] and m.get('source',{}).get('in_reply_to')==result['message_id']
+            for m in room['messages']):
+        return {'state':'done','summary':summary+'已发送首条消息，'+who+' 已回复。'}
+    if entry.get('status') in ('queued','running'):
+        return {'state':'submitted','summary':summary+'已提交首条消息，等待 '+who+' 回复。'}
+    return {'state':'unverified','summary':summary+'首条消息没有完整回复，未自动重发。请到新聊天核对。'}
+
+
 def execute(service, db, source, action, args, prepared):
     chats, resources = service.workspace_chats, service.resource_space
     pid = source['project_id']
@@ -356,13 +429,17 @@ def execute(service, db, source, action, args, prepared):
         if 'chat_title' not in prepared:
             return {'summary':summary,'href':'#projects','created_project':pid}
         member = prepared['member']
-        channel = member['provider'] if member else 'group'
+        channel = prepared['channel']
         chat = chats.create(db,{'title':prepared['chat_title'],'project_id':pid,'channel':channel})['chat']
         if member:
             chat['initial_turn'] = {**member,'side':'chat'}
             service.collaboration.put(db,'workspace_chat',chat)
-        return {'summary':summary+'已建「'+chat['title']+'」，'+('已选 '+PARTNERS.get(channel,channel) if member else '群聊')+'，未发消息。',
-                'href':_href({'chat_id':chat['id'],'channel':channel}),'created_project':pid,'created_chat':chat['id']}
+        result = {'summary':summary+'已建「'+chat['title']+'」。', 'created_project':pid, 'created_chat':chat['id'],
+                  'href':_href({'chat_id':chat['id'],'channel':channel})}
+        if prepared.get('first_message'):
+            return send_first(service,db,source,args,prepared,result)
+        result['summary'] += ('已选 '+PARTNERS.get(channel,channel) if channel!='group' else '群聊')+'，未发消息。'
+        return result
     if action in ('project_organize','chat_organize'):
         if action=='chat_organize' and 'snapshot' in prepared:
             from .workspace_chat_management import branch

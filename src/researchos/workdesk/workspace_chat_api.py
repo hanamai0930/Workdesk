@@ -149,7 +149,7 @@ def after_no_send(service, db, room, request, attempt, result):
             or result.get('remote_model_state') != 'NOT_SENT' or result.get('known_tools_exited') is not True):
         return None
     question = next(m for m in room['messages'] if m['id'] == request['message_ids'][0])
-    if question['location']['side'] != 'chat':
+    if question['location']['side'] != 'chat' or question.get('confirmed_first'):
         return None
     if (has_uploaded_files(question) or
             question.get('object_references') and service.workspace_chats.locations.kind(db, room['project_id']) == 'pure'):

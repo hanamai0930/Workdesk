@@ -294,7 +294,7 @@ class WorkspaceChats:
         if room['revision']:
             self.s.discussion_rooms.prepare_context(DISCUSSION_MESSAGE, {**payload, 'id': room['id']})
 
-    def message(self, db, payload, *, forwarded=None, scheduled_by=None):
+    def message(self, db, payload, *, forwarded=None, scheduled_by=None, confirmed_first=False):
         # A first send owns both records and one command receipt. Never change the
         # caller's payload: its original digest identifies retries of this send.
         if 'chat_id' not in payload and 'project_id' in payload:
@@ -412,7 +412,7 @@ class WorkspaceChats:
             msg['choice_reply'] = choice_reply['id']
         if mode=='discussion':
             msg['discussion_rounds']=rounds
-        msg['references'] = resolve(self.s,db,room,msg,user_text,payload.get('references'))
+        msg['references'] = [] if confirmed_first else resolve(self.s,db,room,msg,user_text,payload.get('references'))
         msg['quotes'] = self.quotes(db,room,payload.get('quotes',[]))
         if payload.get('object_references'):
             if room['project_id'] is None:
@@ -425,6 +425,10 @@ class WorkspaceChats:
         if side == 'chat' and not collaborative:
             mentions = [workspace_chat_api.route(self.s, db, member, execution=False)
                         for member in mentions]
+            if confirmed_first:
+                if len(mentions) != 1 or mentions[0].get('api_reason'):
+                    raise ValueError('已确认的工作端不可用，未自动改用聊天 API。')
+                msg['confirmed_first'] = True
             msg['mentions'] = mentions
         if not pure:
             original = origin if choice_reply else None

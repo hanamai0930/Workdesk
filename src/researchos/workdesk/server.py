@@ -136,7 +136,8 @@ class Handler(BaseHTTPRequestHandler):
             elif parsed.path=='/api/v1/persistence':value=self.server.service.persistence.catalog()
             elif parsed.path=='/api/v1/verification':value=self.server.service.verification.catalog()
             elif parsed.path=='/api/v1/extensions':value=self.server.service.extensions.catalog(
-                args.get('run_id',[None])[0],args.get('task_id',[None])[0],history=args.get('view')==['history'])
+                args.get('run_id',[None])[0],args.get('task_id',[None])[0],history=args.get('view')==['history'],
+                include_user_skills=args.get('view')==['skills'])
             elif parsed.path=='/api/v1/research/publications':
                 from .publications import publications
                 value=publications(args)
