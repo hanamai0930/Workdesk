@@ -134,7 +134,9 @@ def prompt_for(task, note='', resume=False, handoff=False, *, baseline=None):
     baseline = baseline or {}
     enabled = baseline.get('computer_mcp', bool(spec.get('computer_window'))
                            and 'http' in feature(spec.get('partner_connection') or {},'mcp',spec.get('access')).get('transports',()))
-    if enabled and spec.get('work_mode') == 'independent' and spec.get('interaction') != 'chat' and not spec.get('plan_only'):
+    window_selected = (baseline.get('computer_window', spec.get('computer_window')) is not None or
+                       spec.get('access')=='computer_only' or (spec.get('scene_snapshot') or {}).get('scene')=='computer')
+    if enabled and window_selected and spec.get('work_mode') == 'independent' and spec.get('interaction') != 'chat' and not spec.get('plan_only'):
         text += '\n\n当用户任务需要查看或操作真实应用窗口时，调用本回合 workdesk_computer。desktop.select 请用户选窗；直接 desktop.inspect 也会在需要时等待用户选窗。根据检查回执查看图像、读取选区、填写或点击。每项操作由用户确认，以回执核实结果。普通任务无需调用此工具。'
     return text
 

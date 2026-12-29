@@ -8,11 +8,10 @@ GROUP = re.compile(r'群聊|(?:建|开|拉)(?:一?个)?(?:新)?群|全员群')
 FIRST = re.compile(r'内容(?:就|大概)?(?:是|为|[：:])|首条|第一[句条]|发(?:给|送|一[句条]|个|过去|到|消息|[：:]|\s|$)|'
                    r'让.{0,26}?(?:来做|处理|写|做|创作|回|说|画|答|分析|翻译|整理|总结|起草|检查|生成|看|出|帮)|'
                    r'(?:问问|问一下|问他|问她|问它|给.{1,20}发|[跟对和].{1,16}说|交给.{1,20}做|帮我(?:写|做|创作|画|起草|整理|生成|翻译|总结))', re.I)
-EMPTY = re.compile(r'空(?:白)?(?:的)?(?:聊|对话|群|私聊)|(?:先|暂时)?(?:不[要必用需]?|别|勿|禁止|无需|不用再).{0,8}?(?:发|说话|派发|提交|交给|开始)|只(?:要|需)?(?:选|建|开|创建|新建|预选)|等我.{0,6}再发')
-SKILL = re.compile(r'技能|skills?(?![a-z])', re.I)
-INSTALL = re.compile(r'(?<![卸已封包])装|导入|添加|(?<![a-z])install(?![a-z])',re.I)
-NO_INSTALL = re.compile(r'(?:不[用要必需]?|别|勿|禁止|无需|先不|暂缓).{0,6}(?:装|添加|导入)|卸载|移除|删除|只(?:查|看|问|核对)|怎么装|如何装|装过|装了没|装没装|有没有装|是否.{0,4}装|uninstall',re.I)
-REPO = re.compile(r'(?<![\w./@])https://github\.com/([a-z0-9][a-z0-9-]{0,38})/([a-z0-9_.-]{1,100}?)(?:\.git)?/?(?=$|[\s，。！？、；,！)\]」”>])',re.I)
+NO_SEND = re.compile(r'(?:不[要必用需]?|别|勿|禁止|无需|等我.{0,5}再).{0,6}?(?:发(?!布)|投递|派发|提交|交给|开工|启动|开始)|只(?:要|需)?(?:选好|预选|创建空|建空|开空)|我自己.{0,4}(?:聊|发)')
+NO_WORK = re.compile(r'先别做|只讨论|先不做|别动手|只存草稿|(?:不[要必用需]?|别|禁止).{0,4}(?:开工|执行|启动|安排工作|转到工作)')
+HYPOTHETICAL = re.compile(r'仅举例|举个例子|假如|假设|仅供讨论|例如[：:]|示例[：:]|引用[：:]')
+CONTINUE = re.compile(r'续接|接手|交接|继续(?:做|处理|完成)|新(?:聊天|对话).{0,8}(?:处理|做|查|核对|接着)')
 QUOTE = re.compile(r'(?ms)^\s*>[^\n]*|```.*?(?:```|\Z)|「[^」]*」|“[^”]*”|"[^"\n]*"')
 NEGATED = re.compile(r'(?:不要|不用|不必|别|暂不|先不|禁止).{0,5}(?:开|建)|仅举例|假如|假设|举个例子|仅供讨论|怎么(?:新建|开)|如何(?:新建|开)')
 
@@ -23,13 +22,16 @@ def own(text):
 
 def wants_message(text):
     prompt = own(text)
-    return bool(CHAT.search(prompt) and FIRST.search(prompt) and not (EMPTY.search(prompt) or NEGATED.search(prompt)))
+    return bool((CHAT.search(prompt) or CONTINUE.search(prompt)) and (FIRST.search(prompt) or CONTINUE.search(prompt))
+                and not (NO_SEND.search(prompt) or NEGATED.search(prompt)))
 
 
 def validate_chat(args, text, partner):
     prompt = own(text)
+    if NEGATED.search(prompt):
+        raise ValueError('本轮未授权新建，未执行。')
     if args.get('content'):
-        if not wants_message(text):
+        if NO_SEND.search(prompt) or (not wants_message(text) and (re.search('空聊|空白|先放|自己聊',prompt) or not CHAT.search(prompt))):
             raise ValueError('没有核实要在新聊天发送的委托，未转发。')
         if bool(GROUP.search(prompt)) != (args.get('change')=='群聊'):
             raise ValueError('提议的私聊或群聊范围与原话不符，未发送。')
@@ -44,32 +46,6 @@ def validate_chat(args, text, partner):
         raise ValueError('提议缺少首条正文，未创建空聊天或发送消息。')
 
 
-def repository(text):
-    matches = REPO.findall(text)
-    if len(matches)==1 and matches[0][1] not in ('.','..'):
-        return '/'.join(matches[0])
-
-
-def install_request(text):
-    prompt = own(text)
-    return bool(SKILL.search(prompt) and INSTALL.search(prompt) and not NO_INSTALL.search(prompt)
-                and not re.search(r'已(?:经)?安装|安装记录|安装过|安装了|怎么|如何|为什么|是否|如果|可以装吗|[？?]',prompt))
-
-
-def normalize_component(action, args, text):
-    if action not in ('extension_install','extension_status') or not SKILL.search(text):
-        return args
-    if action=='extension_install' and NO_INSTALL.search(own(text)):
-        raise ValueError('本轮没有要求导入技能，未安装。')
-    repo = repository(text)
-    if not repo:
-        return args
-    name = repo.partition('/')[2]
-    target = args.get('target','')
-    if target and target.casefold() not in (name.casefold(),repo.casefold(),'skill','技能','这个skill','这个技能') and repository(target)!=repo:
-        if action=='extension_status':
-            return args
-        raise ValueError('提议的技能名与所给仓库不符，未安装。')
-    if action=='extension_install':
-        return {**args,'target':name,'change':'技能'}
-    return {**args,'target':name}
+def explicit_import(prompt):
+    return bool(re.search(r'(?:导入|添加|装入|安装到).{0,60}(?:本库|共享库|Workdesk\s*库)|(?:本库|共享库).{0,30}(?:导入|添加|装入|安装)',prompt,re.I)
+                and not re.search(r'(?:不[要必用需]?|别|禁止|勿|先不|如何|怎么).{0,6}(?:装|导入|添加)|只(?:查|问|看)',prompt))

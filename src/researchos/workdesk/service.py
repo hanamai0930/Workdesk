@@ -315,6 +315,8 @@ class Service(TaskDraftCommands, TaskExecutionCommands):
         handlers.update(self.work_flows.handlers())
         from . import workspace_collaboration
         handlers[workspace_collaboration.START] = lambda db, p: workspace_collaboration.start(self, db, p)
+        from .extensions import toggle_builtin
+        handlers['workspace-extension.enable'] = lambda db, p: toggle_builtin(self, db, p)
         handlers[workspace_collaboration.ENABLE] = lambda db, p: workspace_collaboration.enable(self, db, p)
         handlers.update(self.fixed_preparation.handlers())
         handlers.update(self.leader_preparation.handlers())

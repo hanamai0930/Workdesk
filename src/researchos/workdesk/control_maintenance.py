@@ -16,11 +16,11 @@ ACTIONS = frozenset({'partner_install', 'partner_update', 'partner_uninstall', '
                      'app_update', 'credit_change', 'permission_request', 'backup_create', 'restore_request'})
 GUIDE = (
     '查(query) partner_status伙伴，extension_status组件或“伙伴 关键词”，credit_status用户点名的密钥，'
-    'app_status本体，usage_status项目本月，storage_status空间。'
+    'app_status 只读 Workdesk 本体，usage_status 只查本项目本月，storage_status 查资料空间，三项默认无需参数。'
     '提议 partner_install/partner_update/partner_uninstall(partner,version)，connection_change(partner,target编号,change启用/停用/切换,version)。'
-    'extension_install(target,change技能/插件/MCP)，extension_change(target,change启用/停用/移除/检查/设默认/恢复,version)，'
+    '仅明示导入本库用extension_install(target,change技能/插件/MCP)，extension_change(target,change启用/停用/移除/检查/设默认/恢复,version)，'
     'preset_save(title新建/target修改,content)仅用于提示词内容。查询预设用extension_status，预设启停和移除用extension_change。'
-    'tool_change/app_update/credit_change/permission_request/backup_create/restore_request交用户。'
+    'tool_change/app_update/credit_change/permission_request/backup_create 交用户。restore_request 不填其他字段，只提供恢复入口，不执行恢复或换库。'
 )
 
 # No paths, commands, connection payloads or approval flags from a partner.

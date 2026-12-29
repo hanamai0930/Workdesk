@@ -175,9 +175,9 @@ def reserve(service, db, room, request):
     prompt = service.discussion_rooms.prompt(db, room, request)
     question = next(m for m in room['messages'] if m['id'] == request['message_ids'][0])
     from .plan_protocol import prepare as prepare_plan
-    from .workspace_control import prepare_turn, direct_request
-    control = prepare_turn(question, request)
-    if not control or not direct_request(question,request):
+    from .workspace_control import prepare_turn, management_enabled
+    control = prepare_turn(question, request) if management_enabled(db) else ''
+    if not question.get('confirmed_first'):
         prompt += prepare_plan(db, room, question, request)
     prompt += control
     if question.get('privacy_review') == 'pending' and partner == question.get('privacy_partner'):

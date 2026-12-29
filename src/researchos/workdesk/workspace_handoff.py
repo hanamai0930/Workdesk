@@ -99,7 +99,7 @@ def destination_member(service, db, payload, model, effort, *, connection_info=N
         raise ValueError('有多个连接符合要求，请在「模型与思考」选择要使用的连接。')
     row, item = candidates[0]
     if connection_info is not None:
-        connection_info.update(route=row.get('route'), name=row.get('choice_label') or row.get('name'))
+        connection_info.update(release=row.get('release_id'), route=row.get('route'), name=row.get('choice_label') or row.get('name'))
     effort = effort or (row.get('effort') if item['id'] == row.get('model') else None) or item.get('default_effort') or 'default'
     if effort != 'default' and effort not in (item.get('efforts') or ()):
         raise ValueError(f'型号「{item["id"]}」未提供所要求的思考强度「{effort}」。')

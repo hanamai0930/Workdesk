@@ -22,6 +22,7 @@
     },
     "codex-0.180.0-windows-amd64-a821cdf7a2df4874": {
       "partner_id": "codex",
+      "github_read_mcp": {"routes": ["account"], "permission_modes": ["workspace"], "transports": ["http"]},
       "control_mcp": {"routes": ["account"], "permission_modes": ["workspace"], "transports": ["http"]},
       "default_skills": {"source": "Codex app-server · skills/list · system", "names": ["create-statusline", "imagegen", "openai-docs", "review-agent", "skill-creator", "skill-installer"]},
       "version": "0.180.0",

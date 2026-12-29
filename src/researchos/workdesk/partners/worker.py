@@ -1014,22 +1014,28 @@ class PartnerWorker:
                 self.deepseek_reply.supplements.discard(message_id)
             self.emit(type='event',kind='workspace_steer_receipt',command_id=command_id,state=state)
 
+    def _builtin_server(self,params):
+        meta = params.get('_meta')
+        if not isinstance(meta,dict):
+            return None
+        if meta.get('tool_name')=='workdesk_github' and self.config.get('workdesk_github_server')=='workdesk_github':
+            return 'workdesk_github'
+        if meta.get('tool_name') in ('workdesk_inspect','workdesk_request'):
+            name = self.config.get('workdesk_control_server')
+            if name in ('workdesk_control','workdesk_documents','workdesk_computer'):
+                return name
+
     def _control_request(self, method, params):
         return (self.spec.protocol == 'codex' and method == 'mcpServer/elicitation/request'
-                and self.config.get('workdesk_control_server')
-                and params.get('serverName') == self.config['workdesk_control_server']
-                and isinstance(params.get('_meta'),dict)
-                and params['_meta'].get('tool_name') in ('workdesk_inspect','workdesk_request'))
+                and bool(params.get('serverName')) and params['serverName'] == self._builtin_server(params))
 
     def _control_approval(self, params):
-        """Only the owner's two tools can use the empty, single-call Codex form."""
+        # Only a bound tool may use the empty, single-call Codex form.
         meta = params.get('_meta')
-        server = self.config.get('workdesk_control_server')
-        return (server in ('workdesk_control','workdesk_documents','workdesk_computer')
-                and params.get('serverName') == server and params.get('mode') == 'form'
+        server = self._builtin_server(params)
+        return (bool(server) and params.get('serverName') == server and params.get('mode') == 'form'
                 and params.get('requestedSchema') == {'type':'object','properties':{}}
-                and isinstance(meta,dict) and meta.get('codex_approval_kind') == 'mcp_tool_call'
-                and meta.get('tool_name') in ('workdesk_inspect','workdesk_request')
+                and meta.get('codex_approval_kind') == 'mcp_tool_call'
                 and isinstance(meta.get('tool_params'),dict)
                 and self.thread_id and params.get('threadId') == self.thread_id
                 and self.turn_id and params.get('turnId') == self.turn_id)

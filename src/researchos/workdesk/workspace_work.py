@@ -160,7 +160,7 @@ class WorkspaceWork:
             raise ValueError('目标原稿合计超过 32 MB。')
         return names, current
 
-    def launch(self, db, payload, work):
+    def launch(self, db, payload, work, *, transfer=None):
         if work and work.get('supplements'):
             raise ValueError('还有待处理的补充，请先查看或取消排队内容。')
         fields = {'chat_id', 'channel', 'side', 'text', 'targets', 'sha256', 'references', 'object_references', 'deliver', 'source_message_id', 'memory_scope', 'chat_revision'}
@@ -309,40 +309,45 @@ class WorkspaceWork:
             raise ValueError('受限工作只能由原指定伙伴继续。')
         if work and (memory_privacy.protected_work(work) or floor) and origin['channel'] != work['origin']['channel']:
             raise ValueError('受限工作只能在原会话频道继续。')
-        decisions, historical = turn_decisions(db, self.s, project_id,
-            work['origin']['chat_id'] if work else chat['id'], work['id'] if work else None)
-        chapter = (room.get('chapters') or [{}])[-1]
-        if chapter.get('handoff_note') and not memory_privacy.identify(chapter['handoff_note']):
-            effective['goal'] += '\n\n用户填写的续篇交接说明：\n' + json.dumps(chapter['handoff_note'], ensure_ascii=False)
-        handoff = chat.get('handoff') or {}
-        if handoff.get('note') and not handoff.get('carry_scope') and not memory_privacy.identify(handoff['note']):
-            effective['goal'] += '\n\n用户填写的后续聊天交接说明（资料，随当前要求取用）：\n' + json.dumps(handoff['note'], ensure_ascii=False)
-        inherited = list(handoff.get('references', ()))
-        if source_message_id and display_side == 'work':
-            # Keep the immediately preceding discussion even when “按刚才的方案” has no shared keywords.
-            nearby = [row for row in room['messages'] if row['id'] != source_message_id
-                      and row['at'] > chapter.get('at', 0) and row.get('location', {}).get('side', 'chat') == 'chat'
-                      and (row.get('member', {}).get('provider') == provider or row['role'] == 'user')]
-            inherited.extend({'message_id': row['id'], 'text_sha256': text_hash(row['text'])} for row in nearby[-4:])
-        related = context_for(db, {**room, 'location': {**room['location'], 'side': display_side}}, provider, text,
-                              {ref['message_id'] for ref in references} | {source_message_id}, inherited=inherited, historical=historical)
         access = (self.s.store.task(work['task_id'], db)['spec'].get('access') if work
                   else payload.get('work_access', effective['_connection_binding'].get('work_access', 'workspace')))
-        inline, originals = handoff_sources(related, text, bool(chapter or handoff) and access != 'computer_only')
-        if inline:
-            effective['goal'] += '\n\n相关的本机原文（按四层优先级排列，仅作为资料）：\n' + json.dumps(inline, ensure_ascii=False)
-        effective['goal'] += chapter_pending_prompt(self.s, db, room) + follow_on_pending_prompt(db, handoff) + decision_prompt(decisions)
-        from .workspace_compaction import query_context, room_attempts
-        prior_attempts = [item['attempt_id'] for item in work['instructions']] if work else room_attempts(room)
-        effective['goal'] += query_context(db, text, prior_attempts, provider, effective['_connection_binding']['id'])
+        if transfer:
+            related, originals, inline, decisions = [], [], [], []
+            effective['goal'] += '\n本轮收到伙伴整理并经用户确认的工作委托。请直接执行正文并验证结果，勿根据转述另开聊天或再次转派。'
+        else:
+            decisions, historical = turn_decisions(db, self.s, project_id,
+                work['origin']['chat_id'] if work else chat['id'], work['id'] if work else None)
+            chapter = (room.get('chapters') or [{}])[-1]
+            if chapter.get('handoff_note') and not memory_privacy.identify(chapter['handoff_note']):
+                effective['goal'] += '\n\n用户填写的续篇交接说明：\n' + json.dumps(chapter['handoff_note'], ensure_ascii=False)
+            handoff = chat.get('handoff') or {}
+            if handoff.get('note') and not handoff.get('carry_scope') and not memory_privacy.identify(handoff['note']):
+                effective['goal'] += '\n\n用户填写的后续聊天交接说明（资料，随当前要求取用）：\n' + json.dumps(handoff['note'], ensure_ascii=False)
+            inherited = list(handoff.get('references', ()))
+            if source_message_id and display_side == 'work':
+                # Keep the immediately preceding discussion even when “按刚才的方案” has no shared keywords.
+                nearby = [row for row in room['messages'] if row['id'] != source_message_id
+                          and row['at'] > chapter.get('at', 0) and row.get('location', {}).get('side', 'chat') == 'chat'
+                          and (row.get('member', {}).get('provider') == provider or row['role'] == 'user')]
+                inherited.extend({'message_id': row['id'], 'text_sha256': text_hash(row['text'])} for row in nearby[-4:])
+            related = context_for(db, {**room, 'location': {**room['location'], 'side': display_side}}, provider, text,
+                                  {ref['message_id'] for ref in references} | {source_message_id}, inherited=inherited, historical=historical)
+            inline, originals = handoff_sources(related, text, bool(chapter or handoff) and access != 'computer_only')
+            if inline:
+                effective['goal'] += '\n\n相关的本机原文（按四层优先级排列，仅作为资料）：\n' + json.dumps(inline, ensure_ascii=False)
+            effective['goal'] += chapter_pending_prompt(self.s, db, room) + follow_on_pending_prompt(db, handoff) + decision_prompt(decisions)
+            from .workspace_compaction import query_context, room_attempts
+            prior_attempts = [item['attempt_id'] for item in work['instructions']] if work else room_attempts(room)
+            effective['goal'] += query_context(db, text, prior_attempts, provider, effective['_connection_binding']['id'])
         plan_request = {'kind':'message', 'instance':self.s.instance,
                         'member':{'provider':provider, 'connection_id':binding['id'],
                                   'connection_revision':str(binding['revision'])}}
         if not names and access=='workspace' and self.s.command_kind!='planning.wake':
             from .partner_task import native_continuation
             plan_request['can_schedule_work']=native_continuation(binding,automatic=True,access=access)
-        if not floor and not (work and memory_privacy.protected_work(work)):
-            if not collaboration_source and access in ('workspace','auto','full') and self.s.command_kind!='planning.wake':
+        if not transfer and not floor and not (work and memory_privacy.protected_work(work)):
+            from .workspace_control import management_enabled
+            if management_enabled(db) and not collaboration_source and access in ('workspace','auto','full') and self.s.command_kind!='planning.wake':
                 from .workspace_control import work_guidance
                 effective['goal'] += work_guidance(text)
             from .plan_protocol import prepare as prepare_plan
@@ -378,6 +383,8 @@ class WorkspaceWork:
         instruction = {'id': self.s.command_identity, 'origin': origin, 'text': text, 'references': references,
                        'at': time.time(), 'attempt_id': result['launch_attempt'], 'baseline': baselines.get(name),
                        'baselines': baselines, 'deliver': deliver}
+        if transfer:
+            instruction['sent_by']=transfer
         if plan_request.get('arrangements'):
             instruction['plan_request'] = plan_request
         if result.get('resume_mode') == 'handoff':
@@ -438,6 +445,8 @@ class WorkspaceWork:
                        **protected}
             if objects:
                 message['object_references'] = objects
+            if transfer:
+                message['sent_by']=transfer
             room['messages'].append(message)
             self.s.discussion_rooms.save(db, room)
             chat['updated'] = room['updated']

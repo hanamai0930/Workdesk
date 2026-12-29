@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -1271,6 +1272,9 @@ func (a *App) partnerCommandWithParent(command map[string]any, parent map[string
 					if parent["document_mcp"] == true {
 						run["document_mcp"] = true
 					}
+					if parent["github_mcp"] == true && controlAccess(str(permission["value"])) && project != "" && parent["workspace_collaboration"] == nil && parent["discussion_read_root"] == nil {
+						run["github_mcp"] = true
+					}
 					if parent["control_mcp"] == true && controlAccess(str(permission["value"])) &&
 						project != "" && parent["workspace_collaboration"] == nil && parent["discussion_read_root"] == nil {
 						run["control_mcp"] = true
@@ -1934,6 +1938,19 @@ func (a *App) runPartner(run map[string]any) {
 	}
 	if contract, ok := run["workspace_collaboration"].(map[string]any); ok && contract["parallel_expert"] == true {
 		config["parallel_expert"] = true
+	}
+	if run["github_mcp"] == true {
+		isolated := maps.Clone(run)
+		for _, k := range []string{"document_mcp", "computer_mcp", "computer_window", "control_mcp", "workspace_collaboration"} {
+			delete(isolated, k)
+		}
+		closeGithub, e := a.taskMCP(ctx, isolated, config, proc, nil)
+		if e != nil {
+			a.failPartnerBeforeStart(rid, e)
+			return
+		}
+		defer closeGithub()
+		config["workdesk_github_server"] = "workdesk_github"
 	}
 	if run["document_mcp"] == true || run["computer_mcp"] == true || run["computer_window"] != nil || run["workspace_collaboration"] != nil || run["control_mcp"] == true {
 		closeServer, e := a.documentMCP(ctx, run, config, proc)

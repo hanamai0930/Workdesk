@@ -24,7 +24,8 @@ func (a *App) taskMCP(ctx context.Context, run map[string]any, config map[string
 	collaboration, hasCollaboration := run["workspace_collaboration"].(map[string]any)
 	computer := preselected || run["computer_mcp"] == true
 	documents := run["document_mcp"] == true
-	if !documents && !computer && !hasCollaboration && control == nil {
+	githubOnly := !documents && !computer && !hasCollaboration && control == nil && run["github_mcp"] == true
+	if !documents && !computer && !hasCollaboration && control == nil && !githubOnly {
 		return nil, errors.New("本轮没有已授权的内置工具")
 	}
 	listener, e := net.Listen("tcp4", "127.0.0.1:0")
@@ -40,6 +41,9 @@ func (a *App) taskMCP(ctx context.Context, run map[string]any, config map[string
 	path := "/mcp/" + secret
 	proc.secrets = append(proc.secrets, secret)
 	name := "workdesk_control"
+	if githubOnly {
+		name = githubTool
+	}
 	if documents {
 		name = "workdesk_documents"
 	}
@@ -109,6 +113,9 @@ func (a *App) taskMCP(ctx context.Context, run map[string]any, config map[string
 			result = map[string]any{}
 		case "tools/list":
 			tools := []any{}
+			if githubOnly {
+				tools = append(tools, githubDefinition())
+			}
 			if control != nil {
 				tools = append(tools, control.list(r.Context())...)
 			}
@@ -124,6 +131,10 @@ func (a *App) taskMCP(ctx context.Context, run map[string]any, config map[string
 			}
 			result = map[string]any{"tools": tools}
 		case "tools/call":
+			if githubOnly && msg.Params.Name == githubTool {
+				result = a.githubCall(r.Context(), run, msg.Params.Arguments)
+				break
+			}
 			if control != nil && (msg.Params.Name == "workdesk_inspect" || msg.Params.Name == "workdesk_request") {
 				result = control.invoke(r.Context(), msg.Params.Name, msg.Params.Arguments)
 				break

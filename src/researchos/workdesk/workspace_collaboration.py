@@ -457,13 +457,21 @@ def approvals_for_run(run, *, role=None):
             if request.get('message') == 'mcpServer/elicitation/request':
                 meta = details.get('_meta') or {}
                 values = meta.get('tool_params') or {}
-                operation = {'workdesk_inspect':'查询 Workdesk 记录','workdesk_request':'提交 Workdesk 提议'}.get(meta.get('tool_name'))
-                can_allow = can_allow and bool(operation) and run.get('control_mcp') is True
-                description = _control_label(values)
-                target = None
-                extra['reason'] = description[:620]+'。实际变更仍需在原对话确认。'
-                if values.get('content') or len(description)>620:
-                    extra['requires_details'] = True
+                if meta.get('tool_name')=='workdesk_github' and details.get('serverName')=='workdesk_github':
+                    operation = '读取 GitHub 公开仓库'
+                    can_allow = can_allow and run.get('github_mcp') is True
+                    target = None
+                    extra['reason'] = '只读请求 · '+json.dumps(values,ensure_ascii=False)[:600]
+                    if len(json.dumps(values,ensure_ascii=False))>600:
+                        extra['requires_details'] = True
+                else:
+                    operation = {'workdesk_inspect':'查询 Workdesk 记录','workdesk_request':'提交 Workdesk 提议'}.get(meta.get('tool_name'))
+                    can_allow = can_allow and bool(operation) and run.get('control_mcp') is True
+                    description = _control_label(values)
+                    target = None
+                    extra['reason'] = description[:620]+'。实际变更仍需在原对话确认。'
+                    if values.get('content') or len(description)>620:
+                        extra['requires_details'] = True
             if request.get('message') == 'item/permissions/requestApproval':
                 extra['turn_permissions'] = True
             choices = details.get('availableDecisions')

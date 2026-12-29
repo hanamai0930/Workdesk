@@ -35,11 +35,10 @@ export type WorkspaceDecision = DecisionVersion & {history:DecisionVersion[];eff
 export type DecisionRead = {decisions:WorkspaceDecision[];no_dispatch:true};
 export type ChapterTask = {id:string;title:string;state:string;href:string;requirement?:string};
 export type HandoffReceipt = {id:string;href:string;title:string;side:Side;at:number;status:'created'|'started'|'linked';command_text:string;member?:Member;original_work_href?:string};
-export const isOpenChatRequest = (text:string)=>/^(?:(?:下面|接下来|现在|请|先|帮我|给我)\s*){0,5}(?:另开|转个|切到|开个|开一条|新开|新建|开|转)\s*(?:一个|一条|个)?\s*(?:新聊天|新聊|另一条聊天|一条聊|条聊|聊天)(?![记史])/.test(text.trim());
 export type PartnerProfile={user?:string;self?:string;revision:number};
 export type MessagePrivacy = {
   controls?:import('./workspace-controls').Control[];
-  control_notice?:string;
+  sent_by?:{partner:string;href:string};control_notice?:string;
   privacy_review?:'pending'|'resolved';privacy_floor?:{partner_id?:string;forbidden?:boolean};
   memory_privacy?:{partner_id?:string;forbidden?:boolean;pending?:boolean;spans?:{start:number;end:number;mode:'forbidden'|'private'}[]};
 };
@@ -74,7 +73,7 @@ export type WorkReceipt = ImageReply & {provider?:string;id:string; work_id:stri
 export type TeamTurn = {partner_run_id?:string;outcome?:string[];progress?:WorkProgress;id:string; attempt_id:string; provider:string; step:string; at:number; state:string; answer:string; truncated:boolean; file?:string; sha256?:string};
 export type TeamWork = {alternate_connection?:{id:string;revision:string|number}|null;quota_wait?:boolean;turns?:TeamTurn[]; output?:string|null; candidate?:string|null; reason?:string|null; handoff_revision?:string|null; id:string; origin:Origin; title:string; requirement:string; participants:string[]; state:string; created:number; href:string; strategy:string; approvals?:WorkspaceApproval[]};
 export type WorkRead = {delegations?:DelegatedWork[];tasks:Work[]; followups?:Work[]; receipts:WorkReceipt[]; collaborations?:TeamWork[]};
-export type WorkDetail = Work & {instructions:(MessagePrivacy & {continuation?:'handoff';id:string; source_collaboration?:CollaborationSource; source_message_id?:string; origin:Origin; text:string; references:CapturedQuote[]; object_references?:import('./workspace-file-sidebar').FrozenWorkspaceObject[]; context_sources?:Original[]; decision_refs?:DecisionProof[]; at:number; attempt_id:string; baseline:FileFingerprint|null; baselines?:Record<string,FileFingerprint|null>; deliver:boolean; configuration?:{model:string;effort:string;tier?:string;work_access?:string;work_access_label?:string;source_label?:string}})[]; rounds:(ImageReply & {attempt_id:string; run_id?:string;has_subagents?:boolean; can_steer?:boolean; state:string; answer?:string; delivery?:Delivery|null; version?:Delivery|null; problem?:string; compactions?:Compaction[]; approvals?:WorkspaceApproval[]})[]; source_messages?:Message[]};
+export type WorkDetail = Work & {instructions:(MessagePrivacy & {sent_by?:Message['sent_by'];continuation?:'handoff';id:string; source_collaboration?:CollaborationSource; source_message_id?:string; origin:Origin; text:string; references:CapturedQuote[]; object_references?:import('./workspace-file-sidebar').FrozenWorkspaceObject[]; context_sources?:Original[]; decision_refs?:DecisionProof[]; at:number; attempt_id:string; baseline:FileFingerprint|null; baselines?:Record<string,FileFingerprint|null>; deliver:boolean; configuration?:{model:string;effort:string;tier?:string;work_access?:string;work_access_label?:string;source_label?:string}})[]; rounds:(ImageReply & {attempt_id:string; run_id?:string;has_subagents?:boolean; can_steer?:boolean; state:string; answer?:string; delivery?:Delivery|null; version?:Delivery|null; problem?:string; compactions?:Compaction[]; approvals?:WorkspaceApproval[]})[]; source_messages?:Message[]};
 export type Version = import('./workspace-file-sidebar').WorkspaceFilePreview & {bytes:number};
 export type VersionRead = {file:string; files:string[]; before:Version|null; after:Version|null; diff?:string};
 

@@ -429,6 +429,8 @@ class WorkspaceChats:
                 if len(mentions) != 1 or mentions[0].get('api_reason'):
                     raise ValueError('已确认的工作端不可用，未自动改用聊天 API。')
                 msg['confirmed_first'] = True
+                if isinstance(confirmed_first,dict):
+                    msg['sent_by']=confirmed_first
             msg['mentions'] = mentions
         if not pure:
             original = origin if choice_reply else None

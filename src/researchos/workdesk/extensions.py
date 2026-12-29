@@ -20,6 +20,82 @@ from .paths import clean_env
 from .store import digest, uid
 
 
+BUILTINS = {
+    'builtin-github': ('GITHUB_READ','GitHub 连接','搜索公开仓库、读取文件与修订，私有仓库沿用伙伴自己的授权。'),
+    'builtin-management': ('WORKSPACE_CONTROL','Workdesk 应用与管理','查询项目、聊天与资料，提交操作后在原对话核对。'),
+}
+
+
+def builtin_setting(db, identity):
+    if identity not in BUILTINS:
+        raise ValueError('未知的内置扩展。')
+    row = db.execute("SELECT data FROM collaboration WHERE kind='extension_builtin' AND id=?", (identity,)).fetchone()
+    return json.loads(row[0]) if row else {'id':identity,'enabled':True,'revision':'1','updated':0}
+
+
+def builtin_entry(db, identity):
+    kind,name,description = BUILTINS[identity]
+    return {**builtin_setting(db,identity),'kind':kind,'name':name,'description':description,
+            'source':'Workdesk','config':{'transport':'builtin'}}
+
+
+def toggle_builtin(service, db, payload):
+    if set(payload)!={'id','enabled','revision'} or not isinstance(payload['id'],str) or type(payload['enabled']) is not bool:
+        raise ValueError('请核对要更改的内置扩展。')
+    row = builtin_setting(db,payload['id'])
+    if row['revision']!=payload['revision']:
+        raise ValueError('配置已变化，请刷新后再操作。')
+    row.update(enabled=payload['enabled'],revision=str(int(row['revision'])+1),updated=time.time())
+    service.collaboration.put(db,'extension_builtin',row)
+    return {'extension':builtin_entry(db,row['id']),'no_dispatch':True}
+
+
+def github_history(db):
+    """Return evidence for the details page only. Never copy a native repository's
+    name, file, query, arguments or contents into this cross-project view."""
+    from .usage_calls import _CALL_EVENTS
+    schema = {r[0] for r in db.execute("""SELECT name FROM sqlite_master WHERE name IN
+              ('core_partner_events','core_partner_objects','core_partner_events_call_facts')""")}
+    if not {'core_partner_events','core_partner_objects'} <= schema:
+        return []
+    items = {}
+    def record(identity, method, at, **evidence):
+        key = (*identity,method)
+        if key not in items or at > items[key]['at']:
+            connection, revision, release = identity
+            items[key] = dict(connection_id=connection, revision=str(revision), release=release,
+                              method=method, at=at, **evidence)
+
+    for at,raw,*identity in db.execute("""SELECT e.at,e.data,r.data->>'$.connection_id',
+            r.data->>'$.connection_revision',r.data->>'$.release_id'
+            FROM core_partner_objects r JOIN core_partner_events e ON e.run_id=r.id
+            WHERE r.kind='run' AND r.data->>'$.github_mcp'=1 AND e.data->>'$.kind'='workspace_github_read'
+              AND e.data->>'$.action'='file' ORDER BY e.at DESC LIMIT 80"""):
+        event = json.loads(raw)
+        record(identity,'public',at,**{k:event[k] for k in ('repository','path','sha','truncated','error') if k in event})
+
+    # Use the existing tool-call index; avoid scanning transcripts on upgrades.
+    if 'core_partner_events_call_facts' in schema:
+        for at,sha,*identity in db.execute(f"""WITH native AS (
+            SELECT run_id,at,data->>'$.native.params.item.result.structuredContent.sha' AS sha
+            FROM core_partner_events INDEXED BY core_partner_events_call_facts
+            WHERE {_CALL_EVENTS}
+              AND coalesce(json_extract(data,'$.native.method'),NULL)='item/completed'
+              AND coalesce(json_extract(data,'$.native.params.item.type'),NULL)='mcpToolCall'
+              AND data->>'$.native.params.item.tool'='github.fetch_file'
+              AND data->>'$.native.params.item.server'='codex_apps'
+              AND data->>'$.native.params.item.status'='completed'
+              AND data->>'$.native.params.item.error' IS NULL
+              AND json_type(data,'$.native.params.item.result.structuredContent.content')='text'
+            ORDER BY at DESC LIMIT 80)
+            SELECT native.at,native.sha,r.data->>'$.connection_id',r.data->>'$.connection_revision',
+                   r.data->>'$.release_id' FROM native JOIN core_partner_objects r ON r.id=native.run_id
+            WHERE r.kind='run' AND r.data->>'$.partner_id'='codex'"""):
+            if isinstance(sha,str) and re.fullmatch('[0-9a-f]{40}|[0-9a-f]{64}',sha):
+                record(identity,'native',at)
+    return list(items.values())
+
+
 class Extensions:
     def __init__(self, service):
         self.s=service;self.c=service.collaboration;self.workers={}
@@ -53,7 +129,7 @@ class Extensions:
                 names[identity] = {'project_name': project, 'chat_title': chat}
         return names
 
-    def catalog(self, run_id=None, task_id=None, *, history=False, include_user_skills=False):
+    def catalog(self, run_id=None, task_id=None, *, history=False, include_user_skills=False, include_github=False):
         with self.s.store.read() as db:
             if run_id:
                 return {'run':self.c.get(db,'extension_run',run_id)}
@@ -75,9 +151,12 @@ class Extensions:
             capabilities=self.s.capabilities.catalog(db);scenes=self.s.scenes.catalog(db)
             sources = self._display_sources(db, runs + scenes['loads']) if history else {}
             from .workspace_collaboration import extension_entry
-            builtin=extension_entry(self.s, db)
+            github=builtin_entry(db,'builtin-github')
+            if include_github:
+                github['reads']=github_history(db)
+            builtin=[github,extension_entry(self.s, db),builtin_entry(db,'builtin-management')]
         return {**({'user_skills':user_skills.scan()} if include_user_skills else {}),
-                **({'display_sources':sources} if history else {}),'extensions':entries,'builtin_extensions':[builtin],'checked_tools':checked,'versions':versions,'contexts':contexts,'runs':runs,'capabilities':capabilities,'scenes':scenes,'no_dispatch':True,
+                **({'display_sources':sources} if history else {}),'extensions':entries,'builtin_extensions':builtin,'checked_tools':checked,'versions':versions,'contexts':contexts,'runs':runs,'capabilities':capabilities,'scenes':scenes,'no_dispatch':True,
                 'execution_path':'EXPLICIT_LOCAL_MCP_OPERATION',
                 'task_auto_mount':'EXPLICIT_SCENE_SELECTION','credentials':'NOT_READ_OR_FORWARDED',
                 'partner_releases':[{'release_id':key,**value} for key,value in native_catalog().items()],

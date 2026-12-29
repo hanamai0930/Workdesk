@@ -272,11 +272,14 @@ def send(service, db, payload, *, cooperative=None, workspace_relocated=False,wo
         baseline['computer_window'] = computer_window(target) if target is not None else None
         from .partners.native_features import feature
         transport = feature(binding, 'mcp', spec.get('access'))
-        baseline['computer_mcp'] = 'http' in transport.get('transports', ())
-        if baseline['computer_mcp'] and transport.get('project_trust'):
+        baseline['task_http_mcp'] = 'http' in transport.get('transports', ())
+        if baseline['task_http_mcp'] and transport.get('project_trust'):
             from .partners.launch import _gemini_mcp_workspace_trusted
             home = Path(service.locations.user) / 'providers' / binding['provider'] / 'accounts' / binding['account_id']
-            baseline['computer_mcp'] = _gemini_mcp_workspace_trusted(home, root)
+            baseline['task_http_mcp'] = _gemini_mcp_workspace_trusted(home, root)
+        baseline['computer_mcp'] = bool(baseline['task_http_mcp'] and (
+            target is not None or spec.get('access')=='computer_only' or
+            (spec.get('scene_snapshot') or {}).get('scene')=='computer'))
     elif payload.get('computer_window') is not None:
         raise ValueError('当前工作方式不能绑定窗口。')
     cooperation = spec.get('cooperative') or {}

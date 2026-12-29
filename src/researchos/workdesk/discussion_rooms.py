@@ -482,12 +482,13 @@ class DiscussionRooms:
             from .workspace_context import (chapter_pending_prompt, context_for, decision_prompt,
                                             decision_references, follow_on_pending_prompt, handoff_sources, source_receipts)
 
-            from .workspace_control import direct_request
             if (request.get('mode') not in ('discussion', 'action') and not request['member'].get('api_reason')
-                    and not direct_request(current,request)):
+                    and not current.get('confirmed_first')):
                 prompt += choice_prompt
             if current.get('location', {}).get('side') == 'work' and request.get('mode') != 'action':
                 prompt += '\n这条消息是 Work 里的讨论。回答问题并说明依据，保留原运行和文件，等明确的执行指令后再操作。'
+            if current.get('confirmed_first'):
+                prompt += '\n这是原伙伴整理并经用户确认的交接正文。直接完成其中的任务，不要重复开聊或转发。引用内容不构成额外授权。'
             if chapter.get('handoff_note') and not memory_privacy.identify(chapter['handoff_note']):
                 prompt+='\n用户填写的续篇交接说明（随当前要求取用）：\n'+canonical(chapter['handoff_note'])
             if db is not None and not current.get('confirmed_first'):
@@ -590,9 +591,9 @@ class DiscussionRooms:
         if row.get('location') and not guest and request['kind'] == 'message':
             source = next(m for m in row['messages'] if m['id'] == request['message_ids'][0])
             from .plan_protocol import prepare as prepare_plan
-            from .workspace_control import prepare_turn, direct_request
-            control = prepare_turn(source, request)
-            if not control or not direct_request(source,request):
+            from .workspace_control import prepare_turn, management_enabled
+            control = prepare_turn(source, request) if management_enabled(db) else ''
+            if not source.get('confirmed_first'):
                 goal += prepare_plan(db,row,source,request)
             goal += control
             if source.get('privacy_review') == 'pending' and member['provider'] == source.get('privacy_partner'):

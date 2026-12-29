@@ -20,7 +20,9 @@ from .workspace_transcript import PARTNERS
 GUIDE = (
     'project_create 新建托管项目(title)，同时开聊天则 target 写聊天标题。登记已有项目用change=登记。'
     'chat_create 新建聊天(title)，默认在当前项目或独立聊天，target 仅填用户指定的已有项目全名。'
-    '以上开聊都用 partner 写接收伙伴名，群聊另写 change=群聊，只点名一人。'
+    '接续给自己时省略 partner，沿用本轮连接、型号和强度。换人时 partner 只写接收伙伴名，群聊另写 change=群聊，只点名一人。'
+    '新开空白续接仍用 chat_create，由你整理目标、已完成、待办、约束和允许传递的文件版本写进 content，空白仅指不搬运旧历史。'
+    '新聊天需用工具、出图或改文件时同一条加 execution=work，可选 file 为一个项目相对交付文件。不要同时申请另一轮。'
     '要求开新聊并交代了任务（如内容是、让某人做）时必须用 content 写直接发给该伙伴的完整首句，按原话保留要求，勿在这里代做或让用户重发。仅开空聊、只选伙伴或不要发时省略 content。'
     'project_organize / chat_organize 整理当前项目或聊天(change=置顶/取消置顶/归档/取消归档/重命名，改名写title)。'
     'chat_organize(change=转入项目,target项目名称)在指定项目创建当前聊天分支。chat_continue 开续篇(title,可选content交接说明)。draft_save 存草稿(title,content)。'
@@ -30,7 +32,9 @@ GUIDE = (
 )
 INSPECT = {'project_find', 'source_find', 'draft_get', 'run_find', 'plan_history'}
 FIELDS = {
-    'project_create':'title target partner change content', 'chat_create':'title target partner change content',
+    'project_create':'title target partner change content execution file',
+    'chat_create':'title target partner change content execution file',
+    'work_request':'title content file',
     'project_organize':'change title target', 'chat_organize':'change title target',
     'chat_continue':'title content', 'draft_save':'title content target',
     'knowledge_create':'title content target', 'knowledge_edit':'title content target',
@@ -164,6 +168,8 @@ def member_for(service, db, source, args, connection=None):
     if provider == source['partner'] and source.get('connection') and not source['connection'].startswith('chat-api:'):
         choice.update(connection_id=source['connection'], connection_revision=source['connection_revision'])
         model, effort = source.get('model') or '', source.get('effort') or ''
+        if source.get('tier')=='fast':
+            choice.update(tier='fast',selected_model=model,selected_effort=effort)
     return destination_member(service, db, choice, model, effort, connection_info=connection)
 
 
@@ -190,6 +196,35 @@ def archive_impact(db, source):
     return f"涉及 {counts.get('workspace_chat',0)} 个聊天、{counts.get(PLAN,0)} 个伙伴计划。没有其他运行中或待核对的任务。"
 
 
+def work_scope(service, db, source, args, info, connection, *, temporary=False):
+    from .workspace_work import target_path
+    member=info['member']
+    required(args,'content','工作委托正文')
+    if not member or connection.get('route') not in ('account','api'):
+        raise ValueError('未找到可核实的工作连接。')
+    if member['provider']==source['partner'] and (not source.get('connection') or
+            member['connection_id']!=source['connection'] or
+            member['connection_revision']!=source['connection_revision']):
+        raise ValueError('原连接不可用，请核对工作端。')
+    if info['location'] and info['location']!=source['project_id']:
+        raise ValueError('请在对应项目核对材料和权限后交接工作。')
+    info.update(work_request=True, connection=connection, targets=[])
+    if temporary:
+        info['temporary']=True
+        info['summary']+='将新建临时项目和工作聊天。'
+    if args.get('file'):
+        name=target_path(args['file'])
+        current=None
+        if info['location']:
+            root=service.file_inspector.project(db,info['location'])['root']
+            current=service.workspace_work.current_target(root,name)
+        sha=current['sha256'] if current else ''
+        info['targets']=[{'file':name,'sha256':sha}]
+        info['summary']+='交付文件「'+name+'」'+('，原版 '+sha[:12] if sha else '，新建')+'。'
+    info['summary']+='使用工作区权限，伙伴可在项目内执行工作。仅转交下方正文。'
+    return info
+
+
 def prepare(service, db, source, action, args):
     if action not in FIELDS or set(args)-set(FIELDS[action].split()):
         raise ValueError('操作或字段不匹配，请核对提议。')
@@ -198,6 +233,23 @@ def prepare(service, db, source, action, args):
     if not project:
         pid = None
     scope = project['name'] if project else '独立聊天'
+    if action=='work_request':
+        if not source.get('connection') or source['connection'].startswith('chat-api:'):
+            raise ValueError('当前聊天没有同一条工作连接，未切换账号或计费方式。')
+        if source.get('work_id') or source.get('side')!='chat':
+            raise ValueError('请在原 Chat 中接续工作。')
+        connection={}
+        member=member_for(service,db,source,args,connection)
+        route='API，可能产生费用' if connection['route']=='api' else '账号'
+        who=PARTNERS.get(member['provider'],member['provider'])
+        info={'title':'由 '+who+' 继续工作','location':pid,'member':member,'channel':source['channel'],
+              'revision':project['revision'] if project else None,
+              'summary':scope+' · '+member['model']+' · '+member['effort']+' · '+(connection.get('name') or route)+'（'+route+'）。'}
+        return work_scope(service,db,source,args,info,connection,temporary=not project)
+    if args.get('execution') not in (None,'work') or (args.get('file') and args.get('execution')!='work'):
+        raise ValueError('请核对新聊天的执行方式和目标文件。')
+    if args.get('execution') and not args.get('content'):
+        raise ValueError('工作交接缺少正文。')
     if action in ('project_create', 'chat_create'):
         new = action == 'project_create'
         if new and args.get('change') in ('登记','正式','formal'):
@@ -240,6 +292,9 @@ def prepare(service, db, source, action, args):
                     raise ValueError('请指定一位接收首条消息的伙伴。')
                 route = 'API，可能产生费用' if connection['route']=='api' else '账号'
                 label = connection['name'] or route
+                if args.get('execution')=='work':
+                    info['summary']+=(('全员群聊可见，只委托 ' if group else '私聊委托 ')+who+'，连接「'+label+'」('+route+')。')
+                    return work_scope(service,db,source,args,info,connection,temporary=not new and not pid)
                 info.update(first_message=True, connection=connection)
                 info['summary'] += (('全员群聊可见，只请 ' if group else '私聊，请 ') + who +
                                     ' 回复。连接为「'+label+'」('+route+')。仅发送下方正文，不附带历史或附件。')
@@ -362,6 +417,53 @@ def prepare(service, db, source, action, args):
     raise ValueError('当前入口不支持此操作。')
 
 
+def sent_by(source):
+    return {'partner':source['partner'],'href':_href(source,source.get('work_id'),source.get('question_id'))}
+
+
+def launch_work(service,db,source,args,prepared,result):
+    from .workspace import task_snapshot_transaction
+    member=prepared['member']
+    channel=prepared['channel']
+    target=result.get('created_chat',source['chat_id'])
+    payload={'chat_id':target,'channel':channel,'side':'chat','display_side':'chat','text':args['content'],
+             'partner_id':member['provider'],'work_access':'workspace','targets':prepared['targets'],'deliver':True,
+             'chat_revision':service.workspace_chats.room(db,target,channel)['revision'],
+             **{k:member[k] for k in ('model','effort','tier','connection_id','connection_revision')}}
+    if args.get('title'):
+        payload['title']=args['title'][:120]
+    with task_snapshot_transaction(service.locations.data/'tasks'):
+        dispatch=service.workspace_work.launch(db,payload,None,transfer=sent_by(source))
+    return {**result,'dispatch':dispatch,'work_id':dispatch['id'],'attempt_id':dispatch['launch_attempt'],
+            'href':_href({'chat_id':target,'channel':channel,'side':'work'},dispatch['id'])}
+
+
+def work_status(service,db,row):
+    result=row['result']
+    pending={'state':'unverified','summary':'工作结果待核实，请查看原运行。'}
+    try:
+        work=service.collaboration.get(db,'workspace_work',result['work_id'])
+        attempt=service.store.attempt(result['attempt_id'],db)
+        if (work['task_id']!=attempt['task_id'] or work['partner_id']!=row['prepared']['member']['provider']
+                or service.work_records.display(db,'task',work['task_id']).get('deleted')):
+            return {**pending,'href':None}
+    except (KeyError,ValueError,TypeError):
+        return {**pending,'href':None}
+    who=PARTNERS.get(work['partner_id'],work['partner_id'])
+    if attempt['state'] in ACTIVE:
+        waiting=attempt['state'] in ('WAITING_APPROVAL','WAITING_INPUT')
+        return {'state':'working','summary':who+(' 正在等待核对。' if waiting else ' 已接单，工作进行中。')}
+    if attempt['state']!='COMPLETED':
+        return {**pending,'summary':who+' 工作状态为 '+attempt['state']+'。请核对原运行，未重复派发。'}
+    version=work.get('versions',{}).get(attempt['id']) or {}
+    if memory_privacy.protected_work(work):
+        return pending
+    files=version.get('manifest') or {}
+    if files and attempt['id'] in work.get('delivery_attempts',[]):
+        return {'state':'delivered','summary':who+' 已交付 '+str(len(files))+' 个文件。请打开查看版本。'}
+    return {'state':'replied','summary':who+' 已回复，请打开核对结果。'}
+
+
 def send_first(service, db, source, args, prepared, result, *, retry=False):
     """Keep the destination on local rejection. Never replay an admitted turn."""
     from .workspace import task_snapshot_transaction
@@ -383,7 +485,7 @@ def send_first(service, db, source, args, prepared, result, *, retry=False):
     try:
         with task_snapshot_transaction(service.locations.data/'tasks'):
             dispatch = chats.message(db, {'chat_id':chat_id,'channel':channel,'revision':0,
-                                          'text':args['content'],'mentions':[member]}, confirmed_first=True)
+                                          'text':args['content'],'mentions':[member]}, confirmed_first=sent_by(source))
             if not dispatch.get('launch_attempt'):
                 room = chats.room(db,chat_id,channel)
                 problem = next((r['problem'] for r in room.get('replies',[]) if r.get('problem')), '')
@@ -420,6 +522,13 @@ def first_status(service, db, row):
 def execute(service, db, source, action, args, prepared):
     chats, resources = service.workspace_chats, service.resource_space
     pid = source['project_id']
+    if prepared.get('temporary'):
+        title=args.get('title') or '接续工作'
+        pid=chats.locations.create(db,{'kind':'temporary','name':title[:100]})['project_id']
+        chat=chats.create(db,{'title':title,'project_id':pid,'channel':prepared['channel']})['chat']
+        return launch_work(service,db,source,args,prepared,{'created_chat':chat['id'],'created_project':pid})
+    if action=='work_request':
+        return launch_work(service,db,source,args,prepared,{})
     if action in ('project_create','chat_create'):
         pid = prepared['location']
         summary = ''
@@ -436,6 +545,8 @@ def execute(service, db, source, action, args, prepared):
             service.collaboration.put(db,'workspace_chat',chat)
         result = {'summary':summary+'已建「'+chat['title']+'」。', 'created_project':pid, 'created_chat':chat['id'],
                   'href':_href({'chat_id':chat['id'],'channel':channel})}
+        if prepared.get('work_request'):
+            return launch_work(service,db,source,args,prepared,result)
         if prepared.get('first_message'):
             return send_first(service,db,source,args,prepared,result)
         result['summary'] += ('已选 '+PARTNERS.get(channel,channel) if channel!='group' else '群聊')+'，未发消息。'

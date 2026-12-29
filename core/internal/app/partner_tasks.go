@@ -452,13 +452,6 @@ func (a *App) partnerTask(method string, p map[string]any) (any, error) {
 				link["workspace_collaboration"] = contract
 			}
 		}
-		if spec["work_mode"] == "independent" && spec["interaction"] != "chat" && value != "coordination_readonly" && value != "computer_only" &&
-			(binding["provider"] == "codex" || binding["provider"] == "kimi" || binding["provider"] == "deepseek") {
-			server := map[string]any{"config": map[string]any{"transport": "http"}}
-			if a.checkPartnerTaskMCP([]any{server}, binding, value, parent["workspace"]) == nil {
-				link["document_mcp"] = true
-			}
-		}
 		if spec["work_mode"] == "independent" && spec["interaction"] != "chat" && spec["plan_only"] != true && value != "coordination_readonly" {
 			var turn map[string]any
 			if raw := str(parent["baseline"]); raw != "" && json.Unmarshal([]byte(raw), &turn) != nil {
@@ -469,17 +462,31 @@ func (a *App) partnerTask(method string, p map[string]any) (any, error) {
 				target = spec["computer_window"]
 			}
 			server := map[string]any{"config": map[string]any{"transport": "http"}}
+			scene, _ := spec["scene_snapshot"].(map[string]any)
+			selectedWindow := target != nil || value == "computer_only" || scene["scene"] == "computer"
 			eligible := turn["computer_mcp"] != false && (binding["provider"] != "gemini" || turn["computer_mcp"] == true || target != nil)
-			if eligible && a.checkPartnerTaskMCP([]any{server}, binding, value, parent["workspace"]) == nil {
+			transport := a.checkPartnerTaskMCP([]any{server}, binding, value, parent["workspace"]) == nil
+			if selectedWindow && eligible && transport {
 				link["computer_mcp"] = true
 				if target != nil {
 					link["computer_window"] = target
 				}
 			}
+			if scene["scene"] == "documents" && value != "computer_only" && transport &&
+				(binding["provider"] == "codex" || binding["provider"] == "kimi" || binding["provider"] == "deepseek") {
+				link["document_mcp"] = true
+			}
+			// GitHub has its own narrowly scoped transport rule. A control-only
+			// release without this rule cannot reach external repositories.
+			general := transport &&
+				(binding["provider"] != "gemini" || turn["task_http_mcp"] == true)
+			independent := a.workspaceControlWork(parent, spec, value)
+			if independent && (general || a.githubAllowed(binding, value)) && a.builtinEnabled("builtin-github") {
+				link["github_mcp"] = true
+			}
 			// The two application tools have their own admission. A control-only
 			// release grants neither general MCP, documents nor window access.
-			if a.workspaceControlWork(parent, spec, value) && (link["computer_mcp"] == true ||
-				link["document_mcp"] == true || a.supportsControlOnly(binding, value)) {
+			if independent && (general || a.supportsControlOnly(binding, value)) && a.builtinEnabled("builtin-management") && a.allowNewRequests(str(parent["id"]), str(parent["attempt_id"])) {
 				link["control_mcp"] = true
 			}
 		}
@@ -493,6 +500,13 @@ func (a *App) partnerTask(method string, p map[string]any) (any, error) {
 				}
 				if err := a.checkPartnerTaskMCP(servers, binding, value, parent["workspace"]); err != nil {
 					return nil, err
+				}
+				for _, entry := range servers {
+					server, _ := entry.(map[string]any)
+					cfg, _ := server["config"].(map[string]any)
+					if server["name"] == "workdesk_github" || server["name"] == "github" || strings.HasPrefix(str(cfg["url"]), "https://api.githubcopilot.com/mcp") {
+						delete(link, "github_mcp")
+					}
 				}
 				link["scene_mcp"] = servers
 			}
