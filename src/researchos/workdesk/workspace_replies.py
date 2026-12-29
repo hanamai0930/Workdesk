@@ -409,6 +409,9 @@ class WorkspaceReplies:
             command = str(uuid5(NAMESPACE_URL,'workspace-room-settle:'+attempt_id+':'+digest(observation)))
             self.s.command(SETTLE,{'id':identity,'attempt_id':attempt_id},command)
 
+        from .workspace_control import apply_ready
+        apply_ready(self.s)
+
     def enrich(self,db,room):
         latest = next((m for m in reversed(room.get('messages',())) if m['role']=='user'),None)
         for past in room.get('replies',()):

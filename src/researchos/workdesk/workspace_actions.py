@@ -59,7 +59,7 @@ def initialize(service, db, room, msg, roster, pure, bindings):
     if not enabled['enabled']:
         return
     owner = lead['provider']
-    people = {owner: {'member': lead, 'scope': 'discuss' if pure else 'execute',
+    people = {owner: {'member': lead, 'scope': 'discuss' if pure and owner not in msg.get('partner_access', {}) else 'execute',
                       'access': msg.get('partner_access', {}).get(owner, 'workspace')}}
     for item in roster:
         if (not isinstance(item, dict) or set(item) != {'member', 'scope', 'permission'}

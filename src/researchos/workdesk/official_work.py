@@ -166,8 +166,9 @@ def send(service, db, payload, *, cooperative=None, workspace_relocated=False,wo
             # The legacy task column is NOT NULL. An empty ID has no project
             # row and cannot borrow the default user's project or its files.
             project_id = ''
-            if payload.get('files') or payload.get('attachments') or payload.get('access') != 'workspace':
-                raise ValueError('无项目聊天无法关联项目文件或更改工作权限。')
+            if (payload.get('files') or payload.get('attachments')
+                    or payload.get('access') != cooperative.get('standalone_access','workspace')):
+                raise ValueError('无项目聊天不可关联项目文件，权限须与本轮选择一致。')
         elif not project_id:
             from .desktop_preferences import scratch_project
             project_id=scratch_project(service,db,payload.get('work_directory_confirmation'))['project_id']
@@ -284,7 +285,7 @@ def send(service, db, payload, *, cooperative=None, workspace_relocated=False,wo
         raise ValueError('当前工作方式不能绑定窗口。')
     cooperation = spec.get('cooperative') or {}
     collaboration = cooperation.get('workspace_collaboration') or {}
-    if cooperation.get('room_reading') or cooperation.get('room_delegation'):
+    if cooperation.get('room_reading') or cooperation.get('room_delegation') or cooperation.get('standalone_access'):
         from .workspace_boundary import prepare
         root, baseline['room_boundary'] = prepare(service, task, root)
     if cooperation.get('room_delegation'):

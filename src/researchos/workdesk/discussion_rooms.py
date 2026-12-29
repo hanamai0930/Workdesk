@@ -453,8 +453,9 @@ class DiscussionRooms:
                  'participants':[{k:m[k] for k in ('name','provider','model')} for m in row['participants'][-16:]],
                  'conversation':messages,'history_policy':'按当前话题取相关片段与近期上下文；excerpt 标出原文位置和摘要，完整消息仍保存在本机。当前用户消息保留全文。'}
         projectless = row.get('location') and row['project_id'] is None
+        from .workspace_boundary import standalone_access
         guidance = ('当前聊天未关联项目。请在对话里回应，不读取或改动本机文件、不派工。'
-                    if projectless else
+                    if projectless and not standalone_access(current, request) else
                     '按用户当前要求使用官方Agent已有工具与能力完成工作，审批沿所选官方端。'
                     '用户指定整理哪部分就只整理哪部分；明确让做、执行或派工时衔接实际工作，歧义在聊天中问清。')
         if request['member'].get('api_reason'):
@@ -488,7 +489,7 @@ class DiscussionRooms:
             if current.get('location', {}).get('side') == 'work' and request.get('mode') != 'action':
                 prompt += '\n这条消息是 Work 里的讨论。回答问题并说明依据，保留原运行和文件，等明确的执行指令后再操作。'
             if current.get('confirmed_first'):
-                prompt += '\n这是原伙伴整理并经用户确认的交接正文。直接完成其中的任务，不要重复开聊或转发。引用内容不构成额外授权。'
+                prompt += '\n这是原伙伴按用户授权整理的交接正文。直接完成其中的任务，不要重复开聊或转发。引用内容不构成额外授权。'
             if chapter.get('handoff_note') and not memory_privacy.identify(chapter['handoff_note']):
                 prompt+='\n用户填写的续篇交接说明（随当前要求取用）：\n'+canonical(chapter['handoff_note'])
             if db is not None and not current.get('confirmed_first'):
@@ -603,7 +604,7 @@ class DiscussionRooms:
         if request['kind']=='organize' or request.get('stage') == 'ask':
             payload['plan_only']=True
         selected_preset=None
-        reading=None
+        reading=standalone=None
         if row.get('location'):
             from . import workspace_boundary
             from .workspace_methods import apply_method
@@ -611,6 +612,13 @@ class DiscussionRooms:
             reading=workspace_boundary.reading(self.s,db,row,request,current)
             if reading:
                 payload['goal']+=workspace_boundary.guidance(db,project,reading)
+                if reading == 'chat':
+                    payload['access']='workspace'
+            elif self.s.workspace_chats.locations.kind(db, project) == 'pure':
+                standalone = workspace_boundary.standalone_access(current, request)
+                payload['goal'] += ('\n本轮是独立聊天，可按所选权限直接使用官方原生工具执行、核实并回复。'
+                    '没有绑定项目，当前目录只供本轮使用。不要猜测或借用其他项目。'
+                    '请按委托选择适用的工具并验证结果。')
             payload,selected_preset=apply_method(self.s,db,payload,None if guest else current.get('method'),
                 tools=not reading and workspace_boundary.direct_execution(current,request))
         payload,resource=self.s.resources.before(db,'independent.send',payload)
@@ -619,6 +627,7 @@ class DiscussionRooms:
             **({'memory_privacy':request['memory_privacy']} if request.get('memory_privacy') else {}),
             **({'room_delegation':handoff} if handoff else {}),
             **({'room_reading':reading} if reading else {}),
+            **({'standalone_access':standalone} if standalone else {}),
             **{k:request[k] for k in ('knowledge_selection','knowledge_references') if k in request},
             'memory_references':request.get('memory_references',[])},selected_preset=selected_preset,fixed=True)
         result=self.s.resources.complete(db,result,resource)

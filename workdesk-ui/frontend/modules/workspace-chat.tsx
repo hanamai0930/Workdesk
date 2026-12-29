@@ -614,8 +614,8 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
     return reason?[{...api.member,reason}]:[];
   });
   const apiReplies=metered.map(item=>item.provider);
-  const projectTurns=chat?.project_id&&!pure?chatChoices.filter(item=>!item.member.connection_id.startsWith('chat-api:')):[];
-  const nativeTurns=projectTurns.filter(item=>!apiReplies.includes(item.member.provider));
+  const connectionTurns=chatChoices.filter(item=>!item.member.connection_id.startsWith('chat-api:'));
+  const nativeTurns=connectionTurns.filter(item=>!apiReplies.includes(item.member.provider));
   const candidates=mentions.length===1&&!metered.length?partnerIds.flatMap(id=>{
     if(id===mentions[0].provider)return [];
     const turn=chatTurn(chatDraft,id);
@@ -815,7 +815,11 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
         if(value&&(perTurn||id===workSlot&&(previous.handoff||previous.team)))configurations[id]=value;
         else delete configurations[id];
       }
-      return {configurations,fullConfirmation:panel==='people'?previous.fullConfirmation:confirmation,
+      const grants={...(panel==='people'?previous.fullConfirmation:confirmation)};
+      if(panel==='people')for(const id of Object.keys(grants)){
+        if(!recipients.includes(id)||changes[id]!==undefined)delete grants[id];
+      }
+      return {configurations,fullConfirmation:Object.values(grants).some(Boolean)?grants:undefined,
         ...(logical!=='work'&&panel==='people'&&view.channel==='group'?{
           recipients,noteOnly:!recipients.length,
           text:retainWorkspaceMentions(previous.text,recipients),
@@ -963,10 +967,10 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
     setSwitchProject(undefined);setToolsFor(undefined);
     setResumedDraft(false);
     setIntendedProject(id);
-    changeDraft(current=>({fullConfirmation:undefined,...(id!==intendedProject?{
-      quotes:[],objects:[],localFiles:[],plan:undefined,
+    changeDraft(current=>id!==intendedProject?{
+      fullConfirmation:undefined,quotes:[],objects:[],localFiles:[],plan:undefined,
       text:current.plan&&current.text===discussionLead(current.plan)?'':current.text,
-    }:{})}),'chat');
+    }:{},'chat');
     requestAnimationFrame(()=>inputs.current.chat?.focus({preventScroll:true}));
   }
   function saveLocation(payload:LocationInput|MigrationInput) {
@@ -1030,7 +1034,8 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
     const fromWork=sessionFor('work')[workSlot];
     const saved=fromWork?.id===choice.connection.id&&fromWork.revision===choice.member.connection_revision?fromWork:undefined;
     if(fromChat?.connection.id!==choice.connection.id)return selectionFor(choice,'work',saved);
-    return selectionFor(choice,'work',{...fromChat.settings,access:fromChat.settings.access||saved?.access});
+    return selectionFor(choice,'work',{...fromChat.settings,access:fromChat.settings.access||saved?.access,
+      sessionFullAccess:fromChat.settings.access?fromChat.settings.sessionFullAccess:saved?.sessionFullAccess});
   }
   function workFields(side:Side,prepared?:Draft) {
     const destination=sideKey(side);
@@ -1244,23 +1249,25 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
             model:connection!.member.model,effort:connection!.member.effort,tier:connection!.member.tier,
             ...(entry.title?.trim()?{title:entry.title.trim()}:{}),
             ...(windowOnly?{work_access:'computer_only',computer_window:entry.computerWindow}:
-               {work_access:connection!.value.access,...(connection!.requiresConfirmation?{confirm_full_access:true}:{})})},undefined,workOwner(view));
+               {work_access:connection!.value.access,...(connection!.fullOverride?{confirm_full_access:true}:{})})},undefined,workOwner(view));
         taskId=result.receipt.id;
       }else if(discussion){
         const parsed=parseWorkspaceMentions(text);
         if(parsed.unknown.length&&!parsed.providers.length)throw Error('未识别点名的伙伴，请检查名称后再发送。');
         if(!connection){openConfiguration('work','work');return;}
+        if(!confirmed)return;
         await coreClient.command('workspace-chat.message',{...identity,revision:room.revision,side:'work',text,...memory,...planReference,
           mentions:[connection.member],quotes:references,
           ...(entry.method?{method:entry.method}:{}),
-          ...(chat.project_id&&!pure?{partner_access:partnerAccess([connection],entry.fullConfirmation)}:{})},undefined,key);
+          partner_access:partnerAccess([connection],entry.fullConfirmation)},undefined,key);
       }else{
-        if(missingMention||privateNeedsConnection)return;
+        if(missingMention||privateNeedsConnection||awaitingConfirmation.length)return;
         const mode=mentions.length>1?entry.mode:'parallel';
         // An API-only reply has no execution permissions. If the server can
         // still route to a native connection, keep an explicit restriction.
-        const access=partnerAccess(projectTurns.filter(item=>!apiReplies.includes(item.member.provider)||
-          item.settings.access==='workspace'||item.settings.access==='auto'&&item.connection.work_access==='full'),entry.fullConfirmation);
+        const access=partnerAccess(connectionTurns.filter(item=>!apiReplies.includes(item.member.provider)||
+          !data?.chat_api?.[item.member.provider]?.preferred&&
+          (item.settings.access==='workspace'||item.settings.access==='auto'&&item.connection.work_access==='full')),entry.fullConfirmation);
         if(mode==='discussion'&&!entry.discussionRounds)return;
         const address=starting?{project_id:intendedProject,channel:view.channel}:identity;
         const cooperation=!entry.plan&&mentions.length===1&&!metered.length?candidates.flatMap(turn=>{
@@ -1810,7 +1817,8 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
     const issue=focusedSide===side&&(actionError||readError||workError||room?.problem);
     const permissionChoice=isWork||onWork?connection:!onWork&&nativeTurns.length===1?nativeTurns[0]:undefined;
     const multiplePermissions=!onWork&&!isWork&&nativeTurns.length>1;
-    const permissionName=multiplePermissions?nativeTurns.length+' 位伙伴权限':permissionChoice&&availablePermissions(permissionChoice).find(mode=>mode.id===permissionChoice.value.access)?.name||'操作权限';
+    const permissionName=multiplePermissions?nativeTurns.length+' 位伙伴权限':permissionChoice&&confirmedAccess(permissionChoice,entry.fullConfirmation)&&
+      availablePermissions(permissionChoice).find(mode=>mode.id===permissionChoice.value.access)?.name||'操作权限';
     const activeModel=isWork||onWork?connection?.member:mentions.length===1?metered[0]||mentions[0]:undefined;
     const modelSummary=activeModel?[modelName(activeModel.model),activeModel.connection_id.startsWith('chat-api:')?'API':effortLabel(activeModel.effort)+(activeModel.tier==='fast'?' · 快速':'')].join(' · '):
       !isWork&&!onWork&&mentions.length>1?mentions.length+' 位伙伴 · 模型与思考':'模型与思考';
@@ -2144,8 +2152,8 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
         </div>
         {<>
         {!usesTeam&&!isWork&&!onWork&&!supplement&&!!awaitingConfirmation.length&&
-          <p className="sub" role="status">请在操作权限中确认 {awaitingConfirmation.map(item=>partnerName(item.member.provider)).join('、')} 此次的完全访问权限。</p>}
-        {(isWork||discussion)&&!followup&&!confirmed&&<p className="sub" role="status">请打开操作权限，确认此次的完全访问权限。</p>}
+          <p className="sub" role="status">请为 {awaitingConfirmation.map(item=>partnerName(item.member.provider)).join('、')} 选择本轮操作权限。</p>}
+        {(isWork||discussion)&&!followup&&!confirmed&&<p className="sub" role="status">{windowOnly?'请先选择本轮允许操作的窗口。':'请选择本轮操作权限。'}</p>}
         {!usesTeam&&!isWork&&!onWork&&!supplement&&!!metered.length&&<small className="wd-chat-metered" role="status"
           title={metered.map(m=>partnerName(m.provider)+' · '+m.reason).join('，')}>{metered.map(m=>partnerName(m.provider)).join('、')} 使用 API 回复，按用量计费。</small>}
         {!usesTeam&&!supplement&&!isWork&&!onWork&&!!typedMentions.unknown.length&&

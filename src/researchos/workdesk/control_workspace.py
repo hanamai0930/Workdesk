@@ -1,6 +1,6 @@
 """Workspace operations available to the current addressed partner.
 
-Prepare runs twice (proposal and Human decision). Only the host resolves identifiers,
+Prepare runs twice (proposal and authorization check). Only the host resolves identifiers,
 bindings, destinations and file versions. No model-supplied paths or command names.
 """
 import json
@@ -196,6 +196,14 @@ def archive_impact(db, source):
     return f"涉及 {counts.get('workspace_chat',0)} 个聊天、{counts.get(PLAN,0)} 个伙伴计划。没有其他运行中或待核对的任务。"
 
 
+def handoff_access(source, member):
+    # A source turn cannot grant its privileges to another identity.
+    if (member['provider'] == source['partner'] and member['connection_id'] == source.get('connection')
+            and member['connection_revision'] == source.get('connection_revision')):
+        return source.get('access','workspace')
+    return 'workspace'
+
+
 def work_scope(service, db, source, args, info, connection, *, temporary=False):
     from .workspace_work import target_path
     member=info['member']
@@ -221,7 +229,9 @@ def work_scope(service, db, source, args, info, connection, *, temporary=False):
         sha=current['sha256'] if current else ''
         info['targets']=[{'file':name,'sha256':sha}]
         info['summary']+='交付文件「'+name+'」'+('，原版 '+sha[:12] if sha else '，新建')+'。'
-    info['summary']+='使用工作区权限，伙伴可在项目内执行工作。仅转交下方正文。'
+    info['access'] = handoff_access(source, member)
+    info['summary'] += {'workspace':'使用工作区权限，工作端按需请求批准。',
+                        'auto':'沿用官方自动审核。','full':'沿用完全访问权限。'}[info['access']] + '仅转交下方正文。'
     return info
 
 
@@ -295,7 +305,7 @@ def prepare(service, db, source, action, args):
                 if args.get('execution')=='work':
                     info['summary']+=(('全员群聊可见，只委托 ' if group else '私聊委托 ')+who+'，连接「'+label+'」('+route+')。')
                     return work_scope(service,db,source,args,info,connection,temporary=not new and not pid)
-                info.update(first_message=True, connection=connection)
+                info.update(first_message=True, connection=connection, access=handoff_access(source,member))
                 info['summary'] += (('全员群聊可见，只请 ' if group else '私聊，请 ') + who +
                                     ' 回复。连接为「'+label+'」('+route+')。仅发送下方正文，不附带历史或附件。')
             else:
@@ -427,7 +437,8 @@ def launch_work(service,db,source,args,prepared,result):
     channel=prepared['channel']
     target=result.get('created_chat',source['chat_id'])
     payload={'chat_id':target,'channel':channel,'side':'chat','display_side':'chat','text':args['content'],
-             'partner_id':member['provider'],'work_access':'workspace','targets':prepared['targets'],'deliver':True,
+             'partner_id':member['provider'],'work_access':prepared['access'],'targets':prepared['targets'],'deliver':True,
+             **({'confirm_full_access':True} if prepared['access']=='full' else {}),
              'chat_revision':service.workspace_chats.room(db,target,channel)['revision'],
              **{k:member[k] for k in ('model','effort','tier','connection_id','connection_revision')}}
     if args.get('title'):
@@ -451,8 +462,11 @@ def work_status(service,db,row):
         return {**pending,'href':None}
     who=PARTNERS.get(work['partner_id'],work['partner_id'])
     if attempt['state'] in ACTIVE:
-        waiting=attempt['state'] in ('WAITING_APPROVAL','WAITING_INPUT')
-        return {'state':'working','summary':who+(' 正在等待核对。' if waiting else ' 已接单，工作进行中。')}
+        if attempt['state']=='WAITING_APPROVAL':
+            return {'state':'approval','summary':who+' 正在等待工作端审批，请打开查看本次操作。'}
+        if attempt['state']=='WAITING_INPUT':
+            return {'state':'input','summary':who+' 正在等待你补充信息。'}
+        return {'state':'working','summary':who+' 已接单，工作进行中。'}
     if attempt['state']!='COMPLETED':
         return {**pending,'summary':who+' 工作状态为 '+attempt['state']+'。请核对原运行，未重复派发。'}
     version=work.get('versions',{}).get(attempt['id']) or {}
@@ -484,7 +498,10 @@ def send_first(service, db, source, args, prepared, result, *, retry=False):
     db.execute('SAVEPOINT first_message')
     try:
         with task_snapshot_transaction(service.locations.data/'tasks'):
+            access = prepared.get('access','workspace')
+            permission = {'access':access, **({'confirm_full_access':True} if access=='full' else {})}
             dispatch = chats.message(db, {'chat_id':chat_id,'channel':channel,'revision':0,
+                                          'partner_access':{member['provider']:permission},
                                           'text':args['content'],'mentions':[member]}, confirmed_first=sent_by(source))
             if not dispatch.get('launch_attempt'):
                 room = chats.room(db,chat_id,channel)
@@ -515,6 +532,12 @@ def first_status(service, db, row):
             for m in room['messages']):
         return {'state':'done','summary':summary+'已发送首条消息，'+who+' 已回复。'}
     if entry.get('status') in ('queued','running'):
+        if entry.get('attempt_id'):
+            state = db.execute("SELECT state FROM attempts WHERE id=?", (entry['attempt_id'],)).fetchone()
+            if state and state[0]=='WAITING_APPROVAL':
+                return {'state':'approval','summary':summary+who+' 正在等待工作端审批。'}
+            if state and state[0]=='WAITING_INPUT':
+                return {'state':'input','summary':summary+who+' 正在等待你补充信息。'}
         return {'state':'submitted','summary':summary+'已提交首条消息，等待 '+who+' 回复。'}
     return {'state':'unverified','summary':summary+'首条消息没有完整回复，未自动重发。请到新聊天核对。'}
 

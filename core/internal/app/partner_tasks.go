@@ -209,9 +209,13 @@ func (a *App) projectlessChatTask(spec, link map[string]any, access string) bool
 	task := str(link["parent_task_id"])
 	room, _ := spec["cooperative"].(map[string]any)
 	materials, frozen := spec["materials"].(map[string]any)
+	allowed := access == "workspace"
+	if _, declared := room["standalone_access"]; declared {
+		allowed = standaloneChatAccess(spec, room, link, access)
+	}
 	return uuidPattern.MatchString(task) && spec["project_id"] == "" && spec["work_mode"] == "cooperative" &&
 		room["discussion"] == "room" && uuidPattern.MatchString(str(room["room_id"])) && frozen && len(materials) == 0 &&
-		access == "workspace" && link["workspace_collaboration"] == nil && link["scene_mcp"] == nil &&
+		allowed && link["workspace_collaboration"] == nil && link["scene_mcp"] == nil &&
 		link["resume_session"] == nil && samePartnerWorkspace(link["workspace"], filepath.Join(a.Profile.DataRoot, "tasks", task, "chat-work"))
 }
 

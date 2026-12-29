@@ -21,12 +21,24 @@ def direct_execution(current, request):
             and flow.get('lead') == owner and current.get('mentions') == [member])
 
 
+def standalone_access(current, request):
+    """Only original, addressed native turns can run in their own chat directory."""
+    member = request.get('member', {})
+    access = current.get('partner_access', {}).get(member.get('provider'))
+    if (access in ('workspace', 'auto', 'full') and request.get('access') == access
+            and request.get('kind') == 'message' and request.get('mode') in ('parallel','action')
+            and member in current.get('mentions', ()) and not member.get('api_reason')
+            and not any(request.get(k) for k in ('stage','stack','copy','correction'))
+            and not any(current.get(k) for k in ('scheduled_by','task_plan','forward_origin','choice_reply'))):
+        return access
+
+
 def reading(service, db, room, request, current):
     """Use the scheduled role, never guess from the user's wording."""
     if request.get('copy'):
         return None
     if service.workspace_chats.locations.kind(db, room['project_id']) == 'pure':
-        return 'chat'
+        return None if standalone_access(current, request) else 'chat'
     if direct_execution(current, request):
         return None
     if request.get('mode') in ('action', 'discussion') or current.get('location', {}).get('side') == 'work':
@@ -90,11 +102,15 @@ def prepare(service, task, root):
     """Use a fresh per-task cwd, preserving the grant on the following action."""
     spec = task['spec']
     group = spec['cooperative']
-    kind = group.get('room_reading')
+    standalone = group.get('standalone_access')
+    kind = 'standalone' if standalone else group.get('room_reading')
     project = root if task['project_id'] else None
     scope = {'kind': kind or 'copy'}
     if kind:
-        if kind not in ('plan', 'chat') or group.get('room_delegation') or group.get('discussion') != 'room':
+        if (kind not in ('plan','chat','standalone') or group.get('room_delegation') or group.get('discussion') != 'room'
+                or kind == 'standalone' and (group.get('room_reading') or group.get('room_operation') != 'message'
+                    or spec['execution'] != 'partner_native' or standalone not in ('workspace','auto','full')
+                    or spec['access'] != standalone)):
             raise ValueError('讨论阶段与文件交接范围不符。')
         folder = service.locations.data / 'tasks' / task['id'] / 'chat-work'
         # Projectless turns already created this directory with their input snapshot.
@@ -102,9 +118,9 @@ def prepare(service, task, root):
             workspace.plain(folder, service.locations.data, missing=True)
             folder.mkdir(exist_ok=False)
         root = workspace.plain(folder, service.locations.data)
-        scope['permission'] = ('coordination_readonly' if spec['execution'] == 'partner_native'
+        scope['permission'] = standalone or ('coordination_readonly' if spec['execution'] == 'partner_native'
                                and spec['provider'] == 'codex' else 'workspace')
-    if project is not None and kind != 'chat':
+    if project is not None and kind not in ('chat','standalone'):
         scope.update(project=str(project), before=_snapshot(project))
     scope['workspace'] = str(root)
     return root, scope
@@ -116,7 +132,7 @@ def observe(service, db, task, attempt, entry):
     if not scope:
         return
     warnings = []
-    if scope.get('kind') != 'copy':
+    if scope.get('kind') not in ('copy','standalone'):
         # This area is excluded from handoffs. Keep any unexpected files for inspection.
         try:
             temporary = service.locations.data / 'tasks' / task['id'] / 'chat-work'

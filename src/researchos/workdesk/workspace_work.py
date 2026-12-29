@@ -313,7 +313,7 @@ class WorkspaceWork:
                   else payload.get('work_access', effective['_connection_binding'].get('work_access', 'workspace')))
         if transfer:
             related, originals, inline, decisions = [], [], [], []
-            effective['goal'] += '\n本轮收到伙伴整理并经用户确认的工作委托。请直接执行正文并验证结果，勿根据转述另开聊天或再次转派。'
+            effective['goal'] += '\n本轮收到伙伴按用户授权整理的工作委托。请直接执行正文并验证结果，勿根据转述另开聊天或再次转派。'
         else:
             decisions, historical = turn_decisions(db, self.s, project_id,
                 work['origin']['chat_id'] if work else chat['id'], work['id'] if work else None)
@@ -349,7 +349,7 @@ class WorkspaceWork:
             from .workspace_control import management_enabled
             if management_enabled(db) and not collaboration_source and access in ('workspace','auto','full') and self.s.command_kind!='planning.wake':
                 from .workspace_control import work_guidance
-                effective['goal'] += work_guidance(text)
+                effective['goal'] += work_guidance(text, access=access)
             from .plan_protocol import prepare as prepare_plan
             effective['goal'] += prepare_plan(db,{'project_id':project_id},
                 {'id':self.s.command_identity,'location':{**origin,'side':display_side}},plan_request,work=work or {})

@@ -315,9 +315,9 @@ class WorkspaceChats:
         local_files = 'local_files' in payload
         if local_files and (not pure or side != 'chat' or forwarded is not None or 'object_references' in payload):
             raise ValueError('本机附件仅可直接发到独立聊天，不能与项目引用混用。')
-        if 'partner_access' in payload and (pure or not raw
+        if 'partner_access' in payload and (not raw
                 or not isinstance(payload['partner_access'], dict)):
-            raise ValueError('仅可为项目内已点名的伙伴设置操作权限。')
+            raise ValueError('仅可为本轮已点名的伙伴设置操作权限。')
         if 'work_access' in payload or 'confirm_full_access' in payload:
             if (side != 'chat' or not isinstance(raw, list) or len(raw) != 1
                     or pure or 'partner_access' in payload
@@ -432,12 +432,17 @@ class WorkspaceChats:
                 if isinstance(confirmed_first,dict):
                     msg['sent_by']=confirmed_first
             msg['mentions'] = mentions
-        if not pure:
+        # Older clients did not offer execution in a standalone chat. An absent
+        # choice there must not inherit a possibly wider connection default.
+        permissions = {}
+        if not pure or payload.get('partner_access'):
             original = origin if choice_reply else None
             if forwarded:
                 source = next(m for m in room['messages'] if m['id'] == forwarded['target'])
                 original = {'partner_access': {key: person['access'] for key, person in source['flow']['people'].items()}}
             permissions = message_permissions(payload, mentions, bindings, answer_to=original)
+            if pure:
+                permissions = {k:v for k,v in permissions.items() if k in payload['partner_access']}
             if permissions:
                 msg['partner_access'] = permissions
         if collaborative:

@@ -126,12 +126,16 @@ export function choices(catalog?:Catalog) {
 export type Choice = ReturnType<typeof choices>[number];
 // Persist only explicit access overrides. A model or effort selection must
 // continue to follow the selected connection's current permission default.
-export type TurnSelection = {id:string; revision:string; model?:string; effort?:string; tier?:'standard'|'fast'; access?:string; invitation?:'confirm'|'discuss'|'execute'|'off';retryOnce?:boolean};
+export type TurnSelection = {id:string; revision:string; model?:string; effort?:string; tier?:'standard'|'fast'; access?:string; sessionFullAccess?:string; invitation?:'confirm'|'discuss'|'execute'|'off';retryOnce?:boolean};
 export type AccessConfirmations = Record<string,string|undefined>;
 export type TurnSelections = Record<string,TurnSelection|undefined>;
 export const effortLevels=reasoningLevels;
 export const availablePermissions=(choice:Choice)=>choice.connection.permission_modes?.filter(mode=>mode.supported===true&&!mode.requires_computer_window&&mode.id!=='computer_only')||[];
 export const effortLabel=(value:string)=>effortNames[value]||value;
+
+// A saved permission applies to this partner and connection in the current
+// conversation. Older stored "full" choices had only a one-turn confirmation.
+export const sessionAccessStamp=(choice:Choice)=>JSON.stringify([choice.member.provider,choice.connection.id,choice.member.connection_revision]);
 
 export const supportsFast=(choice?:Choice,model?:string)=>!!choice&&choice.connection.route==='account'&&
   choice.member.provider==='codex'&&!!choice.connection.turn_models?.find(row=>row.id===model&&row.id!=='official-default')?.tiers?.includes('fast');
@@ -146,7 +150,9 @@ export function selectionFor(choice:Choice,side:Side,change?:Partial<TurnSelecti
     effort:effortLevels(model.efforts).includes(effort)?effort:'default',
     ...(change?.tier?{tier:change.tier}:{}),
     ...(typeof change?.retryOnce==='boolean'?{retryOnce:change.retryOnce}:{}),
-    ...(change?.access?{access:change.access}:{}),...(change?.invitation?{invitation:change.invitation}:{})};
+    ...(change?.access?{access:change.access}:{}),
+    ...(change?.access==='full'&&change.sessionFullAccess===sessionAccessStamp(choice)?{sessionFullAccess:change.sessionFullAccess}:{}),
+    ...(change?.invitation?{invitation:change.invitation}:{})};
 }
 
 // Prepared task details must preserve an existing restriction on the same connection.
@@ -166,8 +172,9 @@ export function effectiveTurn(options:Choice[],side:Side,selection?:TurnSelectio
   const model=choice.models.find(item=>item.id===value.model)!;
   if(value.tier==='fast'&&!supportsFast(choice,model.id))return undefined;
   const member={...choice.member,model:model.id,effort:value.effort!,tier:value.tier||'standard'};
-  const requiresConfirmation=value.access==='full'&&defaultAccess!=='full';
-  return {...choice,value,settings,member,requiresConfirmation};
+  const fullOverride=value.access==='full'&&defaultAccess!=='full';
+  const requiresConfirmation=fullOverride&&!settings.sessionFullAccess;
+  return {...choice,value,settings,member,fullOverride,requiresConfirmation};
 }
 
 export const selectionStamp=(value:TurnSelection)=>JSON.stringify([value.id,value.revision,value.model,value.effort,value.access,value.tier||'standard']);
@@ -178,10 +185,10 @@ export const confirmedAccess=(turn:EffectiveTurn,confirmed?:AccessConfirmations)
 
 export function partnerAccess(turns:EffectiveTurn[],confirmed?:AccessConfirmations) {
   return Object.fromEntries(turns.map(turn=>{
-    if(!confirmedAccess(turn,confirmed))throw Error('请先确认 '+partnerName(turn.member.provider)+' 此次的完全访问权限。');
+    if(!confirmedAccess(turn,confirmed))throw Error('请为 '+partnerName(turn.member.provider)+' 选择本轮操作权限。');
     return [turn.member.provider,{access:turn.value.access,
       ...(!turn.settings.access?{inherited:true}:{}),
-      ...(turn.requiresConfirmation?{confirm_full_access:true}:{})}];
+      ...(turn.fullOverride?{confirm_full_access:true}:{})}];
   }));
 }
 
@@ -194,9 +201,12 @@ export function readSessionTurn(key:string,source:'localStorage'|'sessionStorage
       if(!value||typeof value.id!=='string'||typeof value.revision!=='string'||typeof value.model!=='string'||typeof value.effort!=='string')return [];
       // Old Chat records cannot distinguish explicit workspace restrictions
       // from past implicit values. Keep them until the user restores inheritance.
+      const savedFull=value.access==='full'&&typeof value.sessionFullAccess==='string';
       return [[id,{id:value.id,revision:value.revision,model:value.model,effort:value.effort,
         ...(typeof value.retryOnce==='boolean'?{retryOnce:value.retryOnce}:{}),
-        ...(typeof value.access==='string'?{access:value.access}:{}),...(value.invitation?{invitation:value.invitation}:{})}]];
+        ...(savedFull?{access:'full',sessionFullAccess:value.sessionFullAccess}:
+          typeof value.access==='string'&&value.access!=='full'?{access:value.access}:{}),
+        ...(value.invitation?{invitation:value.invitation}:{})}]];
     }));
   } catch {return {};}
 }

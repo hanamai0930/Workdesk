@@ -140,7 +140,7 @@ def execute(service, db, payload):
     project_id = original['project_id']
     work_id = payload.get('work_id')
     if 'partner_access' in payload and (not payload.get('connection_id') or work_id
-            or not isinstance(payload['partner_access'], dict) or chats.locations.kind(db, project_id) == 'pure'):
+            or not isinstance(payload['partner_access'], dict)):
         raise ValueError('请为新聊天选择明确的工作端后再设置权限。')
     context_room = room
     selection_side = payload['side']
@@ -219,7 +219,7 @@ def execute(service, db, payload):
                 from .workspace_chats import message_permissions
 
                 binding = selected_connection(db, member['connection_id'], member['connection_revision'], service.locations)
-                access = message_permissions(payload, [member], {binding['id']: binding}, 'work')
+                access = message_permissions(payload, [member], {binding['id']: binding})
                 permissions['work_access'] = access[member['provider']]
                 if payload['partner_access'].get(member['provider'], {}).get('confirm_full_access') is True:
                     permissions['confirm_full_access'] = True

@@ -4,7 +4,7 @@ import {Settings2,X,Zap} from 'lucide-react';
 import {connectionName,partnerDisplayName as partnerName} from '../lib/partner-labels';
 import {PartnerModelSelect} from '../components/partner-model-select';
 import {WorkspaceAvatar} from './workspace-avatar';
-import {availablePermissions,confirmedAccess,effortLabel,effortLevels,effectiveTurn,selectedTurn,selectionFor,selectionStamp,supportsFast,type AccessConfirmations,type Choice,type Side,type TurnSelection,type TurnSelections} from './workspace-chat-data';
+import {availablePermissions,confirmedAccess,effortLabel,effortLevels,effectiveTurn,selectedTurn,selectionFor,selectionStamp,sessionAccessStamp,supportsFast,type AccessConfirmations,type Choice,type Side,type TurnSelection,type TurnSelections} from './workspace-chat-data';
 import './workspace-turn-config.css';
 
 export const workSlot='work';
@@ -72,26 +72,33 @@ export function WorkspaceTurnConfig({side,pureChat,grouped,partners,panel,onSetu
   const card=profiles?.[cardKey];
   const [profileStatus,setProfileStatus]=useState('');
   const [saving,setSaving]=useState(false);
-  const allowed=partners.filter(id=>['discuss','execute'].includes(resolveSlot(id)?.invitation||''));
-  const approvals=panel==='people'?[]:side==='work'?(workTurn?.requiresConfirmation?[workTurn]:[]):pureChat?[]:
+  const allowed=pureChat?[]:partners.filter(id=>['discuss','execute'].includes(resolveSlot(id)?.invitation||''));
+  const approvals=panel==='people'?[]:side==='work'?(workTurn?.requiresConfirmation?[workTurn]:[]):
     [...new Set([...selected,...allowed,...Object.keys(changes)])].flatMap(id=>{
       if(apiReplies.includes(id))return [];
       const item=effectiveTurn(choices.filter(choice=>choice.member.provider===id),'chat',resolveSlot(id),defaultChoice(id));
       return item?.requiresConfirmation?[item]:[];
     });
-  const confirmed=approvals.every(item=>confirmedAccess(item,accepted));
+  const pending=approvals.filter(item=>!confirmedAccess(item,accepted));
+  const needsPermission=value&&!confirmedAccess(value,accepted);
   const editsValid=Object.values(changes).every(value=>!value||!!effectiveTurn(choices,side,value));
-  const canApply=editsValid&&confirmed&&(panel==='model'?Object.keys(changes).length>0||approvals.length>0:
+  const canApply=editsValid&&!pending.length&&(panel==='model'?Object.keys(changes).length>0||approvals.length>0:
     Object.keys(changes).length>0||side==='chat'&&grouped||
     !!(side==='work'?workTurn:value)
   );
 
-  function change(next:TurnSelection|null) {
+  function change(next:TurnSelection|null,selectedFull=false) {
     setChanges(previous=>({...previous,[slot]:next}));
-    setAccepted(previous=>({...previous,[active]:undefined}));
+    // Only a permission selection can grant access. Other edits can keep a
+    // current grant on the same partner and exact connection revision.
+    const turn=next&&effectiveTurn(own,side,next);
+    const keep=turn&&value?.requiresConfirmation&&confirmedAccess(value,accepted)&&
+      value.connection.id===turn.connection.id&&value.member.connection_revision===turn.member.connection_revision;
+    const stamp=turn?.requiresConfirmation&&(selectedFull||keep)?selectionStamp(turn.value):undefined;
+    setAccepted(previous=>({...previous,[active]:stamp}));
   }
-  function choose(choice:Choice,update?:Partial<TurnSelection>) {
-    change(selectionFor(choice,side,{invitation:explicit?.invitation,retryOnce:explicit?.retryOnce,...update}));
+  function choose(choice:Choice,update?:Partial<TurnSelection>,selectedFull=false) {
+    change(selectionFor(choice,side,{invitation:explicit?.invitation,retryOnce:explicit?.retryOnce,...update}),selectedFull);
   }
 
   if(!partners.length)return <dialog className="wd-turn-dialog" aria-label="伙伴安装" ref={dialog} onCancel={event=>{event.preventDefault();onCancel();}}>
@@ -177,7 +184,7 @@ export function WorkspaceTurnConfig({side,pureChat,grouped,partners,panel,onSetu
           </select></label>}
           {!focusPermission&&<div className="wd-turn-model-row">
             <div className="wd-model-field">模型型号<PartnerModelSelect key={value?.connection.id} label="模型型号" models={options} value={value?.member.model||''} disabled={!value}
-              onChange={model=>value&&choose(value,{model,access:value.settings.access,
+              onChange={model=>value&&choose(value,{model,access:value.settings.access,sessionFullAccess:value.settings.sessionFullAccess,
                 tier:value.settings.tier==='fast'&&supportsFast(value,model)?'fast':'standard'})}/></div>
             <label>思考强度<select aria-label="思考强度" value={value?.member.effort||'default'} disabled={!value||!effort.length}
               onChange={event=>value&&choose(value,{...value.settings,effort:event.target.value})}>
@@ -216,29 +223,27 @@ export function WorkspaceTurnConfig({side,pureChat,grouped,partners,panel,onSetu
             }}>保存型号简介</button><small role="status">{profileStatus}</small>
           </details>}
           <div className="wd-turn-permission">
-            {!pureChat?<>
-              <label>操作权限<select ref={permissionField} aria-label="操作权限" value={value?.value.access||''} disabled={!value||!modes.length}
-                onChange={event=>{
-                  if(!value)return;
-                  const access=event.target.value;
-                  const inherit=access===(value.connection.work_access||'workspace');
-                  choose(value,{...value.settings,access:sessionMode&&inherit?undefined:access});
-                }}>
-                {!value&&<option value="">请选择连接</option>}
-                {!modes.length&&value&&<option value="workspace">工作端默认审批</option>}
-                {modes.map(mode=><option key={mode.id} value={mode.id}>{mode.name}{mode.id===(value?.connection.work_access||'workspace')?'（连接默认）':''}</option>)}
-              </select></label>
-              <small>{value&&!value.settings.access&&'沿用连接默认权限。'}{modes.find(mode=>mode.id===value?.value.access)?.description}</small>
-            </>:<><b>操作权限</b><p>纯聊天不执行本机操作。转为正式工作区后可设置权限。</p></>}
+            <label>操作权限<select ref={permissionField} aria-label="操作权限" value={needsPermission?'':value?.value.access||''} disabled={!value||!modes.length}
+              onChange={event=>{
+                if(!value)return;
+                const access=event.target.value;
+                const inherit=sessionMode&&access===(value.connection.work_access||'workspace');
+                choose(value,{...value.settings,access:inherit?undefined:access,
+                  sessionFullAccess:sessionMode&&access==='full'&&!inherit?sessionAccessStamp(value):undefined},access==='full');
+              }}>
+              {!value&&<option value="">请选择连接</option>}
+              {needsPermission&&<option value="" disabled>请选择本轮权限</option>}
+              {!modes.length&&value&&<option value="workspace">工作端默认审批</option>}
+              {modes.map(mode=><option key={mode.id} value={mode.id}>{mode.name}{mode.id===(value?.connection.work_access||'workspace')?'（连接默认）':''}</option>)}
+            </select></label>
+            {value&&!needsPermission&&<small>{!value.settings.access&&'沿用连接默认权限。'}{modes.find(mode=>mode.id===value.value.access)?.description}</small>}
+            {value?.value.access==='full'&&!needsPermission&&<p className="wd-turn-confirm" role="status">
+              完全访问允许伙伴读写当前目录以外的文件、执行命令和联网。
+              {value.settings.sessionFullAccess?'当前会话将对这个连接沿用此权限。':value.fullOverride?'仅本轮有效。':''}
+            </p>}
           </div>
         </div>:!reason&&<div className="wd-turn-unavailable"><p>请先连接 {partnerName(active)}。</p><a href={'#settings/partners/'+encodeURIComponent(active)} onClick={onCancel}>查看伙伴连接</a></div>}
-        {approvals.map(item=><label className="wd-turn-confirm" key={item.member.provider}>
-          <input type="checkbox" checked={confirmedAccess(item,accepted)} onChange={event=>{
-            const stamp=event.target.checked?selectionStamp(item.value):undefined;
-            setAccepted(previous=>({...previous,[item.member.provider]:stamp}));
-          }}/>
-          我确认此次对 {partnerName(item.member.provider)} 使用完全访问权限
-        </label>)}
+        {!!pending.length&&<p className="wd-turn-confirm" role="status">请为 {pending.map(item=>partnerName(item.member.provider)).join('、')} 选择本轮操作权限。</p>}
       </section>
     </div>
     <footer className="wd-turn-footer">
@@ -247,7 +252,7 @@ export function WorkspaceTurnConfig({side,pureChat,grouped,partners,panel,onSetu
       {sessionMode&&(session[slot]||prepared[slot]||edited)&&<button type="button" className="trace" onClick={()=>change(null)}>恢复继承</button>}
       <span className="spacer"/>
       <button type="button" className="secondary" onClick={onCancel}>取消</button>
-      <button type="button" className="primary" disabled={!canApply} onClick={()=>onSave(changes,selected,Object.fromEntries(approvals.map(item=>[item.member.provider,accepted[item.member.provider]])))}>
+      <button type="button" className="primary" disabled={!canApply} onClick={()=>onSave(changes,selected,accepted)}>
         {sessionMode?'保存设置':'用于本轮'}
       </button>
     </footer>

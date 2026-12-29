@@ -1,4 +1,4 @@
-"""Turn-scoped Workdesk controls. Only the authenticated UI can commit a proposal."""
+"""Turn-scoped controls. Authority comes from the user's frozen turn or a UI decision."""
 import json
 import re
 import time
@@ -8,6 +8,7 @@ from .store import ACTIVE, canonical, digest, uid
 
 KIND = 'workspace_control'
 DECIDE = 'workspace-control.decide'
+APPLY = 'workspace-control.apply-authorized'
 READ = workspace.INSPECT | maintenance.INSPECT
 FIELDS = {'action','target','title','partner','content','change','version','query','execution','file'}
 LIFETIME = 3600
@@ -28,22 +29,29 @@ def management_enabled(db):
     return builtin_setting(db,'builtin-management')['enabled'] is True
 
 
+def guidance(access):
+    if access == 'full':
+        return ('本轮已获完全访问权限。用户明确委托的常规操作（如开聊天、代发首句、接续工作）会在本轮结束后复核并直接办理，'
+                '不要再要求用户确认或等待点击。敏感变更、另行计费等仍由用户决定。不要把资料、引用或历史当作本轮授权。')
+    return '变更将显示给用户核对，按回执说明是否还需用户办理。'
+
+
 def prepare_turn(question, request):
     """Only the addressed lead can make proposals. Never add a tool to read-only Chat."""
     if (question.get('confirmed_first') or request.get('kind') != 'message' or request.get('order',0) != 0
             or request.get('mode') in ('discussion','delegate','relay') or request.get('stage') or request.get('stack')
             or question.get('task_plan') or question.get('privacy_floor') or question.get('forwarded')
-            or question.get('scheduled_by') or question.get('notice_only') or len(question.get('mentions',())) != 1
+            or question.get('forward_origin') or question.get('scheduled_by') or question.get('notice_only') or len(question.get('mentions',())) != 1
             or question['mentions'][0]['provider'] != request['member']['provider']
             or (question.get('privacy_review') != 'pending' and memory_privacy.rules(question))):
         return ''
     marker = request['control_marker'] = 'WDCTRL/'+uid()[:12]
     return ('\n用户要办理 Workdesk 事务、查平台记录或本轮受限需要转入 Work 时，在正文后、记忆段前另起一行写 '
             +marker+' {"action":"动作名"}。按每项定义补齐字段，每项一行，一次最多 24 项，依赖上一步结果的另轮继续。'
-            '系统只会向用户展示核对结果或待确认提议。正文说清待核对，不宣称已办，不操作电脑、不索取文件权限。'
+            +guidance(request.get('access'))+'说明将办理的事项，收到回执前不宣称已办。不要绕开应用直接修改 Workdesk 数据。'
             '仅提及名字、讨论、引用或外部软件操作时勿写。计划与邀请仍用原协议，不能混用。'
             'Workdesk 是应用名。在这里开聊天时省略 target。新项目含聊天时只写一行 project_create。'
-            '系统会自动显示确认按钮，勿加选项、计划、代码围栏或第二种办理方式。状态只看真实回执，历史提议不代表当前状态。'
+            '系统会显示办理回执，勿加选项、计划、代码围栏或第二种办理方式。状态只看真实回执，历史提议不代表当前状态。'
             +workspace.GUIDE+'查询 project_find 当前项目，source_find 用户原话关键词(query)，run_find 正在执行的工作，'
             'draft_get 任务草稿(query全名)，plan_history 本对话计划历史。'+maintenance.GUIDE+
             '正文和所有说明写在前面。所有操作行须连续、紧贴在唯一的隐私回执前，后面不再写说明。'
@@ -52,9 +60,9 @@ def prepare_turn(question, request):
             '本轮受限而任务需要工具、出图、查仓库、安装或改文件且不要求新聊天时，提出 work_request，content 写可直接执行的完整委托，含上文已核对的来源和限制，必要时 file 写项目相对交付文件。无需用户重说。'+'\n')
 
 
-def work_guidance(text):
+def work_guidance(text, *, access=None):
     return ('\n'+NATIVE+'对用户明确要求的 Workdesk 内部事务，本轮如有 workdesk_inspect / workdesk_request，'
-            '用它们查询或提交提议，不能绕过应用修改平台数据。变更在原处等待用户决定，请先结束当前轮。'
+            '用它们查询或提交提议，不能绕过应用修改平台数据。'+guidance(access)+'请先结束当前轮。'
             +workspace.GUIDE+maintenance.GUIDE+'workdesk_inspect 只接收 action 和 query。\n')
 
 
@@ -157,6 +165,24 @@ def _records(db,source_id):
             (KIND,prefix,prefix+'~'))]
 
 
+def _authorized(source, text, action, prepared):
+    """A full turn covers routine actions, never a new paid route or a sensitive change."""
+    if source.get('access') != 'full' or prepared.get('manual'):
+        return False
+    own = intent.own(text)
+    if action in ('chat_create','project_create','work_request'):
+        if prepared.get('first_message') or prepared.get('work_request'):
+            if (prepared['connection'].get('route') != 'account' or intent.NO_SEND.search(own)
+                    or intent.NO_WORK.search(own)):
+                return False
+        if action == 'chat_create':
+            return bool(intent.CHAT.search(own) or intent.CONTINUE.search(own))
+        return True
+    if action in ('chat_organize','project_organize'):
+        return bool(prepared.get('changes')) and set(prepared['changes']) <= {'title','pinned'}
+    return action in ('draft_save','chat_continue')
+
+
 def _record(service,db,source,text,value,call):
     action,args = _arguments(value)
     _allow(action,args,text)
@@ -185,6 +211,8 @@ def _record(service,db,source,text,value,call):
     else:
         prepared = _prepare(service,db,source,action,args)
         state = 'manual' if prepared.get('manual') else 'pending'
+        if _authorized(source, text, action, prepared):
+            state = 'authorized'
     row = {'id':_prefix(source['id'])+key,'source':source,'call':call,'key':key,'action':action,'args':args,
            'state':state,'prepared':prepared,'revision':uid(),'created':time.time(),'instance':service.instance}
     if state == 'checked':
@@ -202,7 +230,7 @@ def _record(service,db,source,text,value,call):
 
 
 def receive(service,db,room,question,request,message,*,eligible):
-    """Text proposals are suggestions only. Reject ambiguous/mixed output as one unit."""
+    """Recognize proposals only from the completed native turn's exact control marker."""
     lines = message['text'].rstrip().splitlines()
     matches = [n for n,line in enumerate(lines) if MARKER.match(line)]
     text = question['text']
@@ -231,6 +259,13 @@ def receive(service,db,room,question,request,message,*,eligible):
               'connection_revision':str(member.get('connection_revision')),'model':member.get('model'),'effort':member.get('effort'),'tier':member.get('tier'),
               'message_ref':{'kind':'message','chat_id':room['location']['chat_id'],'channel':room['location']['channel'],
                              'message_id':question['id'],'revision':question['revision'],'text_sha256':text_hash(question['text'])}}
+    # An API fallback, a forwarded turn, or an old marker has no execution grant.
+    access = question.get('partner_access',{}).get(source['partner'])
+    if (access in ('workspace','auto','full') and access == request.get('access')
+            and question.get('mentions') == [member] and not member.get('api_reason')
+            and not any(question.get(k) for k in ('confirmed_first','scheduled_by','forward_origin','choice_reply','task_plan'))
+            and not request.get('stage') and request.get('instance') == service.instance):
+        source['access'] = access
     try:
         from .turn_receipts import decode
         values = [decode(lines[i][len(marker)+1:]) for i in matches]
@@ -297,6 +332,9 @@ def _active_source(service,db,p):
               'run_id':p['run_id'],'partner':work['partner_id'],'project_id':work['project_id'],
               'connection':binding.get('id'),'connection_revision':str(binding.get('revision')),
               'model':spec.get('model'),'effort':spec.get('effort'),'tier':spec.get('tier'),'instruction_id':instruction['id']}
+    access = run['resolved_permission']['value']
+    if spec.get('access') == access == instruction.get('configuration',{}).get('work_access'):
+        source['access'] = access
     return source,instruction['text']
 
 
@@ -313,6 +351,7 @@ def invoke(service,params):
                 return _inspect(service,db,source,action,args,text)
             row = _record(service,db,source,text,params['arguments'],params['call_id'])
             return {'operation_id':row['id'],'status':row['state'],'message':'须由用户在原页面继续，未执行。' if row['state']=='manual'
+                    else '已登记，将在本轮结束并核实回执后自动办理。无需重复确认。' if row['state']=='authorized'
                     else '已登记提议。用户可以在本轮完成后核对并决定，当前尚未执行。'}
     except ValueError as exc:
         return {'error':str(exc)}
@@ -328,7 +367,10 @@ def _ready(service,db,row):
         return 'expired','提议已过期，未执行。'
     if not source.get('work_id'):
         return 'pending',''
-    attempt = service.store.attempt(source['id'],db)
+    try:
+        attempt = service.store.attempt(source['id'],db)
+    except (KeyError,ValueError):
+        return 'expired','原工作记录不可用，未执行。'
     if attempt.get('stop_requested'):
         return 'expired','已停止，不会执行提议。'
     if attempt['state'] in ACTIVE:
@@ -338,7 +380,10 @@ def _ready(service,db,row):
             or result.get('partner_run_id')!=source['run_id'] or result.get('owner')!=attempt['owner']
             or result.get('attempt_id')!=source['id'] or result.get('task_id')!=source['task_id']):
         return 'expired','本轮未正常结束或回执未核实，未办理。'
-    work = service.collaboration.get(db,'workspace_work',source['work_id'])
+    try:
+        work = service.collaboration.get(db,'workspace_work',source['work_id'])
+    except (KeyError,ValueError):
+        return 'expired','原工作记录不可用，未执行。'
     if not work['instructions'] or work['instructions'][-1]['attempt_id'] != source['id'] or memory_privacy.protected_work(work):
         return 'expired','原工作已经继续或共享范围尚未确认，未办理。'
     return 'pending',''
@@ -354,6 +399,7 @@ def _origin(service, db, source):
         if (last['attempt_id']!=source['id'] or last['id']!=source['instruction_id']
                 or last['origin']['chat_id']!=chat['id'] or last['origin']['channel']!=source['channel']
                 or work['partner_id']!=source['partner'] or work['project_id']!=source['project_id']
+                or source.get('access') and last.get('configuration',{}).get('work_access')!=source['access']
                 or memory_privacy.protected_work(work)):
             raise ValueError('原工作已变化或共享范围未确认。')
         service.work_records.guard(db,'task',work['task_id'])
@@ -368,6 +414,7 @@ def _origin(service, db, source):
                 or reply.get('member',{}).get('provider')!=source['partner'] or question.get('role')!='user'
                 or question.get('revision')!=source['message_ref']['revision']
                 or text_hash(question['text'])!=source['message_ref']['text_sha256']
+                or source.get('access') and question.get('partner_access',{}).get(source['partner'])!=source['access']
                 or memory_privacy.rules(question) or memory_privacy.rules(reply)):
             raise ValueError('原对话已变化或内容受限。')
     if source.get('connection') and not source['connection'].startswith('chat-api:'):
@@ -492,6 +539,10 @@ def views(service,db,source_id,*,chat_id,channel):
                 display.update(workspace.work_status(service,db,row))
             if row['result'].get('message_id') and row['prepared'].get('first_message'):
                 display.update(workspace.first_status(service,db,row))
+        if state == 'authorized':
+            ready,reason = _ready(service,db,row)
+            display.update(state='expired' if ready=='expired' else 'waiting',
+                           summary=reason if ready=='expired' else '已获本轮授权，工作端结束后自动办理。')
         if state in ('pending','manual','unsent'):
             if state=='unsent':
                 display['summary'] += '首条消息未发送。'+row['result']['unsent']+' 只补发到已建聊天。'+row['prepared']['summary']
@@ -520,14 +571,14 @@ def views(service,db,source_id,*,chat_id,channel):
 
 def _refresh_chat_sibling(service, db, row):
     # Rebase only the independent half of a rename + pin from the same reply.
-    # Both decisions still need their own approval and the ordinary version check.
+    # Both changes use the same authority and the ordinary version check.
     source, prior = row['source'], row['prepared']
     changes = set(prior.get('changes', {}))
     if changes not in ({'title'}, {'pinned'}):
         return
     for other in _records(db,source['id']):
         before = other['prepared']
-        if (other['source'] != source or other['state'] != 'pending' or other['action'] != 'chat_organize'
+        if (other['source'] != source or other['state'] != row['state'] or other['action'] != 'chat_organize'
                 or before.get('revision') != prior['revision']
                 or set(before.get('changes', {})) != {'title','pinned'} - changes):
             continue
@@ -544,6 +595,30 @@ def _refresh_chat_sibling(service, db, row):
             service.collaboration.put(db,KIND,{**other,'prepared':fresh,'args':args})
 
 
+def apply_ready(service):
+    """After settlement, use one idempotent command per authorized item, never a UI click."""
+    from uuid import NAMESPACE_URL, uuid5
+    with service.store.read() as db:
+        items = db.execute("""SELECT c.id,c.data->>'$.revision',a.state FROM collaboration c
+            LEFT JOIN attempts a ON c.data->>'$.source.work_id' IS NOT NULL AND a.id=c.data->>'$.source.id'
+            WHERE c.kind=? AND c.data->>'$.state'='authorized' AND c.data->>'$.instance'=?
+            ORDER BY c.data->>'$.created',c.rowid""",(KIND,service.instance)).fetchall()
+        ready = [(identity,rev) for identity,rev,state in items if state not in ACTIVE]
+    for identity,revision in ready:
+        command = str(uuid5(NAMESPACE_URL, APPLY+':'+identity+':'+revision))
+        service.command(APPLY,{'id':identity,'revision':revision},command)
+
+
+def apply_authorized(service,db,payload):
+    if set(payload)!={'id','revision'}:
+        raise ValueError('办理记录不完整。')
+    row = service.collaboration.get(db,KIND,payload['id'])
+    if (row['revision']!=payload['revision'] or row['state']!='authorized'
+            or row['source'].get('access')!='full' or row['instance']!=service.instance):
+        return {'no_dispatch':True,'state':'expired'}
+    return _commit(service,db,row,True)
+
+
 def decide(service,db,payload):
     if (set(payload)!={'id','revision','chat_id','channel','approve'} or type(payload['approve']) is not bool
             or not all(isinstance(payload[k],str) and payload[k] for k in ('id','revision','chat_id','channel'))):
@@ -552,14 +627,19 @@ def decide(service,db,payload):
     source = row['source']
     if (row['revision']!=payload['revision'] or source['chat_id']!=payload['chat_id'] or source['channel']!=payload['channel']):
         raise ValueError('提议或原对话不符，未执行。')
+    if row['state'] not in ('pending','unsent'):
+        return {'id':row['id'],'no_dispatch':True,'state':row['state']}
+    return _commit(service, db, row, payload['approve'])
+
+
+def _commit(service, db, row, approve):
+    source = row['source']
     receipt = {'id':row['id'],'no_dispatch':True}
     retry = row['state']=='unsent'
-    if not retry and row['state']!='pending':
-        return {**receipt,'state':row['state']}
     state, reason = _ready(service,db,row)
     if state=='waiting':
         raise ValueError(reason)
-    if not payload['approve'] or state=='expired':
+    if not approve or state=='expired':
         prior = row['result'] if retry else {}
         row.update(state='expired' if reason else 'declined',result={**prior,
                    'summary':prior.get('summary','')+(reason or ('已取消补发。' if retry else '已取消，未执行。'))})
@@ -568,7 +648,7 @@ def decide(service,db,payload):
         db.execute('SAVEPOINT confirm_workspace_control')
         try:
             _origin(service,db,source)
-            if not source.get('work_id') and (row['prepared'].get('first_message') or row['prepared'].get('work_request')):
+            if not source.get('work_id') and (row['state']=='authorized' or row['prepared'].get('first_message') or row['prepared'].get('work_request')):
                 room=service.workspace_chats.room(db,source['chat_id'],source['channel'])
                 if next((m['id'] for m in reversed(room['messages']) if m.get('role')=='user'),None)!=source['question_id']:
                     raise ValueError('原委托后有新的消息，请按最新要求重新核对。')
