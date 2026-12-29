@@ -177,6 +177,16 @@ class Handler(BaseHTTPRequestHandler):
                 filename, mime = ASSETS[route]
                 self.reply(200, (STATIC / filename).read_bytes(), mime); return
             args = parse_qs(parsed.query)
+            if route == 'api/personal-skills':
+                from researchos.workdesk import user_skills
+                locations = getattr(self.server.backend, 'locations', None)
+                if locations is None:
+                    raise ValueError('此服务没有本机个人技能目录。')
+                if not args:
+                    value = user_skills.desktop_catalog(locations)
+                else:
+                    value = user_skills.desktop_detail(locations, args.get('name', [''])[0], args.get('backup', [''])[0])
+                self.reply(200, value); return
             if route == 'api/preferences':
                 self.reply(200, {**desktop_preferences.snapshot(self.server.preference_root), 'chatApiModels': self.chat_api_models()}); return
             if route == 'api/resource-space-pdf':
@@ -224,7 +234,7 @@ class Handler(BaseHTTPRequestHandler):
         if self.headers.get('Origin') != self.server.origin:
             self.reply(403, {'error': '操作必须来自本地工作台。'}); return
         new_route=urlsplit(self.path).path[len(self.server.prefix):]
-        if new_route not in SETUP_POST | {'api/stop','api/v1/command','api/v1/profile-check','api/v1/resource-quota-check',
+        if new_route not in SETUP_POST | {'api/personal-skills','api/stop','api/v1/command','api/v1/profile-check','api/v1/resource-quota-check',
                 'api/v1/settings-qwen-quota','api/v1/settings-qwen-quota-login','api/v1/settings-qwen-quota-cancel','api/v1/coordinator-text-rework-recovery',
                 'api/v1/fixed-public-skills','api/v1/fixed-capability-preview','api/open-chat','api/pick-backup','api/pick-mcp-program','api/pick-directory','api/pick-partner-bundle',
                 'api/preferences','api/preferences/recover','api/workspace-file-action','api/open-project-file','api/open-project-directory','api/dev-exit','api/program-update','api/docx-layout-preview'}:
@@ -236,6 +246,13 @@ class Handler(BaseHTTPRequestHandler):
                 self.reply(400, {'error': '请求格式不支持。'}); return
             data = json.loads(self.rfile.read(length))
             if not isinstance(data, dict): raise ValueError('请求格式不支持。')
+            if new_route == 'api/personal-skills':
+                if not getattr(self.server.backend, 'locations', None):
+                    raise ValueError('此服务没有本机个人技能目录。')
+                from researchos.workdesk import user_skills
+                with self.server.workspace_lock:
+                    result = user_skills.desktop_change(data)
+                self.reply(200, result); return
             if new_route=='api/docx-layout-preview':
                 from researchos.workdesk.professional_tools.office_render import docx_preview_pdf
                 if set(data)!={'data'} or not isinstance(data['data'], str):

@@ -175,3 +175,32 @@ func TestDiagnosticEnvironmentDoesNotInheritCredentials(t *testing.T) {
 		}
 	}
 }
+
+func TestPackagedSkillTextChecksReceipt(t *testing.T) {
+	root := t.TempDir()
+	file := filepath.Join(root, "SKILL.md")
+	if err := os.WriteFile(file, []byte("# sample"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	files, _, err := tree(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text, err := verifiedSkillText(root, files[0])
+	if err != nil || text != "# sample" {
+		t.Fatal(text, err)
+	}
+	if err = os.WriteFile(file, []byte("# edited"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = verifiedSkillText(root, files[0]); err == nil {
+		t.Fatal("accepted modified instructions")
+	}
+	for _, path := range []string{"../SKILL.md", "ALT.md", "/SKILL.md"} {
+		bad := files[0]
+		bad.Path = path
+		if _, err = verifiedSkillText(root, bad); err == nil {
+			t.Fatal(path)
+		}
+	}
+}

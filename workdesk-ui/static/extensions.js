@@ -37,8 +37,10 @@
        .sort((a,b)=>category==='mcp'&&(a.config.transport==='builtin'||b.config.transport==='builtin')?
         Number(b.config.transport==='builtin')-Number(a.config.transport==='builtin'):importedAt(a)-importedAt(b)).map(row=>({row,description:description(row),group:category!=='mcp'?'本库':row.config.transport==='builtin'?'Workdesk 默认':row.bundle?'插件附带':'外部连接'}));
     if(category!=='skills')return entries;
-    const personal=(v.data.user_skills?.names||[]).filter(name=>name.toLocaleLowerCase().includes(searchable))
-      .map(name=>({row:{id:'personal:'+name,name,personal:true},group:'个人',description:''}));
+    const personal=(v.data.user_skills?.names||[]).map(name=>{
+      const info=v.data.user_skills.summaries?.[name];
+      return {row:{id:'personal:'+name,name,title:info?.title||name,personal:true},group:'个人',description:info?.summary||''};
+    }).filter(({row,description})=>[row.name,row.title,description].join(' ').toLocaleLowerCase().includes(searchable));
     return personal.concat(entries);
 
   }
@@ -69,16 +71,19 @@
       const label=missing?missing+' 项依赖不可用 · '+description:description;
       const glyph=category==='mcp'?'link':category==='plugins'?'plug':'document';
       return `<li class="ex-catalog-card" data-ext-record="${h(row.id)}">
-        <a href="#extensions/${category}/view/${encodeURIComponent(row.id)}" aria-label="${h(row.name)}"><span class="ex-catalog-icon">${icon(glyph)}</span>
-        <span><strong title="${h(row.name)}">${h(row.name)}</strong>${label?`<small class="${missing?'ex-error':''}" title="${h(label)}">${h(label)}</small>`:''}</span>
+        <a href="#extensions/${category}/view/${encodeURIComponent(row.id)}" aria-label="${h(row.title||row.name)}"><span class="ex-catalog-icon">${icon(glyph)}</span>
+        <span><strong title="${h(row.name)}">${h(row.title||row.name)}</strong>${label?`<small class="${missing?'ex-error':''}" title="${h(label)}">${h(label)}</small>`:''}</span>
         <span class="ex-origin">${h(group)}</span></a>
-        ${row.personal?'<span class="ex-hint">仅查看</span>':scene&&row.default&&row.enabled?'<span class="ex-hint">场景默认</span>':
+        ${row.personal?'<span class="ex-hint">查看说明</span>':scene&&row.default&&row.enabled?'<span class="ex-hint">场景默认</span>':
         `<button class="ex-catalog-switch" type="button" role="switch" aria-checked="${row.enabled}" aria-label="启用 ${h(row.name)}"
           data-ext="${toggle}" data-id="${h(row.id)}"></button>`}</li>`;
     }).join('');
     const share=category==='scenes'?'<a class="ex-share" href="#extensions/scenes/sharing">分享或导入预设</a>':'';
+    const removed=category==='skills'&&v.data.user_skills?.removed;
+    const recovery=removed?.length?`<details class="ex-removed"><summary>已卸载的个人技能 · ${removed.length}</summary>
+      ${removed.map(item=>`<div><span>${h(item.name)}<small>${stamp(item.at)}</small></span>${btn('恢复','restore-personal',item.backup)}</div>`).join('')}</details>`:'';
     return (share?'<div class="ex-scene-controls">'+filters+share+'</div>':filters)+warning+(list?`<ul class="ex-catalog-grid">${list}</ul>`:
-      empty(view.query.trim()?'没有匹配的条目。':'暂无'+tabs[category]+'，可使用上方入口添加。'))+footer;
+      empty(view.query.trim()?'没有匹配的条目。':'暂无'+tabs[category]+'，可使用上方入口添加。'))+footer+recovery;
   }
   function catalogPage(category,action){
     v.actions=action;
@@ -129,12 +134,32 @@
       if(!items.length)return '';
       return `<section class="ex-native-group"><h3>${group} <small>${names.length}</small></h3>${items.map(i=>`<details>
         <summary><span class="ex-catalog-icon">${icon('document')}</span><strong>${h(i.name)}</strong></summary>
-        ${note(i.name+' · '+(i.source||'工作端安装包')+' · '+release.version)}</details>`).join('')}</section>`;
+        ${note(i.name+' · '+(i.source||'工作端安装包')+' · '+release.version)}
+        ${group!==groups[2][0]&&data.skills?.includes(i.name)?
+          `<div data-native-guide="${h(i.name)}" data-release="${h(native.id)}"></div>`:
+          note(group===groups[2][0]?'随安装包提供的 MCP 配置，按工作端版本管理。':'该版本只提供技能名称，未附带独立说明。随工作端管理。')}</details>`).join('')}</section>`;
     }).join('');
     if(!page.length)result+=empty(term?'没有匹配的能力。':'该安装项清单未列出技能或 MCP 组件包。');
     return result+footer+`<div class="ex-footnote" id="ex-native-routes" tabindex="-1">${data.mcp_transports?.length?
       '任务 MCP 支持 '+h(data.mcp_transports.join('、'))+'，适用连接为 '+h((data.mcp_routes||[]).map(v=>v==='account'?'官方账号':'API').join('、'))+'。':'此版本未列出普通任务 MCP 支持。'} 清单读取于 ${stamp(cached.at)}</div>`;
   }
+  document.addEventListener('toggle',async event=>{
+    const details=event.target;
+    if(!details.open||!details.matches?.('.ex-native-group details'))return;
+    const host=details.querySelector('[data-native-guide]');
+    if(!host||host.childElementCount||host.dataset.loading)return;
+    const {release,nativeGuide:skill}=host.dataset;
+    host.dataset.loading='true';host.textContent='正在读取技能说明…';
+    try{
+      const doc=await api('v2/native-capabilities?'+new URLSearchParams({release,skill}));
+      if(!host.isConnected)return;
+      if(doc.release_id!==release||doc.name!==skill||!doc.body)throw Error('当前版本未提供技能说明。');
+      const raw=doc.body.replace(/\r\n?/g,'\n');
+      const body=raw.replace(/^---[ \t]*\n[\s\S]*?\n---[ \t]*\n/,'').trim()||raw;
+      host.innerHTML=manualBody(body,skill)+note('随工作端管理，无法单独卸载。');
+    }catch(e){if(host.isConnected)host.textContent=e.message;}
+    finally{delete host.dataset.loading;}
+  },true);
   function nativePage(){
     const rows=native.releases.filter(r=>r.component_id===native.partner);
     const select=(label,key,items)=>`<label>${label} <select data-ex-native="${key}" ${!items.length?'disabled':''}>${options(items,native[key])}</select></label>`;
@@ -227,13 +252,100 @@
     const category=kind==='skill'?'skills':'plugins',detail=catalogDetail(category);
     if(v.edit)return catalogBack(category)+bundleEditor(kind);
     if(detail===null)return catalogBack(category)+empty('此条配置已不存在。');
-    if(detail?.personal){
-      const local=caps().some(row=>row.skills.some(s=>s.name.toLocaleLowerCase()===detail.name.toLocaleLowerCase()));
-      return catalogBack(category)+`<article class="ex-card"><h2>${h(detail.name)}</h2>${note('个人 · 仅查看 · ~/.agents/skills/'+detail.name+'/SKILL.md')}
-        ${note((local?'本库另有同名技能。':'本库无同名技能。')+'来源仓库、版本和本轮可用性尚未核实。')}</article>`;
+    const list=catalogPage(category,btn(kind==='skill'?'导入技能':'导入插件包','new-bundle',kind,'class="primary"'));
+    if(!detail)return list;
+    return list+`<dialog class="ex-guide" aria-label="${h(detail.title||detail.name)}">
+      <div data-ex-guide-content><p role="status">正在读取说明…</p></div></dialog>`;
+  }
+  const markdown=value=>window.WorkdeskReact.markdownTemplate(String(value||'').replace(/\r\n?/g,'\n'));
+  function manualBody(value,title){
+    const text=String(value||'').replace(/\r\n?/g,'\n').trim();
+    const first=text.match(/^#[ \t]+([^\n]+)\n+/);
+    return markdown(first&&first[1].trim()===title?text.slice(first[0].length):text);
+  }
+  function bundleGuide(row,doc){
+    const personal=row.personal,plugin=row.kind==='plugin',title=doc.title||row.title||row.name;
+    const skills=row.skills||[],servers=Object.entries(row.servers||{});
+    let contents='',actions='';
+    if(personal){
+      const duplicate=caps().some(c=>c.skills.some(s=>s.name.toLocaleLowerCase()===row.name.toLocaleLowerCase()));
+      contents=manualBody(doc.body,title)+(doc.restriction?note(doc.restriction):'')+
+        `<details class="ex-source"><summary>${doc.summary&&doc.description?'完整简介与安装位置':'安装位置'}</summary>
+          ${doc.summary&&doc.description&&doc.description!==doc.summary?note(doc.description):''}${note('~/.agents/skills/'+row.name+'/SKILL.md')}${duplicate?note('本库另有同名技能，独立管理。'):''}</details>`;
+      if(doc.revision)actions=btn('卸载','uninstall-personal',row.name,`class="ex-remove" data-revision="${h(doc.revision)}"`);
+    }else{
+      contents=(row.warnings||[]).map(w=>`<p class="ex-warning">${h(w)}</p>`).join('')+markdown(doc.body);
+      if(plugin&&skills.length)contents+=`<h3>包内技能 · ${skills.length}</h3>`;
+      contents+=skills.map((s,i)=>{
+        const body=s.body?manualBody(s.body,s.name):note('该技能未提供正文。');
+        return plugin?`<details class="ex-subskill" ${!doc.body&&!i?'open':''}><summary>${h(s.name)}</summary>${note(s.description)}${body}</details>`:body;
+      }).join('');
+      contents+=servers.map(([name,config])=>`<details class="ex-subskill"><summary>MCP · ${h(name)}</summary>
+        ${raw(config)}${btn('添加到 MCP 管理','register-server',row.id,'data-server="'+h(name)+'"')}</details>`).join('');
+      contents+=`<details class="ex-source"><summary>内容和版本</summary>${note('来源：'+row.source)}${note('版本：'+row.revision)}
+        ${row.source_path?note('原文件夹：'+row.source_path):''}${note('保存位置：'+row.path)}</details>${versionHistory(row,'bundle')}`;
+      actions=btn('从本库移除','remove-bundle',row.id,'class="ex-remove"')+
+        btn('更新版本','edit-bundle',row.id)+btn(row.enabled?'停用':'启用','toggle-bundle',row.id);
     }
-    if(!detail)return catalogPage(category,btn(kind==='skill'?'导入技能':'导入插件包','new-bundle',kind,'class="primary"'));
-    return `${catalogBack(category)}<div class="ex-detail">${[detail].map(c=>`<article class="ex-card" data-ext-record="${h(c.id)}"><div class="ex-card-title"><h2>${h(c.name)}</h2>${status(c.enabled)}</div><p class="ex-description">${h(c.skills[0]?.description||c.source)}</p><div class="ex-tags"><span>${c.skills.length} Skills</span><span>${Object.keys(c.servers).length} MCP</span></div>${note('来源：'+c.source)}${c.warnings.map(w=>`<p class="ex-warning">${h(w)}</p>`).join('')}<details><summary>内容和版本</summary>${c.skills.map(s=>`<h3>${h(s.name)}</h3><p>${h(s.description)}</p><pre class="ex-skill-body">${h(s.body)}</pre>`).join('')}${Object.entries(c.servers).map(([name,config])=>`<h3>${h(name)}</h3>${raw(config)}${btn('添加到 MCP 管理','register-server',c.id,'data-server="'+h(name)+'"')}`).join('')}${note('版本：'+c.revision)}${note('原文件夹：'+c.source_path)}${note('保存位置：'+c.path)}</details>${versionHistory(c,'bundle')}<div class="ex-actions">${btn(c.enabled?'停用':'启用','toggle-bundle',c.id)}${btn('更新版本','edit-bundle',c.id)}${btn('移除','remove-bundle',c.id)}</div></article>`).join('')||empty('暂无已导入的项目。')}</div>${note('启用后可在场景预设中选用。官方工作端的全局插件需在该工作端单独管理。')}`;
+    const summary=doc.summary||doc.description||(!plugin&&skills[0]?.description);
+    return `<header><div><div class="ex-guide-title"><h2>${h(title)}</h2><span>${plugin?'插件':'Skill'} · ${personal?'个人':'本库'}</span></div>
+      ${title!==row.name?`<small>${h(row.name)}</small>`:''}</div>
+      <a class="detail-back" aria-label="关闭说明" href="#extensions/${plugin?'plugins':'skills'}">×</a></header>
+      ${summary?`<p class="ex-lead">${h(summary)}</p>`:''}
+      <section class="ex-manual" tabindex="0" aria-label="使用说明">
+        ${doc.error?`<p class="ex-warning" role="alert">${h(doc.error)}</p>`:''}${contents}</section>
+      <p class="ex-error" data-guide-alert role="alert" hidden></p>
+      <footer>${actions}<button type="button" data-ext="close-guide">关闭</button></footer>`;
+  }
+  let guideRequest;
+  function releaseGuide(){
+    guideRequest?.abort();
+    const host=$('[data-ex-guide-content]');
+    if(host)window.WorkdeskReact.release(host);
+  }
+  async function openGuide(dialog){
+    const row=catalogDetail(tab()),route=location.hash,request=guideRequest=new AbortController();
+    dialog.oncancel=e=>{e.preventDefault();if(!v.busy)location.hash='#extensions/'+tab();};
+    dialog.showModal();
+    let doc={};
+    try{
+      if(row.personal)doc=await api('personal-skills?name='+encodeURIComponent(row.name),{signal:request.signal});
+      else if(row.kind==='plugin')doc=await call('extensions?'+new URLSearchParams({view:'plugin-guide',id:row.id,revision:row.revision}),{signal:request.signal});
+    }catch(e){doc.error='说明读取失败。'+e.message;}
+    if(request.signal.aborted||!dialog.isConnected||location.hash!==route)return;
+    window.WorkdeskReact.renderTemplate(dialog.querySelector('[data-ex-guide-content]'),bundleGuide(row,doc));
+    dialog.querySelector('.detail-back').focus({preventScroll:true});
+  }
+  async function personalChange(el,restore){
+    const item=restore?v.data.user_skills.removed.find(r=>r.backup===el.dataset.id):{name:el.dataset.id,backup:''};
+    if(!item)return;
+    const route=location.hash,entry=visit;
+    const active=()=>route===location.hash&&entry===visit&&el.isConnected;
+    const action=restore?'恢复':'卸载';
+    v.busy=true;
+    try{
+      const doc=restore?await api('personal-skills?'+new URLSearchParams({name:item.name,backup:item.backup})):el.dataset;
+      if(!active())return;
+      if(!doc.revision)throw Error(doc.restriction||'请刷新技能列表。');
+      const ok=await window.WorkdeskDialogs.confirm({
+        title:action+'个人技能「'+item.name+'」？',
+        message:restore?'将恢复到个人技能目录。已有的同名目录会保留，恢复将停止。':
+          '将整个技能文件夹移出 ~/.agents/skills。共用此目录的客户端也会受影响。本库同名技能不变。可在「已卸载的个人技能」中恢复。',
+        confirmLabel:action,tone:restore?'default':'danger'
+      });
+      if(!ok||!active())return;
+      await api('personal-skills',{method:'POST',headers:{'Content-Type':'application/json'},
+        body:JSON.stringify({action:restore?'restore':'uninstall',name:item.name,backup:item.backup,revision:doc.revision,confirmed:true})});
+      catalogUntil=0;
+      if(!active())return;
+      remember();
+      const view=viewState('skills');
+      view.focus=restore?'personal:'+item.name:'';
+      if(!restore){v.route='#extensions/skills';history.replaceState(history.state,'',v.route);}
+      await render();
+      if(entry===visit)toast('已'+action+'个人技能 '+item.name);
+    }catch(e){if(active())showError(e.message);}
+    finally{v.busy=false;}
   }
   function mcpEditor(){
     if(!v.edit)return '';
@@ -406,7 +518,7 @@
   // Editing controls are uncontrolled. A failed command must not rebuild them from the last saved version.
   function showError(message){
     v.error=message;
-    const alert=$('[data-ex-alert]');
+    const alert=$('[data-guide-alert]')||$('[data-ex-alert]');
     if(!alert)return;
     alert.textContent=message;alert.hidden=!message;
     if(message)alert.scrollIntoView({block:'nearest'});
@@ -417,12 +529,14 @@
     const view=viewState(key);
     view.scroll=$('#main').scrollTop;
     if(view.host)return; // React keeps the form draft, selection and expanded sections.
-    view.open=new Set([...page.querySelectorAll('details[open]')].map(detailKey));
+    view.open=new Set([...page.querySelectorAll('details[open]')].filter(el=>!el.closest('dialog')).map(detailKey));
     const task=page.querySelector('#ex-filter [name=task]');
     if(task)view.task=task.value;
   }
   function detailKey(el){
     const row=el.closest('[data-history-id]');
+    const group=el.closest('.ex-native-group');
+    if(group)return group.querySelector('h3').textContent+'/'+el.querySelector('summary')?.textContent;
     return row?row.dataset.historyId+(row===el?'/row':'/receipt'):el.querySelector('summary')?.textContent;
   }
   function mountPanel(slot,view){
@@ -437,6 +551,7 @@
   }
   function draw(placeholder=''){
     if(!location.hash.startsWith('#extensions'))return;
+    releaseGuide();
     const category=tab();
     if(category==='records')v.recordTab=mcpHistory()?'records/mcp':'records';
     const key=category==='records'?v.recordTab:location.hash==='#extensions/scenes/sharing'?'scenes/sharing':category;
@@ -459,6 +574,8 @@
       if(slot)mountPanel(slot,view);
       else if(view.open)for(const el of $('#main').querySelectorAll('details'))el.open=view.open.has(detailKey(el));
       $('#main').scrollTop=view.scroll||0;
+      const dialog=$('dialog.ex-guide');
+      if(dialog){void openGuide(dialog);return;}
       const target=view.focus&&[...$('#main').querySelectorAll('[data-ext-record]')].find(n=>n.dataset.extRecord===view.focus);
       if(target){target.querySelector('a')?.focus({preventScroll:true});view.focus='';}
       if(category==='native'&&!native.loading&&location.hash.endsWith('/mcp'))$('#ex-native-routes')?.focus();
@@ -507,9 +624,11 @@
     const options={signal:currentRead.signal},filter=tab()==='records'&&mcpHistory()&&v.taskFilter;
     try{
       const catalog=github?'extensions?view=github':tab()==='records'?'extensions?view=history':tab()==='skills'?'extensions?view=skills':'extensions';
-      const [data,filtered,versions,connections]=await Promise.all([call(catalog,options),
+      const [data,filtered,versions,connections,personal]=await Promise.all([call(catalog,options),
         filter?call('extensions?view=history&task_id='+encodeURIComponent(filter),options):null,
-        github?api('v2/components',options):null,github?call('workspace-chats?scope=options',options):null]);
+        github?api('v2/components',options):null,github?call('workspace-chats?scope=options',options):null,
+        tab()==='skills'?api('personal-skills',options).catch(()=>null):null]);
+      if(personal)data.user_skills=personal;
       if(github){
         data.githubReleases=versions.components.filter(r=>['AVAILABLE','DISABLED'].includes(r.state)&&versions.partners.some(p=>p.id===r.component_id));
         data.githubConnections=connections.connections.connections.map(({id,revision,release_id,partner_id,available,route})=>({id,revision,release_id,partner_id,available,route}));
@@ -634,6 +753,8 @@
       }
     }
     const el=event.target.closest('[data-ext]');if(!el||v.busy||!location.hash.startsWith('#extensions'))return;event.preventDefault();const action=el.dataset.ext,id=el.dataset.id;
+    if(action==='close-guide'){location.hash='#extensions/'+tab();return;}
+    if(action==='uninstall-personal'||action==='restore-personal')return personalChange(el,action==='restore-personal');
     if(action==='filter'){
       Object.assign(viewState(tab()),{group:id,page:1,scroll:0});
       updateCatalog()?.querySelector('[aria-pressed="true"]')?.focus();
@@ -669,7 +790,14 @@
     if(action.startsWith('edit-')){v.edit={type:action.slice(5),row};v.path=row.source_path||'';return draw();}
     if(action==='default-scene')return command('scene.default',version);
     if(action.startsWith('toggle-'))return command(action==='toggle-scene'?'scene.enable':action==='toggle-bundle'?'capability.enable':'extension.enable',{...version,enabled:!row.enabled});
-    if(action.startsWith('remove-'))return command(action==='remove-scene'?'scene.remove':action==='remove-bundle'?'capability.remove':'extension.remove',version,'从列表移除；已有工作版本、历史记录和原文件保留。');
+    if(action==='remove-bundle'){
+      const route=location.hash,entry=visit;
+      const ok=await window.WorkdeskDialogs.confirm({title:'从本库移除「'+row.name+'」？',
+        message:'移除后新任务无法再从本库选用它。原文件夹、个人安装和已有任务使用的版本会保留。',confirmLabel:'从本库移除',tone:'danger'});
+      if(ok&&entry===visit&&route===location.hash&&el.isConnected)return command('capability.remove',version);
+      return;
+    }
+    if(action==='remove-scene'||action==='remove-mcp')return command(action==='remove-scene'?'scene.remove':'extension.remove',version,'从列表移除；已有工作版本、历史记录和原文件保留。');
     if(action==='register-server')return command('extension.save',{name:(row.name+'-'+el.dataset.server).slice(0,64),source:row.source,config:row.servers[el.dataset.server],bundle:{id:row.id,revision:row.revision,server:el.dataset.server}});
     if(action==='check-mcp'){if(await command('extension.run',{...version,operation:'check'},'连接此服务并读取工具目录；不调用工具、不发送模型请求。'))location.hash='#extensions/records/mcp';}
   });
@@ -718,6 +846,7 @@
   });
   window.addEventListener('hashchange',()=>{v.edit=null;v.path='';v.error='';});
   window.WorkdeskModules.onLeave('extensions',()=>{
+    releaseGuide();
     for(const view of v.catalogs.values())if(view.host)window.WorkdeskReact.release(view.host);
     native.cache.clear();native.partners=[];native.releases=[];v.catalogs.clear();v.recordTab='records';v.taskFilter='';
     clearTimeout(v.timer);currentRead?.abort();++v.seq;++visit;v.route=null;v.data=null;v.edit=null;v.path='';v.error='';

@@ -414,6 +414,9 @@ func (a *App) v2(w http.ResponseWriter, r *http.Request, path string) (any, erro
 		return a.documentJobs(q, strings.TrimPrefix(strings.TrimPrefix(path, "/api/v2/jobs"), "/"))
 	}
 	if path == "/api/v2/native-capabilities" {
+		if q.Has("skill") {
+			return a.componentManager().PackagedSkill(q.Get("release"), q.Get("skill"))
+		}
 		return a.partnerInventory(q.Get("release"))
 	}
 	if path == "/api/v2/partners" && q.Get("view") == "installed" {

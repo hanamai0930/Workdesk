@@ -136,6 +136,35 @@ class Capabilities:
 
     def catalog(self,db):return self.c.all(db,'capability')
 
+    def plugin_guide(self, identity, revision):
+        """Only read documented files from the saved, selected plugin revision."""
+        from .workspace import plain, read_blob
+        with self.s.store.read() as db:
+            row = self.c.get(db, 'capability', identity)
+        if row['kind'] != 'plugin' or row['revision'] != revision:
+            raise ValueError('插件版本已改变，请刷新列表。')
+        version = row['content_hash']
+        if not re.fullmatch(r'[a-f0-9]{64}', version):
+            raise ValueError('插件修订无效。')
+        data = self.s.locations.data
+        root = plain(data / 'capabilities' / version, data)
+        files = row['files']
+
+        def content(name):
+            record = read_blob(root, name, 256 * 1024)
+            if record['sha256'] != files[name]:
+                raise ValueError('插件说明已变化，请重新核对导入的版本。')
+            return record['raw'].decode('utf-8-sig')
+
+        manifest = json.loads(content(next(n for n in PLUGIN_MANIFESTS if n in files)))
+        guide = {'description': manifest.get('description') if isinstance(manifest.get('description'), str) else ''}
+        for label in ('readme.zh-cn.md', 'readme.zh.md', 'readme.md', 'readme.txt'):
+            match = next((n for n in files if n.lower() == label), None)
+            if match:
+                guide.update(body=content(match), source=match)
+                break
+        return guide
+
     def import_bundle(self,db,p):
         if set(p)-{'path','source','kind','id','revision'}:raise ValueError('能力导入字段无效。')
         old=self.c.get(db,'capability',p['id']) if p.get('id') else None

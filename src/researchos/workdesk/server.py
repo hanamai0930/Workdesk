@@ -135,6 +135,8 @@ class Handler(BaseHTTPRequestHandler):
             elif parsed.path=='/api/v1/handoff-preview':value=self.server.service.operations.preview(args.get('id',[''])[0])
             elif parsed.path=='/api/v1/persistence':value=self.server.service.persistence.catalog()
             elif parsed.path=='/api/v1/verification':value=self.server.service.verification.catalog()
+            elif parsed.path=='/api/v1/extensions' and args.get('view')==['plugin-guide']:
+                value=self.server.service.capabilities.plugin_guide(args.get('id',[''])[0],args.get('revision',[''])[0])
             elif parsed.path=='/api/v1/extensions':value=self.server.service.extensions.catalog(
                 args.get('run_id',[None])[0],args.get('task_id',[None])[0],history=args.get('view')==['history'],
                 include_user_skills=args.get('view')==['skills'],include_github=args.get('view')==['github'])

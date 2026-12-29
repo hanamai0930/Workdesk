@@ -87,6 +87,50 @@
   .ex-native-group summary:after,.ex-catalog-card:after{content:"";width:6px;height:6px;border-right:1px solid currentColor;border-top:1px solid currentColor;transform:rotate(45deg);color:var(--wk-muted);margin:0 6px 0 auto;flex:none}
   .ex-native-group details[open] summary:after{transform:rotate(135deg)}
   .ex-catalog-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:8px;margin:0;padding:0;list-style:none}
+  /* Extend the link through the hint and chevron. The switch stays independent. */
+  .ex-catalog-card{position:relative}
+  .ex-catalog-card>a:after{content:"";position:absolute;inset:0;z-index:1;border-radius:10px}
+  .ex-catalog-card .ex-catalog-switch{z-index:2}
+  .ex-page .ex-guide{
+    margin:auto;padding:0;max-width:none;max-height:none;width:min(660px,calc(100vw - 32px));
+    background:var(--wk-bg);color:var(--wk-text);border:1px solid var(--ex-line);border-radius:18px;
+    box-shadow:0 15px 60px #10193630;overflow:hidden;overflow-wrap:anywhere;font-size:14px;
+  }
+  .ex-guide::backdrop{background:rgba(22,30,49,.28)}
+  [data-ex-guide-content]{display:flex;flex-direction:column;gap:15px;max-height:min(790px,calc(100dvh - 54px));padding:22px;box-sizing:border-box}
+  .ex-guide header,.ex-guide-title,.ex-guide footer,.ex-removed>div{display:flex;align-items:center;gap:10px}
+  .ex-guide header{justify-content:space-between;align-items:flex-start}
+  .ex-guide-title,.ex-guide footer{flex-wrap:wrap}
+  .ex-guide header>div{min-width:0;max-height:18vh;overflow:auto}
+  .ex-guide-title h2{margin:0;font-size:21px;font-weight:700;line-height:1.4}
+  .ex-guide-title span{color:var(--wk-action);background:var(--ex-tint);border-radius:6px;padding:2px 8px;font-size:12px}
+  .ex-guide header small,.ex-removed small{display:block;color:var(--ex-secondary);margin-top:3px;font-size:12px}
+  .ex-page .ex-guide .detail-back{display:grid;place-items:center;flex:none;margin:0;width:30px;height:30px;font-size:21px;line-height:1;border-radius:7px;text-decoration:none;color:var(--ex-secondary)}
+  .ex-page .ex-guide .detail-back:hover{background:var(--wk-hover)}
+  .ex-manual{min-height:0;overflow:auto;overscroll-behavior:contain;scrollbar-gutter:stable;border:1px solid var(--wk-line);border-radius:11px;padding:16px 10px 16px 18px;line-height:1.8}
+  .ex-guide .ex-lead{flex:none;font-size:14px;color:var(--ex-secondary);margin:0;max-height:min(15vh,100px);overflow:auto}
+  .ex-native-group [data-native-guide]{max-height:min(55vh,500px);overflow:auto;overscroll-behavior:contain;margin-bottom:12px;line-height:1.75}
+  .ex-native-group [data-native-guide] .wd-safe-markdown{font-size:14px}
+  .ex-manual .wd-safe-markdown{color:var(--wk-text);font-size:14px;line-height:1.8;overflow-wrap:anywhere}
+  .ex-manual .wd-safe-markdown :is(h1,h2,h3){font-size:16px;font-weight:650;margin:16px 0 7px}
+  .ex-manual .wd-safe-markdown p{margin:0 0 10px}
+  .ex-manual .wd-safe-markdown ul,.ex-manual .wd-safe-markdown ol{padding-left:22px}
+  .ex-manual .wd-safe-markdown strong{font-weight:650}
+  .ex-manual .ex-source,.ex-manual .ex-subskill{margin-top:14px;border-top:1px solid var(--wk-line);padding-top:10px}
+  .ex-manual summary,.ex-removed summary{color:var(--wk-action);font-size:13px}
+  .ex-guide footer{justify-content:flex-end}
+  .ex-guide footer .ex-remove{margin-right:auto;color:var(--wk-danger);background:color-mix(in srgb,var(--wk-danger) 7%,var(--wk-bg));border-color:color-mix(in srgb,var(--wk-danger) 32%,var(--wk-bg))}
+  .ex-guide footer .ex-remove:hover{background:color-mix(in srgb,var(--wk-danger) 15%,var(--wk-bg))}
+  .ex-guide [data-guide-alert]{max-height:14vh;overflow:auto}
+  .ex-removed{margin-top:18px;overflow-wrap:anywhere}
+  .ex-removed>div{justify-content:space-between;margin-top:8px;border:1px solid var(--ex-line);border-radius:9px;padding:10px 14px}
+  @media(max-width:600px){
+    .ex-page .ex-guide{width:calc(100vw - 18px);border-radius:13px}
+    [data-ex-guide-content]{padding:14px;gap:10px;max-height:calc(100dvh - 32px)}
+    .ex-manual{padding:12px;scrollbar-gutter:auto}
+    .ex-guide-title h2{font-size:18px}
+    .ex-guide footer{gap:6px}
+  }
   .ex-catalog-card{display:grid;grid-template-columns:minmax(0,1fr) 58px 14px;align-items:center;gap:10px;min-width:0}
   .ex-catalog-card>a{display:grid;grid-template-columns:auto minmax(0,1fr) 80px;align-items:center;gap:12px;padding:10px 0;min-height:58px;color:var(--wk-text);text-decoration:none}
   .ex-catalog-card>a:hover,.ex-native-group summary:hover{color:var(--wk-action)}
