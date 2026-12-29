@@ -46,15 +46,15 @@ def prepare_turn(question, request):
             or (question.get('privacy_review') != 'pending' and memory_privacy.rules(question))):
         return ''
     marker = request['control_marker'] = 'WDCTRL/'+uid()[:12]
-    return ('\n用户要办理 Workdesk 事务、查平台记录或本轮受限需要转入 Work 时，在正文后、记忆段前另起一行写 '
+    return ('\n用户要办理 Workdesk 事务、查平台记录或本轮受限需要转入 Work 时，办理行格式为 '
             +marker+' {"action":"动作名"}。按每项定义补齐字段，每项一行，一次最多 24 项，依赖上一步结果的另轮继续。'
-            +guidance(request.get('access'))+'说明将办理的事项，收到回执前不宣称已办。不要绕开应用直接修改 Workdesk 数据。'
+            +guidance(request.get('access'))+'收到回执前不宣称已办。不要绕开应用直接修改 Workdesk 数据。'
             '仅提及名字、讨论、引用或外部软件操作时勿写。计划与邀请仍用原协议，不能混用。'
             'Workdesk 是应用名。在这里开聊天时省略 target。新项目含聊天时只写一行 project_create。'
             '系统会显示办理回执，勿加选项、计划、代码围栏或第二种办理方式。状态只看真实回执，历史提议不代表当前状态。'
             +workspace.GUIDE+'查询 project_find 当前项目，source_find 用户原话关键词(query)，run_find 正在执行的工作，'
             'draft_get 任务草稿(query全名)，plan_history 本对话计划历史。'+maintenance.GUIDE+
-            '正文和所有说明写在前面。所有操作行须连续、紧贴在唯一的隐私回执前，后面不再写说明。'
+            '当前聊天的答复正文可省略。办理行须连续、独占行，放在唯一的隐私回执之前，后面不再写说明。'
             '多项要求分行写，同一对象的查询和变更提议可同时提交，系统会复核目标、状态和影响。'
             '组件名称查询填 query，启停、导入或移除填 target。'+NATIVE+
             '本轮受限而任务需要工具、出图、查仓库、安装或改文件且不要求新聊天时，提出 work_request，content 写可直接执行的完整委托，含上文已核对的来源和限制，必要时 file 写项目相对交付文件。无需用户重说。'+'\n')
@@ -290,7 +290,7 @@ def receive(service,db,room,question,request,message,*,eligible):
             notices.append(str(exc) if isinstance(exc,ValueError) else '本机资料暂不可用，未办理。')
     if notices:
         message['control_notice'] = ' '.join(notices)
-    message['text'] = message['text'] or '请查看下方的核对结果。'
+    # A control-only turn already has a receipt. Do not invent a spoken reply.
     return True
 
 

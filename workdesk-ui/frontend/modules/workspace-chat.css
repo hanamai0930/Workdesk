@@ -1971,6 +1971,10 @@
   .workspace-frame .wd-chat-quotes blockquote p { margin:3px 0; padding:0; font-size:inherit; border:0; background:transparent; }
   .workspace-frame .wd-chat-message-text { white-space:pre-wrap; overflow-wrap:anywhere; }
   .workspace-frame .wd-chat-pending { padding:8px 0; color:var(--muted); }
+  .workspace-frame .wd-chat-history { margin:0 0 16px; padding:8px 12px; border-inline-start:2px solid var(--line);
+    background:var(--panel); color:var(--muted); border-radius:0 8px 8px 0; font-size:13px; overflow-wrap:anywhere; }
+  .workspace-frame .wd-chat-history p { margin:2px 0; }
+  .workspace-frame .wd-chat-history .wd-reply-heading { color:var(--text); font-weight:500; }
   .workspace-frame .wd-chat-pending[data-waiting="true"] { padding:5px 0; }
   .workspace-frame .wd-chat-pending[data-waiting="true"] .wd-reply-heading {
     display:flex; flex-wrap:wrap; align-items:baseline; justify-content:space-between; gap:4px;

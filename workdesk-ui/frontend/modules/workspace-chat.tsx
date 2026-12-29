@@ -279,7 +279,7 @@ function MessageCard({message,view,local,selected,focused,sourceSelection,onComp
         </div>}
         {showReceiptsFirst&&receipts}
       </div>}
-      {linked?<Handoff key={message.id+fileVersion} message={message}>{body}</Handoff>:body}
+      {linked?<Handoff key={message.id+fileVersion} message={message}>{body}</Handoff>:message.text&&body}
       {citations&&Array.from(citations,([href,label])=>!message.text.includes(']('+href+')')&&
         <a className="receipt-link" key={href} href={href}>{label}</a>)}
       {!showReceiptsFirst&&receipts}
@@ -1691,7 +1691,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
       const stop=pending&&<button className="chip" type="button" disabled={blocked} onClick={()=>stopReply(reply.id)}>{reply.status==='queued'?reply.stage?'取消后续协作':'取消排队':'停止回复'} · {name}</button>;
       return <section className={historical?'wd-chat-history':'wd-chat-pending'} data-waiting={needsAction}
         id={'workspace-reply-'+reply.id} tabIndex={-1} key={reply.id}>
-        <div className="wd-reply-heading"><p role={historical?'note':'status'}>{name} · {reply.stage?stageLabel[reply.stage]+' · ':''}{reply.mode==='discussion'?'第 '+reply.round+' 轮 · ':''}{historical?'当次回复失败':label} {timeElement(reply.started_at||reply.at)}
+        <div className="wd-reply-heading"><p role={historical?'note':'status'}>{name} · {reply.stage?stageLabel[reply.stage]+' · ':''}{reply.mode==='discussion'?'第 '+reply.round+' 轮 · ':''}{historical?'当次':''}{label} {timeElement(reply.started_at||reply.at)}
           {reply.status==='running'&&<ReplyElapsed since={reply.started_at||reply.at}/>}</p>{needsAction&&stop}</div>
         {reply.problem&&reply.problem!==shown?.handoff?.problem&&reply.problem!==shown?.boundary_warning&&<p>{reply.problem}</p>}
         {reply.retry_of&&<p>{reply.automatic_retry?'按授权自动重试':'已重新提交安排'} · 仅一次</p>}
@@ -1734,13 +1734,13 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
   function pane(side:Side) {
     if(!chat)return null;
     const onWork=side==='work';
-    // Keep terminal planning failures with their own request. Recovery actions,
-    // unconfirmed results and boundary warnings still need the live controls.
-    const lastRequest=room?.messages.slice().reverse().find(m=>m.role==='user');
+    // Anchor resolved runs to their own request, including any file warnings.
+    // Use the full pane history so paging an old request out also pages out its notes.
+    const requestsInPane=(onWork?workMessages:messages).filter(m=>m.role==='user');
+    const earlierRequests=new Set(requestsInPane.slice(0,-1).map(m=>m.id));
     const history=new Map<string,NonNullable<Room['replies']>>();
     const replies=paneReplies(side).filter(reply=>{
-      if(reply.status!=='failed'||reply.mode!=='action'||reply.stage||reply.recovery||reply.boundary_warning||
-        !lastRequest||reply.message_id===lastRequest.id||reply.at>=lastRequest.at)return true;
+      if((reply.status!=='stopped'&&reply.status!=='failed')||reply.recovery||!earlierRequests.has(reply.message_id))return true;
       const prior=history.get(reply.message_id)||[];
       prior.push(reply);
       history.set(reply.message_id,prior);

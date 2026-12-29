@@ -66,7 +66,7 @@ var controlTools = []controlTool{
 	},
 	{
 		name:        "workdesk_request",
-		description: "用户明确要求办理 Workdesk 事务时，先核对对象再提交提议。新建项目并开聊天一次用 project_create，title 填项目名，target 填聊天名。单独开聊天用 chat_create，title 填聊天名，默认在当前项目。两者用 partner 指定伙伴，用户要求新聊做事时用 content 填首条消息正文，群聊另写 change=群聊，只点一人。空白续接仍要由你整理目标、限制和下一步写入 content，空白只表示不复制旧历史。需要新聊天执行文件工作时加 execution=work，可选 file 相对文件名。只开空聊或明确不发时省略 content。仅用户明确要求导入本库才用 extension_install。其他操作用 target 指定目标，content 填正文，change 填变更，version 填版本。用户目录同名技能不能证明本库安装或可用。完全访问权限下，Workdesk 在本轮结束后复核用户明确委托的常规操作，通过后自动办理，无需再次确认。敏感操作仍由用户决定。未核实结果勿称已办。勿用系统命令、窗口或额外权限代办。",
+		description: "用户明确要求办理 Workdesk 事务时，先核对对象再提交提议。新建项目并开聊天一次用 project_create，title 填项目名，target 填聊天名。单独开聊天用 chat_create，title 填聊天名，默认在当前项目。两者省略 partner 沿用本轮伙伴、连接、型号和强度，换人时填接收伙伴名，群聊另写 change=群聊，只点一人。新聊天不复制旧消息。可选字段 content 是你撰写的首条消息，可含委托和获准交接的必要上下文。有 content 时先创建，再原样代发一次，由接收伙伴在新聊天回复。省略时仅创建，不发消息。同一条加 execution=work 可在新聊天执行 content 中的工作，可选 file 相对文件名。仅用户明确要求导入本库才用 extension_install。其他操作用 target 指定目标，content 填正文，change 填变更，version 填版本。用户目录同名技能不能证明本库安装或可用。完全访问权限下，Workdesk 在本轮结束后复核用户明确委托的常规操作，通过后自动办理，无需再次确认。敏感操作仍由用户决定。未核实结果勿称已办。勿用系统命令、窗口或额外权限代办。",
 		actions: []string{"project_create", "project_organize", "chat_create", "chat_organize", "chat_continue", "draft_save",
 			"knowledge_create", "knowledge_edit", "resource_collect", "resource_trash", "resource_restore", "work_stop",
 			"extension_install", "extension_change", "partner_install", "partner_update", "partner_uninstall", "connection_change",
