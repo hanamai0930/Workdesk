@@ -282,10 +282,10 @@ export function MessageScope({message}:{message:MessagePrivacy}) {
   const scope=pending?message.privacy_floor:message.memory_privacy;
   const label=[scope?.partner_id&&'仅两人可读',scope?.forbidden&&'禁记'].filter(Boolean).join(' · ');
   const partial=!pending&&!!message.memory_privacy?.spans?.length;
-  if(!label&&!pending)return null;
+  if(!label)return null;
   return <small className="wd-memory-scope-note" data-pending={pending&&!label||undefined}
-    title={pending?'伙伴尚未确认本条的阅读范围，暂不向其他伙伴共享。':partial?'本条含受限内容，只能引用可共享的选段。':undefined}>
-    {partial?'部分内容 · ':''}{label||'暂不共享'}
+    title={pending?'这是本轮的记忆范围，不改变操作权限。':partial?'本条含受限内容，只能引用可共享的选段。':undefined}>
+    {partial?'部分内容 · ':''}{label}
   </small>;
 }
 

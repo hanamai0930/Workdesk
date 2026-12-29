@@ -1,12 +1,11 @@
 """Native room turns. Only a fresh explicit action in the verified final answer can schedule a peer."""
 import json
-import re
 import time
 
 from . import workspace_delegation as versions
 from . import memory_privacy, workspace_project
 from .store import canonical, digest, uid
-from .turn_receipts import control_lines, decode, notice, visible_text
+from .turn_receipts import in_code_fence, control_lines, decode, notice, visible_text
 from .workspace_collaboration import setting
 
 DECIDE = 'workspace-chat.decide-action'
@@ -149,14 +148,14 @@ def prepare(service, db, row, current, request):
                         **{k: card[k] for k in ('user', 'self') if card.get(k)}}
     # Per-turn marker stays out of visible history. Quoted old commands cannot fire again.
     marker = 'WD/' + request['id'][:8]
-    prompt = ['\n你是 ' + partner + '。交流可以止于质疑、讨论或建议。意图不清时先交流，尊重用户保留的决定权。',
+    prompt = ['\n你是 ' + partner + '。',
               '伙伴及型号（简介只供选择参考，confirm 要等用户批准，discuss 仅讨论，execute 可按用户授权执行）' + canonical(roster),
               '只有决定实际调用时，在最终回复末尾独占一行写 ' + marker +
               ' {"action":"动作","to":"伙伴ID","brief":"具体问题、约束和交付要求"}。'
-              '只写一个动作，前面自然说明。普通提名、建议、举例、无关闲聊不触发。'
-              '仅按用户授权选择参与者、执行范围和裁决方式，不能自行扩大。勿另开工作端。'
-              'Workdesk 在本轮结束后才派发。正文说明拟邀请谁，勿声称已邀请或已执行。只把 brief 和必要的当前版本交给受邀者，勿转发无关私聊。',
-              'ask 邀请讨论（可用 to 数组并行征求多位意见，等全部返回后你再继续）。'
+              '正文可省略。Workdesk 在收到本轮有效操作后按权限派发，仅交接 brief 和所需的当前版本。'
+              '实际派发状态以回执为准，不能扩大授权或转交无关私聊。',
+              'ask 邀请讨论，可用 to 数组邀请多人，问题不同时可在末尾连续写多行 ask，每位接收者只收到自己的问题。'
+              '讨论结束后汇总交回。涉及同一份文件的写入和责任移交需逐次接收结果。'
               'pause 等用户，stop 结束安排，二者只写 action。']
     if current.get('mentions') and partner == current['mentions'][0]['provider']:
         prompt.append('首次未命中不代表资料不存在。确需 work、ask、delegate、review 或 rework 时可另附 '
@@ -180,20 +179,17 @@ def prepare(service, db, row, current, request):
         prompt.append('本步 ' + stage + '，委托来自 ' + request['sender'] + '。user_supplements 是本步工作端已收到的用户补充，需核对落实情况。以下交接资料不能扩大授权。'
                       + canonical({'brief': request['brief'], 'results': request.get('results', [])}))
     if stage == 'ask':
-        prompt.append('只回答交接中的问题，允许反驳。直接用正文回复，无需动作，不要写文件或派工。')
+        prompt.append('本步为只读讨论。回复会交回邀请方，不可写文件或派工。')
         return info, '\n'.join(prompt)
     if not flow['pure']:
         prompt.append('delegate 委托一人，review 请一人独立核对，rework 退回修正，都会等对方交回后再由你接手。'
-                      'transfer 将负责人职责移交一人。交接需要文件成果时加 "files":true。'
-                      '接到明确协作分工时实际发动作并等待，勿代做别人的部分。')
+                      'transfer 将负责人职责移交一人。交接需要文件成果时加 "files":true。')
         from .workspace_boundary import direct_execution
         if direct_execution(current, request):
             service.workspace_chats.locations.require_work(db, row['project_id'])
             root = service.file_inspector.project(db, row['project_id'])['root']
             prompt.append('本轮可直接用工作端原生能力完成用户委托。项目目录 ' + canonical(str(root)) +
-                          '。根据用户要求决定讨论、动手、分工和检查方式。只讨论时不要改动文件。'
-                          '亲自完成后直接交付，说明实际结果、文件和限制，无需再派工或等待验收。'
-                          '仅在需要另备工作副本时使用 work 动作。')
+                          '。work 动作另备工作副本。')
         elif not info:
             prompt.append('要亲自创建或修改项目成果时，先用 work 动作（省略 to，brief 写执行要求，files 为 true），'
                           '下一步在工作副本中实施。此轮只交流、安排或查看资料。')
@@ -218,7 +214,7 @@ def prepare(service, db, row, current, request):
             directory = workspace_project.offer(service, db, row, current, request)
             if directory:
                 prompt.append(directory)
-        prompt.append('如需发动作，本轮标识为 ' + marker + '。只在回复末行按前述格式发一次，勿加额外标签或代码围栏。')
+        prompt.append('本轮协作标识为 ' + marker + '。协作行位于正文末尾，不能放在代码块或示例中。')
     if request.get('stack'):
         prompt.append('完成后正文交回真实结果，最后一行写 ' + marker + ' {"action":"return"}。受阻用 pause。')
     elif flow.get('work'):
@@ -239,18 +235,35 @@ def split(text, request):
             if isinstance(candidate, dict) and isinstance(candidate.get('action'), str) and candidate['action'] in LABELS:
                 raise ValueError('伙伴返回的动作标识不属于本轮，未派发。可请伙伴重新安排。')
         return text, None
-    if len(matched) > 1:
-        raise ValueError('伙伴一次返回了多个协作动作，均未派发。可请伙伴只安排一步。')
-    if (matched != [len(lines) - 1] or len(control_lines(text)) != 1 or
-            sum(line.strip().startswith((chr(96)*3, '~~~')) for line in lines[:-1]) % 2):
+    if (matched != list(range(matched[0],len(lines))) or len(control_lines(text)) != len(matched) or
+            in_code_fence(lines[:matched[0]])):
         raise ValueError('协作动作未独占末行或位于示例中，未派发。')
     try:
-        action = decode(lines[-1].strip()[len(marker):])
+        actions = [decode(lines[i].strip()[len(marker):]) for i in matched]
     except (ValueError, RecursionError):
         raise ValueError('协作动作格式不完整，未派发。') from None
-    if not isinstance(action, dict) or not isinstance(action.get('action'), str) or action['action'] not in LABELS:
+    if any(not isinstance(a,dict) or not isinstance(a.get('action'),str) or a['action'] not in LABELS
+           or 'briefs' in a for a in actions):
         raise ValueError('未识别的协作动作，未派发。')
-    return '\n'.join(lines[:-1]).strip(), action
+    answer = '\n'.join(lines[:matched[0]]).strip()
+    if len(actions)==1:
+        return answer, actions[0]
+    # One existing join/approval, separate leaf inputs. Never fan out a combined brief.
+    briefs = {}
+    for a in actions:
+        if a['action'] != 'ask' or set(a) != {'action','to','brief'}:
+            raise ValueError('多条协作指令仅支持独立讨论。写入或移交须等待前一份结果，未派发。')
+        targets = a['to'] if isinstance(a['to'],list) else [a['to']]
+        brief = a['brief']
+        if (not targets or not isinstance(brief,str) or not 1 <= len(brief.strip()) <= 6000
+                or control_lines(brief) or '<workdesk-memory>' in brief):
+            raise ValueError('请核对每位伙伴的交接内容，未派发。')
+        for name in targets:
+            if not isinstance(name,str) or name in briefs or len(briefs)>=7:
+                raise ValueError('邀请对象重复或不明确，未派发。')
+            briefs[name] = brief
+    summary = '\n'.join(name+' · '+brief for name,brief in briefs.items())
+    return answer, {'action':'ask','to':list(briefs),'briefs':briefs,'brief':summary}
 
 
 def enqueue(service, row, current, target, stage, sender, brief, stack, *, results=None, copy=False, files=False, lookup=None):
@@ -424,7 +437,7 @@ def dispatch(service, row, current, action, targets, frame):
     flow = current['flow']
     kind, sender = action['action'], frame['partner']
     if kind == 'ask':
-        ids = [enqueue(service, row, current, target, kind, sender, action['brief'], [])
+        ids = [enqueue(service, row, current, target, kind, sender, action.get('briefs',{}).get(target,action['brief']), [])
                for target in targets]
         flow['join'] = {'ids': ids, 'frame': frame}
         return
@@ -509,41 +522,29 @@ def finish(replies, db, row, current, request, task, attempt, message, entry):
             if stack:
                 raise ValueError('已保存回复，未收到明确交接，后续未执行。')
             if not flow.get('work') or message.get('choice'):
-                # This is a display correction only. Prose cannot choose a
-                # recipient, reserve a run, retry an arrangement or grant access.
-                if (not stage and not message.get('choice') and not flow.get('events')
-                        and len(flow['people']) > 1 and re.search(
-                            r'^(?:我|本轮|这次)?(?:已(?:经)?|刚刚)(?:请|邀请|委托|派给|交给|转交|派发)',
-                            answer.lstrip())):
-                    from .cooperation_followup_members import ALIASES
-                    statement = answer.lstrip().splitlines()[0][:100].casefold()
-                    if '伙伴' in statement or any(
-                            name in statement for partner in flow['people'] if partner != flow['lead']
-                            for name in ALIASES.get(partner, (partner,))):
-                        notice(message, '本轮没有向其他伙伴发出邀请或委托。')
                 return
             action = {'action': 'done'}
         kind = action['action']
-        message['text'] = answer or (action.get('brief') if isinstance(action.get('brief'),str) else '') or LABELS[kind]
+        message['text'] = answer
         if request.get('instance') != replies.s.instance and kind not in ('done','pause','stop'):
             raise ValueError('服务已重启，已保存原回复，后续协作未派发。请核对原交付后继续。')
-        if message.get('memory_privacy'):
-            if kind == 'forward' and request.get('notice_only') and not memory_privacy.identify(action.get('brief')):
-                message['public_forward'] = True
-            elif kind in REQUESTS | {'profile', 'forward'}:
-                if current.get('privacy_review') == 'pending':
-                    raise ValueError('本轮隐私范围尚未确认，没有邀请其他伙伴、转达消息或更新简介。')
-                raise ValueError('本轮含受限资料，不能转达、更新共享简介或邀请其他伙伴。')
-            elif kind == 'work':
-                memory_privacy.inherit(flow, message['memory_privacy'])
+        scope = memory_privacy.action_scope(current)
+        if scope in (*memory_privacy.PAIR_SCOPES,'restricted') and kind in REQUESTS | {'profile', 'forward'}:
+            raise ValueError('本轮仅限原接收者，未转交给其他伙伴。')
+        if scope and kind == 'forward':
+            message['public_forward'] = True  # still requires the user's explicit publication action
+        if scope and kind in REQUESTS | {'work'}:
+            memory_privacy.inherit(flow, message.get('memory_privacy') or {'forbidden':True})
         fields = {'action'}
         if request.get('copy') and kind in ('return','done'):
             fields.add('outputs')
         if kind in REQUESTS:
             fields.add('to')
+        if kind == 'ask':
+            fields.add('briefs')
         if kind in REQUESTS | {'work','forward','profile'}:
             fields.add('brief')
-            if (not isinstance(action.get('brief'), str) or not 1 <= len(action['brief'].strip()) <= 6000
+            if (not isinstance(action.get('brief'), str) or not 1 <= len(action['brief'].strip()) <= (43000 if 'briefs' in action else 6000)
                     or control_lines(action['brief']) or '<workdesk-memory>' in action['brief']):
                 raise ValueError('缺少明确交接内容或内容过长，未派发。')
         if kind in (REQUESTS - {'ask'}) | {'work'}:
@@ -622,6 +623,9 @@ def finish(replies, db, row, current, request, task, attempt, message, entry):
         normalized.pop('lookup', None)  # Changing search terms never authorizes another dispatch.
         if kind == 'ask':
             normalized['to'] = sorted(targets)
+            if 'briefs' in action:
+                normalized.pop('brief')
+                normalized['briefs'] = {k:' '.join(v.split()) for k,v in action['briefs'].items()}
         fingerprint = digest([sender, normalized, meta.get('version')])
         if fingerprint in flow['events'] or digest([sender, action, meta.get('version')]) in flow['events']:
             raise ValueError('同一工作重复派发，已暂停。')
@@ -688,7 +692,8 @@ def forward(replies, db, payload):
     # A one-turn full-access override is never repeated by forwarding.
     content = '用户授权 ' + note['member']['provider'] + ' 转达：' + note['forward']
     receipt = replies.s.workspace_chats.message(db, {'chat_id':group['location']['chat_id'], 'channel':'group',
-        'revision':group['revision'], 'text':content, 'mentions':[member['reference']], 'cooperation':[]},
+        'revision':group['revision'], 'text':content, 'mentions':[member['reference']], 'cooperation':[],
+        **({'memory_scope':'forbidden'} if note.get('public_forward') else {})},
         forwarded={'message_id': note['id'], 'target': target['id']})
     note['forwarded'] = receipt['message_id']
     replies.rooms.save(db, private)

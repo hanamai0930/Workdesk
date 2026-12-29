@@ -17,11 +17,6 @@ _NEUTRAL = re.compile(r"保密(?:协议|条款|合同|制度|法律|法案|义�
 _DENY = re.compile(r"禁记|(?:不要|不准|禁止|别|不许|不得|不能|不必|不需要|无需|不用|请勿|切勿)(?:再|给我)?(?:把|将)?(?:这|那|上|本|此)?(?:一)?(?:段|条|句|件事|次|部分|个)?(?:话|内容|消息|对话|事情|信息)?(?:记|保存|存下|留存|(?:写|存|录|放|加|纳|收)(?:入|到|进)|形成|作为|用于)(?:到|进|为|入)?(?:长期|你的|个人|共享)?(?:记忆)?|(?:不|别|勿|不要)(?:进|入|留|做|作)(?:长期)?记忆|(?:不|没必要)记住|不记录|不留痕|(?:do not|don['’]t|never) (?:remember|memorize|save|store|record)", re.I)
 _PRIVATE = re.compile(r"只(?:希望|想|让|给|能让|能|允许)?你(?:一个人)?(?:可读|记|知道|能看|看)|(?:只有|只让|只限|只给|只在|仅限|仅)(?:你(?:和|与|跟|、)?我|我(?:和|与|跟|、)?你|我们(?:两人|俩|两个|两个人)?|两人|双方)(?:之间|可读|知道|可见|能看|可看|看|知晓|共享|保留|记住)?|仅(?:限)?你(?:可读|知道|记|看|可见)|你知我知|不(?:对外|向外|向其他人|向其他伙伴)?(?:共享|公开|分享|外传|外泄)|(?:不要|不准|禁止|别|不许|不得|不能|请勿|切勿)(?:再|去)?(?:把|将)?(?:这|那|上|本|此)?(?:一)?(?:段|条|句|件事|次|部分|个)?(?:话|内容|消息|对话|事情|信息|记录)?(?:对外|向外|跟别人|跟其他伙伴|向别人|向其他伙伴|给别人|让别人|让其他伙伴)?(?:分享|共享|透露|外传|外泄|转发|转告|公开|告诉|传给|发给|知道|看到|说出去)|保密|私密|keep (?:it|this) (?:private|between us)|(?:do not|don['’]t|never) (?:share|disclose|tell)|between (?:you and me|us)", re.I)
 _DIRECTIVE = re.compile(r'(?:[\s，,、：:。!?！？；;\-—“”「」请我只让就也你的这那此上一下段条句个住吧了哦啊]|希望|刚才|之前|前面|后面|下面|全部|所有|话|件事|内容|事情|来|私聊|消息|关于|信息|记录|这一点|前文|上文|后文|以下|以上|接下来|不要|别再|不再)*')
-# A request to keep something private does not itself ask to recall older secrets.
-_RECALL = re.compile(r'刚才|之前|上次|那件|那段|上面|接着|继续|回忆|记得')
-_PREVIOUS = re.compile(r'刚才|之前|上一[段条句]|前面|上文|[这那](?:段|条|句|件事)')
-_NOTICE = re.compile(r'(?:此处|这里|本次|这次|本段|这段|我们|之间|当前|私聊|聊天|对话|记录|交流|内容|消息|请|的|\s)+'
-                     r'(?:不公开|不共享|保密)[。！\s]*')
 _PUBLIC = re.compile(r'^\s*(?:公开部分|可公开|可以共享|共享部分|以下公开)\s*[:：]')
 _HEADING = re.compile(r'下面|以下|接下来|后面|后文|整段|全文')
 
@@ -100,33 +95,53 @@ def rules(message, channel=None):
     return identify(message.get('text', message.get('content')), channel)
 
 
-def bind_user(message, channel, *, recipients=(), scope='auto'):
-    """Only the server binds the reader. Explicit controls can only tighten the text policy."""
-    if scope not in ('auto', 'pair', 'forbidden'):
-        raise ValueError('请选择本条消息的记忆范围。')
-    marker = identify(message['text'], channel)
-    if scope != 'auto':
-        marker = {k: v for k, v in (marker or {}).items() if k in ('forbidden', 'partner_id')}
-        if scope == 'pair':
-            marker['partner_id'] = channel if channel != 'group' else ''
-        else:
-            marker['forbidden'] = True
-    if marker:
-        if 'partner_id' in marker and (not marker['partner_id'] or any(p != channel for p in recipients)):
-            raise ValueError('这段内容仅限两人阅读，请在指定伙伴的私聊中发送。')
-        message['memory_privacy'] = marker
-    return marker
+PAIR_SCOPES = ('pair', 'pair_forbidden')
+
+
+def action_scope(record):
+    """Separate archive visibility from permission to act on the current structured request.
+
+    Version 3 is set only by begin_review. Older records never gain a new right.
+    An absent memory receipt can never release history or authorize publication.
+    """
+    policy = record.get('memory_privacy') or {}
+    floor = record.get('privacy_floor') or {}
+    if not isinstance(policy,dict) or not isinstance(floor,dict):
+        return 'restricted'
+    if record.get('memory_policy_version') != 3:
+        return 'restricted' if floor or policy or record.get('privacy_review') not in (None,'resolved') else None
+    if record.get('privacy_review') not in ('pending','resolved'):
+        return 'restricted'
+    if any('partner_id' in r or r.get('pair_only') for r in (policy, floor)):
+        blocked = floor.get('forbidden') or policy.get('forbidden') and not policy.get('pending')
+        return 'pair_forbidden' if blocked else 'pair'
+    if record.get('privacy_review') == 'pending' or policy.get('forbidden') or floor.get('forbidden'):
+        return 'forbidden'
+    return None
+
+
+def work_scope(work):
+    scopes = {action_scope(row) for row in work['instructions']}
+    # A later withdrawal can narrow the work without editing its original instructions.
+    aggregate = work.get('memory_privacy') or {}
+    if not isinstance(aggregate, dict) or 'restricted' in scopes:
+        return 'restricted'
+    if work.get('privacy_review') == 'resolved' and aggregate and not any(scopes):
+        return 'restricted'
+    pair = any(v in PAIR_SCOPES for v in scopes) or 'partner_id' in aggregate or aggregate.get('pair_only')
+    forbidden = ('forbidden' in scopes or 'pair_forbidden' in scopes
+                 or aggregate.get('forbidden') and not aggregate.get('pending'))
+    if pair:
+        return 'pair_forbidden' if forbidden else 'pair'
+    return 'forbidden' if forbidden else None
 
 
 def turn_notice(marker):
-    """Describe the server-enforced scope without modifying the original message."""
     if not marker:
         return ''
-    if marker.get('spans'):
-        return '\n本轮含受限内容。仅按原文指定范围整理，保密片段不得公开或交接，禁记片段及其推断均跳过。'
-    if marker.get('forbidden'):
-        return '\n本轮禁记。不要从本条、回答或推断整理任何记忆，不要转交这些内容。'
-    return '\n本轮仅你和用户可读，不得转交或写入共享记忆。如需保留，仅按两人范围填写 private=true。'
+    pair = marker.get('partner_id') or marker.get('pair_only')
+    return ('\n本轮仅双方可读，不可转交。若需记忆，条目使用 private=true。' if pair else '') + (
+        '\n本轮不写入记忆。' if marker.get('forbidden') else '')
 
 
 def inherit(target, marker):
@@ -139,6 +154,8 @@ def inherit(target, marker):
     prior.pop('version', None)
     if marker.get('forbidden'):
         prior['forbidden'] = True
+    if marker.get('pair_only'):
+        prior['pair_only'] = True
     if 'partner_id' in marker:
         prior['partner_id'] = marker['partner_id']
 
@@ -147,34 +164,33 @@ def inherit_reply(message, request, question):
     # Queued turns may predate the marker on the reservation.
     inherit(message, request.get('memory_privacy'))
     inherit(message, rules(question))
-    if question.get('privacy_review') == 'resolved':
+    if question.get('memory_policy_version') == 3:
+        message['memory_policy_version'] = 3
+        message['privacy_review'] = question['privacy_review']
+    elif question.get('privacy_review') == 'resolved':
         message['privacy_review'] = 'resolved'
 
 
 def protect_question(message, request):
     """A recall question can itself repeat a secret. Respect explicit public spans."""
     if not message.get('memory_privacy', {}).get('spans'):
-        inherit(message, request.get('memory_privacy'))
+        marker = request.get('memory_privacy') or {}
+        if marker.get('partner_id') and not (message.get('privacy_floor') or {}).get('partner_id'):
+            message['private_recall'] = True
+        inherit(message, marker)
     return (message.get('privacy_review') != 'pending' and message.get('memory_privacy')
             and not message['memory_privacy'].get('spans'))
 
 
 def restrict_previous(room, current, *, confirmed=False):
-    """Apply a standalone instruction such as 上一条不准记 to the adjacent turn.
-
-    Keep original IDs, text, timestamps and hashes intact. A directive with
-    its own subject or payload is scoped to that message instead.
-    """
+    """Only a validated previous_privacy receipt can narrow the adjacent turn."""
     marker = current.get('memory_privacy')
-    text = current.get('text', current.get('content', ''))
-    if not confirmed and (not marker or len(text) > 100 or not _notice_only(text)
-            or not (_PREVIOUS.search(text) or re.search(r'不要告诉|别告诉|不要记录|不要记住|请保密', text))):
+    if not confirmed or not marker:
         return
     side = current.get('location', {}).get('side', 'chat')
     since = (room.get('chapters') or [{}])[-1].get('at', 0)
     earlier = room['messages']
-    if confirmed:
-        earlier = earlier[:next(i for i,m in enumerate(earlier) if m['id']==current['id'])]
+    earlier = earlier[:next(i for i,m in enumerate(earlier) if m['id']==current['id'])]
     prior = next((m for m in reversed(earlier) if m['role'] in ('user','human')
                   and m.get('location', {}).get('side', 'chat') == side), None)
     if not prior or since and prior.get('at', 0) <= since:
@@ -228,6 +244,12 @@ def project(message, marker, reader=None):
     return {**partial, 'text': body}
 
 
+def note_visible(record, field):
+    # New handoff notes are explicitly entered or submitted through a scoped action.
+    # Never widen exposure of unmarked historical copies.
+    return record.get('explicit_note') is True or not identify(record[field])
+
+
 def public_text(text, fallback=''):
     record = project({'text': text}, identify(text))
     return record['text'] if record else fallback
@@ -264,14 +286,43 @@ def shared_messages(room):
             yield row
 
 
+def related_private_ids(messages, markers, reader, text):
+    """Rank already-authorized history by the ordinary chat index. No command vocabulary."""
+    if not reader or not markers:
+        return set()
+    from .discussion_rooms import topic_terms, term_position
+    terms = topic_terms(text)
+    matches = []
+    for i, message in enumerate(messages[-400:]):
+        # Index original user entries only. A reply or a prior recall must
+        # not turn its incidental words into new private subjects.
+        if message.get('role') not in ('user', 'human') or message.get('private_recall'):
+            continue
+        marker = markers.get(message['id'])
+        if not marker or marker.get('partner_id') != reader:
+            continue
+        view = project(message, marker, reader)
+        if not view:
+            continue
+        body = view.get('text', view.get('content', ''))
+        if body.strip() == text.strip():
+            continue  # the full input is already available, no copy to retrieve
+        sample = (body[:12000] + body[-12000:]).lower()
+        score = sum(term_position(sample, term) >= 0 for term in terms)
+        if score:
+            matches.append((score, i, message['id']))
+    return {key for _, _, key in sorted(matches, reverse=True)[:6]}
+
+
 def api_history(row, content, partner, request):
     """Only the named partner can recall private history in a direct chat."""
     markers = room_markers(row, partner)
-    reader = partner if markers and _RECALL.search(content) else None
+    related = related_private_ids(row['messages'], markers, partner, content)
     for message in row['messages']:
         if message.get('state') != 'COMPLETED' or not message.get('content'):
             continue
         marker = markers.get(message['id'])
+        reader = partner if message['id'] in related else None
         visible = project(message, marker, reader)
         if not visible:
             continue
@@ -301,20 +352,17 @@ def history_view(room, current, request):
     if direct and 'partner_id' in direct and not (reader and direct['partner_id'] == reader):
         raise ValueError('仅两人可读的消息不能转给其他伙伴。')
     inherit(request, direct)
-    # An abstract visibility notice has no payload. A separate phrase may be
-    # offered for manual publication only if the turn saw no private material.
-    if (direct and direct.get('spans') and len(markers) == 1 and _NOTICE.fullmatch(current['text'])
-            and not any(current.get(key) for key in ('quotes', 'references', 'object_references', 'choice_reply'))):
-        request['notice_only'] = True
     if not markers:
         return room, {}
-    recall = reader if _RECALL.search(current['text']) else None
+    related = (set() if direct and direct.get('forbidden') else
+               related_private_ids(room['messages'], markers, reader, current['text']))
     messages, private = [], {}
     for msg in room['messages']:
         marker = markers.get(msg['id'])
         if not marker or msg['id'] == current['id']:
             messages.append(msg)
             continue
+        recall = reader if msg['id'] in related else None
         visible = project(msg, marker, recall)
         if visible:
             messages.append(visible)

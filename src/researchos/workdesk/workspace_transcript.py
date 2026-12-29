@@ -102,7 +102,8 @@ def entries(service, db, chat_id, selected=None, *, for_handoff=False):
                 add(entry['origin']['channel'], entry['at'], 'work', 'user', entry['text'], label='已排队的补充', source_id=work['id'])
 
     for item in catalog_records(service, db, chat_id, selected, full_answers=True):
-        if for_handoff and memory_privacy.identify(item['requirement']):
+        if for_handoff and (item.get('restricted') or item.get('memory_policy_version') != 3
+                            and memory_privacy.identify(item['requirement'])):
             continue
         channel = item['origin']['channel']
         add(channel, item['created'], 'work', 'user', item['requirement'], label='协作')

@@ -71,6 +71,16 @@ func TestControlMCPWorkspaceAndRelease(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// A new memory preference limits recall, not the native transport.
+	if err := a.write(func(s *storage.Session) error {
+		_, err := s.Execute(`UPDATE collaboration SET data=json_set(data,
+			'$.instructions[#-1].memory_policy_version',3,
+			'$.instructions[#-1].privacy_floor',json('{"forbidden":true}'),
+			'$.privacy_floor',json('{"forbidden":true}')) WHERE kind='workspace_work'`, nil)
+		return err
+	}); err != nil || !a.workspaceControlWork(parent, spec, "workspace") {
+		t.Fatal("memory preference changed the tool grant", err)
+	}
 	if err := a.write(func(s *storage.Session) error {
 		_, err := s.Execute(`INSERT INTO collaboration VALUES('work_project','work-project:project','{"workspace_kind":"pure"}')`, nil)
 		return err
@@ -164,7 +174,7 @@ func TestControlMCPOnlyBoundOperationsAndReceipts(t *testing.T) {
 	if definition["name"] != "workdesk_control" || len(list) != 2 {
 		t.Fatal("unexpected implicit document or window tool")
 	}
-	for i, size := range []int{11, 25} {
+	for i, size := range []int{12, 25} {
 		tool := list[i].(map[string]any)
 		schema := tool["inputSchema"].(map[string]any)
 		properties := schema["properties"].(map[string]any)

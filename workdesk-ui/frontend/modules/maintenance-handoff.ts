@@ -36,23 +36,6 @@ export function isMaintenanceRequest(text:string):boolean {
   return !!requestIntent(text);
 }
 
-// The main composer doubles as a writing surface. Only act on an explicit
-// opening instruction, never a command quoted or mentioned later in the text.
-export function workspaceMaintenanceIntent(text:string):RequestType|undefined {
-  if(!text||!/(?:报修|维护中心|维修师傅|升级需求)/.test(text))return;
-  const opening=text.split('\n',1)[0];
-  if(/^(?: {4}|\t)/.test(opening))return;
-  const first=opening.trim().replace(politePrefix,'').trimStart();
-  if(!first||discussionAboutCommand.test(first)||/(?:吗|么|呢)[。！!]*$/.test(first))return;
-  if(/^(?:提交|登记|提出)(?:一个|一项)?(?:Workdesk\s*)?(?:功能)?升级需求(?:[：:]|$)/i.test(first))return 'upgrade';
-  if(/^报修(?:这(?:个|次)(?:问题|故障))?(?:[：:]|[。！!]*$)/.test(first))return 'repair';
-  // “把标题改成转交维护中心” is a writing request, not a transfer.
-  if(/^(把|将)/.test(first)&&!/^(把|将).{0,80}?(?:问题|故障|报错|错误|异常|需求|建议|情况|这件事|上次的|这个)(?:交给|转给|送到|转至|转到|转交|移交|提交|反馈)/.test(first))return;
-  if(!/(?:维护中心|维修师傅)(?:作为升级需求|做(?:功能)?升级|处理|跟进|诊断|检查|报修)?(?:[。！!]|[：:].*)?$/.test(first))return;
-  if(upgradeCommand.test(first))return 'upgrade';
-  if(userCommand.test(first))return 'repair';
-}
-
 // This is a proposal from a completed assistant reply. Reading a transcript
 // never creates a request or navigates away from the current work.
 export function maintenanceDiagnosis(text?:string):string {

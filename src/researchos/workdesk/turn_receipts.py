@@ -21,6 +21,21 @@ def control_lines(text):
     return [m.group().strip() for m in _LINE.finditer(text)]
 
 
+def in_code_fence(lines):
+    """Only a matching fence at least as long as the opener closes a code sample."""
+    fence = ''
+    for line in lines:
+        part = line.lstrip()
+        if fence:
+            if part.startswith(fence) and not part.rstrip().strip(fence[0]):
+                fence = ''
+        else:
+            match = re.match(r'(~{3,}|\x60{3,})', part)
+            if match:
+                fence = match[0]
+    return bool(fence)
+
+
 def _unique(items):
     value = dict(items)
     if len(value) != len(items):

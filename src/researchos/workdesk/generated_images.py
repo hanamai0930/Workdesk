@@ -18,29 +18,6 @@ _VISUAL = re.compile(r'海报|立绘|封面|壁纸|头像|插图|插画|肖像|�
 _SCENE = re.compile(r'[一两二三四五六七八九十几\d]+[只位朵条匹名个]')
 
 
-def _picture_request(text):
-    if re.search(r'生图|\b(?:draw|paint|(?:generate|make|create).{0,24}(?:image|poster|illustration))\b', text, re.I):
-        return True
-    for match in _DRAW.finditer(text):
-        subject = text[match.end():match.end()+38].strip()
-        if re.search(r'(折线|条形|柱状|饼|散点|流程|统计)图|电子表格|数据表', subject):
-            continue
-        if match['count'] and match['count'][-1] in '张幅':
-            return True
-        if match['verb'] in ('画', '重绘', '绘制') and (match['count'] or _SCENE.match(subject)):
-            return True
-        if match['verb'] != '画' and _VISUAL.search(subject):
-            return True
-    return False
-
-
-def image_title_prompt(text):
-    if not _picture_request(text):
-        return ''
-    return ('\n若本轮实际生成了图片，除非用户另有要求，请在最终回复中按成图顺序为每张图单列一行《标题》。'
-            '沿用用户指定的文件名，未指定时以画面主体、动作或场景起简短具体的中文名，避免编号、路径和隐私信息。')
-
-
 _REQUESTED = re.compile(
     r'(?:文件名(?:称)?(?:设为|为|用|是|叫|(?=[ \t:：《“「‘"\x60]))|(?:命名|取名|另存|保存)(?:为|成)|标题(?:用|为|是))'
     r'[ \t:：]*(?:[《“「‘"\x60]([^》”」’"\x60\n]{1,120})[》”」’"\x60]|([^，,。；;！!\s]{1,120}))')
@@ -251,8 +228,10 @@ class ImageOutputs:
             private = memory_privacy.protected_work(owner)
             version = owner.get('versions', {}).get(attempt) or {}
             delivered = {v['sha256']: f for f, v in version.get('manifest', {}).items()}
-        names = _filenames(images, '' if private else request.get('text', ''),
-                           '' if private else answer, {} if private else delivered, stamp)
+        # Preserve labels of earlier downloads. New turns take the partner's
+        # delivered filename or caption and never parse the user's sentence.
+        legacy = request.get('text', '') if not private and request.get('memory_policy_version') != 3 else ''
+        names = _filenames(images, legacy, '' if private else answer, {} if private else delivered, stamp)
         for (seq, _, sha), name in zip(images, names):
             yield {'source': 'native', 'scope': scope, 'owner': owner['id'], 'entry': identity,
                    'file': name, 'sha256': sha}, seq

@@ -3,11 +3,10 @@ import json
 import re
 
 
-CHOICE_SUFFIX = re.compile(r'\n```workdesk-choice\s*\n([^`]+)\n```\s*$')
-PROMPT = ('\n只有下一步确实取决于用户判断时，才在回复末尾加一个 workdesk-choice 围栏代码块。'
-          '内容为 JSON 对象：{"question":"具体决定","options":[{"label":"选项名","detail":"下一步或取舍"},'
-          '{"label":"另一个选项","detail":"下一步或取舍"}]}。给两个或三个真实可选项。界面会提供自行填写。'
-          '只给出问题和选项；实际审批仍使用工作端的原生审批。能按当前要求、约定或依赖推进时直接继续。')
+CHOICE_SUFFIX = re.compile(r'(?:^|\n)\x60\x60\x60workdesk-choice\s*\n([^\x60]+)\n\x60\x60\x60\s*$')
+PROMPT = ('\n可选的交互式选择题格式为回复末尾的 workdesk-choice 代码块。'
+          'JSON 示例 {"question":"问题","options":[{"label":"选项","detail":"说明"}]}。'
+          '用户也可自行填写。选择题不代替工作端审批。')
 
 
 def split_answer(answer):
@@ -22,7 +21,7 @@ def split_answer(answer):
         return answer, None
     question, options = value['question'], value['options']
     if (not isinstance(question, str) or not 1 <= len(question.strip()) <= 250 or
-            not isinstance(options, list) or not 2 <= len(options) <= 3):
+            not isinstance(options, list) or not options):
         return answer, None
     result = []
     for entry in options:

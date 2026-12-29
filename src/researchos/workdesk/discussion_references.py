@@ -369,24 +369,25 @@ def followup_references(room,text):
     return [value],last['id']
 
 
-def resolve(service,db,room,message,text,requested=None):
-    text = _NEW_TITLE.sub(' ', text)
+def resolve(service,db,room,message,text,requested=None,*,explicit_only=False):
+    if not explicit_only:
+        text = _NEW_TITLE.sub(' ', text)
     if requested is None:
         requested=[]
     if not isinstance(requested,list) or len(requested)>8:
         raise ValueError('每条消息最多引用8项本机任务或聊天。')
     inherited=None
-    explicit=bool(re.search(r'#(?:work-items/|work/task/|control/task/|chat/|work/dialogue/|discussion/)|(?:任务|聊天|对话|讨论室)\s*[「“《"\x27]',text))
+    explicit=explicit_only or bool(re.search(r'#(?:work-items/|work/task/|control/task/|chat/|work/dialogue/|discussion/)|(?:任务|聊天|对话|讨论室)\s*[「“《"\x27]',text))
     if not requested and not explicit:
         requested,inherited=followup_references(room,text)
-    textual=text_reference_requested(text)
+    textual=not explicit_only and text_reference_requested(text)
     if not requested and not textual:
         return []
     candidates=directory(service,db)
     refs=deepcopy(requested)+(from_text(service,db,text,[r for r in candidates if not (r['kind']=='discussion' and r['id']==room['id'])]) if textual else [])
     resolved=[]
     seen=set()
-    whole=bool(re.search(r'(?:整次|整个|完整|全部)(?:的)?(?:聊天|对话|讨论|记录)|聊天全文|对话全文',text))
+    whole=not explicit_only and bool(re.search(r'(?:整次|整个|完整|全部)(?:的)?(?:聊天|对话|讨论|记录)|聊天全文|对话全文',text))
     for ref in refs:
         if not isinstance(ref,dict) or set(ref)-{'kind','id','mode','revision','project_id','message_ids'}:
             raise ValueError('引用对象格式无效。')

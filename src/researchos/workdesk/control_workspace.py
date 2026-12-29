@@ -30,7 +30,7 @@ GUIDE = (
     'resource_collect 收藏已交付文件(target相对文件名)或新建资料页(title,content)，change=整理时target指原资料名，title为目标方向，content为出处备注。'
     'resource_trash / resource_restore 回收或恢复(target资料全名)。work_stop 停止本对话工作(target准确标题)。'
 )
-INSPECT = {'project_find', 'source_find', 'draft_get', 'run_find', 'plan_history'}
+INSPECT = {'project_find', 'source_find', 'knowledge_find', 'draft_get', 'run_find', 'plan_history'}
 FIELDS = {
     'project_create':'title target partner change content execution file',
     'chat_create':'title target partner change content execution file',
@@ -70,10 +70,10 @@ def current_project(service, db, source, *, archived=False):
         return row
 
 
-def named_group_work(work, source, text):
+def named_group_work(work, source, title):
     # In group Chat only, a Human can name their own running task for a status
     # card or stop proposal. No transcript or result is returned to another model.
-    if (source['channel'] != 'group' or not source.get('message_ref') or not text
+    if (source['channel'] != 'group' or not source.get('message_ref') or not title
             or work.get('automatic_title') or work.get('privacy_floor')
             or work.get('memory_privacy') != {'forbidden':True,'pending':True}):
         return False
@@ -81,10 +81,10 @@ def named_group_work(work, source, text):
     if (current.get('privacy_floor') or current.get('memory_privacy') != work['memory_privacy']
             or any(memory_privacy.rules(i) for i in past)):
         return False
-    return any(left + work['title'] + right in text for left,right in ('「」','“”','《》','""'))
+    return title == work['title']
 
 
-def work_rows(service, db, source, *, active=False, user_text=''):
+def work_rows(service, db, source, *, active=False, title=''):
     for raw, in db.execute("""SELECT data FROM collaboration WHERE kind='workspace_work'
             AND data->>'$.origin.chat_id'=? AND data->>'$.origin.channel'=? AND data->>'$.project_id'=?
             ORDER BY updated DESC""", (source['chat_id'], source['channel'], source['project_id'])):
@@ -94,7 +94,7 @@ def work_rows(service, db, source, *, active=False, user_text=''):
         # Never use another channel's titles or reveal a protected transcript.
         if work.get('privacy_floor') or (memory_privacy.protected_work(work) and not (
                 active and work.get('privacy_review') == 'pending' and
-                (source['channel'] == work['partner_id'] == source['partner'] or named_group_work(work,source,user_text)))):
+                (source['channel'] == work['partner_id'] == source['partner'] or named_group_work(work,source,title)))):
             continue
         attempt = service.store.attempt(work['instructions'][-1]['attempt_id'], db)
         if active and (attempt['state'] not in ACTIVE or attempt['stop_requested']):
@@ -102,19 +102,19 @@ def work_rows(service, db, source, *, active=False, user_text=''):
         yield work, attempt
 
 
-def inspect(service, db, source, action, args, text):
+def inspect(service, db, source, action, args):
     query = args.get('query', '')
     project_id = source['project_id']
     if action == 'project_find':
         p = current_project(service, db, source)
-        if query and query in text:
+        if query:
             found = [row for row in projects(service,db) if row['name']==query]
             return {'name':query,'matches':len(found),'href':'#projects'}
         return {'current':p['name'] if p else None}
     if action == 'run_find':
         rows = [{'title':display_title(w),'partner':w['partner_id'],'state':a['state'],
                  'href':_href({**w['origin'],'side':'work'},w['id'])}
-                for w, a in work_rows(service, db, source, active=True, user_text=text)][:10]
+                for w, a in work_rows(service, db, source, active=True, title=query)][:10]
         return {'work':rows,'href':'#monitor','summary':('以下为查询时本频道可见的工作。' if rows else '查询时本频道没有可列出的工作。')
                 +'其他工作和待审批事项请在运行记录中核对。'}
     if action == 'plan_history':
@@ -131,27 +131,25 @@ def inspect(service, db, source, action, args, text):
                                'href':'#planning/item/'+quote(PLAN+'/'+plan['id'], safe='')})
         return {'history':result[:12]}
     if action == 'draft_get':
-        if not project_id or not query or query not in text:
-            raise ValueError('只可读取用户本轮指明全名的当前项目草稿。')
+        if not project_id or not query:
+            raise ValueError('请给出当前项目草稿全名。')
         rows = [json.loads(r[0]) for r in db.execute("""SELECT data FROM collaboration WHERE kind='task_plan'
                 AND data->>'$.project_id'=? AND data->>'$.title'=? LIMIT 2""", (project_id, query))]
         row = one(rows, '任务草稿')
-        if memory_privacy.identify(row['body']):
+        if row.get('memory_privacy') or row.get('privacy_review') not in (None, 'resolved'):
             raise ValueError('草稿含受限内容，请从草稿箱选择。')
         return {'title':query,'body':row['body'][:6000],'revision':row['revision'],'truncated':len(row['body'])>6000}
-    if action != 'source_find':
-        raise ValueError('未提供此查询。')
-    if not query or query.casefold() not in text.casefold():
-        raise ValueError('请按用户本轮提到的原文关键词或知识方向查找。')
-    if '知识' in text or '资料' in text:
+    if action not in ('source_find','knowledge_find') or not query or len(query)>160:
+        raise ValueError('请指定来源及不超过 160 字的查询词。')
+    if action == 'knowledge_find':
         from .memory_runtime import lookup_pages
-        return lookup_pages(db,source,text,query)
+        return lookup_pages(db,source,query)
     # The result contains verified links. Do not infer permission from quoted material.
     room = service.workspace_chats.room(db, source['chat_id'], source['channel'])
     from .workspace_context import search
     matches = search(db,room,query)
     return {'messages':[{'excerpt':m['text'][:360],'href':m['href']} for m in matches
-                        if m.get('message_id')!=source.get('question_id') and m['text']!=text][:5]}
+                        if m.get('message_id')!=source.get('question_id')][:5]}
 
 
 def member_for(service, db, source, args, connection=None):
@@ -420,12 +418,7 @@ def prepare(service, db, source, action, args):
                 'item':identity,'revision':rev,'href':'#resources/item/'+identity}
     if action == 'work_stop':
         required(args, 'target', '要停止的工作标题')
-        user_text = ''
-        if source.get('message_ref'):
-            room = service.workspace_chats.room(db,source['chat_id'],source['channel'])
-            user_text = next((m['text'] for m in room['messages']
-                              if m['id']==source['question_id'] and m.get('role')=='user'), '')
-        work, attempt = one([(w,a) for w,a in work_rows(service,db,source,active=True,user_text=user_text)
+        work, attempt = one([(w,a) for w,a in work_rows(service,db,source,active=True,title=target)
                              if display_title(w)==target], '正在运行的工作')
         return {'title':'停止「'+target+'」','summary':'只停止该次工作，不会撤回已经产生的用量。',
                 'href':_href({**work['origin'],'side':'work'}, work['id']),
@@ -443,6 +436,7 @@ def launch_work(service,db,source,args,prepared,result):
     channel=prepared['channel']
     target=result.get('created_chat',source['chat_id'])
     payload={'chat_id':target,'channel':channel,'side':'chat','display_side':'chat','text':args['content'],
+             'memory_scope':source.get('memory_scope','auto'),
              'partner_id':member['provider'],'work_access':prepared['access'],'targets':prepared['targets'],'deliver':True,
              **({'confirm_full_access':True} if prepared['access']=='full' else {}),
              'chat_revision':service.workspace_chats.room(db,target,channel)['revision'],
@@ -507,6 +501,7 @@ def send_first(service, db, source, args, prepared, result, *, retry=False):
             access = prepared.get('access','workspace')
             permission = {'access':access, **({'confirm_full_access':True} if access=='full' else {})}
             dispatch = chats.message(db, {'chat_id':chat_id,'channel':channel,'revision':0,
+                                          'memory_scope':source.get('memory_scope','auto'),
                                           'partner_access':{member['provider']:permission},
                                           'text':args['content'],'mentions':[member]}, confirmed_first=sent_by(source))
             if not dispatch.get('launch_attempt'):

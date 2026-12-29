@@ -5,14 +5,19 @@ import time
 from . import memory_privacy
 from .contracts import bounded_text
 from .store import digest, uid
-from .turn_receipts import control_lines, decode, notice, visible_text
+from .turn_receipts import in_code_fence, control_lines, decode, notice, visible_text
 from .plan_journal import (PLAN, NOTE, CHANGE, TYPES, NAMES, _rows, _get, _scope, _ref, _owner,
                            _revision, _href, _snapshot, pending)
 
 
 def _blocked(record):
-    return (any(record.get(k) for k in ('memory_privacy','privacy_floor','notice_only','task_plan'))
-            or record.get('privacy_review') not in (None,'resolved'))
+    if record.get('notice_only') or record.get('task_plan'):
+        return True
+    # The request only carries inherited limits. Its corresponding message
+    # has the actual archive version and is checked separately.
+    if record.get('kind') == 'message' and record.get('memory_privacy') == {'forbidden': True}:
+        return False
+    return memory_privacy.action_scope(record) in (*memory_privacy.PAIR_SCOPES, 'restricted')
 
 
 def prepare(db, room, question, request, *, work=None):
@@ -71,8 +76,8 @@ def prepare(db, room, question, request, *, work=None):
         used += size
     scope.update(marker=marker, offers={i['plan']:offers[i['plan']] for i in delivered})
     request['arrangements'] = scope
-    text = ('\n仅当用户明确委托你安排、调整、取消或执行计划时，正文说明本轮提交的内容。'
-            '登记和执行结果以平台回执为准，提交前不能声称已经写入。另起一行原样使用本轮计划标记 '
+    text = ('\n可选的计划登记格式（正文可省略）。'
+            '登记和执行结果以平台回执为准，提交前不能声称已经写入。独占末行使用本轮计划标记 '
             + marker + ' {"type":"once|repeat|goal","title":"短名称","brief":"你的安排","when":"时间或条件"}。'
             '类型依次为单次、周期、持续目标，选一个。此行只登记安排，不能授权或启动，勿与其他动作并发。')
     if scope.get('member') or scope.get('native_work'):
@@ -140,8 +145,8 @@ def receive(service, db, request, message, *, work=None):
         return _reject(message, '本轮无法确认计划的可见范围或来源，未写入计划和执行记录。')
     body, _, last = text.rstrip().rpartition('\n')
     prefix = context['marker']+' '
-    if (not last.startswith(prefix) or not body.strip() or prefix in body
-            or sum(line.lstrip().startswith((chr(96)*3, '~~~')) for line in body.splitlines()) % 2):
+    if (not last.startswith(prefix) or prefix in body
+            or in_code_fence(body.splitlines())):
         return _reject(message, '计划回执与本轮不符。计划和补充均未更改，本轮没有写入执行记录。')
     try:
         action = decode(last[len(prefix):])
@@ -178,7 +183,7 @@ def receive(service, db, request, message, *, work=None):
         schedule = _wake(action['wake'], action['type']) if 'wake' in action else None
         result = bounded_text(action['result'],'进展',600) if 'result' in action else None
         if (state == 'COMPLETE' and not result or state == 'CANCELLED' and result
-                or any(memory_privacy.identify(v) or control_lines(v) or '<workdesk-memory>' in v
+                or any(control_lines(v) or '<workdesk-memory>' in v
                        for v in [*fields.values(), result or ''])):
             raise ValueError()
         old, notes, previous = {}, [], ''

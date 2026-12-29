@@ -218,7 +218,7 @@ class WorkspaceChats:
         if chat.pop('title_from_first_message', False):
             chat['title_source_command'] = self.s.command_identity
             chat['title_policy_version'] = 2
-            public = memory_privacy.project({'text': text}, marker or memory_privacy.identify(text, channel))
+            public = memory_privacy.project({'text': text}, marker)
             text = public['text'] if public else '新聊天'
             line = next(line.strip() for line in text.splitlines() if line.strip())
             chat['title'] = line if len(line) <= 36 else line[:35].rstrip() + '…'
@@ -274,11 +274,9 @@ class WorkspaceChats:
         if type(value['revision']) is not int or value['revision'] != room['revision']:
             raise ValueError('来源聊天已更新，请重新核对交接内容。')
         note = bounded_text(value['note'], '交接说明', 4000)
-        if memory_privacy.identify(note):
-            raise ValueError('交接说明会在新聊天中使用，请移除受限内容。')
         from .workspace_context import follow_on_originals
         href, references = follow_on_originals(db, room, value['side'], value.get('work_id'))
-        return {'chat_id': source['id'], 'title': source['title'], 'note': note,
+        return {'chat_id': source['id'], 'title': source['title'], 'note': note, 'explicit_note': True,
                 'title_source_command':source.get('title_source_command') or source.get('derived_title_from'),
                 'href': href, 'references': references}
 
@@ -388,31 +386,27 @@ class WorkspaceChats:
             msg['task_plan_title'] = plan_title
         scope = payload.get('memory_scope', 'auto')
         if providers:
-            if scope == 'pair' and len(providers) != 1:
+            if scope in memory_privacy.PAIR_SCOPES and len(providers) != 1:
                 raise ValueError('仅两人可读的消息只能交给当前私聊伙伴。')
             memory_privacy.begin_review(msg, payload['channel'], providers[0], scope=scope)
         else:
-            memory_privacy.bind_user(msg, payload['channel'], recipients=providers, scope=scope)
+            # A note has no reviewer. Use the explicit selector, never infer instructions from prose.
+            if scope not in ('auto','pair','forbidden') or scope=='pair' and payload['channel']=='group':
+                raise ValueError('请选择本条笔记的记忆范围。')
+            msg.update(privacy_review='resolved',memory_policy_version=3)
+            if scope!='auto':
+                msg['memory_privacy'] = {'partner_id':payload['channel']} if scope=='pair' else {'forbidden':True}
         if choice_reply:
             memory_privacy.inherit(msg, memory_privacy.rules(choice_reply))
         chat = self.chat(db, payload['chat_id'])
         self.note_activity(db, chat, text, payload['channel'], side, msg.get('memory_privacy'))
         room['title'] = chat['title']
-        prior = None if providers else memory_privacy.restrict_previous(room, msg)
-        if prior:
-            self.protect_title(db, room, prior)
-            if prior.get('work_id'):
-                work = self.s.collaboration.get(db, 'workspace_work', prior['work_id'])
-                memory_privacy.inherit(work, prior['memory_privacy'])
-                self.s.collaboration.put(db, 'workspace_work', work)
-            # Rechecking references and memory below must see the new scope.
-            self.s.collaboration.put(db, ROOM, room)
         if choice_reply:
             choice_reply['choice']['answer_id'] = msg['id']
             msg['choice_reply'] = choice_reply['id']
         if mode=='discussion':
             msg['discussion_rounds']=rounds
-        msg['references'] = [] if confirmed_first else resolve(self.s,db,room,msg,user_text,payload.get('references'))
+        msg['references'] = [] if confirmed_first else resolve(self.s,db,room,msg,user_text,payload.get('references'),explicit_only=True)
         msg['quotes'] = self.quotes(db,room,payload.get('quotes',[]))
         if payload.get('object_references'):
             if room['project_id'] is None:
@@ -448,7 +442,7 @@ class WorkspaceChats:
         if collaborative:
             # The composer also offers possible guests for one-to-one conversations.
             # A restricted turn keeps its original recipient and cannot invite guests.
-            roster = [] if msg.get('privacy_floor') else payload['cooperation']
+            roster = [] if memory_privacy.action_scope(msg) in memory_privacy.PAIR_SCOPES else payload['cooperation']
             workspace_actions.initialize(self.s, db, room, msg, roster, pure, bindings)
             if side == 'work':
                 if not msg.get('flow'):
@@ -560,8 +554,6 @@ class WorkspaceChats:
         note=payload.get('handoff_note','')
         if not isinstance(note,str) or len(note)>4000:
             raise ValueError('续篇交接说明最多 4,000 字。')
-        if memory_privacy.identify(note):
-            raise ValueError('续篇交接说明不能包含受限内容。')
         from .workspace_context import chapter_handoff, chapter_work, decision_references
         from .workspace_decisions import context
 
@@ -570,7 +562,7 @@ class WorkspaceChats:
         decisions, hidden = context(db, self.s, room['project_id'], room['location']['chat_id'], work_id)
         chapter = {'id':uid(),'title':bounded_text(payload['title'],'续篇标题',160),'at':time.time(),
                    'previous_message_id':anchor['id'],'number':len(chapters)+2,
-                   'handoff_note':note.strip(),'handoff':chapter_handoff(db,room,hidden),
+                   'handoff_note':note.strip(),'explicit_note':True,'handoff':chapter_handoff(db,room,hidden),
                    'decision_refs':decision_references(decisions),'pending_work':pending}
         if work_id is not None:
             chapter['work_id'] = work_id

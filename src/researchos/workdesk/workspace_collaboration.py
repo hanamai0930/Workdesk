@@ -127,8 +127,6 @@ def start(service, db, payload):
     service.workspace_chats.locations.require_work(db, room['project_id'])
     project = service.file_inspector.project(db, room['project_id'])
     goal = bounded_text(payload.get('text'), '口头分工', 8000)
-    from .memory_privacy import bind_user, inherit
-    marker = bind_user({'text': goal}, 'group')
     chat = service.workspace_chats.chat(db, payload['chat_id'])
     service.workspace_chats.note_activity(db, chat, goal, room['location']['channel'], side)
     quotes = service.workspace_chats.quotes(db, room, payload.get('quotes', []))
@@ -225,8 +223,7 @@ def start(service, db, payload):
                 'new_file': bool(payload.get('new_file')), 'candidate': candidate, 'candidate_baseline': candidate_baseline, 'repair_missing': repair,
                 'bindings': bindings, 'scope': scope, 'output': output, 'output_baseline': baseline, 'quotes': quotes, 'plan': plan_ref,
                 'steps': [{key: unit[key] for key in ('key','title','depends','write_paths')} for unit in units],
-                'created': time.time(), 'extension_revision': control['revision']}
-    inherit(contract, marker)
+                'created': time.time(), 'extension_revision': control['revision'], 'memory_policy_version': 3}
     service.collaboration.put(db, KIND, contract)
     driver = service.work_drivers.change(db, {**ref, 'current_driver': None, 'plan': plan_ref, 'action': 'acquire'})['driver']
     ready = {**ref, 'current_driver': driver['reference'], 'plan': plan_ref}
@@ -389,7 +386,7 @@ def delivery_receipts(service, db, chat_id):
 
 def _control_label(values):
     names = {
-        'project_find':'查询项目','source_find':'查找出处','draft_get':'读取草稿','run_find':'查询运行',
+        'project_find':'查询项目','source_find':'查聊天与工作记录','knowledge_find':'查知识页','draft_get':'读取草稿','run_find':'查询运行',
         'plan_history':'查看计划历史','partner_status':'核对伙伴连接','extension_status':'核对组件',
         'app_status':'查看应用版本','credit_status':'核对额度状态','usage_status':'查询用量','storage_status':'核对空间',
         'project_create':'新建项目','chat_create':'新建聊天','chat_organize':'整理聊天','project_organize':'整理项目',
@@ -640,6 +637,8 @@ def catalog_records(service, db, chat_id, channel=None, *, full_answers=False, a
         result.append({'id': identity, 'title': item['title'], 'strategy': item['strategy'],
                        'origin': item['origin'], 'created': item['created'], 'state': 'WAITING_APPROVAL' if approvals else state,
                        'quota_wait': bool(flow.get('quota_wait')), 'approvals': approvals, 'reason': None if approvals else reason,
+                       **({'memory_policy_version': item.get('memory_policy_version'),
+                           'restricted': bool(item.get('memory_privacy'))} if full_answers else {}),
                        'requirement': row['original_goal'] or row['goal'], 'turns': turns, 'alternate_connection': alternate,
                        'output': item.get('output'), 'candidate': item.get('candidate'),
                        'handoff_revision': handoff,

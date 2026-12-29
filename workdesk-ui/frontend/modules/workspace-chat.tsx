@@ -41,7 +41,7 @@ import {WorkspaceApprovals,WorkspaceCollaboration,autonomousRequest,type Autonom
 import {WorkspaceRunSupplement,SupplementQueue} from './workspace-run-supplement';
 import {WorkspaceTurnConfig,TurnSettingsLabel,workSlot,type TurnPanel} from './workspace-turn-config';
 import {ComputerWindowPicker,type ComputerWindow} from './computer-window-picker';
-import {workspaceMaintenanceIntent,transferWorkspaceRequest} from './maintenance-handoff';
+import {transferWorkspaceRequest} from './maintenance-handoff';
 import {revisionForChatSend,useChatSend} from './workspace-chat-send';
 import {useWorkspaceCatalog} from './workspace-catalog';
 import './workspace-chat.css';
@@ -65,7 +65,7 @@ function composerScope(){
 const teamInstruction='请接续完成原委托，核对已有成果和复核意见，补齐剩余工作。';
 const teamTitle=(team:TeamWork)=>('接续 · '+team.title).slice(0,120);
 const noWork:WorkRead={tasks:[],receipts:[]};
-const mentionsPriorFiles=(text:string)=>/(?:上次|上轮|之前|以前|上一轮|历史).{0,18}(?:文件|算法|程序|源码|交付|材料|图表|文档)/.test(text);
+
 const errText=(error:unknown)=>error instanceof Error?error.message:String(error);
 const roomOwner=(view:View)=>'workspace-chat:'+view.chatId+':'+view.channel;
 const workOwner=(view:View)=>'workspace-work:'+view.chatId;
@@ -1129,7 +1129,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
       windowOnly?'本轮仅允许操作指定窗口，请先退出窗口模式。':
       entry.files.some(file=>file.trim())||entry.objects.length||entry.method||entry.localFiles.length?
         '本轮有单人任务的编辑目标、附件或技能。请先移除，或继续单人委托。':
-      entry.memoryScope?'受限内容请单独发送。':undefined;
+      entry.memoryScope==='pair'?'仅两人可读的内容请单独发送。':undefined;
     const people=connection&&!reason?partnerIds.flatMap(id=>{
       if(id===connection.member.provider)return [];
       // Use saved invitations from this conversation only. Another unsent
@@ -1139,24 +1139,18 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
     }):[];
     return {lead:connection,people,confirmation:entry.fullConfirmation,reason};
   }
-  function transferMaintenance(side:Side) {
+  function transferMaintenance(side:Side,kind:'repair'|'upgrade') {
     if(!chat||blocked)return;
     const {entry}=workFields(side),text=entry.text.trim();
-    const maintenance=workspaceMaintenanceIntent(entry.text);
-    if(maintenance){
-      if(entry.memoryScope){
-        setActionError('仅两人可读或禁记内容不能转到维护中心。请单独写一份可共享的说明。草稿已保留。');return;
-      }
-      if(entry.localFiles.length||entry.quotes.length||entry.objects.length||entry.files.some(file=>file.trim())){
-        setActionError('维护草稿只接收本条文字。请先移除附件、引用和编辑目标。草稿已保留。');return;
-      }
-      if(Array.from(text).length>4000){
-        setActionError('维护说明最多 4000 字。请精简后再转交，草稿已保留。');return;
-      }
-      const source=view.channel==='group'?workspaceHref(chat.id,'group',side):'#workspace';
-      transferWorkspaceRequest(text,maintenance,side,source);
-      return;
+    if(!text||entry.memoryScope==='pair')return;
+    if(entry.localFiles.length||entry.quotes.length||entry.objects.length||entry.files.some(file=>file.trim())){
+      setActionError('维护草稿只接收本条文字。请先移除附件、引用和编辑目标。草稿已保留。');return;
     }
+    if(Array.from(text).length>4000){
+      setActionError('维护说明最多 4000 字。请精简后再转交，草稿已保留。');return;
+    }
+    const source=view.channel==='group'?workspaceHref(chat.id,'group',side):'#workspace';
+    transferWorkspaceRequest(text,kind,side,source);
   }
   function submit(event:FormEvent,side:Side) {
     event.preventDefault();
@@ -1182,8 +1176,8 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
     }
     if(!text)return;
     const memory=entry.memoryScope?{memory_scope:entry.memoryScope}:{};
-    if(entry.memoryScope&&(supplement||entry.team||entry.autonomous||preparedTeam?.destination===destination)){
-      setActionError('受限内容请单独发送，不能用于协作、转交或运行中的补充。草稿已保留。');return;
+    if(entry.memoryScope&&(supplement||entry.team||entry.memoryScope==='pair'&&(entry.autonomous||preparedTeam?.destination===destination))){
+      setActionError('当前入口无法单独设置记忆范围。请单独发送，草稿已保留。');return;
     }
     const recipient=isWork||discussion?followup?.partner_id||connection?.member.provider:view.channel;
     if(entry.memoryScope==='pair'&&(view.channel==='group'||recipient!==view.channel)){
@@ -1201,7 +1195,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
       }
       void act(async()=>{
         await coreClient.command('workspace-chat.message',{chat_id:chat.id,channel:view.channel,revision:room.revision,
-          side:'work',text,quotes:quoteWire(entry.quotes),...request.payload},undefined,key);
+          side:'work',text,quotes:quoteWire(entry.quotes),...request.payload,...memory},undefined,key);
         if(alive.current)setDrafts(previous=>previous[destination]===entry?{...previous,[destination]:emptyDraft}:previous);
       },entry);
       return;
@@ -1222,12 +1216,9 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
     setSteerNotice('');
     void act(async()=>{
       const identity={chat_id:chat.id,channel:view.channel};
-      const needsPrevious=entry.handoff&&refersToLastTurn(text);
-      const preceding=needsPrevious?transferableRequest():undefined;
-      if(needsPrevious&&!preceding&&!entry.quotes.length&&lastChatRequest())
-        throw Error('上一轮含未共享的内容。请单独写明委托，或引用可共享的选段。');
-      const quotes=preceding&&!entry.quotes.length?turnQuotes(preceding):entry.quotes;
-      const objects=entry.objects.length||entry.localFiles.length?entry.objects:preceding?.object_references?.map(({snapshot_id,text,...ref})=>ref)||[];
+      // Freeze only the references shown in the draft. Removed quotes must stay removed.
+      const quotes=entry.quotes;
+      const objects=entry.objects;
       const references=quoteWire(quotes);
       const attachments=entry.localFiles.length?
         await prepareAttachments(entry.localFiles,objects,pure?null:chat.project_id):
@@ -1485,14 +1476,11 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
     const replies=messages.filter(message=>message.role==='assistant'&&message.source?.in_reply_to===request.id);
     return [request,...replies].filter(message=>message.text.trim()).map(message=>quoteRange(message));
   }
-  function refersToLastTurn(text:string){
-    return /^(?:请|那就|就|好[，,]?|直接|麻烦你|帮我|你)?\s*(?:(?:按(?:照)?|依照|根据|照着?)\s*(?:刚才|前面|上面|上述|这个方案|这个计划|你说的|我们刚)|就这么做)/.test(text.trim());
-  }
   function newTask(side:Side,prepare=false) {
     setPreparedTeam(undefined);
     if(side==='chat'){
       if(blocked||lock.current||!room||pure)return;
-      const source=(!chatDraft.text.trim()||refersToLastTurn(chatDraft.text))&&!chatDraft.quotes.length&&!chatDraft.localFiles.length&&!chatDraft.objects.length?
+      const source=!chatDraft.text.trim()&&!chatDraft.quotes.length&&!chatDraft.localFiles.length&&!chatDraft.objects.length?
         transferableRequest():undefined;
       const original=source&&!source.work_id?source:undefined;
       const originalMember=original?.mentions?.length===1?original.mentions[0]:undefined;
@@ -1500,7 +1488,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
       // discussion prompt as a work instruction would reopen the draft picker.
       const draftTitle=original?.task_plan?Array.from(original.task_plan_title||'草稿讨论').slice(0,80).join(''):undefined;
       const prepared:Draft={...chatDraft,handoff:true,
-        title:chatDraft.title||draftTitle||(original&&refersToLastTurn(chatDraft.text)?Array.from(original.text.trim().replace(/\s+/g,' ')).slice(0,80).join(''):undefined),
+        title:chatDraft.title||draftTitle||(original&&!chatDraft.text.trim()?Array.from(original.text.trim().replace(/\s+/g,' ')).slice(0,80).join(''):undefined),
         followup:'',text:chatDraft.text.trim()?chatDraft.text:draftTitle?'请按刚才讨论的草稿要求开始工作。':original?.text||'',
         ...(originalMember&&!chatDraft.recipients.length?{recipients:[originalMember.provider],configurations:originalMember.api_reason?chatDraft.configurations:{
           [originalMember.provider]:{id:originalMember.connection_id,revision:originalMember.connection_revision,
@@ -1753,7 +1741,6 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
     const inFlight=!onWork&&mentions.length===1&&room?.replies?.find(r=>r.status==='running'&&r.member.provider===mentions[0].provider);
     const workContext=workFields(side);
     const {entry,destination,supplement,followup,unavailableFollowup,files,targets,connection,confirmed,windowAvailable,windowOnly,discussion,isWork}=workContext;
-    const maintenance=workspaceMaintenanceIntent(entry.text);
     const teamChoice=entry.autonomous||(preparedTeam?.destination===destination&&!entry.team&&!entry.followup?preparedTeam:undefined);
     const usesTeam=!!teamChoice;
     const discussionMentions=discussion?parseWorkspaceMentions(entry.text):undefined;
@@ -1768,16 +1755,27 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
       run:()=>setPlanPicker({destination,term:'',initial:entry.plan})});
     if(allowSkills)pickerActions.push({icon:ScrollText,label:'提示词与预设',shortcut:'~',hint:isWork?'配置提示词、技能和工具':'配置提示词和技能',
       run:()=>methods.current[side]?.show()});
-    if(!onWork&&!chatOnly)pickerActions.push({icon:entry.handoff?MessageSquare:ListPlus,label:entry.handoff?'返回 Chat 发言':'带到 Work',hint:entry.handoff?undefined:'先填入委托，发送后才开始工作',run:()=>{
+    if(!onWork&&!chatOnly)pickerActions.push({icon:entry.handoff?MessageSquare:ListPlus,label:entry.handoff?'返回 Chat 发言':'带到 Work',hint:entry.handoff?undefined:'保留当前草稿，空白时填入可共享的上一轮',run:()=>{
       if(entry.handoff){changeDraft({handoff:false,followup:'',files:[],title:undefined},side);inputs.current[side]?.focus();}
       else newTask(side);
     }});
+    if(!onWork&&entry.handoff&&!entry.quotes.length){
+      const last=transferableRequest();
+      if(last&&!last.work_id)pickerActions.push({icon:MessageSquare,label:'引用上一轮',run:()=>{
+        changeDraft({quotes:turnQuotes(last)},side);
+        inputs.current[side]?.focus();
+      }});
+    }
     if(data&&!pure&&!entry.team&&!entry.memoryScope&&onWork)pickerActions.push({icon:Users,label:'协作分工',run:()=>{
       if(entry.objects.length||entry.method?.preset||entry.method?.capabilities?.length){
         setActionError('协作分工不会携带单人任务的文件引用或技能。请移除后再选择分工。');return;
       }
       collaborations.current[side]?.show();
     }});
+    if(chat&&!starting&&!usesTeam&&!supplement&&entry.text.trim()&&entry.memoryScope!=='pair'){
+      pickerActions.push({icon:FileText,label:'填写报修草稿',hint:'将本条文字带到维护中心',run:()=>transferMaintenance(side,'repair')},
+        {icon:ListPlus,label:'填写升级需求',hint:'将本条文字带到维护中心',run:()=>transferMaintenance(side,'upgrade')});
+    }
     if(onWork&&!usesTeam&&!supplement&&!followup){
       if(!entry.team&&!entry.windowOnly&&!entry.objects.length&&!entry.files.some(Boolean))pickerActions.push({
         icon:MessageSquare,label:discussion?'切回工作':'仅讨论',hint:'本轮只交流，不执行工作',
@@ -2037,7 +2035,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
             view.channel==='group'?'句首 @伙伴请其回复，直接发送可记在群里…':'给 '+roomName(view.channel)+' 发消息…'}
           update={(patch,edit)=>changeDraft(patch,side,edit)}/>
         {entry.handoff&&<p className="sub" role="status">Work 委托草稿 · 发送后开始工作</p>}
-        {maintenance&&<p className="sub" role="status">也可以把本条文字带到{maintenance==='upgrade'?'升级需求':'报修'}草稿，确认提交后才会办理。</p>}
+
         {inFlight&&!isWork&&entry.text.trim()&&<div className="sub" role="status">
           {partnerName(inFlight.member.provider)} 正在回复，发送将排到下一轮。
           {inFlight.can_steer&&inFlight.source?.run_id&&!entry.plan&&!entry.memoryScope&&!entry.quotes.length&&!entry.localFiles.length&&!entry.objects.length&&
@@ -2051,7 +2049,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
         {steerNotice&&focusedSide===side&&<p className="sub" role="status">{steerNotice}</p>}
         {!usesTeam&&supplement&&entry.text.trim()&&<p className="sub" role="status">{supplement.can_steer?'补充本轮':'排到下一轮'} · {partnerName(supplement.partner_id)} · {supplement.title}</p>}
         {!usesTeam&&!supplement&&isWork&&!windowOnly&&chat&&
-          mentionsPriorFiles(entry.text)&&
+          entry.handoff&&
           <PriorDeliveries key={chat.id+destination} chat={chat.id} chosen={entry.objects} reveal={entry.selectPrior||0} onChange={objects=>changeDraft({objects},side)} onUseCurrent={event=>submit(event,side)}/>}
         {side==='chat'&&followup&&!supplement&&<div className="sub">继续 · {partnerName(followup.partner_id)} · {workSubject(followup)}
           {!!files.length&&!entry.currentBase&&chat.project_id&&<WorkspaceWorkTargets key={destination+followup.id} projectId={chat.project_id} targets={files} fixed quiet
@@ -2071,7 +2069,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
             {files.some(Boolean)&&(!targets?' · 核对文件':targets.some(file=>file.sha256)?' · 修改已有文件':'')}</span><span className="wd-options-collapse">{picking?'关闭文件选择':'收起任务选项'}</span><ChevronDown aria-hidden="true"/></summary>
           <fieldset className="wd-chat-handoff" disabled={blocked}>
           <legend className="sr-only">工作委托</legend>
-          {!mentionsPriorFiles(entry.text)&&!windowOnly&&chat&&<PriorDeliveries chat={chat.id} chosen={entry.objects} reveal={0}
+          {!windowOnly&&chat&&<PriorDeliveries chat={chat.id} chosen={entry.objects} reveal={0}
             onChange={objects=>changeDraft({objects},side)} onUseCurrent={event=>submit(event,side)}/>}
 
           {!entry.team&&(followupChoices.length>0||unavailableFollowup)&&<TaskScopePicker label="任务归属" emptyLabel="发起新任务"
@@ -2157,7 +2155,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
             <span>{permissionName}</span></button>}
           {((!usesTeam&&!supplement&&!entry.team)||entry.memoryScope)&&<select className="trace wd-memory-scope" aria-label="本条消息的记忆范围"
             data-restricted={entry.memoryScope||undefined} value={entry.memoryScope||'auto'} disabled={blocked}
-            title={entry.memoryScope==='pair'?'本条和回复仅限你与这位伙伴读取':entry.memoryScope==='forbidden'?'本条及回复保留在原会话，不写入记忆':'默认共享。伙伴会结合上下文判断保密或禁记要求，也可手动指定本条范围。'}
+            title={entry.memoryScope==='pair'?'本条和回复仅限你与这位伙伴读取':entry.memoryScope==='forbidden'?'本条及回复不写入记忆，不影响你委托的操作':'由伙伴结合上下文判断是否写入记忆和共享范围。'}
             onChange={event=>changeDraft({memoryScope:event.target.value==='auto'?undefined:event.target.value as Draft['memoryScope']},side)}>
             <option value="auto">默认共享</option>
             <option value="pair" disabled={view.channel==='group'}>{view.channel==='group'?'仅两人可读（请先私聊）':'仅两人可读'}</option>
@@ -2167,7 +2165,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
             onChange={(method,presetName)=>changeDraft({method:method.preset||method.capabilities?.length?method:undefined},side,{presetName,caret:inputs.current[side]?.selectionStart})}
             work={isWork} disabled={blocked||!!followup}/>}
           <span className="spacer"/>
-          {maintenance&&<button type="button" onClick={()=>transferMaintenance(side)} className="chip" disabled={blocked||!optionsReady||!room||!onWork&&chatSend.syncing}>转到维护中心</button>}
+
           <IconButton className="send" type="submit" label={usesTeam?'发送协作委托':isWork?followup?'发送后续指令':'发送委托':'发送消息'}
             disabled={!optionsReady||blocked||!onWork&&chatSend.syncing||!room||!entry.text.trim()||!isWork&&!onWork&&!!uninstalled||discussion&&!usesTeam&&!confirmed||(!usesTeam&&!supplement&&!discussion&&(isWork?unavailableFollowup||!targets||!followup&&(!connection||!confirmed):!!missingMention||privateNeedsConnection||!!awaitingConfirmation.length||
               mentions.length>1&&entry.mode==='discussion'&&!entry.discussionRounds))}><ArrowUp/></IconButton>

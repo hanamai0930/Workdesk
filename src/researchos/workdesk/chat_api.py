@@ -174,7 +174,7 @@ class ChatAPI:
         messages.append({'role':'user','content':user_content(question['content'],files)})
         topic = content[:2500]
         selected = partner_selection(memory_runtime.context(db, memory_scope, topic), partner)
-        writing = memory_runtime.writing_request(selected, topic)
+        writing = memory_runtime.single_review_guidance(memory_runtime.writing_request(selected))
         if writing:
             messages[0]['content'] += writing
         candidate = messages_with_memory(messages, selected)
@@ -193,7 +193,7 @@ class ChatAPI:
         if any(item.get('private_partner') for item in selected['memories']):
             memory_privacy.inherit(guard, {'partner_id': partner})
         memory_privacy.protect_question(question, guard)
-        if search and (guard or memory_privacy.identify(query)):
+        if search and guard:
             raise ValueError('本轮含受限内容，请关闭联网搜索后发送。')
         identity=uid();config={'model':model,'thinking':thinking}
         api_credit.reserve(db,provider,key_binding,identity,'chat',unmetered=search,model=model,input_tokens=tokens)
@@ -287,8 +287,7 @@ class ChatAPI:
                     m.update(created=turn.get('ended', turn['created']), memory_references=turn.get('memory_used', []))
                     from .maintenance_referral import register
                     if not m.get('memory_privacy') and not turn.get('error') and '维护转交' in turn['text']:
-                        question=next((q['content'] for q in row['messages'] if q.get('turn_id')==turn['id'] and q['role']=='human'),'')
-                        referred=register(db,turn['text'],'#chat/'+row['id'],row['title'],m['id'],user_text=question)
+                        referred=register(db,turn['text'],'#chat/'+row['id'],row['title'],m['id'])
                         if referred:m['maintenance_request_id']=referred
             elif turn.get('search_text'):m['api_text']=m['content']+turn['search_text']
         if turn['state'] not in ACTIVE and row.get('pending')==turn['id']:row['pending']=None

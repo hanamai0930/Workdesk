@@ -2,11 +2,9 @@
 
 from datetime import datetime
 import json
-import re
 
 
 PROVIDERS = {'codex', 'deepseek'}
-QUESTION = re.compile(r'几次|几轮|多少|状态|情况|次数|轮次|(?:查|看).{0,12}压缩|压缩.{0,12}(?:了吗|过吗)')
 
 
 def room_attempts(room):
@@ -91,17 +89,22 @@ def _session_counts(key, rows):
     return (max(turns, default=0) if provider == 'deepseek' else len(turns)), notices
 
 
-def observations(db, attempts):
+def observations(db, attempts, *, latest_for=None):
     attempts = list(dict.fromkeys(attempts))
     if not attempts or db.execute("""SELECT count(*) FROM sqlite_master
             WHERE type='table' AND name IN ('core_partner_objects','core_partner_events')""").fetchone()[0] != 2:
         return {}
-    rows = db.execute("""SELECT p.id,json_extract(p.data,'$.parent_attempt_id'),
+    sql = """SELECT p.id,json_extract(p.data,'$.parent_attempt_id'),
             json_extract(p.data,'$.partner_id'),json_extract(p.data,'$.account_id'),
             json_extract(p.data,'$.connection_id'),json_extract(p.data,'$.session_id')
-        FROM json_each(?) a CROSS JOIN core_partner_objects p
-        WHERE p.kind='run' AND json_valid(p.data) AND json_extract(p.data,'$.parent_attempt_id')=a.value""",
-        (json.dumps(attempts),))
+        FROM core_partner_objects p JOIN json_each(?) a ON json_extract(p.data,'$.parent_attempt_id')=a.value
+        WHERE p.kind='run' AND json_valid(p.data)"""
+    params = [json.dumps(attempts)]
+    if latest_for:
+        sql += """ AND json_extract(p.data,'$.partner_id')=? AND json_extract(p.data,'$.connection_id')=?
+                   AND coalesce(json_extract(p.data,'$.session_id'),'')!='' ORDER BY a.key DESC LIMIT 1"""
+        params.extend(latest_for)
+    rows = db.execute(sql, params)
     matches, result = [], {}
     for run_id, attempt_id, provider, account, connection, session in rows:
         key = (provider, account, connection, session)
@@ -120,19 +123,17 @@ def observations(db, attempts):
     return result
 
 
-def query_context(db, text, attempts, provider, connection):
-    if '压缩' not in text or not QUESTION.search(text):
+def session_facts(db, attempts, provider, connection):
+    """A measured value, never an instruction or classification of the current question."""
+    if not attempts or not connection or provider not in PROVIDERS:
         return ''
-    observed = observations(db, attempts)
-    latest = next((row for attempt in reversed(attempts) if (row := observed.get(attempt))
-                   and row['provider'] == provider and row['connection'] == connection), None)
-    if latest is None:
-        facts = '没有可核对的当前工作端原生会话压缩记录，次数和轮次未知。'
-    else:
-        facts = (f'当前聊天中该连接最近一次原生会话已核对 {latest["rounds"]} 轮，'
-                 f'其中已确认 {latest["count"]} 次自动压缩。')
-        if latest['last_at'] is not None:
-            stamp = datetime.fromtimestamp(latest['last_at']).astimezone().isoformat(timespec='seconds')
-            facts += f'最近一次完成时间为 {stamp}。'
-    return ('\n\nWorkdesk 后台只读会话记录。只回答用户问到的状态，勿执行压缩或其他操作，勿给出建议或选项。'
-            '所列数字仅代表 Workdesk 已核对的记录。\n' + facts)
+    observed = observations(db, attempts, latest_for=(provider, connection))
+    latest = next(iter(observed.values()), None)
+    if not latest:
+        return ''
+    facts = (f'当前聊天中该连接最近一次原生会话已核对 {latest["rounds"]} 轮，'
+             f'其中已确认 {latest["count"]} 次自动压缩。')
+    if latest['last_at'] is not None:
+        stamp = datetime.fromtimestamp(latest['last_at']).astimezone().isoformat(timespec='seconds')
+        facts += f'最近一次完成时间为 {stamp}。'
+    return '\n\nWorkdesk 会话记录（只读）\n' + facts

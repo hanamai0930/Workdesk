@@ -1,6 +1,5 @@
 """Read original workspace records and preserve their locators in native turns."""
 import json
-import re
 from typing import NamedTuple
 from urllib.parse import quote
 
@@ -133,7 +132,6 @@ def locate(place, message, href):
 
 def context_for(db, room, provider, topic, excluded, *, inherited=(), historical=(), message_id=None):
     terms = topic_terms(topic)
-    named_channel = focus_channel(topic)
     chapter = (room.get('chapters') or [None])[-1]
     found = []
     for place, message, href in originals(db, room):
@@ -151,8 +149,6 @@ def context_for(db, room, provider, topic, excluded, *, inherited=(), historical
         layer = (0 if same_session else 2) + (0 if own else 1)
         sample = message['text'].lower()
         score = sum(term_position(sample,term) >= 0 for term in terms)
-        if named_channel and place['channel']==named_channel:
-            score+=8
         if score or message_id:
             found.append((layer, -score, -message['at'], place, message, href))
     result = []
@@ -183,17 +179,6 @@ def context_for(db, room, provider, topic, excluded, *, inherited=(), historical
         if len(result)==12:
             break
     return result
-
-
-def focus_channel(topic):
-    if not re.search(r'私聊|单独(?:聊|说)|一对一', topic):
-        return None
-    from .cooperation_followup_members import ALIASES
-    lowered=topic.casefold()
-    found=[provider for provider,names in ALIASES.items() if any(name.casefold() in lowered for name in (provider,*names))]
-    if len(found)==1:
-        return found[0]
-    return None
 
 
 def handoff_sources(related, topic, enabled):
@@ -239,7 +224,6 @@ def source_receipts(related, inline):
 
 def chapter_handoff(db, room, historical=()):
     """Rebuild supporting material from full originals, keeping it distinct from decisions."""
-    decisions=re.compile(r'确认|决定|约定|最终|改成|改用|采用|保留|以后|先不|暂不|不要|必须|待(?:办|确认)|最终版|\b(?:decision|decided|must|instead|agreed|pending)\b',re.I)
     seen=set()
     found=[]
     for place,message,href in originals(db,room):
@@ -250,9 +234,8 @@ def chapter_handoff(db, room, historical=()):
         if not body or body in seen:
             continue
         seen.add(body)
-        weight=(2 if message['role']=='user' else 1) if decisions.search(body) else 0
-        found.append((weight,message['at'],place,message,href))
-    return [locate(place,message,href) for _,_,place,message,href in sorted(found,key=lambda item:item[:2],reverse=True)[:18]]
+        found.append((message['at'],place,message,href))
+    return [locate(place,message,href) for _,place,message,href in sorted(found,key=lambda item:item[0],reverse=True)[:18]]
 
 
 def decision_references(decisions):

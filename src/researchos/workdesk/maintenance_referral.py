@@ -5,6 +5,7 @@ import time
 from uuid import NAMESPACE_URL, uuid5
 
 from .store import canonical
+from .turn_receipts import in_code_fence
 
 REFERRAL_INSTRUCTION = (
     '若在当前工作中已核实故障来自 Workdesk 自身，需要修改应用，请在自然语言回复末尾单列'
@@ -18,25 +19,15 @@ def diagnosis(answer):
         return ''
     lines = answer.rstrip().splitlines()
     match = re.fullmatch(r'维护转交[：:]\s*(.{6,1200})', lines[-1])
-    if not match or re.search(r'例如|示例|举例|假设|示范|复述|演示|引用|原文|(?:对方|他|她)说|文件中写|格式(?:为|如下)|模板',
-                              '\n'.join(lines[:-1]).rstrip().split('\n')[-1]):
+    if not match or in_code_fence(lines[:-1]):
         return ''
-    description=match[1].strip()
-    if len(description)<6 or re.match(r'例如|假设|如果|疑似|未经核实|尚未核实|无法核实',description):
-        return ''
-    fence = ''
-    for line in lines[:-1]:
-        mark = re.match(r'^ {0,3}(`{3,}|~{3,})', line)
-        if mark and (not fence or mark[1][0] == fence[0] and len(mark[1]) >= len(fence)):
-            fence = '' if fence else mark[1]
-    return '' if fence else description
+    description = match[1].strip()
+    return description if len(description) >= 6 else ''
 
 
-def register(db, answer, route, label, origin_id, *, task_id=None, user_text=''):
+def register(db, answer, route, label, origin_id, *, task_id=None):
     description = diagnosis(answer)
     if not description or not re.fullmatch(r'#(?:work/task|discussion|chat|work-items/conversation)/[\w-]+', route, re.ASCII):
-        return None
-    if re.search(r'(?:复述|原样输出|举例|演示|测试格式|假装|翻译|示范).{0,60}(?:维护转交|报修格式)', user_text):
         return None
     if not db.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='core_meta'").fetchone():
         return None
@@ -71,7 +62,7 @@ def register_attempt(store, db, attempt, result):
         route = '#work-items/conversation/'+meta['item_id']
     else:
         text,route = answer,'#work/task/'+task['id']
-    identity = register(db,text,route,task['title'],attempt['id'],task_id=task['id'],user_text=task['spec'].get('goal',''))
+    identity = register(db,text,route,task['title'],attempt['id'],task_id=task['id'])
     if identity:
         store.event(task['id'],attempt['id'],'maintenance_referred',{'request_id':identity},db)
 
