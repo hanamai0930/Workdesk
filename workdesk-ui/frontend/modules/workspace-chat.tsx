@@ -181,6 +181,8 @@ function replyCitations(message:Message,local?:ReadonlySet<string>){
 
 function MessageCard({message,view,local,selected,focused,sourceSelection,onCompare,onQuote,onDecision,onChoose,detached,onFolder,onRefresh,disabled}:{onRefresh?:()=>void;disabled?:boolean;onFolder?:(folder:string)=>void;message:Message;view:View;local?:ReadonlySet<string>;selected:boolean;focused:boolean;sourceSelection?:View['selection'];onCompare?:()=>void;onQuote:(quote:CapturedQuote)=>void;onDecision?:(source:DecisionSource,prefill?:string)=>void;onChoose?:(answer:SelectedAnswer)=>void;detached?:boolean}) {
   const content=useRef<HTMLParagraphElement>(null);
+  const issue=useRef<HTMLDivElement>(null);
+  const [issueHidden,setIssueHidden]=useState(false);
   const [selection,setSelection]=useState<CapturedQuote>();
   const [showSource,setShowSource]=useState(false);
   const [showReferences,setShowReferences]=useState(false);
@@ -217,6 +219,16 @@ function MessageCard({message,view,local,selected,focused,sourceSelection,onComp
   }
   const fileVersion=message.chat_files_version||(message.handoff?.directory&&message.handoff.version);
   const linked=!!(fileVersion&&message.location?.chat_id);
+  const receipts=<WorkspaceControls controls={message.controls} chatId={view.chatId} channel={view.channel} onRefresh={onRefresh} disabled={disabled}/>;
+  const showReceiptsFirst=message.controls?.some(row=>['failed','expired','unsent'].includes(row.state));
+  const hasIssue=!!(message.control_notice||showReceiptsFirst);
+  // Long answers can land at the end of the thread, below the actual result.
+  useEffect(()=>{
+    if(!hasIssue||!issue.current)return;
+    const observer=new IntersectionObserver(([entry])=>setIssueHidden(!entry.isIntersecting));
+    observer.observe(issue.current);
+    return ()=>observer.disconnect();
+  },[hasIssue]);
   const formatted=message.role==='assistant'&&(linked||hasReplyMarkdown(message.text));
   const renderMarkdown=formatted&&!showSource&&original===message.text;
   function selectRendered(element:HTMLElement){
@@ -261,11 +273,16 @@ function MessageCard({message,view,local,selected,focused,sourceSelection,onComp
       </details>}
       {message.forwarded&&<small className="sub">{message.forwarded==='immediate'?'已请求立即转达，接收情况见原执行过程。':'已转达给群聊负责人。'}</small>}
       {message.member?.api_reason&&<small className="sub">{message.member.api_reason}，本轮由 {author} API 回复，按用量计费。</small>}
+      {hasIssue&&<div ref={issue} tabIndex={-1}>
+        {message.control_notice&&<div role="status" className="wd-control-notice">
+          <strong>Workdesk · 有操作未办理</strong><span>{message.control_notice}</span>
+        </div>}
+        {showReceiptsFirst&&receipts}
+      </div>}
       {linked?<Handoff key={message.id+fileVersion} message={message}>{body}</Handoff>:body}
       {citations&&Array.from(citations,([href,label])=>!message.text.includes(']('+href+')')&&
         <a className="receipt-link" key={href} href={href}>{label}</a>)}
-      {message.control_notice&&<p role="status" className="wd-action-request">{message.control_notice}</p>}
-      <WorkspaceControls controls={message.controls} chatId={view.chatId} channel={view.channel} onRefresh={onRefresh} disabled={disabled}/>
+      {!showReceiptsFirst&&receipts}
       {message.choice&&<section className="detailbox" aria-label="需要你决定">
         {message.choice.question!==message.text&&<p><strong>{message.choice.question}</strong></p>}
         {message.choice.answer_id?<a href={workspaceHref(view.chatId,view.channel,messageSide,{kind:'message',id:message.choice.answer_id})}>查看已作出的选择</a>:
@@ -275,6 +292,10 @@ function MessageCard({message,view,local,selected,focused,sourceSelection,onComp
       </section>}
       <OutputImages images={message.output_images} quote={message.text&&!detached&&shareable?()=>captureQuote(quoteRange(message)):undefined}/>
       <div className="actions">
+        {hasIssue&&issueHidden&&<button type="button" className="receipt-link" onClick={()=>{
+          issue.current?.focus({preventScroll:true});
+          issue.current?.scrollIntoView({block:'center',behavior:'instant'});
+        }}>查看未办理原因 ↑</button>}
         {!!message.text&&<>
           <IconButton label="复制消息" onClick={()=>{
             if(!navigator.clipboard){setCopyStatus('无法复制消息');return;}

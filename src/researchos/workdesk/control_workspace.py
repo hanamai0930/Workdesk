@@ -21,9 +21,11 @@ GUIDE = (
     'project_create 新建托管项目(title)，同时开聊天则 target 写聊天标题。登记已有项目用change=登记。'
     'chat_create 新建聊天(title)，默认在当前项目或独立聊天，target 仅填用户指定的已有项目全名。'
     '接续给自己时省略 partner，沿用本轮连接、型号和强度。换人时 partner 只写接收伙伴名，群聊另写 change=群聊，只点名一人。'
-    '新开空白续接仍用 chat_create，由你整理目标、已完成、待办、约束和允许传递的文件版本写进 content，空白仅指不搬运旧历史。'
+    '由你区分原处回答和委托新聊天的内容。只开空白聊天、预选伙伴或要求先别发时省略 content。'
+    '同时让你总结当前进度，未指定交给新聊天时，直接在这里回答。要求简短就用一两句说清进度和待办。'
+    '指定新聊天接任务或接收消息时，content 写直接发给接收伙伴的完整首条正文，勿在这里代做或让用户重发。'
+    '明确要求空白续接并继续做时仍用 chat_create，由你在 content 交代目标、进度、待办、约束和允许传递的文件版本，不搬运旧历史。'
     '新聊天需用工具、出图或改文件时同一条加 execution=work，可选 file 为一个项目相对交付文件。不要同时申请另一轮。'
-    '要求开新聊并交代了任务（如内容是、让某人做）时必须用 content 写直接发给该伙伴的完整首句，按原话保留要求，勿在这里代做或让用户重发。仅开空聊、只选伙伴或不要发时省略 content。'
     'project_organize / chat_organize 整理当前项目或聊天(change=置顶/取消置顶/归档/取消归档/重命名，改名写title)。'
     'chat_organize(change=转入项目,target项目名称)在指定项目创建当前聊天分支。chat_continue 开续篇(title,可选content交接说明)。draft_save 存草稿(title,content)。'
     'knowledge_create 收录共享知识(title,content,target方向)，knowledge_edit 追加(target原题,content,可选title方向)。'
@@ -173,6 +175,14 @@ def member_for(service, db, source, args, connection=None):
     return destination_member(service, db, choice, model, effort, connection_info=connection)
 
 
+def _member_label(member):
+    if not member:
+        return '群聊'
+    effort = {'low':'低','medium':'中','high':'高','xhigh':'极高','max':'最高','default':'默认'}
+    return ' · '.join((PARTNERS.get(member['provider'],member['provider']),member['model'],
+                       effort.get(member['effort'],member['effort'])))
+
+
 def conversation_snapshot(service, db, source):
     from .workspace_chat_management import branch_entries
     chat, channel = source['chat_id'], source['channel']
@@ -291,9 +301,7 @@ def prepare(service, db, source, action, args):
                 raise ValueError('此处已有同名聊天，请核对或更名。')
             connection = {}
             member = member_for(service,db,source,args,connection)
-            who = (' · '.join((PARTNERS.get(member['provider'],member['provider']),member['model'],
-                    {'low':'低','medium':'中','high':'高','xhigh':'极高','max':'最高','default':'默认'}.get(
-                        member['effort'],member['effort'])))) if member else '群聊'
+            who = _member_label(member)
             group = args.get('change') == '群聊' or not member
             info.update(member=member, chat_title=label, channel='group' if group else member['provider'])
             info['summary'] += '新建「'+label+'」，' if new else ''
@@ -572,7 +580,7 @@ def execute(service, db, source, action, args, prepared):
             return launch_work(service,db,source,args,prepared,result)
         if prepared.get('first_message'):
             return send_first(service,db,source,args,prepared,result)
-        result['summary'] += ('已选 '+PARTNERS.get(channel,channel) if channel!='group' else '群聊')+'，未发消息。'
+        result['summary'] += ('群聊，' if channel=='group' and member else '')+'已选 '+_member_label(member)+'，未发送消息。'
         return result
     if action in ('project_organize','chat_organize'):
         if action=='chat_organize' and 'snapshot' in prepared:
