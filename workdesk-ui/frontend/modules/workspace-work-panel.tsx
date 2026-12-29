@@ -410,6 +410,7 @@ export function WorkInspector({id,view,onDelivered,onClose,onFollowup,onRefresh,
         </nav>
         {tab==='overview'&&<><section className="detailbox">
           <h4>任务要求</h4>
+          <InstructionSource instruction={work.instructions[0]}/>
           <p><strong>{workSubject({...work,requirement:work.instructions[0]?.text})}</strong></p>
            <div className="tabline">{files.map(file=>{
             const {attempt,tab}=taskFileVersion(work);
@@ -456,8 +457,7 @@ export function WorkInspector({id,view,onDelivered,onClose,onFollowup,onRefresh,
           <h4>{index===0?'原委托':'后续指令'} · {roomName(instruction.origin.channel)} {instruction.origin.side==='chat'?'Chat':'Work'}</h4>
           <small><time>{stamp.format(instruction.at*1000)}</time></small> <MessageScope message={instruction}/>
           {instruction.configuration&&<p className="sub" aria-label="派工时的配置">{[instruction.configuration.source_label,modelName(instruction.configuration.model),effortLabel(instruction.configuration.effort),instruction.configuration.tier==='fast'?'快速':'',instruction.configuration.work_access_label||permissionSummary[instruction.configuration.work_access||'']].filter(Boolean).join(' · ')}</p>}
-          {instruction.sent_by?.href?.startsWith('#workspace/')&&!restrictedMessage(instruction)&&<p>
-            <a className="receipt-link" href={instruction.sent_by.href}>{partnerName(instruction.sent_by.partner)} 代发 · 查看原委托</a></p>}
+          <InstructionSource instruction={instruction}/>
           {instruction.source_collaboration&&<p><a className="chip" href={instruction.source_collaboration.href}>
             原协作 · {instruction.source_collaboration.title}</a> 已带入 {instruction.source_collaboration.attempt_ids.length} 轮记录
             {instruction.source_collaboration.candidate&&<> · 候选路径 {instruction.source_collaboration.candidate}</>}
@@ -500,4 +500,10 @@ export function WorkInspector({id,view,onDelivered,onClose,onFollowup,onRefresh,
       </>)}
     </div>
   </aside>;
+}
+
+function InstructionSource({instruction}:{instruction?:WorkDetail['instructions'][number]}){
+  const sender=instruction?.sent_by;
+  if(!instruction||!sender?.href?.startsWith('#workspace/')||restrictedMessage(instruction))return null;
+  return <p><a className="receipt-link" href={sender.href}>{partnerName(sender.partner)} 代发 · 查看原委托</a></p>;
 }

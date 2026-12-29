@@ -4,7 +4,7 @@ import {OutputImages, type OutputImage} from '../components/output-images';
 import {coreClient} from '../core/client';
 import {agentState,mergeAgent,type AgentStep} from './turn-activity';
 import {partnerDisplayName as partnerName} from '../lib/partner-labels';
-import {messageAuthor,workspaceHref,workState,type View,type WorkDetail} from './workspace-chat-data';
+import {messageAuthor,restrictedMessage,workspaceHref,workState,type View,type WorkDetail} from './workspace-chat-data';
 import {objectReferenceLabel} from './workspace-file-sidebar';
 import {UnarchivedFiles} from './workspace-delivery-preview';
 import './workspace-full-record.css';
@@ -313,7 +313,9 @@ export function WorkspaceFullRecord({work,view,onVersion,renderInstruction,rende
     const byAttempt=new Map(work.rounds.map((round,index)=>[round.attempt_id,index+1]));
     const timeline:Entry[]=work.instructions.map((item,i)=>({
       content:()=>renderInstruction(item,i),anchor:'workspace-instruction-'+item.id,
-      id:item.id,round:byAttempt.get(item.attempt_id)||i+1,at:item.at,actor:'你',type:'委托',title:i?'补充任务要求':'原始委托',body:[item.text,...(item.references||[]).map(quote=>quote.text),
+      id:item.id,round:byAttempt.get(item.attempt_id)||i+1,at:item.at,
+      actor:item.sent_by?(restrictedMessage(item)?'伙伴代发':partnerName(item.sent_by.partner)+' 代发'):'你',
+      type:'委托',title:i?'补充任务要求':'原始委托',body:[item.text,...(item.references||[]).map(quote=>quote.text),
         ...(item.object_references||[]).map(object=>[objectReferenceLabel(object),object.text].filter(Boolean).join('\n'))].join('\n\n'),
     }));
     for(const [i,round] of work.rounds.entries()){
