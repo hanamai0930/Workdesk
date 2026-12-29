@@ -1,5 +1,5 @@
 import {createContext,useContext,useEffect,useLayoutEffect,useMemo,useRef,useState,type ReactNode} from 'react';
-import {Code2,FileText,Globe,Image as ImageIcon,Package,Play,X} from 'lucide-react';
+import {Code2,Download,FileText,Globe,Image as ImageIcon,Package,Play,X} from 'lucide-react';
 import {coreClient} from '../core/client';
 import {FileButton,FileSurface,FileTools,fileBlob,downloadBlob,type FileActions} from '../components/file-actions';
 import {ImageViewport} from '../components/image-viewport';
@@ -8,13 +8,13 @@ import type {Message} from './workspace-chat-data';
 import './workspace-handoff.css';
 
 type FileEntry={file:string;declared?:boolean;sha256:string;bytes:number;inherited?:boolean;preview?:boolean};
-type Listing={version:string;root:string;files:FileEntry[];previews?:FileEntry[]};
+type Listing={version:string;root:string;files:FileEntry[];previews?:FileEntry[];standalone?:boolean};
 type Preview=WorkspaceFilePreview & {page_path?:string};
 type Index={files:FileEntry[];previews:FileEntry[];mentioned:Set<FileEntry>;lookup:(path:string)=>FileEntry|undefined;scan:(text:string)=>IterableIterator<RegExpMatchArray>};
-type Access=Index & {open:(entry:FileEntry)=>void;query:string};
+type Access=Index & {open:(entry:FileEntry)=>void;query:string;standalone?:boolean};
 const Context=createContext<Access|null>(null);
 export const useHandoff=()=>useContext(Context);
-const pictures=/\.(png|jpe?g|webp|gif)$/i;
+const pictures=/\.(png|jpe?g|webp|gif|svg)$/i;
 const sites=/\.html?$/i;
 const books=/\.(md|markdown|pdf|docx|csv|xlsx|txt)$/i;
 const basename=(file:string)=>file.split('/').at(-1)!;
@@ -42,14 +42,15 @@ function index(list:Listing,directory:string,body:string):Index {
   for(const item of list.files){
     add(item.file,item);
     add('./'+item.file,item);
-    add(directory+'/'+item.file,item);
+    if(directory)add(directory+'/'+item.file,item);
     add(list.root+'/'+item.file,item);
-    add(basename(item.file),item);
+    if(!list.standalone)add(basename(item.file),item);
   }
   function lookup(value:string){
     let name=slash(value.trim());
     try{name=decodeURIComponent(name);}catch{return;}
     if(/^file:\/\/\/[a-z]:\//i.test(name))name=name.slice(8);
+    if(/^\/[a-z]:\//i.test(name))name=name.slice(1);
     if(!name||name.startsWith('//')||name.split('/').includes('..'))return;
     return names.get(normal(name))||undefined;
   }
@@ -84,12 +85,12 @@ async function load(query:string,entry:FileEntry,signal:AbortSignal,sheet?:strin
 }
 
 function useFile(entry:FileEntry,data?:Preview):FileActions{
-  const {query,files}=useHandoff()!;
+  const {query,files,standalone}=useHandoff()!;
   const identity=Object.fromEntries(new URLSearchParams(query.slice(api.length)));
   return {
     ref:{...identity,file:entry.file,sha256:entry.sha256,source:entry.preview?'preview':'handoff'},
     read:async()=>fileBlob(data||await load(query,entry,new AbortController().signal)),
-    pack:files.length>1?async()=>{
+    pack:!standalone&&files.length>1?async()=>{
       const archive=await coreClient.request<Preview & {version:string}>(query+'&mode=zip');
       if(archive.version!==identity.version||!archive.data)throw Error('交付文件不一致。');
       downloadBlob(fileBlob(archive),archive.file);
@@ -97,28 +98,44 @@ function useFile(entry:FileEntry,data?:Preview):FileActions{
   };
 }
 
-export function HandoffLink({entry,children,lead=false}:{entry:FileEntry;children?:ReactNode;lead?:boolean}){
+export function HandoffLink({entry,children,lead=false,download=false}:{entry:FileEntry;children?:ReactNode;lead?:boolean;download?:boolean}){
   const access=useHandoff();
-  const Icon=lead&&sites.test(entry.file)?Play:icon(entry.file);
-  return <FileButton role="link" className="wd-file-ref" title={entry.file} file={useFile(entry)}
+  const Icon=download?Download:lead&&sites.test(entry.file)?Play:icon(entry.file);
+  return <FileButton role="link" className="wd-file-ref" title={entry.file} file={useFile(entry)} directDownload={download}
     open={()=>access?.open(entry)}><Icon size={14} aria-hidden="true"/>{children||entry.file}</FileButton>;
 }
 
-function Picture({entry}:{entry:FileEntry}){
+function Picture({entry,alt}:{entry:FileEntry;alt?:string}){
   const {query,open}=useHandoff()!;
   const [src,setSrc]=useState('');
   const [problem,setProblem]=useState('');
+  const file=useFile(entry);
   useEffect(()=>{
     const ctl=new AbortController();
+    setSrc('');setProblem('');
     load(query,entry,ctl.signal).then(data=>{
-      if(!ctl.signal.aborted)setSrc(data.image||'');
+      if(!data.image)throw Error('无法预览这张图片。');
+      if(!ctl.signal.aborted)setSrc(data.image);
     }).catch(e=>{if(!ctl.signal.aborted)setProblem(failure(e));});
     return ()=>ctl.abort();
   },[query,entry]);
-  return <FileButton file={useFile(entry)} className="wd-result-picture" data-preview={entry.preview} title={entry.file}
+  const picture=<FileButton file={file} className="wd-result-picture" data-preview={entry.preview} title={entry.file}
     aria-label={'查看图片 '+entry.file} open={()=>open(entry)}>
-    {src?<img src={src} alt={entry.file}/>:<span>{problem||'读取图片…'}</span>}
+    {src&&!problem?<img src={src} alt={alt||entry.file} onError={()=>setProblem('无法预览这张图片。')}/>:<span>{problem||'读取图片…'}</span>}
   </FileButton>;
+  if(alt===undefined)return picture;
+  return <span className="wd-inline-picture">{picture}
+    <span className="wd-picture-caption"><span title={entry.file}>{entry.file}</span><FileTools file={file}/></span>
+  </span>;
+}
+
+export function ReplyFile({name,alt,download,children}:{name:string;alt?:string;download?:boolean;children?:ReactNode}){
+  const access=useHandoff();
+  const entry=access?.files.find(f=>f.file===name);
+  if(!entry)return <span>{children}</span>;
+  // A declared project image already has a thumbnail in the delivery strip.
+  if(alt!==undefined&&pictures.test(name)&&!entry.declared)return <Picture entry={entry} alt={alt}/>;
+  return <HandoffLink entry={entry} download={download}>{children}</HandoffLink>;
 }
 
 function Links(){
@@ -142,7 +159,7 @@ function Links(){
 }
 
 function Viewer({entry,onClose}:{entry:FileEntry;onClose:()=>void}){
-  const {query}=useHandoff()!;
+  const {query,standalone}=useHandoff()!;
   const dialog=useRef<HTMLDialogElement>(null);
   const [data,setData]=useState<Preview>();
   const [sheet,setSheet]=useState<string>();
@@ -162,7 +179,7 @@ function Viewer({entry,onClose}:{entry:FileEntry;onClose:()=>void}){
     return ()=>ctl.abort();
   },[query,entry,sheet,attempt]);
   const file=useFile(entry,data);
-  const page=sites.test(entry.file)&&data?.page_path?.startsWith('/handoff-preview/')?data.page_path:'';
+  const page=!standalone&&sites.test(entry.file)&&data?.page_path?.startsWith('/handoff-preview/')?data.page_path:'';
   const Icon=icon(entry.file);
   return <dialog className="wd-result-viewer" ref={dialog} aria-label={'预览 '+entry.file}
     onCancel={e=>{e.preventDefault();onClose();}} onClick={e=>{if(e.target===dialog.current)onClose();}}>
@@ -182,9 +199,10 @@ function Viewer({entry,onClose}:{entry:FileEntry;onClose:()=>void}){
 }
 
 export function Handoff({message,children}:{message:Message;children:ReactNode}){
-  const {version,directory}=message.handoff!;
+  const version=message.chat_files_version||message.handoff!.version!;
+  const directory=message.handoff?.directory||'';
   const {chat_id,channel}=message.location!;
-  const query=api+new URLSearchParams({chat_id,channel,reply_id:message.id,version:version!});
+  const query=api+new URLSearchParams({chat_id,channel,reply_id:message.id,version});
   const marker=useRef<HTMLDivElement>(null);
   const [result,setResult]=useState<Listing>();
   const [entry,open]=useState<FileEntry>();
@@ -197,6 +215,7 @@ export function Handoff({message,children}:{message:Message;children:ReactNode})
       observer.disconnect();
       requestListing(query).then(value=>{
         if(value.version!==version)throw Error('文件列表与交付文件不符。');
+        if(value.standalone&&!value.files.length)throw Error('原回复中的文件已变化或无法读取。');
         if(live)setResult(value);
       }).catch(e=>{if(live)setError(failure(e));});
     },{rootMargin:'240px'});
@@ -204,11 +223,11 @@ export function Handoff({message,children}:{message:Message;children:ReactNode})
     observer.observe(marker.current!.closest('.msg')||marker.current!);
     return ()=>{live=false;observer.disconnect();};
   },[query,version,attempt]);
-  const access=useMemo(()=>result?{...index(result,directory!,message.text),open,query}:null,[result,directory,message.text,query]);
+  const access=useMemo(()=>result?{...index(result,directory,message.text),open,query,standalone:result.standalone}:null,[result,directory,message.text,query]);
   return <Context.Provider value={access}>
     {children}
     <div ref={marker} className="wd-handoff">
-      {access&&<Links/>}
+      {access&&!access.standalone&&<Links/>}
       {error&&<small role="status">{error} <button type="button" className="trace" onClick={()=>{setError('');retry(n=>n+1);}}>重新读取</button></small>}
     </div>
     {entry&&access&&<Viewer key={entry.file} entry={entry} onClose={()=>open(undefined)}/>}

@@ -162,6 +162,19 @@ def preview_images(user, reply_id, version):
         yield image
 
 
+def _present_file(blob, sheet):
+    from .workspace_objects import present_blob
+    # SVG is only an image source for the reply viewer. Never mount the
+    # document in the workbench or enable it as an input to a model.
+    if Path(blob['file']).suffix.lower() == '.svg':
+        import base64
+        data = base64.b64encode(blob['raw']).decode('ascii')
+        return {k:blob[k] for k in ('file', 'sha256', 'bytes')} | {
+            'kind':'image', 'mime':'image/svg+xml', 'data':data,
+            'image':'data:image/svg+xml;base64,' + data}
+    return present_blob(blob, objects=True, sheet=sheet)
+
+
 def handoff_view(service, chat_id, channel, reply_id, version, *, file=None, sha256=None, sheet=None, mode=None, local=False):
     """Resolve only registered files, then verify their identities before returning bytes."""
     from .store import digest
@@ -171,6 +184,19 @@ def handoff_view(service, chat_id, channel, reply_id, version, *, file=None, sha
         room = service.workspace_chats.room(db, chat_id, channel)
         message = next((m for m in room['messages'] if m['id'] == reply_id and m['role'] == 'assistant'), None)
         meta = (message or {}).get('handoff') or {}
+        if message and not room.get('project_id') and not meta.get('version') and version and not mode:
+            from .workspace_chat_files import resolve
+            folder, manifest = resolve(service, db, room, message, version)
+            if file is None:
+                return {'version':version, 'root':str(folder), 'standalone':True,
+                        'files':[{'file':name, **fields} for name,fields in manifest.items()]}
+            name = workspace.relative(file)
+            expected = manifest.get(name)
+            if not expected or expected['sha256'] != sha256:
+                raise ValueError('文件不属于原回复或内容已变化。')
+            blob = checked_blob(folder, name, expected)
+            # Desktop actions use a verified copy, never reveal the record store.
+            return (None, blob) if local else _present_file(blob, sheet)
         if not version or meta.get('version') != version or not meta.get('directory'):
             raise ValueError('这条回复没有对应的交付版本。')
         source = message['source']
@@ -237,4 +263,4 @@ def handoff_view(service, chat_id, channel, reply_id, version, *, file=None, sha
         raise ValueError('不支持此读取方式。')
     if local:
         return root, blob
-    return present_blob(blob, objects=True, sheet=sheet)
+    return _present_file(blob, sheet)

@@ -752,7 +752,9 @@ class WorkspaceChats:
             chat = self.chat(db, identity)
             room = self._room(db, chat, channel or 'group')
             self.s.results.images.room(db, room, room['messages'])
+            from .workspace_chat_files import decorate
             for message in room['messages']:
+                decorate(self.s, db, room, message)
                 message['text_sha256'] = text_hash(message['text'])
                 if message.get('has_controls'):
                     from .workspace_control import views

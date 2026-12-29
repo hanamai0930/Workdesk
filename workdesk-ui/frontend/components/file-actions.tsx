@@ -166,13 +166,22 @@ export function FileAnchor({file,href,children}:{file:FileActions;href:string;ch
   }}>{children}</a>{menu}</>;
 }
 
-export function FileButton({file,open,...props}:Omit<ComponentProps<'button'>,'onClick'|'onContextMenu'> & {
-  file:FileActions;open:(element:HTMLElement)=>void;
+export function FileButton({file,open,directDownload=false,...props}:Omit<ComponentProps<'button'>,'onClick'|'onContextMenu'> & {
+  file:FileActions;open:(element:HTMLElement)=>void;directDownload?:boolean;
 }){
   const locate=binary.test(file.ref.file);
   const {show,menu}=useFileMenu(file,locate?undefined:open);
-  return <><button type="button" {...props} onContextMenu={show}
-    onClick={event=>locate?void invoke(()=>desktop(file,'reveal')):open(event.currentTarget)}/>{menu}</>;
+  const [busy,setBusy]=useState(false);
+  return <><button type="button" {...props} disabled={busy||props.disabled} onContextMenu={show}
+    onClick={event=>{
+      if(locate)return void invoke(()=>desktop(file,'reveal'));
+      if(!directDownload)return open(event.currentTarget);
+      setBusy(true);
+      void invoke(async()=>{
+        await save(file,false);
+        notice('已请求下载 '+basename(file.ref.file));
+      }).finally(()=>setBusy(false));
+    }}/>{menu}</>;
 }
 
 export function FileSurface({file,children,className}:{file:FileActions;children:React.ReactNode;className?:string}){

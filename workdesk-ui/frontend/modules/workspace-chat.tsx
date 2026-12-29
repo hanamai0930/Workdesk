@@ -215,7 +215,8 @@ function MessageCard({message,view,local,selected,focused,sourceSelection,onComp
     const points=[...message.text];
     if(start<end&&start>=0&&end<=points.length)original=<>{points.slice(0,start).join('')}<mark>{points.slice(start,end).join('')}</mark>{points.slice(end).join('')}</>;
   }
-  const linked=!!(message.handoff?.version&&message.handoff.directory&&message.location?.chat_id);
+  const fileVersion=message.chat_files_version||(message.handoff?.directory&&message.handoff.version);
+  const linked=!!(fileVersion&&message.location?.chat_id);
   const formatted=message.role==='assistant'&&(linked||hasReplyMarkdown(message.text));
   const renderMarkdown=formatted&&!showSource&&original===message.text;
   function selectRendered(element:HTMLElement){
@@ -260,7 +261,7 @@ function MessageCard({message,view,local,selected,focused,sourceSelection,onComp
       </details>}
       {message.forwarded&&<small className="sub">{message.forwarded==='immediate'?'已请求立即转达，接收情况见原执行过程。':'已转达给群聊负责人。'}</small>}
       {message.member?.api_reason&&<small className="sub">{message.member.api_reason}，本轮由 {author} API 回复，按用量计费。</small>}
-      {linked?<Handoff key={message.id+message.handoff!.version} message={message}>{body}</Handoff>:body}
+      {linked?<Handoff key={message.id+fileVersion} message={message}>{body}</Handoff>:body}
       {citations&&Array.from(citations,([href,label])=>!message.text.includes(']('+href+')')&&
         <a className="receipt-link" key={href} href={href}>{label}</a>)}
       {message.control_notice&&<p role="status" className="wd-action-request">{message.control_notice}</p>}

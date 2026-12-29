@@ -282,6 +282,8 @@ class WorkspaceReplies:
             entry.update(status='completed',reply_id=message['id'],ended_at=message['at'])
             if request['mode'] == 'action' and not controlled:
                 actions.finish(self, db, row, question, request, task, attempt, message, entry)
+            from .workspace_chat_files import capture
+            capture(self.s, row, message, task, attempt)
         else:
             from .partner_task import account_preflight_failure, tracking_closed
             problem = account_preflight_failure(db,task,attempt) if exact else None

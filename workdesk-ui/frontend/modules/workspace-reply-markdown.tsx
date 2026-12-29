@@ -1,4 +1,4 @@
-import {HandoffLink,useHandoff} from './workspace-handoff';
+import {ReplyFile,useHandoff} from './workspace-handoff';
 import { memo, type ComponentProps } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -60,15 +60,22 @@ const components={
 // Source offsets remain mapped to the literal text even when the link gets an icon.
 function resultLinks(access:NonNullable<ReturnType<typeof useHandoff>>) {
   return ()=>(tree:Node)=>{
+    function label(node:Node):string{
+      return node.value||node.children?.map(label).join('')||'';
+    }
     function walk(node:Node){
       if(node.tagName==='pre')return;
       if(node.tagName==='a'||node.tagName==='img'){
         const props=node.properties||{};
         const entry=access.lookup(String(props.href||props.src||''));
         if(!entry)return;
-        if(node.tagName==='img')node.children=[{type:'text',value:String(props.alt||entry.file)}];
+        const image=node.tagName==='img';
+        const alt=String(props.alt||entry.file);
+        if(image)node.children=[{type:'text',value:alt}];
         node.tagName='a';
         node.properties={'data-result-file':entry.file};
+        if(image)node.properties['data-result-image']=alt;
+        else if(/^(?:下载|download\b)/i.test(label(node).trim()))node.properties['data-result-download']='yes';
         return;
       }
       const start=node.properties?.['data-md-start'];
@@ -102,8 +109,9 @@ export const WorkspaceReplyMarkdown=memo(function WorkspaceReplyMarkdown({text,c
     components={{...components,a:({node,href,children})=>{
       if(href&&citations?.has(href))return <a href={href}>{children}</a>;
       const name=node?.properties['data-result-file'];
-      const entry=typeof name==='string'?access?.files.find(f=>f.file===name):undefined;
-      return entry?<HandoffLink entry={entry}>{children}</HandoffLink>:<components.a href={href}>{children}</components.a>;
+      const alt=node?.properties['data-result-image'];
+      return typeof name==='string'?<ReplyFile name={name} alt={typeof alt==='string'?alt:undefined}
+        download={node?.properties['data-result-download']==='yes'}>{children}</ReplyFile>:<components.a href={href}>{children}</components.a>;
     }}} urlTransform={(url,key)=>key==='href'?(citations?.has(url)?url:safeMarkdownLink(url)||''):''}>{text}</ReactMarkdown>;
 });
 

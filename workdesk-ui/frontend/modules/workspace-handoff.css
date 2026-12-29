@@ -18,6 +18,22 @@
   .workspace-frame .wd-result-picture[data-preview] { width:min(236px,47%); align-content:start; }
   .workspace-frame .wd-result-picture[data-preview] img { height:auto; max-height:190px; }
   .workspace-frame .wd-result-picture:hover img { border-color:var(--accent); }
+  .workspace-frame .wd-inline-picture {
+    display:flex; flex-direction:column; width:min(100%,740px); min-width:0; margin:10px 0;
+    border-radius:12px; border:1px solid var(--border); background:var(--panel); overflow:hidden;
+  }
+  .workspace-frame .wd-inline-picture .wd-result-picture { width:100%; background:white; color:#50617d; }
+  .workspace-frame .wd-inline-picture .wd-result-picture img {
+    width:100%; height:auto; max-height:min(52vh,480px); background:white; border:0; border-radius:0;
+  }
+  .workspace-frame .wd-inline-picture .wd-result-picture span { padding:18px; white-space:normal; }
+  .workspace-frame .wd-inline-picture .wd-result-picture:focus-visible { outline-offset:-3px; }
+  .workspace-frame .wd-inline-picture:has(.wd-result-picture:hover) { border-color:var(--accent); }
+  .workspace-frame .wd-picture-caption {
+    display:flex; align-items:center; gap:10px; padding:6px 10px 6px 14px;
+    border-top:1px solid var(--border); font-size:13px; color:var(--muted);
+  }
+  .workspace-frame .wd-picture-caption>span:first-child { flex:1; min-width:0; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
   .workspace-frame .wd-handoff-files summary { margin-top:7px; font-size:12px; color:var(--muted); cursor:pointer; }
   .workspace-frame .wd-handoff-list { display:grid; gap:7px; max-height:230px; overflow:auto; margin:8px 0; padding:4px; }
   .workspace-frame dialog.wd-result-viewer {

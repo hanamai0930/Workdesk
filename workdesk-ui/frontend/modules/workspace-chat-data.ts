@@ -48,6 +48,7 @@ export const restrictedMessage=(message:MessagePrivacy)=>reviewPending(message)|
 export type Message = MessagePrivacy & {public_forward?:boolean;flow?:{lead:string;work?:boolean};forward?:string;forwarded?:string;delegation?:import('./workspace-mentions').Delegation;
   task_plan?:boolean;task_plan_title?:string;
   boundary_warning?:string;receipt_recovered?:boolean;arrangement_retry?:'automatic'|'manual';
+  chat_files_version?:string;
   handoff?:{stage:string;problem?:string;brief?:string;targets?:string[];status:'done'|'blocked'|'handoff'|'pending'|'cancelled';adopted?:boolean;directory?:string;count?:number;version?:string};
   id:string; revision:number; text_sha256:string; role:string; text:string; at:number; href?:string; command_id?:string; work_id?:string; member?:Member; mentions?:Member[]; location?:Origin; choice?:{question:string;options:{label:string;detail:string}[];answer_id?:string}; choice_reply?:string; quotes?:CapturedQuote[]; object_references?:import('./workspace-file-sidebar').FrozenWorkspaceObject[]; source?:{run_id?:string;has_subagents?:boolean;supplements?:{id:string;at:number;text:string}[];in_reply_to?:string;context_sources?:Original[];knowledge_references?:{href?:string}[];decision_refs?:DecisionProof[];discussion_round?:number}; output_images?:import('../components/output-images').OutputImage[]};
 export type Compaction = {id:string;provider:string;at:number;number:number};
