@@ -2,7 +2,7 @@
 (() => {
   'use strict';
   const $=window.WorkdeskModules.dom('extensions'),h=esc;
-  const v={data:null,edit:null,busy:false,timer:null,seq:0,path:'',error:'',taskFilter:'',searchRecords:'',catalogs:new Map()};
+  const v={data:null,edit:null,busy:false,timer:null,seq:0,path:'',error:'',taskFilter:'',recordTab:'records',catalogs:new Map()};
   let currentRead,visit=0,catalogUntil=0;
   const call=(route,options)=>api('v1/'+route,options),tab=()=>location.hash.split('/')[1]||'plugins';
   const tabs={plugins:'插件',skills:'技能',mcp:'MCP 连接',scenes:'提示词与预设',records:'操作记录',tools:'自定义工具',native:'伙伴自带能力'};
@@ -76,7 +76,8 @@
         `<button class="ex-catalog-switch" type="button" role="switch" aria-checked="${row.enabled}" aria-label="启用 ${h(row.name)}"
           data-ext="${toggle}" data-id="${h(row.id)}"></button>`}</li>`;
     }).join('');
-    return filters+warning+(list?`<ul class="ex-catalog-grid">${list}</ul>`:
+    const share=category==='scenes'?'<a class="ex-share" href="#extensions/scenes/sharing">分享或导入预设</a>':'';
+    return (share?'<div class="ex-scene-controls">'+filters+share+'</div>':filters)+warning+(list?`<ul class="ex-catalog-grid">${list}</ul>`:
       empty(view.query.trim()?'没有匹配的条目。':'暂无'+tabs[category]+'，可使用上方入口添加。'))+footer;
   }
   function catalogPage(category,action){
@@ -198,10 +199,11 @@
     </form></section>`;
   }
   function scenes(){
+    if(location.hash==='#extensions/scenes/sharing')return catalogBack('scenes')+'<div data-ex-panel="sharing"></div>';
     if(v.edit)return sceneEditor();
     const p=catalogDetail('scenes');
     if(p===null)return catalogBack('scenes')+empty('预设已移除。');
-    if(!p)return catalogPage('scenes','<a href="#settings/extensions/sharing">分享或导入预设</a>'+btn('新建预设','new-scene','','class="primary"'));
+    if(!p)return catalogPage('scenes',btn('新建预设','new-scene','','class="primary"'));
         const bindings=[...p.capabilities.map(id=>caps().find(b=>b.id===id)),...p.extensions.map(id=>v.data.extensions.find(b=>b.id===id))];
         const missing=bindings.filter(b=>!b?.enabled).length;
     return catalogBack('scenes')+`<article class="ex-card">
@@ -334,7 +336,8 @@
   }
   const providers={codex:'ChatGPT',deepseek:'DeepSeek',claude:'Claude',qwen:'Qwen',grok:'Grok',gemini:'Gemini',kimi:'Kimi',glm:'GLM'};
   const loadStates={FROZEN:'等待工作端加载',NATIVE_INPUT_ACCEPTED:'已接收配置',NATIVE_OBSERVED:'已返回能力目录',FAILED:'失败',SUCCEEDED:'成功',UNKNOWN:'待核对',RUNNING:'运行中',QUEUED:'排队中',STOP_REQUESTED:'正在停止',STOPPED:'已停止',CANCELLED:'已取消'};
-  const mcpHistory=()=>location.hash.split('/')[2]==='mcp';
+  const mcpHistory=()=>location.hash==='#extensions/records/mcp';
+  const recordView=()=>viewState(mcpHistory()?'records/mcp':'records');
   function historyIssue(r,mcp,expanded=false){
     if(r.state!=='FAILED')return '';
     const line=String(r.error||'').trim().split(/\r?\n/,1)[0];
@@ -348,7 +351,7 @@
   }
   function historyRows(){
     const mcp=mcpHistory(),rows=mcp?(v.data.filteredRuns||v.data.runs):v.data.scenes.loads;
-    const q=v.searchRecords.trim().toLocaleLowerCase();
+    const q=recordView().query.trim().toLocaleLowerCase();
     const parts=rows.map(r=>{
       const title=mcp?r.extension.name:r.preset.name,
         label=mcp?(r.operation==='call'?r.tool||'调用工具':'连接检查'):providers[r.provider]||r.provider;
@@ -387,8 +390,8 @@
         <a href="#extensions/records/mcp" ${mcp?'aria-current="page"':''}>MCP 检查与调用<small data-history-failures>${failureCount()}</small></a>
       </nav>${btn('刷新','refresh')}</header>
       <div class="ex-log-controls">
-        <label class="ex-catalog-search"><input type="search" aria-label="搜索加载与操作记录" placeholder="搜索名称、项目或聊天" data-history-search value="${h(v.searchRecords)}"></label>
-        ${mcp?`<details ${v.taskFilter?'open':''}><summary>按任务编号查询</summary><form id="ex-filter">${input('任务编号','task',v.taskFilter)}
+        <label class="ex-catalog-search"><input type="search" aria-label="搜索加载与操作记录" placeholder="搜索名称、项目或聊天" data-history-search value="${h(recordView().query)}"></label>
+        ${mcp?`<details ${v.taskFilter?'open':''}><summary>按任务编号查询</summary><form id="ex-filter">${input('任务编号','task',recordView().task??v.taskFilter)}
           <button type="submit">查询</button>${v.taskFilter?btn('显示最近记录','clear-filter'):''}</form></details>`:''}
       </div>
       <div data-history-results>${historyRows()}</div>
@@ -409,25 +412,52 @@
     if(message)alert.scrollIntoView({block:'nearest'});
   }
   function remember(){
-    const page=$('.ex-page'),category=page?.dataset.category;
-    if(!category||!$('[data-ex-results]')&&!$('[data-history-results]'))return;
-    const view=viewState(category);
+    const page=$('.ex-page'),key=page?.dataset.view;
+    if(!key)return;
+    const view=viewState(key);
     view.scroll=$('#main').scrollTop;
-    view.open=[...page.querySelectorAll('details[open] summary:first-child')].map(el=>el.textContent);
+    if(view.host)return; // React keeps the form draft, selection and expanded sections.
+    view.open=new Set([...page.querySelectorAll('details[open]')].map(detailKey));
+    const task=page.querySelector('#ex-filter [name=task]');
+    if(task)view.task=task.value;
   }
-  function draw(){
+  function detailKey(el){
+    const row=el.closest('[data-history-id]');
+    return row?row.dataset.historyId+(row===el?'/row':'/receipt'):el.querySelector('summary')?.textContent;
+  }
+  function mountPanel(slot,view){
+    // Keep the two editor roots only for this visit to the extensions library.
+    const host=view.host??=document.createElement('div');
+    slot.append(host);
+    if(slot.dataset.exPanel==='tools')window.WorkdeskReact.extensionTools(host);
+    else window.WorkdeskReact.extensionSharing(host,{catalog:v.data,refresh:()=>{
+      catalogUntil=0;
+      if(slot.isConnected&&location.hash==='#extensions/scenes/sharing'){remember();void render();}
+    }});
+  }
+  function draw(placeholder=''){
     if(!location.hash.startsWith('#extensions'))return;
-    const category=tab(),view=viewState(category);
+    const category=tab();
+    if(category==='records')v.recordTab=mcpHistory()?'records/mcp':'records';
+    const key=category==='records'?v.recordTab:location.hash==='#extensions/scenes/sharing'?'scenes/sharing':category;
+    const view=viewState(key);
     v.actions='';
-    const body=category==='native'?nativePage():category==='scenes'?scenes():category==='skills'?bundles('skill'):category==='plugins'?bundles('plugin'):category==='mcp'?mcp():records();
-    const catalog=body.includes('data-ex-results');
+    const body=placeholder||(category==='native'?nativePage():category==='scenes'?scenes():
+      category==='tools'?'<div data-ex-panel="tools"></div>':category==='skills'?bundles('skill'):
+      category==='plugins'?bundles('plugin'):category==='mcp'?mcp():records());
+    const catalog=!placeholder&&(category==='native'||!!v.actions);
+    const preserve=!placeholder&&(catalog||category==='records'||key==='tools'||key==='scenes/sharing');
     const search=catalog?`<label class="ex-catalog-search">${icon('search')}<input type="search" data-ex-search aria-label="搜索${tabs[category]}" placeholder="搜索${tabs[category]}" value="${h(view.query)}"></label>`:'';
-    const tabsHtml=Object.entries(tabs).map(([id,name])=>`<a href="#${id==='tools'?'settings/extensions/tools':'extensions/'+id}" aria-current="${id===category?'page':'false'}">${name}</a>`).join('');
-    $('#main').innerHTML=`<div class="ex-page" data-category="${h(category)}"><div class="ex-heading"><h1 class="ex-page-title">插件与 Skills</h1>${catalog?btn('刷新','refresh')+v.actions:''}</div>
+    const tabsHtml=Object.entries(tabs).map(([id,name])=>`<a href="#extensions/${id==='records'?v.recordTab:id}" aria-current="${id===category?'page':'false'}">${name}</a>`).join('');
+    const focusTab=document.activeElement?.closest('.ex-tabs');
+    $('#main').innerHTML=`<div class="ex-page" data-category="${h(category)}" data-view="${preserve?h(key):''}"><div class="ex-heading"><h1 class="ex-page-title">插件与 Skills</h1>${catalog?btn('刷新','refresh')+v.actions:''}</div>
       <div class="ex-banner"><nav class="ex-tabs" aria-label="能力管理">${tabsHtml}</nav>${search}</div>
       <p class="ex-error" data-ex-alert role="alert" ${v.error?'':'hidden'}>${h(v.error)}</p>${body}</div>`;
-    if(catalog||category==='records'){
-      for(const summary of $('#main').querySelectorAll('details>summary'))if(view.open?.includes(summary.textContent))summary.parentElement.open=true;
+    if(focusTab)$('.ex-tabs [aria-current="page"]')?.focus({preventScroll:true});
+    if(preserve){
+      const slot=$('[data-ex-panel]');
+      if(slot)mountPanel(slot,view);
+      else if(view.open)for(const el of $('#main').querySelectorAll('details'))el.open=view.open.has(detailKey(el));
       $('#main').scrollTop=view.scroll||0;
       const target=view.focus&&[...$('#main').querySelectorAll('[data-ext-record]')].find(n=>n.dataset.extRecord===view.focus);
       if(target){target.querySelector('a')?.focus({preventScroll:true});view.focus='';}
@@ -465,13 +495,14 @@
       ++visit;v.route=route;v.edit=null;v.path='';v.error='';
       $('#main').scrollTop=0;
       if(tab()==='native')return loadNative();
+      if(tab()==='tools')return draw();
       // These tabs and their detail views share a single versioned catalogue.
       // Editors, records, explicit refresh and commands always read afresh.
       if(!github&&v.data&&!v.busy&&performance.now()<catalogUntil&&tab()!=='records'&&(tab()!=='skills'||v.data.user_skills)&&!['edit','add'].includes(route.split('/')[2])){
         draw();return;
       }
-      $('#main').innerHTML='<div class="loading" role="status">正在读取扩展…</div>';
-    }
+      draw('<div class="loading" role="status">正在读取扩展…</div>');
+    }else if(tab()==='tools')return draw();
     currentRead=new AbortController();
     const options={signal:currentRead.signal},filter=tab()==='records'&&mcpHistory()&&v.taskFilter;
     try{
@@ -523,8 +554,8 @@
       }
     }catch(e){
       if(seq!==v.seq||location.hash!==route)return;
-      if(!changed&&$('[data-ex-results]'))showError('刷新失败，已保留上次结果。'+e.message);
-      else $('#main').innerHTML=errorPage(e.message);
+      if(!changed&&$('.ex-page[data-view]:not([data-view=""])'))showError('刷新失败，已保留上次结果。'+e.message);
+      else draw(`<div class="ex-empty" role="alert">${h(e.message)} ${btn('重试','refresh')}</div>`);
     }
   }
   async function command(kind,payload,confirm){
@@ -569,7 +600,7 @@
     if(!['partner','id'].includes(key)||tab()!=='native')return;
     native[key]=event.target.value;
     if(key==='partner')native.id='';
-    Object.assign(viewState('native'),{page:1,scroll:0,open:[]});
+    Object.assign(viewState('native'),{page:1,scroll:0,open:new Set()});
     void loadNative().then(()=>$('[data-ex-native="'+key+'"]')?.focus({preventScroll:true}));
   });
   function updateCatalog(){
@@ -584,7 +615,7 @@
   });
   document.addEventListener('input',event=>{
     if(!event.target.matches('[data-history-search]')||tab()!=='records')return;
-    v.searchRecords=event.target.value;
+    recordView().query=event.target.value;
     $('[data-history-results]').innerHTML=historyRows();
   });
   document.addEventListener('click',async event=>{
@@ -613,7 +644,7 @@
       updateCatalog()?.querySelector('.ex-catalog-card a,.ex-native-group summary')?.focus();
       return;
     }
-    if(action==='clear-filter'){v.taskFilter='';return render();}
+    if(action==='clear-filter'){recordView().task=v.taskFilter='';return render();}
     if(action==='refresh'){remember();showError('');return tab()==='native'?loadNative(true):render();}
     if(action==='cancel'){v.edit=null;v.path='';v.error='';return draw();}
     if(action.startsWith('new-')){remember();v.edit={type:action.slice(4),row:null};v.path='';v.error='';return draw();}
@@ -654,7 +685,7 @@
   document.addEventListener('submit',async event=>{
     const form=event.target;if(!form.id?.startsWith('ex-')&&!form.dataset?.exCall)return;event.preventDefault();if(v.busy)return;
     try{const f=new FormData(form),old=v.edit?.row,version=old?{id:old.id,revision:old.revision}:{};
-      if(form.id==='ex-filter'){v.taskFilter=String(f.get('task')||'').trim();return render();}
+      if(form.id==='ex-filter'){remember();recordView().task=v.taskFilter=String(f.get('task')||'').trim();return render();}
       if(form.id==='ex-scene-form'){
         for(const name of Object.keys(sceneLimits)){
           const field=form.elements.namedItem(name);
@@ -686,6 +717,10 @@
     }catch(e){showError(e.message);}
   });
   window.addEventListener('hashchange',()=>{v.edit=null;v.path='';v.error='';});
-  window.WorkdeskModules.onLeave('extensions',()=>{native.cache.clear();native.partners=[];native.releases=[];v.catalogs.clear();v.searchRecords='';v.taskFilter='';clearTimeout(v.timer);currentRead?.abort();++v.seq;++visit;v.route=null;v.data=null;v.edit=null;v.path='';v.error='';});
+  window.WorkdeskModules.onLeave('extensions',()=>{
+    for(const view of v.catalogs.values())if(view.host)window.WorkdeskReact.release(view.host);
+    native.cache.clear();native.partners=[];native.releases=[];v.catalogs.clear();v.recordTab='records';v.taskFilter='';
+    clearTimeout(v.timer);currentRead?.abort();++v.seq;++visit;v.route=null;v.data=null;v.edit=null;v.path='';v.error='';
+  });
   window.WorkdeskExtensions={render};
 })();

@@ -52,15 +52,17 @@ type KitSection = 'appearance'|'shortcuts'|'tools'|'storage';
 const headings:Record<KitSection,string> = {appearance:'工作台文字与间距', shortcuts:'常用入口与快捷键',
  tools:'自定义工具', storage:'工作台配置包与恢复'};
 
-export function KitEditor({section}:{section:KitSection|'maintenance'}){
+export function KitEditor({section,embedded=false}:{section:KitSection|'maintenance';embedded?:boolean}){
  if(section==='maintenance')return <section className="wd-settings-group wd-kit-editor">
    <h2>程序维护</h2><a className="wd-kit-link" href="#maintenance">打开维护中心</a>
    <MaintenancePanel request=""/>
  </section>;
- return <KitSectionEditor key={section} section={section}/>;
+ return <KitSectionEditor key={section} section={section} embedded={embedded}/>;
 }
 
-function KitSectionEditor({section}:{section:KitSection}){
+function KitSectionEditor({section,embedded}:{section:KitSection;embedded:boolean}){
+ const toolsHere=section==='tools'&&embedded;
+ const [importing,setImporting]=useState(false);
  const [saved,setSaved]=useState<SavedKit>(),[draft,setDraft]=useState<Kit>(),[source,setSource]=useState('当前实例'),[preview,setPreview]=useState<Kit>();
  const [message,setMessage]=useState(''),[busy,setBusy]=useState(false),[version,setVersion]=useState(0),[src,setSrc]=useState('');
  async function read(){const v=await core.request<SavedKit>('v2/workspace-kit');setSaved(v);setDraft(v.package);setPreview(undefined);setVersion(Math.max(0,v.revision-1));setSource('当前实例');}
@@ -74,7 +76,7 @@ function KitSectionEditor({section}:{section:KitSection}){
    setMessage('配置包格式有误。请使用工作台导出的 JSON 文件，或检查粘贴的内容是否完整。');
    return;
   }
-  await inspect(value,from);
+  await inspect(value,from,toolsHere);
  }
  async function previewFile(file:File){
   setPreview(undefined);setMessage('');
@@ -84,9 +86,16 @@ function KitSectionEditor({section}:{section:KitSection}){
   catch{setMessage('无法读取配置包。请确认文件可以打开后重新选择。');}
   finally{setBusy(false);}
  }
- async function inspect(k:unknown,from:string){
+ const validate=(value:unknown)=>core.request<Kit>('v2/workspace-kit/preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(value)});
+ async function inspect(k:unknown,from:string,importPanels=false){
   setPreview(undefined);setMessage('');setBusy(true);try{
-   const checked=await core.request<Kit>('v2/workspace-kit/preview',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(k)});
+   let checked=await validate(k);
+   if(importPanels&&draft){
+    if(!checked.panels.length){setMessage('配置包中没有工具面板。');return;}
+    const panels=new Map(draft.panels.map(p=>[p.id,p]));
+    for(const panel of checked.panels)panels.set(panel.id,panel);
+    checked=await validate({...draft,panels:[...panels.values()]});
+   }
    edit(checked,from);setPreview(checked);
   }catch(e){setMessage(e instanceof Error && !(e instanceof TypeError || e instanceof SyntaxError) ? e.message : '无法预览配置包，请核对文件和本地服务后重试。');}finally{setBusy(false);}
  }
@@ -103,7 +112,10 @@ function KitSectionEditor({section}:{section:KitSection}){
  if(!saved)return;
  const example={...saved.package,panels:[...saved.package.panels,{id:'price-total',title:'合计',enabled:true,operation:'formula',fields:[{id:'qty',label:'数量'},{id:'price',label:'单价'}],formula:['qty','price','*']}]};
  try{sessionStorage.setItem('workdesk:explicit-development-request',JSON.stringify({text:'自定义工具需求：\n\n请按上面填写的要求制作工作台工具，交付可导入的 workdesk-ui-kit.json，保留配置中的已有入口及面板。可自定字段与后缀公式，支持 + - * / min max，参考格式：\n'+pretty(example)}));location.hash='#work/development-request';}catch{setMessage('无法保存开发草稿，请检查本地存储。');}}
+ if(toolsHere&&message&&(!draft||!saved))return <p role="alert">{message} <button onClick={()=>{setMessage('');read().catch(e=>setMessage(e.message));}}>重试</button></p>;
  if(!draft||!saved)return <p role="status">{message||'正在读取工作台设置…'}</p>;
+ const fileInput=<label>从文件预览<input type="file" accept=".json,application/json" onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void previewFile(f);}}/></label>;
+ const pasteInput=<details><summary>粘贴配置包</summary><textarea aria-label="配置包 JSON" value={src} onChange={e=>{setSrc(e.target.value);setPreview(undefined);setMessage('');}}/><button onClick={()=>previewText(src,'粘贴的配置包')}>检查配置包</button></details>;
  return <section className="wd-settings-group wd-kit-editor"><h2>{headings[section]}</h2><fieldset disabled={busy}>
  {section==='appearance'&&<div className="wd-kit-fields">
  <label>字体<select value={draft.font} onChange={e=>edit({...draft,font:e.target.value})}><option value="system">系统字体</option><option value="serif">衬线字体</option><option value="mono">等宽字体</option></select></label>
@@ -115,13 +127,19 @@ function KitSectionEditor({section}:{section:KitSection}){
  </div>}
  {section==='tools'&&<>
  <div className="wd-kit-buttons"><button onClick={work}>在 Work 创建开发草稿</button>
- <a className="wd-kit-link" href="#settings/storage/kit">导入工具配置包</a></div>
+ {toolsHere?<button aria-expanded={importing} onClick={()=>setImporting(!importing)}>导入工具配置包</button>:
+  <a className="wd-kit-link" href="#settings/storage/kit">导入工具配置包</a>}</div>
+ {toolsHere&&importing&&<section className="wd-kit-import">
+  <p>预览时合并工具，同编号的面板会更新。确认应用后保存，保留工作台外观和快捷键。</p>
+  {fileInput}{pasteInput}
+ </section>}
+ {toolsHere&&!draft.panels.length&&!importing&&<p className="ex-empty">暂无自定义工具。可以导入配置包，或在 Work 中创建开发草稿。</p>}
  {draft.panels.map(p=><div className="wd-kit-fields" key={p.id}><label><input type="checkbox" checked={p.enabled} onChange={e=>edit({...draft,panels:draft.panels.map(x=>p.id===x.id?{...x,enabled:e.target.checked}:x)})}/>{p.title}{p.title!==operations[p.operation]&&' · '+operations[p.operation]}</label><button onClick={()=>edit({...draft,panels:draft.panels.filter(x=>x.id!==p.id)})}>移除面板</button></div>)}
  </>}
  {section!=='storage'&&draft!==saved.package&&<div className="wd-kit-buttons"><button onClick={()=>void inspect(draft,source)}>预览修改</button><button onClick={()=>read().catch(e=>setMessage(e.message))}>重新读取</button></div>}
  {section==='storage'&&<><div className="wd-kit-fields"><button onClick={download}>导出已保存的配置包</button>
- <label>从文件预览<input type="file" accept=".json,application/json" onChange={e=>{const f=e.target.files?.[0];e.target.value='';if(f)void previewFile(f);}}/></label>
- </div><details><summary>粘贴配置包</summary><textarea aria-label="配置包 JSON" value={src} onChange={e=>{setSrc(e.target.value);setPreview(undefined);setMessage('');}}/><button onClick={()=>previewText(src,'粘贴的配置包')}>检查配置包</button></details>
+ {fileInput}
+ </div>{pasteInput}
  <div className="wd-kit-fields"><label>恢复修订（0 为默认）<input type="number" min="0" max={saved.revision} value={version} onChange={e=>setVersion(Number(e.target.value))}/></label><button onClick={()=>void recover()}>预览恢复</button><small>当前修订 {saved.revision}</small></div></>}
  {preview&&<section className="wd-kit-block"><h3>修改预览</h3><p>{source} · {preview.format} · 仅使用工作台内置工具</p>
  {(['font','size','density','links','panels'] as const).filter(k=>pretty(preview[k])!==pretty(saved.package[k])).map(k=><details key={k} open><summary>{{font:'字体',size:'字号',density:'密度',links:'入口与快捷键',panels:'面板'}[k]}</summary><pre>{pretty(saved.package[k])} → {pretty(preview[k])}</pre></details>)}

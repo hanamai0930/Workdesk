@@ -11,6 +11,8 @@ import { ConversationSummaryButton } from './modules/conversation-summary';
 import { Template } from './components/template';
 import { markdownTemplate, registerMarkdownElement } from './components/safe-markdown';
 import { SettingsPage } from './modules/settings';
+import { KitEditor } from './modules/workspace-kit';
+import { SceneSharing } from './modules/scene-sharing';
 import { PartnerWork } from './modules/partner-work';
 import { TurnActivity } from './modules/turn-activity';
 import { ManagementPage } from './modules/management';
@@ -140,6 +142,8 @@ window.WorkdeskReact = {
   officialChat(host:HTMLElement, props:ComponentProps<typeof OfficialWebChat>) {
     renderInto(host,<OfficialWebChat key={props.provider} {...props}/>);
   },
+  extensionTools(host:HTMLElement) { renderInto(host,<KitEditor section="tools" embedded/>); },
+  extensionSharing(host:HTMLElement, props:ComponentProps<typeof SceneSharing>) { renderInto(host,<SceneSharing {...props}/>); },
   settings(host:HTMLElement, props:any) { renderInto(host,<SettingsPage {...props}/>); },
   partnerWork(host:HTMLElement, props:{runId?:string}) { renderInto(host,<PartnerWork key={props.runId||'new'} {...props}/>); },
   turnActivity(host:HTMLElement, props:ComponentProps<typeof TurnActivity>) {
