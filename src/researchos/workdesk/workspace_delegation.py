@@ -4,7 +4,7 @@ from pathlib import Path
 import json
 import re
 
-from . import workspace
+from . import workspace, workspace_fingerprints as fingerprints
 from .store import digest
 
 FILES = 'workspace_delegation_files'
@@ -56,6 +56,8 @@ def file_root(service, baseline):
 
 
 def check_record(service, baseline):
+    if baseline.get('missing'):
+        raise ValueError('交付未齐，不能作为完整底稿继续派发。')
     if not baseline.get('reference'):
         service.work_file_rework_applications.require_baseline(baseline)
     elif digest({k:v for k,v in baseline.items() if k != 'version'}) != baseline['version']:
@@ -71,6 +73,7 @@ def check_prior(service, db, project_id, root, info):
             raise ValueError('交接文件所属任务已变化。')
         workspace.plain(Path(baseline['root']), root)
         check_record(service, baseline)
+        baseline = fingerprints.verified_baseline(service, baseline)
         if workspace.current_manifest(baseline['root'], baseline['paths']) != baseline['manifest']:
             raise ValueError('前序成果已改动或缺失，请核对项目中的原文件。')
         # A reviewer's scratch changes are evidence, never the new integration base.
@@ -130,29 +133,43 @@ def capture(service, db, row, task, attempt, info, reply_id, outputs=None):
     names, _ = workspace.select_files(base, [f.name for f in base.iterdir()
         if f.name.lower() not in workspace.PRIVATE | workspace.SKIP_DIRS and
         not f.name.lower().startswith(('.env.', workspace.TURN_INPUT_PREFIX))], service.locations.data,
-        skip_directory=_browser_runtime)
+        skip_directory=_browser_runtime, skip_unavailable=True)
     if outputs is not None and (not isinstance(outputs, list) or len(outputs)>64
-                                or any(not isinstance(n,str) or n not in names for n in outputs)
+                                or any(not isinstance(n,str) or workspace.relative(n) != n for n in outputs)
                                 or len(set(outputs)) != len(outputs)):
         raise ValueError('伙伴列出的交付文件有重复、缺失或超出本步目录，请核对原答复。')
-    if not names:
+    if not names and not outputs:
         if info['previous'] and info['stage'] != 'review':
             raise ValueError('本步未保留任何前序文件，已暂停交接。')
         return {}, {}
     baseline = _observed(service, base, names, outputs)
+    if not baseline['manifest'] and not baseline['missing']:
+        if info['previous'] and info['stage'] != 'review':
+            raise ValueError('本步未保留可核对的前序文件，已暂停交接。')
+        return {}, {}
     service.collaboration.put(db, FILES, {'id': FILES + ':' + reply_id, 'project_id': row['project_id'],
         'message_id': info['message_id'], 'stage': info['stage'], 'baseline': baseline})
-    return {'directory': info['directory'], 'count': len(names), 'outputs': baseline['outputs'],
+    return {'directory': info['directory'], 'count': len(baseline['manifest']), 'outputs': baseline['outputs'],
+            **({'missing':baseline['missing']} if baseline['missing'] else {}),
             'version': baseline['version']}, baseline['manifest']
 
 
-def _observed(service, base, names, outputs):
-    baseline = service.work_file_rework_applications.observe(str(base), names)
-    if baseline['missing']:
-        raise ValueError('交接期间有成果文件缺失。')
-    # Working copies serve the actual handoff. Save only paths and fingerprints here.
-    baseline['reference'] = True
-    baseline['outputs'] = outputs or []
+def _observed(service, base, names, outputs, *, historical=False):
+    # Working copies stay in the project. No in-memory attachment budget applies here.
+    manifest = {}
+    for name in names:
+        if historical:
+            record = workspace.describe_file(base, name)
+            manifest[name] = {k:record[k] for k in ('bytes', 'sha256')}
+        else:
+            try:
+                manifest[name] = fingerprints.observe(service, base, name)
+            except (ValueError, OSError):
+                continue
+    missing = sorted(set(outputs or []) - manifest.keys())
+    baseline = {'root':str(base), 'paths':sorted(manifest), 'manifest':manifest, 'missing':missing,
+                'scope':'EXACT_DECLARED_PATHS_ONLY; NOT_DIRECTORY_BACKUP_OR_OS_ISOLATION',
+                'reference':True, 'outputs':outputs or []}
     baseline['version'] = digest({k:v for k,v in baseline.items() if k != 'version'})
     return baseline
 
@@ -231,7 +248,7 @@ def _recover_delivery(service, db, room, message):
                     or any(_browser_runtime(base / p) for p in Path(name).parents if p != Path('.'))
                     or stat.st_mtime > cutoff or getattr(stat, 'st_birthtime', 0) > cutoff):
                 return
-        baseline = _observed(service, base, names, outputs)
+        baseline = _observed(service, base, names, outputs, historical=True)
         return {'project_id': room['project_id'], 'message_id': original['id'], 'stage': info['stage'],
                 'directory': info['directory'], 'baseline': baseline}
     except (LookupError, OSError, ValueError, TypeError, AttributeError):
@@ -286,7 +303,7 @@ def _present_file(blob, sheet):
     return present_blob(blob, objects=True, sheet=sheet)
 
 
-def handoff_view(service, chat_id, channel, reply_id, version, *, file=None, sha256=None, sheet=None, mode=None, local=False):
+def handoff_view(service, chat_id, channel, reply_id, version, *, file=None, sha256=None, sheet=None, mode=None, local=False, registered=False):
     """Verify each read against a registered version or an exact, view-only final receipt."""
     from .store import digest
     from .workspace_objects import checked_blob, present_blob
@@ -298,11 +315,16 @@ def handoff_view(service, chat_id, channel, reply_id, version, *, file=None, sha
         if message and not room.get('project_id') and not meta.get('version') and version and not mode:
             from .workspace_chat_files import resolve
             folder, manifest = resolve(service, db, room, message, version)
+            if registered:
+                return folder, manifest, False
             if file is None:
                 return {'version':version, 'root':str(folder), 'standalone':True,
-                        'files':[{'file':name, **fields} for name,fields in manifest.items()]}
+                        'files':[{'file':name, **fingerprints.version(service, folder, name, fields, wait=False)}
+                                 for name,fields in manifest.items()]}
             name = workspace.relative(file)
             expected = manifest.get(name)
+            if expected:
+                expected = fingerprints.version(service, folder, name, expected)
             if not expected or expected['sha256'] != sha256:
                 raise ValueError('文件不属于原回复或内容已变化。')
             blob = checked_blob(folder, name, expected)
@@ -334,6 +356,10 @@ def handoff_view(service, chat_id, channel, reply_id, version, *, file=None, sha
             workspace.plain(root, Path(project['root']))
             if root != Path(baseline['root']):
                 raise ValueError('交付目录和原记录不一致。')
+        if registered:
+            if baseline.get('missing') and file is None:
+                raise ValueError('交付未齐，请单独取用已核实的文件。')
+            return folder, manifest, bool(baseline.get('reference'))
         if not mode and file is None:
             # An earlier screenshot copied through unchanged should not be presented
             # as a new rendering of the final interface.
@@ -350,8 +376,11 @@ def handoff_view(service, chat_id, channel, reply_id, version, *, file=None, sha
             images = [{k:v for k,v in image.items() if k != 'raw'}
                       for image in preview_images(service.locations.user, reply_id, version)]
             return {'version':version, 'root':baseline['root'], 'previews':images,
-                    'files':[{'file':name, **details, 'declared':name in baseline.get('outputs', []), 'inherited':previous.get(name) == details}
-                             for name, details in sorted(manifest.items())]}
+                    'files':[{'file':name, **fingerprints.version(service, folder, name, details, wait=False),
+                              'declared':name in baseline.get('outputs', []), 'inherited':previous.get(name) == details}
+                             for name, details in sorted(manifest.items())] + [
+                                 {'file':name, 'declared':True, 'sha256':'', 'error':'此项未随本次交付取得'}
+                                 for name in baseline.get('missing', [])]}
 
     if mode == 'preview':
         for image in preview_images(service.locations.user, reply_id, version):
@@ -359,6 +388,11 @@ def handoff_view(service, chat_id, channel, reply_id, version, *, file=None, sha
                 return present_blob(image, objects=True)
         raise ValueError('该版本的实测预览已变化或不可用。')
     if mode == 'zip' and file is None:
+        if baseline.get('missing'):
+            raise ValueError('交付未齐，请单独取用已核实的文件。')
+        if sum(item['bytes'] for item in manifest.values()) > workspace.MAX_ATTACHMENT_TOTAL or any(
+                item['bytes'] > workspace.MAX_BINARY for item in manifest.values()):
+            raise ValueError('请从文件菜单流式下载整个目录。')
         from io import BytesIO
         from zipfile import ZIP_DEFLATED, ZipFile
         import base64
@@ -370,6 +404,8 @@ def handoff_view(service, chat_id, channel, reply_id, version, *, file=None, sha
                 'mime':'application/zip', 'data':base64.b64encode(payload.getvalue()).decode('ascii')}
     name = workspace.relative(file)
     expected = manifest.get(name)
+    if expected:
+        expected = fingerprints.version(service, folder, name, expected)
     if not expected or (mode != 'web' and sha256 != expected['sha256']):
         raise ValueError('文件不属于此交付版本。')
     blob = checked_blob(folder, name, expected)

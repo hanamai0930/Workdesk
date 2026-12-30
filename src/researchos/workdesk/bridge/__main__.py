@@ -294,6 +294,9 @@ class Legacy:
             with self.service.store.read() as db:
                 self.service.persistence.idle(db)
             return {'idle': True, 'health': self.service.health()}
+        if method == 'legacy.workspace-files':
+            from ..workspace_transfers import dispatch
+            return dispatch(self.service, params)
         if method == 'legacy.workspace-space.guard':
             from ..workspace_space import GIB, policy, verify_volume
 

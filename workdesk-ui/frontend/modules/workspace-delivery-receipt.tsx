@@ -5,12 +5,12 @@ import {partnerDisplayName as partnerName} from '../lib/partner-labels';
 import {WorkspaceAvatar} from './workspace-avatar';
 import {OutputImages} from '../components/output-images';
 import type {DeliveryVerification,WorkReceipt} from './workspace-chat-data';
-import {DeliveryFiles,UnarchivedFiles} from './workspace-delivery-preview';
+import {deliveryLines,DeliveryFiles,UnarchivedFiles} from './workspace-delivery-preview';
 import './workspace-delivery-receipt.css';
 
 export type ReceiptMode='message'|'preview';
 type Props={mode:ReceiptMode;receipt:WorkReceipt;provider?:string;href:string};
-type DeliveryFile={file:string;sha256:string;run_id?:string};
+type DeliveryFile={file:string;sha256:string;bytes?:number;run_id?:string};
 type Preview={provider:string;outcome?:string[];files:DeliveryFile[];unarchived?:boolean;current_files?:string[];verification?:DeliveryVerification['state']};
 export const verificationLabels={passed:'已通过',failed:'有失败项',incomplete:'证据待补'};
 const clock=new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false});
@@ -27,15 +27,6 @@ function Message({receipt,provider,href}:Omit<Props,'mode'>){
     <OutputImages images={receipt.output_images}/>
     <WorkLink href={href}/>
   </article>;
-}
-
-function Artifacts({receipt,files,href}:{receipt:WorkReceipt;files:DeliveryFile[];href:string}){
-  if(!files.length||!receipt.attempt_id)return <footer><WorkLink href={href}/></footer>;
-  const attempt=receipt.attempt_id;
-  const source=(file:DeliveryFile)=>file.run_id?
-    {team:receipt.work_id,run:file.run_id,file:file.file,sha256:file.sha256}:
-    {work:receipt.work_id,attempt,file:file.file,sha256:file.sha256};
-  return <DeliveryFiles files={files.map(source)}><WorkLink href={href}/></DeliveryFiles>;
 }
 
 function PreviewReply({receipt,provider,href}:Omit<Props,'mode'>){
@@ -58,18 +49,21 @@ function PreviewReply({receipt,provider,href}:Omit<Props,'mode'>){
   },[receipt.work_id,receipt.attempt_id]);
   if(!preview||(!preview.outcome?.length&&!preview.files.length&&!preview.unarchived))return <div ref={marker}><Message receipt={receipt} provider={provider} href={href}/></div>;
   const at=new Date(receipt.at*1000);
+  const attempt=receipt.attempt_id;
+  const outcome=deliveryLines(preview.outcome,attempt?preview.files.map(({run_id,file,sha256,bytes})=>run_id?
+    {team:receipt.work_id,run:run_id,file,sha256,bytes}:{work:receipt.work_id,attempt,file,sha256,bytes}):[]);
   return <article className="msg wd-receipt-reply" data-work-receipt={receipt.work_id} data-receipt-style="preview">
     <WorkspaceAvatar provider={preview.provider}/>
     <div className="body">
       <header className="meta"><b>{partnerName(preview.provider)}</b>
         <time dateTime={at.toISOString()}>{clock.format(at)}</time><small>{receipt.text}</small></header>
       {!!preview.outcome?.length&&<div className="wd-receipt-outcome">
-        {preview.outcome.map((paragraph,index)=><p key={index}>{paragraph}</p>)}
+        {outcome.body}
       </div>}
       {preview.verification&&<p className="sub">交付自检 · {verificationLabels[preview.verification]}</p>}
       {preview.unarchived&&receipt.attempt_id&&<UnarchivedFiles work={receipt.work_id} attempt={receipt.attempt_id} files={preview.current_files??[]}/>}
-      <OutputImages images={receipt.output_images}/>
-      <Artifacts receipt={receipt} files={preview.files} href={href}/>
+      <OutputImages images={receipt.output_images?.filter(image=>!preview.files.some(f=>f.sha256===image.sha256&&f.file===image.file))}/>
+      <DeliveryFiles files={outcome.files}><WorkLink href={href}/></DeliveryFiles>
     </div>
   </article>;
 }

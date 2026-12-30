@@ -56,6 +56,8 @@
   definitions.workbench.sources.push('../frontend/modules/task-plans.tsx', '../frontend/core/task-plans.ts');
   definitions.workbench.styles.push('../frontend/modules/task-plans.css');
   const chatModule = definitions['workspace-chat'];
+  chatModule.sources.push('../frontend/modules/workspace-preview.tsx');
+  chatModule.styles.push('../frontend/modules/workspace-preview.css');
   chatModule.sources.push('../frontend/modules/workspace-controls.tsx');
   chatModule.sources.push('../frontend/modules/workspace-plan.tsx','../frontend/modules/plan-notices.tsx');
   chatModule.styles.push('../frontend/modules/workspace-plan.css');
@@ -121,7 +123,7 @@
         '../frontend/modules/conversation-scroll.tsx',
         '../frontend/components/safe-markdown.tsx','../frontend/components/safe-markdown.css','../frontend/modules/turn-activity.css',
         '../frontend/components/output-images.tsx','../frontend/components/output-images.css',
-        '../frontend/components/file-actions.tsx','../frontend/components/file-actions.css',
+        '../frontend/components/file-actions.tsx','../frontend/components/file-actions.css','../frontend/components/file-transfer.ts',
         '../frontend/components/image-viewport.tsx','../frontend/components/image-viewport.css',
         ...['quick-workspace.tsx','quick-workspace.css','quick-documents.tsx','quick-documents.css','quick-files.tsx','quick-files.css','conversation-summary.tsx','conversation-summary.css'].map(file=>'../frontend/modules/'+file),
         ...['button.tsx','input.tsx','textarea.tsx','native-select.tsx','card.tsx','badge.tsx','separator.tsx','registry-provenance.json','LICENSE.md'].map(file=>'../frontend/components/ui/'+file)],

@@ -459,8 +459,10 @@ class Service(TaskDraftCommands, TaskExecutionCommands):
                     pdca_snapshot = bool(plan and (plan.get('pdca') or workspace_collaboration.expert_units(
                         workspace_collaboration.for_item(db, payload['id']), plan)))
             snapshot_guard = task_snapshot_transaction(self.locations.data/'tasks') if pdca_snapshot or kind in workspace_work_commands else nullcontext()
+            from .workspace_objects import retained_transaction
+            asset_guard = retained_transaction(self) if kind in workspace_chat_dispatches or kind in workspace_work_commands else nullcontext()
             try:
-                with post_material_transaction(self), snapshot_guard:
+                with post_material_transaction(self), snapshot_guard, asset_guard:
                     receipt,fresh=self.store.command(command_id,kind,payload,perform)
             except Exception as exc:
                 self.local_storage.reconcile()

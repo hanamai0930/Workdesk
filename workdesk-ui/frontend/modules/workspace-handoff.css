@@ -6,6 +6,7 @@
   .workspace-frame .wd-file-ref svg { display:inline-block; margin-inline-end:4px; vertical-align:-2px; }
   .workspace-frame .wd-file-ref:is(:hover,:focus-visible) { text-decoration:underline; text-underline-offset:3px; }
   .workspace-frame .wd-file-ref:disabled { opacity:.65; cursor:wait; }
+  .workspace-frame .wd-file-ref small,.workspace-frame .wd-file-unavailable { color:var(--muted);overflow-wrap:anywhere; }
   .workspace-frame .wd-handoff { min-height:1px; max-width:100%; }
   .workspace-frame .wd-handoff-files { margin:10px 0 8px; font-size:13px; }
   .workspace-frame .wd-handoff-row { display:flex; flex-wrap:wrap; align-items:baseline; gap:7px 0; }
@@ -49,7 +50,7 @@
   .workspace-frame .wd-result-contents:has(> .wd-image-viewport) { padding:0;overflow:hidden; }
   @media(max-width:540px){
     .workspace-frame .wd-result-viewer>header { padding:8px; gap:6px; }
-    .workspace-frame .wd-result-viewer>header>svg { display:none; }
+    .workspace-frame .wd-result-viewer>header>:is(svg,small) { display:none; }
     .workspace-frame .wd-handoff-row>.wd-file-ref+.wd-file-ref { padding-inline-start:6px; margin-inline-start:6px; }
   }
 }

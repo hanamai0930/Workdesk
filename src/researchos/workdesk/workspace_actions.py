@@ -512,6 +512,9 @@ def finish(replies, db, row, current, request, task, attempt, message, entry):
             info = task['spec']['cooperative']['room_delegation']
             files, manifest = versions.capture(replies.s, db, row, task, attempt, info, message['id'], (action or {}).get('outputs'))
             meta.update(files)
+            if files.get('missing'):
+                missing = '、'.join(files['missing'][:4])
+                raise ValueError('交付文件未齐，已暂停交接。未取得 ' + missing)
             if files:
                 flow['previous'].append(message['id'])
         else:

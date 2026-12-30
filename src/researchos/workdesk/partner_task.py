@@ -662,6 +662,10 @@ def run(service, task, attempt, stop, resume=None, note='', *, rpc=None, poll_in
             service.workspace_work.check_start(db, task, latest)
             from .workspace_objects import prepare_native_inputs
             object_inputs = prepare_native_inputs(service, db, task, latest)
+            if stop.is_set():
+                return {'state':'FAILED_NO_SEND','answer':'','known_tools_exited':True,
+                        'owned_job':{'active_processes':0,'no_process_started':True},'remote_model_state':'NOT_SENT',
+                        'execution':'partner_native','stop_requested':True,'errors':[]}
             if object_inputs is not None:
                 text += object_inputs.prompt()
                 service.store.event(task['id'], attempt['id'], 'workspace_object_input_prepared',
@@ -677,6 +681,8 @@ def run(service, task, attempt, stop, resume=None, note='', *, rpc=None, poll_in
                      'connection_revision': binding['revision'], 'workspace': str(Path(attempt['workspace'])), 'prompt': text}
         waiting = False
         while True:
+            if stop.is_set():
+                raise ValueError('派发前已停止，未发送请求。')
             started = True
             response = rpc('partner.task.start', admission)
             # Only the exact owner's explicit transaction rejection is retryable.
@@ -701,6 +707,8 @@ def run(service, task, attempt, stop, resume=None, note='', *, rpc=None, poll_in
                         (binding['account_id'],)).fetchone():
                         continue
                     service.workspace_work.check_start(db, task, latest)
+                    if object_inputs is not None:
+                        object_inputs.check_current(service, db)
                     break
             if stop.is_set():
                 raise ValueError('等待账号期间已停止，未发送请求。')

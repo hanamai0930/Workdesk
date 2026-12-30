@@ -10,7 +10,7 @@ from uuid import UUID
 
 from . import workspace
 from .store import ACTIVE, UNKNOWN, digest
-from .workspace_objects import blob_path, cleanup_exited_native_inputs
+from .workspace_objects import blob_path, cleanup_exited_native_inputs, retained_root
 
 
 GIB = 1024 ** 3
@@ -132,12 +132,13 @@ class WorkspaceSpace:
 
     def measure_assets(self, db, projects):
         rows = {record['id']: record for record in projects}
-        if not rows and not db.execute("SELECT 1 FROM collaboration WHERE kind='workspace_object_blob' LIMIT 1").fetchone():
+        if (not rows and not db.execute("SELECT 1 FROM collaboration WHERE kind='workspace_object_blob' LIMIT 1").fetchone()
+                and not db.execute("SELECT 1 FROM tasks WHERE project_id='' LIMIT 1").fetchone()):
             return 0, True
         task_paths = {}
         for task_id, project_id in db.execute('SELECT id,project_id FROM tasks'):
-            if project_id in rows and object_key(task_id):
-                task_paths[task_id] = project_id
+            if (project_id in rows or project_id == '') and object_key(task_id):
+                task_paths[task_id] = project_id or None
         unique = {}
         def count(project_id, path, size):
             if path not in unique:
@@ -152,15 +153,33 @@ class WorkspaceSpace:
             count(project_id, path, dir_size(path, self.data))
         for task_id, project_id in task_paths.items():
             folder(project_id, self.data / 'tasks' / task_id / 'input')
-        result_rows = db.execute("SELECT id,json_extract(data,'$.task_id') FROM collaboration WHERE kind='work_result'")
-        for identity, task_id in result_rows:
+            folder(project_id, self.data / 'tasks' / task_id / 'chat-work')
+        result_rows = db.execute("""SELECT id,json_extract(data,'$.task_id'),json_extract(data,'$.snapshot.storage')
+                                    FROM collaboration WHERE kind='work_result'""")
+        for identity, task_id, storage in result_rows:
             result_id = identity.removeprefix('result:')
             if task_id in task_paths and identity.startswith('result:') and len(result_id) == 64:
                 try:
                     blob_path(result_id)
                 except ValueError:
                     continue
-                folder(task_paths[task_id], self.data / 'results' / result_id / 'files')
+                if storage == 'retained':
+                    root = retained_root(self.s)
+                    path = root / 'results' / result_id / 'files'
+                    count(task_paths[task_id], path, dir_size(path, root))
+                else:
+                    folder(task_paths[task_id], self.data / 'results' / result_id / 'files')
+        for identity, task_id in db.execute("""SELECT id,json_extract(data,'$.snapshot.identity.task_id')
+                FROM collaboration WHERE kind='work_unit_artifact' AND data->>'$.snapshot.storage'='retained'"""):
+            version = identity.removeprefix('unit-artifact:')
+            if task_id in task_paths and identity.startswith('unit-artifact:') and len(version) == 64:
+                try:
+                    blob_path(version)
+                except ValueError:
+                    continue
+                root = retained_root(self.s)
+                path = root / 'results' / ('unit-' + version) / 'files'
+                count(task_paths[task_id], path, dir_size(path, root))
         if self.s.store.managed:
             for identity, project_id in db.execute("SELECT id,json_extract(data,'$.project_id') FROM core_tool_jobs"):
                 if project_id in rows and object_key(identity):
@@ -178,16 +197,19 @@ class WorkspaceSpace:
             FROM collaboration c,json_each(c.data,'$.instructions') i,json_each(i.value,'$.baseline_assets') b
             WHERE c.kind='workspace_work'
         )
-        SELECT sources.project_id,json_extract(blob.data,'$.sha256')
+        SELECT sources.project_id,json_extract(blob.data,'$.sha256'),json_extract(blob.data,'$.storage')
         FROM sources JOIN collaboration blob ON blob.id=sources.blob_id AND blob.kind='workspace_object_blob'
         ORDER BY sources.project_id IS NULL, sources.project_id""")
-        for project_id, fingerprint in snapshots:
+        for project_id, fingerprint, storage in snapshots:
+            if storage == 'project':
+                continue  # A managed project already counts its own originals.
             if project_id is None or project_id in rows:
                 try:
-                    path = self.data / blob_path(fingerprint)
+                    root = retained_root(self.s) if storage == 'retained' else self.data
+                    path = root / blob_path(fingerprint)
                 except ValueError:
                     continue
-                count(project_id, path, file_size(path, self.data))
+                count(project_id, path, file_size(path, root))
         return sum(size or 0 for size in unique.values()), all(size is not None for size in unique.values())
 
     def usage(self, db):
@@ -383,40 +405,53 @@ class WorkspaceSpace:
             raise ValueError('请选择「本地空间」提供的安全清理操作。')
         self.report = None
         # Existing exact exit receipts distinguish staging copies from user files.
-        rows = db.execute("""SELECT a.* FROM attempts a JOIN projects p ON p.root=a.workspace
-             JOIN collaboration m ON m.kind='work_project' AND m.id='work-project:'||p.id
-             WHERE json_extract(m.data,'$.workspace_kind') IN ('temporary','pure')
+        rows = db.execute("""SELECT a.*,t.project_id AS owner_project FROM attempts a JOIN tasks t ON t.id=a.task_id
+             LEFT JOIN projects p ON p.id=t.project_id
+             LEFT JOIN collaboration m ON m.kind='work_project' AND m.id='work-project:'||t.project_id
+             WHERE (t.project_id='' OR (p.id IS NOT NULL AND json_extract(m.data,'$.workspace_kind') IN ('temporary','pure')))
                AND EXISTS (SELECT 1 FROM events e WHERE e.task_id=a.task_id AND e.attempt_id=a.id
                            AND e.kind='workspace_object_input_prepared')""").fetchall()
-        reclaimed = 0
+        from .workspace_transfers import cleanup_uploads
+        reclaimed = cleanup_uploads(self.s)
         for attempt in rows:
             project_root = Path(attempt['workspace'])
-            if project_root.parent != self.managed or not object_key(project_root.name) or attempt['state'] in ACTIVE | UNKNOWN:
+            if attempt['state'] in ACTIVE | UNKNOWN:
                 continue
-            prior = dir_size(project_root, self.managed)
+            if object_key(attempt['task_id']) and project_root == self.data / 'tasks' / attempt['task_id'] / 'chat-work':
+                owner = self.data
+            elif (project_root.parent == self.managed and object_key(project_root.name)
+                  and project_root.name == attempt['owner_project']):
+                owner = self.managed
+            else:
+                continue
+            prior = dir_size(project_root, owner)
             if cleanup_exited_native_inputs(db, attempt, project_root):
-                after = dir_size(project_root, self.managed)
+                after = dir_size(project_root, owner)
                 if prior is not None and after is not None:
                     reclaimed += max(0, prior - after)
         return {'reclaimed_bytes': reclaimed, 'no_dispatch': True}
 
-    def guard(self, db, project_id, project_root, *, workspace_growth=0, record_growth=0):
+    def guard(self, db, project_id, project_root, *, workspace_growth=0, record_growth=0, asset_growth=0):
         config = policy(db)
         temporary = self.s.workspace_chats.locations.kind(db, project_id) in ('temporary', 'pure')
         limit = config['limit_gib'] * GIB
         reserve = config['volume_reserve_gib'] * GIB
         used, complete = self.usage(db)[:2] if temporary else (0, True)
-        if Path(project_root).anchor == self.data.anchor:
-            allocations = [(project_root, workspace_growth + record_growth)]
-        else:
-            allocations = [(project_root, workspace_growth), (self.data, record_growth)]
-        quota_pressure = temporary and (used >= limit or used + workspace_growth + record_growth > limit or not complete)
-        disk_pressure = any(free < reserve + amount for path, amount in allocations
+        growth = workspace_growth + record_growth + asset_growth
+        targets = [(Path(project_root), workspace_growth), (self.data, record_growth)]
+        if asset_growth:
+            targets.append((retained_root(self.s), asset_growth))
+        allocations = {}
+        for path, size in targets:
+            old, total = allocations.get(path.anchor, (path, 0))
+            allocations[path.anchor] = old, total + size
+        quota_pressure = temporary and (used >= limit or used + growth > limit or not complete)
+        disk_pressure = any(free < reserve + amount for path, amount in allocations.values()
                             if (free := free_space(path)) is not None)
         if quota_pressure or disk_pressure:
             self.reclaim(db, {})
             used, complete = self.usage(db)[:2] if temporary else (0, True)
-        if temporary and (not complete or used >= limit or used + workspace_growth + record_growth > limit):
+        if temporary and (not complete or used >= limit or used + growth > limit):
             raise ValueError('临时工作区额度已满或有占用待核对。请在「本地空间」核对占用、清理或转入正式工作区。')
-        for path, amount in allocations:
+        for path, amount in allocations.values():
             verify_volume(path, reserve, amount)

@@ -250,16 +250,20 @@ class UIFeatures:
         if not project:raise ValueError('请先选择工作区。')
         self.s.work_records.guard_project(db,project['id'])
         from .attachments import FORMATS,normalize
-        from .workspace_objects import NATIVE_OBJECT_LIMIT
+        from .workspace_objects import NATIVE_OBJECT_LIMIT, project_file
         names,excluded=workspace.select_files(project['root'],p.get('files'),self.s.locations.data,
                                               max_files=NATIVE_OBJECT_LIMIT if references else None)
         text=[];binary=[];rows=[];total=0
         for name in names:
+            if references:
+                project_file(self.s, project['root'], name)
+                record = workspace.describe_file(project['root'], name)
+                rows.append({'file': name, 'bytes': record['bytes'], 'sha256': record['sha256'], 'original': True,
+                             'storage': 'project' if record['bytes'] > workspace.MAX_BINARY else 'snapshot'})
+                continue
             record=workspace.read_blob(project['root'],name);raw=record['raw'];total+=record['bytes']
             if total>workspace.MAX_ATTACHMENT_TOTAL:raise ValueError('所选文件合计超过32MB，请减少文件。')
             rows.append({'file':name,'bytes':record['bytes'],'sha256':record['sha256'],'original':True})
-            # The composer binds original bytes, without the legacy text/native split.
-            if references:continue
             is_text=Path(name).suffix.lower() not in FORMATS and b'\0' not in raw
             if is_text:
                 try:raw.decode('utf8')
@@ -276,26 +280,30 @@ class UIFeatures:
                 'processing':'SELECTED_OFFICIAL_RUNTIME','controller_extraction':False,'controller_rendering':False}
 
     def upload(self, db, p):
-        from .workspace_objects import decode_upload
+        from .workspace_objects import upload_record, checked_record
         project = db.execute('SELECT * FROM projects WHERE id=?', (p.get('project_id'),)).fetchone()
         if not project:
             raise ValueError('先选择工作区。')
         self.s.work_records.guard_project(db,project['id'])
-        source = decode_upload(p.get('name'), p.get('data'))
-        name, raw = source['file'], source['raw']
+        source = upload_record(self.s, {key: value for key, value in p.items() if key != 'project_id'})
+        name = source['file']
         folder = Path(project['root']) / 'workdesk-inputs' / self.s.command_identity
         if folder.resolve().is_relative_to(self.s.locations.data.resolve()):
             raise ValueError('当前目录用于保存工作记录。请从新对话添加附件，或选择普通项目目录。')
-        workspace.plain(folder, Path(project['root']), missing=True)
-        folder.mkdir(parents=True, exist_ok=True)
-        target = folder / name
-        if target.exists():
-            if target.read_bytes() != raw:
-                raise ValueError('已存在不同内容，未覆盖。')
+        target = workspace.plain(folder / name, Path(folder.anchor), missing=True)
+        if workspace.io_path(target).exists():
+            checked_record(folder, name, source)
         else:
-            target.write_bytes(raw)
+            self.s.workspace_chats.locations.space.guard(db, project['id'], project['root'], workspace_growth=source['bytes'])
+            if 'path' in source:
+                workspace.copy_file(source, target)
+            else:
+                workspace.io_path(folder).mkdir(parents=True, exist_ok=True)
+                with workspace.io_path(target).open('xb') as output:
+                    output.write(source['raw'])
         path = target.relative_to(project['root']).as_posix()
-        return {'file': path, 'bytes': source['bytes'], 'sha256': source['sha256'], 'no_dispatch': True}
+        return {'file': path, 'bytes': source['bytes'], 'sha256': source['sha256'], 'no_dispatch': True,
+                'storage': 'project' if source['bytes'] > workspace.MAX_BINARY else 'snapshot'}
 
     def schedule_save(self, db, p):
         kind = p.get('kind'); identity = p.get('id')

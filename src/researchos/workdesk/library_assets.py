@@ -45,18 +45,23 @@ def _required_assets(db, *, catalog=None):
     for row in db.execute("SELECT data FROM collaboration WHERE kind='work_result'"):
         r=json.loads(row[0]);version=r['id'].split(':')[-1]
         if not re.fullmatch('[a-f0-9]{64}',version):raise ValueError('成果指纹无效。')
-        if r['snapshot'].get('storage') == 'project':
+        if r['snapshot'].get('storage') in ('project', 'retained'):
             continue
         for name,item in r['snapshot']['manifest'].items():required['results/'+version+'/files/'+name]=item
     from .workspace_objects import SNAPSHOT, blob_path
     for row in db.execute('SELECT data FROM collaboration WHERE kind=?', (SNAPSHOT,)):
         record = json.loads(row[0])
+        if record.get('storage') in ('project', 'retained'):
+            # The database preserves the version evidence. The bytes live outside the library.
+            continue
         required[blob_path(record['sha256'])] = {key: record[key] for key in ('sha256', 'bytes')}
     for row in db.execute("SELECT data FROM collaboration WHERE kind='work_unit_artifact'"):
         r=json.loads(row[0]);version=r['id'].split(':')[-1]
         if not re.fullmatch('[a-f0-9]{64}',version):raise ValueError('单元产物指纹无效。')
         from .store import digest
         if r['version']!=version or digest(r['snapshot'])!=version:raise ValueError('单元产物快照指纹不一致。')
+        if r['snapshot'].get('storage') == 'retained':
+            continue
         for name,item in r['snapshot']['manifest'].items():required['results/unit-'+version+'/files/'+name]=item
     def file_baseline(value):
         from .store import digest

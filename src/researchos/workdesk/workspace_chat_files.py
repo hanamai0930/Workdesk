@@ -63,9 +63,8 @@ def _root(service, room, message, task, attempt):
     return workspace.plain(folder, service.locations.data)
 
 
-def _manifest(folder, message, *, historical=False):
+def _manifest(folder, message, *, historical=False, service=None):
     records = {}
-    remaining = workspace.MAX_ATTACHMENT_TOTAL
     for name in _names(message['text'], folder):
         try:
             if historical:
@@ -74,11 +73,14 @@ def _manifest(folder, message, *, historical=False):
                 path = workspace.plain(folder / name, folder)
                 if workspace.io_path(path).stat().st_mtime > message['at']:
                     continue
-            blob = workspace.read_blob(folder, name, min(remaining, workspace.MAX_BINARY))
+            if service and not historical:
+                from .workspace_fingerprints import observe
+                records[name] = observe(service, folder, name)
+                continue
+            blob = workspace.describe_file(folder, name)
         except (OSError, ValueError):
             continue
         records[name] = {'sha256': blob['sha256'], 'bytes': blob['bytes']}
-        remaining -= blob['bytes']
     return records
 
 
@@ -91,7 +93,7 @@ def capture(service, room, message, task, attempt):
     message['chat_manifest'] = {}
     try:
         folder = _root(service, room, message, task, attempt)
-        message['chat_manifest'] = _manifest(folder, message)
+        message['chat_manifest'] = _manifest(folder, message, service=service)
     except (OSError, ValueError):
         pass  # A missing folder must not discard the native reply or retry it.
 

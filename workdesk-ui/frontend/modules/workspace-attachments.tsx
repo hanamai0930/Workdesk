@@ -3,14 +3,19 @@ import {createPortal} from 'react-dom';
 import {ChevronDown,ChevronLeft,ChevronRight,File as GenericFile,FileArchive,FileAudio,FileCode,FileImage,
   FileSpreadsheet,FileText,FileVideo,Folder,Maximize2,Presentation,X} from 'lucide-react';
 import {FileSurface,FileTools,useFileMenu} from '../components/file-actions';
+import {fileSize,inlineFileLimit} from '../components/file-transfer';
 import {isOutputImage} from '../components/output-images';
 import {coreClient} from '../core/client';
-import {FileObjectContents,objectReferenceDetail,useObjectPreview,versionFile,
+import {FilePreview} from './workspace-preview';
+import {objectReferenceDetail,versionFile,
   type FrozenWorkspaceObject as Reference,type WorkspaceFilePreview,type WorkspaceObjectReference} from './workspace-file-sidebar';
 import './workspace-attachments.css';
 
 const basename=(file:string)=>file.split('/').at(-1)||file;
 const displayPath=(file:string)=>file.replace(/^workdesk-inputs\/[^/]+\//,'');
+const storageLabel=(item:WorkspaceObjectReference)=>item.storage==='project'?'引用原件 · 仅保存在项目原位置':
+  item.storage==='retained'?'已保留此版 · 不含在常规备份中':item.storage==='snapshot'?'已保留此版':'';
+const metadata=(item:WorkspaceObjectReference)=>[item.bytes!=null&&fileSize(item.bytes),storageLabel(item)].filter(Boolean).join(' · ');
 const formats=[
   [/\.(docx?|odt|rtf)$/i,FileText,'Word 文档','word'],
   [/\.pdf$/i,FileText,'PDF 文档','pdf'],
@@ -24,6 +29,7 @@ const formats=[
 ] as const;
 function fileType(name:string){
   if(isOutputImage(name))return {Icon:FileImage,label:'图片',tone:'photo'};
+  if(/\.(svg|avif|bmp|tiff?)$/i.test(name))return {Icon:FileImage,label:'图片',tone:'file'};
   const format=formats.find(([pattern])=>pattern.test(name));
   return format?{Icon:format[1],label:format[2],tone:format[3]}:{Icon:GenericFile,label:'文件',tone:'file'};
 }
@@ -33,7 +39,7 @@ export function DraftFileBadge({name,local}:{name:string;local?:File}){
   const [shown,setShown]=useState<File>();
   const {Icon,tone}=fileType(name);
   useEffect(()=>{
-    if(!local||!isOutputImage(local.name)||!window.createImageBitmap)return;
+    if(!local||local.size>inlineFileLimit||!isOutputImage(local.name)||!window.createImageBitmap)return;
     let cancelled=false;
     // A small local bitmap stays in the draft. No upload or persistent URL is needed.
     createImageBitmap(local,{resizeWidth:96,resizeQuality:'medium'}).then(bitmap=>{
@@ -62,7 +68,7 @@ export function DraftFileName({name,object,local}:DraftFileNameProps){
   const origin=object?.version?(object.version.tab==='before'?'原文件':'交付文件'):
     object?.kind==='delivery'?'交付文件':'项目文件';
   const source=object?[origin,object.file!==name&&object.file,object.kind!=='delivery'&&objectReferenceDetail(object),
-    object.sha256.slice(0,8)].filter(Boolean).join(' · '):local;
+    object.storage==='project'?'引用原件':object.storage==='snapshot'?'发送时保留此版':'',object.sha256.slice(0,8)].filter(Boolean).join(' · '):local;
   return <details className="wd-draft-name">
     <summary title={name+' · '+source} aria-label={'文件信息 '+name}>
       <span className="wd-draft-label"><span className="cut">{stem.slice(0,split).join('')}</span><span>{stem.slice(split).join('')+ext}</span></span>
@@ -106,10 +112,10 @@ function ReferenceTile({object,open,folder}:{object:Reference;open:Open;folder?:
   const {file,kind}=object;
   const {Icon,label,tone}=fileType(file);
   const name=basename(file);
-  const photo=tone==='photo';
+  const photo=tone==='photo'&&(object.bytes??0)<=inlineFileLimit;
   const detail=kind==='file'?label:objectReferenceDetail(object);
   const relative=folder?file.slice(folder.length+1):displayPath(file);
-  const title=relative+' · '+detail;
+  const title=[relative,detail,metadata(object),object.sha256&&'SHA-256 '+object.sha256.slice(0,8)].filter(Boolean).join(' · ');
   const {show,menu}=useFileMenu(versionFile(object),element=>open(object,element));
   if(!object.snapshot_id)return <blockquote><strong>{title}</strong>{object.text&&<div>{object.text}</div>}</blockquote>;
   return <>
@@ -119,28 +125,25 @@ function ReferenceTile({object,open,folder}:{object:Reference;open:Open;folder?:
       {photo?<><SnapshotThumbnail object={object}/><span className="cut">{name}{kind==='region'?' · 选区':''}</span></>:
         <><span className="wd-file-badge" data-tone={tone}><Icon aria-hidden="true"/></span>
           <span className="wd-ref-label"><strong className="cut">{name}</strong>
-            <small className="cut">{folder&&relative!==name?relative:detail}</small></span></>}
+            <small className="cut">{metadata(object)||(folder&&relative!==name?relative:detail)}</small></span></>}
     </button>{menu}
   </>;
 }
 
 function VersionPanel({object,close}:{object:Reference;close:()=>void}){
-  const {file,preview,error,setSheet}=useObjectPreview(object,true);
+  const file=versionFile(object);
   return <>
     <header>
       <div className="wd-ref-label" title={displayPath(object.file)}>
         <strong className="cut">{basename(object.file)}</strong>
-        <small className="cut">引用文件{object.kind!=='file'?' · '+objectReferenceDetail(object):''}</small>
+        <small className="cut" title={metadata(object)}>{[object.kind==='file'?'引用文件':objectReferenceDetail(object),metadata(object)].filter(Boolean).join(' · ')}</small>
       </div>
       <FileTools file={file}/>
       <button type="button" aria-label="关闭预览" onClick={close}><X/></button>
     </header>
     <div className="wd-ref-content">
       {object.text&&<blockquote>{object.text}</blockquote>}
-      {error?<div role="alert">{error}</div>:!preview?<div role="status">正在读取引用文件…</div>:
-        <FileSurface file={file}>
-          <FileObjectContents preview={preview} onSheet={setSheet} selected={object}/>
-        </FileSurface>}
+      <FileSurface file={file}><FilePreview fileRef={file.ref} selected={object}/></FileSurface>
     </div>
   </>;
 }
@@ -189,8 +192,8 @@ export function ChatAttachments({objects}:{objects:Reference[]}){
     if(host)setView({index:objects.indexOf(object),host,trigger});
   };
   const items=groupReferences(objects);
-  const images=objects.filter(object=>object.snapshot_id&&isOutputImage(object.file));
-  const gallery=items.every(item=>!('directory' in item)&&item.snapshot_id&&isOutputImage(item.file));
+  const images=objects.filter(object=>object.snapshot_id&&isOutputImage(object.file)&&(object.bytes??0)<=inlineFileLimit);
+  const gallery=items.every(item=>!('directory' in item)&&images.includes(item));
   const columns=items.length===1?1:items.length===2||items.length===4?2:3;
   return <div className="wd-references" role="group" aria-label="引用的文件" data-columns={gallery?columns:undefined}>
     {items.map((item,index)=>'directory' in item?

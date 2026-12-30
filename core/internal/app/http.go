@@ -41,7 +41,12 @@ func (a *App) BindPort(port string) http.Handler {
 	})
 }
 func (a *App) api(w http.ResponseWriter, r *http.Request, path string) {
-	if r.Method == "POST" {
+	// File bodies never enter the JSON command queue or hold the dispatch lock.
+	if path == "/api/v1/workspace-upload" || path == "/api/v1/workspace-file-stream" || path == "/api/v1/workspace-file-pack" {
+		a.fileTransfer(w, r, path)
+		return
+	}
+	if r.Method == "POST" && path != "/api/v1/workspace-file-info" {
 		a.admission.Lock()
 		defer a.admission.Unlock()
 		if a.retiring.Load() {

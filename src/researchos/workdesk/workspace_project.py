@@ -86,7 +86,7 @@ def public_files(db, project_id, rooms):
         record = json.loads(raw)
         title,chat_id,msg = wanted[key]
         h,b = msg['handoff'],record['baseline']
-        if (msg['source']['task_id'] in removed or record['project_id'] != project_id
+        if (b.get('missing') or msg['source']['task_id'] in removed or record['project_id'] != project_id
                 or record['message_id'] != msg['source']['in_reply_to']
                 or h['version'] != b['version'] or h['count'] != len(b['manifest'])
                 or digest({k:v for k,v in b.items() if k!='version'}) != b['version']):
@@ -222,6 +222,8 @@ def check_sources(service,db,task,info,root):
             continue
         workspace.plain(expected,root)
         check_record(service, b)
+        from .workspace_fingerprints import verified_baseline
+        b = verified_baseline(service, b)
         if workspace.current_manifest(expected,b['paths'])!=b['manifest']:
             raise ValueError('参考资料已改动或缺失，未继续。请核对原交付。')
         baselines.append(b)

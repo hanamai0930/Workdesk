@@ -26,7 +26,8 @@ import {WorkspaceWorkTargets, QuoteList, MessageScope, WorkCard, WorkInspector, 
 import {WorkspaceAvatar} from './workspace-avatar';
 import {WorkspaceComposerInput,type ComposerHandle} from './workspace-completion';
 import {composerUnits,type ComposerEdit,type ComposerUnit} from './workspace-units';
-import {WorkspacePicker,chatFileDrop,checkAttachments,fileSize,prepareAttachments,type LocalAttachment,type PickerAction} from './workspace-picker';
+import {WorkspacePicker,attachmentBytes,chatFileDrop,checkAttachments,objectWire,prepareAttachments,projectCopy,streamAttachments,type AttachmentProgress,type LocalAttachment,type PickerAction} from './workspace-picker';
+import {cancelUpload,fileSize} from '../components/file-transfer';
 import {WorkspaceProjectPicker} from './workspace-project-picker';
 import {WorkspaceNavigation} from './workspace-navigation';
 import {hasOverview,WorkspaceProjectOverview} from './workspace-project-overview';
@@ -366,6 +367,8 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
   const [workError,setWorkError]=useState('');
   const [actionError,setActionError]=useState('');
   const [busy,setBusy]=useState(false);
+  const importing=useRef<AbortController|undefined>(undefined);
+  const [transfer,setTransfer]=useState<AttachmentProgress & {destination:string}>();
   const [revision,refresh]=useState(0);
   const {data,setDirectory,optionsReady:catalogReady,error:catalogError}=useWorkspaceCatalog(revision);
   const installed=useInstalledPartners();
@@ -485,6 +488,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
   const currentDraftKey=draftKey(view);
   const draft=drafts[currentDraftKey]||emptyDraft;
   const sideKey=(side:Side)=>draftKey({...view,side});
+  useEffect(()=>()=>importing.current?.abort(),[key]);
   const uncertain=pending.filter(item=>[key,workOwner(view),decisionOwner(view),'workspace-collaboration:'+view.chatId+':'+view.channel,'workspace-chat:new'].includes(item.owner||''));
   const blocked=busy||!!uncertain.length;
   const archivedProjects=useMemo(()=>new Set(data?.projects.filter(projectArchived).map(p=>p.id)),[data?.projects]);
@@ -1201,6 +1205,9 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
     if(entry.localFiles.length&&!isWork&&apiReplies.length){
       setActionError('纯文字 API 无法读取本机附件，请切换到可用的工作端或移除附件。');return;
     }
+    if(discussion&&entry.localFiles.length){
+      setActionError('本轮仅讨论，请先移除附件或切回工作。草稿已保留。');return;
+    }
     if(starting&&intendedProject&&!project){setActionError('项目已不可用，请重新选择。');return;}
     if(entry.autonomous){
       const {approved,retry,stamp}=entry.autonomous;
@@ -1235,9 +1242,18 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
       const quotes=entry.quotes;
       const objects=entry.objects;
       const references=quoteWire(quotes);
-      const attachments=entry.localFiles.length?
-        await prepareAttachments(entry.localFiles,objects,pure?null:chat.project_id):
-        objects.length?{object_references:objects}:{};
+      let attachments;
+      if(entry.localFiles.length){
+        const controller=new AbortController();
+        importing.current=controller;
+        try{
+          attachments=await prepareAttachments(entry.localFiles,objects,pure?null:chat.project_id,controller.signal,
+            value=>{if(alive.current)setTransfer({...value,destination});});
+        }finally{
+          importing.current=undefined;
+          if(alive.current)setTransfer(undefined);
+        }
+      }else attachments=objects.length?{object_references:objectWire(objects)}:{};
       const additions={...attachments,...(entry.method?{method:entry.method}:{})};
       let taskId:string|undefined;
       if(supplement){
@@ -1322,6 +1338,9 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
           }
           sent=await coreClient.command<{chat_id:string;channel:string;message_id:string}>(
             'workspace-chat.message',payload,commandId,starting?'workspace-chat:new':key);
+          if('local_files' in attachments)for(const item of attachments.local_files||[]){
+            if(item.upload_id)void cancelUpload(item.upload_id);
+          }
         } catch(error) {
           // Reconciliation must use the submitted settings, even after a reload.
           if(starting&&error instanceof CoreRequestError&&error.unknown&&Object.keys(chatSettings).length){
@@ -1814,7 +1833,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
         {icon:ListPlus,label:'填写升级需求',hint:'将本条文字带到维护中心',run:()=>transferMaintenance(side,'upgrade')});
     }
     if(onWork&&!usesTeam&&!supplement&&!followup){
-      if(!entry.team&&!entry.windowOnly&&!entry.objects.length&&!entry.files.some(Boolean))pickerActions.push({
+      if(!entry.team&&!entry.windowOnly&&!entry.objects.length&&!entry.localFiles.length&&!entry.files.some(Boolean))pickerActions.push({
         icon:MessageSquare,label:discussion?'切回工作':'仅讨论',hint:'本轮只交流，不执行工作',
         run:()=>changeDraft({discussionOnly:!discussion},side)});
       if(!entry.text.trim()&&(entry.quotes.length||transferableRequest()))
@@ -1838,13 +1857,16 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
     const answerDraft=answerDrafts[destination];
     const question=answerDraft&&room?.messages.find(message=>message.id===answerDraft.id&&message.choice&&!message.choice.answer_id);
     const inputDisabled=blocked&&(onWork||!chatSend.sending)||!room||(!chatOnly&&workData?.chatId!==view.chatId&&!workError);
-    const addLocalFiles=onWork||!allowReferences||inputDisabled||question?undefined:(selected:File[])=>{
+    const progress=transfer?.destination===destination?transfer:undefined;
+    const addLocalFiles=discussion||!allowReferences||inputDisabled||question?undefined:(selected:File[],folders:string[]=[])=>{
       setToolsFor(undefined);
       const project=pure?null:chat.project_id;
-      const localFiles=[...entry.localFiles,...selected.map(file=>({file,project}))];
+      const valid=selected.filter(file=>Number.isSafeInteger(file.size)&&file.size>0);
+      const localFiles=[...entry.localFiles,...valid.map(file=>({file,project}))];
       const error=selected.length?checkAttachments(localFiles,entry.objects.length,project):'请拖入文件，文件夹不能直接添加。';
-      setActionError(error);
-      if(error)return;
+      const skipped=[...folders,...selected.filter(file=>!valid.includes(file)).map(file=>file.name)];
+      setActionError(error||(skipped.length?'已跳过文件夹、空文件或不可用的文件 · '+skipped.join('、'):''));
+      if(error||!valid.length)return;
       changeDraft({localFiles},side);
       inputs.current[side]?.focus({preventScroll:true});
     };
@@ -1880,7 +1902,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
     const modelSummary=activeModel?[modelName(activeModel.model),activeModel.connection_id.startsWith('chat-api:')?'API':effortLabel(activeModel.effort)+(activeModel.tier==='fast'?' · 快速':'')].join(' · '):
       !isWork&&!onWork&&mentions.length>1?mentions.length+' 位伙伴 · 模型与思考':'模型与思考';
     return <section key={side} id={side==='chat'?'workspace-width-target-split':undefined} className="pane" data-pane={side} aria-label={onWork?'Work 显示区':'Chat 显示区'}
-      {...(!onWork&&chatFileDrop(addLocalFiles))}
+      {...chatFileDrop(addLocalFiles)}
       onFocusCapture={()=>setFocusedSide(side)} onPointerDownCapture={()=>setFocusedSide(side)}>
       <header className="panehead">
         {onWork?<span className="av work-avatar" aria-hidden="true"><ClipboardList/></span>:<WorkspaceAvatar provider={view.channel}/>}
@@ -2014,6 +2036,11 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
           <a href="#settings/partners/add">{partnerName(question.member.provider)} 未安装，重新安装后可回答</a>}
           <span className="spacer"/><IconButton className="send" type="submit" label="发送回答" disabled={!canAnswer(question)||!answerDraft.text.trim()}><ArrowUp/></IconButton></div>
       </form>:<form className="composer" aria-label={onWork?'Work 消息':'Chat 消息'} onSubmit={event=>{setToolsFor(undefined);submit(event,side);}}
+        onPasteCapture={event=>{
+          if(!addLocalFiles||event.target!==inputs.current[side]||!event.clipboardData.files.length)return;
+          event.preventDefault();
+          addLocalFiles(Array.from(event.clipboardData.files));
+        }}
         onKeyDown={event=>{
           if(event.key==='Escape'&&!event.defaultPrevented&&(toolsOpen||taskOptions.current[side]?.open)){event.preventDefault();closeOptions();}
           if(event.target===inputs.current[side]&&event.ctrlKey&&!event.altKey&&!event.shiftKey&&event.key.toLowerCase()==='u'&&allowReferences&&!blocked){
@@ -2031,8 +2058,9 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
         {(entry.quotes.length>0||entry.objects.length>0||entry.localFiles.length>0)&&<div className="wd-draft-references">
           {entry.localFiles.map(({file,project},index)=><div className="quotechip" key={'local:'+index+':'+file.name}>
             <DraftFileBadge name={file.name} local={file}/>
-            <DraftFileName name={file.name} local={project?'本机文件 · 发送时复制到项目':'本机文件 · 随本条消息发送'}/><small>{fileSize(file.size)}</small>
-            <IconButton label="移除文件引用" onClick={()=>{setActionError('');changeDraft({localFiles:entry.localFiles.filter((_,i)=>index!==i)},side);}}><X/></IconButton>
+            <DraftFileName name={file.name} local={projectCopy(entry.localFiles[index])?'已复制到项目 · '+projectCopy(entry.localFiles[index])!.file:
+              project?'本机文件 · 发送时复制到项目':'本机文件 · 随本条消息发送'}/><small>{fileSize(file.size)}</small>
+            <IconButton label="移除文件引用" disabled={!!progress} onClick={()=>{setActionError('');changeDraft({localFiles:entry.localFiles.filter((_,i)=>index!==i)},side);}}><X/></IconButton>
           </div>)}
           {entry.quotes.map(quote=>{
             const origin=quote.chat_id&&data?.chats.find(item=>item.id===quote.chat_id)?.title;
@@ -2043,9 +2071,18 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
           {entry.objects.map((item,index)=><div className="quotechip" key={JSON.stringify(item)}>{onWork?<FileText/>:<DraftFileBadge name={item.file}/>}
             <DraftFileName object={item} name={entry.objects.some(other=>other.file!==item.file&&other.file.split('/').pop()===item.file.split('/').pop())?
               item.file:item.file.split('/').pop()||item.file}/>
-            {item.kind!=='file'&&<small className="wd-draft-version">{item.sha256.slice(0,8)}</small>}
-            <IconButton label="移除文件引用" onClick={()=>changeDraft({objects:entry.objects.filter((_,i)=>index!==i)},side)}><X/></IconButton></div>)}
+            {item.kind!=='file'?<small className="wd-draft-version">{item.sha256.slice(0,8)}</small>:
+              item.bytes!=null&&<small>{fileSize(item.bytes)}{item.storage==='project'?' · 引用原件':''}</small>}
+            <IconButton label="移除文件引用" disabled={!!progress} onClick={()=>changeDraft({objects:entry.objects.filter((_,i)=>index!==i)},side)}><X/></IconButton></div>)}
         </div>}
+        {progress?<div className="wd-attachment-transfer" role="status">
+          <span className="cut" title={progress.name}>{progress.loaded===progress.total?'正在确认文件':'正在导入'} {progress.index+1}/{entry.localFiles.length} · {progress.name}</span>
+          <span>{fileSize(progress.loaded)} / {fileSize(progress.total)}</span>
+          <button type="button" className="chip" onClick={()=>importing.current?.abort()}>取消发送</button>
+          <progress aria-label="附件导入进度" value={progress.loaded} max={progress.total}/>
+        </div>:streamAttachments(entry.localFiles,pure?null:chat.project_id)&&<small className="wd-attachment-space">
+          本机文件 · {pure?'发送时保留此版':'发送时复制到项目'} · 共 {fileSize(attachmentBytes(entry.localFiles))}，导入时需额外临时空间
+        </small>}
         {entry.handoff&&entry.files.map(file=><div className="quotechip" key={file}><FolderClosed/><span className="cut">编辑 {file}</span>
           <IconButton label="移除编辑目标" onClick={()=>changeDraft({files:entry.files.filter(item=>item!==file)},side)}><X/></IconButton></div>)}
         {starting&&<WorkspaceProjectPicker projects={projectRows.filter(p=>p.id===intendedProject||!projectArchived(p))} intended={intendedProject} disabled={blocked}

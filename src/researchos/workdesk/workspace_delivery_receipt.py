@@ -50,7 +50,7 @@ def independent(service, db, work, attempt_id):
     manifest = delivery_manifest(work, version)
     for name in version.get('file_order') or manifest:
         entry = manifest[name]
-        files.append({'file': name, 'sha256': entry['sha256']})
+        files.append({'file': name, 'sha256': entry['sha256'], 'bytes': entry['bytes']})
         original = before.get(name)
         if not original or original['sha256'] != entry['sha256']:
             steps.append({'provider': provider, 'label': ('更新' if original else '新建') + ' ' + name,
@@ -82,7 +82,7 @@ def current_names(service, db, work, attempt, answer):
     return [name for name in names if name not in manifest]
 
 
-def current_file(service, work_id, attempt_id, name):
+def current_file(service, work_id, attempt_id, name, *, metadata=False):
     with service.store.read() as db:
         work = service.collaboration.get(db, KIND, work_id)
         preview = independent(service, db, work, attempt_id)
@@ -90,6 +90,8 @@ def current_file(service, work_id, attempt_id, name):
             raise ValueError('此回合未核实该工作区文件。')
         project = service.file_inspector.project(db, work['project_id'])
         workspace.select_files(project['root'], [name], service.locations.data, directories=False)
+        if metadata:
+            return workspace.describe_file(project['root'], name)
         return present_blob(workspace.read_blob(project['root'], name), objects=True)
 
 
@@ -121,7 +123,7 @@ def cooperative(service, db, work_id, attempt_id):
                       'at': result.get('ended_at') or run['created']})
         if entry['key'] == 'deliver' and attempt['id'] == attempt_id:
             final = (task['spec']['provider'], delivered_answer(db, attempt), result.get('delivery_report'),
-                     [{'file': name, 'sha256': row['sha256'], 'run_id': run['id']}
+                     [{'file': name, 'sha256': row['sha256'], 'bytes': row['bytes'], 'run_id': run['id']}
                       for name, row in entry['manifest'].items() if name == contract.get('output')])
     if not final:
         return None

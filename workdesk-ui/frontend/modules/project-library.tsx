@@ -2,9 +2,11 @@ import {useEffect,useState,useSyncExternalStore} from 'react';
 import {ChevronRight,Download,FileText,Folder,History,RefreshCw,Search} from 'lucide-react';
 import {Button} from '../components/ui/button';
 import {coreClient} from '../core/client';
-import {FileAnchor,FileSurface} from '../components/file-actions';
+import {FileAnchor,FileSurface,FileTools} from '../components/file-actions';
 import {canConvertFile} from "../core/document-form";
-import {uploadWorkspaceFile,projectFile,FileObjectContents,downloadWorkspaceFile,type WorkspaceFilePreview} from './workspace-file-sidebar';
+import {projectFile,downloadWorkspaceFile} from './workspace-file-sidebar';
+import {fileSize as formatSize,inlineFileLimit,uploadWorkspaceFile} from '../components/file-transfer';
+import {FilePreview,type WorkspaceFilePreview} from './workspace-preview';
 import type {Project} from './workspace-chat-data';
 import './project-library.css';
 
@@ -13,7 +15,6 @@ type Snapshot={kind:string;name:string;source:string;task_id?:string;bytes:numbe
   version:{kind:string;source:string;entry:string;sha256:string}};
 type MaterialPage={materials:Snapshot[];cursor:string;has_more:boolean};
 const href=(project_id:string,params:Record<string,string>={})=>'#resources/library?'+new URLSearchParams({project_id,...params});
-const formatSize=(bytes:number)=>bytes<1024?bytes+' B':bytes<1048576?(bytes/1024).toFixed(1)+' KB':(bytes/1048576).toFixed(1)+' MB';
 const matches=(name:string,query:string)=>name.toLocaleLowerCase().includes(query.trim().toLocaleLowerCase());
 const message=(e:unknown)=>e instanceof Error?e.message:'读取资料失败。';
 
@@ -38,7 +39,7 @@ function Filter({value,onChange,label}:{value:string;onChange:(s:string)=>void;l
 
 // A picker can span directories. Keep in-flight imports and selections with the
 // exact project even if the user changes routes while the OS dialog is open.
-type Pick={files:string[];busy:string;error:string;saved:number};
+type Pick={files:string[];busy:string;error:string;saved:number;cancel?:()=>void};
 type SavedPick={id:string;revision:string;created:number;selected:{file:string;bytes:number;sha256:string}[]};
 const picks=new Map<string,Pick>();
 const listeners=new Set<()=>void>();
@@ -60,18 +61,31 @@ function Picker({project,refresh}:{project:string;refresh:()=>void}){
     if(pickFor(project).busy)return;
     amend(project,{busy:label,error:''});
     try{await action();}catch(e){amend(project,{error:message(e)});}
-    finally{amend(project,{busy:''});}
+    finally{amend(project,{busy:'',cancel:undefined});}
   }
   async function save(){
     await coreClient.command('file.selection-save',{project_id:project,files:pick.files});
     amend(project,{files:[],saved:pick.saved+1});setSaved(true);
   }
   async function add(items:File[]){
+    const controller=new AbortController(),{signal}=controller;
+    const total=items.reduce((sum,item)=>sum+item.size,0);
+    const issues:string[]=[];
+    amend(project,{cancel:()=>controller.abort()});
     try{
-      for(const item of items){
-        const {file}=await uploadWorkspaceFile(project,item);
-        amend(project,{files:[...new Set([...pickFor(project).files,file])]});
+      for(const [index,item] of items.entries()){
+        if(signal.aborted)break;
+        try{
+          const {file}=await uploadWorkspaceFile(project,item,{signal,stream:total>4*inlineFileLimit,
+            progress:(loaded,size)=>amend(project,{busy:'正在导入 '+(index+1)+'/'+items.length+' · '+item.name+' · '+formatSize(loaded)+' / '+formatSize(size)})});
+          amend(project,{files:[...new Set([...pickFor(project).files,file])]});
+        }catch(error){
+          if(!signal.aborted)issues.push(item.name+' · '+message(error));
+          if(coreClient.uncertainCommands().length)break;
+        }
       }
+      if(signal.aborted)issues.push('已停止导入，已复制到项目的文件仍保留。');
+      if(issues.length)amend(project,{error:issues.join('　')});
     }finally{refresh();}
   }
   function draft(row:SavedPick){
@@ -94,8 +108,8 @@ function Picker({project,refresh}:{project:string;refresh:()=>void}){
         <Button variant="ghost" size="sm" disabled={!!pick.busy} onClick={()=>amend(project,{files:[],error:''})}>清空选择</Button>
       </>}
     </div>
-    <p className="pl-note">导入副本保存到项目的 workdesk-inputs，每个文件最多 8 MB。</p>
-    {pick.busy&&<p role="status">{pick.busy}</p>}
+    <p className="pl-note">导入副本保存到项目的 workdesk-inputs 文件夹。</p>
+    {pick.busy&&<p role="status">{pick.busy} {pick.cancel&&<Button size="sm" variant="outline" onClick={pick.cancel}>取消导入</Button>}</p>}
     {pick.error&&<p className="wd-resource-error" role="alert">{pick.error}</p>}
     {pick.files.length>0&&<details><summary>查看所选路径</summary>{pick.files.map(f=><label key={f}>
       <input type="checkbox" checked disabled={!!pick.busy} onChange={()=>toggle(project,f)}/> {f}</label>)}</details>}
@@ -143,30 +157,25 @@ function CurrentFile({project,file,revision}:{project:string;file:string;revisio
   function tools(params:object){
     window.dispatchEvent(new CustomEvent('workdesk-document-tools',{detail:{project_id:project,...params}}));
   }
-  const [sheet,setSheet]=useState<string>();
-  const content=useListing<WorkspaceFilePreview & {bytes:number}>('v1/file-inspect?'+new URLSearchParams({
-    project,file,objects:'1',...(sheet===undefined?{}:{sheet}),
-  }),revision);
-  if(!content)return <p role="status">正在打开文件…</p>;
-  const preview=content.data;
-  if(!preview||preview.file!==file)return <p className="wd-resource-error" role="alert">{content.error||'文件路径已变化，请返回目录重新选择。'}</p>;
-  return <section className="pl-preview" aria-label="当前项目文件" aria-busy={content.refreshing}>
+  const [preview,setPreview]=useState<WorkspaceFilePreview>();
+  const actions=projectFile(project,file,preview);
+  return <section className="pl-preview" aria-label="当前项目文件">
     <header>
       <h2>{file.split('/').at(-1)}</h2>
-      <span title={'SHA-256 '+preview.sha256}>{formatSize(preview.bytes)}</span>
-      <Button variant="outline" size="sm" disabled={content.refreshing} onClick={async()=>{
+      <FileTools file={actions} label="下载文件"/>
+      {preview&&<>
+      <Button variant="outline" size="sm" onClick={async()=>{
         setOpenError('');
         try{await coreClient.request('open-project-file',{method:'POST',headers:{'Content-Type':'application/json'},
           body:JSON.stringify({project_id:project,file,sha256:preview.sha256})});}catch(e){setOpenError(message(e));}
       }}>在本机打开</Button>
       {preview.kind==='pdf'&&<Button variant="outline" size="sm" onClick={()=>tools({merge_pdf:file})}>合并 PDF</Button>}
       {canConvertFile(file)&&<Button variant="outline" size="sm" onClick={()=>tools({convert_file:{file,sha256:preview.sha256}})}>转换文件格式</Button>}
-      {(preview.data!==undefined||preview.kind==='text')&&
-        <Button type="button" variant="outline" size="sm" disabled={content.refreshing} onClick={()=>downloadWorkspaceFile(preview)}><Download/>下载文件</Button>}
+      </>}
     </header>
     {openError&&<p role="alert">{openError}</p>}
-    <FileSurface file={projectFile(project,file,preview)}>
-      <FileObjectContents key={preview.sha256} preview={preview} onSheet={setSheet}/>
+    <FileSurface file={actions}>
+      <FilePreview key={revision} fileRef={projectFile(project,file).ref} onPreview={setPreview}/>
     </FileSurface>
   </section>;
 }
@@ -304,7 +313,7 @@ export function ProjectLibrary({route}:{route:string}) {
           </span>)}
         </nav>}
         {!file&&<Picker key={project.id} project={project.id} refresh={()=>refresh(n=>n+1)}/>}
-        {file?<CurrentFile key={route} project={project.id} file={file} revision={catalog.revision}/>:<CurrentFolder key={route} project={project.id} folder={folder} revision={catalog.revision}/>}
+        {file?<CurrentFile key={route+catalog.revision} project={project.id} file={file} revision={catalog.revision}/>:<CurrentFolder key={route} project={project.id} folder={folder} revision={catalog.revision}/>}
       </>}
     </>}
   </div>;

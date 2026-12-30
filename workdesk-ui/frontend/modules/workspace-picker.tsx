@@ -4,45 +4,70 @@ import {coreClient} from '../core/client';
 import {partnerIds} from '../lib/partner-labels';
 import {messageAuthor,quoteRange,roomName,type CapturedQuote,type ChatRead,type WorkspaceChat} from './workspace-chat-data';
 import {capabilityKey,workspaceSkillOptions,type WorkspaceMethod} from './workspace-methods';
-import {encodeWorkspaceFile,uploadWorkspaceFile,type WorkspaceObjectReference} from './workspace-file-sidebar';
+import type {WorkspaceObjectReference} from './workspace-file-sidebar';
+import {cancelUpload,encodeWorkspaceFile,fileSize,inlineFileLimit,uploadWorkspaceFile,type Upload as UploadedFile} from '../components/file-transfer';
 import {matchingChats} from './workspace-units';
 import './workspace-picker.css';
 
 type Category='all'|'chat'|'skill'|'file';
 type Directory={files:{file:string;name:string;directory:boolean;bytes:number|null}[];limited?:boolean};
-type FileVersion={file:string;sha256:string;bytes:number};
+type FileVersion=Pick<WorkspaceObjectReference,'file'|'sha256'|'bytes'|'storage'>;
 export type LocalAttachment={file:File;project:string|null};
+export type AttachmentProgress={name:string;index:number;loaded:number;total:number};
 const uploaded=new WeakMap<LocalAttachment,WorkspaceObjectReference>();
+export const projectCopy=(item:LocalAttachment)=>uploaded.get(item);
+export const attachmentBytes=(files:LocalAttachment[])=>files.reduce((size,item)=>size+item.file.size,0);
+export const streamAttachments=(files:LocalAttachment[],project:string|null)=>
+  files.some(({file})=>file.size>inlineFileLimit)||attachmentBytes(files)>(project?4:1)*inlineFileLimit;
+export const objectWire=(objects:WorkspaceObjectReference[])=>objects.map(({bytes,storage,...object})=>object);
 
 export function checkAttachments(files:LocalAttachment[],references:number,project:string|null){
   if(files.length+references>8)return '每条消息最多添加 8 个文件或文件引用。';
   if(!project&&references)return '独立聊天的本机附件不能和项目文件引用一起发送。';
   if(files.some(item=>item.project!==project))return '聊天所属项目已变化，请移除本机附件后重新添加。';
-  if(files.some(({file})=>!file.size||file.size>8*1024*1024))return '请选择 1 字节至 8 MiB 的非空文件。';
-  const limit=project?32:8;
-  if(files.reduce((size,item)=>size+item.file.size,0)>limit*1024*1024)return '本条消息的附件合计不能超过 '+limit+' MiB。';
+  if(files.some(({file})=>!Number.isSafeInteger(file.size)||file.size<=0))return '请选择非空文件。';
   return '';
 }
 
 // Keep native File handles in the draft. Only an explicit send can copy files into a project.
-export async function prepareAttachments(files:LocalAttachment[],objects:WorkspaceObjectReference[],project:string|null){
+export async function prepareAttachments(files:LocalAttachment[],objects:WorkspaceObjectReference[],project:string|null,
+  signal:AbortSignal,report:(info:AttachmentProgress)=>void){
   const issue=checkAttachments(files,objects.length,project);
   if(issue)throw Error(issue);
-  if(!project)return {local_files:await Promise.all(files.map(item=>encodeWorkspaceFile(item.file)))};
-  const references=objects.slice();
-  for(const item of files){
-    let reference=uploaded.get(item);
-    if(!reference){
-      const {file,sha256}=await uploadWorkspaceFile(project,item.file);
-      reference={kind:'file',file,sha256};
-      uploaded.set(item,reference);
+  const total=attachmentBytes(files);
+  // A large project file uses its own stream. Only switch the whole selection
+  // when the aggregate exceeds the corresponding inline channel's limit.
+  const stream=total>(project?4:1)*inlineFileLimit;
+  const references=objectWire(objects),local_files:UploadedFile[]=[];
+  let completed=0,name='';
+  try{
+    for(const [index,item] of files.entries()){
+      signal.throwIfAborted();
+      name=item.file.name;
+      const progress=(n:number)=>report({name,index,loaded:completed+n,total});
+      if(!project)local_files.push(await encodeWorkspaceFile(item.file,{stream,signal,progress}));
+      else{
+        let reference=uploaded.get(item);
+        if(!reference){
+          const {file,sha256}=await uploadWorkspaceFile(project,item.file,{stream,signal,progress});
+          reference={kind:'file',file,sha256};
+          uploaded.set(item,reference);
+        }
+        references.push(reference);
+      }
+      completed+=item.file.size;
     }
-    references.push(reference);
+    signal.throwIfAborted();
+    return project?{object_references:references}:{local_files};
+  }catch(error){
+    for(const item of local_files)if(item.upload_id)void cancelUpload(item.upload_id);
+    const copied=files.filter(item=>uploaded.has(item)).length;
+    const reason=signal.aborted?'已取消发送。':'「'+name+'」'+errorText(error);
+    throw Error(reason+'草稿已保留。'+(copied?'已复制到项目的 '+copied+' 个文件仍保留，重试时复用。':''));
   }
-  return {object_references:references};
 }
 
-export function chatFileDrop(add?: (files:File[])=>void){
+export function chatFileDrop(add?: (files:File[],folders?:string[])=>void){
   function accept(event:DragEvent<HTMLElement>){
     if(!event.dataTransfer.types.includes('Files'))return false;
     event.preventDefault();
@@ -62,8 +87,15 @@ export function chatFileDrop(add?: (files:File[])=>void){
       delete event.currentTarget.dataset.fileDrop;
       if(!accept(event)||!add)return;
       const data=event.dataTransfer;
-      const folder=Array.from(data.items).some(item=>item.kind==='file'&&item.webkitGetAsEntry?.()?.isDirectory);
-      add(folder?[]:Array.from(data.files));
+      const entries=Array.from(data.items).filter(item=>item.kind==='file');
+      const folders:string[]=[],files:File[]=[];
+      for(const item of entries){
+        const entry=item.webkitGetAsEntry?.();
+        if(entry?.isDirectory){folders.push(entry.name);continue;}
+        const file=item.getAsFile();
+        if(file)files.push(file);
+      }
+      add(entries.length?files:Array.from(data.files),folders);
     },
   };
 }
@@ -80,7 +112,6 @@ type Props={
 };
 const tabs:Record<Category,string>={all:'全部',chat:'聊天',skill:'技能',file:'文件'};
 const normalize=(value:string)=>value.normalize('NFKC').toLowerCase().trim();
-export const fileSize=(size:number)=>size<1024?size+' B':size<1048576?Math.ceil(size/1024)+' KB':(size/1048576).toFixed(1)+' MB';
 const errorText=(error:unknown)=>error instanceof Error?error.message:'读取失败，请重试。';
 const readDirectory=(url:string,signal:AbortSignal)=>coreClient.request<Directory>(url,{signal});
 const readConversation=(url:string,signal:AbortSignal)=>coreClient.request<ChatRead>(url,{signal});
@@ -160,24 +191,23 @@ export function WorkspacePicker({startFiles,startChat,project,projectName,chats,
     else if(!all&&!startChat)go('all');
     else dismiss(true);
   }
-  async function attach(item:File|string,sourceFolder?:string){
+  async function attach(item:string,sourceFolder?:string){
     if(!project||busy)return;
     const staged=localFiles?.count||0;
     if(objects.length+staged>=8){setError('最多引用 8 个文件对象，请先移除一项。');return;}
     setError('');setBusy(true);
     try{
-      const files=typeof item==='string'?(await coreClient.command<{selected:FileVersion[]}>('work.files-select',{project_id:project,files:[item],purpose:'reference'})).receipt.selected:
-        [await uploadWorkspaceFile(project,item)];
+      const files=(await coreClient.command<{selected:FileVersion[]}>('work.files-select',{project_id:project,files:[item],purpose:'reference'})).receipt.selected;
       if(!files?.length)throw Error('此处没有可引用的文件。');
       if(!files.every(f=>typeof f.file==='string'&&/^[a-f0-9]{64}$/i.test(f.sha256)))throw Error('文件缺少版本信息，请重新选择。');
       const names=new Set(files.map(file=>file.file));
       const retained=objects.filter(obj=>obj.kind!=='file'||!names.has(obj.file));
       if(retained.length+files.length+staged>8)throw Error('选中了 '+files.length+' 个文件，每条消息最多引用 8 项。请进入文件夹单独选择。');
-      const additions=files.map(({file,sha256})=>{
+      const additions=files.map(({file,sha256,storage,bytes})=>{
         // Picking the same file again updates its version without splitting a selected folder.
         const previous=objects.find(ref=>ref.kind==='file'&&ref.file===file);
         const folder=sourceFolder||(previous?.kind==='file'?previous.folder:undefined);
-        return {kind:'file' as const,file,sha256,...(folder?{folder}:{})};
+        return {kind:'file' as const,file,sha256,storage,bytes,...(folder?{folder}:{})};
       });
       if(root.current?.isConnected){update({objects:[...retained,...additions]});dismiss(true);}
     }catch(reason){setError(errorText(reason));}finally{setBusy(false);}
@@ -246,7 +276,7 @@ export function WorkspacePicker({startFiles,startChat,project,projectName,chats,
   }
   if(allowReferences&&(tab==='file'||searchAll)){
     if(localFiles&&!folder&&(q?matches('导入本机文件'):!all)){
-      rows.push({key:'upload',icon:Upload,label:'导入本机文件',hint:localFiles.independent?'随消息发送，合计最多 8 MiB':'发送时复制到项目并引用',run:()=>local.current?.click()});
+      rows.push({key:'upload',icon:Upload,label:'导入本机文件',hint:localFiles.independent?'发送后保留此版':'发送时复制到项目并引用',run:()=>local.current?.click()});
     }
     if(!project){
       if(!all){
@@ -256,7 +286,6 @@ export function WorkspacePicker({startFiles,startChat,project,projectName,chats,
     }else{
       if(!all&&!q){
         if(folder)rows.push({key:'folder',icon:FolderPlus,label:'引用此文件夹',hint:'包含子文件夹，最多 8 个文件',run:()=>void attach(folder,folder)});
-        else if(!localFiles)rows.push({key:'upload',icon:Upload,label:'导入本机文件',hint:'复制到项目并引用',run:()=>local.current?.click()});
       }
       if(!directory)notices.push('正在读取文件…');
       else if(directory.error)notices.push(directory.error);
@@ -265,7 +294,7 @@ export function WorkspacePicker({startFiles,startChat,project,projectName,chats,
         for(const entry of files){
           const {file,directory:dir,name,bytes}=entry;
           rows.push({key:'file:'+file,group:group('文件和文件夹'),icon:dir?Folder:FileText,label:name,title:file,next:dir,
-            hint:dir?'文件夹':bytes==null?'':fileSize(bytes),run:()=>dir?go('file',file):void attach(file)});
+            hint:dir?'文件夹':bytes==null?'':fileSize(bytes)+(bytes>inlineFileLimit?' · 引用原件':''),run:()=>dir?go('file',file):void attach(file)});
         }
         if(!all&&!files.length)notices.push(q?'当前文件夹中没有匹配项':'当前文件夹为空');
         if(directory.data?.limited)notices.push('仅显示当前目录的前 500 项。');
@@ -326,7 +355,6 @@ export function WorkspacePicker({startFiles,startChat,project,projectName,chats,
       const selected=Array.from(event.currentTarget.files||[]);event.currentTarget.value='';
       if(!selected.length)return;
       if(localFiles){dismiss(true);localFiles.add(selected);}
-      else void attach(selected[0]);
     }}/>
     <div id={id} className="wd-pick-list">
       {rows.map(({key,icon:Icon,group,label,hint,shortcut,selected,title,next,run},i)=>

@@ -124,7 +124,9 @@ class WorkArtifacts:
         return {k: row[k] for k in ('id', 'version')} if row else None
 
     def folder(self, row):
-        return self.s.locations.data / 'results' / ('unit-' + row['id'].split(':')[-1]) / 'files'
+        from .workspace_objects import retained_root
+        root = retained_root(self.s) if row['snapshot'].get('storage') == 'retained' else self.s.locations.data
+        return workspace.plain(root / 'results' / ('unit-' + row['id'].split(':')[-1]) / 'files', root, missing=True)
 
     def unit(self, db, run):
         plan = self.s.collaboration.get(db, 'teamwork_plan', run['plan_id'])
@@ -133,7 +135,7 @@ class WorkArtifacts:
             raise ValueError('文件产物单元版本不一致。')
         return unit
 
-    def workspace_preview(self, item_id, run_id, name, sha256, sheet=None):
+    def workspace_preview(self, item_id, run_id, name, sha256, sheet=None, *, metadata=False):
         """Use a declared workspace attachment, never a path in the live project."""
         from .workspace_collaboration import for_item
         if not isinstance(sha256, str) or not re.fullmatch(r'[a-f0-9]{64}', sha256):
@@ -148,9 +150,9 @@ class WorkArtifacts:
                 raise ValueError('文件不属于本次协作。')
             self.s.work_records.guard(db, 'item', item_id)
             self.s.work_records.guard(db, 'task', run['task_id'])
-        return self.preview(item_id, run_id, row['version'], name, object_hash=sha256, sheet=sheet)
+        return self.preview(item_id, run_id, row['version'], name, object_hash=sha256, sheet=sheet, metadata=metadata)
 
-    def preview(self, item_id, run_id, version, name, *, object_hash=None, sheet=None):
+    def preview(self, item_id, run_id, version, name, *, object_hash=None, sheet=None, metadata=False):
         from .result_records import preview_file
 
         if not isinstance(version, str) or not re.fullmatch(r'[a-f0-9]{64}', version):
@@ -172,6 +174,9 @@ class WorkArtifacts:
             expected = snapshot['manifest'].get(name)
             if not expected or name not in self.unit(db, run).get('outputs', []):
                 raise ValueError('文件不属于此固定成果版本。')
+        if metadata:
+            from .workspace_objects import checked_record
+            return checked_record(self.folder(row), name, expected)
         if object_hash is not None:
             from .workspace_objects import checked_blob, present_blob
             if expected['sha256'] != object_hash:
@@ -272,10 +277,8 @@ class WorkArtifacts:
         for name in unit['outputs']:
             try:
                 workspace.select_files(root, [name], self.s.locations.data)
-                records[name] = workspace.read_blob(root, name)
+                records[name] = workspace.describe_file(root, name)
                 total_bytes += records[name]['bytes']
-                if total_bytes > workspace.MAX_ATTACHMENT_TOTAL:
-                    raise ValueError('文件产物合计超过32MB。')
             except ValueError as exc:
                 if (record_missing or plan.get('pdca')) and str(exc) == '文件不存在。':
                     missing.append(name)
@@ -288,15 +291,22 @@ class WorkArtifacts:
             if c['file'] in missing:
                 observations.append({'definition': c, 'passed': False, 'missing': True})
                 continue
-            raw = records[c['file']]['raw']; passed = False
+            record = records[c['file']]
+            limit = workspace.MAX_BINARY if c['kind'] == 'json_parse' else workspace.MAX_FILE
+            if c['kind'] == 'nonempty':
+                observations.append({'definition': c, 'passed': record['bytes'] > 0})
+                continue
+            if record['bytes'] > limit:
+                observations.append({'definition': c, 'passed': False, 'byte_limit': limit})
+                continue
+            raw = workspace.read_blob(root, c['file'], limit)['raw']
+            passed = False
             if c['kind'] == 'json_parse':
                 observations.append(json_observation(raw, c, expanded=True))
                 continue
             measurement = {}
             try:
-                if c['kind'] == 'nonempty':
-                    passed = bool(raw)
-                elif len(raw) <= workspace.MAX_FILE:
+                if len(raw) <= workspace.MAX_FILE:
                     if c['kind'] == 'utf8_section_length':
                         text = raw.decode('utf-8-sig')
                         count = section_length(text, c)
@@ -324,6 +334,8 @@ class WorkArtifacts:
                     'check_status': 'FAIL' if missing else
                     (('PASS' if all(o['passed'] for o in observations) else 'FAIL') if observations else 'NOT_RECORDED'),
                     **({'missing_outputs': missing} if missing else {})}
+        if total_bytes > workspace.MAX_ATTACHMENT_TOTAL or any(f['bytes'] > workspace.MAX_BINARY for f in manifest.values()):
+            snapshot['storage'] = 'retained'
         version = digest(snapshot)
         row = {'id': 'unit-artifact:' + version, 'version': version, 'snapshot': snapshot,
                'item_id': item['id'], 'created': time.time(), 'command_id': self.s.command_identity}
@@ -333,11 +345,11 @@ class WorkArtifacts:
             if workspace.current_manifest(folder, manifest) != manifest:
                 raise ValueError('已有产物快照已变化，不能覆盖。')
         else:
+            if snapshot.get('storage') == 'retained':
+                self.s.workspace_chats.locations.space.guard(db, item['project_id'], root, asset_growth=total_bytes)
             with tempfile.TemporaryDirectory(dir=folder.parent, prefix='capture-') as temporary:
-                staging = Path(temporary) / 'files'; staging.mkdir()
-                for name, r in records.items():
-                    target = workspace.io_path(staging / name); target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_bytes(r['raw'])
+                staging = Path(temporary) / 'files'
+                workspace.copy_manifest(root, staging, manifest)
                 os.replace(staging, folder)
         if workspace.current_manifest(root, manifest) != manifest:
             raise ValueError('项目产物在保存期间已变化；未登记检查。')

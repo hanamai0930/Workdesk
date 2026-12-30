@@ -137,9 +137,16 @@ def route(service, db, member, *, execution=False):
     return member
 
 
-def has_uploaded_files(message):
-    return any(ref.get('kind') == 'file' and ref['file'].startswith('workdesk-inputs/')
-               for ref in message.get('object_references', ()))
+def has_native_files(message):
+    from .workspace_objects import NATIVE_LOCATORS
+    refs = message.get('object_references')
+    return isinstance(refs, list) and any(isinstance(ref, dict) and isinstance(ref.get('kind'), str)
+                                          and ref['kind'] in NATIVE_LOCATORS for ref in refs)
+
+
+def require_text_only(message):
+    if 'local_files' in message or has_native_files(message):
+        raise ValueError('纯文字 API 无法读取本机附件或项目文件，请选择支持文件读取的工作端或移除附件。')
 
 
 def after_no_send(service, db, room, request, attempt, result):
@@ -151,7 +158,7 @@ def after_no_send(service, db, room, request, attempt, result):
     question = next(m for m in room['messages'] if m['id'] == request['message_ids'][0])
     if question['location']['side'] != 'chat' or question.get('confirmed_first'):
         return None
-    if (has_uploaded_files(question) or
+    if (has_native_files(question) or
             question.get('object_references') and service.workspace_chats.locations.kind(db, room['project_id']) == 'pure'):
         # A text-only retry cannot deliver the attached bytes.
         return None
@@ -164,6 +171,8 @@ def after_no_send(service, db, room, request, attempt, result):
 
 
 def reserve(service, db, room, request):
+    question = next(m for m in room['messages'] if m['id'] == request['message_ids'][0])
+    require_text_only(question)
     member = request['member']
     partner = member['provider']
     issuer = ISSUERS[partner]
@@ -173,7 +182,6 @@ def reserve(service, db, room, request):
             or model not in chat_model_ids(db, issuer, binding, API_MODELS[issuer], key)):
         raise ValueError('排队期间 API 凭据或型号已变化，本条未发送。')
     prompt = service.discussion_rooms.prompt(db, room, request)
-    question = next(m for m in room['messages'] if m['id'] == request['message_ids'][0])
     from .plan_protocol import prepare as prepare_plan
     from .workspace_control import prepare_turn, management_enabled
     control = prepare_turn(question, request) if management_enabled(db) else ''

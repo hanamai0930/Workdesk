@@ -46,8 +46,10 @@ def reading(service, db, room, request, current):
     return None
 
 
-def guidance(db, project_id, kind):
+def guidance(db, project_id, kind, *, attachments=False):
     if kind == 'chat':
+        if attachments:
+            return '\n本轮只可读取本轮附件对应的 workspace_input 文件，不要读取其他本机文件、修改文件或派工。'
         return '\n本轮只在聊天中交流，不读取或改动本机文件。'
     root, = db.execute('SELECT root FROM projects WHERE id=?', (project_id,)).fetchone()
     return ('\n当前是讨论与安排阶段，工作目录仅供本轮暂存。不要创建或修改文件、运行计算、构建或测试。'

@@ -137,7 +137,7 @@ def eligible_files(task, attempt, paths, *, reference=False):
             if material and reference:
                 if Path(name).suffix.lower() not in code_evidence.CODE_SUFFIXES:
                     continue
-                if workspace.read_blob(root, name)['sha256'] == material['sha256']:
+                if workspace.describe_file(root, name)['sha256'] == material['sha256']:
                     continue
             file = workspace.io_path(workspace.plain(root / name, root))
             if file.is_file() and (not reference or attempt['started'] <= file.stat().st_mtime <= ended):
@@ -291,7 +291,6 @@ class Results:
         root=Path(attempt['workspace']);files,_=workspace.select_files(root,names,self.s.locations.data,directories=not finishing)
         manifest=workspace.current_manifest(root,files)
         if finishing and set(manifest)!=set(names):raise ValueError('未取得全部交付文件。')
-        if sum(f['bytes'] for f in manifest.values())>workspace.MAX_ATTACHMENT_TOTAL:raise ValueError('成果文件合计超过32MB，请减少选择。')
         answer=delivered_answer(db,attempt)
         if not manifest and not answer:raise ValueError('没有可保存的回复或成果文件。')
         identity='result:'+digest({'task':task['id'],'attempt':attempt['id'],'manifest':manifest,'answer':answer,'spec':task['spec_hash']})
@@ -301,13 +300,20 @@ class Results:
         # Regular Work is already in the project. Preserve only references and
         # content hashes there. Detached workspaces still need a handoff copy.
         direct = bool(project and Path(project[0]) == root)
+        size = sum(f['bytes'] for f in manifest.values())
+        retained = not direct and (size > workspace.MAX_ATTACHMENT_TOTAL or
+                                   any(f['bytes'] > workspace.MAX_BINARY for f in manifest.values()))
         folder = root
         if not direct:
-            folder=self.s.locations.data/'results'/identity.split(':')[1]/'files'
+            from .workspace_objects import retained_root
+            storage = retained_root(self.s) if retained else self.s.locations.data
+            folder=workspace.plain(storage/'results'/identity.split(':')[1]/'files', storage, missing=True)
             folder.parent.mkdir(parents=True,exist_ok=True)
             if folder.exists():
                 if workspace.current_manifest(folder,manifest)!=manifest:raise ValueError('已保存成果文件发生变化，请先检查。')
             else:
+                if retained:
+                    self.s.workspace_chats.locations.space.guard(db, task['project_id'], root, asset_growth=size)
                 with tempfile.TemporaryDirectory(dir=folder.parent,prefix='capture-') as temporary:
                     staging=Path(temporary)/'files'
                     workspace.copy_manifest(root,staging,manifest)
@@ -315,7 +321,7 @@ class Results:
         snapshot={'task_id':task['id'],'attempt_id':attempt['id'],'spec_hash':task['spec_hash'],'manifest':manifest,'answer':answer,
                   'baseline_manifest':{name:value for name,value in task['spec'].get('materials',{}).items() if name in manifest},
                   'configuration':{k:task['spec'].get(k) for k in ('provider','model','effort','tier','work_scene','access')},
-                  'native_checks':(attempt['result'] or {}).get('validation'),'storage':'project' if direct else 'handoff'}
+                  'native_checks':(attempt['result'] or {}).get('validation'),'storage':'project' if direct else 'retained' if retained else 'handoff'}
         if any(Path(n).suffix.lower() in code_evidence.CODE_SUFFIXES for n in manifest):
             snapshot['code_inputs'] = {n: version for n, version in task['spec'].get('materials', {}).items()
                                        if Path(n).suffix.lower() in code_evidence.CODE_SUFFIXES}
@@ -343,7 +349,9 @@ class Results:
         if row['snapshot'].get('storage') != 'project':
             if not re.fullmatch(r'result:[0-9a-f]{64}', row['id']):
                 raise ValueError('交付记录标识无效。')
-            return self.s.locations.data / 'results' / row['id'].split(':')[1] / 'files'
+            from .workspace_objects import retained_root
+            storage = retained_root(self.s) if row['snapshot'].get('storage') == 'retained' else self.s.locations.data
+            return workspace.plain(storage / 'results' / row['id'].split(':')[1] / 'files', storage)
         attempt = self.s.store.attempt(row['attempt_id'], db)
         if attempt['task_id'] != row['task_id']:
             raise ValueError('交付记录与运行任务不符。')

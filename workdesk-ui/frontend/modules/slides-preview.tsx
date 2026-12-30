@@ -32,13 +32,13 @@ async function readDeck(bytes: Uint8Array) {
 }
 
 export function SlidesPreview({file, bytes, onRevisePage}: {
-  file:ResultFile; bytes:Uint8Array; onRevisePage?: (page:number)=>void;
+  file?:ResultFile; bytes:Uint8Array; onRevisePage?: (page:number)=>void;
 }) {
   const [deck,setDeck]=useState<Awaited<ReturnType<typeof readDeck>>>();
   const [deckError,setDeckError]=useState('');
-  const [page,setPage]=useState(file.slide || file.pages?.[0]?.page || 1);
+  const [page,setPage]=useState(file?.slide || file?.pages?.[0]?.page || 1);
   const [view,setView]=useState<{page:number;url?:string;text?:string[];error?:string}>();
-  const render=file.pages?.find(item=>item.page===page)?.file;
+  const render=file?.pages?.find(item=>item.page===page)?.file;
   useEffect(()=>{
     let active=true;
     readDeck(bytes).then(value=>{if(active)setDeck(value);},e=>{if(active)setDeckError(e.message);});
@@ -64,7 +64,7 @@ export function SlidesPreview({file, bytes, onRevisePage}: {
     load().catch(e=>{if(!ctl.signal.aborted)setView({page,error:e.message});});
     return ()=>{ctl.abort();if(url)URL.revokeObjectURL(url);};
   },[deck,page,render]);
-  const options=deck?deck.slides.map((_,i)=>i+1):Array.from(new Set([page,...(file.pages||[]).map(item=>item.page)])).sort((a,b)=>a-b);
+  const options=deck?deck.slides.map((_,i)=>i+1):Array.from(new Set([page,...(file?.pages||[]).map(item=>item.page)])).sort((a,b)=>a-b);
   const current=view?.page===page?view:undefined;
   return <div className="wd-slide-preview" aria-label="演示文稿预览">
     <div className="wd-slide-controls"><select aria-label="选择幻灯片" value={page} onChange={e=>setPage(Number(e.target.value))}>

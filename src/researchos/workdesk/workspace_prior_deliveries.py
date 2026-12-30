@@ -1,14 +1,15 @@
 """Explicit selection of frozen files from visible independent Work deliveries."""
 import json
-from pathlib import PurePosixPath
-import re
 
 from . import memory_privacy, workspace
 from .workspace_work import delivery_attempts, delivery_manifest, display_title
 
 
 def supported(file, size):
-    return 0 <= size <= workspace.MAX_BINARY and re.fullmatch(r'\.[a-z0-9]{1,12}', PurePosixPath(file).suffix.lower())
+    try:
+        return type(size) is int and size >= 0 and workspace.relative(file) == file
+    except ValueError:
+        return False
 
 
 def catalog(service, chat_id, query=''):
@@ -35,7 +36,7 @@ def catalog(service, chat_id, query=''):
                 for file, record in delivery_manifest(work, version).items():
                     if not supported(file, record['bytes']) or needle not in ' '.join((file, projects[project], work['title'])).casefold():
                         continue
-                    items.append({'file':file, 'sha256':record['sha256'], 'project':projects[project],
+                    items.append({'file':file, 'sha256':record['sha256'], 'bytes':record['bytes'], 'project':projects[project],
                                   'title':work['title'], 'number':number, 'at':version['at'],
                                   'rank':0 if origin == chat_id else 1 if project == destination['project_id'] else 2,
                                   'version':{'id':work['id'], 'attempt_id':attempt, 'tab':'after'}})

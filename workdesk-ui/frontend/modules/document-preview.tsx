@@ -65,7 +65,7 @@ function WordTextPreview({source}:{source:DocumentSource}) {
     })}</div>;
 }
 
-export function PdfPreview({source,name,onReferencePage,initialPage}:{source:DocumentSource;name:string;onReferencePage?:(page:number)=>void;initialPage?:number}) {
+export function PdfPreview({source,name,onReferencePage,initialPage}:{source:DocumentSource|{url:string};name:string;onReferencePage?:(page:number)=>void;initialPage?:number}) {
   const [doc,setDoc]=useState<PDFDocumentProxy>();
   const [page,setPage]=useState(1);
   const [width,setWidth]=useState(0);
@@ -83,7 +83,10 @@ export function PdfPreview({source,name,onReferencePage,initialPage}:{source:Doc
       const [pdf,worker]=await Promise.all([import('pdfjs-dist'),import('pdfjs-dist/build/pdf.worker.min.mjs?url')]);
       if(!live)return;
       pdf.GlobalWorkerOptions.workerSrc=worker.default;
-      const loading=pdf.getDocument({data:bytesOf(source).slice(),isEvalSupported:false,useSystemFonts:true,useWasm:false});
+      const input=typeof source==='object'&&'url' in source
+        ?{url:source.url,disableStream:true,disableAutoFetch:true,rangeChunkSize:256*1024}
+        :{data:bytesOf(source as DocumentSource).slice()};
+      const loading=pdf.getDocument({...input,isEvalSupported:false,useSystemFonts:true,useWasm:false});
       close=()=>{void loading.destroy();};
       const loaded=await loading.promise;
       if(live){setPage(Math.min(loaded.numPages,Math.max(1,initialPage||1)));setDoc(loaded);}

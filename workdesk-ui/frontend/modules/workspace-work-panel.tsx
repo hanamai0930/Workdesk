@@ -13,12 +13,14 @@ import {WorkspaceApprovals} from './workspace-collaboration';
 import {WorkspaceAvatar} from './workspace-avatar';
 import {ReplyAttachments,WorkspaceFullRecord} from './workspace-full-record';
 import {WorkGoalButton} from './work-goal';
-import {DeliveryFiles,UnarchivedFiles} from './workspace-delivery-preview';
+import {deliveryLines,DeliveryFiles,UnarchivedFiles} from './workspace-delivery-preview';
 import {FileButton,FileSurface,FileTools} from '../components/file-actions';
-import {previewActions,FileObjectContents,WorkspaceObjectSource,type WorkspaceFilePreview,type WorkspaceObjectReference} from './workspace-file-sidebar';
+import {fileSize} from '../components/file-transfer';
+import {FilePreview} from './workspace-preview';
+import {previewActions,WorkspaceObjectSource,type WorkspaceFilePreview,type WorkspaceObjectReference} from './workspace-file-sidebar';
 import {reviewPending, restrictedMessage, type MessagePrivacy, effortLabel, quoteHref, quoteKey, roomName, stamp, workspaceHref, workState, type CapturedQuote, type Version, type View, type Work, type WorkDetail} from './workspace-chat-data';
 
-type FileEntry = {name:string; file:string; directory:boolean};
+type FileEntry = {name:string; file:string; directory:boolean;bytes?:number|null};
 const clock = new Intl.DateTimeFormat('zh-CN',{hour:'2-digit',minute:'2-digit',hour12:false});
 const permissionSummary:Record<string,string>={workspace:'请求批准',auto:'官方自动审核',full:'完全访问权限'};
 export type FileTarget = {file:string;sha256:string};
@@ -84,7 +86,7 @@ export function WorkspaceWorkTargets({projectId,targets,fixed,quiet,picking,onPi
             const selected=files.filter(Boolean);
             if(!selected.includes(entry.file))change([...selected,entry.file]);
             onPicked?.();
-          }}>{entry.name}{entry.directory?' /':''}</button>)}
+          }}>{entry.name}{entry.directory?' /':entry.bytes!=null?' · '+fileSize(entry.bytes):''}</button>)}
     </div>
   </div>;
   if(fixed&&quiet)return versionError?<p role="alert">{versionError} <button type="button" className="chip" onClick={()=>setRetry(value=>value+1)}>重新核对目标文件</button></p>:null;
@@ -110,7 +112,7 @@ export function WorkspaceWorkTargets({projectId,targets,fixed,quiet,picking,onPi
             change(files.map((name,i)=>i===slot?entry.file:name));
             if(picker.current)picker.current.open=false;
           }
-        }}>{entry.name}{entry.directory?' /':''}</Button>)}
+        }}>{entry.name}{entry.directory?' /':entry.bytes!=null?' · '+fileSize(entry.bytes):''}</Button>)}
         {fileError&&<p role="alert">{fileError}</p>}
       </div>
     </details>}
@@ -150,39 +152,20 @@ function VersionChecksum({sha256,current}:{sha256:string;current?:boolean}){
 
 function VersionFile({id,attempt,tab,version,onReference}:{id:string;attempt:string;tab:'before'|'after'|'current';
   version:Version;onReference?:(reference:WorkspaceObjectReference)=>void}) {
-  const [file,setFile]=useState<WorkspaceFilePreview>();
-  const [sheet,setSheet]=useState<string>();
-  const [error,setError]=useState('');
-  const inline=version.kind==='text'&&!/\.csv$/i.test(version.file);
-  useEffect(()=>{
-    if(inline)return;
-    const ctl=new AbortController();
-    setFile(undefined);setError('');
-    const query=new URLSearchParams({id,attempt_id:attempt,file:version.file,tab,...(sheet?{sheet}:{}),
-      ...(tab==='current'?{sha256:version.sha256}:{})});
-    coreClient.request<WorkspaceFilePreview>('v1/workspace-work-version?'+query,{signal:ctl.signal}).then(value=>{
-      if(ctl.signal.aborted)return;
-      if(value.sha256!==version.sha256||value.file!==version.file)throw Error('文件内容已变化，请刷新后查看。');
-      setFile(value);
-    }).catch(cause=>{if(!ctl.signal.aborted)setError(cause.message);});
-    return ()=>ctl.abort();
-  },[id,attempt,tab,version.file,version.sha256,inline,sheet]);
-  const preview=inline?version:file;
-  if(error)return <p role="alert">{error}</p>;
-  if(!preview)return <p role="status">正在读取文件…</p>;
-  const actions=versionActions(id,attempt,tab,version.file,preview);
+  const actions=versionActions(id,attempt,tab,version.file,version);
   return <FileSurface className="wd-chat-file-preview" file={actions}>
     <div className="wd-version-tools">
+      <small>{tab==='current'?'项目当前版':tab==='before'?'修改前':'交付版'}{version.bytes!=null&&' · '+fileSize(version.bytes)}</small>
       <FileTools file={actions}/>
       <VersionChecksum sha256={version.sha256}/>
     </div>
-    <FileObjectContents preview={preview} onSheet={setSheet} onReference={onReference?locator=>onReference({...locator,
+    <FilePreview fileRef={actions.ref} onReference={onReference?locator=>onReference({...locator,
       file:version.file,sha256:version.sha256,...(tab==='current'?{}:{version:{id,attempt_id:attempt,tab}})}):undefined}/>
   </FileSurface>;
 }
 
-function versionActions(work:string,attempt:string,tab:string,file:string,data?:WorkspaceFilePreview){
-  return previewActions({source:'work',work,attempt,tab,file},
+function versionActions(work:string,attempt:string,tab:string,file:string,data?:WorkspaceFilePreview,sha256=''){
+  return previewActions({source:'work',work,attempt,tab,file,sha256:data?.sha256||sha256},
     'v1/workspace-work-version?'+new URLSearchParams({id:work,attempt_id:attempt,file,tab}),data);
 }
 
@@ -293,6 +276,9 @@ export function WorkCard({work,chatId,disabled,onRefresh,inspected}: {inspected?
   const files=workFiles(work);
   const delivery=work.delivery;
   const delivered=delivery?(delivery.file_order??(delivery.manifest?Object.keys(delivery.manifest):files)):[];
+  const sources=delivery?delivered.map(file=>({work:work.id,attempt:delivery.attempt_id,file,
+    bytes:delivery.manifest?.[file]?.bytes,sha256:delivery.manifest?.[file]?.sha256||(delivered.length===1?delivery.sha256:undefined)})):[];
+  const outcome=deliveryLines(work.outcome,sources);
   return <article className="msg wd-chat-work-card">
     <WorkspaceAvatar provider={work.partner_id}/>
     <div className="body">
@@ -302,8 +288,8 @@ export function WorkCard({work,chatId,disabled,onRefresh,inspected}: {inspected?
       <div>
         <p className={work.answer?'wd-work-subject':''}>{workSubject(work)}</p>
         {work.progress&&<ProgressLine progress={work.progress} recordHref={workspaceHref(work.origin.chat_id,work.origin.channel,'work',{kind:'task',id:work.id})+'/activity/'+encodeURIComponent(work.progress.attempt_id||'')}/>}
-        {work.outcome?.length?work.outcome.map((line,i)=><p key={i}>{line}</p>):work.answer&&<details><summary>查看伙伴回复</summary><SafeMarkdown text={work.answer}/></details>}
-        <OutputImages images={work.output_images}/>
+        {work.outcome?.length?outcome.body:work.answer&&<details><summary>查看伙伴回复</summary><SafeMarkdown text={work.answer}/></details>}
+        <OutputImages images={work.output_images?.filter(image=>!sources.some(f=>f.sha256===image.sha256&&f.file===image.file))}/>
         <WorkspaceControls controls={work.controls} chatId={chatId} channel={work.origin.channel} disabled={disabled} onRefresh={onRefresh}/>
         <div className="row">
           {files.length>0&&!delivered.length&&<a className="trace filechip" href={workspaceHref(chatId,work.origin.channel,'work',{kind:'task',id:work.id,file:true})}><FileText aria-hidden="true"/>
@@ -312,9 +298,8 @@ export function WorkCard({work,chatId,disabled,onRefresh,inspected}: {inspected?
           {work.truncated&&<span className="sub">详情中可查看完整回复</span>}
         </div>
       </div>
-      {delivery&&delivered.length>0&&<DeliveryFiles versionHref={delivered.length===1?workspaceHref(chatId,work.origin.channel,'work',{kind:'task',id:work.id,file:true}):undefined}
-        files={delivered.map(file=>({work:work.id,attempt:delivery.attempt_id,
-        file,sha256:delivery.manifest?.[file]?.sha256||(delivered.length===1?delivery.sha256:undefined)}))}/>}
+      {!!outcome.files.length&&<DeliveryFiles versionHref={delivered.length===1?workspaceHref(chatId,work.origin.channel,'work',{kind:'task',id:work.id,file:true}):undefined}
+        files={outcome.files}/>}
       {delivery&&work.unarchived_files&&<UnarchivedFiles work={work.id} attempt={delivery.attempt_id} files={work.unarchived_files}/>}
       <SupplementQueue work={work} disabled={disabled} onRefresh={onRefresh}/>
       <WorkspaceApprovals approvals={work.approvals} disabled={disabled} onRefresh={onRefresh}/>
@@ -414,7 +399,13 @@ export function WorkInspector({id,view,onDelivered,onClose,onFollowup,onRefresh,
           <p><strong>{workSubject({...work,requirement:work.instructions[0]?.text})}</strong></p>
            <div className="tabline">{files.map(file=>{
             const {attempt,tab}=taskFileVersion(work);
-            return <FileButton key={file} className="chip filechip" file={versionActions(id,attempt,tab,file)}
+            const prior=work.instructions.find(row=>row.attempt_id===attempt);
+            const delivered=work.delivery||work.rounds.find(row=>row.attempt_id===attempt)?.version;
+            const sha256=tab==='before'?prior?.baselines?.[file]?.sha256||prior?.baseline?.sha256:
+              delivered?.manifest?.[file]?.sha256||(files.length===1?delivered?.sha256:undefined);
+            if(!sha256)return <button key={file} type="button" className="chip filechip"
+              onClick={()=>setVersion({attempt,tab,file})}><FileText aria-hidden="true"/>{file}</button>;
+            return <FileButton key={file} className="chip filechip" file={versionActions(id,attempt,tab,file,undefined,sha256)}
               open={()=>setVersion({attempt,tab,file})}><FileText aria-hidden="true"/>{file}</FileButton>;
            })}</div>
         </section>

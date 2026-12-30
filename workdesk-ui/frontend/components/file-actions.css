@@ -16,6 +16,8 @@
 @scope (.wd-file-notice) {
   :scope { position:fixed;inset:auto 0 5vh;margin:auto;max-width:min(88vw,520px);padding:9px 16px;border:0;border-radius:9px;
     font:inherit;font-size:13px;color:white;background:#252b40;box-shadow:0 4px 15px #1b254326;overflow-wrap:anywhere;pointer-events:none; }
+  :scope.wd-saving-file {display:flex;align-items:center;gap:12px;pointer-events:auto;}
+  :scope.wd-saving-file button {flex:none;background:transparent;border:1px solid #ffffff70;color:inherit;border-radius:6px;padding:4px 8px;cursor:pointer;}
 }
 @scope (.wd-file-tools) {
   :scope.wd-file-tools { display:inline-flex;align-items:center;gap:4px;white-space:nowrap;vertical-align:middle; }

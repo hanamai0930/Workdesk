@@ -7,6 +7,8 @@ import stat
 from contextlib import contextmanager
 from contextvars import ContextVar
 import shutil
+from threading import Lock
+from time import monotonic
 import uuid
 
 _snapshot_transaction = ContextVar('exact_task_snapshot_transaction', default=None)
@@ -111,6 +113,102 @@ def read_blob(root,name,maximum=MAX_BINARY):
     return {'file':name,'sha256':sha256(raw).hexdigest(),'bytes':len(raw),'raw':raw}
 
 
+def file_stamp(s):
+    """Stable, serializable identity of a regular file while a transfer is in flight."""
+    if not stat.S_ISREG(s.st_mode) or s.st_nlink != 1 or getattr(s, 'st_file_attributes', 0) & 0x400:
+        raise ValueError('文件不是普通文件或含有链接。')
+    return [str(s.st_dev), str(s.st_ino), s.st_size, str(s.st_mtime_ns), str(s.st_ctime_ns)]
+
+
+_view = ContextVar('workspace_verified_view', default=False)
+_view_hashes = {}
+_view_lock = Lock()
+
+
+@contextmanager
+def verified_view():
+    """Only adjacent page/range reads can reuse a digest. Never cache an access grant."""
+    token = _view.set(True)
+    try:
+        yield
+    finally:
+        _view.reset(token)
+
+
+def describe_file(root, name, *, progress=None):
+    path = plain(Path(root) / relative(name), Path(root))
+    physical = io_path(path)
+    stamp = file_stamp(physical.lstat())
+    fingerprint = sha256()
+    size = 0
+    with physical.open('rb') as source:
+        # Windows exposes creation time via stat and change time via fstat.
+        opened = file_stamp(os.fstat(source.fileno()))
+        if opened[:4] != stamp[:4]:
+            raise ValueError('文件在打开时已变化。')
+        cache = _view.get() and stamp[2] > MAX_BINARY and opened[1] != '0'
+        cached = None
+        if cache:
+            key = (str(physical.absolute()), *opened, stamp[-1])
+            with _view_lock:
+                when, value = _view_hashes.get(key, (0, None))
+                if monotonic() - when < 45:
+                    cached = value
+        if cached:
+            size = stamp[2]
+        else:
+            while block := source.read(1024 * 1024):
+                fingerprint.update(block)
+                size += len(block)
+                if progress:
+                    progress(size)
+                if size > stamp[2]:
+                    raise ValueError('文件在读取时已变化。')
+        if file_stamp(os.fstat(source.fileno())) != opened:
+            raise ValueError('文件在读取时已变化。')
+    if size != stamp[2] or file_stamp(physical.lstat()) != stamp:
+        raise ValueError('文件在读取时已变化。')
+    checksum = cached or fingerprint.hexdigest()
+    if cache and not cached:
+        with _view_lock:
+            if len(_view_hashes) >= 128:
+                del _view_hashes[next(iter(_view_hashes))]
+            _view_hashes[key] = (monotonic(), checksum)
+    record = {'file': name, 'bytes': size, 'sha256': checksum, 'path': path}
+    if _view.get():
+        record['_proof'] = opened
+    return record
+
+
+def copy_file(record, destination):
+    """Copy the selected version only. Never overwrite an original or leave a partial input."""
+    path = Path(record['path']).absolute()
+    src = io_path(plain(path, Path(path.absolute().anchor)))
+    target = Path(destination).absolute()
+    out = io_path(plain(target, Path(target.absolute().anchor), missing=True))
+    out.parent.mkdir(parents=True, exist_ok=True)
+    checksum = sha256()
+    copied = 0
+    created = None
+    try:
+        with src.open('rb') as stream, out.open('xb') as writer:
+            created = os.fstat(writer.fileno())
+            if file_stamp(os.fstat(stream.fileno()))[2] != record['bytes']:
+                raise ValueError('原件大小已变化。')
+            while block := stream.read(1024 * 1024):
+                copied += len(block)
+                if copied > record['bytes']:
+                    raise ValueError('复制时原件大小已变化。')
+                checksum.update(block)
+                writer.write(block)
+            if copied != record['bytes'] or checksum.hexdigest() != record['sha256']:
+                raise ValueError('文件内容与所选版本不一致。')
+    except BaseException:
+        if created and out.exists() and os.path.samestat(created, out.lstat()):
+            out.unlink()
+        raise
+
+
 def material_view(root,name):
     record=read_blob(root,name);raw=record.pop('raw')
     try:
@@ -120,12 +218,20 @@ def material_view(root,name):
         return {**record,'binary':True,'content':'二进制材料已保存。此处仅核对文件字节与指纹，不表示模型读取或理解。请查看附件处理路线及运行回执。'}
 
 
-def select_files(root, names, forbidden=None, *, directories=True, max_files=None, skip_directory=None):
+def select_files(root, names, forbidden=None, *, directories=True, max_files=None, skip_directory=None,
+                 skip_unavailable=False):
     root=Path(root).absolute()
     if not root.is_dir():raise ValueError('项目目录不存在。')
     if not isinstance(names,list):raise ValueError('选定材料须逐项列出。')
     files,excluded=set(),[]
     def add(name, explicit=True):
+        try:
+            inspect_entry(name, explicit)
+        except (ValueError, OSError):
+            if not skip_unavailable or max_files is not None:
+                raise
+            excluded.append(name)
+    def inspect_entry(name, explicit):
         try:name=relative(name)
         except ValueError:
             if explicit:raise
@@ -186,10 +292,8 @@ def snapshot(root, names, destination, forbidden=None, binary_names=()):
 def copy_manifest(source, destination, manifest):
     destination=Path(destination);destination.mkdir(parents=True,exist_ok=False)
     for name,item in manifest.items():
-        record=read_blob(source,name)
-        if {k:record[k] for k in ('sha256','bytes')}!=item:raise ValueError('批准的材料快照发生变化。')
-        target=io_path(destination/name);target.parent.mkdir(parents=True,exist_ok=True)
-        target.write_bytes(record['raw'])
+        path=plain(Path(source)/relative(name), Path(source))
+        copy_file({**item, 'path':path}, destination/name)
 
 
 def current_manifest(root, allowed):
@@ -197,7 +301,7 @@ def current_manifest(root, allowed):
     for name in sorted(set(allowed)):
         path=io_path(Path(root)/relative(name))
         if path.exists():
-            record=read_blob(root,name);result[name]={'sha256':record['sha256'],'bytes':record['bytes']}
+            record=describe_file(root,name);result[name]={'sha256':record['sha256'],'bytes':record['bytes']}
     return result
 
 

@@ -3,7 +3,7 @@ import {SafeMarkdown} from '../components/safe-markdown';
 import {partnerDisplayName as partnerName} from '../lib/partner-labels';
 import {WorkspaceAvatar} from './workspace-avatar';
 import {WorkspaceApprovals} from './workspace-collaboration';
-import {DeliveryFiles} from './workspace-delivery-preview';
+import {deliveryLines,DeliveryFiles} from './workspace-delivery-preview';
 import {workspaceHref,workState,type TeamWork,type TeamTurn,type Work} from './workspace-chat-data';
 import './workspace-partner-stream.css';
 
@@ -19,6 +19,7 @@ export function TeamRequest({team}:{team:TeamWork}){
 }
 
 export function TeamReply({team,turn}:{team:TeamWork;turn:TeamTurn}){
+  const outcome=deliveryLines(turn.outcome,turn.file&&turn.sha256?[{team:team.id,run:turn.id,file:turn.file,sha256:turn.sha256}]:[]);
   return <article className="msg wd-team-turn" data-team-turn={turn.id}>
     <WorkspaceAvatar provider={turn.provider}/>
     <div className="body">
@@ -28,9 +29,9 @@ export function TeamReply({team,turn}:{team:TeamWork;turn:TeamTurn}){
       </div>
       {turn.progress&&<ProgressLine progress={turn.progress} recordHref={team.href}/>}
       <WorkActivity runId={turn.partner_run_id} state={turn.state}/>
-      {turn.outcome?.length?turn.outcome.map((line,i)=><p key={i}>{line}</p>):turn.answer&&<SafeMarkdown text={turn.answer}/>}
+      {turn.outcome?.length?outcome.body:turn.answer&&<SafeMarkdown text={turn.answer}/>}
       {(turn.truncated||!!turn.outcome?.length)&&<a className="trace" href={team.href}>查看完整回复</a>}
-      {turn.file&&turn.sha256&&<DeliveryFiles files={[{team:team.id,run:turn.id,file:turn.file,sha256:turn.sha256}]}/>}
+      {!!outcome.files.length&&<DeliveryFiles files={outcome.files}/>}
     </div>
   </article>;
 }

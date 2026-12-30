@@ -2,6 +2,7 @@ import {useLayoutEffect,useRef,useState,type ComponentProps,type MouseEvent} fro
 import {createPortal} from 'react-dom';
 import {Download,Ellipsis} from 'lucide-react';
 import {coreClient} from '../core/client';
+import {fileInfo,filePackURL,fileSize,fileStreamURL,inlineFileLimit,streamable} from './file-transfer';
 import './file-actions.css';
 
 export type FileActions={
@@ -16,7 +17,7 @@ type Item={label:string;run:()=>Promise<void>|void;divider?:boolean};
 const basename=(value:string)=>value.split('/').at(-1)||'文件';
 const raster=/\.(png|jpe?g|gif|webp)$/i;
 const external=/\.(png|jpe?g|gif|webp|txt|md|pdf|csv|docx|xlsx|pptx|mp3|wav|ogg|mp4|webm)$/i;
-const binary=/\.(exe|msi|dll|com|scr|lnk|sys|bin|o|obj|lib|pdb|class|jar|apk|iso|zip|7z|tar|tgz|gz|rar|bz2|xz|doc|xls|ppt|pptx|psd|ttf|woff2?)$/i;
+const executable=/\.(exe|msi|dll|com|scr|lnk|sys|apk)$/i;
 const text=/\.(txt|md|markdown|csv|tsv|json|jsonl|ya?ml|xml|toml|ini|log|html?|css|[jt]sx?|py|cpp|h|c|cs|go|java|rb|rs|sql|sh|bat|cmd|ps1|svg)$/i;
 
 export function fileBlob(data:Content){
@@ -32,10 +33,83 @@ export function downloadBlob(blob:Blob,name:string){
   window.setTimeout(()=>URL.revokeObjectURL(url),30000);
 }
 
+function downloadURL(url:string,name:string){
+  const link=document.createElement('a');
+  link.href=url;
+  link.download=name;
+  link.click();
+}
+
+async function checkedRef(ref:FileActions['ref'],signal?:AbortSignal){
+  if(ref.sha256)return ref;
+  const {sha256}=await fileInfo(ref,signal);
+  return {...ref,sha256};
+}
+
+async function fetchFile(url:string,signal?:AbortSignal){
+  const response=await fetch(url,{cache:'no-store',credentials:'omit',signal});
+  if(!response.ok){
+    const issue=await response.json().catch(()=>null);
+    throw Error(issue?.error||'无法读取文件，请重新核对版本。');
+  }
+  if(!response.body)throw Error('文件内容不可用，请重新查看。');
+  return response;
+}
+
+function transferNotice(name:string,controller:AbortController){
+  const panel=document.createElement('div');
+  panel.className='wd-file-notice wd-saving-file';panel.popover='manual';
+  const label=document.createElement('span');
+  label.setAttribute('role','status');label.textContent='准备保存 '+name;
+  const cancel=document.createElement('button');
+  cancel.type='button';cancel.textContent='取消保存';
+  cancel.onclick=()=>{controller.abort();cancel.disabled=true;};
+  panel.append(label,cancel);
+  (document.querySelector('dialog:modal')||document.body).append(panel);
+  panel.showPopover();
+  return {remove:()=>panel.remove(),report:(written:number,total:number)=>{
+    label.textContent=name+' · '+fileSize(written)+(total?' / '+fileSize(total):'');
+  }};
+}
+
+// A native browser download owns its own progress, cancellation and temporary
+// file. When given a save handle, pipe the body to disk and commit only on EOF.
+async function saveStream(name:string,choose:boolean,url:(signal?:AbortSignal)=>Promise<string>){
+  const picker=(window as Window & {showSaveFilePicker?:Picker}).showSaveFilePicker;
+  if(!choose||!picker)return downloadURL(await url(),name);
+  const handle=await picker.call(window,{suggestedName:name});
+  if((await handle.getFile()).size)throw Error('目标文件已有内容，请使用新文件名。');
+  const controller=new AbortController(),{signal}=controller;
+  const panel=transferNotice(name,controller);
+  try{
+    const response=await fetchFile(await url(signal),signal);
+    const total=Number(response.headers.get('content-length'));
+    let written=0,last=0;
+    const meter=new TransformStream<Uint8Array,Uint8Array>({
+      transform(chunk,target){
+        written+=chunk.byteLength;
+        const now=performance.now();
+        if(now-last>100||written===total){panel.report(written,total);last=now;}
+        target.enqueue(chunk);
+      },
+      flush(){if(total&&written!==total)throw Error('文件未完整传输，请重试。');}
+    });
+    const writable=await handle.createWritable();
+    await response.body!.pipeThrough(meter).pipeTo(writable,{signal});
+    notice('已另存 '+name);
+  }finally{controller.abort();panel.remove();}
+}
+
+export async function savePack(ref:Record<string,string>){
+  return saveStream('工作目录.zip',false,async()=>filePackURL(ref));
+}
+
 async function save(file:FileActions,choose=true){
   const name=basename(file.ref.file);
+  if(streamable(file.ref))return saveStream(name,choose,async signal=>fileStreamURL(await checkedRef(file.ref,signal),true));
   const picker=(window as Window & {showSaveFilePicker?:Picker}).showSaveFilePicker;
   const handle=choose&&picker?await picker.call(window,{suggestedName:name}):undefined;
+  if(handle&&(await handle.getFile()).size)throw Error('目标文件已有内容，请使用新文件名。');
   const blob=await file.read();
   if(!handle)return downloadBlob(blob,name);
   const stream=await handle.createWritable();
@@ -44,7 +118,7 @@ async function save(file:FileActions,choose=true){
 }
 
 async function desktop(file:FileActions,action:'path'|'reveal'|'open'|'choose'){
-  const ref={...file.ref};
+  const ref=streamable(file.ref)?await checkedRef(file.ref):{...file.ref};
   if(!ref.sha256){
     // The directory listing and unsaved Work files only carry a name until read.
     const hash=await crypto.subtle.digest('SHA-256',await (await file.read()).arrayBuffer());
@@ -56,6 +130,18 @@ async function desktop(file:FileActions,action:'path'|'reveal'|'open'|'choose'){
   if(action==='path'&&result.path)await navigator.clipboard.writeText(result.path);
   if(action==='path')notice(result.copy?'已复制本地副本路径':'已复制路径');
   else if(result.copy)notice('已使用此版本的本地副本');
+}
+
+// Never copy a shortened preview as the actual contents of a large file.
+async function clipboardBlob(file:FileActions){
+  if(!streamable(file.ref))return file.read();
+  const response=await fetchFile(fileStreamURL(await checkedRef(file.ref)));
+  const size=response.headers.get('content-length');
+  if(!size||!Number.isSafeInteger(Number(size))||Number(size)>inlineFileLimit){
+    await response.body?.cancel();
+    throw Error('文件较大，请使用「另存为」或「复制路径」。');
+  }
+  return response.blob();
 }
 
 async function png(blob:Blob){
@@ -98,11 +184,11 @@ function options(file:FileActions,open?:()=>void){
   if(file.pack)items.push({label:'打包下载',run:file.pack});
   items.push({label:'复制路径',divider:true,run:()=>desktop(file,'path')});
   if(raster.test(name))items.push({label:'复制图像',run:async()=>{
-    await navigator.clipboard.write([new ClipboardItem({'image/png':file.read().then(png)})]);
+    await navigator.clipboard.write([new ClipboardItem({'image/png':clipboardBlob(file).then(png)})]);
     notice('已复制图像');
   }});
   if(text.test(name))items.push({label:'复制文件内容',run:async()=>{
-    const data=await (await file.read()).arrayBuffer();
+    const data=await (await clipboardBlob(file)).arrayBuffer();
     await navigator.clipboard.writeText(new TextDecoder('utf-8',{fatal:true}).decode(data));
     notice('已复制文件内容');
   }});
@@ -159,7 +245,7 @@ export function useFileMenu(file:FileActions,open?:(element:HTMLElement)=>void){
 }
 
 export function FileAnchor({file,href,children}:{file:FileActions;href:string;children:React.ReactNode}){
-  const locate=binary.test(file.ref.file);
+  const locate=executable.test(file.ref.file);
   const {show,menu}=useFileMenu(file,locate?undefined:()=>{location.hash=href;});
   return <><a href={href} onContextMenu={show} onClick={event=>{
     if(locate){event.preventDefault();void invoke(()=>desktop(file,'reveal'));}
@@ -169,13 +255,12 @@ export function FileAnchor({file,href,children}:{file:FileActions;href:string;ch
 export function FileButton({file,open,directDownload=false,...props}:Omit<ComponentProps<'button'>,'onClick'|'onContextMenu'> & {
   file:FileActions;open:(element:HTMLElement)=>void;directDownload?:boolean;
 }){
-  const locate=binary.test(file.ref.file);
+  const locate=executable.test(file.ref.file);
   const {show,menu}=useFileMenu(file,locate?undefined:open);
   const [busy,setBusy]=useState(false);
   return <><button type="button" {...props} disabled={busy||props.disabled} onContextMenu={show}
     onClick={event=>{
-      if(locate)return void invoke(()=>desktop(file,'reveal'));
-      if(!directDownload)return open(event.currentTarget);
+      if(!directDownload)return locate?void invoke(()=>desktop(file,'reveal')):open(event.currentTarget);
       setBusy(true);
       void invoke(async()=>{
         await save(file,false);

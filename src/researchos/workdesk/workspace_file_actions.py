@@ -66,6 +66,23 @@ def _file_path(service, ref):
     fingerprint = ref['sha256']
     if not re.fullmatch('[0-9a-f]{64}', fingerprint):
         raise ValueError('缺少文件版本。')
+    if ref['source'] in ('project', 'work', 'object', 'handoff', 'result', 'unarchived', 'team', 'unit'):
+        from .workspace_transfers import resolve
+        record = resolve(service, ref)
+        if record.get('direct'):
+            return record['path'], False
+        if 'path' in record:
+            folder = Path(service.locations.user) / '文件副本' / fingerprint[:20]
+            target = folder / Path(name).name
+            workspace.plain(target, Path(folder.anchor), missing=True)
+            if not workspace.io_path(target).exists():
+                from .workspace_space import verify_volume, policy, GIB
+                with service.store.read() as db:
+                    verify_volume(service.locations.user, policy(db)['volume_reserve_gib'] * GIB, record['bytes'])
+                workspace.copy_file(record, target)
+            if workspace.describe_file(folder, target.name)['sha256'] != fingerprint:
+                raise ValueError('本地副本被修改过，已保留修改。请另存为新文件。')
+            return target, True
     root, blob = _resolve(service, ref, name, fingerprint)
     if ref['source'] == 'native' and name == f"生成图片-{fingerprint[:10]}{Path(blob['file']).suffix.replace('.jpg', '.jpeg')}":
         # Old references can still open the same bytes, using the server-derived name.

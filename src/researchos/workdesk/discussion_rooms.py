@@ -461,6 +461,8 @@ class DiscussionRooms:
         guidance = ('当前聊天未关联项目，本轮没有本机文件或派工权限。'
                     if projectless and not standalone_access(current, request) else
                     '执行权限和可用工具以本轮工作端为准。')
+        if projectless and current.get('object_references') and not standalone_access(current, request):
+            guidance = '当前独立聊天仅授权读取本轮选中的附件。'
         if request['member'].get('api_reason'):
             guidance = '当前为纯文字连接。'
         prompt=('WORKDESK_DISCUSSION_ROOM_V1\n你是用户选定的接话伙伴。'+guidance+
@@ -612,7 +614,8 @@ class DiscussionRooms:
             current=next(message for message in row['messages'] if message['id']==request['message_ids'][0])
             reading=workspace_boundary.reading(self.s,db,row,request,current)
             if reading:
-                payload['goal']+=workspace_boundary.guidance(db,project,reading)
+                payload['goal']+=workspace_boundary.guidance(db,project,reading, attachments=bool(
+                    not guest and current.get('object_references')))
                 if reading == 'chat':
                     payload['access']='workspace'
             elif self.s.workspace_chats.locations.kind(db, project) == 'pure':

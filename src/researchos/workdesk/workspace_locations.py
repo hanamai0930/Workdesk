@@ -456,7 +456,7 @@ class WorkspaceLocations:
         return missing
 
     def chat_records(self, db, chat):
-        from .workspace_objects import load_blob
+        from .workspace_objects import blob_record
         from .workspace_work import delivery_manifest, work_files
         records = [('workspace_chat', chat)]
         task_ids, names, snapshots = set(), set(), set()
@@ -493,7 +493,7 @@ class WorkspaceLocations:
                 raise ValueError('关联运行属于其他工作区，请核对记录后再迁移。')
             names.update(task['spec'].get('materials', {}))
         for identity in snapshots:
-            load_blob(self.s, db, identity)
+            blob_record(self.s, db, identity)
         return {'records': records, 'tasks': task_ids, 'files': sorted(names), 'items': items}
 
     @staticmethod

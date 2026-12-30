@@ -12,7 +12,8 @@ from .discussion_rooms import text_hash
 from .result_records import answer_names, delivered_answer
 from .workspace_receipt_outcome import outcome
 from .store import ACTIVE, UNKNOWN, digest, uid
-from .workspace_objects import NATIVE_LOCATORS, NATIVE_OBJECT_LIMIT, blob_path, checked_blob, decode_upload, freeze_blob, load_blob, load_thumbnail, locator, present_blob
+from .workspace_objects import (NATIVE_LOCATORS, NATIVE_OBJECT_LIMIT, blob_path, blob_record, checked_blob, freeze_blob,
+                                load_blob, load_thumbnail, locator, present_blob, project_file, retained_root, upload_record)
 
 
 SEND = 'workspace-work.send'
@@ -114,7 +115,7 @@ class WorkspaceWork:
         work = self.c.get(db, KIND, payload.get('id'))
         return self.launch(db, payload, work)
 
-    def current_target(self, root, name):
+    def current_target(self, root, name, *, metadata=False):
         root = Path(root).absolute()
         source = workspace.plain(root / name, root, missing=True)
         if source.resolve().is_relative_to(self.s.locations.data.resolve()):
@@ -122,7 +123,9 @@ class WorkspaceWork:
         path = workspace.io_path(source)
         if not path.exists() and not path.is_symlink():
             return None
-        workspace.select_files(root, [name], self.s.locations.data, directories=False)
+        project_file(self.s, root, name)
+        if metadata or path.stat().st_size > workspace.MAX_BINARY:
+            return dict(workspace.describe_file(root, name), storage='project')
         return workspace.read_blob(root, name)
 
     def target_versions(self, project_id, names):
@@ -133,7 +136,7 @@ class WorkspaceWork:
             project = self.s.file_inspector.project(db, project_id)
             result = []
             for name in target_names(names):
-                current = self.current_target(project['root'], name)
+                current = self.current_target(project['root'], name, metadata=True)
                 result.append({'file': name, **(version_of(current) if current else {'sha256': '', 'bytes': 0})})
             return {'targets': result}
 
@@ -152,12 +155,10 @@ class WorkspaceWork:
         current = {}
         for name, item in zip(names, entries):
             self.check_target_available(db, project_id, name)
-            value = self.current_target(root, name)
+            value = self.current_target(root, name, metadata=True)
             if (value['sha256'] if value else '') != item['sha256']:
                 raise ValueError('目标文件已变化，请重新查看当前版本后再发送。')
             current[name] = value
-        if sum(value['bytes'] for value in current.values() if value) > workspace.MAX_ATTACHMENT_TOTAL:
-            raise ValueError('目标原稿合计超过 32 MB。')
         return names, current
 
     def launch(self, db, payload, work, *, transfer=None):
@@ -217,9 +218,20 @@ class WorkspaceWork:
         if recipient and (any(r['member']['provider'] == recipient for r in room.get('reply_active', []))
                           or recipient in busy_work(db, room['location'])):
             raise ValueError('该伙伴在本频道已有运行，请补充当前回合，或在 Chat 排队。')
+        # The legacy task snapshot handles ordinary targets. Overflow uses
+        # per-version assets while the official client edits the project itself.
+        extended = {}
+        snapshot_bytes = 0
+        for target, value in targets.items():
+            if value:
+                if value['bytes'] > workspace.MAX_BINARY or snapshot_bytes + value['bytes'] > workspace.MAX_ATTACHMENT_TOTAL:
+                    extended[target] = value
+                else:
+                    snapshot_bytes += value['bytes']
         if names or payload.get('work_access') != 'computer_only':
+            regular, retained = self._storage_growth(extended.values())
             self.s.workspace_chats.locations.space.guard(db, project_id, project['root'],
-                record_growth=sum(value['bytes'] for value in targets.values() if value is not None))
+                record_growth=regular + (0 if work else snapshot_bytes), asset_growth=retained)
         name = names[0] if names else ''
         baselines = {name: version_of(value) if value else None for name, value in targets.items()}
         base_attempt, relocated = (self.continuation_base(db, work, payload, baselines)
@@ -274,13 +286,12 @@ class WorkspaceWork:
             files, attachments = [], []
             from .attachments import FORMATS
             for target, value in targets.items():
-                if value is None:
+                if value is None or target in extended:
                     continue
-                raw = value['raw']
-                if Path(target).suffix.lower() not in FORMATS and len(raw) <= workspace.MAX_FILE and b'\0' not in raw:
+                if Path(target).suffix.lower() not in FORMATS and value['bytes'] <= workspace.MAX_FILE:
                     try:
-                        raw.decode('utf-8')
-                    except UnicodeError:
+                        workspace.read_text(project['root'], target)
+                    except ValueError:
                         pass
                     else:
                         files.append(target)
@@ -375,12 +386,18 @@ class WorkspaceWork:
             result = self.s.file_inspector.send(db, effective)
         result = self.s.resources.complete(db, result, resource)
         task = self.s.store.task(result['task_id'], db)
-        if not work and task['spec']['materials'] != {path: version for path, version in baselines.items() if version is not None}:
+        if not work and task['spec']['materials'] != {path: version for path, version in baselines.items()
+                                                       if version is not None and path not in extended}:
             raise ValueError('准备执行时目标文件已变化，请重新查看当前版本。')
 
         instruction = {'id': self.s.command_identity, 'origin': origin, 'text': text, 'references': references,
                        'at': time.time(), 'attempt_id': result['launch_attempt'], 'baseline': baselines.get(name),
                        'baselines': baselines, 'deliver': deliver}
+        if extended:
+            if task['spec'].get('execution') != 'partner_native' or task['spec'].get('access') == 'computer_only':
+                raise ValueError('当前连接或权限不支持处理大文件原稿。')
+            instruction['baseline_assets'] = {path: freeze_blob(self.s, db, record, project_id=project_id)
+                                              for path, record in extended.items()}
         if transfer:
             instruction['sent_by']=transfer
         if plan_request.get('arrangements'):
@@ -500,6 +517,7 @@ class WorkspaceWork:
             return []
         project = self.s.file_inspector.project(db, project_id)
         pending = []
+        inline_bytes = 0
         for reference in references:
             if not isinstance(reference, dict):
                 raise ValueError('文件对象引用格式有误。')
@@ -516,9 +534,8 @@ class WorkspaceWork:
             if prior and (not allow_deliveries or not isinstance(archived, dict) or archived.get('tab') != 'after'):
                 raise ValueError('请选择 Work 的历史交付文件。')
             if archived is None:
-                workspace.select_files(project['root'], [file], self.s.locations.data, directories=False)
-                source = workspace.read_blob(project['root'], file)
-                raw = source['raw']
+                project_file(self.s, project['root'], file)
+                source = (workspace.describe_file if fields == {'kind': 'file'} else workspace.read_blob)(project['root'], file)
             else:
                 if (not isinstance(archived, dict) or set(archived) != {'id', 'attempt_id', 'tab'}
                         or archived['tab'] not in ('before', 'after')):
@@ -537,14 +554,21 @@ class WorkspaceWork:
                 elif work['project_id'] != project_id:
                     raise ValueError('所选文件不属于这个工作区。')
                 self.s.work_records.guard(db, 'task', work['task_id'])
-                before, after = self.version_pair(db, work, archived['attempt_id'], file, read_before=archived['tab']=='before')
+                before, after = self.version_pair(db, work, archived['attempt_id'], file, read_before=archived['tab']=='before',
+                                                  metadata=prior or fields == {'kind': 'file'})
                 source = before if archived['tab'] == 'before' else after
                 if source is None:
                     raise ValueError('找不到所选交付文件。')
-                raw = source['raw']
             if source['sha256'] != expected:
                 raise ValueError('所选文件已变化，请重新选择。')
-            pending.append(({**reference, 'text': '完整交付文件' if prior else locator(raw, file, fields)}, source))
+            if 'raw' in source:
+                inline_bytes += source['bytes']
+                if inline_bytes > workspace.MAX_ATTACHMENT_TOTAL:
+                    raise ValueError('所选文件片段合计超过 32 MiB，请改用整份文件引用。')
+            if 'raw' not in source and not prior and fields != {'kind': 'file'}:
+                raise ValueError('大文件请引用整份文件。')
+            text = '完整交付文件' if prior else locator(source.get('raw'), file, fields)
+            pending.append(({**reference, 'text': text}, source))
         return self._freeze_references(db, project_id, project['root'], pending)
 
     def chat_attachments(self, db, project_id, files):
@@ -553,30 +577,40 @@ class WorkspaceWork:
         pending = []
         total = 0
         for item in files:
-            if not isinstance(item, dict) or set(item) != {'name', 'data'}:
-                raise ValueError('本机附件格式有误。')
-            source = decode_upload(item['name'], item['data'])
-            total += source['bytes']
+            source = upload_record(self.s, item)
+            if 'raw' in source:
+                total += source['bytes']
             if total > workspace.MAX_TOTAL:
-                raise ValueError('独立聊天每条消息的附件合计不能超过 8 MiB。')
+                raise ValueError('独立聊天内嵌附件合计不能超过 8 MiB，请改用分块上传。')
             reference = {'kind': 'file', 'file': source['file'], 'sha256': source['sha256'], 'text': ''}
             pending.append((reference, source))
         root = self.s.locations.data if project_id is None else self.s.file_inspector.project(db, project_id)['root']
-        return self._freeze_references(db, project_id, root, pending)
+        return self._freeze_references(db, project_id, root, pending, local=True)
 
-    def _freeze_references(self, db, project_id, root, pending):
-        sizes = {source['sha256']: source['bytes'] for _, source in pending
-                 if not workspace.io_path(self.s.locations.data / blob_path(source['sha256'])).exists()}
-        # A native turn may materialize a separate copy in the authorized workspace.
-        native = {(source['sha256'], Path(source['file']).suffix.lower()):source['bytes'] for reference, source in pending
-                  if reference['kind'] in NATIVE_LOCATORS}
-        if sum(native.values()) > workspace.MAX_ATTACHMENT_TOTAL:
-            raise ValueError('本回合引用的文件快照合计超过 32 MiB。')
-        self.s.workspace_chats.locations.space.guard(db, project_id, root,
-            record_growth=sum(sizes.values()), workspace_growth=sum(native.values()))
+    def _storage_growth(self, sources):
+        regular, retained = {}, {}
+        for source in sources:
+            large = source['bytes'] > workspace.MAX_BINARY
+            root = retained_root(self.s) if large else self.s.locations.data
+            fingerprint = source['sha256']
+            path = workspace.plain(root / blob_path(fingerprint), root, missing=True)
+            if not workspace.io_path(path).exists():
+                (retained if large else regular)[fingerprint] = source['bytes']
+        return sum(regular.values()), sum(retained.values())
+
+    def _freeze_references(self, db, project_id, root, pending, *, local=False):
+        # A project reference authorizes just this registered path and version.
+        # Standalone and historical selections must survive upload expiry or a later edit.
+        for ref, source in pending:
+            ref['bytes'] = source['bytes']
+            ref['storage'] = ('snapshot' if source['bytes'] <= workspace.MAX_BINARY else
+                              'retained' if local or ref.get('version') else 'project')
+        regular, retained = self._storage_growth(source for ref, source in pending if ref['storage'] != 'project')
+        self.s.workspace_chats.locations.space.guard(db, project_id, root, record_growth=regular, asset_growth=retained)
         result = []
         for frozen, source in pending:
-            frozen['snapshot_id'] = freeze_blob(self.s, db, source)
+            frozen['snapshot_id'] = freeze_blob(self.s, db, source, project_id=project_id,
+                                                reference=frozen['storage'] == 'project')
             if frozen not in result:
                 result.append(frozen)
         return result
@@ -585,7 +619,11 @@ class WorkspaceWork:
         if thumbnail:
             return load_thumbnail(self.s, identity)
         with self.s.store.read() as db:
-            return present_blob(load_blob(self.s, db, identity), objects=True, sheet=sheet)
+            record = blob_record(self.s, db, identity)
+            if record['bytes'] <= workspace.MAX_BINARY:
+                path = record['path']
+                record = {**checked_blob(path.parent, path.name, record), 'file': record['file']}
+            return present_blob(record, objects=True, sheet=sheet)
 
     @staticmethod
     def object_context(objects):
@@ -607,8 +645,20 @@ class WorkspaceWork:
         work, instruction = self.linked(db, task, attempt)
         if instruction:
             inputs = {**baseline_manifest(work, instruction), **instruction.get('relocated_inputs', {})}
+            assets = instruction.get('baseline_assets') or {}
+            if assets:
+                project = self.s.file_inspector.project(db, task['project_id'])
+                if (work['project_id'] != task['project_id'] or work['partner_id'] != task['spec']['provider']
+                        or attempt['task_id'] != task['id'] or Path(project['root']) != Path(attempt['workspace'])
+                        or task['spec'].get('access') == 'computer_only' or not assets.keys() <= inputs.keys()):
+                    raise ValueError('本轮原稿与伙伴或工作区授权不一致。')
+                for name, identity in assets.items():
+                    original = blob_record(self.s, db, identity)
+                    if (original['file'] != name or version_of(original) != inputs[name]
+                            or original.get('project_id', task['project_id']) != task['project_id']):
+                        raise ValueError('派发前原稿的留存版本已变化。')
             for file, expected in inputs.items():
-                value = self.current_target(attempt['workspace'], file)
+                value = self.current_target(attempt['workspace'], file, metadata=True)
                 if (version_of(value) if value else None) != expected:
                     raise ValueError('派发前目标文件已变化，请重新查看当前版本后继续。')
 
@@ -634,8 +684,9 @@ class WorkspaceWork:
                 or attempt.get('stop_requested') or result_data.get('stop_requested')):
             return
         folder = self.s.results.file_root(db, result)
+        from .workspace_objects import checked_record
         for name, check in expected.items():
-            checked_blob(folder, name, check)
+            checked_record(folder, name, check)
         version = {'at': result_data['ended_at'], 'result_id': result['id'], 'snapshot_hash': result['snapshot_hash'],
                    'attempt_id': attempt['id'], 'manifest': expected, **expected.get(work['file'], {})}
         if expected:
@@ -945,7 +996,7 @@ class WorkspaceWork:
         self.s.store.event(work['task_id'], attempt, 'workspace_work_file_located', receipt, db)
         return receipt
 
-    def version_pair(self, db, work, attempt_id, name, *, read_before=False):
+    def version_pair(self, db, work, attempt_id, name, *, read_before=False, metadata=False):
         instruction = next((item for item in work['instructions'] if item['attempt_id'] == attempt_id), None)
         version = work['versions'].get(attempt_id)
         files = (baseline_manifest(work, instruction) if read_before and instruction else
@@ -954,12 +1005,18 @@ class WorkspaceWork:
             raise ValueError('此回合不属于该工作。')
         baseline = baseline_manifest(work, instruction).get(name)
         before = None
-        if read_before and baseline is not None and (not instruction.get('file_reference') or instruction == work['instructions'][0]):
-            if instruction == work['instructions'][0]:
-                before = checked_blob(self.s.locations.data / 'tasks' / work['task_id'] / 'input', name, baseline)
-            elif instruction.get('baseline_assets'):
-                before = load_blob(self.s, db, instruction['baseline_assets'][name])
+        if read_before and baseline is not None and (not instruction.get('file_reference') or
+                instruction == work['instructions'][0] or name in (instruction.get('baseline_assets') or {})):
+            if name in (instruction.get('baseline_assets') or {}):
+                from .workspace_objects import blob_record
+                read = blob_record if metadata or baseline['bytes'] > workspace.MAX_BINARY else load_blob
+                before = read(self.s, db, instruction['baseline_assets'][name])
                 if before['file'] != name or version_of(before) != baseline:
+                    raise ValueError('保存的回合原稿与记录版本不符。')
+            elif instruction == work['instructions'][0]:
+                root = self.s.locations.data / 'tasks' / work['task_id'] / 'input'
+                before = workspace.describe_file(root, name) if metadata else checked_blob(root, name, baseline)
+                if version_of(before) != baseline:
                     raise ValueError('保存的回合原稿与记录版本不符。')
             else:
                 record = self.c.get(db, INPUT_KIND, 'workspace-work-input:' + attempt_id)
@@ -980,12 +1037,18 @@ class WorkspaceWork:
         if result['snapshot']['manifest'].get(name) != expected:
             raise ValueError('交付文件与记录版本不符。')
         location = self.s.results.location(result, name)
-        after = checked_blob(self.s.results.file_root(db, result), location, expected)
+        root = self.s.results.file_root(db, result)
+        if metadata or expected['bytes'] > workspace.MAX_BINARY:
+            after = workspace.describe_file(root, location)
+            if version_of(after) != expected:
+                raise ValueError('交付文件与记录版本不符。')
+        else:
+            after = checked_blob(root, location, expected)
         if location != name:
             after.update(file=name, location=location)
         return before, after
 
-    def version(self, identity, attempt_id, name=None, tab=None, sheet=None, sha256_expected=None):
+    def version(self, identity, attempt_id, name=None, tab=None, sheet=None, sha256_expected=None, *, metadata=False):
         with self.s.store.read() as db:
             work = self.c.get(db, KIND, identity)
             self.s.work_records.guard(db, 'task', work['task_id'])
@@ -1006,7 +1069,7 @@ class WorkspaceWork:
                 try:
                     project = self.s.file_inspector.project(db, work['project_id'])
                     root = self.s.results.file_root(db, result) if direct else project['root']
-                    current = self.current_target(root, location)
+                    current = self.current_target(root, location, metadata=metadata)
                 except (OSError, ValueError):
                     if direct or tab == 'current':
                         raise
@@ -1015,6 +1078,8 @@ class WorkspaceWork:
                     raise ValueError('当前文件已变化，请刷新后查看。')
                 if location != name:
                     current.update(file=name, location=location)
+                if metadata:
+                    return dict(current, direct=True)
                 return present_blob(current, objects=True, sheet=sheet)
             if version is None and tab is None:
                 return {'file': name, 'files': files,

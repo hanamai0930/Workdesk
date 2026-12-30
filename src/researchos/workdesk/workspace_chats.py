@@ -408,10 +408,6 @@ class WorkspaceChats:
             msg['discussion_rounds']=rounds
         msg['references'] = [] if confirmed_first else resolve(self.s,db,room,msg,user_text,payload.get('references'),explicit_only=True)
         msg['quotes'] = self.quotes(db,room,payload.get('quotes',[]))
-        if payload.get('object_references'):
-            if room['project_id'] is None:
-                raise ValueError('请先选择项目，再引用项目文件。')
-            msg['object_references'] = self.s.workspace_work.object_references(db,room['project_id'],payload['object_references'])
         if forwarded:
             msg['forward_origin'] = forwarded
         room['messages'].append(msg)
@@ -426,6 +422,8 @@ class WorkspaceChats:
                 if isinstance(confirmed_first,dict):
                     msg['sent_by']=confirmed_first
             msg['mentions'] = mentions
+        if any(member.get('api_reason') for member in mentions):
+            workspace_chat_api.require_text_only(payload)
         # Older clients did not offer execution in a standalone chat. An absent
         # choice there must not inherit a possibly wider connection default.
         permissions = {}
@@ -464,8 +462,10 @@ class WorkspaceChats:
             direct = bool(msg.get('flow') and not pure and permissions.get(providers[0]) == 'full')
             apply_method(self.s, db, {}, payload['method'], tools=direct)
             msg['method'] = payload['method']
-        if (local_files or workspace_chat_api.has_uploaded_files(msg)) and any(member.get('api_reason') for member in mentions):
-            raise ValueError('纯文字 API 无法读取本机附件，请选择可用的工作端或移除附件。')
+        if payload.get('object_references'):
+            if room['project_id'] is None:
+                raise ValueError('请先选择项目，再引用项目文件。')
+            msg['object_references'] = self.s.workspace_work.object_references(db,room['project_id'],payload['object_references'])
         if local_files:
             msg['object_references'] = self.s.workspace_work.chat_attachments(db, room['project_id'], payload['local_files'])
         known = {member['reference']['connection_id'] for member in room['participants']}
