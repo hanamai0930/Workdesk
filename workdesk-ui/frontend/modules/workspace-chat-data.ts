@@ -53,7 +53,7 @@ export type Message = MessagePrivacy & {public_forward?:boolean;flow?:{lead:stri
   id:string; revision:number; text_sha256:string; role:string; text:string; at:number; href?:string; command_id?:string; work_id?:string; member?:Member; mentions?:Member[]; location?:Origin; choice?:{question:string;options:{label:string;detail:string}[];answer_id?:string}; choice_reply?:string; quotes?:CapturedQuote[]; object_references?:import('./workspace-file-sidebar').FrozenWorkspaceObject[]; source?:{run_id?:string;has_subagents?:boolean;supplements?:{id:string;at:number;text:string}[];in_reply_to?:string;context_sources?:Original[];knowledge_references?:{href?:string}[];decision_refs?:DecisionProof[];discussion_round?:number}; output_images?:import('../components/output-images').OutputImage[]};
 export type Compaction = {id:string;provider:string;at:number;number:number};
 export type ReplyActivity = {member:Member;state?:string;approvals?:WorkspaceApproval[];source?:{run_id?:string;attempt_id?:string};
-  boundary_warning?:string;recovery?:'correct'|'unsent';retried_by?:string;retry_of?:string;automatic_retry?:boolean};
+  sender?:string;boundary_warning?:string;recovery?:'correct'|'unsent';retried_by?:string;retry_of?:string;automatic_retry?:boolean};
 export type DelegatedWork = {id:string;active_id?:string;origin:Origin;created:number;stage?:string;state:string;reply_ids:string[];result_id?:string|null};
 export type Room = {work_delegations?:DelegatedWork[];id:string; revision:number; messages:Message[]; can_continue?:boolean; problem?:string; pending?:ReplyActivity & {run_id?:string}; chapters?:{id:string;title:string;at:number;previous_message_id:string;number:number;handoff?:Original[];handoff_note?:string;work_id?:string;
   decision_refs?:DecisionProof[];pending_work?:ChapterTask[]}[];
@@ -183,6 +183,14 @@ export const selectionStamp=(value:TurnSelection)=>JSON.stringify([value.id,valu
 export type EffectiveTurn = NonNullable<ReturnType<typeof effectiveTurn>>;
 export const confirmedAccess=(turn:EffectiveTurn,confirmed?:AccessConfirmations)=>
   !turn.requiresConfirmation||confirmed?.[turn.member.provider]===selectionStamp(turn.value);
+
+// Pass the confirmed project lead only. An invitation cannot grant access,
+// change a connection or select a metered route on either partner's behalf.
+export function invitationScope(lead:EffectiveTurn|undefined,guest:EffectiveTurn) {
+  if(guest.settings.invitation)return guest.settings.invitation;
+  return lead?.value.access==='full'&&guest.value.access==='full'&&
+    lead.connection.route==='account'&&guest.connection.route==='account'?'execute':'confirm';
+}
 
 export function partnerAccess(turns:EffectiveTurn[],confirmed?:AccessConfirmations) {
   return Object.fromEntries(turns.map(turn=>{

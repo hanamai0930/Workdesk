@@ -14,7 +14,7 @@ import {OutputImages} from '../components/output-images';
 import {hasReplyMarkdown,replySelection,WorkspaceReplyMarkdown} from './workspace-reply-markdown';
 import {coreClient,CoreRequestError} from '../core/client';
 import {PlanNotices} from './plan-notices';
-import {draftHref,projectArchived,reviewPending,restrictedMessage,type WorkspaceChat,type Room,type ReplyActivity} from './workspace-chat-data';
+import {draftHref,invitationScope,projectArchived,reviewPending,restrictedMessage,type WorkspaceChat,type Room,type ReplyActivity} from './workspace-chat-data';
 import {useWorkspaceQuota,PartnerQuota,QuotaHint} from './workspace-quota';
 import {useInstalledPartners} from './installed-partners';
 import {connectionName,modelName,partnerIds as supportedPartners,partnerName as officialName,partnerDisplayName as partnerName} from '../lib/partner-labels';
@@ -543,10 +543,24 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
   const delegated=room?.work_delegations||[];
   const records=new Map(delegated.map(item=>[item.id,item]));
   const handoffs=new Map(delegated.flatMap(item=>item.reply_ids.map(id=>[id,item] as const)));
-  const messages=(room?.messages||[]).filter(message=>message.location?.side!=='work'&&(
-    !handoffs.has(message.id)||message.handoff?.targets||message.handoff?.stage==='ask'||handoffs.get(message.id)?.result_id===message.id||message.choice||
-    message.handoff?.status==='pending'||message.handoff?.status==='blocked'||message.boundary_warning||
-    (view.side==='chat'&&view.messageId===message.id)));
+  // Keep intermediate reports out of composer history, quotes and comparisons.
+  // Only their handoff status belongs in Chat. A direct link still opens the full message.
+  const completedSteps=new Map(room?.replies?.filter(r=>r.reply_id&&r.status==='completed').map(r=>[r.reply_id,r]));
+  const messages:Message[]=[];
+  const returns:{id:string;at:number;from:string;to?:string}[]=[];
+  for(const message of room?.messages||[]){
+    if(message.location?.side==='work')continue;
+    const workRecord=handoffs.get(message.id),handoff=message.handoff;
+    if(!workRecord||handoff?.targets||handoff?.stage==='ask'||workRecord.result_id===message.id||message.choice||
+      handoff?.status==='pending'||handoff?.status==='blocked'||message.boundary_warning||
+      (view.side==='chat'&&view.messageId===message.id)){
+      messages.push(message);
+    }else if(handoff?.status==='handoff'){
+      const step=completedSteps.get(message.id);
+      if(step&&step.message_id===workRecord.id)returns.push({id:message.id,at:message.at,from:step.member.provider,
+        to:step.stage==='delegate'||step.stage==='rework'?step.sender:undefined});
+    }
+  }
   const latestWorkMessage=new Map(messages.filter(row=>row.work_id).map(row=>[row.work_id,row.id]));
   const workMessages=(room?.messages||[]).filter(message=>message.location?.side==='work'||records.has(message.id)||handoffs.has(message.id));
   const channelTeams=(work.collaborations||[]).filter(item=>item.origin.channel===view.channel);
@@ -558,6 +572,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
       at:team.created,id:'request:'+team.id,message:undefined,receipt:undefined,compaction:undefined,team})),
 
     ...messages.map(item=>({at:item.at,id:item.id,message:item,receipt:undefined,compaction:undefined})),
+    ...returns.map(returned=>({at:returned.at,id:returned.id,returned,message:undefined,receipt:undefined,compaction:undefined})),
     ...receipts.map(item=>({at:item.at,id:item.id,message:undefined,receipt:item,compaction:undefined})),
     ...(room?.compactions||[]).map(item=>({at:item.at,id:'compaction:'+item.id,message:undefined,receipt:undefined,compaction:item})),
   ].sort((a,b)=>a.at-b.at);
@@ -1286,7 +1301,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
         const cooperation=!entry.plan&&mentions.length===1&&!metered.length?candidates.flatMap(turn=>{
           if(!pure&&!confirmedAccess(turn,entry.fullConfirmation))return [];
           const provider=turn.member.provider;
-          return [{member:turn.member,scope:turn.settings.invitation||'confirm',
+          return [{member:turn.member,scope:invitationScope(pure?undefined:nativeTurns[0],turn),
             permission:pure?{}:partnerAccess([turn],entry.fullConfirmation)[provider]}];
         }):undefined;
         const payload={...address,revision:room.revision,side:'chat',text,mentions,quotes:references,mode,...memory,...planReference,
@@ -1570,7 +1585,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
           }),'任务记录 · '+task.id].filter(Boolean).join('\n\n');
       }).join('\n\n');
     }else{
-      text=timeline.map(item=>'## '+stampMessage(item.at,item.message?messageAuthor(item.message):'Workdesk')+'\n\n'+
+      text=timeline.flatMap(item=>'returned' in item?[]:'## '+stampMessage(item.at,item.message?messageAuthor(item.message):'Workdesk')+'\n\n'+
         ('team' in item?item.team.requirement:item.message?item.message.text:item.compaction?'完成会话压缩':item.receipt.text)).join('\n\n');
     }
     const filename=(chat?.title||'聊天')+' · '+label;
@@ -1661,7 +1676,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
         onClick={()=>{setShowFiles(false);setFocusedSide('work');}}>查看协作进展<ArrowUpRight/></a>
     </section>;
   }
-  function replyCards(replies:NonNullable<Room['replies']>,historical=false) {
+  function replyCards(replies:NonNullable<Room['replies']>,side:Side,historical=false) {
     // The request already shows the full route. Keep the active step and a single cancellation for its queue.
     const shownQueues=new Set<string>();
     return replies.map(reply=>{
@@ -1672,6 +1687,13 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
       const name=partnerName(reply.member.provider);
       const shown=shownReply(reply.reply_id);
       const pending=reply.status==='running'||reply.status==='queued';
+      // A returning partner receives the original brief again. Only collapse that
+      // exact reference in the live card. Any distinct instructions stay visible.
+      const repeatsRequest=pending&&reply.stage==='resume'&&reply.brief&&
+        room?.messages.some(m=>m.id===reply.message_id&&m.role==='user'&&m.text===reply.brief);
+      const brief=repeatsRequest?(side==='work'&&(
+        reply.sender&&reply.sender!=='讨论汇总'?'已收到 '+partnerName(reply.sender)+' 交回的成果。':'已收到伙伴的回复。'
+      )):reply.brief;
       const label=reply.status==='queued'?(reply.stage?'等待前一步':'排队中'):reply.status==='running'?
         (reply.stage&&replyStatus(reply)==='正在回复'?'执行中':replyStatus(reply)):
         reply.status==='action_pending'?'等待授权':reply.status==='handoff_pending'?'原交接已归档':reply.status==='unknown'?'回执待核对':reply.status==='stopped'?'已停止':reply.status==='paused'?'等待重新安排':'回复失败';
@@ -1695,7 +1717,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
             await coreClient.command('workspace-chat.retry-arrangement',{id:room.id,revision:room.revision,request_id:reply.id},undefined,key);
           })}>{reply.recovery==='correct'?'请原伙伴纠正一次':'重新提交未发请求'}</button>
         </div>}
-        {reply.brief&&pending&&<p className="sub">{reply.brief}</p>}
+        {pending&&brief&&<p className="sub">{brief}</p>}
         {reply.status==='action_pending'&&reply.proposal&&room&&<div className="wd-action-request">
           <b>{reply.proposal.label} · {reply.proposal.people.map(({member,access})=>
             partnerName(member.provider)+' '+modelName(member.model)+' · '+effortLabel(member.effort)+' · '+
@@ -1734,7 +1756,22 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
       history.set(reply.message_id,prior);
       return false;
     });
-    const pastReplies=(id:string)=>history.has(id)&&replyCards(history.get(id)!,true);
+    const pastReplies=(id:string)=>history.has(id)&&replyCards(history.get(id)!,side,true);
+    function workMessage(message:Message){
+      const focused=view.side==='work'&&view.messageId===message.id;
+      const fromChat=message.location?.side!=='work';
+      const card=<MessageCard message={message} view={view} detached={fromChat} onFolder={revealFolder} onRefresh={reload} disabled={blocked}
+        selected={false} focused={focused} sourceSelection={view.selection} onQuote={quote=>addQuote(quote,'work')}
+        onChoose={canAnswer(message)?answer=>chooseAnswer(message,answer):undefined}/>;
+      return <div key={message.id} className="wd-work-message" id={'workspace-work-message-'+message.id}>
+        {fromChat&&records.has(message.id)?<details className="wd-work-origin" open={focused&&!!view.selection||undefined}>
+          <summary>来自 Chat · 查看原始委托 {timeElement(message.at)}</summary>
+          {card}
+          <a className="receipt-link" href={workspaceHref(view.chatId,view.channel,'chat',{kind:'message',id:message.id})}>回到 Chat<ArrowUpRight/></a>
+        </details>:card}
+        {pastReplies(message.id)}
+      </div>;
+    }
     const requests:{id:string;reply:ReplyActivity}[]=replies.filter(reply=>reply.status==='running'&&waiting(reply))
       .map(reply=>({id:reply.id,reply}));
     if(!onWork&&room?.pending&&waiting(room.pending))requests.push({id:'current',reply:room.pending});
@@ -1874,18 +1911,12 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
             {receipt.original_work_href&&<a href={receipt.original_work_href}>查看原任务</a>}
           </article>)}
           {onWork?<>{chapter&&<p className="date">第 {chapter.number} 篇 · {chapter.title}　<button className="chip" type="button" onClick={()=>setShowEarlier(value=>!value)}>{showEarlier?'收起前篇':'查看前篇'}</button></p>}
-            {displayedWork.map(({task:item,message,turn})=>message?<div key={message.id} className="wd-work-message"
-              id={'workspace-work-message-'+message.id}>
-              {records.has(message.id)&&<div className="wd-work-origin"><ClipboardList/>分工协作
-                <a className="receipt-link" href={workspaceHref(chat.id,view.channel,'chat',{kind:'message',id:message.id})}>回到 Chat<ArrowUpRight/></a></div>}
-              <MessageCard message={message} view={view} detached={message.location?.side!=='work'} onFolder={revealFolder} onRefresh={reload} disabled={blocked}
-                selected={false} focused={view.side==='work'&&view.messageId===message.id} sourceSelection={view.selection} onQuote={quote=>addQuote(quote,'work')}
-                onChoose={canAnswer(message)?answer=>chooseAnswer(message,answer):undefined}/>{pastReplies(message.id)}</div>:item&&('href' in item?<Fragment key={turn?.id||item.id}>
+            {displayedWork.map(({task:item,message,turn})=>message?workMessage(message):item&&('href' in item?<Fragment key={turn?.id||item.id}>
               {turn?<TeamReply team={item} turn={turn}/>:<TeamRequest team={item}/>}
               {turn===item.turns?.at(-1)&&<TeamActions team={item} tasks={channelTasks} disabled={blocked}
                 onContinue={()=>continueTeam(item)} onRefresh={reload}/>}
             </Fragment>:<WorkCard key={item.id} work={item} inspected={view.taskId===item.id} chatId={chat.id} disabled={blocked} onRefresh={reload}/>))}
-            {replyCards(replies)}
+            {replyCards(replies,side)}
             {!displayedWork.length&&<div className="empty"><ClipboardList/><strong>从一项委托开始</strong>{recentLink}
               <button type="button" className="secondary" onClick={()=>newTask('work')}>新建委托</button></div>}</>:
             <>{!room&&!readError&&<p role="status">正在读取聊天…</p>}
@@ -1907,7 +1938,12 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
                     查看中间的消息（还有 {gap} 条）</button></p>}
                   {room?.chapters?.filter(value=>value.at<item.at&&(!index||value.at>=visibleTimeline[index-1].at)).map(value=><div className="date" key={value.id}>第 {value.number} 篇 · {value.title}</div>)}
                   {(index===0||date!==day.format(visibleTimeline[index-1].at*1000))&&<div className="date">{date}</div>}
-                  {'team' in item?<><TeamRequest team={item.team}/>
+                  {'returned' in item?<article className="task-receipt wd-return-receipt">
+                    {timeElement(item.at)}
+                    <span>{partnerName(item.returned.from)} 已完成分工，成果已交回{item.returned.to?' '+partnerName(item.returned.to):''}</span>
+                    <a className="receipt-link" href={workspaceHref(chat.id,view.channel,'work',{kind:'message',id:item.id})}
+                      onClick={()=>{setShowFiles(false);setFocusedSide('work');}}>查看详情<ArrowUpRight/></a>
+                  </article>:'team' in item?<><TeamRequest team={item.team}/>
                     {!visibleSides.includes('work')&&item.team.turns?.filter(turn=>turn.partner_run_id&&turn.state!=='COMPLETED')
                       .map(turn=><WorkActivity key={turn.id} runId={turn.partner_run_id} state={turn.state}/>)}
                     {!receipts.some(receipt=>receipt.work_id===item.team.id)&&
@@ -1949,7 +1985,7 @@ export function WorkspaceChatPage({view,resumeRecent}:{view:View;resumeRecent?:b
                 <a className="receipt-link" href={item.href}>{item.title}</a>
                 <WorkspaceApprovals approvals={item.approvals} disabled={blocked} onRefresh={reload}/>
               </section>)}
-              {replyCards(replies)}
+              {replyCards(replies,side)}
             </>}
           {chat?.id&&planReady&&<PlanNotices key={destination} chat={chat.id} channel={view.channel} side={side}
             version={planVersion} disabled={blocked}/>}

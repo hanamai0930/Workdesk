@@ -201,12 +201,14 @@ export function WorkspaceTurnConfig({side,pureChat,grouped,partners,panel,onSetu
           {sessionMode&&side==='chat'&&value&&<details className="wd-invites" key={cardKey}>
             <summary>协作邀请与能力简介</summary>
             <label>其他伙伴可邀请 {partnerName(active)}
-              <select aria-label="协作邀请范围" value={value.settings.invitation||'confirm'}
-                onChange={event=>choose(value,{...value.settings,invitation:event.target.value as TurnSelection['invitation']})}>
+              <select aria-label="协作邀请范围" value={value.settings.invitation||(pureChat?'confirm':'')}
+                onChange={event=>choose(value,{...value.settings,invitation:(event.target.value||undefined) as TurnSelection['invitation']})}>
+                {!pureChat&&<option value="">跟随本轮权限</option>}
                 <option value="confirm">发出邀请时问我</option><option value="discuss">允许讨论</option>
                 {!pureChat&&<option value="execute">允许讨论与执行</option>}<option value="off">不允许邀请</option>
               </select>
             </label>
+            {!pureChat&&!value.settings.invitation&&<small>主办和受邀伙伴都使用官方账号并已获完全访问权限时，邀请无需再确认。其他情况会先询问你。</small>}
             <small>只在伙伴决定邀请时调用。执行沿用此处的型号、思考强度和操作权限。</small>
             {!pureChat&&<label><input type="checkbox" checked={!!value.settings.retryOnce}
               onChange={event=>choose(value,{...value.settings,retryOnce:event.target.checked})}/>

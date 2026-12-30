@@ -2020,10 +2020,14 @@
   .workspace-frame .wd-delegation-history span { user-select:text; }
   .workspace-frame .wd-open-handoff { vertical-align:middle; gap:4px; padding:1px 4px; }
   .workspace-frame .wd-work-origin {
-    display:flex; align-items:center; gap:7px; margin:16px 0 6px; font-size:12px; font-weight:600; color:var(--ink);
+    min-width:0; margin:8px 0 16px;
   }
-  .workspace-frame .wd-work-origin > svg { width:15px; height:15px; color:var(--accent); }
-  .workspace-frame .wd-work-origin .receipt-link { margin-inline-start:auto; font-weight:400; }
+  .workspace-frame .wd-work-origin > summary {
+    cursor:pointer; padding:7px 10px; border-radius:8px; background:var(--pale); color:var(--ink); font-size:12px;
+  }
+  .workspace-frame .wd-work-origin > summary time { margin-inline-start:6px; color:var(--muted); }
+  .workspace-frame .wd-work-origin[open] > summary { margin-bottom:12px; }
+  .workspace-frame .wd-work-origin > .receipt-link { font-size:12px; }
   .workspace-frame .wd-work-message { min-width:0; }
   .workspace-frame .task-receipt > .wd-turn-activity { flex:0 0 100%; }
   .workspace-frame .msg > .body:has(> .wd-turn-activity) { flex:1; }

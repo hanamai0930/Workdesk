@@ -3,7 +3,7 @@ import {useEffect,useImperativeHandle,useRef,useState,type Ref} from 'react';
 import {X} from 'lucide-react';
 import {coreClient} from '../core/client';
 import {connectionName,partnerDisplayName as partnerName} from '../lib/partner-labels';
-import {choices,effectiveTurn,confirmedAccess,partnerAccess,selectionStamp,quoteWire,type AccessConfirmations,type EffectiveTurn,type CapturedQuote,type Catalog,type Choice,type Connection,type TurnSelection,type View} from './workspace-chat-data';
+import {choices,effectiveTurn,confirmedAccess,invitationScope,partnerAccess,selectionStamp,quoteWire,type AccessConfirmations,type EffectiveTurn,type CapturedQuote,type Catalog,type Choice,type Connection,type TurnSelection,type View} from './workspace-chat-data';
 import './workspace-methods.css';
 
 const strategies={
@@ -36,7 +36,7 @@ export function autonomousRequest(context:AutonomousContext,approved:AccessConfi
   const cooperation=people.flatMap(turn=>{
     const id=turn.member.provider;
     if(id===lead.member.provider||turn.settings.invitation==='off'||!confirmedAccess(turn,approved))return [];
-    return [{member:turn.member,scope:turn.settings.invitation||'confirm',permission:partnerAccess([turn],approved)[id]}];
+    return [{member:turn.member,scope:invitationScope(lead,turn),permission:partnerAccess([turn],approved)[id]}];
   });
   const payload={mentions:[lead.member],partner_access:partnerAccess([lead],confirmation),cooperation,
     ...(retry?{retry_arrangement_once:true}:{})};
@@ -225,8 +225,9 @@ export function WorkspaceCollaboration({ref,currentProvider,currentConnection,se
                 {!autonomous.people.length&&<p>当前没有可邀请的伙伴。</p>}
                 {autonomous.people.map(turn=>{
                   const id=turn.member.provider,stamp=selectionStamp(turn.value);
+                  const guest=plan?.payload.cooperation.find(item=>item.member.provider===id);
                   return <div key={id}>
-                    {partnerName(id)} · {scopeNames[turn.settings.invitation||'confirm']}
+                    {partnerName(id)} · {guest?scopeNames[guest.scope]:'待确认操作权限'}
                     {turn.requiresConfirmation&&<label><input type="checkbox" checked={approved[id]===stamp}
                       onChange={event=>setApproved({...approved,[id]:event.currentTarget.checked?stamp:undefined})}/>
                       本次允许完全访问并加入邀请名单</label>}
