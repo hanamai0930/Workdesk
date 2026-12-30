@@ -10,28 +10,67 @@ from urllib import request as network
 ANSI = re.compile(r"\x1b\[[0-?]*[ -/]*[@-~]|\x1b\][^\x07]*(?:\x07|\x1b\\)")
 
 
-def inherit_grok_device_proxy(env):
-    """Use the configured Windows proxy for the official device request."""
+def _windows_no_proxy():
+    """Copy only host rules understood by NO_PROXY, never a PAC URL or script."""
+    try:
+        import winreg
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                            r"Software\Microsoft\Windows\CurrentVersion\Internet Settings") as key:
+            rules = winreg.QueryValueEx(key, "ProxyOverride")[0]
+    except (ImportError, OSError):
+        return []
+    if not isinstance(rules, str):
+        return []
+    hosts = []
+    for rule in rules.split(";"):
+        rule = rule.strip()
+        if rule == "*" or re.fullmatch(r"(?:\*?\.)?[\w.-]+(?::\d{1,5})?", rule):
+            hosts.append(rule.removeprefix("*") if rule.startswith("*.") else rule)
+    return hosts
+
+
+def inherit_account_proxy(env, partner):
+    """Fill an official client's missing proxy settings without changing the parent."""
     explicit = {key.upper() for key, value in env.items() if value}
-    if os.name != "nt" or "ALL_PROXY" in explicit:
+    # Some clients fall back to HTTP_PROXY for HTTPS. Do not change that
+    # decision by mixing a user-supplied proxy with a system proxy.
+    if os.name != "nt" or explicit & {"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY"}:
         return
-    if network.proxy_bypass("auth.x.ai") or getattr(network, "proxy_bypass_registry", lambda _: False)("auth.x.ai"):
+    bypass = next((v for k, v in env.items() if k.upper() == "NO_PROXY"), "")
+    if "*" in (item.strip() for item in bypass.split(",")):
         return
-    # Native workers always receive a loopback NO_PROXY. Python's combined
-    # getproxies() would then skip the Windows registry entirely.
-    configured = getattr(network, "getproxies_registry", lambda: {})()
+    # The loopback NO_PROXY alone would mask Windows settings in getproxies().
+    # Read the current user's static settings again for each launch.
+    try:
+        configured = network.getproxies_registry()
+        if not configured:
+            return
+        login_host = {"gemini": "oauth2.googleapis.com", "grok": "auth.x.ai"}.get(partner)
+        if login_host and (network.proxy_bypass_registry(login_host)
+                           or network.proxy_bypass_environment(login_host, {"no": bypass})):
+            return
+    except (AttributeError, OSError, ValueError, TypeError):
+        return
+    exclusions = _windows_no_proxy()
+    if "*" in exclusions:
+        return
+    proxies = {}
     for scheme in ("http", "https"):
-        key = scheme.upper() + "_PROXY"
-        if key in explicit:
-            continue
         value = configured.get(scheme, "")
+        if not isinstance(value, str) or re.search(r"[\s\x00-\x1f\x7f\\@?#]", value):
+            continue
         try:
             url = urlsplit(value)
-            if (url.scheme in {"http", "https"} and url.hostname and not url.username and not url.password
-                    and url.path in {"", "/"} and not url.query and not url.fragment):
-                env[key] = value
+            if (url.scheme in {"http", "https"} and url.hostname and url.port != 0
+                    and re.fullmatch(r"(?:[\w.-]+|\[[\da-fA-F:.]+\])(?::\d+)?", url.netloc)
+                    and url.path in {"", "/"}):
+                proxies[scheme.upper() + "_PROXY"] = value
         except ValueError:
             continue
+    if proxies:
+        env.update(proxies)
+        if exclusions:
+            env["NO_PROXY"] = ",".join(dict.fromkeys([*filter(None, bypass.split(",")), *exclusions]))
 
 
 def redact_login_chunk(text, pending, secrets, *, final=False):

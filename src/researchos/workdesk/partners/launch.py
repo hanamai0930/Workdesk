@@ -9,6 +9,7 @@ import re
 import sys
 import uuid
 
+from .auth import inherit_account_proxy
 from .providers import validate_binding
 from .permissions import checked as checked_permission
 
@@ -41,14 +42,21 @@ def _write(path: Path, content):
     temp.replace(path)
 
 
-def _environment(home: Path, entry: list[str]):
+def _environment(home: Path, entry: list[str], *, account_partner: str = ""):
     allowed = {"SYSTEMROOT", "WINDIR", "COMSPEC", "PATH", "PATHEXT", "TEMP", "TMP", "PROGRAMFILES", "PROGRAMFILES(X86)",
                "PROGRAMDATA", "PROCESSOR_ARCHITECTURE", "OS", "HTTPS_PROXY", "HTTP_PROXY", "NO_PROXY"}
+    if account_partner:
+        allowed.add("ALL_PROXY")
     env = {key: value for key, value in os.environ.items() if key.upper() in allowed}
     env.update(HOME=str(home), USERPROFILE=str(home), APPDATA=str(home / "AppData/Roaming"),
                LOCALAPPDATA=str(home / "AppData/Local"), NO_COLOR="1")
     env["PATH"] = str(Path(entry[0]).parent) + os.pathsep + env.get("PATH", "")
-    env["NO_PROXY"] = ",".join(filter(None, [env.get("NO_PROXY", ""), "127.0.0.1", "localhost"]))
+    if account_partner:
+        bypass = [item.strip() for item in env.get("NO_PROXY", "").split(",") if item.strip()]
+        env["NO_PROXY"] = ",".join(dict.fromkeys([*bypass, "127.0.0.1", "localhost", "::1", "[::1]"]))
+        inherit_account_proxy(env, account_partner)
+    else:
+        env["NO_PROXY"] = ",".join(filter(None, [env.get("NO_PROXY", ""), "127.0.0.1", "localhost"]))
     env["CODEX_HOME"] = str(home / ".codex")
     env["CLAUDE_CONFIG_DIR"] = str(home / ".claude")
     env["GROK_HOME"] = str(home / ".grok")
@@ -251,7 +259,7 @@ def build_launch(config: dict) -> LaunchSpec:
     native_folder = {"codex": ".codex", "claude": ".claude", "qwen": ".qwen", "gemini": ".gemini",
                      "kimi": ".kimi-code", "grok": ".grok", "deepseek": ".dsh", "glm": ".zcode"}[partner]
     (home / native_folder).mkdir(parents=True, exist_ok=True)
-    env = _environment(home, entry)
+    env = _environment(home, entry, account_partner=partner if route == "account" else "")
     if partner == "deepseek" and mode == "run":
         # The official skill-office provider uses the user Python when no DSH
         # primary runtime is configured. Workdesk ships its Office libraries here.
@@ -477,9 +485,6 @@ def build_launch(config: dict) -> LaunchSpec:
             argv += ["--no-auto-update"]
         if mode == "login":
             device = auth_options.get("auth_method") != "oauth"
-            if device:
-                from .auth import inherit_grok_device_proxy
-                inherit_grok_device_proxy(env)
             argv += ["login", "--device-auth" if device else "--oauth"]
             protocol = "login-text"
         else:

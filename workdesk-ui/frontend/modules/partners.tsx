@@ -93,6 +93,14 @@ function InstallProgress({op,name}:{op:Operation;name:string}){
 const unsupported=(value?:Support)=>value===false||(typeof value==='string'&&['UNSUPPORTED','OFFICIALLY_UNSUPPORTED','NOT_SUPPORTED'].includes(value))||(typeof value==='object'&&(value.supported===false||['UNSUPPORTED','OFFICIALLY_UNSUPPORTED','NOT_SUPPORTED'].includes(value.state||'')));
 const labels:Record<string,string>={AVAILABLE:'已安装',READY:'已安装',INSTALLED:'已安装',VERIFIED:'已连接',AUTHENTICATED:'已登录',UNAUTHENTICATED:'未登录',UNKNOWN:'待核对',DISABLED:'已停用',REMOVED:'已卸载',QUARANTINED:'已隔离',QUEUED:'等待开始',RUNNING:'进行中',WAITING_INPUT:'等待授权',WAITING_USER:'等待授权',WAITING_LOGIN:'等待授权',RESULT_RECEIVED:'正在确认',ERROR_RECEIVED:'正在确认',STOP_RESULT_RECEIVED:'正在确认',STOP_REQUESTED:'正在取消',COMPLETED:'已完成',FAILED:'失败',STOPPED_RUNTIME:'已取消',ORPHANED_UNKNOWN:'进程中断，结果未知',STOP_UNKNOWN:'取消结果未知',SAVED_UNVERIFIED:'已保存',KEY_SAVED_UNVERIFIED:'已保存'};
 const stateLabel=(state?:string)=>state?labels[state]||state:'未设置';
+function loginErrorText(partner:string,message=''){
+ if(partner==='gemini'&&/\b(?:exchange\s+authorization\s+code\s+for\s+tokens?|OAuth(?:2(?:\.0)?)?\s+(?:token\s+)?exchange)\b/i.test(message)&&/\bETIMEDOUT\b/i.test(message))
+  return 'Gemini 换取登录令牌时网络超时（ETIMEDOUT）。请检查网络或代理后重试。';
+ const line=message?.split(/[\r\n]/,1)[0].replace(/https?:\/\/\S+/gi,'官方授权页面');
+ if(!line||/\bbearer\s+|\b(?:(?:access|refresh|id)[_-]?)?token["']?\s*[:=]|\b(?:client_secret|code)=/i.test(line))
+  return '登录未完成，请重新登录或核对状态。';
+ return line.slice(0,240);
+}
 type ConnectionMethod='account'|'api';
 const connectionMethods=['account','api'] as const;
 const connectionMethodLabels={account:'官方账号',api:'API'};
@@ -421,7 +429,10 @@ export function SettingsPartners({initialPartner,initialDefaults,initialMethod,s
  useEffect(()=>{setAccountId('');setReleaseId('');setNewLabel('');setReply({});setSite('');setRemove(null);setNotice('');setError('');},[partnerId]);
  useEffect(()=>{setSite('');setReply({});setClosingLogin(null);},[account?.id]);
  useEffect(()=>{setApiLabel('');},[id,selectedApiProvider,initialMethod]);
- async function perform(kind:string,payload:Record<string,unknown>,message:string):Promise<Receipt|undefined>{if(lock.current||busy||!loaded||(uncertain.length&&!kind.endsWith('.reconcile')))return;lock.current=true;setBusy(true);setNotice('');setError('');try{const response=await coreClient.command<Receipt>(kind,payload);if(!mounted.current)return;setNotice(message);await refresh();return response.receipt;}catch(e){if(mounted.current)setError(e instanceof Error?e.message:'操作尚未完成，请核对状态。');}finally{lock.current=false;if(mounted.current){setBusy(false);setUncertain(pendingPartnerCommands());}}}
+ async function perform(kind:string,payload:Record<string,unknown>,message:string):Promise<Receipt|undefined>{if(lock.current||busy||!loaded||(uncertain.length&&!kind.endsWith('.reconcile')))return;lock.current=true;setBusy(true);setNotice('');setError('');try{const response=await coreClient.command<Receipt>(kind,payload);if(!mounted.current)return;setNotice(message);await refresh();return response.receipt;}catch(e){
+  const detail=e instanceof Error?e.message:'操作尚未完成，请核对状态。';
+  if(mounted.current)setError(kind==='account.login'?loginErrorText(id,detail):detail);
+ }finally{lock.current=false;if(mounted.current){setBusy(false);setUncertain(pendingPartnerCommands());}}}
  async function receipt(id:string){if(lock.current)return;lock.current=true;setBusy(true);setError('');try{const value=await coreClient.receipt(id);if(mounted.current){setNotice(value.state==='RECORDED'?'已找到操作记录。':'尚无结果，请稍后再次查询原操作。');setUncertain(pendingPartnerCommands());await refresh();}}catch(e){if(mounted.current)setError(e instanceof Error?e.message:'无法查询操作记录。');}finally{lock.current=false;if(mounted.current)setBusy(false);}}
  async function saveConnection(accountId:string,route:ConnectionMethod,target:PartnerRelease,model?:string){
   const current=connections.find(c=>c.account_id===accountId&&c.route===route&&
@@ -433,10 +444,10 @@ export function SettingsPartners({initialPartner,initialDefaults,initialMethod,s
  async function startLogin(){
   if(blocked||loginSequence.current||unsupported(partner?.account_support))return;
   if(unknown(loginState)){if(loginRun)await perform('partner.reconcile',{run_id:loginRun.id},'已更新本次登录状态。');else setNotice('原登录状态待核对，请刷新连接状态。');return;}
-  if(active){setNotice('正在读取本次登录进度，没有重新发起登录。');await refresh();return;}
+  if(active){await refresh();return;}
   if(!release)return;
-  loginSequence.current=true;setStartingLogin(true);setNotice('正在准备官方登录…');
-  try{let target:string|undefined=account?.id;if(!target){const value=await perform('account.create',{partner_id:id,label:`${release.work_endpoint?endpointLabel(partner,release):partner?.name} 账号`,kind:'official_login',release_id:release.id,auth_options:authOptions},'账号已添加。');target=value?.account_id;if(!target)return;setAccountId(target);}const current=familyConnections.find(c=>c.account_id===target&&c.route==='account');if(!current||current.release_id!==release.id||current.state==='DISABLED'){if(!await saveConnection(target,'account',release))return;}await perform('account.login',{account_id:target,release_id:release.id,auth_options:authOptions},'正在准备登录页…');}
+  loginSequence.current=true;setStartingLogin(true);
+  try{let target:string|undefined=account?.id;if(!target){const value=await perform('account.create',{partner_id:id,label:`${release.work_endpoint?endpointLabel(partner,release):partner?.name} 账号`,kind:'official_login',release_id:release.id,auth_options:authOptions},'账号已添加。');target=value?.account_id;if(!target)return;setAccountId(target);}const current=familyConnections.find(c=>c.account_id===target&&c.route==='account');if(!current||current.release_id!==release.id||current.state==='DISABLED'){if(!await saveConnection(target,'account',release))return;}await perform('account.login',{account_id:target,release_id:release.id,auth_options:authOptions},'');}
   finally{loginSequence.current=false;if(mounted.current)setStartingLogin(false);}
  }
  async function refreshApi(){
@@ -510,11 +521,18 @@ export function SettingsPartners({initialPartner,initialDefaults,initialMethod,s
   if(!target){setError('安装已结束，尚未找到可用版本。请刷新安装状态。');return;}
   setReleaseId(target.id);setNotice('已安装，可在连接管理中设置连接。');
  },[installRequest,data,busy,loaded,uncertain.length,id]);
- const canContinueLogin=active&&loginState!=='STOP_REQUESTED';
+ const cancellingLogin=loginState==='STOP_REQUESTED'||loginState==='STOP_RESULT_RECEIVED';
+ const confirmingLogin=loginState==='RESULT_RECEIVED'||loginState==='ERROR_RECEIVED';
+ const canContinueLogin=active&&!cancellingLogin&&!confirmingLogin;
  const loginUrl=canContinueLogin?link(account?.login_url||loginRun?.login_url):undefined,code=canContinueLogin?(account?.user_code||loginRun?.user_code):undefined,requests=canContinueLogin?loginRun?.pending_requests||[]:[];
  const loginInstructions=(account?.instructions||loginRun?.instructions)?.replace(/https?:\/\/\S+/g,'官方登录页面').slice(0,300);
- const loginPageSlow=!!loginRun?.created&&Date.now()-loginRun.created*1000>=20000;
- const loginProgress=active?(loginState==='STOP_REQUESTED'?'正在取消本次登录，等待确认。':loginUrl?'登录页面已准备，请打开继续授权。':requests.some(request=>Array.isArray(request.options)&&request.options.length>0)?'请选择下方官方登录方式。':requests.length?'请填写授权信息。':code?'设备码已准备，请完成官方授权。':loginPageSlow?'登录页尚未返回。可查看进度或取消登录。':'正在准备官方登录页面…'):loginState==='COMPLETED'?(auth==='AUTHENTICATED'?'':'登录流程已结束，请刷新账号状态。'):loginState?'最近登录：'+stateLabel(loginState):'';
+ const loginProgress=cancellingLogin?'正在取消本次登录，等待确认。':confirmingLogin?'正在确认登录结果。':
+  loginState==='QUEUED'?'登录已排队。':loginUrl?'登录页面已准备，请打开继续授权。':
+  requests.some(request=>Array.isArray(request.options)&&request.options.length>0)?'请选择下方官方登录方式。':
+  requests.length?'请填写授权信息。':code?'设备码已准备，请完成官方授权。':
+  active?'登录中。若浏览器已打开授权页，请在该页完成授权。':
+  loginState==='COMPLETED'?(auth==='AUTHENTICATED'?'':'登录流程已结束，请刷新账号状态。'):
+  loginState?'最近登录：'+(loginState==='CANCELLED'?'已取消':stateLabel(loginState)):'';
  const accountConnection=connections.find(c=>c.route==='account'&&c.account_id===account?.id&&c.release_id===release?.id);
  const managed=connections.filter(c=>releases.some(r=>r.id===c.release_id)&&!['REMOVED','DISCONNECTED'].includes(c.state))
   .sort((a,b)=>connectionMethods.indexOf(a.route)-connectionMethods.indexOf(b.route));
@@ -573,13 +591,13 @@ export function SettingsPartners({initialPartner,initialDefaults,initialMethod,s
     {id==='glm'&&<label>站点<NativeSelect aria-label="官方账号站点" value={authOptions.provider} disabled={blocked||active} onChange={event=>setSite(event.currentTarget.value)}><option value="bigmodel">智谱</option><option value="zai">Z.AI</option></NativeSelect></label>}
     {id==='kimi'&&<label>站点<NativeSelect aria-label="官方账号站点" value={authOptions.region} disabled={blocked||active} onChange={event=>setSite(event.currentTarget.value)}><option value="global">Kimi 国际</option><option value="mainland-cn">Kimi 中国</option></NativeSelect></label>}</div>
     <div className="wd-partners-account-status">{account&&<Status state={auth} text={auth==='UNKNOWN'?'无登录状态记录':undefined}/>}{loginProgress&&<span className="wd-partners-note" role="status">{loginProgress}</span>}</div>
-    {['FAILED','FAILED_NO_SEND','ERROR'].includes(loginState||'')&&<p className="wd-partners-error" role="alert">{loginRun?.error?.split('\n')[0].replace(/https?:\/\/\S+/g,'官方授权页面').slice(0,240)||'登录未完成，请重新登录或核对状态。'}</p>}
-     {unsupported(partner?.account_support)?<p className="wd-partners-note">官方暂不支持此登录方式。</p>:<div className="wd-partners-actions">{(unknown(loginState)||!loginUrl||terminal(loginState))&&<Button variant={!active?'default':'outline'} disabled={blocked||startingLogin||(!release&&!active&&!unknown(loginState))} onClick={()=>void startLogin()}>{startingLogin?'正在准备登录…':unknown(loginState)?'核对原登录':active?'查看登录进度':mode==='work'?(auth==='AUTHENTICATED'?'重新登录 Work 账号':'前往官方登录'):(auth==='AUTHENTICATED'?'重新登录':'登录官方账号')}</Button>}{account&&<Button variant="outline" disabled={blocked||!release} onClick={()=>void perform('account.inspect',{account_id:account.id,release_id:release?.id},'已提交官方状态核对。')}>{id==='deepseek'?'核对状态与模型目录':'核对状态'}</Button>}{active&&loginRun&&<Button variant="outline" disabled={blocked||loginState==='STOP_REQUESTED'} onClick={()=>void perform('partner.stop',{run_id:loginRun.id},'正在取消本次登录。')}>取消登录</Button>}</div>}
+    {['FAILED','FAILED_NO_SEND','ERROR'].includes(loginState||'')&&<p className="wd-partners-error" role="alert">{loginErrorText(id,loginRun?.error)}</p>}
+     {unsupported(partner?.account_support)?<p className="wd-partners-note">官方暂不支持此登录方式。</p>:<div className="wd-partners-actions">{(unknown(loginState)||!loginUrl||terminal(loginState))&&<Button variant={!active?'default':'outline'} disabled={blocked||startingLogin||(!release&&!active&&!unknown(loginState))} onClick={()=>void startLogin()}>{startingLogin?'正在准备登录…':unknown(loginState)?'核对原登录':active?'查看登录进度':mode==='work'?(auth==='AUTHENTICATED'?'重新登录 Work 账号':'前往官方登录'):(auth==='AUTHENTICATED'?'重新登录':'登录官方账号')}</Button>}{account&&<Button variant="outline" disabled={blocked||!release} onClick={()=>void perform('account.inspect',{account_id:account.id,release_id:release?.id},'已提交官方状态核对。')}>{id==='deepseek'?'核对状态与模型目录':'核对状态'}</Button>}{active&&loginRun&&<Button variant="outline" disabled={blocked||cancellingLogin||confirmingLogin} onClick={()=>void perform('partner.stop',{run_id:loginRun.id},'')}>取消登录</Button>}</div>}
      {dedicated?setupControl:!release&&!unsupported(partner?.account_support)&&<p className="wd-partners-note">{ready.length?'请在工作端管理中选择使用版本。':'请先安装工作端。'}</p>}
     {unknown(loginState)&&loginRun?.local_exit_confirmed===true&&<div className="wd-partners-login-close">{closingLogin===loginRun.id?<div role="group" aria-label="确认结束本次登录"><p className="wd-partners-note">结束本机登录追踪后，账号和登录记录仍保留。请在官方账号中核对本次授权结果。</p><div className="wd-partners-actions"><Button variant="outline" disabled={busy} onClick={()=>setClosingLogin(null)}>继续保留</Button><Button variant="outline" disabled={busy} onClick={()=>void perform('partner.reconcile',{run_id:loginRun.id,resolution:'close_local_tracking'},'本次登录追踪已结束。').then(value=>{if(value)setClosingLogin(null);})}>确认结束登录</Button></div></div>:<Button variant="outline" disabled={busy} onClick={()=>setClosingLogin(loginRun.id)}>结束本次登录</Button>}</div>}
     {loginUrl&&!terminal(loginState)&&<OfficialLoginLink key={account?.id+':'+loginRun?.id} provider={id} identity={account?.id+':'+loginRun?.id} url={loginUrl}/>}
     {code&&!terminal(loginState)&&<p className="wd-partners-device-code">设备码：<strong>{code}</strong></p>}
-    {active&&loginInstructions&&<p className="wd-partners-note">{loginInstructions}</p>}
+    {canContinueLogin&&loginInstructions&&<p className="wd-partners-note">{loginInstructions}</p>}
     {requests.map(request=>{const sensitive=request.sensitive===true||request.input_type==='password',choices=Array.isArray(request.options)?request.options.filter((v):v is {value:string;label:string}=>!!v&&typeof v==='object'&&typeof v.value==='string'&&typeof v.label==='string'):[];return <form key={request.id} className="wd-partners-auth-input" onSubmit={event=>{event.preventDefault();const value=reply[request.id]?.trim();if(!value||!loginRun)return;setReply(prior=>({...prior,[request.id]:''}));void perform(sensitive?'account.login-input':'partner.input',{run_id:loginRun.id,request_id:request.id,text:value},'授权信息已发送。');}}><label>{sensitive?'官方授权码':choices.length?'登录方式':'官方要求的补充信息'}{choices.length?<NativeSelect aria-label="官方登录方式" value={reply[request.id]||''} disabled={blocked} onChange={event=>{const value=event.currentTarget.value;setReply(prior=>({...prior,[request.id]:value}));}}><option value="">请选择</option>{choices.map(choice=><option value={choice.value} key={choice.value}>{choice.label}</option>)}</NativeSelect>:<Input aria-label={sensitive?'官方授权码':'官方补充信息'} type={sensitive?'password':'text'} autoComplete="off" spellCheck={false} value={reply[request.id]||''} disabled={blocked} onChange={event=>{const value=event.currentTarget.value;setReply(prior=>({...prior,[request.id]:value}));}}/>}</label><Button type="submit" variant="outline" disabled={blocked||!reply[request.id]?.trim()}>提交</Button></form>;})}
      {!active&&!unsupported(partner?.account_support)&&<details className="wd-partners-secondary"><summary>添加账号</summary><form className="wd-partners-add-account" onSubmit={event=>{event.preventDefault();if(newLabel.trim())void perform('account.create',{partner_id:id,label:newLabel.trim(),kind:'official_login',...(release?{release_id:release.id}:{}),auth_options:authOptions},'账号已添加。').then(value=>{if(value?.account_id){setAccountId(value.account_id);setNewLabel('');}});}}><label>账号名称<Input aria-label="新账号名称" value={newLabel} onChange={event=>setNewLabel(event.currentTarget.value)} disabled={blocked}/></label><Button type="submit" variant="outline" disabled={blocked||!newLabel.trim()}>添加</Button></form></details>}
     {mode==='work'&&modelDefaults(accountConnection)}

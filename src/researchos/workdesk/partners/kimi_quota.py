@@ -64,7 +64,7 @@ def read_subscription(entry, home):
     opener = build_opener(ProxyHandler({}), NoRedirect())
     with TemporaryDirectory(prefix='workdesk-kimi-quota-') as cwd, subprocess.Popen(
             [*entry, 'web', '--json', '--no-open', '--host', '127.0.0.1', '--port', str(port)],
-            cwd=cwd, env=_environment(home, entry), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+            cwd=cwd, env=_environment(home, entry, account_partner="kimi"), stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
             stderr=subprocess.DEVNULL, creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0)) as process:
         ready = Queue(maxsize=1)
 

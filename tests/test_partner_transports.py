@@ -282,18 +282,96 @@ sys.exit(7)
         text,pending=redact_login_chunk('-CODE\n',pending,['SECRET-CODE'])
         self.assertEqual(text,'[REDACTED]\n');self.assertFalse(pending)
 
-    def test_grok_device_proxy_only_uses_existing_safe_windows_setting(self):
+    def test_account_proxy_precedence_bypass_and_invalid_settings(self):
         from unittest.mock import patch
-        from researchos.workdesk.partners.auth import inherit_grok_device_proxy
-        prefix = 'researchos.workdesk.partners.auth.'
-        with patch(prefix+'os.name', 'nt'), patch(prefix+'network.proxy_bypass', return_value=False), patch(prefix+'network.proxy_bypass_registry', return_value=False, create=True), patch(prefix+'network.getproxies_registry', return_value={'https':'http://127.0.0.1:8123'}, create=True):
-            current={'NO_PROXY':'localhost'}; inherit_grok_device_proxy(current)
-            self.assertEqual(current, {'NO_PROXY':'localhost','HTTPS_PROXY':'http://127.0.0.1:8123'})
-            selected={'https_proxy':'http://127.0.0.1:8192'}; inherit_grok_device_proxy(selected)
-            self.assertNotIn('HTTPS_PROXY',selected)
-        for supplied, bypass in (('http://user:pass@localhost:8123',False),('http://[malformed',False),('http://localhost:8123',True)):
-            with patch(prefix+'os.name', 'nt'), patch(prefix+'network.proxy_bypass', return_value=False), patch(prefix+'network.proxy_bypass_registry', return_value=bypass, create=True), patch(prefix+'network.getproxies_registry', return_value={'https':supplied}, create=True):
-                current={}; inherit_grok_device_proxy(current); self.assertEqual(current,{})
+        from researchos.workdesk.partners import auth
+        proxy = 'http://127.0.0.1:8123'
+        with (patch.object(auth, 'os') as platform,
+              patch.object(auth.network, 'proxy_bypass_registry', return_value=False, create=True) as bypass,
+              patch.object(auth.network, 'getproxies_registry', return_value={'https': proxy}, create=True) as settings,
+              patch.object(auth, '_windows_no_proxy', return_value=[]) as exclusions):
+            platform.name = 'nt'
+            current = {'NO_PROXY': 'localhost'}
+            auth.inherit_account_proxy(current, 'grok')
+            self.assertEqual(current, {'NO_PROXY': 'localhost', 'HTTPS_PROXY': proxy})
+            bypass.assert_called_once_with('auth.x.ai')
+            for key in ('https_proxy', 'HTTP_PROXY', 'ALL_PROXY'):
+                selected = {key: 'http://127.0.0.1:8192'}
+                auth.inherit_account_proxy(selected, 'gemini')
+                self.assertEqual(selected, {key: 'http://127.0.0.1:8192'})
+            for skip in ('*', 'localhost,googleapis.com', 'oauth2.googleapis.com'):
+                current = {'NO_PROXY': skip}
+                auth.inherit_account_proxy(current, 'gemini')
+                self.assertEqual(current, {'NO_PROXY': skip})
+            bypass.return_value = True
+            current = {}
+            auth.inherit_account_proxy(current, 'gemini')
+            bypass.assert_called_with('oauth2.googleapis.com')
+            self.assertEqual(current, {})
+            bypass.return_value = False
+            exclusions.return_value = ['*']
+            auth.inherit_account_proxy(current, 'kimi')
+            self.assertEqual(current, {})
+            exclusions.return_value = []
+            platform.name = 'posix'
+            auth.inherit_account_proxy(current, 'gemini')
+            self.assertEqual(current, {})
+            platform.name = 'nt'
+            for supplied in ('http://user:pass@localhost:8123', 'http://[malformed', 'http://localhost:65536',
+                             'http://host:0', 'http://host?q=1', 'http://host/path', 'http://host\n',
+                             'socks4://host:8111', 'file:///local', '', None):
+                settings.return_value = {'https': supplied}
+                current = {}
+                auth.inherit_account_proxy(current, 'grok')
+                self.assertEqual(current, {}, supplied)
+            settings.side_effect = OSError()
+            auth.inherit_account_proxy(current, 'gemini')
+            self.assertEqual(current, {})
+
+    def test_windows_proxy_exceptions_only_copy_compatible_hosts(self):
+        from unittest.mock import MagicMock, patch
+        from researchos.workdesk.partners.auth import _windows_no_proxy
+        registry = MagicMock()
+        registry.QueryValueEx.return_value = (
+            'localhost; *.internal.test;host:8888;127.0.0.1;<local>;http://host/query;user:pass@proxy;bad,rule', 1)
+        with patch.dict(sys.modules, {'winreg': registry}):
+            self.assertEqual(_windows_no_proxy(), ['localhost', '.internal.test', 'host:8888', '127.0.0.1'])
+            registry.OpenKey.side_effect = OSError()
+            self.assertEqual(_windows_no_proxy(), [])
+
+    def test_gemini_account_launch_uses_current_proxy_only_in_native_child(self):
+        from unittest.mock import patch
+        from researchos.workdesk.partners import auth
+        base = {k: v for k, v in os.environ.items() if not k.upper().endswith('_PROXY')}
+        base['NO_PROXY'] = 'internal.example,localhost'
+        with (tempfile.TemporaryDirectory() as tmp, patch.dict(os.environ, base, clear=True),
+              patch.object(auth, 'os') as platform,
+              patch.object(auth.network, 'proxy_bypass_registry', return_value=False, create=True),
+              patch.object(auth.network, 'getproxies_registry', create=True) as settings,
+              patch.object(auth, '_windows_no_proxy', return_value=['.example.test', 'localhost'])):
+            platform.name = 'nt'
+            config = dict(partner_id='gemini', entry=[sys.executable], workspace=tmp,
+                          home=str(Path(tmp) / 'gemini'), route='account')
+            for port, mode in enumerate(('login', 'inspect', 'run'), 8123):
+                proxy = f'http://127.0.0.1:{port}'
+                settings.return_value = {'http': proxy, 'https': proxy}
+                spec = build_launch(dict(config, mode=mode))
+                self.assertEqual(spec.env['HTTPS_PROXY'], proxy)
+                self.assertEqual(spec.env['HTTP_PROXY'], proxy)
+                self.assertCountEqual(spec.env['NO_PROXY'].split(','),
+                                      ['localhost', '127.0.0.1', '::1', '[::1]', 'internal.example', '.example.test'])
+                self.assertNotIn('HTTPS_PROXY', os.environ)
+                self.assertEqual(os.environ['NO_PROXY'], base['NO_PROXY'])
+                self.assertIn('--experimental-acp', spec.argv)
+            api = build_launch(dict(config, route='api', model='deepseek-flash', home=str(Path(tmp) / 'api'),
+                                    gateway_url='http://127.0.0.1:12345', gateway_token='EPHEMERAL'))
+            self.assertNotIn('HTTPS_PROXY', api.env)
+            self.assertEqual(settings.call_count, 3)
+            settings.return_value = {}
+            self.assertNotIn('HTTPS_PROXY', build_launch(config).env)
+            os.environ['HTTPS_PROXY'] = 'http://localhost:9999'
+            settings.return_value = {'https': proxy}
+            self.assertEqual(build_launch(config).env['HTTPS_PROXY'], os.environ['HTTPS_PROXY'])
 
     def test_login_link_excludes_failed_api_endpoint_and_keeps_opaque_oauth(self):
         from researchos.workdesk.partners.auth import LoginOutput
