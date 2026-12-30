@@ -2,13 +2,14 @@ import {useLayoutEffect,useRef,useState,type ComponentProps,type MouseEvent} fro
 import {createPortal} from 'react-dom';
 import {Download,Ellipsis} from 'lucide-react';
 import {coreClient} from '../core/client';
-import {fileInfo,filePackURL,fileSize,fileStreamURL,inlineFileLimit,streamable} from './file-transfer';
+import {fileInfo,filePackURL,fileSize,fileStreamURL,inlineFileLimit,streamable,workspaceContents,writeWorkspaceFile} from './file-transfer';
 import './file-actions.css';
 
 export type FileActions={
   ref:Record<string,string> & {file:string;source:string};
   read:()=>Promise<Blob>;
-  pack?:()=>Promise<void>;
+  bytes?:number;
+  pack?:(choose?:boolean)=>Promise<void>;
   quote?:()=>void;
 };
 type Content={data?:string;mime?:string;content?:string};
@@ -40,20 +41,10 @@ function downloadURL(url:string,name:string){
   link.click();
 }
 
-async function checkedRef(ref:FileActions['ref'],signal?:AbortSignal){
+async function checkedRef(ref:Record<string,string>,signal?:AbortSignal){
   if(ref.sha256)return ref;
   const {sha256}=await fileInfo(ref,signal);
   return {...ref,sha256};
-}
-
-async function fetchFile(url:string,signal?:AbortSignal){
-  const response=await fetch(url,{cache:'no-store',credentials:'omit',signal});
-  if(!response.ok){
-    const issue=await response.json().catch(()=>null);
-    throw Error(issue?.error||'无法读取文件，请重新核对版本。');
-  }
-  if(!response.body)throw Error('文件内容不可用，请重新查看。');
-  return response;
 }
 
 function transferNotice(name:string,controller:AbortController){
@@ -74,39 +65,31 @@ function transferNotice(name:string,controller:AbortController){
 
 // A native browser download owns its own progress, cancellation and temporary
 // file. When given a save handle, pipe the body to disk and commit only on EOF.
-async function saveStream(name:string,choose:boolean,url:(signal?:AbortSignal)=>Promise<string>){
+async function saveStream(name:string,choose:boolean,ref:Record<string,string>,pack=false){
   const picker=(window as Window & {showSaveFilePicker?:Picker}).showSaveFilePicker;
-  if(!choose||!picker)return downloadURL(await url(),name);
+  if(!choose||!picker){
+    downloadURL(pack?filePackURL(ref):fileStreamURL(await checkedRef(ref),true),name);
+    notice('已请求浏览器下载 '+name+(picker?'，若未开始可用「'+(pack?'打包另存为':'另存为')+'」。':'，请查看下载管理器。'));
+    return;
+  }
   const handle=await picker.call(window,{suggestedName:name});
   if((await handle.getFile()).size)throw Error('目标文件已有内容，请使用新文件名。');
   const controller=new AbortController(),{signal}=controller;
   const panel=transferNotice(name,controller);
   try{
-    const response=await fetchFile(await url(signal),signal);
-    const total=Number(response.headers.get('content-length'));
-    let written=0,last=0;
-    const meter=new TransformStream<Uint8Array,Uint8Array>({
-      transform(chunk,target){
-        written+=chunk.byteLength;
-        const now=performance.now();
-        if(now-last>100||written===total){panel.report(written,total);last=now;}
-        target.enqueue(chunk);
-      },
-      flush(){if(total&&written!==total)throw Error('文件未完整传输，请重试。');}
-    });
-    const writable=await handle.createWritable();
-    await response.body!.pipeThrough(meter).pipeTo(writable,{signal});
+    const version=pack?ref:await checkedRef(ref,signal);
+    await writeWorkspaceFile(handle,version,pack,signal,panel.report);
     notice('已另存 '+name);
   }finally{controller.abort();panel.remove();}
 }
 
-export async function savePack(ref:Record<string,string>){
-  return saveStream('工作目录.zip',false,async()=>filePackURL(ref));
+export async function savePack(ref:Record<string,string>,choose=false){
+  return saveStream('工作目录.zip',choose,ref,true);
 }
 
 async function save(file:FileActions,choose=true){
   const name=basename(file.ref.file);
-  if(streamable(file.ref))return saveStream(name,choose,async signal=>fileStreamURL(await checkedRef(file.ref,signal),true));
+  if(streamable(file.ref))return saveStream(name,choose,file.ref);
   const picker=(window as Window & {showSaveFilePicker?:Picker}).showSaveFilePicker;
   const handle=choose&&picker?await picker.call(window,{suggestedName:name}):undefined;
   if(handle&&(await handle.getFile()).size)throw Error('目标文件已有内容，请使用新文件名。');
@@ -135,7 +118,7 @@ async function desktop(file:FileActions,action:'path'|'reveal'|'open'|'choose'){
 // Never copy a shortened preview as the actual contents of a large file.
 async function clipboardBlob(file:FileActions){
   if(!streamable(file.ref))return file.read();
-  const response=await fetchFile(fileStreamURL(await checkedRef(file.ref)));
+  const response=await workspaceContents(await checkedRef(file.ref));
   const size=response.headers.get('content-length');
   if(!size||!Number.isSafeInteger(Number(size))||Number(size)>inlineFileLimit){
     await response.body?.cancel();
@@ -181,7 +164,12 @@ function options(file:FileActions,open?:()=>void){
     {label:'打开方式…',run:()=>desktop(file,'choose')});
   items.push({label:'另存为…',divider:!!items.length,run:()=>save(file)},
     {label:'下载副本',run:()=>save(file,false)});
-  if(file.pack)items.push({label:'打包下载',run:file.pack});
+  if(file.pack){
+    const pack=file.pack;
+    if('showSaveFilePicker' in window&&typeof window.showSaveFilePicker==='function')
+      items.push({label:'打包另存为…',run:()=>pack(true)});
+    items.push({label:'打包下载',run:()=>pack(false)});
+  }
   items.push({label:'复制路径',divider:true,run:()=>desktop(file,'path')});
   if(raster.test(name))items.push({label:'复制图像',run:async()=>{
     await navigator.clipboard.write([new ClipboardItem({'image/png':clipboardBlob(file).then(png)})]);
@@ -262,10 +250,7 @@ export function FileButton({file,open,directDownload=false,...props}:Omit<Compon
     onClick={event=>{
       if(!directDownload)return locate?void invoke(()=>desktop(file,'reveal')):open(event.currentTarget);
       setBusy(true);
-      void invoke(async()=>{
-        await save(file,false);
-        notice('已请求下载 '+basename(file.ref.file));
-      }).finally(()=>setBusy(false));
+      void invoke(()=>save(file,(file.bytes??0)>inlineFileLimit)).finally(()=>setBusy(false));
     }}/>{menu}</>;
 }
 

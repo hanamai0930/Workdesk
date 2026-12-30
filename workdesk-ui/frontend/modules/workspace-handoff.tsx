@@ -98,7 +98,8 @@ function useFile(entry:FileEntry,data?:Preview):FileActions{
   return {
     ref:{...identity,file:entry.file,sha256:entry.sha256,source:entry.preview?'preview':'handoff'},
     read:async()=>fileBlob(data||await load(query,entry,new AbortController().signal)),
-    pack:!standalone&&files.length>1&&files.every(ready)?()=>savePack({...identity,source:'handoff'}):undefined
+    bytes:entry.bytes,
+    pack:!standalone&&files.length>1&&files.every(ready)?choose=>savePack({...identity,source:'handoff'},choose):undefined
   };
 }
 

@@ -68,3 +68,41 @@ func TestWorkspaceFileFlowRequiresLocalUI(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkspaceFileExplicitSave(t *testing.T) {
+	request := func(raw []byte) *http.Request {
+		r := httptest.NewRequest(http.MethodPost, "/api/v1/workspace-file-stream", bytes.NewReader(raw))
+		r.Header.Set("Content-Type", "application/json")
+		return r
+	}
+	raw := []byte(`{"source":"project","file":"原件.zip"}`)
+	if ref, ok := transferReference(request(raw)); !ok || ref["file"] != "原件.zip" {
+		t.Fatal("lost body reference")
+	}
+	for _, bad := range [][]byte{[]byte("{}"), append(raw, bytes.Repeat([]byte(" "), 8192)...)} {
+		if _, ok := transferReference(request(bad)); ok {
+			t.Fatal("bad reference")
+		}
+	}
+	content := bytes.Repeat([]byte("1234"), 80000)
+	hash := sha256.Sum256(content)
+	file := workspaceFile{File: "原件.zip", Bytes: int64(len(content)), SHA256: hex.EncodeToString(hash[:])}
+	w := httptest.NewRecorder()
+	sendWorkspaceContents(w, bytes.NewReader(content), file)
+	if w.Header().Get("Content-Disposition") != "" || !bytes.Equal(w.Body.Bytes(), content) {
+		t.Fatal("unexpected save response")
+	}
+	test := func(t *testing.T, data []byte) {
+		w := httptest.NewRecorder()
+		defer func() {
+			if recover() != http.ErrAbortHandler || w.Body.Len() >= len(content) {
+				t.Fatal("changed file could be saved")
+			}
+		}()
+		sendWorkspaceContents(w, bytes.NewReader(data), file)
+	}
+	test(t, content[:len(content)-1])
+	test(t, append(content, 0))
+	content[0]++
+	test(t, content)
+}

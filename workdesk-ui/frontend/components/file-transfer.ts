@@ -12,6 +12,58 @@ export const fileStreamURL=(ref:Record<string,string>,download=false)=>
 export const filePackURL=(ref:Record<string,string>)=>
   'api/v1/workspace-file-pack?ref='+encodeURIComponent(JSON.stringify(ref));
 
+// Data for an explicit destination belongs to this request. In particular it
+// must not generate a second browser download or expose a path to the server.
+export async function workspaceContents(ref:Record<string,string>,signal?:AbortSignal,pack=false){
+  const response=await fetch('api/v1/workspace-file-'+(pack?'pack':'stream'),{
+    method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(ref),
+    cache:'no-store',credentials:'omit',signal
+  });
+  if(response.status!==200||!response.body||response.headers.get('content-type')!=='application/octet-stream'){
+    const issue=response.headers.get('content-type')?.includes('application/json')?await response.json().catch(()=>null):null;
+    throw Error(issue?.error||'没有收到文件内容，请重试另存为。');
+  }
+  return response;
+}
+
+export async function writeWorkspaceFile(handle:FileSystemFileHandle,ref:Record<string,string>,pack:boolean,
+  signal:AbortSignal,report:(written:number,total:number)=>void){
+  const response=await workspaceContents(ref,signal,pack);
+  const total=Number(response.headers.get('content-length'));
+  if(!pack&&(!response.headers.has('content-length')||!Number.isSafeInteger(total)||total<0))
+    throw Error('未能核对文件大小，请重新打开原件。');
+  // Browser response chunks can be just a few KiB. Group them before
+  // crossing into the file system, with backpressure from the destination.
+  const blockSize=1024*1024;
+  let written=0,last=0,used=0;
+  let block:Uint8Array|undefined;
+  const meter=new TransformStream<Uint8Array,Uint8Array>({
+    transform(chunk,target){
+      written+=chunk.byteLength;
+      if(block&&used+chunk.byteLength>blockSize){
+        target.enqueue(block.subarray(0,used));
+        block=undefined;used=0;
+      }
+      if(chunk.byteLength>=blockSize)target.enqueue(chunk);
+      else{
+        block??=new Uint8Array(Math.min(blockSize,total||blockSize));
+        block.set(chunk,used);
+        used+=chunk.byteLength;
+      }
+      const now=performance.now();
+      if(now-last>100||written===total){report(written,total);last=now;}
+    },
+    flush(target){
+      if((pack&&!written)||((!pack||total>0)&&written!==total))throw Error('文件未完整传输，请重试。');
+      if(block&&used)target.enqueue(block.subarray(0,used));
+    }
+  });
+  signal.throwIfAborted();
+  if((await handle.getFile()).size)throw Error('目标文件已有内容，请使用新文件名。');
+  const writable=await handle.createWritable();
+  await response.body!.pipeThrough(meter).pipeTo(writable,{signal});
+}
+
 export async function fileInfo(ref:Record<string,string>,signal?:AbortSignal){
   const info=await coreClient.request<FileInfo>('v1/workspace-file-info',{
     method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({ref}),signal

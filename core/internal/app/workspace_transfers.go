@@ -14,6 +14,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -50,9 +51,8 @@ func (a *App) fileTransfer(w http.ResponseWriter, r *http.Request, route string)
 		a.receiveFile(w, r)
 		return
 	}
-	var ref map[string]string
-	raw := r.URL.Query().Get("ref")
-	if r.Method != http.MethodGet || len(raw) > 8192 || json.Unmarshal([]byte(raw), &ref) != nil || ref["source"] == "" {
+	ref, ok := transferReference(r)
+	if !ok {
 		response(w, 400, map[string]string{"error": "请从原记录重新选择文件。"})
 		return
 	}
@@ -82,6 +82,10 @@ func (a *App) fileTransfer(w http.ResponseWriter, r *http.Request, route string)
 		return
 	}
 	defer closeFile()
+	if r.Method == http.MethodPost {
+		sendWorkspaceContents(w, reader, file)
+		return
+	}
 	if file.Mime == "" {
 		file.Mime = "application/octet-stream"
 	}
@@ -93,6 +97,61 @@ func (a *App) fileTransfer(w http.ResponseWriter, r *http.Request, route string)
 	}
 	h.Set("Content-Disposition", mime.FormatMediaType(disposition, map[string]string{"filename": path.Base(file.File)}))
 	http.ServeContent(w, r, file.File, time.Time{}, reader)
+}
+
+// A browser download uses GET. A user-selected destination consumes a stream
+// within the app, without announcing a second download to the browser.
+func transferReference(r *http.Request) (map[string]string, bool) {
+	const maxRef = 8192
+	var raw []byte
+	switch r.Method {
+	case http.MethodGet:
+		raw = []byte(r.URL.Query().Get("ref"))
+	case http.MethodPost:
+		if r.Header.Get("Content-Type") != "application/json" || r.URL.RawQuery != "" {
+			return nil, false
+		}
+		var err error
+		raw, err = io.ReadAll(io.LimitReader(r.Body, maxRef+1))
+		if err != nil {
+			return nil, false
+		}
+	default:
+		return nil, false
+	}
+	var ref map[string]string
+	valid := len(raw) <= maxRef && json.Unmarshal(raw, &ref) == nil && ref["source"] != ""
+	return ref, valid
+}
+
+func sendWorkspaceContents(w http.ResponseWriter, reader io.Reader, file workspaceFile) {
+	if file.Bytes < 0 {
+		failed(w, errors.New("文件大小无效。"))
+		return
+	}
+	w.Header().Set("Content-Type", "application/octet-stream")
+	w.Header().Set("Content-Length", strconv.FormatInt(file.Bytes, 10))
+	// The receiving stream must not commit a changed file. Hold the final
+	// block until every byte has been checked against the selected version.
+	hash := sha256.New()
+	buffer := make([]byte, 256<<10)
+	for left := file.Bytes; ; {
+		block := buffer[:min(int64(len(buffer)), left)]
+		if _, err := io.ReadFull(reader, block); err != nil {
+			panic(http.ErrAbortHandler)
+		}
+		hash.Write(block)
+		left -= int64(len(block))
+		if left == 0 {
+			var extra [1]byte
+			if n, err := reader.Read(extra[:]); n != 0 || err != io.EOF || hex.EncodeToString(hash.Sum(nil)) != file.SHA256 {
+				panic(http.ErrAbortHandler)
+			}
+		}
+		if _, err := w.Write(block); err != nil || left == 0 {
+			return
+		}
+	}
 }
 
 func (a *App) receiveFile(w http.ResponseWriter, r *http.Request) {
@@ -189,8 +248,12 @@ func sendWorkspaceZip(w http.ResponseWriter, r *http.Request, files []workspaceF
 		failed(w, errors.New("没有可打包的文件。"))
 		return
 	}
-	w.Header().Set("Content-Type", "application/zip")
-	w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": "工作目录.zip"}))
+	if r.Method == http.MethodPost {
+		w.Header().Set("Content-Type", "application/octet-stream")
+	} else {
+		w.Header().Set("Content-Type", "application/zip")
+		w.Header().Set("Content-Disposition", mime.FormatMediaType("attachment", map[string]string{"filename": "工作目录.zip"}))
+	}
 	writer := zip.NewWriter(w)
 	buffer := make([]byte, 256<<10)
 	for _, file := range files {
