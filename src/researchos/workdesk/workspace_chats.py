@@ -754,6 +754,9 @@ class WorkspaceChats:
             self.s.discussion_rooms.enrich_pending(db, room)
             self.replies.enrich(db,room)
             workspace_actions.enrich_history(db, room)
+            for message in room['messages']:
+                if (message.get('handoff') or {}).get('status') == 'blocked':
+                    workspace_delegation.decorate_delivery(self.s, db, room, message)
             room['work_delegations'] = workspace_delegation.work_records(room)
             from .workspace_compaction import observations, room_attempts
             room['compactions'] = [event for observed in observations(db, room_attempts(room)).values()

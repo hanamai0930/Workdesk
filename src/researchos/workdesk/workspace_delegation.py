@@ -2,6 +2,7 @@
 from datetime import datetime
 from pathlib import Path
 import json
+import re
 
 from . import workspace
 from .store import digest
@@ -98,10 +99,20 @@ def prepare_directory(service, db, task, root, info):
     return workspace.plain(target, root)
 
 
-def capture(service, db, row, task, attempt, info, reply_id, outputs=None):
+def _browser_runtime(path):
+    """Chromium verification profiles are local runtime data, even when small."""
+    if re.fullmatch(r'chrome(?:_chrome)?_BITS_\d+_\d+', path.name, re.I):
+        return True
+    folder = workspace.io_path(path)
+    return (folder / 'Local State').is_file() and (
+        (folder / 'Default').is_dir() or (folder / 'Last Browser').is_file()
+        or (folder / 'Last Version').is_file())
+
+
+def _checked_folder(service, db, row, task, attempt, info):
     checks = service.work_file_rework_applications
     root = Path(checks.root(db, row))
-    base = root / info['directory']
+    base = root / workspace.relative(info['directory'])
     if base != Path(attempt['workspace']):
         raise ValueError('协作目录已变化，交接暂停。')
     workspace.plain(base, root)
@@ -111,9 +122,15 @@ def capture(service, db, row, task, attempt, info, reply_id, outputs=None):
         if workspace.current_manifest(directory_root,ref['paths']) != ref['manifest']:
             raise ValueError('本轮参考副本被修改，已暂停交接，原始版本仍可核对。')
     check_prior(service, db, row['project_id'], root, info)
+    return base
+
+
+def capture(service, db, row, task, attempt, info, reply_id, outputs=None):
+    base = _checked_folder(service, db, row, task, attempt, info)
     names, _ = workspace.select_files(base, [f.name for f in base.iterdir()
         if f.name.lower() not in workspace.PRIVATE | workspace.SKIP_DIRS and
-        not f.name.lower().startswith(('.env.', workspace.TURN_INPUT_PREFIX))], service.locations.data)
+        not f.name.lower().startswith(('.env.', workspace.TURN_INPUT_PREFIX))], service.locations.data,
+        skip_directory=_browser_runtime)
     if outputs is not None and (not isinstance(outputs, list) or len(outputs)>64
                                 or any(not isinstance(n,str) or n not in names for n in outputs)
                                 or len(set(outputs)) != len(outputs)):
@@ -122,17 +139,111 @@ def capture(service, db, row, task, attempt, info, reply_id, outputs=None):
         if info['previous'] and info['stage'] != 'review':
             raise ValueError('本步未保留任何前序文件，已暂停交接。')
         return {}, {}
-    baseline = checks.observe(str(base), names)
+    baseline = _observed(service, base, names, outputs)
+    service.collaboration.put(db, FILES, {'id': FILES + ':' + reply_id, 'project_id': row['project_id'],
+        'message_id': info['message_id'], 'stage': info['stage'], 'baseline': baseline})
+    return {'directory': info['directory'], 'count': len(names), 'outputs': baseline['outputs'],
+            'version': baseline['version']}, baseline['manifest']
+
+
+def _observed(service, base, names, outputs):
+    baseline = service.work_file_rework_applications.observe(str(base), names)
     if baseline['missing']:
         raise ValueError('交接期间有成果文件缺失。')
-    manifest = baseline['manifest']
     # Working copies serve the actual handoff. Save only paths and fingerprints here.
     baseline['reference'] = True
     baseline['outputs'] = outputs or []
     baseline['version'] = digest({k:v for k,v in baseline.items() if k != 'version'})
-    service.collaboration.put(db, FILES, {'id': FILES + ':' + reply_id, 'project_id': row['project_id'],
-        'message_id': info['message_id'], 'stage': info['stage'], 'baseline': baseline})
-    return {'directory': info['directory'], 'count': len(names), 'outputs': baseline['outputs'], 'version': baseline['version']}, manifest
+    return baseline
+
+
+def _declared_outputs(result, entry, message):
+    """Only accept the actual final receipt, never infer a grant from Markdown links."""
+    from .turn_receipts import notice
+    from .workspace_actions import split
+    text, action = split(result['answer'], entry)
+    if not action or action['action'] != 'done' or set(action) != {'action', 'outputs'}:
+        return
+    expected = {'text': text}
+    notice(expected, entry['problem'])
+    outputs = action['outputs']
+    if (expected['text'] == message['text'] and isinstance(outputs, list) and 1 <= len(outputs) <= 64
+            and all(isinstance(n, str) for n in outputs) and len(set(outputs)) == len(outputs)):
+        return outputs
+
+
+def _recover_delivery(service, db, room, message):
+    """Rebuild a view only. Never publish a base, clear a pause or replay an action."""
+    meta = message.get('handoff') or {}
+    if (not room.get('project_id') or message.get('role') != 'assistant' or message.get('choice')
+            or meta.get('version') or meta.get('status') != 'blocked'):
+        return
+    entry = next((r for r in room.get('replies', ()) if r.get('reply_id') == message['id']), None)
+    if (not entry or entry.get('mode') != 'action' or entry.get('status') != 'paused'
+            or entry.get('stage') not in ('work', 'resume', 'transfer')
+            or entry.get('problem') not in ('文件不是常规文件或超过所选材料大小上限。',
+                                             '文件超过所选材料大小上限。', '写前基线合计超过32MB。')):
+        return
+    if db.execute('SELECT 1 FROM collaboration WHERE kind=? AND id=?', (FILES, FILES + ':' + message['id'])).fetchone():
+        return
+    try:
+        source = message['source']
+        original = next((m for m in room['messages'] if m['id'] == source['in_reply_to']), None)
+        if (not original or not original['flow'].get('work') or original['flow'].get('cancelled')
+                or original['flow']['lead'] != message['member']['provider']
+                or any(message['location'][k] != room['location'][k] for k in ('chat_id', 'channel'))):
+            return
+        service.work_records.guard(db, 'task', source['task_id'])
+        task = service.store.task(source['task_id'], db)
+        attempt = service.store.attempt(source['attempt_id'], db)
+        result = attempt['result']
+        spec = task['spec']
+        group = spec['cooperative']
+        info = group['room_delegation']
+        scope = attempt['baseline']['room_boundary']
+        if (task['project_id'] != room['project_id'] or spec['execution'] != 'partner_native'
+                or group['room_id'] != room['id'] or group['room_operation'] != 'message'
+                or original['id'] not in group['source_message_ids'] or info['message_id'] != original['id']
+                or entry['message_id'] != original['id'] or entry['attempt_id'] != attempt['id']
+                or info['stage'] != entry['stage'] or meta['stage'] != entry['stage']
+                or scope['kind'] != 'copy' or scope['workspace'] != attempt['workspace']):
+            return
+        if (task['state'] != 'COMPLETED' or attempt['state'] != 'COMPLETED' or result['state'] != 'COMPLETED'
+                or attempt.get('stop_requested') or result.get('stop_requested')
+                or attempt['task_id'] != task['id'] or result['owner'] != attempt['owner']
+                or result['task_id'] != task['id'] or result['attempt_id'] != attempt['id']
+                or not source['run_id'] or result['partner_run_id'] != source['run_id']):
+            return
+        outputs = _declared_outputs(result, entry, message)
+        if not outputs:
+            return
+        project = service.file_inspector.project(db, room['project_id'])
+        if Path(scope['project']) != Path(project['root']):
+            return
+        base = _checked_folder(service, db, room, task, attempt, info)
+        names, _ = workspace.select_files(base, outputs, service.locations.data, directories=False)
+        # A failed capture left no original fingerprints. Reject later replacements
+        # and build the read-only version from the bytes still present.
+        cutoff = min(message['at'], result['ended_at'])
+        for name in names:
+            stat = workspace.io_path(base / name).stat()
+            if (any(p.startswith('.') or p.lower() in workspace.SKIP_DIRS for p in name.split('/'))
+                    or any(_browser_runtime(base / p) for p in Path(name).parents if p != Path('.'))
+                    or stat.st_mtime > cutoff or getattr(stat, 'st_birthtime', 0) > cutoff):
+                return
+        baseline = _observed(service, base, names, outputs)
+        return {'project_id': room['project_id'], 'message_id': original['id'], 'stage': info['stage'],
+                'directory': info['directory'], 'baseline': baseline}
+    except (LookupError, OSError, ValueError, TypeError, AttributeError):
+        return  # Unavailable or changed evidence leaves the original receipt intact.
+
+
+def decorate_delivery(service, db, room, message):
+    recovered = _recover_delivery(service, db, room, message)
+    if recovered:
+        baseline = recovered['baseline']
+        message['chat_files_version'] = baseline['version']
+        message['handoff']['problem'] = f"已按原回执找回 {len(baseline['paths'])} 个文件，可预览和下载。"
 
 
 def preview_directory(user, reply_id, version):
@@ -176,7 +287,7 @@ def _present_file(blob, sheet):
 
 
 def handoff_view(service, chat_id, channel, reply_id, version, *, file=None, sha256=None, sheet=None, mode=None, local=False):
-    """Resolve only registered files, then verify their identities before returning bytes."""
+    """Verify each read against a registered version or an exact, view-only final receipt."""
     from .store import digest
     from .workspace_objects import checked_blob, present_blob
 
@@ -197,11 +308,17 @@ def handoff_view(service, chat_id, channel, reply_id, version, *, file=None, sha
             blob = checked_blob(folder, name, expected)
             # Desktop actions use a verified copy, never reveal the record store.
             return (None, blob) if local else _present_file(blob, sheet)
+        saved = None
+        if message and version and not meta.get('version'):
+            saved = _recover_delivery(service, db, room, message)
+            if saved:
+                meta = dict(meta, version=saved['baseline']['version'], directory=saved['directory'],
+                            count=len(saved['baseline']['paths']))
         if not version or meta.get('version') != version or not meta.get('directory'):
             raise ValueError('这条回复没有对应的交付版本。')
         source = message['source']
         service.work_records.guard(db, 'task', source['task_id'])
-        saved = service.collaboration.get(db, FILES, FILES + ':' + reply_id)
+        saved = saved or service.collaboration.get(db, FILES, FILES + ':' + reply_id)
         baseline = saved['baseline']
         manifest = baseline['manifest']
         if (saved['project_id'] != room['project_id'] or saved['message_id'] != source['in_reply_to']
